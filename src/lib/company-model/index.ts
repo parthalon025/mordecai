@@ -29,5 +29,14 @@ function fromFile(raw: unknown): CompanyModel {
   return read.model;
 }
 
-/** The Company model the app runs on: Microsoft's company file, until the company file is read at run time. */
-export const COMPANY_MODEL: CompanyModel = fromFile(MICROSOFT_FILE);
+/**
+ * The Company model the app runs on: the company file the Manager's app loaded (company-store), set
+ * with runOnCompanyModel before any screen renders. Until then it holds Microsoft's file, which values
+ * worked out when a module first loads still read.
+ */
+export let COMPANY_MODEL: CompanyModel = fromFile(MICROSOFT_FILE);
+
+/** Makes this the model the app runs on. Every later read of COMPANY_MODEL sees it. */
+export function runOnCompanyModel(model: CompanyModel): void {
+  COMPANY_MODEL = model;
+}
