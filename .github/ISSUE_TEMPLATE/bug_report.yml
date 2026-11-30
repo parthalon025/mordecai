@@ -1,0 +1,44 @@
+name: Bug report
+description: Something in Mordecai doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Don't paste a real person's strengths report, name, email or why text. Describe it, or use invented people.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From What's new in the app, or `src/lib/versions.ts`.
+      placeholder: "1.6.0"
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - App Builder preview
+        - Published app
+        - Tests or CI
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs
+      description: Check them for names and why text first.

@@ -1,0 +1,10 @@
+# Normalize text to LF (the shell scripts and git hook break with CRLF).
+* text=auto eol=lf
+
+*.png binary
+*.pdf binary
+
+# Lockfiles and the generated connector client: collapsed in PR diffs, left out of language stats.
+bun.lock linguist-generated=true
+package-lock.json linguist-generated=true
+generated/** linguist-generated=true

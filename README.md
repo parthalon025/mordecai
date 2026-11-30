@@ -1,88 +1,110 @@
-# App Builder Template
+# Mordecai
 
-A React + TypeScript + Vite template for in-session mini-apps built by an AI agent inside the App
-Builder. It ships **shadcn/ui (new-york, Radix)** + **Tailwind CSS v4** and a small, familiar set of
-libraries — no heavy state/form/validation frameworks — so an agent can build a polished app fast and with
-few surprises.
+**A strengths-based leadership playbook for managers.** Mordecai reads each person's CliftonStrengths
+report and Microsoft's leadership model, and turns them into help for the moments you lead in: who
+should take a piece of work, how to give feedback that lands, where two people pull apart, and who
+may need care this week.
 
-## Stack
+It is told in the language of a dungeon crawl. The people you lead are your **Party**, each person is a
+**Crawler**, and a one-on-one is a **Duel (1:1)**. In the app the game word comes first, and the plain
+word follows in parentheses, so you never have to guess.
 
-- **React 19** + **TypeScript** + **Vite 7** (run with **bun**)
-- **shadcn/ui** (`new-york`) on **Radix** primitives (the unified `radix-ui` package)
-- **Tailwind CSS v4** (CSS-first, no JS config — tokens live in `src/index.css`)
-- **react-router-dom 7** for routing
-- **TanStack Query 5** for async data, **TanStack Table 8** for grids
-- **zustand** for global state (only when needed; `useState` for local)
-- **recharts** for charts, **@dnd-kit** for drag & drop, **lucide-react** for icons, **sonner** for toasts
-- **Leaflet** plus the protected `SpatialMap` control for connector-backed
-  interactive maps without app-owned map credentials. Its public,
-  provider-independent API supports stable-id marker collections, controlled
-  app-owned selection, center/zoom/bounds commands, and plain viewport events.
-- **html2canvas-pro 2.4.2 + jsPDF 4.2.1** for bounded Canvas-style PDF capture of an app-owned screen or container, including modern CSS colors and a small backdrop bleed that preserves rounded edges and shadows (`unpdf` remains the existing-PDF extraction tool); the shared button bounds connector-neutral follow-up callbacks so a stalled save cannot wedge export
-- **@microsoft/managed-apps** — the connector runtime for an app that carries a
-  data-source binding (Dataverse, SharePoint, Excel, Office 365, SQL, …)
+Mordecai is private to you, the Manager. Your Crawlers don't see it unless you choose to share
+something with them.
 
-## Scripts
+## What you can do
 
-| Script | What it does |
-|--------|--------------|
-| `bun run check` | Type-check (`tsc`) + Vite build dry-run + ESLint — the required gate before commit |
-| `bun run typecheck` | Type-check only (`tsc -p tsconfig.app.json --noEmit`) — the cheap gate the app-builder agent runs before hand-back |
-| `bun run lint` | ESLint only |
-| `bun run dev` | Vite dev server (managed externally by the runtime — do not run by hand) |
-| `bun run build` | Production build (`vite build`) — no type-check |
-| `bun run preview` | Preview a production build |
+| Page | What it's for |
+|---|---|
+| **Party** | The whole Party at a glance, or one Guild: what needs you this week, Connect season readiness, the Party's strengths and blind spots, the strongest pairings, and a PDF of it all. |
+| **Crawlers** | A character sheet for each person: their ranked themes, how to lead and coach them, their growth path and Quest (growth goal), Duel (1:1) prep and private notes, and Connect prep. Email a person their own sheet in plain words. |
+| **Tactics** | Help for one leadership moment: who should take this work, a coaching conversation, feedback, friction between two people, a decision check, rolling out a change, a care check, welcoming someone new, and your own leadership. |
+| **Encounters** | Exercises the whole Party does together. **Boss Rooms (scenario voting)**: everyone votes privately on the strengths a common situation calls on, talks it through and votes again. **Battle kit (meetings)**: meeting exercises with a facilitator and suggested pairs. |
+| **Guilds** | Groups inside your Party, from your org chart or formed by you for an account, pod or project. Pick a Guild to focus the whole app on it. |
+| **Alliances** | Pairs whose strengths complement each other, with an email to introduce them and a log to check in on how it's going. |
+| **Handoff guide** | A guide to your Party for a new manager or a partner. It includes only people who agreed to share, and never your private notes. |
+| **Player's handbook** | How CliftonStrengths, Microsoft's leadership principles and the dungeon fit together, plus the glossary and version history. |
 
-## Project layout
+The footer of every page shows the version and **What's new**. Pages with new features carry a **New**
+tag for two weeks after an update.
 
-```
-src/
-  App.tsx        routes + providers
-  main.tsx       entry point
-  index.css      Tailwind + design tokens (oklch)
-  routes.tsx     route + nav manifest (add a page here)
-  components/    app-shell, PDF target export button, error-boundary, confirm-dialog, protected spatial-map, states, page-section + ui/ (shadcn, pre-installed)
-  hooks/         reusable hooks (use-mobile, use-confirm)
-  lib/           cn(), query-client, PDF Blob helper, store (zustand), safe-url, console capture, protected spatial tile bytes, Cowork parent transport
-  pages/         route-level screens (home, not-found)
-  types/         fixed parent-frame message contract
-generated/       typed connector client, present only when the app carries a binding (do not edit)
-```
+## What you need
 
-`src/components/spatial-map.tsx` is the generated-app public map module. Its
-Leaflet-derived tile scheduler is internal to the protected component and is
-not an app-authored or public imperative surface.
+- **Microsoft 365 for work or school.** Mordecai keeps its files in your OneDrive, reads names and your
+  org chart from the directory, and reads upcoming Duels (1:1s) from your Outlook calendar.
+- **CliftonStrengths reports** for the people you lead, Top 5 or All 34. A Gallup report PDF imports
+  directly, or you can type the themes in.
+- **For Boss Rooms:** a Microsoft Form you own, which collects the votes. Mordecai walks you through
+  setting it up once. A SharePoint list or the form's Excel workbook also work.
+- **Optional:** Gestalt, a companion agent in Microsoft 365 Copilot (see below).
 
-Path alias: `@/` → `src/`.
+## Getting started
 
-## Agent instructions
+1. **Open Mordecai.** It saves everything in a folder in your OneDrive called
+   *Team Strengths Tracker*.
+2. **Add your Crawlers.** On the Crawlers page, import each person's Gallup report PDF or type their
+   themes. Names and emails come from the directory.
+3. **Look at your Party.** The Party page fills in as Profiles arrive. **Level** shows how much of the
+   Party has a Profile so far.
+4. **Plan your week.** *This week* on the Party page lists upcoming Duels (1:1s), notes that are due
+   and Quest check-ins.
+5. **When you're ready, run a Boss Room** from Encounters. Set it up once, then run Sessions with the
+   whole Party or one Guild.
 
-The build/iterate rules an agent needs at the per-app level — stack conventions, the Tailwind v4
-cheat-sheet, structure, and a one-line Capability controls list (each control's full how-to lives in the App
-Builder skill, so it stays current after the app is created) — live in **[AGENTS.md](./AGENTS.md)**, with the
-OKLCH presets in its sibling **[THEMING.md](./THEMING.md)** (read on a turn-1 build or recolor/restyle). The file
-format is agent-agnostic — any coding agent (Claude Code, Codex, Cursor, …) reads these, and there is
-intentionally no `CLAUDE.md`. Within the App Builder, the subagent that builds and iterates apps is
-additionally governed by its own always-loaded operating rules — the verification loop and the full "what
-not to touch" ban list — which are enforced there and deliberately **not** duplicated into this `AGENTS.md`
-(so this per-app file is intentionally not a self-sufficient contract for an external agent running outside
-the harness).
+## Your data and privacy
 
-## Live data
+- **Everything stays in your OneDrive.** Mordecai keeps its files as plain JSON in your
+  *Team Strengths Tracker* folder. Mordecai has no database of its own.
+- **Private means only you.** Private items never appear on a shared screen, in a download, an
+  email, the Handoff guide or Gestalt's files. That covers your Duel notes, readiness, paths and
+  recognition.
+- **Boss Room votes stay between each person and you.** Only totals leave your view: points for each
+  strength, the domain split, agreement and shift. Never who voted what. **Presenting mode** keeps
+  names and private details off the screen while you run a Session.
+- **"Why" lines are yours to delete.** People can add a line about why they voted the way they did.
+  Mordecai keeps those lines privately until you delete them, and the Private export leaves them out
+  unless you choose to include them.
+- **People can see their own record.** A Crawler may see their own Boss Rooms record and add a note,
+  so you can look at it together in a Duel (1:1).
+- **Gallup PDFs are read on your device** and never uploaded.
+- **Copilot drafts are a round trip you control.** For Raids, Mordecai copies a packet for
+  you to paste into Copilot, then checks what comes back before you import it.
 
-An app that carries a data-source binding has its typed client in `generated/` and its
-connection reference in `ms.config.json`; the app-data-connectivity skill governs how the agent
-consumes them. Both are managed only by the runtime's typed `appbuilder-DataSourceAdd`,
-`appbuilder-DataSourceRefresh` and `appbuilder-DataSourceRemove` tools (a connector's actions, or one
-table of any tabular connector — SharePoint list, SQL table, Dataverse table; only a SQL stored
-procedure as a data source is not offered) — never by a command in this image or by hand. An
-unbound Spatial request fails closed without generating app code. For any other source the app is
-not bound to and cannot bind, the agent builds with realistic sample data, identifies each affected
-dataset or entity as sample-backed in authoring chat only, and adds no sample/demo/mock/test-data
-provenance copy or UI treatment to the app.
+## Gestalt, your companion agent
 
-## Notes
+Gestalt is an optional companion agent in Microsoft 365 Copilot, built in Copilot Studio. It reads the
+files in your folder and leaves **Loot boxes** (suggestions) for you to claim or toss. Nothing it
+suggests takes effect until you claim it. **Ask Gestalt** in the top bar opens a chat with it, or a
+link to it in Microsoft 365 Copilot when the app can't reach it directly.
 
-- This template is **in-memory by default** — a refresh resets app state.
-- `node_modules/` is baked into the orchestrator image and bind-mounted read-only; dependencies are not
-  installed or patched per session.
+Gestalt is never allowed to open your Boss Room Session details or your private notes. Mordecai
+keeps a rulebook file in the folder that tells Gestalt what it may read and write, and rewrites it
+whenever its features change.
+
+## Words you'll see
+
+| In Mordecai | Means |
+|---|---|
+| Party | Everyone you lead |
+| Guild | A group inside the Party |
+| Crawler | One person in the Party |
+| Profile | A person's ranked CliftonStrengths themes |
+| Class | The domain a person leads with |
+| Duel (1:1) | A one-on-one with you |
+| Battle (meeting) | A meeting of the Party |
+| Quest | A growth goal a person leads with one of their top themes |
+| Alliance | A partnership between two people whose strengths complement each other |
+| Boss Room | A common work situation the Party votes on and talks through |
+| Raid | A Boss Room played out as a decision tree, with the boss reacting to the Party's choices |
+| Loot box | A suggestion from Gestalt |
+
+The full glossary is in the app's **Player's handbook** and in [GLOSSARY.md](GLOSSARY.md).
+
+## Help and feedback
+
+Found something wrong, or have an idea? [Open an issue](../../issues/new/choose). Please describe
+the problem without pasting anyone's real report, name or "why" text.
+
+## For developers
+
+How to build, test and change Mordecai is in [CONTRIBUTING.md](CONTRIBUTING.md).
