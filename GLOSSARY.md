@@ -1,6 +1,6 @@
 # Mordecai
 
-A strengths-based leadership playbook for managers, built from each person's CliftonStrengths report and Microsoft's leadership model, told in the language of a dungeon crawl. The game word comes first; the plain word follows in parentheses.
+A strengths-based leadership playbook for managers, built from each person's CliftonStrengths report and their company's leadership model, told in the language of a dungeon crawl. The game word comes first; the plain word follows in parentheses.
 
 ## People and groups
 
@@ -65,17 +65,18 @@ The three effects of a Synergy or Alliance synergy: what the pair does at its be
 ## Leadership
 
 **Principle**:
-One of Microsoft's three leadership principles: create clarity, generate energy, deliver success.
+One of the leadership principles of the Manager's company. At Microsoft: create clarity, generate energy and deliver success.
 
 **Proficiency**:
-One of the nine leadership practices, as carried by a Crawler's Themes.
+One of the leadership practices behind a **Principle**, as carried by a Crawler's Themes. At Microsoft: nine, three per Principle.
 _Avoid_: Practice (in the app), competency, skill
 
 **Strongest principle**:
 The Principle a Crawler's Proficiencies add up to most.
 
-**Model · Coach · Care**:
-The three things a Manager does each week; the frame for Lead this week.
+**Manager expectations**:
+What the company expects a Manager to do each week; the frame for Lead this week. At Microsoft: Model · Coach · Care.
+_Avoid_: Model · Coach · Care (as the term)
 
 **Flex**:
 How the Manager adjusts for one Crawler, given both of their Themes.
@@ -136,17 +137,26 @@ A meeting of the Party or a Guild.
 _Avoid_: Team meeting, sync
 
 **Circles of impact**:
-Solo (individual impact), Assist (contributing to others' success) and Combo (building on others' work); how recognition and Connect prep are sorted. Mentoring is always Assist.
+The company's ways of sorting impact, used for recognition and **Performance conversation** prep. At Microsoft: Solo (individual impact), Assist (contributing to others' success) and Combo (building on others' work); mentoring is always Assist.
 
 **Combo**:
 Only the third circle of impact: building on others' work.
 _Avoid_: Using Combo for Alliance synergies
 
-**Connect**:
-Microsoft's periodic performance conversation; Mordecai only helps prepare for it.
+**Performance conversation**:
+The company's periodic performance conversation; Mordecai only helps prepare for it. At Microsoft: Connect.
+_Avoid_: Connect (as the term), review
 
-**Connect season**:
-The six weeks before the Manager's next Connect.
+**Performance season**:
+The weeks before the Manager's next **Performance conversation**. At Microsoft: Connect season, six weeks.
+_Avoid_: Connect season (as the term)
+
+**Support referral**:
+Where the Manager points a Crawler for free, confidential support for them and their family. At Microsoft: Microsoft CARES.
+_Avoid_: CARES (as the term)
+
+**Culture and values**:
+The culture and values the company states, which the Manager's decision checks draw on. At Microsoft: One Microsoft and its values.
 
 **Adventure log**:
 Everything that happened with one Crawler, newest first: Duels, recognition by circle, and Path, Readiness and Quest changes. Private.
