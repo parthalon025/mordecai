@@ -17,11 +17,7 @@ import { FIT_TOP, isNatural } from "@/lib/ranks";
 
 const rankOf = (p: Person, theme: string) => p.themes.find((t) => t.theme === theme)?.rank;
 const lead = (p: Person): Domain => p.dominantDomains[0] ?? p.themes[0]?.domain ?? "Strategic Thinking";
-const EXPECTATIONS = COMPANY_MODEL.managerExpectations ?? [];
-const REFERRAL = COMPANY_MODEL.supportReferral;
-
-/** The company's Support referral line, or "" when it has none. */
-export const CARES_LINE = REFERRAL?.line ?? "";
+const EXPECTATIONS = fromModel((m) => m.managerExpectations ?? []);
 export const URGENT_LINE = "If someone may be in danger, contact local emergency services right away.";
 
 /* ---------- Manager expectations (Model · Coach · Care) ---------- */
@@ -30,11 +26,9 @@ export const URGENT_LINE = "If someone may be in danger, contact local emergency
 export type Pillar = string;
 
 /** The Manager expectations, each with its formal practices. */
-export const PILLARS: { id: Pillar; label: string; ask: string }[] = EXPECTATIONS.map((x) => ({
-  id: x.id,
-  label: x.label,
-  ask: x.practices.map((p) => p.label).join(" · "),
-}));
+export const PILLARS: { id: Pillar; label: string; ask: string }[] = fromModel((m) =>
+  (m.managerExpectations ?? []).map((x) => ({ id: x.id, label: x.label, ask: x.practices.map((p) => p.label).join(" · ") })),
+);
 
 /** What each crawler most needs to see you do, by the domain they lead with. */
 const MODEL_FOR: Record<Domain, string[]> = {
@@ -376,7 +370,7 @@ export const DECISION_STEPS = [
 ];
 
 /** The company's culture and values as a final check on a decision. */
-export const LENSES: { label: string; text: string }[] = COMPANY_MODEL.cultureAndValues?.lenses ?? [];
+export const LENSES: { label: string; text: string }[] = fromModel((m) => m.cultureAndValues?.lenses ?? []);
 
 export const UNDER_PRESSURE = [
   "Observe: what's actually happening, beyond what we fear?",
@@ -425,21 +419,22 @@ export const ENERGY_PRACTICES = [
   { area: "Purpose", practice: "Connect the work to customers and to what each person cares about." },
 ];
 
-export const CARE_STEPS = [
+/** Care steps, with the company's Support referral line when it has one. */
+export const CARE_STEPS: string[] = fromModel((m) => [
   "Ask privately: \"How are you doing, really?\" Then listen without fixing.",
   "Ask what would help, and adjust workload, deadlines or priorities where you can.",
   "Follow up within a week, and keep what they share confidential.",
-  ...(CARES_LINE ? [CARES_LINE] : []),
+  ...(m.supportReferral ? [m.supportReferral.line] : []),
   URGENT_LINE,
-];
+]);
 
 /* ---------- Your leadership (the manager's own strengths) ---------- */
 
 /** The weekly self-check: one question per principle, then one per Manager expectation. */
-export const LEADER_CHECKS: { label: string; text: string }[] = [
-  ...PRINCIPLES.map((p) => ({ label: p.label, text: p.check })),
-  ...EXPECTATIONS.map((x) => ({ label: x.label, text: x.check })),
-];
+export const LEADER_CHECKS: { label: string; text: string }[] = fromModel((m) => [
+  ...m.principles.map((p) => ({ label: p.label, text: p.check })),
+  ...(m.managerExpectations ?? []).map((x) => ({ label: x.label, text: x.check })),
+]);
 
 /** Staying a player-coach without becoming the bottleneck. */
 export const PLAYER_COACH = [
@@ -565,7 +560,7 @@ export function ownLoad(me: Person | undefined): string[] {
     "Supporting people through uncertainty while making hard calls is heavy. Talk it through with your manager or a peer.",
     ...(d ? [SELF_PRESSURE[d]] : []),
     "Kindness and clear expectations go together; caring doesn't mean carrying it all.",
-    ...(REFERRAL ? [`${REFERRAL.program} offers free, confidential support to managers too.`] : []),
+    ...(COMPANY_MODEL.supportReferral ? [`${COMPANY_MODEL.supportReferral.program} offers free, confidential support to managers too.`] : []),
   ];
 }
 
@@ -640,8 +635,8 @@ export function teamMcc(x: TeamMccInput): Record<Pillar, string[]> {
     care.push(`Ask ${who} what they want next: Specialist (deeper expertise), Leader (informal leadership) or Guide (people management).`);
   }
   care.push(
-    REFERRAL
-      ? `Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${REFERRAL.program}.`
+    COMPANY_MODEL.supportReferral
+      ? `Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${COMPANY_MODEL.supportReferral.program}.`
       : "Ask each crawler \"How are you doing, really?\", and listen before you fix.",
   );
   return { model: model.slice(0, 2), coach: coach.slice(0, 3), care: care.slice(0, 4) };

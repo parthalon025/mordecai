@@ -40,8 +40,8 @@ export function otherPrinciplesCount(): string {
 
 /* ---------- Manager expectations: what people managers add ---------- */
 
-export const MANAGER_PRACTICES: Record<string, { label: string; how: string }[]> = Object.fromEntries(
-  (COMPANY_MODEL.managerExpectations ?? []).map((x) => [x.id, x.practices]),
+export const MANAGER_PRACTICES: Record<string, { label: string; how: string }[]> = fromModel((m) =>
+  Object.fromEntries((m.managerExpectations ?? []).map((x) => [x.id, x.practices])),
 );
 
 /* ---------- Reading strengths as practices ---------- */

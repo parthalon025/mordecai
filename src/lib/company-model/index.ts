@@ -22,7 +22,7 @@ export {
   type ProficiencyFit,
   type SupportReferral,
 } from "@/lib/company-model/model";
-export type { CircleFocus, CompanyModelData } from "@/lib/company-model/types";
+export type { CircleData, CircleFocus, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model/types";
 
 function fromFile(raw: unknown): CompanyModel {
   const read = readCompanyFile(raw);

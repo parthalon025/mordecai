@@ -1,6 +1,6 @@
 import { readCompanyFile, runOnCompanyModel, type CompanyFile, type CompanyModel } from "@/lib/company-model";
 import { siteUrl } from "@/lib/boss-sources";
-import { isNotFound, lookupFile, mutateJson, readFile, readJson, readSharePointFile, writeText } from "@/lib/drive";
+import { isNotFound, lookupFile, mutateJson, readFile, readJson, readSharePointFile, writeSharePointFile, writeText } from "@/lib/drive";
 import { SETTINGS_PATH } from "@/lib/insights-store";
 import { payloadText } from "@/lib/payload";
 import { ROSTER_PATH } from "@/lib/roster";
@@ -111,6 +111,57 @@ export async function loadCompany(): Promise<CompanyLoad> {
   if (problems.length) return setup(location, "Your company file has problems, so Mordecai can't start from it yet. Send these to your Company admin:", problems);
   if (isNotFound(res.error)) return setup(location, `There's no company file at ${location.path} on ${location.site}. Check the site and path with your Company admin.`);
   return setup(location, "Mordecai couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.");
+}
+
+/** The location recorded in the Manager's settings file, or null when none is recorded. */
+export async function recordedCompanyLocation(): Promise<CompanyLocation | null> {
+  const settings = await readJson<Record<string, unknown> | null>(SETTINGS_PATH, null);
+  return locationOf(settings?.company);
+}
+
+export type CompanyFileOpen =
+  /** The file as it is, for editing: it may not match the format yet, and `problems` says where. */
+  | { status: "opened"; draft: CompanyFile; problems: string[] }
+  /** Nothing to edit: why, in one sentence. */
+  | { status: "unavailable"; problem: string };
+
+/**
+ * Opens the company file for the Company admin's editor. A file with problems still opens, listing them
+ * as every app reads them on load, so the Company admin can fix it; a file that isn't a JSON object can't.
+ */
+export async function openCompanyFile(location: CompanyLocation): Promise<CompanyFileOpen> {
+  const res = await readSharePointFile(location.site, location.path);
+  if (!res.success) {
+    if (isNotFound(res.error)) return { status: "unavailable", problem: `There's no company file at ${location.path} on ${location.site}. Check the site and path.` };
+    return { status: "unavailable", problem: "Mordecai couldn't reach SharePoint to open the company file. Try again in a moment." };
+  }
+  const text = asText(res.data);
+  const read = readCompanyFile(text);
+  if (read.ok) return { status: "opened", draft: read.file, problems: [] };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch {
+    raw = null;
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { status: "unavailable", problem: read.problems[0] };
+  return { status: "opened", draft: raw as CompanyFile, problems: read.problems };
+}
+
+export type CompanyFileSave ={ saved: true } | { saved: false; problems: string[] };
+
+/**
+ * The Company admin's save: checks the edited file with the same reader every app runs on load, and
+ * writes it to its SharePoint location only when it has no problems. Managers' apps read it on their next
+ * start.
+ */
+export async function saveCompanyFile(location: CompanyLocation, draft: unknown): Promise<CompanyFileSave> {
+  const read = readCompanyFile(draft);
+  if (!read.ok) return { saved: false, problems: read.problems };
+  const res = await writeSharePointFile(location.site, location.path, `${JSON.stringify(draft, null, 2)}\n`);
+  if (res.success) return { saved: true };
+  console.error("company file save failed", res.error);
+  return { saved: false, problems: ["Mordecai couldn't save the company file to SharePoint. Check that you can edit the file there, then try again."] };
 }
 
 function ready(file: CompanyFile, model: CompanyModel, from: "SharePoint" | "last good copy", problems: string[]): CompanyLoad {

@@ -24,6 +24,8 @@ The schema states shape only. The reader (`src/lib/company-model/company-file.ts
 
 Where it lives (ADR 0012): a SharePoint location the Company admin owns, Read for Managers. Each Manager's `team-settings.json` records it once as `company: { site, path }`, and `src/lib/company-store.ts` (`loadCompany`) reads it on every app start, keeping the last good copy as `company-file.json` in the Manager's folder. A file with problems never replaces that copy.
 
+Three ways to make it, all giving the same file: by hand in this format; the Company admin's company file screen (`/company`, `src/components/strengths/company-file-editor.tsx`), which opens the file from its location (`openCompanyFile`), lists every problem as the reader words it while you edit, and saves it back only when it has none (`saveCompanyFile`); and an AI draft (spec #6).
+
 Files:
 
 - Microsoft's company file: `src/lib/company-model/microsoft.company.json`.

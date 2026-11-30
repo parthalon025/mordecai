@@ -11,8 +11,7 @@ import { principleNames } from "@/lib/practices";
 import { countWord } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
-const EVERY_PRINCIPLE = principleNames("or") ?? `one of ${COMPANY_MODEL.principles.length}`;
-const PRACTICE_COUNT = COMPANY_MODEL.proficiencies.length;
+const everyPrinciple = () => principleNames("or") ?? `one of ${COMPANY_MODEL.principles.length}`;
 
 export interface ReleaseItem {
   title: string;
@@ -227,7 +226,11 @@ export const RELEASES: Release[] = [
     items: [
       {
         title: "Leadership proficiencies",
-        text: `Which of the ${PRACTICE_COUNT ? `${countWord(PRACTICE_COUNT)} leadership practices` : `${countWord(COMPANY_MODEL.principles.length)} leadership principles`} each crawler's strengths tend to carry, and their strongest principle: ${EVERY_PRINCIPLE}.`,
+        // A getter, so it names the Principles of the model the app runs on.
+        get text() {
+          const n = COMPANY_MODEL.proficiencies.length;
+          return `Which of the ${n ? `${countWord(n)} leadership practices` : `${countWord(COMPANY_MODEL.principles.length)} leadership principles`} each crawler's strengths tend to carry, and their strongest principle: ${everyPrinciple()}.`;
+        },
         to: "/people",
       },
       {

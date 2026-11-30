@@ -1,4 +1,4 @@
-import { COMPANY_MODEL, type Circle } from "@/lib/company-model";
+import { COMPANY_MODEL, fromModel, type Circle } from "@/lib/company-model";
 import { naturalPractices, practiceFits, principleNames } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
@@ -117,7 +117,8 @@ const PATH_DEFS: PathDef[] = [
   },
 ];
 
-export const PATHS: LeadPath[] = PATH_DEFS.map(linked);
+/** Each Path, its moves linked to the Proficiencies of the model the app runs on. */
+export const PATHS: LeadPath[] = fromModel(() => PATH_DEFS.map(linked));
 
 export const PATH_NOTE = "A development conversation, not a rating. Every path is valued equally, and exploring one doesn't promise a role.";
 
@@ -240,9 +241,9 @@ export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme:
 export type CircleId = string;
 
 /** The company's circles of impact, in order; none when it has none. */
-export const CIRCLES: Circle[] = COMPANY_MODEL.circlesOfImpact?.circles ?? [];
+export const CIRCLES: Circle[] = fromModel((m) => m.circlesOfImpact?.circles ?? []);
 
-export const CIRCLE_IDS = CIRCLES.map((c) => c.id);
+export const CIRCLE_IDS: CircleId[] = fromModel((m) => (m.circlesOfImpact?.circles ?? []).map((c) => c.id));
 
 /** "Assist (contributing to others' success)". */
 export function circleName(id: CircleId): string {

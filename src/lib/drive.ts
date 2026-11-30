@@ -109,14 +109,27 @@ export function createMemoryDrive(initial: Record<string, string | object> = {})
   return drive;
 }
 
-/** Reading a file in a SharePoint document library the Manager may only read. Mordecai never writes there. */
+/**
+ * Files in a SharePoint document library: the company file. Managers may only read it; only the Company
+ * admin's editor writes it, as the person who owns the location.
+ */
 export interface SharePointFiles {
   /** A file's content by its site address and its path within the site. */
   readByPath(site: string, path: string): Promise<DriveResult<unknown>>;
+  /** Replaces a file's content by site and path, creating the file when it isn't there yet. */
+  writeByPath(site: string, path: string, body: string): Promise<DriveResult<unknown>>;
 }
 
 export const connectorSharePoint: SharePointFiles = {
   readByPath: (site, path) => SharePointService.GetFileContentByPath(site, path, false),
+  async writeByPath(site, path, body) {
+    const meta = await SharePointService.GetFileMetadataByPath(site, path);
+    const id = meta.success ? meta.data?.Id : undefined;
+    if (id) return SharePointService.UpdateFile(site, id, body);
+    if (meta.success || !isNotFound(meta.error)) return { success: false, error: meta.error };
+    const { folder, name } = split(path);
+    return SharePointService.CreateFile(site, folder, name, body);
+  },
 };
 
 let sharePoint: SharePointFiles = connectorSharePoint;
@@ -146,8 +159,18 @@ export function createMemorySharePoint(initial: Record<string, string | object> 
       const k = `${site}|${path}`;
       return files.has(k) ? { success: true, data: files.get(k) } : { success: false, error: NOT_FOUND };
     },
+    async writeByPath(site, path, body) {
+      if (sp.down) return { success: false, error: { status: 503, message: "SharePoint can't be reached." } };
+      files.set(`${site}|${path}`, body);
+      return { success: true };
+    },
   };
   return sp;
+}
+
+/** Writes a SharePoint file by site and path (only the Company admin's editor), in the connector's result shape. */
+export function writeSharePointFile(site: string, path: string, body: string): Promise<DriveResult<unknown>> {
+  return sharePoint.writeByPath(site, path, body);
 }
 
 /** A SharePoint file's raw content by site and path, in the connector's result shape. */

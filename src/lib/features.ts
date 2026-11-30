@@ -115,8 +115,18 @@ export const FEATURES: Feature[] = [
   {
     page: "Footer",
     path: "(bottom of every page)",
-    what: "The app's version number, What's new, the Player's handbook and the creator.",
+    what: "The app's version number, What's new, the Player's handbook, the company file and the creator.",
     parts: ["What's new opens by itself after an update and lists every release since the version you last used.", "Pages with new features carry a New tag in the navigation for two weeks after an update."],
+  },
+  {
+    page: "Company file",
+    path: "/company",
+    what: "For the Company admin: the company file, which holds the company's leadership model and the Skins its Managers may use.",
+    parts: [
+      "Open it from its SharePoint location; edit Principles, Proficiencies, Themes, the optional parts and the allowed Skins.",
+      "Every problem is listed in plain words as you edit, the same way every Manager's app checks the file when it loads. A file with problems is never saved.",
+      "Save it back to SharePoint: Managers' apps use it from their next start.",
+    ],
   },
   {
     page: "Player's handbook",

@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { Building2, ClipboardCopy, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
@@ -7,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorState, LoadingState } from "@/components/states";
 import { PageSection } from "@/components/page-section";
+import { CompanyFileEditor } from "@/components/strengths/company-file-editor";
 import { useCompany, useRecordCompanyLocation } from "@/hooks/use-company";
 import type { CompanyLocation } from "@/lib/company-store";
 
@@ -14,7 +16,7 @@ import type { CompanyLocation } from "@/lib/company-store";
 // last good copy). A Manager whose app has never loaded one sees the setup screen instead.
 
 const POLICY_NOTE =
-  "Your organization doesn't let apps create sites, upload files or set permissions, so your Company admin sets the location up by hand. Mordecai only ever reads the file.";
+  "Your organization doesn't let apps create sites or set permissions, so your Company admin sets the location up by hand. Managers' apps only ever read the file; only the Company admin edits it.";
 
 /** Guided steps for the Company admin (ADR 0005): Managers get read access only. */
 const ADMIN_STEPS = [
@@ -108,15 +110,26 @@ function CompanySetup({ location, missing, problems }: { location: CompanyLocati
             <li key={s}>{s}</li>
           ))}
         </ol>
+        <p className="text-sm">
+          Are you the Company admin?{" "}
+          <Link to="/company" className="font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+            Open the company file to edit it
+          </Link>
+          .
+        </p>
       </PageSection>
       <Toaster theme="dark" />
     </main>
   );
 }
 
-/** Renders the app once a company file has loaded; until then, loading, or the setup screen. */
+/**
+ * Renders the app once a company file has loaded; until then, loading, or the setup screen. The Company
+ * admin's editor shows on its own before then, so a file with problems can be fixed from here.
+ */
 export function CompanyGate({ children }: { children: ReactNode }) {
   const company = useCompany();
+  const { pathname } = useLocation();
   if (company.isPending)
     return (
       <div className="mx-auto w-full max-w-2xl px-4 py-10">
@@ -135,6 +148,14 @@ export function CompanyGate({ children }: { children: ReactNode }) {
         }
       />
     );
-  if (company.data.status === "setup") return <CompanySetup {...company.data} />;
+  if (company.data.status === "setup")
+    return pathname === "/company" ? (
+      <main className="flex-1">
+        <CompanyFileEditor />
+        <Toaster theme="dark" />
+      </main>
+    ) : (
+      <CompanySetup {...company.data} />
+    );
   return children;
 }

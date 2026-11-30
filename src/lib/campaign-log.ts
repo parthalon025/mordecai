@@ -73,7 +73,7 @@ export function logSummary(items: LogItem[]): LogSummary {
 /* ---------- Connect season ---------- */
 
 /** Days before a Connect when prep shows up across the app: the company's Performance season. */
-export const SEASON_DAYS = (COMPANY_MODEL.performanceConversation?.seasonWeeks ?? 0) * 7;
+export const seasonDays = () => (COMPANY_MODEL.performanceConversation?.seasonWeeks ?? 0) * 7;
 const PERIOD_DAYS = 182;
 
 export interface ConnectSeason {
@@ -86,7 +86,7 @@ export interface ConnectSeason {
 
 export function connectSeason(connectDate: string, lastConnectDate: string, today: string): ConnectSeason {
   const daysLeft = connectDate ? daysSince(today, connectDate) : null;
-  const inSeason = daysLeft !== null && daysLeft >= 0 && daysLeft <= SEASON_DAYS;
+  const inSeason = daysLeft !== null && daysLeft >= 0 && daysLeft <= seasonDays();
   const periodStart = lastConnectDate || addDays(connectDate || today, -PERIOD_DAYS);
   return { next: connectDate, daysLeft, inSeason, periodStart };
 }
