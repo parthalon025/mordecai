@@ -1,7 +1,7 @@
 import { formatDate, type DevelopmentPlan } from "@/lib/development";
 import { lastDate, notesFor, openFollowUps, type PersonNotes } from "@/lib/manager-notes";
 import { daysSince } from "@/lib/playbook";
-import { COMPANY_MODEL } from "@/lib/company-model";
+import { performanceConversation } from "@/lib/company-model";
 import { dueIn } from "@/lib/text";
 import { firstName, isPartialProfile, type Pairing, type Person } from "@/lib/roster";
 
@@ -81,7 +81,7 @@ export function thisWeek(
 ): WeekItem[] {
   const items: WeekItem[] = [];
   const weekEnd = addDays(today, 7);
-  const perf = COMPANY_MODEL.performanceConversation;
+  const perf = performanceConversation();
   if (perf && extras.connect && extras.connect.needPrep.length) {
     const { daysLeft, needPrep } = extras.connect;
     const n = needPrep.length;

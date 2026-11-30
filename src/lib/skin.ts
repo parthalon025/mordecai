@@ -125,9 +125,23 @@ export interface Skin {
 
 export const DUNGEON: Skin = { id: "dungeon", name: "Dungeon", words: DUNGEON_WORDS, labels: DUNGEON_LABELS, look: DUNGEON_LOOK, flourishes: DUNGEON_FLOURISHES };
 
+/** Every Skin built into the app, besides Plain. */
+export const BUILT_IN_SKINS: readonly Skin[] = [DUNGEON];
+
+/** Plain, the Skin with no game layer: always allowed, whatever the company file lists. */
+export const PLAIN = { id: "plain", name: "Plain" } as const;
+
 /** The Skin the Manager sees. */
 export function activeSkin(): Skin {
   return DUNGEON;
+}
+
+/** A Skin without flourishes has these: every list and record empty. */
+const NO_FLOURISHES = { classes: {}, achievements: {}, quips: [], dice: [], announcer: {}, boss: {} } as unknown as Flourishes;
+
+/** The flourishes of the Skin in use, or empty ones when it has none. Only read while Dungeon extras are on, which a Skin without flourishes never is. */
+export function skinFlourishes(): Flourishes {
+  return activeSkin().flourishes ?? NO_FLOURISHES;
 }
 
 /** The Dungeon extras switch: a Skin's flourishes while it is on, none while it is off or when the Skin has none. */
@@ -147,7 +161,7 @@ export interface WordOptions {
 const lowerFirst = (w: Word, s: string) => (w.proper ? s : s.charAt(0).toLowerCase() + s.slice(1));
 
 /** "Duel", "Duels", "duel (1:1)", "Battles (meetings)". */
-export function word(term: TermId, opts: WordOptions = {}, skin: Skin = DUNGEON): string {
+export function word(term: TermId, opts: WordOptions = {}, skin: Skin = activeSkin()): string {
   const w = skin.words[term];
   const p = PLAIN_WORDS[term];
   const pick = (x: Word) => (opts.many ? x.many : x.one);

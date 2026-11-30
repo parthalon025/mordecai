@@ -1,4 +1,4 @@
-import { FIT_TOP, weight } from "@/lib/ranks";
+import { fitRank, weight } from "@/lib/ranks";
 import type { Person } from "@/lib/roster";
 import type {
   CircleData,
@@ -88,21 +88,16 @@ export interface CompanyModel {
 /** How many Principles a leadership screen shows before "show more". */
 export const SHOWN_FIRST = 3;
 
-const known = (p: Person, theme: string) => {
-  const r = p.themes.find((t) => t.theme === theme)?.rank;
-  return r && r <= FIT_TOP ? r : undefined;
-};
-
 /** The Crawler's known Themes among these, strongest first, and their summed weight. */
 function fitOf(p: Person, themes: string[]): { themes: string[]; score: number } {
   const hits = themes
-    .map((t) => ({ t, r: known(p, t) }))
+    .map((t) => ({ t, r: fitRank(p, t) }))
     .filter((x): x is { t: string; r: number } => !!x.r)
     .sort((a, b) => a.r - b.r);
   return { themes: hits.map((h) => h.t), score: hits.reduce((s, h) => s + weight(h.r), 0) };
 }
 
-const rankOf = (p: Person, theme: string) => known(p, theme) ?? Infinity;
+const rankOf = (p: Person, theme: string) => fitRank(p, theme) ?? Infinity;
 
 export function companyModel(data: CompanyModelData): CompanyModel {
   const proficiencies = data.principles.flatMap((pr: PrincipleData) => (pr.proficiencies ?? []).map((x) => ({ ...x, principle: pr.id })));

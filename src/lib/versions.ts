@@ -7,11 +7,11 @@
 // history and Gestalt's rulebook all follow from that one entry.
 
 import { COMPANY_MODEL } from "@/lib/company-model";
-import { principleNames } from "@/lib/practices";
+import { principlesInWords } from "@/lib/practices";
 import { countWord } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
-const everyPrinciple = () => principleNames("or") ?? `one of ${COMPANY_MODEL.principles.length}`;
+const everyPrinciple = () => principlesInWords("or", "one of");
 
 export interface ReleaseItem {
   title: string;

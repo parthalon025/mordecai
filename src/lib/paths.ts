@@ -1,5 +1,5 @@
-import { COMPANY_MODEL, fromModel, type Circle } from "@/lib/company-model";
-import { naturalPractices, practiceFits, principleNames } from "@/lib/practices";
+import { COMPANY_MODEL, circlesOfImpact, fromModel, type Circle } from "@/lib/company-model";
+import { naturalPractices, practiceFits, principlesInWords } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
@@ -199,7 +199,7 @@ export function campaign(p: Person, id: PathId): Floor[] {
       days: "Days 1–30",
       title: "Establish a baseline",
       steps: [
-        `Pick one important live outcome, and map it to ${principleNames() ?? `each of the ${COMPANY_MODEL.principles.length} principles`}.`,
+        `Pick one important live outcome, and map it to ${principlesInWords("and", "each of")}.`,
         start
           ? `Start from a strength: ${start.practice.label.charAt(0).toLowerCase()}${start.practice.label.slice(1)}, through their ${start.themes.slice(0, 2).join(" and ")}.`
           : "Start from a strength: ask which of their top themes they want to lead with.",
@@ -255,11 +255,6 @@ export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme:
 
 /** A circle of impact's id, from the Company model. */
 export type CircleId = string;
-
-/** The company's circles of impact, in order; none when it has none. */
-export function circlesOfImpact(): Circle[] {
-  return COMPANY_MODEL.circlesOfImpact?.circles ?? [];
-}
 
 /** "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact)."; "" when the company has none. */
 export function circleLogStep(): string {

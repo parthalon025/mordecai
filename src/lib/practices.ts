@@ -1,5 +1,5 @@
 import { COMPANY_MODEL, fromModel, type Proficiency } from "@/lib/company-model";
-import { FIT_TOP } from "@/lib/ranks";
+import { fitRank } from "@/lib/ranks";
 import type { Person } from "@/lib/roster";
 import { countWord, listOf } from "@/lib/text";
 
@@ -32,6 +32,11 @@ export function principleNames(conj: "and" | "or" = "and"): string | null {
   return all.length <= NAMED_MAX ? listOf(all.map((p) => lowerFirst(p.label)), conj) : null;
 }
 
+/** Every Principle by name or, when there are too many to name, counted after a quantifier: "each of" gives "each of the 16 principles". */
+export function principlesInWords(conj: "and" | "or", quantifier: string): string {
+  return principleNames(conj) ?? `${quantifier} the ${COMPANY_MODEL.principles.length} principles`;
+}
+
 /** How many Principles the company has besides one, in words ("two"), or "" when it has only one. */
 export function otherPrinciplesCount(): string {
   const others = COMPANY_MODEL.principles.length - 1;
@@ -39,11 +44,6 @@ export function otherPrinciplesCount(): string {
 }
 
 /* ---------- Reading strengths as practices ---------- */
-
-const known = (p: Person, theme: string) => {
-  const r = p.themes.find((t) => t.theme === theme)?.rank;
-  return r && r <= FIT_TOP ? r : undefined;
-};
 
 export interface PracticeFit {
   practice: Practice;
@@ -59,7 +59,7 @@ export function practiceFits(p: Person): PracticeFit[] {
 
 /** The practices a person most naturally carries, from the themes on file. */
 export function naturalPractices(p: Person, max = 3): PracticeFit[] {
-  const best = (f: PracticeFit) => known(p, f.themes[0] ?? "") ?? 99;
+  const best = (f: PracticeFit) => fitRank(p, f.themes[0] ?? "") ?? 99;
   return practiceFits(p)
     .filter((f) => f.score > 0)
     .sort((a, b) => b.score - a.score || best(a) - best(b) || PRACTICES.indexOf(a.practice) - PRACTICES.indexOf(b.practice))
@@ -91,7 +91,7 @@ function leadFits(p: Person): LeadFit[] {
 
 /** The ways a Crawler most naturally leads, a flat Principle counting as one, from the themes on file. */
 export function naturalLeadership(p: Person, max = 3): LeadFit[] {
-  const best = (f: LeadFit) => known(p, f.themes[0] ?? "") ?? 99;
+  const best = (f: LeadFit) => fitRank(p, f.themes[0] ?? "") ?? 99;
   return leadFits(p)
     .map((f, i) => ({ f, i }))
     .filter(({ f }) => f.score > 0)

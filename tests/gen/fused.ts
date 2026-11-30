@@ -4,10 +4,11 @@ import { STAGES, TEAMING, teamingPrompts, type TeamStage } from "@/lib/coaching"
 import { exercises, KICKOFF, PATH_NEEDS, SAY_IT_STRAIGHT, STEP_IN, WORK_NEEDS, kickoffFor, onboardingPlan, recommendExercises, allianceNextMove } from "@/lib/playbook";
 import {
   DECISION_STEPS, PLAYER_COACH, PRINCIPLES, READINESS, STANCE, TENSIONS, TRANSFER_JUDGMENT,
-  bringsPrinciple, careAndClarity, connectPrep, leaderChecks, leaderProfile, lenses, pillars, mccForPerson, myTensions, ownLoad, principleScores, teamMcc, teamPrinciples,
+  bringsPrinciple, careAndClarity, connectPrep, leaderChecks, leaderProfile, lenses, pillars, mccForPerson, myTensions, ownLoad, principleScores, teamMcc, principleShares,
 } from "@/lib/leadership";
 import { PRACTICES, naturalPractices, partyPractices, practiceFits, practiceWithThemes } from "@/lib/practices";
-import { circlesOfImpact, PATHS, PATH_NOTE, campaign, campaignQuest, circleGap, circleName, circleTally, pathMoves, pathName, type CircleId, type PathId } from "@/lib/paths";
+import { circlesOfImpact } from "@/lib/company-model";
+import { PATHS, PATH_NOTE, campaign, campaignQuest, circleGap, circleName, circleTally, pathMoves, pathName, type CircleId, type PathId } from "@/lib/paths";
 import { briefing, knowledgeOf } from "@/lib/knowledge";
 import { weight } from "@/lib/playbook";
 import { dominantDomains } from "@/lib/theme-parse";
@@ -165,7 +166,7 @@ for (let trial = 0; trial < 120; trial++) {
     const expect = people.filter((x) => row.practice.themes.some((t) => rankOf(x, t) <= 10)).map((x) => x.name).sort();
     ok(JSON.stringify(row.carriers.map((c) => c.person.name).sort()) === JSON.stringify(expect), `carriers are exact (${size})`);
   }
-  const tp = teamPrinciples(people);
+  const tp = principleShares(people);
   ok(Math.abs(Object.values(tp.share).reduce((a, b) => a + b, 0) - 1) < 1e-9 || people.every((x) => Object.values(principleScores(x)).every((v) => v === 0)), `principle shares sum to 100% (${size})`);
   for (const pr of PRINCIPLES) ok(tp.champions[pr.id].every((c) => pp.some((row) => row.practice.principle === pr.id && row.carriers.some((x) => x.person.name === c.name))), `principle champions carry one of its practices (${size})`);
 

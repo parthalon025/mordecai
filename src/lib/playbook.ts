@@ -3,7 +3,7 @@ import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, type Domain, type Pairi
 import type { TeamStage, TeamingPhase } from "@/lib/coaching";
 import type { ReadinessLevel } from "@/lib/manager-notes";
 import type { PathId } from "@/lib/paths";
-import { COMPANY_MODEL, type Circle } from "@/lib/company-model";
+import { circlesOfImpact, performanceConversation, type Circle } from "@/lib/company-model";
 import { isNatural, weight } from "@/lib/ranks";
 import { countWord } from "@/lib/text";
 
@@ -641,7 +641,7 @@ export function daysSince(date: string, today: string): number {
 }
 
 /** The company's first circle of impact with this focus, if it has one. */
-const circleFor = (focus: Circle["focus"]) => COMPANY_MODEL.circlesOfImpact?.circles.find((c) => c.focus === focus);
+const circleFor = (focus: Circle["focus"]) => circlesOfImpact().find((c) => c.focus === focus);
 
 /** What a Party names for one circle of impact in the circles round, by what the circle asks about. */
 const ROUND_ASK: Record<Circle["focus"], (game: string) => string> = {
@@ -654,9 +654,9 @@ const CIRCLES_ROUND = "circles";
 
 /** The circles round, from the company's circles of impact; none when it has none. */
 function circlesRound(): Exercise | null {
-  const circles = COMPANY_MODEL.circlesOfImpact?.circles ?? [];
+  const circles = circlesOfImpact();
   if (!circles.length) return null;
-  const perf = COMPANY_MODEL.performanceConversation;
+  const perf = performanceConversation();
   const [first, ...rest] = circles;
   const asks = rest.map((c) => ROUND_ASK[c.focus](c.game));
   return {
@@ -685,7 +685,7 @@ export function allianceNextMove(h: Pairing, today: string): { stage: string; mo
   if (age < 60) return { stage: "Settling in", move: "Check in: what's working between you, and one thing to adjust?" };
   const reuse = circleFor("reuse");
   const others = circleFor("others");
-  const perf = COMPANY_MODEL.performanceConversation;
+  const perf = performanceConversation();
   if (age < 120)
     return {
       stage: "Established",

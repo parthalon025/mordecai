@@ -1,6 +1,7 @@
 import { companyModel, type CompanyModel } from "@/lib/company-model/model";
 import type { CircleFocus, CompanyModelData } from "@/lib/company-model/types";
 import { THEME_DOMAIN } from "@/lib/roster";
+import { PLAIN } from "@/lib/skin";
 
 // The company file (`<product>.company/1`, documented in docs/specs/schemas/README.md): one org-wide,
 // read-only JSON document holding the Company model, the Skins a company's Managers may use and the
@@ -35,8 +36,6 @@ const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, 
 type Field = "id" | "name" | "text" | "names" | "themes" | "list" | "part" | "other";
 type Shape = Record<string, Field | `${Field}?`>;
 const FOCUS: string[] = ["own", "others", "reuse"] satisfies CircleFocus[];
-/** Always allowed, whatever the file lists. */
-const PLAIN = "plain";
 /** The most characters an id, a name and a sentence can have. */
 const LIMIT = { id: 40, name: 80, text: 300 } as const;
 
@@ -223,7 +222,7 @@ export function readCompanyFile(raw: unknown): CompanyFileRead {
     }
   });
   const skin = raw.defaultSkin;
-  if (typeof skin === "string" && skin.trim() && skin !== PLAIN && !skins.includes(skin))
+  if (typeof skin === "string" && skin.trim() && skin !== PLAIN.id && !skins.includes(skin))
     c.add(`The default Skin "${skin}" isn't one of "allowedSkins". Plain is always allowed too.`);
   if (raw.model === undefined) c.add('The company file is missing "model".');
   else if (!isObj(raw.model)) c.add('"model" of the company file should be a JSON object.');

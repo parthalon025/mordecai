@@ -19,7 +19,7 @@ import { inviteEmailHtml } from "@/lib/email";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { expectationsFrame } from "@/lib/leadership";
-import { circlesOfImpact } from "@/lib/paths";
+import { circlesOfImpact } from "@/lib/company-model";
 import { countWord } from "@/lib/text";
 
 const STEPS = ["Welcome", "You", "Your party", "Party stage", "Ready"] as const;

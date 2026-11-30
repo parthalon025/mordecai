@@ -30,7 +30,7 @@ import {
   mccForPerson,
   prepWords,
   teamMcc,
-  teamPrinciples,
+  principleShares,
   type LeadColumn,
   type Readiness,
 } from "@/lib/leadership";
@@ -148,7 +148,7 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
   const light = principles.lightest;
   const [allPrinciples, setAllPrinciples] = useState(false);
   const shown = allPrinciples ? [...principles.first, ...principles.rest] : principles.first;
-  const { share } = useMemo(() => teamPrinciples(people), [people]);
+  const { share } = useMemo(() => principleShares(people), [people]);
   const practices = useMemo(() => partyPractices(people), [people]);
   const uncovered = practices.filter((x) => x.carriers.length === 0);
   const partial = people.some((p) => p.themes.length < 10);

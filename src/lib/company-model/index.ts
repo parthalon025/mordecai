@@ -1,5 +1,5 @@
 import { readCompanyFile } from "@/lib/company-model/company-file";
-import type { CompanyModel } from "@/lib/company-model/model";
+import type { Circle, CompanyModel, PerformanceConversation } from "@/lib/company-model/model";
 import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
 
 // The Company model module: one employer's leadership model, read from its company file, answering
@@ -36,6 +36,16 @@ function fromFile(raw: unknown): CompanyModel {
  * worked out when a module first loads still read.
  */
 export let COMPANY_MODEL: CompanyModel = fromFile(MICROSOFT_FILE);
+
+/** The company's Performance conversation (at Microsoft, Connect), or null when its model has none. */
+export function performanceConversation(): PerformanceConversation | null {
+  return COMPANY_MODEL.performanceConversation;
+}
+
+/** The company's Circles of impact, in order; none when its model has none. */
+export function circlesOfImpact(): Circle[] {
+  return COMPANY_MODEL.circlesOfImpact?.circles ?? [];
+}
 
 /** Makes this the model the app runs on. Every later read of COMPANY_MODEL, or of a name made with fromModel, sees it. */
 export function runOnCompanyModel(model: CompanyModel): void {

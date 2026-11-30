@@ -2,12 +2,11 @@
 // SharePoint location on the in-memory SharePoint library. Expected models come from the company files
 // themselves (their Principle labels), and every sentence a Manager reads is written here as a literal.
 import { createMemoryDrive, createMemorySharePoint, setDriveAdapter, setSharePointAdapter } from "@/lib/drive";
-import { COMPANY_MODEL } from "@/lib/company-model";
-import { PRINCIPLES, careSteps, lenses, teamPrinciples } from "@/lib/leadership";
+import { COMPANY_MODEL, circlesOfImpact } from "@/lib/company-model";
+import { PRINCIPLES, careSteps, lenses, principleShares } from "@/lib/leadership";
 import { PRACTICES, PRINCIPLE_DOT } from "@/lib/practices";
 import { PRINCIPLE_IDS } from "@/lib/loot";
 import { seasonDays } from "@/lib/campaign-log";
-import { circlesOfImpact } from "@/lib/paths";
 import { THEME_DOMAIN } from "@/lib/roster";
 import { loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
 import { ROSTER_PATH } from "@/lib/roster";
@@ -47,7 +46,7 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   ok(Object.keys(PRINCIPLE_DOT).join() === "direction,people,results,candor,customers", `each Principle has its colour (got ${Object.keys(PRINCIPLE_DOT).join()})`);
   ok(PRINCIPLE_IDS.join() === "direction,people,results,candor,customers", `Loot boxes check against its Principle ids (got ${PRINCIPLE_IDS.join()})`);
   const kai = { name: "Kai Osei", consentDate: "", dominantDomains: [], themes: ["Command", "Self-Assurance"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
-  ok(teamPrinciples([kai]).lightest === "direction", "a Party's leadership reads the loaded model");
+  ok(principleShares([kai]).lightest === "direction", "a Party's leadership reads the loaded model");
   ok(careSteps().includes("Point them to your employee assistance program for free, confidential support. Listen and help; don't diagnose."), "care steps point to the loaded file's Support referral");
   ok(seasonDays() === 28 && circlesOfImpact().length === 0, "the Performance season is four weeks, with no circles of impact");
   ok(lenses()[0]?.label === "Customers first", "decision checks use the loaded file's culture lenses");

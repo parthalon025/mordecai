@@ -2,9 +2,9 @@ import { DOMAIN_NEEDS, PRESSURE_SIGNS, STYLE_HOW, THEME_COACHING, type Style } f
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { weight } from "@/lib/playbook";
 import { DOMAINS, firstName, type Domain, type Pairing, type Person } from "@/lib/roster";
-import { COMPANY_MODEL, fromModel, type Circle, type Principle } from "@/lib/company-model";
+import { COMPANY_MODEL, circlesOfImpact, fromModel, performanceConversation, type Circle, type Principle } from "@/lib/company-model";
 import { naturalPractices } from "@/lib/practices";
-import { circleName, circlesOfImpact, pathById, pathName, type PathId } from "@/lib/paths";
+import { circleName, pathById, pathName, type PathId } from "@/lib/paths";
 import { FIT_TOP, isNatural } from "@/lib/ranks";
 import { countWord } from "@/lib/text";
 
@@ -235,7 +235,12 @@ export function bringsPrinciple(p: Person): string | null {
   return COMPANY_MODEL.strongestPrinciple(p)?.id ?? null;
 }
 
-export function teamPrinciples(people: Person[]) {
+/**
+ * How a Party's leadership spreads over the Principles: each Principle's share of the Party's summed
+ * Principle scores, the Crawlers whose Strongest principle each one is, and the id of the Principle the
+ * Party carries least.
+ */
+export function principleShares(people: Person[]) {
   const totals: Record<string, number> = Object.fromEntries(PRINCIPLES.map((pr) => [pr.id, 0]));
   const champions: Record<string, Person[]> = Object.fromEntries(PRINCIPLES.map((pr) => [pr.id, [] as Person[]]));
   for (const p of people) {
@@ -293,7 +298,7 @@ export function connectPrep(p: Person, pairings: Pairing[], path?: PathId | null
     }
   };
   return {
-    circles: (COMPANY_MODEL.circlesOfImpact?.circles ?? []).map((c) => ({ id: c.id, title: circleName(c.id), prompts: prompts(c) })),
+    circles: circlesOfImpact().map((c) => ({ id: c.id, title: circleName(c.id), prompts: prompts(c) })),
     questions: [
       "What are you most proud of since we last talked?",
       "Who helped you, and whose success did you help?",
@@ -320,9 +325,9 @@ export interface PrepWords {
 
 /** Null when the company has no Performance conversation: then there's no prep to show. */
 export function prepWords(p: Person): PrepWords | null {
-  const perf = COMPANY_MODEL.performanceConversation;
+  const perf = performanceConversation();
   if (!perf) return null;
-  const n = COMPANY_MODEL.circlesOfImpact?.circles.length ?? 0;
+  const n = circlesOfImpact().length;
   const circles = n ? `${countWord(n)} circles of impact` : "";
   const title = `${perf.name} prep`;
   return {

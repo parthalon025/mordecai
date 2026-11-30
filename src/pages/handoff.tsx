@@ -17,7 +17,7 @@ import { DOMAIN_GAP_MOVE, DOMAIN_NEEDS, STAGES, THEME_COACHING } from "@/lib/coa
 import { formatDate, todayIso } from "@/lib/development";
 import { noteEmailHtml } from "@/lib/email";
 import { recognitionStyle } from "@/lib/playbook";
-import { PRINCIPLES, teamPrinciples } from "@/lib/leadership";
+import { PRINCIPLES, principleShares } from "@/lib/leadership";
 import { naturalPractices, partyPractices, practiceWithThemes } from "@/lib/practices";
 import { DOMAINS, domainCounts, type Domain, type Person, type Roster } from "@/lib/roster";
 import { fittedPdfOptions } from "@/lib/pdf-fit";
@@ -99,7 +99,7 @@ function HandoffView({ roster }: { roster: Roster }) {
   ) as Record<Domain, number>;
   const lightest = included.length ? DOMAINS.reduce((m, d) => (counts[d] < counts[m] ? d : m), DOMAINS[0]!) : null;
   const includedNames = new Set(included.map((p) => p.name));
-  const principles = included.length ? teamPrinciples(included) : null;
+  const principles = included.length ? principleShares(included) : null;
   const uncovered = included.length ? partyPractices(included).filter((x) => x.carriers.length === 0) : [];
   const alliances = roster.pairingHistory.filter((h) => h.status === "active" && h.names.every((n) => includedNames.has(n)));
   const questFor = (name: string) => {

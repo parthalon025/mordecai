@@ -1,6 +1,6 @@
 import { firstName } from "@/lib/roster";
 import type { LootBox } from "@/lib/loot";
-import { activeSkin, type AnnouncerLines } from "@/lib/skin";
+import { skinFlourishes, type AnnouncerLines } from "@/lib/skin";
 
 // The System, announcing your loot: a smug, theatrical dungeon host who finds
 // modern office life (meetings, Teams, AI, inboxes, remote work) hilarious.
@@ -18,7 +18,7 @@ import { activeSkin, type AnnouncerLines } from "@/lib/skin";
 
 // The System's lines come from the Skin. They are only read while Dungeon
 // extras are on, which a Skin without flourishes never is.
-const L = (activeSkin().flourishes?.announcer ?? {}) as AnnouncerLines;
+const L: AnnouncerLines = skinFlourishes().announcer;
 const { hook: HOOK, reveal: REVEAL, quip: QUIP, kicker: KICKER, sincere: SINCERE, applause: APPLAUSE, countdown: COUNTDOWN, breaking: BREAKING, letdown: LETDOWN, letdownEnd: LETDOWN_END, signoff: SIGNOFF, claim: CLAIM, toss: TOSS, undo: UNDO, alreadyAllies: ALREADY_ALLIES, empty: EMPTY, checkNone: CHECK_NONE, checkSome: CHECK_SOME } = L;
 
 /* ---------- Helpers ---------- */

@@ -13,7 +13,7 @@ import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
 import type { CircleData, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model";
 import { openCompanyFile, saveCompanyFile, type CompanyLocation } from "@/lib/company-store";
 import { CompanyDraftCopilot } from "@/components/strengths/company-draft-copilot";
-import { DUNGEON, word } from "@/lib/skin";
+import { BUILT_IN_SKINS, PLAIN, word } from "@/lib/skin";
 
 // The Company admin's editor for the company file: open it from its SharePoint location, edit Principles,
 // Proficiencies, Themes, the optional parts and the allowed Skins, see every problem in plain words as
@@ -35,9 +35,6 @@ function freshId(prefix: string, taken: unknown[]): string {
   return `${prefix}-${n}`;
 }
 
-/** The Skins built into the app. Plain is always allowed. */
-const PLAIN = { id: "plain", name: "Plain" };
-const BUILT_IN = [{ id: DUNGEON.id, name: DUNGEON.name }];
 
 function Field({ label, value, onChange, long, hint }: { label: string; value: unknown; onChange: (v: string) => void; long?: boolean; hint?: string }) {
   const id = useId();
@@ -289,7 +286,7 @@ export function CompanyFileEditor() {
             </h2>
             <p className="text-sm text-muted-foreground">Which Skins your Managers may pick, and the one they start with. Plain is always allowed.</p>
             <div className="flex flex-wrap gap-x-6 gap-y-2">
-              {BUILT_IN.map((s) => {
+              {BUILT_IN_SKINS.map((s) => {
                 const on = arr<string>(draft.allowedSkins).includes(s.id);
                 return (
                   <span key={s.id} className="flex items-center gap-2">
@@ -320,12 +317,12 @@ export function CompanyFileEditor() {
             <div className="space-y-1">
               <Label htmlFor="cf-default-skin">Default Skin</Label>
               <NativeSelect id="cf-default-skin" value={str(draft.defaultSkin)} onChange={(e) => edit((d) => void (d.defaultSkin = e.target.value))}>
-                {[...BUILT_IN.filter((s) => arr<string>(draft.allowedSkins).includes(s.id)), PLAIN].map((s) => (
+                {[...BUILT_IN_SKINS.filter((s) => arr<string>(draft.allowedSkins).includes(s.id)), PLAIN].map((s) => (
                   <NativeSelectOption key={s.id} value={s.id}>
                     {s.name}
                   </NativeSelectOption>
                 ))}
-                {![...BUILT_IN, PLAIN].some((s) => s.id === draft.defaultSkin) && <NativeSelectOption value={str(draft.defaultSkin)}>Another Skin</NativeSelectOption>}
+                {![...BUILT_IN_SKINS, PLAIN].some((s) => s.id === draft.defaultSkin) && <NativeSelectOption value={str(draft.defaultSkin)}>Another Skin</NativeSelectOption>}
               </NativeSelect>
             </div>
           </section>

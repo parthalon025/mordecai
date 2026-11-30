@@ -1,7 +1,7 @@
-import { COMPANY_MODEL, type PerformanceConversation } from "@/lib/company-model";
+import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { addDays } from "@/lib/this-week";
 import { daysSince } from "@/lib/playbook";
-import { circleOf, circlesOfImpact, type CircleId } from "@/lib/paths";
+import { circleOf, type CircleId } from "@/lib/paths";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PersonNotes } from "@/lib/manager-notes";
 import { firstName, type Pairing, type Person } from "@/lib/roster";
@@ -71,11 +71,6 @@ export function logSummary(items: LogItem[]): LogSummary {
 }
 
 /* ---------- Connect season ---------- */
-
-/** The company's Performance conversation (at Microsoft, Connect, with a six-week Connect season); null when it has none. */
-export function performanceConversation(): PerformanceConversation | null {
-  return COMPANY_MODEL.performanceConversation;
-}
 
 /** Days before the Performance conversation when prep shows up across the app: the company's Performance season. */
 export const seasonDays = () => (performanceConversation()?.seasonWeeks ?? 0) * 7;

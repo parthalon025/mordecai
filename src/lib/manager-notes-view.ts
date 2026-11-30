@@ -1,8 +1,8 @@
 import { THEME_COACHING } from "@/lib/coaching";
-import { COMPANY_MODEL } from "@/lib/company-model";
+import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { formatDate } from "@/lib/development";
 import { lastDate, newId, notesFor, openFollowUps, type FollowUp, type OneOnOneNote, type PersonNotes, type Recognition } from "@/lib/manager-notes";
-import { circleGap, circleName, circleOf, circleTally, circlesOfImpact, type CircleId } from "@/lib/paths";
+import { circleGap, circleName, circleOf, circleTally, type CircleId } from "@/lib/paths";
 import { recognitionStyle, type RecognitionStyle } from "@/lib/playbook";
 import { isNatural } from "@/lib/ranks";
 import { firstName, type Person } from "@/lib/roster";
@@ -46,13 +46,13 @@ const circlesLine = (tally: Record<CircleId, number>) => circlesOfImpact().map((
 function tagHint(): string {
   const games = circlesOfImpact().map((c) => c.game);
   if (!games.length) return "";
-  const perf = COMPANY_MODEL.performanceConversation;
+  const perf = performanceConversation();
   const list = games.length < 2 ? games[0] : `${games.slice(0, -1).join(", ")} or ${games[games.length - 1]}`;
   return `Tag recognition ${list} to track all ${countWord(games.length)} circles of impact${perf ? ` for ${perf.name}` : ""}.`;
 }
 
 export function recognitionView(person: Person, all: Record<string, PersonNotes> | undefined): RecognitionView {
-  const perf = COMPANY_MODEL.performanceConversation;
+  const perf = performanceConversation();
   const style = recognitionStyle(person);
   const log = notesFor(all, person.name).recognitions;
   const last = lastDate(log);

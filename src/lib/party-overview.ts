@@ -6,7 +6,7 @@ import type { Guild } from "@/lib/guilds";
 import { isOverdue, type DevelopmentPlan } from "@/lib/development";
 import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, isPartialProfile, type Domain, type Person } from "@/lib/roster";
 import { COMPANY_MODEL, SHOWN_FIRST, type Principle } from "@/lib/company-model";
-import { teamPrinciples } from "@/lib/leadership";
+import { principleShares } from "@/lib/leadership";
 import { PRINCIPLE_DOT, partyPractices } from "@/lib/practices";
 
 /** Natural themes (Top 5) and the "top 10" window the common-strengths table counts. */
@@ -285,7 +285,7 @@ export interface PartyPrinciples {
 }
 
 export function partyPrinciples(people: Person[]): PartyPrinciples {
-  const team = teamPrinciples(people);
+  const party = principleShares(people);
   const practices = partyPractices(people);
   const byScore = (id: string) =>
     people
@@ -299,8 +299,8 @@ export function partyPrinciples(people: Person[]): PartyPrinciples {
       id: pr.id,
       label: pr.label,
       dot: PRINCIPLE_DOT[pr.id] ?? "",
-      pct: Math.round(team.share[pr.id]! * 100),
-      strongestFor: team.champions[pr.id]!.map((p) => firstName(p.name)),
+      pct: Math.round(party.share[pr.id]! * 100),
+      strongestFor: party.champions[pr.id]!.map((p) => firstName(p.name)),
       flat: !own.length,
       proficiencies: own.map((x) => ({
         id: x.id,
@@ -311,11 +311,11 @@ export function partyPrinciples(people: Person[]): PartyPrinciples {
       carriers: own.length ? [] : byScore(pr.id),
     };
   };
-  const { first, rest } = COMPANY_MODEL.strongestFirst(team.share);
+  const { first, rest } = COMPANY_MODEL.strongestFirst(party.share);
   return {
     columns: Math.min(COMPANY_MODEL.principles.length, SHOWN_FIRST),
     first: first.map(column),
     rest: rest.map(column),
-    lightest: COMPANY_MODEL.principles.find((p) => p.id === team.lightest)!,
+    lightest: COMPANY_MODEL.principles.find((p) => p.id === party.lightest)!,
   };
 }

@@ -1,7 +1,7 @@
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { DOMAIN_CLASS } from "@/lib/fun";
-import { COMPANY_MODEL } from "@/lib/company-model";
-import { PATHS, circleName, circlesOfImpact, pathName } from "@/lib/paths";
+import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { PATHS, circleName, pathName } from "@/lib/paths";
 import { PRACTICES, principleNames } from "@/lib/practices";
 import { DOMAINS } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
@@ -18,7 +18,7 @@ type Step = { title: string; text: string; to: string; link: string };
 export function loop(): Step[] {
   const expectations = COMPANY_MODEL.managerExpectations ?? [];
   const circles = circlesOfImpact();
-  const perf = COMPANY_MODEL.performanceConversation;
+  const perf = performanceConversation();
   return [
     ...LOOP_START,
     {
@@ -72,7 +72,7 @@ type Term = { term: string; means: string; where: string };
 /** Every game term, what it means at work and where to find it; the company's optional parts only when its model has them. */
 export function glossary(): Term[] {
   const circles = circlesOfImpact();
-  const perf = COMPANY_MODEL.performanceConversation;
+  const perf = performanceConversation();
   const perfPlace = perf ? `${perf.name}, on each crawler` : "Adventure log, on each crawler";
   return TERMS.flatMap((t): Term[] => {
     if (t.term === "Circles of impact")

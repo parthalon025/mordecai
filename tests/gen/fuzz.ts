@@ -2,7 +2,7 @@ import { THEME_DOMAIN, DOMAINS, type Person, type RankedTheme, type Pairing } fr
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { THEME_COACHING, DOMAIN_NEEDS, PRESSURE_SIGNS, lensTip } from "@/lib/coaching";
 import { FEEDBACK_TIPS, fitForWork, staffing, WORK_NEEDS, frictionBetween, changeGroups, newcomerFit, recognitionStyle, recommendExercises, firstOneOnOneQuestions, allianceNextMove } from "@/lib/playbook";
-import { mccForPerson, connectPrep, keepRethink, coachingFlow, decisionCheck, leaderProfile, teamPrinciples, bringsPrinciple, teamMcc, READINESS, COACHING_PURPOSES } from "@/lib/leadership";
+import { mccForPerson, connectPrep, keepRethink, coachingFlow, decisionCheck, leaderProfile, principleShares, bringsPrinciple, teamMcc, READINESS, COACHING_PURPOSES } from "@/lib/leadership";
 import { dominantDomains } from "@/lib/theme-parse";
 import { pairInsights } from "@/lib/partners";
 import { thisWeek } from "@/lib/this-week";
@@ -63,7 +63,7 @@ for (let trial = 0; trial < 400; trial++) {
       if (p.dominantDomains.length === 0) bad(`no dominant domain for ${p.themes.length} themes`);
     }
     deepText(decisionCheck(people), "decision");
-    deepText(teamPrinciples(people).share, "principles");
+    deepText(principleShares(people).share, "principles");
     const groups = changeGroups(people);
     if (groups.reduce((s, g) => s + g.people.length, 0) !== people.length) bad("changeGroups loses people");
     for (const n of WORK_NEEDS) { fitForWork(people, [n.id]); deepText(staffing(people, [n.id, WORK_NEEDS[(WORK_NEEDS.indexOf(n) + 3) % WORK_NEEDS.length]!.id]).natural.map((f) => f.natural.map((x) => x.theme).join(",") || "ok"), "staffing"); }

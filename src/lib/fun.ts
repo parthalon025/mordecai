@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { activeSkin, flourishesOf } from "@/lib/skin";
+import { activeSkin, flourishesOf, skinFlourishes } from "@/lib/skin";
 
 // Dungeon-crawl easter eggs: one-time achievements and game-guide quips, from
 // the Skin's flourishes. Purely for fun; managers can switch it off in the
@@ -61,19 +61,18 @@ export type AchievementId =
   | "counterpunch"
   | "night-shift";
 
-// The Skin's flourishes. A Skin without them leaves these empty; they are only
-// read while Dungeon extras are on, which a Skin without flourishes never is.
-const F = activeSkin().flourishes;
+// The Skin's flourishes. A Skin without them leaves these empty.
+const F = skinFlourishes();
 
-export const ACHIEVEMENTS: Record<AchievementId, Achievement> = F?.achievements ?? ({} as Record<AchievementId, Achievement>);
+export const ACHIEVEMENTS: Record<AchievementId, Achievement> = F.achievements;
 
-export const QUIPS: string[] = F?.quips ?? [];
+export const QUIPS: string[] = F.quips;
 
 /** A light-hearted tabletop class for the domain someone leads with. */
-export const DOMAIN_CLASS: Record<string, { cls: string; why: string }> = F?.classes ?? {};
+export const DOMAIN_CLASS: Record<string, { cls: string; why: string }> = F.classes;
 
 /** A comment for every face of the d20 (index 0 = a roll of 1). */
-export const DICE_LINES: string[] = F?.dice ?? [];
+export const DICE_LINES: string[] = F.dice;
 
 let nextId = 1;
 

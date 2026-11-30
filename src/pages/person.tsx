@@ -32,7 +32,7 @@ import { PersonGuilds } from "@/components/strengths/person-guilds";
 import { Deferred } from "@/components/strengths/deferred";
 import { ClassChip } from "@/components/strengths/easter-eggs";
 import { ConnectPrepCard, PersonLeadership } from "@/components/strengths/leadership";
-import { performanceConversation } from "@/lib/campaign-log";
+import { performanceConversation } from "@/lib/company-model";
 import { expectationsFrame } from "@/lib/leadership";
 import { PathCard } from "@/components/strengths/path-card";
 import { CampaignLogCard, SheetGroup, SheetJumpBar } from "@/components/strengths/crawler-depth";
