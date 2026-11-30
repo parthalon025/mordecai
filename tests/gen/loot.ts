@@ -1,3 +1,4 @@
+// Runs under every company file.
 // Synergy effects, combos, loot boxes, versions and the rulebook, across every shape.
 import { THEME_DOMAIN, firstName, payloadText, type Person, type RankedTheme } from "@/lib/roster";
 import { dominantDomains } from "@/lib/theme-parse";
@@ -8,6 +9,7 @@ import { RELEASES, APP_VERSION, compareVersions, releasesSince, lastSeenVersion,
 import { rulebookMarkdown, rulebookVersion, savedRulebookVersion } from "@/lib/rulebook";
 import { FEATURES, DATA_FILES, TACTICS_TABS } from "@/lib/features";
 import { GLOSSARY } from "@/lib/handbook-content";
+import { PRINCIPLES, UNDER_TEST_COMPANY, foreignWords, literal } from "./lib/company";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -129,7 +131,7 @@ function randomBox(i: number): unknown {
     title: rnd() < 0.2 ? pick(junk) : `Title ${i} ${pick(["Woo", "Ask them", "Plan"])}`,
     text: rnd() < 0.1 ? pick(junk) : `Text for ${i}. ${"Detail. ".repeat(Math.floor(rnd() * 120))}`,
     themes: rnd() < 0.5 ? [pick(THEMES), pick(THEMES).toLowerCase(), "NotATheme"] : pick(["Woo, Achiever", 5, undefined]),
-    principle: pick(["clarity", "Generate energy", "deliver success", "nope", undefined]),
+    principle: pick([PRINCIPLES[0]!.id, PRINCIPLES[PRINCIPLES.length - 1]!.id.toUpperCase(), "nope", undefined, ""]),
   };
 }
 const unsafeChar = /[\u0000-\u0008\u000B-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/;
@@ -159,7 +161,7 @@ for (let n = 0; n < 1500; n++) {
     ok(b.themes.every((t) => THEME_DOMAIN[t]) && b.themes.length <= 6, "themes are real themes");
     ok(b.rarity === rarityOf(b.kind, b.about), "rarity comes from the box, not from Gestalt");
     ok(b.created === "" || /^\d{4}-\d{2}-\d{2}$/.test(b.created), "created is a real day or empty");
-    ok(["", "clarity", "energy", "success"].includes(b.principle), "principle id");
+    ok(b.principle === "" || PRINCIPLES.some((pr) => pr.id === b.principle), "principle id from the company file");
     ok(KIND[b.kind] !== undefined, "known kind");
   }
   ok(parsed.boxes.every((b, k) => k === 0 || (parsed.boxes[k - 1]!.created || "") >= (b.created || "")), "newest first");
@@ -183,6 +185,15 @@ ok(rarityOf("insight", []) === "legendary" && rarityOf("insight", ["a", "b"]) ==
 ok(cleanText("a\u0000b\u202Ec  d", 50) === "abc d", "clean text strips unsafe characters");
 ok(cleanText("x ".repeat(400), 20).length <= 20 && cleanText("x ".repeat(400), 20).endsWith("…"), "clean text caps length");
 ok(parseLoot({ boxes: [{ about: ["Ghost"], kind: "insight", text: "Hi." }] }, party).skipped === 1, "boxes about someone not in the party are counted as left out");
+// A Principle id the company file doesn't have is invalid Gestalt input (ADR-0002): the box is held back.
+const one = party[0]!.name;
+const naming = (principle: unknown) => parseLoot({ boxes: [{ id: "p-1", about: [one], kind: "insight", text: "Hi.", principle }] }, party);
+for (const unknown of ["not-a-principle", literal({ microsoft: "direction", "test-company": "clarity" }), 7]) {
+  const r = naming(unknown);
+  ok(r.boxes.length === 0 && r.skipped === 1, `a box naming the unknown Principle ${JSON.stringify(unknown)} is held back`);
+}
+for (const pr of PRINCIPLES) ok(naming(pr.id).boxes[0]?.principle === pr.id, `a box naming the Principle ${pr.id} keeps it`);
+ok(naming(undefined).boxes[0]?.principle === "" && naming("").boxes[0]?.principle === "", "a box naming no Principle is kept without one");
 
 /* ---------- Payload text ---------- */
 const md = "<!-- mordecai-rulebook 1.4.0+abc -->\n# Mordecai rulebook\nHello ünïcode";
@@ -228,6 +239,97 @@ for (const line of rb.split("\n")) {
   ok(!TEAMWORD.test(allowed), `rulebook wording: "${line.slice(0, 100)}"`);
   ok(!/undefined|NaN|\[object|\{who\}/.test(line), `rulebook clean: "${line.slice(0, 100)}"`);
 }
+/* ---------- The rulebook follows the Company model ---------- */
+/** The lines under one "## " heading, up to the next one, without the blank lines around them; null when the rulebook has no such heading. */
+const section = (heading: string): string | null => {
+  const lines = rb.split("\n");
+  const at = lines.indexOf(`## ${heading}`);
+  if (at < 0) return null;
+  const end = lines.findIndex((l, k) => k > at && l.startsWith("## "));
+  return lines.slice(at + 1, end < 0 ? undefined : end).join("\n").trim();
+};
+const has = (line: string) => rb.split("\n").includes(line);
+ok(
+  section('Leadership principles and their practices ("proficiencies")') ===
+    literal({
+      microsoft: `### Create clarity
+- Synthesize the complex: Turn a messy problem into a few clear facts and choices. Themes that tend to carry it: Strategic, Analytical, Intellection, Input, Context, Connectedness.
+- Ensure shared understanding: Check that everyone can say the goal and why it matters in their own words. Themes that tend to carry it: Communication, Includer, Individualization, Empathy, Harmony, Relator.
+- Define a course of action: Turn direction into decisions, owners and dates. Themes that tend to carry it: Focus, Command, Activator, Arranger, Futuristic, Deliberative.
+### Generate energy
+- Inspire optimism, creativity and growth: Make progress feel possible, invite new ideas and celebrate learning. Themes that tend to carry it: Positivity, Ideation, Belief, Woo, Activator, Learner.
+- Create an environment where everyone does their best work: Make it safe to speak up, include every voice and remove friction. Themes that tend to carry it: Includer, Harmony, Empathy, Individualization, Relator, Consistency.
+- Build parties stronger tomorrow than today: Grow people's skills, share what you know and spread ownership. Themes that tend to carry it: Developer, Maximizer, Individualization, Learner, Arranger, Relator.
+### Deliver success
+- Drive innovation people love: Start from the customer, and try ideas that make their work or life better. Themes that tend to carry it: Ideation, Strategic, Futuristic, Maximizer, Empathy, Significance, Competition.
+- Be boundary-less in seeking solutions: Look for answers across groups and organizations, not only inside your own. Themes that tend to carry it: Woo, Connectedness, Adaptability, Input, Relator, Communication, Includer.
+- Tenaciously pursue the right outcomes: Stay with the outcome through obstacles, without cutting corners. Themes that tend to carry it: Achiever, Responsibility, Discipline, Restorative, Focus, Belief, Self-Assurance, Competition.
+
+A crawler's strongest principle is the one their practices add up to most, from themes in their top 10.`,
+      "test-company": `### Set direction
+- Paint the picture: Describe where the work is heading so people can see it. Themes that tend to carry it: Futuristic, Strategic, Ideation.
+- Choose what matters: Say what comes first, and what can wait. Themes that tend to carry it: Focus, Arranger, Analytical.
+- Explain the why: Connect each request to the reason behind it. Themes that tend to carry it: Communication, Context, Belief.
+### Grow people
+- Give useful feedback: Say what worked and what to change, soon after it happens. Themes that tend to carry it: Developer, Individualization, Maximizer.
+- Make room for everyone: Make sure every person is heard and has a place. Themes that tend to carry it: Includer, Empathy, Harmony.
+### Get results
+- Follow through: Finish what was started, and say early when it slips. Themes that tend to carry it: Achiever, Responsibility, Discipline, Focus.
+### Speak plainly
+- No practices of its own. Themes that tend to carry it: Command, Self-Assurance, Communication, Significance.
+### Serve customers
+- Listen to customers: Hear what customers need before deciding what to build. Themes that tend to carry it: Empathy, Input, Relator.
+- Fix what's broken: Find the cause of a problem and fix it for good. Themes that tend to carry it: Restorative, Deliberative, Consistency.
+- Keep improving: Make good work better, one step at a time. Themes that tend to carry it: Learner, Maximizer, Competition.
+- Reach across groups: Bring in other groups that can help customers sooner. Themes that tend to carry it: Woo, Connectedness, Adaptability, Positivity.
+
+A crawler's strongest principle is the one their practices add up to most, from themes in their top 10.`,
+    }),
+  "rulebook lists the company's Principles, Proficiencies and Themes",
+);
+ok(
+  has(
+    literal({
+      microsoft: "  - themes: the CliftonStrengths themes it builds on, from their themes on file. principle: clarity, energy or success, if one fits; otherwise leave it out. Mordecai leaves out a box that names any other principle.",
+      "test-company": "  - themes: the CliftonStrengths themes it builds on, from their themes on file. principle: direction, people, results, candor or customers, if one fits; otherwise leave it out. Mordecai leaves out a box that names any other principle.",
+    }),
+  ),
+  "rulebook lists the valid Principle ids",
+);
+ok(
+  has(
+    literal({
+      microsoft: "- Then the company's three leadership principles and their practices, below, and Model · Coach · Care for the manager.",
+      "test-company": "- Then the company's five leadership principles and their practices, below.",
+    }),
+  ),
+  "rulebook counts the company's Principles in the rule stack",
+);
+ok(
+  section("Model · Coach · Care (what the manager adds)") ===
+    literal({
+      microsoft: `- Model: Live the culture; Embody the values; Practice the leadership principles.
+- Coach: Define party objectives and outcomes; Enable success across boundaries; Help the party adapt and learn.
+- Care: Attract and retain great people; Know individual capabilities and aspirations; Invest in others' growth.`,
+      "test-company": null,
+    }),
+  "rulebook lists Manager expectations only when the company has them",
+);
+ok(
+  section("Three circles of impact") ===
+    literal({
+      microsoft: `- Solo (individual impact): What they delivered, and the outcome it drove.
+- Assist (contributing to others' success): Mentoring, unblocking or helping someone else win.
+- Combo (building on others' work): Reusing or extending someone else's work instead of starting over.`,
+      "test-company": null,
+    }),
+  "rulebook lists Circles of impact only when the company has them",
+);
+ok(rb.includes("Mentoring someone counts as Assist impact.") === !UNDER_TEST_COMPANY && rb.includes("(Combo means only the circle of impact.)") === !UNDER_TEST_COMPANY, "rulebook names circles only when the company has them");
+ok(rb.includes("Mordecai fuses CliftonStrengths with the company's leadership principles and keeps"), "rulebook introduces the company's leadership principles");
+for (const line of rb.split("\n")) ok(!foreignWords(line), `another company's model (${foreignWords(line)}) in the rulebook: "${line.slice(0, 100)}"`);
+for (const h of ['Leadership principles and their practices ("proficiencies")', "Loot boxes (sending suggestions to Mordecai)"]) ok(!/Microsoft/.test(section(h) ?? ""), `rulebook section "${h}" doesn't name Microsoft`);
+
 const exampleLine = rb.split("\n").find((l) => l.startsWith("- Example: "))!;
 const example = JSON.parse(exampleLine.replace("- Example: ", ""));
 const exParsed = parseLoot({ boxes: [example] }, [{ name: "Alex Rivera", themes: [{ rank: 1, theme: "Strategic", domain: "Strategic Thinking" }, { rank: 2, theme: "Futuristic", domain: "Strategic Thinking" }], dominantDomains: ["Strategic Thinking"], consentDate: "" }]);
