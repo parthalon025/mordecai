@@ -1,10 +1,12 @@
+// Runs under every company file.
 // Crawler sheet view model across profile depths (1–34 themes), party sizes and what's on file.
 import * as C from "@/lib/crawler-sheet";
 import { emptyPlan, STATUS_LABEL } from "@/lib/development";
-import { DOMAINS, firstName, type Person } from "@/lib/roster";
+import { DOMAINS, THEME_DOMAIN, firstName, type Person } from "@/lib/roster";
 import type { PersonInsights } from "@/lib/insights-store";
 import type { Resolution } from "@/lib/directory";
 import { LENGTHS, SIZES, done, mk, ok, plan, roster, scan } from "./lib/shapes";
+import { literal } from "./lib/company";
 
 const dir = (i: number): Resolution | undefined =>
   [
@@ -81,5 +83,16 @@ for (let trial = 0; trial < 30; trial++)
       scan(links, `links${tag}`);
       ok(links.length === (size > 1 ? 4 : 2) && links.every((l) => l.label.includes(firstName(person.name))), `tactics links${tag}`);
     }
+// How they lead, on the character sheet: the company's Proficiencies their strengths carry, worked by
+// hand from each company file (Focus #1 = 4, Achiever #2 = 3, Discipline #3 = 3).
+{
+  const ana: Person = { name: "Ana Reyes", consentDate: "yes", dominantDomains: [], themes: ["Focus", "Achiever", "Discipline"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
+  const practices = C.sheetExtras(ana, roster([ana], 0), null).practices;
+  ok(JSON.stringify(practices) === JSON.stringify(literal({
+    microsoft: ["Tenaciously pursue the right outcomes (Focus, Achiever)", "Define a course of action (Focus)"],
+    "test-company": ["Follow through (Focus, Achiever)", "Choose what matters (Focus)"],
+  })), `sheet: how they lead, from the company's Proficiencies (${practices})`);
+}
+
 console.log(`crawler sheets: ${views}`);
 done("crawler-sheet");
