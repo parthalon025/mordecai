@@ -41,6 +41,13 @@ function checkFits(p: Person, expected: Fits) {
   }
 }
 
+/** What a leadership screen shows first and on expand, as Principle labels. */
+function checkFirst(what: string, scores: Scores, first: string[], rest: string[]) {
+  const got = model.strongestFirst(scores);
+  ok(got.first.map((x) => x.label).join("|") === first.join("|"), `${what}: first ${first.join(", ")} (got ${got.first.map((x) => x.label).join(", ")})`);
+  ok(got.rest.map((x) => x.label).join("|") === rest.join("|"), `${what}: on expand ${rest.join(", ") || "nothing"} (got ${got.rest.map((x) => x.label).join(", ")})`);
+}
+
 function checkStrongest(p: Person, scores: Scores, strongest: string | null) {
   const got = model.principleScores(p);
   ok(JSON.stringify(got) === JSON.stringify(scores), `${p.name}: Principle scores ${JSON.stringify(scores)} (got ${JSON.stringify(got)})`);
@@ -116,6 +123,8 @@ checkStrongest(all34, { clarity: 11, energy: 12, success: 19 }, "success");
 const none = crawler("No themes", []);
 ok(model.proficiencyFits(none).every((f) => f.score === 0 && f.themes.length === 0), "No themes: every fit is empty");
 checkStrongest(none, { clarity: 0, energy: 0, success: 0 }, null);
+// Three Principles or fewer: every one, in the company file's order, whatever the scores.
+checkFirst("Microsoft, Top 5", { clarity: 10, energy: 15, success: 13 }, ["Create clarity", "Generate energy", "Deliver success"], []);
 
 /* ---------- Principles, Proficiencies and the optional parts, as Microsoft's file has them ---------- */
 ok(model.principles.map((p) => p.label).join("|") === "Create clarity|Generate energy|Deliver success", "three Principles in order");
@@ -204,6 +213,10 @@ checkPrincipleFits(plainSpoken, {
 checkStrongest(plainSpoken, { direction: 0, people: 0, results: 3, candor: 10, customers: 0 }, "candor");
 ok(model.proficiencyFits(plainSpoken).filter((f) => f.score).map((f) => f.proficiency.id).join() === "followthrough", "Plain-spoken: only Follow through has a Proficiency fit");
 checkStrongest(none, { direction: 0, people: 0, results: 0, candor: 0, customers: 0 }, null);
+// More than three: the three strongest first (the earlier on a tie), the rest in the company file's order.
+checkFirst("Mixed", { direction: 7, people: 6, results: 3, candor: 7, customers: 6 }, ["Set direction", "Speak plainly", "Grow people"], ["Get results", "Serve customers"]);
+checkFirst("Plain-spoken", { direction: 0, people: 0, results: 3, candor: 10, customers: 0 }, ["Speak plainly", "Get results", "Set direction"], ["Grow people", "Serve customers"]);
+checkFirst("No themes", { direction: 0, people: 0, results: 0, candor: 0, customers: 0 }, ["Set direction", "Grow people", "Get results"], ["Speak plainly", "Serve customers"]);
 
 /* ---------- Sixteen flat Principles (for layout) ---------- */
 model = load(SIXTEEN_FILE, "The sixteen-Principle");
@@ -216,6 +229,15 @@ ok(
   `Careful: flat Principle fits (got ${JSON.stringify(carefulFits)})`,
 );
 ok(model.strongestPrinciple(careful)?.label === "Act with care", "Careful: a tie at 7 goes to the earlier Principle, Act with care");
+checkFirst(
+  "Careful",
+  { simple: 3, care: 7, evidence: 4, promises: 6, thrift: 7 },
+  ["Act with care", "Spend wisely", "Keep promises"],
+  [
+    "Start with the customer", "Think long term", "Keep it simple", "Stay curious", "Raise the bar", "Decide with evidence", "Move at pace",
+    "Speak up", "Finish what matters", "Hire for strengths", "Know the detail", "Disagree, then commit", "Win together",
+  ],
+);
 
 /* ---------- The documented format, and where the test files may be used ---------- */
 {

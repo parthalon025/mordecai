@@ -1,4 +1,4 @@
-import { COMPANY_MODEL, onCompanyModel, type Circle } from "@/lib/company-model";
+import { COMPANY_MODEL, fromModel, type Circle } from "@/lib/company-model";
 import { naturalPractices, practiceFits, principleNames } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
@@ -117,8 +117,8 @@ const PATH_DEFS: PathDef[] = [
   },
 ];
 
-/** Each Path with its moves linked to the Proficiencies of the model the app runs on. */
-export let PATHS: LeadPath[] = [];
+/** Each Path, its moves linked to the Proficiencies of the model the app runs on. */
+export const PATHS: LeadPath[] = fromModel(() => PATH_DEFS.map(linked));
 
 export const PATH_NOTE = "A development conversation, not a rating. Every path is valued equally, and exploring one doesn't promise a role.";
 
@@ -241,9 +241,9 @@ export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme:
 export type CircleId = string;
 
 /** The company's circles of impact, in order; none when it has none. */
-export let CIRCLES: Circle[] = [];
+export const CIRCLES: Circle[] = fromModel((m) => m.circlesOfImpact?.circles ?? []);
 
-export let CIRCLE_IDS: CircleId[] = [];
+export const CIRCLE_IDS: CircleId[] = fromModel((m) => (m.circlesOfImpact?.circles ?? []).map((c) => c.id));
 
 /** "Assist (contributing to others' success)". */
 export function circleName(id: CircleId): string {
@@ -263,10 +263,3 @@ export function circleGap(t: Record<CircleId, number>): CircleId | null {
   if (total < 2) return null;
   return CIRCLE_IDS.find((id) => t[id] === 0) ?? null;
 }
-
-// Every value above that comes from the company file follows the model the app runs on.
-onCompanyModel((m) => {
-  PATHS = PATH_DEFS.map(linked);
-  CIRCLES = m.circlesOfImpact?.circles ?? [];
-  CIRCLE_IDS = CIRCLES.map((c) => c.id);
-});

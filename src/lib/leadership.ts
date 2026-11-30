@@ -2,7 +2,7 @@ import { DOMAIN_NEEDS, PRESSURE_SIGNS, STYLE_HOW, THEME_COACHING, type Style } f
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { weight } from "@/lib/playbook";
 import { DOMAINS, firstName, type Domain, type Pairing, type Person } from "@/lib/roster";
-import { COMPANY_MODEL, onCompanyModel, type Circle, type ManagerExpectation, type Principle, type SupportReferral } from "@/lib/company-model";
+import { COMPANY_MODEL, fromModel, type Circle, type Principle } from "@/lib/company-model";
 import { naturalPractices } from "@/lib/practices";
 import { circleName, pathById, pathName, type PathId } from "@/lib/paths";
 import { FIT_TOP, isNatural } from "@/lib/ranks";
@@ -17,11 +17,7 @@ import { FIT_TOP, isNatural } from "@/lib/ranks";
 
 const rankOf = (p: Person, theme: string) => p.themes.find((t) => t.theme === theme)?.rank;
 const lead = (p: Person): Domain => p.dominantDomains[0] ?? p.themes[0]?.domain ?? "Strategic Thinking";
-let EXPECTATIONS: ManagerExpectation[] = [];
-let REFERRAL: SupportReferral | null = null;
-
-/** The company's Support referral line, or "" when it has none. */
-export let CARES_LINE = "";
+const EXPECTATIONS = fromModel((m) => m.managerExpectations ?? []);
 export const URGENT_LINE = "If someone may be in danger, contact local emergency services right away.";
 
 /* ---------- Manager expectations (Model · Coach · Care) ---------- */
@@ -30,7 +26,9 @@ export const URGENT_LINE = "If someone may be in danger, contact local emergency
 export type Pillar = string;
 
 /** The Manager expectations, each with its formal practices. */
-export let PILLARS: { id: Pillar; label: string; ask: string }[] = [];
+export const PILLARS: { id: Pillar; label: string; ask: string }[] = fromModel((m) =>
+  (m.managerExpectations ?? []).map((x) => ({ id: x.id, label: x.label, ask: x.practices.map((p) => p.label).join(" · ") })),
+);
 
 /** What each crawler most needs to see you do, by the domain they lead with. */
 const MODEL_FOR: Record<Domain, string[]> = {
@@ -185,7 +183,7 @@ export function mccForPerson(p: Person, readiness: Readiness | "", recognizeHow:
 /* ---------- Leadership principles ---------- */
 
 /** The company's Principles, in order. */
-export let PRINCIPLES: Principle[] = [];
+export const PRINCIPLES: Principle[] = fromModel((m) => m.principles);
 
 /** How strongly someone's known top 10 carries each principle: the sum of its practices, by principle id. */
 export function principleScores(p: Person): Record<string, number> {
@@ -372,8 +370,7 @@ export const DECISION_STEPS = [
 ];
 
 /** The company's culture and values as a final check on a decision. */
-export let LENSES: { label: string; text: string }[] = [];
-
+export const LENSES: { label: string; text: string }[] = fromModel((m) => m.cultureAndValues?.lenses ?? []);
 
 export const UNDER_PRESSURE = [
   "Observe: what's actually happening, beyond what we fear?",
@@ -422,18 +419,22 @@ export const ENERGY_PRACTICES = [
   { area: "Purpose", practice: "Connect the work to customers and to what each person cares about." },
 ];
 
-const CARE_FIRST = [
+/** Care steps, with the company's Support referral line when it has one. */
+export const CARE_STEPS: string[] = fromModel((m) => [
   "Ask privately: \"How are you doing, really?\" Then listen without fixing.",
   "Ask what would help, and adjust workload, deadlines or priorities where you can.",
   "Follow up within a week, and keep what they share confidential.",
-];
-/** Care steps, ending with the company's Support referral when it has one. */
-export let CARE_STEPS: string[] = [];
+  ...(m.supportReferral ? [m.supportReferral.line] : []),
+  URGENT_LINE,
+]);
 
 /* ---------- Your leadership (the manager's own strengths) ---------- */
 
 /** The weekly self-check: one question per principle, then one per Manager expectation. */
-export let LEADER_CHECKS: { label: string; text: string }[] = [];
+export const LEADER_CHECKS: { label: string; text: string }[] = fromModel((m) => [
+  ...m.principles.map((p) => ({ label: p.label, text: p.check })),
+  ...(m.managerExpectations ?? []).map((x) => ({ label: x.label, text: x.check })),
+]);
 
 /** Staying a player-coach without becoming the bottleneck. */
 export const PLAYER_COACH = [
@@ -559,7 +560,7 @@ export function ownLoad(me: Person | undefined): string[] {
     "Supporting people through uncertainty while making hard calls is heavy. Talk it through with your manager or a peer.",
     ...(d ? [SELF_PRESSURE[d]] : []),
     "Kindness and clear expectations go together; caring doesn't mean carrying it all.",
-    ...(REFERRAL ? [`${REFERRAL.program} offers free, confidential support to managers too.`] : []),
+    ...(COMPANY_MODEL.supportReferral ? [`${COMPANY_MODEL.supportReferral.program} offers free, confidential support to managers too.`] : []),
   ];
 }
 
@@ -634,21 +635,9 @@ export function teamMcc(x: TeamMccInput): Record<Pillar, string[]> {
     care.push(`Ask ${who} what they want next: Specialist (deeper expertise), Leader (informal leadership) or Guide (people management).`);
   }
   care.push(
-    REFERRAL
-      ? `Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${REFERRAL.program}.`
+    COMPANY_MODEL.supportReferral
+      ? `Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${COMPANY_MODEL.supportReferral.program}.`
       : "Ask each crawler \"How are you doing, really?\", and listen before you fix.",
   );
   return { model: model.slice(0, 2), coach: coach.slice(0, 3), care: care.slice(0, 4) };
 }
-
-// Every value above that comes from the company file follows the model the app runs on.
-onCompanyModel((m) => {
-  EXPECTATIONS = m.managerExpectations ?? [];
-  REFERRAL = m.supportReferral;
-  CARES_LINE = REFERRAL?.line ?? "";
-  PILLARS = EXPECTATIONS.map((x) => ({ id: x.id, label: x.label, ask: x.practices.map((p) => p.label).join(" · ") }));
-  PRINCIPLES = m.principles;
-  LENSES = m.cultureAndValues?.lenses ?? [];
-  CARE_STEPS = [...CARE_FIRST, ...(CARES_LINE ? [CARES_LINE] : []), URGENT_LINE];
-  LEADER_CHECKS = [...PRINCIPLES.map((p) => ({ label: p.label, text: p.check })), ...EXPECTATIONS.map((x) => ({ label: x.label, text: x.check }))];
-});

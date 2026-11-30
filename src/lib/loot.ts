@@ -1,4 +1,4 @@
-import { onCompanyModel } from "@/lib/company-model";
+import { fromModel } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
@@ -69,10 +69,7 @@ export function rarityOf(kind: LootKind, about: string[]): Rarity {
 }
 
 /** The ids of the company's Principles, the only ones a Loot box may name. */
-export let PRINCIPLE_IDS: string[] = [];
-onCompanyModel((m) => {
-  PRINCIPLE_IDS = m.principles.map((p) => p.id);
-});
+export const PRINCIPLE_IDS: string[] = fromModel((m) => m.principles.map((p) => p.id));
 /** A Principle id from the Company model. */
 export type LootPrinciple = string;
 

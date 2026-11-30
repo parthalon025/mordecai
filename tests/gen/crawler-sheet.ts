@@ -94,5 +94,27 @@ for (let trial = 0; trial < 30; trial++)
   })), `sheet: how they lead, from the company's Proficiencies (${practices})`);
 }
 
+// Lead them, on the crawler page: their strongest Proficiencies, a flat Principle counting as one, and
+// with more than three Principles their three strongest Principles first. Worked by hand from each
+// company file (Command #1 = 4, Self-Assurance #2 = 3, Significance #3 = 3, Achiever #4 = 3).
+{
+  const kai: Person = { name: "Kai Osei", consentDate: "yes", dominantDomains: [], themes: ["Command", "Self-Assurance", "Significance", "Achiever"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
+  const view = C.leadershipView(kai);
+  const natural = view.natural.map((x) => x.text);
+  ok(JSON.stringify(natural) === JSON.stringify(literal({
+    microsoft: ["Tenaciously pursue the right outcomes (Self-Assurance, Achiever)", "Define a course of action (Command)", "Drive innovation people love (Significance)"],
+    "test-company": ["Speak plainly (Command, Self-Assurance)", "Follow through (Achiever)"],
+  })), `lead them: their strongest Proficiencies, a flat Principle as one (${natural})`);
+  const rows = (list: { label: string; flat: boolean; carries: string[] }[]) => list.map((r) => `${r.label}${r.flat ? " [flat]" : ""}: ${r.carries.join("; ")}`);
+  const principles = view.principles && { first: rows(view.principles.first), rest: rows(view.principles.rest) };
+  ok(JSON.stringify(principles) === JSON.stringify(literal({
+    microsoft: null,
+    "test-company": {
+      first: ["Speak plainly [flat]: Command; Self-Assurance; Significance", "Get results: Follow through (Achiever)", "Set direction: "],
+      rest: ["Grow people: ", "Serve customers: "],
+    },
+  })), `lead them: with more than three Principles, their three strongest first (${JSON.stringify(principles)})`);
+}
+
 console.log(`crawler sheets: ${views}`);
 done("crawler-sheet");

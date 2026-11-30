@@ -3,12 +3,14 @@
 // themselves (their Principle labels), and every sentence a Manager reads is written here as a literal.
 import { createMemoryDrive, createMemorySharePoint, setDriveAdapter, setSharePointAdapter } from "@/lib/drive";
 import { COMPANY_MODEL } from "@/lib/company-model";
+import { CARE_STEPS, LENSES, PRINCIPLES, teamPrinciples } from "@/lib/leadership";
+import { PRACTICES, PRINCIPLE_DOT } from "@/lib/practices";
+import { PRINCIPLE_IDS } from "@/lib/loot";
+import { seasonDays } from "@/lib/campaign-log";
+import { CIRCLES } from "@/lib/paths";
+import { THEME_DOMAIN } from "@/lib/roster";
 import { loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
 import { ROSTER_PATH } from "@/lib/roster";
-import { CARES_LINE, LENSES, PRINCIPLES } from "@/lib/leadership";
-import { PRINCIPLE_IDS } from "@/lib/loot";
-import { SEASON_DAYS } from "@/lib/campaign-log";
-import { CIRCLES } from "@/lib/paths";
 import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-notes";
 import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
@@ -38,13 +40,17 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   ok(r.status === "ready", `a readable company file is ready (got ${r.status})`);
   ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === TEST_COMPANY, "the model is the company file's");
   ok(COMPANY_MODEL.principles.map((p) => p.label).join(" | ") === TEST_COMPANY, "the app now runs on that model");
-  // What the screens read was worked out from Microsoft's file when the app started; it follows the loaded file.
-  ok(PRINCIPLES.map((p) => p.label).join(" | ") === TEST_COMPANY, `the leadership screens' Principles are the loaded file's (got ${PRINCIPLES.map((p) => p.label).join(" | ")})`);
-  ok(PRINCIPLE_IDS.join(" ") === "direction people results candor customers", "a Loot box may name only the loaded file's Principle ids");
-  ok(CARES_LINE === "Point them to your employee assistance program for free, confidential support. Listen and help; don't diagnose.", "the Support referral is the loaded file's");
-  ok(SEASON_DAYS === 28 && CIRCLES.length === 0, "the Performance season is four weeks, with no circles of impact");
-  ok(LENSES[0]?.label === "Customers first", "decision checks use the loaded file's culture lenses");
   ok(drive.files.get(LAST_GOOD_PATH) === text(TEST_COMPANY_FILE), "a last good copy is kept in the Manager's own folder");
+  // Names other modules took from the model when they first loaded (Microsoft's file) follow the loaded one.
+  ok(PRINCIPLES.map((p) => p.label).join(" | ") === TEST_COMPANY, `the Principles every screen lists are the loaded model's (got ${PRINCIPLES.map((p) => p.label).join(" | ")})`);
+  ok(PRACTICES.length === 10 && PRACTICES[0]?.label === "Paint the picture", `so are the Proficiencies (got ${PRACTICES.length}, ${PRACTICES[0]?.label})`);
+  ok(Object.keys(PRINCIPLE_DOT).join() === "direction,people,results,candor,customers", `each Principle has its colour (got ${Object.keys(PRINCIPLE_DOT).join()})`);
+  ok(PRINCIPLE_IDS.join() === "direction,people,results,candor,customers", `Loot boxes check against its Principle ids (got ${PRINCIPLE_IDS.join()})`);
+  const kai = { name: "Kai Osei", consentDate: "", dominantDomains: [], themes: ["Command", "Self-Assurance"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
+  ok(teamPrinciples([kai]).lightest === "direction", "a Party's leadership reads the loaded model");
+  ok(CARE_STEPS.includes("Point them to your employee assistance program for free, confidential support. Listen and help; don't diagnose."), "care steps point to the loaded file's Support referral");
+  ok(seasonDays() === 28 && CIRCLES.length === 0, "the Performance season is four weeks, with no circles of impact");
+  ok(LENSES[0]?.label === "Customers first", "decision checks use the loaded file's culture lenses");
 }
 
 /* ---------- SharePoint can't be reached: the last good copy ---------- */

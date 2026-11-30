@@ -1,4 +1,4 @@
-import { COMPANY_MODEL, onCompanyModel, type Proficiency } from "@/lib/company-model";
+import { COMPANY_MODEL, fromModel, type Proficiency } from "@/lib/company-model";
 import { FIT_TOP } from "@/lib/ranks";
 import type { Person } from "@/lib/roster";
 import { countWord, listOf } from "@/lib/text";
@@ -12,13 +12,13 @@ import { countWord, listOf } from "@/lib/text";
 
 export type Practice = Proficiency;
 
-export let PRACTICES: Practice[] = [];
+export const PRACTICES: Practice[] = fromModel((m) => m.proficiencies);
 
 export const practicesOf = (principle: string) => COMPANY_MODEL.proficienciesOf(principle);
 
 /** One color per principle, in the company's order, shared by the party bar and every practice chip. */
 const DOTS = ["bg-emerald-500", "bg-amber-500", "bg-violet-500", "bg-sky-500", "bg-rose-500", "bg-lime-500"];
-export let PRINCIPLE_DOT: Record<string, string> = {};
+export const PRINCIPLE_DOT: Record<string, string> = fromModel((m) => Object.fromEntries(m.principles.map((p, i) => [p.id, DOTS[i % DOTS.length]!])));
 
 /* ---------- Principles in a sentence ---------- */
 
@@ -40,7 +40,9 @@ export function otherPrinciplesCount(): string {
 
 /* ---------- Manager expectations: what people managers add ---------- */
 
-export let MANAGER_PRACTICES: Record<string, { label: string; how: string }[]> = {};
+export const MANAGER_PRACTICES: Record<string, { label: string; how: string }[]> = fromModel((m) =>
+  Object.fromEntries((m.managerExpectations ?? []).map((x) => [x.id, x.practices])),
+);
 
 /* ---------- Reading strengths as practices ---------- */
 
@@ -70,6 +72,40 @@ export function naturalPractices(p: Person, max = 3): PracticeFit[] {
     .slice(0, max);
 }
 
+/** One way a Crawler leads: a Proficiency, or a flat Principle (one with no Proficiencies) as itself. */
+export interface LeadFit {
+  id: string;
+  label: string;
+  /** What it looks like day to day; for a flat Principle, its weekly self-check question. */
+  how: string;
+  /** The Principle it sits under (a flat Principle's own id). */
+  principle: string;
+  /** The Crawler's Themes behind it, strongest first. */
+  themes: string[];
+  score: number;
+}
+
+/** Every way to lead, in the company file's order, with how strongly this Crawler's known top 10 carries it. */
+function leadFits(p: Person): LeadFit[] {
+  const prof = COMPANY_MODEL.proficiencyFits(p);
+  return COMPANY_MODEL.principleFits(p).flatMap((pf) => {
+    const own = prof.filter((f) => f.proficiency.principle === pf.principle.id);
+    if (!own.length) return [{ id: pf.principle.id, label: pf.principle.label, how: pf.principle.check, principle: pf.principle.id, themes: pf.themes, score: pf.score }];
+    return own.map(({ proficiency: x, themes, score }) => ({ id: x.id, label: x.label, how: x.how, principle: x.principle, themes, score }));
+  });
+}
+
+/** The ways a Crawler most naturally leads, a flat Principle counting as one, from the themes on file. */
+export function naturalLeadership(p: Person, max = 3): LeadFit[] {
+  const best = (f: LeadFit) => known(p, f.themes[0] ?? "") ?? 99;
+  return leadFits(p)
+    .map((f, i) => ({ f, i }))
+    .filter(({ f }) => f.score > 0)
+    .sort((a, b) => b.f.score - a.f.score || best(a.f) - best(b.f) || a.i - b.i)
+    .slice(0, max)
+    .map(({ f }) => f);
+}
+
 export interface PartyPractice {
   practice: Practice;
   carriers: { person: Person; themes: string[] }[];
@@ -89,14 +125,10 @@ export function partyPractices(people: Person[]): PartyPractice[] {
 }
 
 /** "Synthesize the complex (Analytical, Input)". */
-export function practiceWithThemes(f: { practice: Practice; themes: string[] }, max = 2): string {
+export function practiceWithThemes(f: { practice: { label: string }; themes: string[] }, max = 2): string {
   const t = f.themes.slice(0, max);
   return t.length ? `${f.practice.label} (${t.join(", ")})` : f.practice.label;
 }
 
-// Every value above that comes from the company file follows the model the app runs on.
-onCompanyModel((m) => {
-  PRACTICES = m.proficiencies;
-  PRINCIPLE_DOT = Object.fromEntries(m.principles.map((p, i) => [p.id, DOTS[i % DOTS.length]!]));
-  MANAGER_PRACTICES = Object.fromEntries((m.managerExpectations ?? []).map((x) => [x.id, x.practices]));
-});
+/** A way to lead with the Crawler's Themes behind it: "Speak plainly (Command, Self-Assurance)". */
+export const leadWithThemes = (f: LeadFit, max = 2) => practiceWithThemes({ practice: f, themes: f.themes }, max);

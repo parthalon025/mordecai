@@ -22,5 +22,5 @@ ADR 0001 says Mordecai runs "with no admin setup in any tenant": everything a Ma
 - Mordecai still has no backend and no database: the company file is a file, read with the SharePoint connector the app already uses.
 - A Manager's own data never leaves their folder; the company file holds no Manager's or Crawler's data.
 - Microsoft's location is set once in `src/lib/company-store.ts` (`MICROSOFT_LOCATION`).
-- Modules load before the company file does, so any value a module builds from the Company model (a list, a sentence) is set through `onCompanyModel`, or read when it's used; a value built once from Microsoft's bundled file would show Microsoft's model to another company.
+- Modules load before the company file does, so any value a module builds from the Company model (a list, a sentence) is made with `fromModel`, or worked out where it's used; a value built once from Microsoft's bundled file would show Microsoft's model to another company.
 - If data policy changes, the Company admin's steps could become automatic; until then, don't add code that creates the location or sets its permissions.
