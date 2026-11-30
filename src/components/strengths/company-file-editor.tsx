@@ -12,6 +12,7 @@ import { useRecordedCompanyLocation } from "@/hooks/use-company";
 import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
 import type { CircleData, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model";
 import { openCompanyFile, saveCompanyFile, type CompanyLocation } from "@/lib/company-store";
+import { CompanyDraftCopilot } from "@/components/strengths/company-draft-copilot";
 import { DUNGEON, word } from "@/lib/skin";
 
 // The Company admin's editor for the company file: open it from its SharePoint location, edit Principles,
@@ -139,6 +140,8 @@ export function CompanyFileEditor() {
   const [busy, setBusy] = useState<"" | "open" | "save">("");
   const [openProblem, setOpenProblem] = useState("");
   const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
+  // Bumped whenever a file or a draft opens, so every field starts from what it holds.
+  const [generation, setGeneration] = useState(0);
   const siteValue = site ?? recorded.data?.site ?? "";
   const pathValue = path ?? recorded.data?.path ?? "";
   // The same check every Manager's app runs when it loads the file.
@@ -176,6 +179,7 @@ export function CompanyFileEditor() {
       setDraft(res.draft);
       setOpened(location);
       setDirty(false);
+      setGeneration((g) => g + 1);
     } catch {
       setOpenProblem("Mordecai couldn't reach SharePoint to open the company file. Try again in a moment.");
     } finally {
@@ -183,13 +187,28 @@ export function CompanyFileEditor() {
     }
   };
 
+  /** Opens Copilot's draft for review. It isn't saved anywhere yet: saving writes it to the location above. */
+  const takeDraft = async (next: CompanyFile): Promise<boolean> => {
+    if (dirty && !(await confirm({ title: "Open Copilot's draft?", description: "Your changes that aren't saved will be lost.", confirmLabel: "Open the draft", destructive: true }))) return false;
+    setDraft(next);
+    setOpened(null);
+    setDirty(true);
+    setSaveNote(null);
+    setGeneration((g) => g + 1);
+    return true;
+  };
+
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    if (!draft || !opened) return;
+    if (!draft) return;
+    // A file opened from SharePoint goes back where it came from; Copilot's draft goes to the location above.
+    const target = opened ?? (siteValue.trim() && pathValue.trim() ? { site: siteValue.trim(), path: pathValue.trim() } : null);
+    if (!target) return setSaveNote({ ok: false, text: "Give the site link and file path above, so Mordecai knows where to save it. Nothing was saved." });
     setBusy("save");
     try {
-      const res = await saveCompanyFile(opened, draft);
+      const res = await saveCompanyFile(target, draft);
       if (res.saved) {
+        setOpened(target);
         setDirty(false);
         setSaveNote({ ok: true, text: "Saved. Managers' apps use it from their next start." });
       } else setSaveNote({ ok: false, text: problems.length ? "Fix the problems listed before saving. Nothing was saved." : res.problems.join(" ") });
@@ -214,7 +233,8 @@ export function CompanyFileEditor() {
         <h1 className="text-xl font-black tracking-[0.12em] uppercase">Company file</h1>
         <p className="text-sm text-muted-foreground">
           For your Company admin. The company file holds your company's leadership model and the Skins its Managers may use. Open it from its SharePoint location, edit it, and save
-          it back: every Manager's app reads it at its next start. A file with problems is never saved.
+          it back: every Manager's app reads it at its next start. Or have Copilot draft it from your own leadership documents, and review the draft here. A file with problems is
+          never saved.
         </p>
       </div>
 
@@ -238,8 +258,10 @@ export function CompanyFileEditor() {
         )}
       </form>
 
+      <CompanyDraftCopilot onDraft={takeDraft} />
+
       {draft && m && (
-        <form aria-label="Company file" onSubmit={(e) => void save(e)} className="space-y-8">
+        <form key={generation} aria-label="Company file" onSubmit={(e) => void save(e)} className="space-y-8">
           <div role="status" aria-live="polite" className="rounded-lg border p-4 text-sm">
             {problems.length ? (
               <>
