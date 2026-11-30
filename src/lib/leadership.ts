@@ -2,7 +2,7 @@ import { DOMAIN_NEEDS, PRESSURE_SIGNS, STYLE_HOW, THEME_COACHING, type Style } f
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { weight } from "@/lib/playbook";
 import { DOMAINS, firstName, type Domain, type Pairing, type Person } from "@/lib/roster";
-import { COMPANY_MODEL, type Circle, type Principle } from "@/lib/company-model";
+import { COMPANY_MODEL, onCompanyModel, type Circle, type ManagerExpectation, type Principle, type SupportReferral } from "@/lib/company-model";
 import { naturalPractices } from "@/lib/practices";
 import { circleName, pathById, pathName, type PathId } from "@/lib/paths";
 import { FIT_TOP, isNatural } from "@/lib/ranks";
@@ -17,11 +17,11 @@ import { FIT_TOP, isNatural } from "@/lib/ranks";
 
 const rankOf = (p: Person, theme: string) => p.themes.find((t) => t.theme === theme)?.rank;
 const lead = (p: Person): Domain => p.dominantDomains[0] ?? p.themes[0]?.domain ?? "Strategic Thinking";
-const EXPECTATIONS = COMPANY_MODEL.managerExpectations ?? [];
-const REFERRAL = COMPANY_MODEL.supportReferral;
+let EXPECTATIONS: ManagerExpectation[] = [];
+let REFERRAL: SupportReferral | null = null;
 
 /** The company's Support referral line, or "" when it has none. */
-export const CARES_LINE = REFERRAL?.line ?? "";
+export let CARES_LINE = "";
 export const URGENT_LINE = "If someone may be in danger, contact local emergency services right away.";
 
 /* ---------- Manager expectations (Model · Coach · Care) ---------- */
@@ -30,11 +30,7 @@ export const URGENT_LINE = "If someone may be in danger, contact local emergency
 export type Pillar = string;
 
 /** The Manager expectations, each with its formal practices. */
-export const PILLARS: { id: Pillar; label: string; ask: string }[] = EXPECTATIONS.map((x) => ({
-  id: x.id,
-  label: x.label,
-  ask: x.practices.map((p) => p.label).join(" · "),
-}));
+export let PILLARS: { id: Pillar; label: string; ask: string }[] = [];
 
 /** What each crawler most needs to see you do, by the domain they lead with. */
 const MODEL_FOR: Record<Domain, string[]> = {
@@ -189,7 +185,7 @@ export function mccForPerson(p: Person, readiness: Readiness | "", recognizeHow:
 /* ---------- Leadership principles ---------- */
 
 /** The company's Principles, in order. */
-export const PRINCIPLES: Principle[] = COMPANY_MODEL.principles;
+export let PRINCIPLES: Principle[] = [];
 
 /** How strongly someone's known top 10 carries each principle: the sum of its practices, by principle id. */
 export function principleScores(p: Person): Record<string, number> {
@@ -376,7 +372,8 @@ export const DECISION_STEPS = [
 ];
 
 /** The company's culture and values as a final check on a decision. */
-export const LENSES: { label: string; text: string }[] = COMPANY_MODEL.cultureAndValues?.lenses ?? [];
+export let LENSES: { label: string; text: string }[] = [];
+
 
 export const UNDER_PRESSURE = [
   "Observe: what's actually happening, beyond what we fear?",
@@ -425,21 +422,18 @@ export const ENERGY_PRACTICES = [
   { area: "Purpose", practice: "Connect the work to customers and to what each person cares about." },
 ];
 
-export const CARE_STEPS = [
+const CARE_FIRST = [
   "Ask privately: \"How are you doing, really?\" Then listen without fixing.",
   "Ask what would help, and adjust workload, deadlines or priorities where you can.",
   "Follow up within a week, and keep what they share confidential.",
-  ...(CARES_LINE ? [CARES_LINE] : []),
-  URGENT_LINE,
 ];
+/** Care steps, ending with the company's Support referral when it has one. */
+export let CARE_STEPS: string[] = [];
 
 /* ---------- Your leadership (the manager's own strengths) ---------- */
 
 /** The weekly self-check: one question per principle, then one per Manager expectation. */
-export const LEADER_CHECKS: { label: string; text: string }[] = [
-  ...PRINCIPLES.map((p) => ({ label: p.label, text: p.check })),
-  ...EXPECTATIONS.map((x) => ({ label: x.label, text: x.check })),
-];
+export let LEADER_CHECKS: { label: string; text: string }[] = [];
 
 /** Staying a player-coach without becoming the bottleneck. */
 export const PLAYER_COACH = [
@@ -646,3 +640,15 @@ export function teamMcc(x: TeamMccInput): Record<Pillar, string[]> {
   );
   return { model: model.slice(0, 2), coach: coach.slice(0, 3), care: care.slice(0, 4) };
 }
+
+// Every value above that comes from the company file follows the model the app runs on.
+onCompanyModel((m) => {
+  EXPECTATIONS = m.managerExpectations ?? [];
+  REFERRAL = m.supportReferral;
+  CARES_LINE = REFERRAL?.line ?? "";
+  PILLARS = EXPECTATIONS.map((x) => ({ id: x.id, label: x.label, ask: x.practices.map((p) => p.label).join(" · ") }));
+  PRINCIPLES = m.principles;
+  LENSES = m.cultureAndValues?.lenses ?? [];
+  CARE_STEPS = [...CARE_FIRST, ...(CARES_LINE ? [CARES_LINE] : []), URGENT_LINE];
+  LEADER_CHECKS = [...PRINCIPLES.map((p) => ({ label: p.label, text: p.check })), ...EXPECTATIONS.map((x) => ({ label: x.label, text: x.check }))];
+});

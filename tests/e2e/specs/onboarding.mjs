@@ -29,7 +29,7 @@ await step("Company setup screen: a new Manager with no company file", async () 
   check(await app.getByText("Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.").isVisible(), "names what's missing");
   const steps = await app.getByRole("list", { name: "Steps for your Company admin" }).innerText();
   check(/give Managers Read, not Edit or Contribute/.test(steps) && /only owner/.test(steps), "guided steps give Managers read access only");
-  check(/doesn't let apps create sites, upload files or set permissions/.test(await app.getByRole("main").innerText()), "explains why setup is by hand (data policy)");
+  check(/doesn't let apps create sites or set permissions/.test(await app.getByRole("main").innerText()), "explains why setup is by hand (data policy)");
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await shot(page, `company-setup-${width}`);

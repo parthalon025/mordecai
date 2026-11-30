@@ -21,7 +21,7 @@ export {
   type ProficiencyFit,
   type SupportReferral,
 } from "@/lib/company-model/model";
-export type { CircleFocus, CompanyModelData } from "@/lib/company-model/types";
+export type { CircleData, CircleFocus, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model/types";
 
 function fromFile(raw: unknown): CompanyModel {
   const read = readCompanyFile(raw);
@@ -31,12 +31,24 @@ function fromFile(raw: unknown): CompanyModel {
 
 /**
  * The Company model the app runs on: the company file the Manager's app loaded (company-store), set
- * with runOnCompanyModel before any screen renders. Until then it holds Microsoft's file, which values
- * worked out when a module first loads still read.
+ * with runOnCompanyModel before any screen renders. Until then it holds Microsoft's file.
  */
 export let COMPANY_MODEL: CompanyModel = fromFile(MICROSOFT_FILE);
 
-/** Makes this the model the app runs on. Every later read of COMPANY_MODEL sees it. */
+const listeners: ((model: CompanyModel) => void)[] = [];
+
+/**
+ * Works values out from the model now and again whenever the app runs on another one. A module that
+ * keeps values built from the model (a list, a sentence) sets them here, so they always follow the
+ * loaded company file.
+ */
+export function onCompanyModel(work: (model: CompanyModel) => void): void {
+  listeners.push(work);
+  work(COMPANY_MODEL);
+}
+
+/** Makes this the model the app runs on. Every later read of COMPANY_MODEL, and every onCompanyModel value, follows it. */
 export function runOnCompanyModel(model: CompanyModel): void {
   COMPANY_MODEL = model;
+  for (const work of listeners) work(model);
 }

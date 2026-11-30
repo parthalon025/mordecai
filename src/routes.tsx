@@ -10,6 +10,7 @@ import { GuildsPage } from "@/pages/guilds";
 import { HandbookPage } from "@/pages/handbook";
 import { BossSessionPage } from "@/pages/boss-session";
 import { BossMatchupPage } from "@/pages/boss-matchup";
+import { CompanyFilePage } from "@/pages/company-file";
 
 export interface AppRoute {
   /** "/" is the index route; others are paths under the shell. */
@@ -35,4 +36,5 @@ export const routes: AppRoute[] = [
   { path: "/boss/:id", element: <BossSessionPage /> },
   { path: "/boss/:id/matchup", element: <BossMatchupPage /> },
   { path: "/handbook", element: <HandbookPage /> },
+  { path: "/company", element: <CompanyFilePage /> },
 ];

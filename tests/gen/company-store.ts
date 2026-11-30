@@ -3,8 +3,12 @@
 // themselves (their Principle labels), and every sentence a Manager reads is written here as a literal.
 import { createMemoryDrive, createMemorySharePoint, setDriveAdapter, setSharePointAdapter } from "@/lib/drive";
 import { COMPANY_MODEL } from "@/lib/company-model";
-import { loadCompany, recordCompanyLocation, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
+import { loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
 import { ROSTER_PATH } from "@/lib/roster";
+import { CARES_LINE, LENSES, PRINCIPLES } from "@/lib/leadership";
+import { PRINCIPLE_IDS } from "@/lib/loot";
+import { SEASON_DAYS } from "@/lib/campaign-log";
+import { CIRCLES } from "@/lib/paths";
 import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-notes";
 import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
@@ -34,6 +38,12 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   ok(r.status === "ready", `a readable company file is ready (got ${r.status})`);
   ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === TEST_COMPANY, "the model is the company file's");
   ok(COMPANY_MODEL.principles.map((p) => p.label).join(" | ") === TEST_COMPANY, "the app now runs on that model");
+  // What the screens read was worked out from Microsoft's file when the app started; it follows the loaded file.
+  ok(PRINCIPLES.map((p) => p.label).join(" | ") === TEST_COMPANY, `the leadership screens' Principles are the loaded file's (got ${PRINCIPLES.map((p) => p.label).join(" | ")})`);
+  ok(PRINCIPLE_IDS.join(" ") === "direction people results candor customers", "a Loot box may name only the loaded file's Principle ids");
+  ok(CARES_LINE === "Point them to your employee assistance program for free, confidential support. Listen and help; don't diagnose.", "the Support referral is the loaded file's");
+  ok(SEASON_DAYS === 28 && CIRCLES.length === 0, "the Performance season is four weeks, with no circles of impact");
+  ok(LENSES[0]?.label === "Customers first", "decision checks use the loaded file's culture lenses");
   ok(drive.files.get(LAST_GOOD_PATH) === text(TEST_COMPANY_FILE), "a last good copy is kept in the Manager's own folder");
 }
 
@@ -136,6 +146,64 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   await loadCompany();
   ok(notesFor(await fetchNotes(), "Avery Brooks").recognitions.find((r) => r.id === "r1")?.circle === "assist", "back on a model with that circle, it counts again");
   // Principle ids in Loot boxes: Gestalt's loot file is only ever read, and claims live in their own file.
+}
+
+/* ---------- The Company admin opens the company file from its SharePoint location ---------- */
+{
+  const sp = createMemorySharePoint({ [`${SITE}|${PATH}`]: text(TEST_COMPANY_FILE) });
+  setSharePointAdapter(sp);
+  const opened = await openCompanyFile(LOCATION);
+  ok(opened.status === "opened" && labels(opened.draft) === TEST_COMPANY && opened.problems.length === 0, "the file opens for editing, with no problems");
+
+  // A file with a problem still opens, so the Company admin can fix it; the problem is the one every app reads on load.
+  const broken = structuredClone(TEST_COMPANY_FILE);
+  broken.model.principles[0].proficiencies![0].themes = ["Charisma"];
+  sp.files.set(`${SITE}|${PATH}`, text(broken));
+  const withProblem = await openCompanyFile(LOCATION);
+  ok(
+    withProblem.status === "opened" && withProblem.problems.join(" / ") === `"Charisma" under the Proficiency "Paint the picture" isn't one of the 34 CliftonStrengths Themes.`,
+    `a file with problems opens with them listed (got ${withProblem.status === "opened" ? withProblem.problems.join(" / ") : withProblem.status})`,
+  );
+
+  sp.files.set(`${SITE}|${PATH}`, "{ not json");
+  const notJson = await openCompanyFile(LOCATION);
+  ok(notJson.status === "unavailable" && notJson.problem === "The company file isn't valid JSON.", "a file that isn't JSON can't be edited here");
+
+  sp.files.clear();
+  const gone = await openCompanyFile(LOCATION);
+  ok(gone.status === "unavailable" && gone.problem === `There's no company file at ${PATH} on ${SITE}. Check the site and path.`, `no file at the location (got ${gone.status === "unavailable" ? gone.problem : gone.status})`);
+
+  sp.down = true;
+  const down = await openCompanyFile(LOCATION);
+  ok(down.status === "unavailable" && down.problem === "Mordecai couldn't reach SharePoint to open the company file. Try again in a moment.", "SharePoint can't be reached");
+}
+
+/* ---------- The Company admin saves the company file to its SharePoint location ---------- */
+{
+  const sp = createMemorySharePoint({ [`${SITE}|${PATH}`]: text(MICROSOFT_FILE) });
+  setSharePointAdapter(sp);
+  setDriveAdapter(createMemoryDrive());
+  // An edit with a problem: the first Principle's name cleared.
+  const draft = structuredClone(MICROSOFT_FILE);
+  draft.model.principles[0].label = "";
+  const refused = await saveCompanyFile(LOCATION, draft);
+  ok(!refused.saved && refused.problems.join(" / ") === 'Principle 1 is missing "label".', `a file with problems is refused, each problem in plain words (got ${refused.saved ? "saved" : refused.problems.join(" / ")})`);
+  ok(sp.files.get(`${SITE}|${PATH}`) === text(MICROSOFT_FILE), "and nothing is saved");
+
+  draft.model.principles[0].label = "Make it clear";
+  const saved = await saveCompanyFile(LOCATION, draft);
+  ok(saved.saved, `a file with no problems is saved (got ${saved.saved ? "saved" : saved.problems.join(" / ")})`);
+  ok(JSON.parse(sp.files.get(`${SITE}|${PATH}`)!).model.principles[0].label === "Make it clear", "to the company's SharePoint location");
+
+  sp.down = true;
+  const offline = await saveCompanyFile(LOCATION, { ...draft, defaultSkin: "plain" });
+  ok(!offline.saved && offline.problems.join(" / ") === "Mordecai couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.", "a save SharePoint refuses says so in plain words");
+  sp.down = false;
+
+  // A Manager's app picks the change up on its next start: no redeploy.
+  manager({ [`${SITE}|${PATH}`]: sp.files.get(`${SITE}|${PATH}`)! });
+  const r = await loadCompany();
+  ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === "Make it clear | Generate energy | Deliver success", "a Manager's app runs on the saved file");
 }
 
 done("company-store");

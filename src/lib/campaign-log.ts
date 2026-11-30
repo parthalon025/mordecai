@@ -1,4 +1,4 @@
-import { COMPANY_MODEL } from "@/lib/company-model";
+import { onCompanyModel } from "@/lib/company-model";
 import { addDays } from "@/lib/this-week";
 import { daysSince } from "@/lib/playbook";
 import { CIRCLES, type CircleId } from "@/lib/paths";
@@ -73,7 +73,10 @@ export function logSummary(items: LogItem[]): LogSummary {
 /* ---------- Connect season ---------- */
 
 /** Days before a Connect when prep shows up across the app: the company's Performance season. */
-export const SEASON_DAYS = (COMPANY_MODEL.performanceConversation?.seasonWeeks ?? 0) * 7;
+export let SEASON_DAYS = 0;
+onCompanyModel((m) => {
+  SEASON_DAYS = (m.performanceConversation?.seasonWeeks ?? 0) * 7;
+});
 const PERIOD_DAYS = 182;
 
 export interface ConnectSeason {

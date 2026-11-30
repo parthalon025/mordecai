@@ -1,4 +1,4 @@
-import { COMPANY_MODEL, type Proficiency } from "@/lib/company-model";
+import { COMPANY_MODEL, onCompanyModel, type Proficiency } from "@/lib/company-model";
 import { FIT_TOP } from "@/lib/ranks";
 import type { Person } from "@/lib/roster";
 import { countWord, listOf } from "@/lib/text";
@@ -12,13 +12,13 @@ import { countWord, listOf } from "@/lib/text";
 
 export type Practice = Proficiency;
 
-export const PRACTICES: Practice[] = COMPANY_MODEL.proficiencies;
+export let PRACTICES: Practice[] = [];
 
 export const practicesOf = (principle: string) => COMPANY_MODEL.proficienciesOf(principle);
 
 /** One color per principle, in the company's order, shared by the party bar and every practice chip. */
 const DOTS = ["bg-emerald-500", "bg-amber-500", "bg-violet-500", "bg-sky-500", "bg-rose-500", "bg-lime-500"];
-export const PRINCIPLE_DOT: Record<string, string> = Object.fromEntries(COMPANY_MODEL.principles.map((p, i) => [p.id, DOTS[i % DOTS.length]!]));
+export let PRINCIPLE_DOT: Record<string, string> = {};
 
 /* ---------- Principles in a sentence ---------- */
 
@@ -40,9 +40,7 @@ export function otherPrinciplesCount(): string {
 
 /* ---------- Manager expectations: what people managers add ---------- */
 
-export const MANAGER_PRACTICES: Record<string, { label: string; how: string }[]> = Object.fromEntries(
-  (COMPANY_MODEL.managerExpectations ?? []).map((x) => [x.id, x.practices]),
-);
+export let MANAGER_PRACTICES: Record<string, { label: string; how: string }[]> = {};
 
 /* ---------- Reading strengths as practices ---------- */
 
@@ -95,3 +93,10 @@ export function practiceWithThemes(f: { practice: Practice; themes: string[] }, 
   const t = f.themes.slice(0, max);
   return t.length ? `${f.practice.label} (${t.join(", ")})` : f.practice.label;
 }
+
+// Every value above that comes from the company file follows the model the app runs on.
+onCompanyModel((m) => {
+  PRACTICES = m.proficiencies;
+  PRINCIPLE_DOT = Object.fromEntries(m.principles.map((p, i) => [p.id, DOTS[i % DOTS.length]!]));
+  MANAGER_PRACTICES = Object.fromEntries((m.managerExpectations ?? []).map((x) => [x.id, x.practices]));
+});
