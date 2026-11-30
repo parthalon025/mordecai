@@ -117,6 +117,10 @@ export const COMPANY_LOCATIONS = {
   contoso: { site: "https://contoso.sharepoint.com/sites/leadership", path: "/Shared Documents/Mordecai/company.json" },
 };
 const MICROSOFT_COMPANY_FILE = fs.readFileSync(path.join(APP, "src/lib/company-model/microsoft.company.json"), "utf8");
+// The test-only company files, for ?company=<name>.
+const COMPANY_FIXTURES = Object.fromEntries(
+  ["test-company", "sixteen-principles"].map((n) => [n, fs.readFileSync(path.join(APP, "tests/fixtures/company", `${n}.company.json`), "utf8")]),
+);
 
 /* ---------------- Host page with a stateful bridge ---------------- */
 function hostPage(variant) {
@@ -211,8 +215,11 @@ if (params.get("bossMap")) {
 }
 // The company's SharePoint library: "site|path" -> text. Microsoft's file is always there; ?companyAt=contoso
 // also serves it at the invented company's location. ?spDown=1 makes every SharePoint file read fail.
+// ?company=test-company (or sixteen-principles) serves that test-only file at the Manager's location instead,
+// so the app runs on another Company model.
 const LOC = ${embed(COMPANY_LOCATIONS)};
-const spFiles = new Map([[LOC.microsoft.site + "|" + LOC.microsoft.path, ${embed(MICROSOFT_COMPANY_FILE)}]]);
+const FIXTURES = ${embed(COMPANY_FIXTURES)};
+const spFiles = new Map([[LOC.microsoft.site + "|" + LOC.microsoft.path, FIXTURES[params.get("company")] ?? ${embed(MICROSOFT_COMPANY_FILE)}]]);
 if (params.get("companyAt") === "contoso") spFiles.set(LOC.contoso.site + "|" + LOC.contoso.path, ${embed(MICROSOFT_COMPANY_FILE)});
 // ?seedLastGood=1: the Manager's folder already holds a last good copy of Microsoft's file.
 if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
@@ -508,15 +515,6 @@ export function createRun(h, spec, only = "") {
           if (!localStorage.getItem("mordecai.open")) localStorage.setItem("mordecai.open", JSON.stringify(Object.fromEntries(ids.map((i) => [i, true]))));
         } catch {}
       }, DISCLOSURE_IDS);
-    }
-    // ?company=<name> runs the app on tests/fixtures/company/<name>.company.json ("test-company",
-    // "sixteen-principles") instead of Microsoft's company file: the harness serves that file where the
-    // app reads its company file.
-    const company = new URLSearchParams(query.replace(/^\?/, "")).get("company");
-    if (company) {
-      if (!/^[a-z-]+$/.test(company)) throw new Error(`unknown company file: ${company}`);
-      const file = fs.readFileSync(path.join(APP, "tests/fixtures/company", `${company}.company.json`), "utf8");
-      await ctx.route(/\/src\/lib\/company-model\/microsoft\.company\.json/, (r) => r.fulfill({ contentType: "text/javascript", body: `export default ${file};` }));
     }
     const page = await ctx.newPage();
     page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`[${current}] ${m.text().slice(0, 300)}`); });

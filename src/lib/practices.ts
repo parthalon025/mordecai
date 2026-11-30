@@ -1,4 +1,4 @@
-import { COMPANY_MODEL, type Proficiency } from "@/lib/company-model";
+import { COMPANY_MODEL, fromModel, type Proficiency } from "@/lib/company-model";
 import { FIT_TOP } from "@/lib/ranks";
 import type { Person } from "@/lib/roster";
 import { countWord, listOf } from "@/lib/text";
@@ -12,13 +12,13 @@ import { countWord, listOf } from "@/lib/text";
 
 export type Practice = Proficiency;
 
-export const PRACTICES: Practice[] = COMPANY_MODEL.proficiencies;
+export const PRACTICES: Practice[] = fromModel((m) => m.proficiencies);
 
 export const practicesOf = (principle: string) => COMPANY_MODEL.proficienciesOf(principle);
 
 /** One color per principle, in the company's order, shared by the party bar and every practice chip. */
 const DOTS = ["bg-emerald-500", "bg-amber-500", "bg-violet-500", "bg-sky-500", "bg-rose-500", "bg-lime-500"];
-export const PRINCIPLE_DOT: Record<string, string> = Object.fromEntries(COMPANY_MODEL.principles.map((p, i) => [p.id, DOTS[i % DOTS.length]!]));
+export const PRINCIPLE_DOT: Record<string, string> = fromModel((m) => Object.fromEntries(m.principles.map((p, i) => [p.id, DOTS[i % DOTS.length]!])));
 
 /* ---------- Principles in a sentence ---------- */
 
