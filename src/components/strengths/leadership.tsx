@@ -26,6 +26,7 @@ import {
   connectPrep,
   keepRethink,
   mccForPerson,
+  pillarLines,
   teamMcc,
   teamPrinciples,
   type Pillar,
@@ -38,11 +39,13 @@ import { firstName, type Pairing, type Person } from "@/lib/roster";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/components/strengths/disclosure";
 
-const PILLAR_ICON: Record<Pillar, typeof Compass> = { model: Mountain, coach: Compass, care: HeartHandshake };
+/** One icon per Manager expectation, in the company's order. */
+const PILLAR_ICONS = [Mountain, Compass, HeartHandshake];
 
 function PillarColumn({ pillar, lines }: { pillar: Pillar; lines: { label?: string; text: string }[] }) {
-  const meta = PILLARS.find((p) => p.id === pillar)!;
-  const Icon = PILLAR_ICON[pillar];
+  const at = PILLARS.findIndex((p) => p.id === pillar);
+  const meta = PILLARS[at]!;
+  const Icon = PILLAR_ICONS[at % PILLAR_ICONS.length]!;
   return (
     <div className="min-w-0 rounded-lg border bg-background/40 p-3">
       <h3 className="flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">
@@ -125,8 +128,8 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
       }`}
     >
       <div className="mt-3 grid gap-3 md:grid-cols-3">
-        {(["model", "coach", "care"] as Pillar[]).map((id) => (
-          <PillarColumn key={id} pillar={id} lines={mcc[id].map((text) => ({ text }))} />
+        {PILLARS.map(({ id }) => (
+          <PillarColumn key={id} pillar={id} lines={pillarLines<string>(mcc, id).map((text) => ({ text }))} />
         ))}
       </div>
 
@@ -280,9 +283,9 @@ export function PersonLeadership({ person }: { person: Person }) {
         )}
       </div>
       <div className="mt-3 grid gap-3 lg:grid-cols-3">
-        <PillarColumn pillar="model" lines={mcc.model} />
-        <PillarColumn pillar="coach" lines={mcc.coach} />
-        <PillarColumn pillar="care" lines={mcc.care} />
+        {PILLARS.map(({ id }) => (
+          <PillarColumn key={id} pillar={id} lines={pillarLines(mcc, id)} />
+        ))}
       </div>
     </section>
   );

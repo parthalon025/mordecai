@@ -44,7 +44,7 @@ export function recognitionView(person: Person, all: Record<string, PersonNotes>
   const last = lastDate(log);
   const tally = circleTally(log);
   const gap = circleGap(tally);
-  const tagged = tally.solo + tally.assist + tally.combo > 0;
+  const tagged = CIRCLES.some((c) => (tally[c.id] ?? 0) > 0);
   return {
     first: firstName(person.name),
     style,
@@ -76,9 +76,9 @@ export function recognitionSaved(
   circle: CircleId | "",
   name: string,
 ): { fullCombo: boolean; title: string; description: string } {
-  const after = { ...tally, ...(circle ? { [circle]: tally[circle] + 1 } : {}) };
+  const after: Record<CircleId, number> = { ...tally, ...(circle ? { [circle]: (tally[circle] ?? 0) + 1 } : {}) };
   return {
-    fullCombo: Boolean(after.solo && after.assist && after.combo),
+    fullCombo: CIRCLES.length > 0 && CIRCLES.every((c) => !!after[c.id]),
     title: "Recognition logged",
     description: circle ? `${name} · ${circleName(circle)}` : name,
   };
