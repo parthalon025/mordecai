@@ -3,19 +3,13 @@ import { lookupFile } from "@/lib/drive";
 import { themeFrom, ALL_THEMES } from "@/lib/boss-engine";
 import { FORM_QUESTIONS, OLD_FORM_QUESTIONS } from "@/lib/boss-content";
 import { optionalAnswers } from "@/lib/boss-forms";
-import type { ApproachId, RawResponse, Session, TotalsRow } from "@/lib/boss-types";
-import type { VoteSource } from "@/lib/boss-store";
+import type { ApproachId, RawResponse, TotalsRow } from "@/lib/boss-types";
 import { DOMAINS, type Domain } from "@/lib/roster";
 
-// Vote sources other than Microsoft Forms' response numbers: the form's live
-// Excel workbook and a SharePoint Loadouts list. Each normalizes to RawResponse.
-// Plus the shared Bestiary list, which holds totals rows only.
-
-export interface SourceRead {
-  found: RawResponse[];
-  cursor: number;
-  gaps: string[];
-}
+// The connector side of the vote sources other than Microsoft Forms: the form's
+// live Excel workbook and a SharePoint Loadouts list (setup checks, the calls the
+// vote source makes, and normalizing to RawResponse; reading lives in
+// vote-source.ts). Plus the shared Bestiary list, which holds totals rows only.
 
 export class SourceError extends Error {
   constructor(
@@ -102,24 +96,11 @@ export async function checkWorkbook(src: { drive: string; file: string; table: s
   return { rows: rows.length, missing: rows.length ? missingExcelColumns(rows[0]) : [] };
 }
 
-async function readExcel(src: Extract<VoteSource, { kind: "excel" }>, s: Session): Promise<SourceRead> {
-  // Every row since the session started, each time: it also restores memory after a reload.
-  const r = await ExcelOnline_Business_Service.GetItems("me", src.drive, src.file, src.table, undefined, undefined, 500, s.startRef, undefined, undefined, "ISO 8601");
+/** Up to 500 workbook rows after the first `skip`, in table order (the vote source's connector call). */
+export async function excelRows(book: { drive: string; file: string; table: string }, skip: number): Promise<Record<string, unknown>[]> {
+  const r = await ExcelOnline_Business_Service.GetItems("me", book.drive, book.file, book.table, undefined, undefined, 500, skip, undefined, undefined, "ISO 8601");
   if (!r.success) throw new SourceError("Excel didn't return the form's rows. Reconnect Excel Online (Business), or check the workbook.", "Excel Online (Business)");
-  const rows = rowsOf(r.data);
-  return { found: rows.map(normalizeExcelRow).filter((x) => x.ref), cursor: s.startRef + rows.length, gaps: [] };
-}
-
-/** Rows already in the workbook, so a new session starts after them. */
-export async function excelRowCount(src: { drive: string; file: string; table: string }): Promise<number> {
-  let n = 0;
-  for (;;) {
-    const r = await ExcelOnline_Business_Service.GetItems("me", src.drive, src.file, src.table, undefined, undefined, 500, n, "ID");
-    if (!r.success) throw new SourceError("Excel didn't return the form's rows.", "Excel Online (Business)");
-    const rows = rowsOf(r.data);
-    n += rows.length;
-    if (rows.length < 500) return n;
-  }
+  return rowsOf(r.data);
 }
 
 /* ---------- SharePoint: a Loadouts list the manager owns ---------- */
@@ -172,14 +153,11 @@ export async function checkList(site: string, list: string): Promise<{ missing: 
   return { missing: checkListColumns(rows[0]), empty: false };
 }
 
-async function readList(src: Extract<VoteSource, { kind: "list" }>, s: Session): Promise<SourceRead> {
-  const open = s.windows.map((w) => w.open).sort()[0];
-  const since = open ? new Date(Date.parse(open) - 60_000).toISOString() : new Date().toISOString();
-  const r = await SharePointService.GetItems(src.site, src.list, `Created ge '${since}'`, "ID asc", 500);
+/** Up to 500 list items created at or after `since`, oldest first (the vote source's connector call). */
+export async function listItemsSince(site: string, list: string, since: string): Promise<Record<string, unknown>[]> {
+  const r = await SharePointService.GetItems(site, list, `Created ge '${since}'`, "ID asc", 500);
   if (!r.success) throw new SourceError("SharePoint didn't return the votes. Reconnect SharePoint, or check the list.", "SharePoint");
-  const found = rowsOf(r.data).map(normalizeListItem).filter((x) => x.ref);
-  const max = Math.max(s.cursor, ...found.map((f) => Number(f.ref) || 0));
-  return { found, cursor: max, gaps: [] };
+  return rowsOf(r.data);
 }
 
 export async function deleteListItems(site: string, list: string, refs: string[]): Promise<number> {
@@ -191,10 +169,6 @@ export async function deleteListItems(site: string, list: string, refs: string[]
     if (r.success) n++;
   }
   return n;
-}
-
-export async function readSourceRows(source: Exclude<VoteSource, { kind: "forms" }>, session: Session): Promise<SourceRead> {
-  return source.kind === "excel" ? readExcel(source, session) : readList(source, session);
 }
 
 /* ---------- The shared Bestiary list (totals only) ---------- */

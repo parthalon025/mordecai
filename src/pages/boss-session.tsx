@@ -36,7 +36,6 @@ import {
   type VoteTally,
 } from "@/lib/boss-session-view";
 import type { Session, TotalsRow } from "@/lib/boss-types";
-import { safeUrl } from "@/lib/safe-url";
 import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
 import { FORM_QUESTIONS } from "@/lib/boss-content";
@@ -46,11 +45,7 @@ import { safeCopy } from "@/lib/boss-why";
 import { celebrateReveal } from "@/lib/boss-achievements";
 
 function useVoteLink(): string {
-  const { boss } = useBossSettings();
-  const s = boss.source;
-  if (!s) return "";
-  if (s.kind === "forms" || s.kind === "excel") return safeUrl(s.link) ?? "";
-  return safeUrl(s.site) ?? "";
+  return useBossSettings().source?.link ?? "";
 }
 
 function StepBar({ steps }: { steps: SessionFlow["steps"] }) {

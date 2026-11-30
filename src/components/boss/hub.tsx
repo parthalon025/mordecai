@@ -22,8 +22,8 @@ import { CATEGORY_IDS, CATEGORY_LABEL, ROLE_IDS, ROLE_LABEL, STARTER_ROOMS } fro
 import { newSession, raidStartCheck } from "@/lib/boss-session";
 import { fetchRaidTrees } from "@/lib/raid-store";
 import { useQuery } from "@tanstack/react-query";
-import { latestResponseNumber, FormsError } from "@/lib/boss-forms";
-import { excelRowCount, SourceError } from "@/lib/boss-sources";
+import { FormsError } from "@/lib/boss-forms";
+import { SourceError } from "@/lib/boss-sources";
 import { todayIso, formatDate } from "@/lib/development";
 import type { RoleId, Session } from "@/lib/boss-types";
 
@@ -48,7 +48,7 @@ function StartSession() {
   const navigate = useNavigate();
   const { rooms } = useBossRooms();
   const sessions = useBossSessions();
-  const { boss } = useBossSettings();
+  const { boss, source } = useBossSettings();
   const changes = useBossChanges();
   const roster = useRoster();
   const { guild } = useScope();
@@ -71,21 +71,17 @@ function StartSession() {
   const raidBlocked = isRaid && !raidCheck?.tree;
 
   const start = async () => {
-    if (!room || !boss.source) return;
+    if (!room || !source) return;
     setBusy(true);
     try {
-      const prior = Math.max(0, ...(sessions.data ?? []).filter((x) => x.source === boss.source!.kind).map((x) => x.cursor));
-      let cursor = prior;
-      if (boss.source.kind === "forms") cursor = await latestResponseNumber(boss.source.formId, Math.max(prior, boss.source.calibratedRef));
-      else if (boss.source.kind === "excel") cursor = await excelRowCount(boss.source);
-      else cursor = 0;
+      const cursor = await source.startCursor(sessions.data ?? []);
       const s = newSession({
         room,
         group: { key: useGuild ? guild!.key : "", name: useGuild ? guild!.name : "Party", members },
         settings: { wantToLead: want, approachRound: approach, managerVotes, excludeManager: true },
         cursor,
         sessionCount: (sessions.data ?? []).length,
-        source: boss.source.kind,
+        source: source.kind,
         today: todayIso(),
         tree: raidCheck?.tree ?? null,
       });
@@ -152,11 +148,11 @@ function StartSession() {
           ))}
         </ul>
       )}
-      <Button onClick={() => void start()} disabled={!room || !boss.source || busy || members.length === 0 || raidBlocked}>
+      <Button onClick={() => void start()} disabled={!room || !source || busy || members.length === 0 || raidBlocked}>
         {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Play aria-hidden="true" className="size-4" />}
         Set up the session
       </Button>
-      {!boss.source && <p className="text-xs text-muted-foreground">Link a vote source first.</p>}
+      {!source && <p className="text-xs text-muted-foreground">Link a vote source first.</p>}
     </div>
   );
 }
@@ -221,9 +217,9 @@ function RolePicker() {
 }
 
 export function BossRoomsTab() {
-  const { boss, ready } = useBossSettings();
+  const { boss, ready, source } = useBossSettings();
   const sessions = useBossSessions();
-  const ready2 = !!(boss.source && (boss.source.kind !== "forms" || boss.source.map));
+  const ready2 = !!source?.ready;
   const open = useMemo(() => openSessionCount(sessions.data ?? []), [sessions.data]);
   if (!ready) return <p className="text-sm text-muted-foreground">Loading…</p>;
   return (
@@ -268,7 +264,7 @@ export function BossRoomsTab() {
           summary={
             <span className="inline-flex items-center gap-1">
               <CheckCircle2 aria-hidden="true" className="size-3.5 text-emerald-400" />
-              {boss.source?.kind === "forms" ? `Microsoft Form "${boss.source.title || "Boss Rooms"}"` : boss.source?.kind === "excel" ? "Form workbook in Excel" : `SharePoint list "${boss.source?.kind === "list" ? boss.source.list : ""}"`}
+              {source?.label}
             </span>
           }
         >

@@ -166,19 +166,3 @@ export function normalizeForms(record: Record<string, unknown>, map: FormMap, n:
     ...optionalAnswers((q) => record[map[q]!], (q) => !!map[q]),
   };
 }
-
-/** The newest response number at or after `from`, probing forward over small gaps. */
-export async function latestResponseNumber(formId: string, from: number, maxGap = 3): Promise<number> {
-  let n = from;
-  let misses = 0;
-  let probe = from + 1;
-  while (misses <= maxGap && probe - from < 500) {
-    const r = await readResponse(formId, probe);
-    if (r) {
-      n = probe;
-      misses = 0;
-    } else misses++;
-    probe++;
-  }
-  return n;
-}

@@ -1,10 +1,11 @@
-// Boss Rooms writes without the hook, on the in-memory drive and a fake SharePoint list: deleting Sessions
+// Boss Rooms writes without the hook, on the in-memory drive and fake SharePoint calls: deleting Sessions
 // everywhere (OneDrive, the shared Bestiary list, the vote list), Forms numbers left for the manager, posting
 // totals to the shared Bestiary once, and the optimistic Session list.
 import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { deleteRoomEverywhere, deleteSessionsEverywhere, formsResponsesToDelete, saveTotals, withSession, type SharedLists } from "@/lib/boss-writes";
 import { EMPTY_BOSS, fetchRoomsFile, fetchSessions, fetchTotals, saveSession, writeTotals, ROOMS_PATH, type BossSettings } from "@/lib/boss-store";
 import type { Session, TotalsRow } from "@/lib/boss-types";
+import type { VoteConnectors } from "@/lib/vote-source";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -18,7 +19,10 @@ const fakeLists = (o: { addIds?: number[]; failAdd?: boolean } = {}) => {
     deleteItems: async (site, list, refs) => { calls.push(`delete ${site}/${list} ${refs.join(",")}`); },
     addRows: async (site, list, rows, party) => { if (o.failAdd) throw new Error("SharePoint said no"); calls.push(`add ${site}/${list} ${rows.length} for ${party}`); return o.addIds ?? []; },
   };
-  return { calls, lists };
+  // The vote source's connector calls: only the vote list's delete is used here.
+  const never = async (): Promise<never> => { throw new Error("not read while deleting"); };
+  const votes: VoteConnectors = { formsResponse: never, excelRows: never, listItems: never, deleteListItems: async (site, list, refs) => { calls.push(`delete ${site}/${list} ${refs.join(",")}`); return refs.length; } };
+  return { calls, lists, votes };
 };
 const SHARED = { site: "https://contoso.sharepoint.com/sites/b", list: "Bestiary", party: "Night Shift" };
 const VOTE_LIST = { kind: "list" as const, site: "https://contoso.sharepoint.com/sites/v", list: "Loadouts", confirmed: [] };
@@ -45,10 +49,10 @@ const seed = async () => {
 };
 {
   await seed();
-  const { calls, lists } = fakeLists();
+  const { calls, lists, votes } = fakeLists();
   const boss: BossSettings = { ...EMPTY_BOSS, shared: SHARED, source: VOTE_LIST };
   const gone = (await fetchSessions()).filter((s) => s.id !== "keep");
-  await deleteSessionsEverywhere(gone, boss, lists);
+  await deleteSessionsEverywhere(gone, boss, lists, votes);
   ok(calls[0] === `delete ${SHARED.site}/Bestiary 4,5`, `shared Bestiary rows deleted first: ${calls}`);
   ok(calls[1] === `delete ${VOTE_LIST.site}/Loadouts 31,32,33`, `the list Session's votes deleted from the vote list, once each: ${calls}`);
   ok((await fetchSessions()).map((s) => s.id).join() === "keep", "Sessions gone from OneDrive");
@@ -56,15 +60,15 @@ const seed = async () => {
 }
 {
   await seed();
-  const { calls, lists } = fakeLists();
-  await deleteSessionsEverywhere((await fetchSessions()).filter((s) => s.id === "b"), { ...EMPTY_BOSS, source: { kind: "forms" } as never }, lists);
+  const { calls, lists, votes } = fakeLists();
+  await deleteSessionsEverywhere((await fetchSessions()).filter((s) => s.id === "b"), { ...EMPTY_BOSS, source: { kind: "forms" } as never }, lists, votes);
   ok(calls.length === 0, "not shared and the source isn't a list: no SharePoint calls");
   ok((await fetchSessions()).length === 2, "the Session still goes from OneDrive");
 }
 {
   await seed();
-  const { calls, lists } = fakeLists();
-  await deleteSessionsEverywhere((await fetchSessions()).filter((s) => s.id === "keep"), { ...EMPTY_BOSS, shared: SHARED, source: VOTE_LIST }, lists);
+  const { calls, lists, votes } = fakeLists();
+  await deleteSessionsEverywhere((await fetchSessions()).filter((s) => s.id === "keep"), { ...EMPTY_BOSS, shared: SHARED, source: VOTE_LIST }, lists, votes);
   ok(calls.length === 0, "a Session never shared, from Forms: nothing on SharePoint");
 }
 {
