@@ -11,6 +11,7 @@ import type { Room, Session, TotalsRow } from "@/lib/boss-types";
 import { readShared } from "@/lib/boss-sources";
 import { formsResponsesToDelete, deleteRoomEverywhere, deleteSessionsEverywhere, saveTotals, withSession } from "@/lib/boss-writes";
 import { votingGroup, type GroupContext } from "@/lib/directory-team";
+import { voteSource, type VoteSourceReader } from "@/lib/vote-source";
 
 export const ROOMS_KEY = ["boss-rooms"] as const;
 export const SESSIONS_KEY = ["boss-sessions"] as const;
@@ -40,7 +41,7 @@ export function useSharedRows() {
   return useQuery({ queryKey: [...SHARED_KEY, sh?.site, sh?.list], queryFn: () => readShared(sh!.site, sh!.list), enabled: !!sh, staleTime: 5 * 60_000 });
 }
 
-export function useBossSettings(): { boss: BossSettings; th: Thresholds; ready: boolean; save: (patch: Partial<BossSettings>) => Promise<void> } {
+export function useBossSettings(): { boss: BossSettings; th: Thresholds; ready: boolean; save: (patch: Partial<BossSettings>) => Promise<void>; source: VoteSourceReader | null } {
   const settings = useTeamSettings();
   const save = useSaveTeamSettings();
   const boss = settings.data?.boss ?? EMPTY_BOSS;
@@ -49,7 +50,9 @@ export function useBossSettings(): { boss: BossSettings; th: Thresholds; ready: 
       save.mutateAsync({ boss: { ...boss, ...patch } }),
     [boss, save],
   );
-  return { boss, th: thresholdsOf(boss), ready: !!settings.data, save: doSave };
+  /** The vote source set up, or null. */
+  const source = useMemo(() => voteSource(boss.source), [boss.source]);
+  return { boss, th: thresholdsOf(boss), ready: !!settings.data, save: doSave, source };
 }
 
 export { formsResponsesToDelete };
@@ -144,7 +147,7 @@ export { closeTime };
  * on errors), and restores this session's responses into memory after a reload.
  */
 export function useVoteReader(session: Session | undefined, group: GroupContext, onChange: (s: Session) => void) {
-  const { boss } = useBossSettings();
+  const { source } = useBossSettings();
   const qc = useQueryClient();
   const fresh = useCallback((sid: string) => qc.getQueryData<Session[]>(SESSIONS_KEY)?.find((x) => x.id === sid), [qc]);
   const latest = useRef(session);
@@ -155,7 +158,6 @@ export function useVoteReader(session: Session | undefined, group: GroupContext,
   groupRef.current = group;
   const mode = pollMode(session);
   const id = session?.id;
-  const source = boss.source;
 
   const tick = useCallback(async (): Promise<boolean> => {
     const r = await readVotes({ session: latest.current, fresh, source, group: groupRef.current });

@@ -4,6 +4,7 @@
 import { frameText, VOTERS, V2 } from "./_boss.mjs";
 
 export const covers = [
+  "src/lib/vote-source.ts",
   "src/lib/boss-capture.ts",
   "src/lib/boss-forms.ts",
   "src/lib/boss-vote-reader.ts",

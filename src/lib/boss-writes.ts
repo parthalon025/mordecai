@@ -1,11 +1,13 @@
 import { deleteRoomFile, deleteSessions, deleteTotals, patchSession, writeTotals, type BossSettings } from "@/lib/boss-store";
 import { addShared, deleteListItems } from "@/lib/boss-sources";
 import type { Session, TotalsRow } from "@/lib/boss-types";
+import { voteSource, type VoteConnectors } from "@/lib/vote-source";
 
 // Boss Rooms writes that reach past OneDrive: deleting Sessions everywhere
-// and posting totals to the shared Bestiary list. SharePoint lists are a port
-// (the connector in the app, a fake in tests); OneDrive files go through the
-// Drive module.
+// and posting totals to the shared Bestiary list. The shared list is a port
+// (the connector in the app, a fake in tests); the votes themselves go through
+// the vote source (vote-source.ts, with its own connector port); OneDrive files
+// go through the Drive module.
 
 /** The SharePoint list port: delete items by id, add shared Bestiary rows (returns their ids). */
 export interface SharedLists {
@@ -22,26 +24,24 @@ export function formsResponsesToDelete(sessions: Session[]): number[] {
 
 /**
  * Delete Sessions completely: the shared Bestiary rows, the votes themselves
- * on the SharePoint list option, then counted Loadouts and totals from
- * OneDrive. Forms responses can't be deleted from here (formsResponsesToDelete).
+ * where the vote source can delete them (a SharePoint list), then counted
+ * Loadouts and totals from OneDrive. Forms responses can't be deleted from here
+ * (formsResponsesToDelete). `votes` is the vote source's connector port.
  */
-export async function deleteSessionsEverywhere(sessions: Session[], boss: BossSettings, lists: SharedLists = connectorLists): Promise<void> {
+export async function deleteSessionsEverywhere(sessions: Session[], boss: BossSettings, lists: SharedLists = connectorLists, votes?: VoteConnectors): Promise<void> {
   const shared = boss.shared;
   if (shared) {
     const ids = sessions.flatMap((s) => (s.sharedRow ?? "").split(",").filter(Boolean));
     if (ids.length) await lists.deleteItems(shared.site, shared.list, ids);
   }
-  if (boss.source?.kind === "list") {
-    const refs = sessions.filter((s) => s.source === "list").flatMap((s) => [...s.loadouts.map((l) => l.ref), ...s.held.map((h) => h.ref)]);
-    if (refs.length) await lists.deleteItems(boss.source.site, boss.source.list, [...new Set(refs)]);
-  }
+  await voteSource(boss.source, votes)?.deleteVotes(sessions);
   await deleteSessions(sessions.map((s) => s.id));
   await deleteTotals(sessions.map((s) => s.totalsKey));
 }
 
 /** Delete a room and every Session played in it. */
-export async function deleteRoomEverywhere(v: { key: string; sessions: Session[] }, boss: BossSettings, lists: SharedLists = connectorLists): Promise<void> {
-  if (v.sessions.length) await deleteSessionsEverywhere(v.sessions, boss, lists);
+export async function deleteRoomEverywhere(v: { key: string; sessions: Session[] }, boss: BossSettings, lists: SharedLists = connectorLists, votes?: VoteConnectors): Promise<void> {
+  if (v.sessions.length) await deleteSessionsEverywhere(v.sessions, boss, lists, votes);
   await deleteRoomFile(v.key);
 }
 

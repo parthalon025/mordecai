@@ -3,6 +3,7 @@ import path from "node:path";
 import { frameText, VOTERS, V2, V1, MOSTS, vote } from "./_boss.mjs";
 
 export const covers = [
+  "src/lib/vote-source.ts",
   "src/lib/ranks.ts",
   "src/components/boss/**",
   "src/lib/boss-*.ts",

@@ -1,9 +1,7 @@
 import { assignResponses } from "@/lib/boss-engine";
 import { derive, splitDebrief } from "@/lib/boss-capture";
 import { APPROACH_IDS, type RawResponse, type Session } from "@/lib/boss-types";
-import { FormsError, normalizeForms, readResponse } from "@/lib/boss-forms";
-import { readSourceRows, type SourceRead } from "@/lib/boss-sources";
-import type { VoteSource } from "@/lib/boss-store";
+import type { VoteSourceReader } from "@/lib/vote-source";
 import { pollDelay, useLive } from "@/lib/boss-live";
 import { captureWhy } from "@/lib/boss-why";
 import { revealNow } from "@/lib/boss-session";
@@ -11,72 +9,14 @@ import { revealNow } from "@/lib/boss-session";
 // Reading votes while a window is open: when to poll, what one read does
 // (read back after a reload, new responses, gaps), how memory is recounted,
 // what is worth saving, when a closing window closes and what the reveal counts,
-// and the polling loop with its back-off. The vote
-// source is a port (Forms responses or Excel/list rows: the connectors in the
-// app, a fake in tests); the clock is injected so tests drive the loop. The
-// useVoteReader hook only supplies the session cache and hands saves on.
-
-/** How many new response numbers one read looks at. */
-export const BATCH = 25;
-/** How far past a missing number a read looks for a later response. */
-export const LOOK_AHEAD = 4;
+// and the polling loop with its back-off. The vote source (vote-source.ts) does
+// the reading, whichever kind it is; tests build it on a fake of the connectors.
+// The clock is injected so tests drive the loop. The useVoteReader hook only
+// supplies the session cache and hands saves on.
 
 /** Reading waits until a session, a source and every crawler's address are there. */
 function canRead(session: Session | undefined, hasSource: boolean, directoryReady: boolean): session is Session {
   return !!session && hasSource && directoryReady;
-}
-
-/**
- * Numbers already counted (startRef < n <= cursor) that are neither in memory
- * nor known missing: read these back before recounting (after a reload).
- */
-function rereadRefs(s: Pick<Session, "startRef" | "cursor">, have: Record<string, unknown>, absent: Set<string>): number[] {
-  const out: number[] = [];
-  for (let n = s.startRef + 1; n <= s.cursor; n++) if (!have[String(n)] && !absent.has(String(n))) out.push(n);
-  return out;
-}
-
-interface ScanResult<T> {
-  found: { n: number; rec: T }[];
-  cursor: number;
-  gaps: string[];
-}
-
-/**
- * Reads new responses after `cursor`. A missing number is a gap only when a
- * later one (up to LOOK_AHEAD ahead, skipping known-missing numbers) exists,
- * and only after reading it again: a response can land between two reads.
- */
-async function scanNew<T>(cursor: number, absent: Set<string>, readAt: (n: number) => Promise<T | null>): Promise<ScanResult<T>> {
-  const found: { n: number; rec: T }[] = [];
-  const gaps: string[] = [];
-  for (let i = 0; i < BATCH; i++) {
-    const n = cursor + 1;
-    const rec = await readAt(n);
-    if (!rec) {
-      let jumped = false;
-      for (let k = 2; k <= LOOK_AHEAD; k++) {
-        if (absent.has(String(cursor + k))) continue;
-        const ahead = await readAt(cursor + k);
-        if (ahead) {
-          for (let g = 1; g < k; g++) {
-            const again = await readAt(cursor + g);
-            if (again) found.push({ n: cursor + g, rec: again });
-            else gaps.push(String(cursor + g));
-          }
-          found.push({ n: cursor + k, rec: ahead });
-          cursor += k;
-          jumped = true;
-          break;
-        }
-      }
-      if (!jumped) break;
-      continue;
-    }
-    found.push({ n, rec });
-    cursor = n;
-  }
-  return { found, cursor, gaps };
 }
 
 /** Recompute counted loadouts and held responses from what's in memory. */
@@ -124,14 +64,6 @@ function next(state: ReaderState, fetched: { cursor: number }): Decision {
 
 /* ---------- One read ---------- */
 
-/** The vote source port: Forms responses by number, or Excel/list rows since the session started. */
-export interface VoteReads {
-  response(formId: string, n: number): Promise<Record<string, unknown> | null>;
-  rows(source: Exclude<VoteSource, { kind: "forms" }>, session: Session): Promise<SourceRead>;
-}
-
-export const connectorReads: VoteReads = { response: readResponse, rows: readSourceRows };
-
 /** When to read: poll while a window is open, read back once for a closed session (why lines), never without one. */
 export function pollMode(session: Session | undefined): "none" | "once" | "live" {
   if (!session) return "none";
@@ -143,9 +75,8 @@ export interface ReadInput {
   session: Session | undefined;
   /** The freshest saved copy (the manager may have moved on while reading). */
   fresh: (id: string) => Session | undefined;
-  source: VoteSource | null;
+  source: VoteSourceReader | null;
   group: { ready: boolean; members: string[]; manager: string };
-  reads?: VoteReads;
 }
 
 /**
@@ -155,28 +86,10 @@ export interface ReadInput {
  */
 export async function readVotes(input: ReadInput): Promise<{ changed: Session | null; saved: boolean }> {
   const { source, group } = input;
-  const reads = input.reads ?? connectorReads;
   const s = (input.session && input.fresh(input.session.id)) ?? input.session;
   if (!canRead(s, !!source, group.ready) || !source) return { changed: null, saved: false };
   const live = useLive.getState();
-  const absent = live.absent[s.id] ?? new Set<string>();
-  let read: SourceRead;
-  if (source.kind === "forms") {
-    const map = source.map;
-    if (!map) throw new FormsError("Finish setup: send the test vote so Mordecai can read your form.", "other");
-    // Never recount from partial memory (after a reload): read back what's missing first.
-    const now = new Date().toISOString();
-    for (const n of rereadRefs(s, live.responses[s.id] ?? {}, absent)) {
-      const rec = await reads.response(source.formId, n);
-      if (rec) live.add(s.id, [normalizeForms(rec, map, n, now)]);
-      else live.markAbsent(s.id, [String(n)]);
-    }
-    const scanAt = new Date().toISOString();
-    const scan = await scanNew(s.cursor, useLive.getState().absent[s.id] ?? absent, (n) => reads.response(source.formId, n));
-    read = { found: scan.found.map((f) => normalizeForms(f.rec, map, f.n, scanAt)), cursor: scan.cursor, gaps: scan.gaps };
-  } else {
-    read = await reads.rows(source, s);
-  }
+  const read = await source.read(s, { have: new Set(Object.keys(live.responses[s.id] ?? {})), absent: live.absent[s.id] ?? new Set<string>() });
   if (read.gaps.length) live.markAbsent(s.id, read.gaps);
   if (read.found.length) live.add(s.id, read.found);
   // Recount every time from memory, so a stale save heals itself on the next read.

@@ -1,12 +1,13 @@
-// Reading votes while a window is open, without the hook: when to poll, what one read does (re-read after a
-// reload, new responses, gaps), what is saved, and the polling loop with its back-off, on a fake clock.
-import { BATCH, closeTime, pollMode, pollStep, readVotes, recount, revealVotes, startPolling, type Clock, type VoteReads } from "@/lib/boss-vote-reader";
+// Reading votes while a window is open, without the hook: when to poll, what one read keeps in memory (votes,
+// gaps, what this tab already holds reaching the source), what is saved, and the polling loop with its back-off,
+// on a fake clock. The vote source is real, on a fake of the connector calls; how each kind of source reads
+// (scanning, gaps, look-ahead, batches) is checked in vote-source.
+import { closeTime, pollMode, pollStep, readVotes, recount, revealVotes, startPolling, type Clock } from "@/lib/boss-vote-reader";
 import { goTo } from "@/lib/boss-session";
 import { useLive } from "@/lib/boss-live";
-import { FormsError } from "@/lib/boss-forms";
+import { voteSource, type VoteConnectors, type VoteSourceReader } from "@/lib/vote-source";
 import type { FormMap, VoteSource } from "@/lib/boss-store";
 import type { RawResponse, Session } from "@/lib/boss-types";
-import type { SourceRead } from "@/lib/boss-sources";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -23,21 +24,22 @@ const group = { ready: true, members, manager: "m@x.com" };
 const MAP: FormMap = { first: "q1", second: "q2", third: "q3", why: "qw", want: "", most: "", least: "" };
 const FORMS: VoteSource = { kind: "forms", formId: "f1", link: "", title: "", map: MAP, calibratedRef: 0, sequential: "yes" };
 const LIST: VoteSource = { kind: "list", site: "s", list: "l", confirmed: [] };
+const EXCEL: VoteSource = { kind: "excel", formId: "f1", link: "", title: "", drive: "d", file: "f", table: "t" };
+/** A fake of the connector calls: nothing there unless the check supplies it. */
+const port = (o: Partial<VoteConnectors> = {}): VoteConnectors => ({ formsResponse: async () => null, excelRows: async () => [], listItems: async () => [], deleteListItems: async () => 0, ...o });
 const voterAt = (n: number) => members[n % 3]!;
 const record = (n: number, why = "") => ({ responder: voterAt(n), submitDate: "2026-10-28T10:05:00Z", q1: "Empathy", q2: "Command", q3: "Focus", qw: why });
-/** Forms with these response numbers present; logs every number read. */
-const forms = (present: Iterable<number>, log: number[] = []): VoteReads => {
+/** A form with these response numbers present; logs every number read. */
+const forms = (present: Iterable<number>, log: number[] = []): VoteSourceReader => {
   const have = new Set(present);
-  return {
-    response: async (_f, n) => { log.push(n); return have.has(n) ? record(n) : null; },
-    rows: async () => { throw new Error("not a list"); },
-  };
+  return voteSource(FORMS, port({ formsResponse: async (_f, n) => { log.push(n); return have.has(n) ? record(n) : null; } }))!;
 };
-const rows = (read: SourceRead): VoteReads => ({ response: async () => null, rows: async () => read });
+/** A form answering each response number with `at(n)`. */
+const formsBy = (at: (n: number) => Promise<Record<string, unknown> | null>): VoteSourceReader => voteSource(FORMS, port({ formsResponse: async (_f, n) => at(n) }))!;
 const memory = (s: Session) => Object.keys(useLive.getState().responses[s.id] ?? {}).sort((a, b) => +a - +b).join();
 const absent = (s: Session) => [...(useLive.getState().absent[s.id] ?? [])].sort().join();
-const read = (s: Session, reads: VoteReads, o: { source?: VoteSource | null; fresh?: Session; ready?: boolean } = {}) =>
-  readVotes({ session: s, fresh: () => o.fresh, source: o.source === undefined ? FORMS : o.source, group: { ...group, ready: o.ready ?? true }, reads });
+const read = (s: Session, source: VoteSourceReader | null, o: { fresh?: Session; ready?: boolean } = {}) =>
+  readVotes({ session: s, fresh: () => o.fresh, source, group: { ...group, ready: o.ready ?? true } });
 
 /* ---------- When to poll ---------- */
 ok(pollMode(undefined) === "none", "no session: no reads");
@@ -49,13 +51,13 @@ ok(pollMode(session({ windows: [] })) === "once", "no window yet: read back once
 {
   const log: number[] = [];
   const nothing = { changed: null, saved: false };
-  ok(JSON.stringify(await readVotes({ session: undefined, fresh: () => undefined, source: FORMS, group, reads: forms([11], log) })) === JSON.stringify(nothing), "no session: nothing read");
-  ok(JSON.stringify(await read(session(), forms([11], log), { source: null })) === JSON.stringify(nothing), "no vote source: nothing read");
+  ok(JSON.stringify(await readVotes({ session: undefined, fresh: () => undefined, source: forms([11], log), group })) === JSON.stringify(nothing), "no session: nothing read");
+  ok(JSON.stringify(await read(session(), null)) === JSON.stringify(nothing), "no vote source: nothing read");
   ok(JSON.stringify(await read(session(), forms([11], log), { ready: false })) === JSON.stringify(nothing), "a Crawler's address still unknown: wait");
   ok(log.length === 0, "waiting reads nothing from Forms");
   let threw: unknown = null;
-  try { await read(session(), forms([11]), { source: { ...FORMS, map: null } as VoteSource }); } catch (e) { threw = e; }
-  ok(threw instanceof FormsError && threw.message === "Finish setup: send the test vote so Mordecai can read your form.", "a form not set up yet: the setup message");
+  try { await read(session(), formsBy(async () => { throw new Error("Forms is busy."); })); } catch (e) { threw = e; }
+  ok(threw instanceof Error && threw.message === "Forms is busy.", "a source that can't be read: the read fails with its message");
 }
 
 /* ---------- New responses and gaps ---------- */
@@ -72,34 +74,12 @@ ok(pollMode(session({ windows: [] })) === "once", "no window yet: read back once
 }
 {
   const s = session();
-  const r = await read(s, forms([11, 16]));
-  ok(r.changed?.cursor === 11 && absent(s) === "", "a hole wider than the look-ahead stops the read");
-}
-{
-  const s = session();
   useLive.getState().markAbsent(s.id, ["13"]);
   const log: number[] = [];
   const r = await read(s, forms([11, 14], log));
-  ok(log.filter((n) => n === 13).length === 1, `a known-missing number is skipped as look-ahead, only re-checked: ${log}`);
+  ok(log.filter((n) => n === 13).length === 1, `what this tab knows is missing reaches the source: ${log}`);
   ok(r.changed?.cursor === 14 && absent(s) === "12,13" && memory(s) === "11,14", `known gap: ${absent(s)}`);
 }
-{
-  // Race: 12 lands between the first miss and the re-check, so it's found, not a gap.
-  const s = session({ startRef: 10, cursor: 11 });
-  useLive.getState().add(s.id, [resp(11, "a@x.com")]);
-  let calls = 0;
-  const reads: VoteReads = { response: async (_f, n) => (n === 12 ? (++calls > 1 ? record(12) : null) : n === 13 ? record(13) : null), rows: async () => ({ found: [], cursor: 0, gaps: [] }) };
-  const r = await read(s, reads);
-  ok(memory(s) === "11,12,13" && absent(s) === "" && r.changed?.cursor === 13, `late arrival re-read, not a gap: ${memory(s)}`);
-}
-{
-  const s = session({ startRef: 0, cursor: 0 });
-  const r = await read(s, forms(Array.from({ length: 60 }, (_, i) => i + 1)));
-  ok(r.changed?.cursor === BATCH, "one read takes at most a batch");
-  const r2 = await read(r.changed!, forms(Array.from({ length: 60 }, (_, i) => i + 1)));
-  ok(r2.changed?.cursor === 2 * BATCH, "the next read carries on from there");
-}
-
 /* ---------- After a reload ---------- */
 {
   // Counted up to 14 before the reload; memory is empty. Never recount from partial memory: read back first.
@@ -112,17 +92,12 @@ ok(pollMode(session({ windows: [] })) === "once", "no window yet: read back once
   ok(memory(s) === "11,13" && absent(s) === "12,14", "a read-back miss is marked missing");
   ok(r.changed?.loadouts.length === 2, "recounted from everything in memory");
 }
-{
-  const log: number[] = [];
-  await read(session({ startRef: 10, cursor: 10 }), forms([], log));
-  ok(log[0] === 11, "nothing counted yet: nothing to re-read, straight to new numbers");
-}
-
 /* ---------- Excel and list sources ---------- */
 {
   const s = session();
-  const r = await read(s, rows({ found: [resp(11, "a@x.com", { source: "list" })], cursor: 11, gaps: ["9"] }), { source: LIST });
-  ok(r.saved && r.changed?.loadouts.length === 1 && memory(s) === "11" && absent(s) === "9", "a list read: rows counted, gaps marked");
+  const list = voteSource(LIST, port({ listItems: async () => [{ ID: 11, Author: { Email: "a@x.com" }, Created: "2026-10-28T10:05:00Z", Strength1: "Empathy", Strength2: "Command", Strength3: "Focus" }] }))!;
+  const r = await read(s, list);
+  ok(r.saved && r.changed?.loadouts.length === 1 && r.changed.cursor === 11 && memory(s) === "11", "a list read: items counted, kept in memory");
 }
 
 /* ---------- What is saved ---------- */
@@ -137,8 +112,9 @@ ok(pollMode(session({ windows: [] })) === "once", "no window yet: read back once
 }
 {
   const s = session();
-  const moved = await read(s, rows({ found: [], cursor: 12, gaps: ["11", "12"] }), { source: LIST });
-  ok(moved.saved && moved.changed?.cursor === 12 && moved.changed.loadouts.length === 0 && absent(s) === "11,12", "cursor moved past gaps only: save, no votes");
+  const workbook = voteSource(EXCEL, port({ excelRows: async () => [{ Email: "a@x.com" }, { Email: "b@x.com" }] }))!;
+  const moved = await read(s, workbook);
+  ok(moved.saved && moved.changed?.cursor === 12 && moved.changed.loadouts.length === 0, "cursor moved past rows that aren't votes: save, no votes");
 }
 {
   // Stale session: the manager closed the window and moved the cursor while we were reading.
@@ -211,8 +187,8 @@ ok(pollMode(session({ windows: [] })) === "once", "no window yet: read back once
 // locked in before the close can carry a later time. Records here are stamped 10:05:00 (record()).
 {
   const room = { type: "single" } as Session["room"];
-  const reveal = (s: Session, reads: VoteReads, at: string, fresh?: () => Session | undefined) =>
-    revealVotes({ session: s, fresh: fresh ?? (() => s), source: FORMS, group, reads }, at);
+  const reveal = (s: Session, source: VoteSourceReader, at: string, fresh?: () => Session | undefined) =>
+    revealVotes({ session: s, fresh: fresh ?? (() => s), source, group }, at);
   {
     const s = session({ room, status: "vote2" });
     const live = (await read(s, forms([11, 12, 13]))).changed!;
@@ -220,7 +196,7 @@ ok(pollMode(session({ windows: [] })) === "once", "no window yet: read back once
     const r = (await reveal(live, forms([11, 12, 13]), "2026-10-28T10:04:58Z"))!;
     ok(r.status === "revealed" && r.loadouts.length === 3, `revealed 2 s "before" Forms' stamps: every vote already read counts: ${r.loadouts.length}`);
     ok(r.windows.every((w) => w.close) && r.revealedAt === r.windows[0]!.close, "vote 2 is closed at the reveal");
-    const late: VoteReads = { response: async (_f, n) => (n <= 13 ? record(n) : n === 14 ? { ...record(14), submitDate: "2026-10-28T10:07:00Z" } : null), rows: async () => ({ found: [], cursor: 0, gaps: [] }) };
+    const late = formsBy(async (n) => (n <= 13 ? record(n) : n === 14 ? { ...record(14), submitDate: "2026-10-28T10:07:00Z" } : null));
     const after = await read(r, late, { fresh: r });
     ok((after.changed ?? r).loadouts.length === 3, "a vote sent after the reveal still doesn't count");
   }
@@ -238,7 +214,7 @@ ok(pollMode(session({ windows: [] })) === "once", "no window yet: read back once
   }
   {
     const live = (await read(session({ room, status: "vote2" }), forms([11, 12]))).changed!;
-    const down: VoteReads = { response: async () => { throw new Error("Forms is busy."); }, rows: async () => { throw new Error("x"); } };
+    const down = formsBy(async () => { throw new Error("Forms is busy."); });
     const r = (await reveal(live, down, "2026-10-28T10:06:00Z"))!;
     ok(r.status === "revealed" && r.loadouts.length === 2, "the source down at the reveal: reveal what's already read");
   }

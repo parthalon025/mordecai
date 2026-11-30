@@ -1,6 +1,7 @@
 import { frameText, vote } from "./_boss.mjs";
 
 export const covers = [
+  "src/lib/vote-source.ts",
   "src/lib/ranks.ts",
   "src/components/boss/**",
   "src/lib/boss-*.ts",
