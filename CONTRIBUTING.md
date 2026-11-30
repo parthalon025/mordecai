@@ -44,3 +44,18 @@ running; see [tests/README.md](tests/README.md).
 - A decision that changes what leaves the Manager's view, or how long why text is kept, needs an ADR in
   `docs/adr/`.
 - Fixtures are invented people only. Never commit a real person's report.
+
+## Agent skills
+
+`.claude/skills/` holds Matt Pocock's engineering skills from
+[mattpocock/skills](https://github.com/mattpocock/skills), installed with the
+[skills CLI](https://www.npmjs.com/package/skills) and pinned to a commit in `skills-lock.json`. They
+follow the same layout this repo uses: `GLOSSARY.md` and `docs/adr/` at the root.
+
+```bash
+npx skills check                        # are newer versions available?
+npx skills update                       # update them, then review the diff before committing
+npx skills experimental_install         # restore them from skills-lock.json
+```
+
+They run with full agent permissions, so review any update before committing it.
