@@ -1,3 +1,4 @@
+// Runs under every company file.
 // Tactics plan view model across party sizes 0/1/many, Top 5, All 34 and mixed depths.
 import { WORK_NEEDS, FEEDBACK_TOPICS } from "@/lib/playbook";
 import { STAGES } from "@/lib/coaching";

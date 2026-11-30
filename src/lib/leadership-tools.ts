@@ -26,7 +26,7 @@ import { lastDate, notesFor, type PersonNotes } from "@/lib/manager-notes";
 import { strainCues } from "@/lib/note-signals";
 import { PATHS, pathById, pathMoves, pathName } from "@/lib/paths";
 import { daysSince } from "@/lib/playbook";
-import { practiceWithThemes } from "@/lib/practices";
+import { otherPrinciplesCount, practiceWithThemes } from "@/lib/practices";
 import { personHref, type Person } from "@/lib/roster";
 import { synergies } from "@/lib/synergy";
 import { plural } from "@/lib/text";
@@ -216,6 +216,7 @@ export function yourLeadership(me: Person, people: Person[]) {
     people: map[r].map((x) => ({ name: x.person.name, href: personHref(x.person.name), why: x.why })),
   }));
   const mySyn = synergies(me).map((s) => ({ pair: `${s.a} + ${s.b}`, best: s.best, watch: s.watch }));
+  const others = otherPrinciplesCount();
   return {
     depthLine: me.themes.length < 34 ? ` ${depthNote(me, true)}` : "",
     pillars: prof.pillars.map((pl) => {
@@ -231,6 +232,8 @@ export function yourLeadership(me: Person, people: Person[]) {
               return t.charAt(0).toLowerCase() + t.slice(1);
             })
             .join(" and "),
+          /** "the other two principles" to partner on; "" when the company has only one. */
+          others: others ? `the other ${others} principle${PRINCIPLES.length === 2 ? "" : "s"}` : "",
         }
       : null,
     pressure: prof.pressure,

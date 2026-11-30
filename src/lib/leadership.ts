@@ -491,7 +491,7 @@ export const TENSIONS: { label: string; pull: string[]; risk: string; move: stri
     label: "Optimism vs. realism",
     pull: ["Positivity", "Futuristic", "Woo", "Belief", "Activator"],
     risk: "may lead you to play down constraints",
-    move: "Generate energy by making progress possible, not by downplaying constraints or holding back bad news.",
+    move: "Build energy by making progress possible, not by downplaying constraints or holding back bad news.",
   },
 ];
 

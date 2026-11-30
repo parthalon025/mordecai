@@ -1,8 +1,11 @@
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { DOMAIN_CLASS } from "@/lib/fun";
+import { COMPANY_MODEL } from "@/lib/company-model";
 import { CIRCLES, PATHS, circleName, pathName } from "@/lib/paths";
+import { PRACTICES, principleNames } from "@/lib/practices";
 import { DOMAINS } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
+import { countWord } from "@/lib/text";
 
 // The Player's handbook content, shared by the handbook page and Gestalt's
 // rulebook so the two can never say different things.
@@ -11,7 +14,9 @@ export const LOOP = [
   { title: "Know the party", text: "Every crawler's CliftonStrengths: 34 themes, four domains and a class.", to: "/", link: "Party" },
   {
     title: "See how they lead",
-    text: "Leadership proficiencies: which of Microsoft's nine leadership practices each crawler's strengths carry, no title needed.",
+    text: PRACTICES.length
+      ? `Leadership proficiencies: which of the ${countWord(PRACTICES.length)} leadership practices each crawler's strengths carry, no title needed.`
+      : `Leadership principles: which of the ${countWord(COMPANY_MODEL.principles.length)} leadership principles each crawler's strengths carry, no title needed.`,
     to: "/people",
     link: "Crawlers",
   },
@@ -27,6 +32,8 @@ export const LOOP = [
 ];
 
 const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+/** "create clarity, generate energy or deliver success"; null when there are too many to name. */
+const EVERY_PRINCIPLE = principleNames("or");
 
 export const GLOSSARY: { term: string; means: string; where: string }[] = [
   { term: "Party", means: "Your whole group, everyone you lead.", where: "Party" },
@@ -50,7 +57,13 @@ export const GLOSSARY: { term: string; means: string; where: string }[] = [
   { term: "Rarity", means: "How far a loot box reaches: Bronze to know, Silver to do this week, Gold for a quest, Legendary for two or more crawlers or the whole party.", where: "On each loot box" },
   { term: "Version", means: "Mordecai's version number. A higher number means new features; What's new catches you up on every version you missed.", where: "Footer and Player's handbook" },
   { term: "Flex", means: "How you adjust for one crawler, from both of your strengths: where your themes pull apart, how to talk with them, hand them work and recognize them.", where: "You and them, on each crawler; Your leadership" },
-  { term: "Strongest principle", means: "Create clarity, generate energy or deliver success: the one their practices add up to most.", where: "Crawlers, Party and Alliances" },
+  {
+    term: "Strongest principle",
+    means: EVERY_PRINCIPLE
+      ? `${EVERY_PRINCIPLE.charAt(0).toUpperCase()}${EVERY_PRINCIPLE.slice(1)}: the one their practices add up to most.`
+      : `The one of the ${COMPANY_MODEL.principles.length} principles their practices add up to most.`,
+    where: "Crawlers, Party and Alliances",
+  },
   { term: "Path", means: `What they want next: ${PATHS.map(pathName).join(", ")}.`, where: "Their path, on each crawler" },
   { term: "Campaign", means: "A 90-day plan in three floors, which can become their quest.", where: "Their path, on each crawler" },
   { term: "Solo, Assist, Combo", means: `The three circles of impact: ${CIRCLES.map((c) => lower(circleName(c.id))).join("; ")}.`, where: "Recognize and Connect prep" },
