@@ -1,3 +1,4 @@
+// Runs under every company file.
 import { THEME_DOMAIN, DOMAINS, firstName, type Person, type RankedTheme, type Pairing, type Domain } from "@/lib/roster";
 import { staffing, WORK_NEEDS, frictionBetween, newcomerFit, firstOneOnOneQuestions } from "@/lib/playbook";
 import { connectPrep, keepRethink, coachingFlow, decisionCheck, leaderProfile, teamMcc, mccForPerson, COACHING_PURPOSES } from "@/lib/leadership";
@@ -5,6 +6,10 @@ import { dominantDomains } from "@/lib/theme-parse";
 import { thisWeek } from "@/lib/this-week";
 import type { PersonNotes } from "@/lib/manager-notes";
 import type { DevelopmentPlan } from "@/lib/development";
+import { CIRCLE_IDS, foreignWords, literal } from "./lib/company";
+import { flexFor, pairPrinciples } from "@/lib/flex";
+import { campaign } from "@/lib/paths";
+import { GLOSSARY, LOOP } from "@/lib/handbook-content";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -24,6 +29,7 @@ const grammar = (s: string, where: string) => {
   ok(!/\b1 (crawlers|people|follow-ups|themes|days|quests|guilds)\b/.test(s), `plural "1 Xs" in ${where}: ${s}`);
   ok(!/\b([02-9]|\d{2,}) (crawler|follow-up|theme|day|quest|guild)\b(?![-\w])(?! check-ins)/.test(s), `missing plural in ${where}: ${s}`);
   ok(!/ {2,}| ,| \.|\.\.(?!\.)|\(\s*\)|undefined|NaN|\[object/.test(s), `punctuation/undefined in ${where}: ${s}`);
+  ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: ${s}`);
 };
 const walk = (o: unknown, where: string) => {
   if (typeof o === "string") return grammar(o, where);
@@ -40,12 +46,15 @@ for (let trial = 0; trial < 250; trial++) {
     // Connect prep names the person's real top 3 and real alliance partners
     const cp = connectPrep(p, pairings);
     walk(cp, "connectPrep");
-    const ind = cp.circles[0]!.prompts[1]!;
-    ok(top3.every((t) => ind.includes(t)), `connect prep top themes for ${p.name}`);
-    const partner = pairings.find((h) => h.names.includes(p.name))?.names.find((n) => n !== p.name);
-    const others0 = people.filter((x) => x.name !== p.name).map((x) => x.name);
-    ok(partner ? cp.circles[1]!.prompts[0]!.includes(partner) : !others0.some((n) => cp.circles[1]!.prompts[0]!.includes(n)), `connect prep alliance partner for ${p.name}`);
-    ok(cp.circles[1]!.prompts[0]!.includes(firstName(p.name)), `connect prep uses ${p.name}'s first name`);
+    ok(cp.circles.map((c) => c.id).join() === CIRCLE_IDS.join(), `connect prep has the company file's circles for ${p.name}`);
+    if (CIRCLE_IDS.length) {
+      const ind = cp.circles[0]!.prompts[1]!;
+      ok(top3.every((t) => ind.includes(t)), `connect prep top themes for ${p.name}`);
+      const partner = pairings.find((h) => h.names.includes(p.name))?.names.find((n) => n !== p.name);
+      const others0 = people.filter((x) => x.name !== p.name).map((x) => x.name);
+      ok(partner ? cp.circles[1]!.prompts[0]!.includes(partner) : !others0.some((n) => cp.circles[1]!.prompts[0]!.includes(n)), `connect prep alliance partner for ${p.name}`);
+      ok(cp.circles[1]!.prompts[0]!.includes(firstName(p.name)), `connect prep uses ${p.name}'s first name`);
+    }
     // Keep/rethink cites only top-5 themes
     const kr = keepRethink(p);
     ok([...kr.keep, ...kr.rethink].every((k) => rank(p, k.theme) <= 5), `keep/rethink outside top 5 for ${p.name}`);
@@ -112,5 +121,51 @@ for (let trial = 0; trial < 250; trial++) {
   }
   ok(!wk.some((i) => /1 open follow-ups/.test(i.title)), "1 open follow-up singular");
 }
+/* ---------- Worked examples: Principle prose follows the company file ---------- */
+// Strongest principles worked by hand from each company file (weights #1 = 4, #2–5 = 3):
+// Ana and Cara: Deliver success at Microsoft, Get results at the test company. Ben: Create clarity, Set direction.
+{
+  const crawler = (name: string, themes: string[]): Person => ({ name, themes: themes.map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })), dominantDomains: [], consentDate: "" });
+  const ana = crawler("Ana Reyes", ["Focus", "Achiever", "Discipline"]);
+  const ben = crawler("Ben Okafor", ["Strategic"]);
+  const cara = crawler("Cara Lind", ["Achiever", "Discipline", "Focus"]);
+  const same = flexFor(ana, cara).principles;
+  ok(same === literal({
+    microsoft: "You share a strongest principle: deliver success. Lean on others in the party for the other two.",
+    "test-company": "You share a strongest principle: get results. Lean on others in the party for the other four.",
+  }), `flex: a shared strongest principle counts the others (${same})`);
+  const differ = flexFor(ana, ben).principles;
+  ok(differ === literal({
+    microsoft: "Your strongest principle is deliver success; Ben's is create clarity. Let them lead when that's what's needed.",
+    "test-company": "Your strongest principle is get results; Ben's is set direction. Let them lead when that's what's needed.",
+  }), `flex: two strongest principles (${differ})`);
+  const pairSame = pairPrinciples(ana, cara);
+  ok(pairSame === literal({
+    microsoft: "Both have the same strongest principle, deliver success. Bring in someone who covers the other two.",
+    "test-company": "Both have the same strongest principle, get results. Bring in someone who covers the other four.",
+  }), `alliance: a shared strongest principle counts the others (${pairSame})`);
+  const pairDiffer = pairPrinciples(ana, ben);
+  ok(pairDiffer === literal({
+    microsoft: "Ana's strongest principle is deliver success; Ben's is create clarity. Two of the three in one alliance.",
+    "test-company": "Ana's strongest principle is get results; Ben's is set direction. Two of the five in one alliance.",
+  }), `alliance: two strongest principles out of the model's count (${pairDiffer})`);
+  const floor1 = campaign(ana, "lead")[0]!.steps[0]!;
+  ok(floor1 === literal({
+    microsoft: "Pick one important live outcome, and map it to create clarity, generate energy and deliver success.",
+    "test-company": "Pick one important live outcome, and map it to set direction, grow people, get results, speak plainly and serve customers.",
+  }), `campaign: floor 1 maps to every Principle (${floor1})`);
+  const strongest = GLOSSARY.find((g) => g.term === "Strongest principle")!.means;
+  ok(strongest === literal({
+    microsoft: "Create clarity, generate energy or deliver success: the one their practices add up to most.",
+    "test-company": "Set direction, grow people, get results, speak plainly or serve customers: the one their practices add up to most.",
+  }), `handbook: Strongest principle names every Principle (${strongest})`);
+  const lead = LOOP.find((l) => l.title === "See how they lead")!.text;
+  ok(lead === literal({
+    microsoft: "Leadership proficiencies: which of the nine leadership practices each crawler's strengths carry, no title needed.",
+    "test-company": "Leadership proficiencies: which of the ten leadership practices each crawler's strengths carry, no title needed.",
+  }), `handbook: the count of practices (${lead})`);
+  walk([same, differ, pairSame, pairDiffer, floor1, strongest, lead], "worked examples");
+}
+
 console.log(`prose checks: ${checks}; failures: ${fails}`);
 process.exit(fails ? 1 : 0);

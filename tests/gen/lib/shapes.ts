@@ -6,6 +6,7 @@ import { READINESS } from "@/lib/leadership";
 import type { Knowledge } from "@/lib/knowledge";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PathId } from "@/lib/paths";
+import { foreignWords } from "./company";
 
 export const THEMES = Object.keys(THEME_DOMAIN);
 export const SIZES = [0, 1, 2, 3, 5, 8, 16, 40];
@@ -82,6 +83,7 @@ export function scan(o: unknown, where: string, opts: { email?: boolean; skip?: 
     if (!opts.email) ok(!TEAMWORD.test(s), `team wording ${where}: "${s}"`);
     ok(!agreement.test(s), `agreement ${where}: "${s}"`);
     ok(!bad.test(s), `${where}: "${s}"`);
+    ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: "${s}"`);
     return;
   }
   if (typeof o === "number") return ok(Number.isFinite(o), `${where}: number ${o}`);

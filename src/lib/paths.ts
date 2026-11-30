@@ -1,5 +1,5 @@
 import { COMPANY_MODEL, type Circle } from "@/lib/company-model";
-import { naturalPractices, practiceFits } from "@/lib/practices";
+import { naturalPractices, practiceFits, principleNames } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
@@ -182,7 +182,7 @@ export function campaign(p: Person, id: PathId): Floor[] {
       days: "Days 1–30",
       title: "Establish a baseline",
       steps: [
-        "Pick one important live outcome, and map it to create clarity, generate energy and deliver success.",
+        `Pick one important live outcome, and map it to ${principleNames() ?? `each of the ${COMPANY_MODEL.principles.length} principles`}.`,
         start
           ? `Start from a strength: ${start.practice.label.charAt(0).toLowerCase()}${start.practice.label.slice(1)}, through their ${start.themes.slice(0, 2).join(" and ")}.`
           : "Start from a strength: ask which of their top themes they want to lead with.",
