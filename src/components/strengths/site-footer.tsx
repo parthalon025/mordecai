@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar } from "@/components/strengths/primitives";
 import { D20 } from "@/components/strengths/easter-eggs";
 import { useFun } from "@/lib/fun";
+import { activeSkin } from "@/lib/skin";
 import { useAppStore } from "@/lib/store";
 import { safeUrl } from "@/lib/safe-url";
 import { APP_VERSION, formatVersion } from "@/lib/versions";
@@ -120,12 +121,14 @@ export function SiteFooter() {
         <div className="flex items-center gap-3">
           {fun && late && <span className="hidden text-xs text-muted-foreground md:inline">The safe room is open. Log off soon, crawler.</span>}
           <D20 />
-          <span className="flex items-center gap-2">
-            <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label="Dungeon extras" />
-            <Label htmlFor="fun-mode" className="text-xs font-normal text-muted-foreground" title="Achievements, game-guide tips and a secret code (Alt+Shift+D)">
-              Dungeon extras
-            </Label>
-          </span>
+          {activeSkin().flourishes && (
+            <span className="flex items-center gap-2">
+              <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label="Dungeon extras" />
+              <Label htmlFor="fun-mode" className="text-xs font-normal text-muted-foreground" title="Achievements, game-guide tips and a secret code (Alt+Shift+D)">
+                Dungeon extras
+              </Label>
+            </span>
+          )}
         </div>
       </div>
       <CreatorDialog open={creatorOpen} onOpenChange={setCreatorOpen} />

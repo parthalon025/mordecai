@@ -2,6 +2,7 @@ import { COMPANY_MODEL, type Circle } from "@/lib/company-model";
 import { naturalPractices, practiceFits } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
+import { activeSkin } from "@/lib/skin";
 
 // Leadership at every level, in dungeon terms. A crawler's path is what they
 // want next (deeper expertise, informal leadership, or people management),
@@ -30,6 +31,12 @@ export interface LeadPath {
   reflect: string[];
 }
 
+/** A Path's game and plain words, from the Skin. */
+const pair = (id: PathId) => {
+  const p = activeSkin().labels.paths[id];
+  return { game: p.game, label: p.plain };
+};
+
 type PathDef = Omit<LeadPath, "moves"> & { moves: { text: string }[] };
 
 /** A Path with each move linked to the practices it calls on ("path.<id>.<n>", n from 1). */
@@ -41,8 +48,7 @@ const linked = (p: PathDef): LeadPath => ({
 const PATH_DEFS: PathDef[] = [
   {
     id: "specialist",
-    game: "Specialist",
-    label: "Deepen senior-IC leadership",
+    ...pair("specialist"),
     detail: "Lead through expertise and influence, without a title or direct reports.",
     moves: [
       { text: "Lead one cross-boundary issue from ambiguity to closure." },
@@ -59,8 +65,7 @@ const PATH_DEFS: PathDef[] = [
   },
   {
     id: "lead",
-    game: "Leader",
-    label: "Expand informal leadership",
+    ...pair("lead"),
     detail: "Lead a workstream, guild or initiative, and own how the group works together.",
     moves: [
       { text: "Own the decision log and dependency map for a live workstream." },
@@ -77,8 +82,7 @@ const PATH_DEFS: PathDef[] = [
   },
   {
     id: "guide",
-    game: "Guide",
-    label: "Explore people management",
+    ...pair("guide"),
     detail: "Try the real work of managing before deciding. Every path is valued equally.",
     moves: [
       { text: "Mentor or onboard a new crawler through real work." },
@@ -98,8 +102,7 @@ const PATH_DEFS: PathDef[] = [
   },
   {
     id: "crossroads",
-    game: "Crossroads",
-    label: "Still deciding",
+    ...pair("crossroads"),
     detail: "Try a little of each path, then decide.",
     moves: [
       { text: "Try one thing from each path: a hard problem to own, a small group to lead, someone to mentor." },

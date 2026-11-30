@@ -2,6 +2,7 @@ import { DOMAIN_NEEDS, lensTip } from "@/lib/coaching";
 import { PRINCIPLES, READINESS, bringsPrinciple, type Readiness } from "@/lib/leadership";
 import { frictionBetween, recognitionStyle } from "@/lib/playbook";
 import { firstName, type Domain, type Person } from "@/lib/roster";
+import { activeSkin } from "@/lib/skin";
 
 // Flex: how you, the manager, adjust for one crawler, from both of your
 // strengths. Theme pairs that pull apart come first, then how to talk with them,
@@ -16,10 +17,15 @@ const SPEAK: Record<Domain, string> = {
 
 export type Rapport = "natural" | "complement" | "flex";
 
+const rapport = (r: Rapport) => {
+  const p = activeSkin().labels.rapport[r];
+  return { game: p.game, label: p.plain };
+};
+
 export const RAPPORT_LABEL: Record<Rapport, { game: string; label: string; hint: string }> = {
-  natural: { game: "Natural allies", label: "easy rapport", hint: "You lead with the same domain or share several top themes. Watch for shared blind spots." },
-  complement: { game: "Complements", label: "they bring what you don't", hint: "Different strengths, no common clash. Let them lead where you're lighter." },
-  flex: { game: "Flex needed", label: "your styles pull apart", hint: "At least one of your themes pulls against one of theirs. Adjust first." },
+  natural: { ...rapport("natural"), hint: "You lead with the same domain or share several top themes. Watch for shared blind spots." },
+  complement: { ...rapport("complement"), hint: "Different strengths, no common clash. Let them lead where you're lighter." },
+  flex: { ...rapport("flex"), hint: "At least one of your themes pulls against one of theirs. Adjust first." },
 };
 
 export interface Flex {
