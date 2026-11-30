@@ -1,6 +1,7 @@
 import { naturalPractices, practiceFits, type PracticeId } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
+import { activeSkin } from "@/lib/skin";
 
 // Leadership at every level, in dungeon terms. A crawler's path is what they
 // want next (deeper expertise, informal leadership, or people management),
@@ -28,11 +29,16 @@ export interface LeadPath {
   reflect: string[];
 }
 
+/** A Path's game and plain words, from the Skin. */
+const pair = (id: PathId) => {
+  const p = activeSkin().labels.paths[id];
+  return { game: p.game, label: p.plain };
+};
+
 export const PATHS: LeadPath[] = [
   {
     id: "specialist",
-    game: "Specialist",
-    label: "Deepen senior-IC leadership",
+    ...pair("specialist"),
     detail: "Lead through expertise and influence, without a title or direct reports.",
     moves: [
       { text: "Lead one cross-boundary issue from ambiguity to closure.", practices: ["boundaryless", "course"] },
@@ -49,8 +55,7 @@ export const PATHS: LeadPath[] = [
   },
   {
     id: "lead",
-    game: "Leader",
-    label: "Expand informal leadership",
+    ...pair("lead"),
     detail: "Lead a workstream, guild or initiative, and own how the group works together.",
     moves: [
       { text: "Own the decision log and dependency map for a live workstream.", practices: ["course", "synthesize"] },
@@ -67,8 +72,7 @@ export const PATHS: LeadPath[] = [
   },
   {
     id: "guide",
-    game: "Guide",
-    label: "Explore people management",
+    ...pair("guide"),
     detail: "Try the real work of managing before deciding. Every path is valued equally.",
     moves: [
       { text: "Mentor or onboard a new crawler through real work.", practices: ["stronger", "environment"] },
@@ -88,8 +92,7 @@ export const PATHS: LeadPath[] = [
   },
   {
     id: "crossroads",
-    game: "Crossroads",
-    label: "Still deciding",
+    ...pair("crossroads"),
     detail: "Try a little of each path, then decide.",
     moves: [
       { text: "Try one thing from each path: a hard problem to own, a small group to lead, someone to mentor.", practices: [] },
@@ -223,10 +226,15 @@ export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme:
 
 export type CircleId = "solo" | "assist" | "combo";
 
+const circle = (id: CircleId) => {
+  const c = activeSkin().labels.circles[id];
+  return { id, game: c.game, label: c.plain };
+};
+
 export const CIRCLES: { id: CircleId; game: string; label: string; hint: string }[] = [
-  { id: "solo", game: "Solo", label: "Individual impact", hint: "What they delivered, and the outcome it drove." },
-  { id: "assist", game: "Assist", label: "Contributing to others' success", hint: "Mentoring, unblocking or helping someone else win." },
-  { id: "combo", game: "Combo", label: "Building on others' work", hint: "Reusing or extending someone else's work instead of starting over." },
+  { ...circle("solo"), hint: "What they delivered, and the outcome it drove." },
+  { ...circle("assist"), hint: "Mentoring, unblocking or helping someone else win." },
+  { ...circle("combo"), hint: "Reusing or extending someone else's work instead of starting over." },
 ];
 
 export const CIRCLE_IDS = CIRCLES.map((c) => c.id);

@@ -2,6 +2,7 @@ import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { DOMAIN_CLASS } from "@/lib/fun";
 import { CIRCLES, PATHS, circleName, pathName } from "@/lib/paths";
 import { DOMAINS } from "@/lib/roster";
+import { activeSkin } from "@/lib/skin";
 
 // The Player's handbook content, shared by the handbook page and Gestalt's
 // rulebook so the two can never say different things.
@@ -97,7 +98,9 @@ export const GLOSSARY: { term: string; means: string; where: string }[] = [
 
 
 /** The culture and values every principle sits on. */
+const STACK = activeSkin().labels.ruleStack;
+
 export const RULE_STACK = [
-  { game: "The setting", original: "Culture", items: ["Growth mindset", "Customer obsessed", "Diverse and inclusive", "One Microsoft"], where: "Model, and the decision check's lenses" },
-  { game: "Table rules", original: "Values", items: ["Respect", "Integrity", "Accountability"], where: "Model, feedback and friction" },
+  { game: STACK.culture.game, original: STACK.culture.plain, items: ["Growth mindset", "Customer obsessed", "Diverse and inclusive", "One Microsoft"], where: "Model, and the decision check's lenses" },
+  { game: STACK.values.game, original: STACK.values.plain, items: ["Respect", "Integrity", "Accountability"], where: "Model, feedback and friction" },
 ];
