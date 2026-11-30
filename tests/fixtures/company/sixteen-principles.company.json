@@ -1,0 +1,204 @@
+{
+  "format": "<product>.company/1",
+  "allowedSkins": [
+    "plain"
+  ],
+  "defaultSkin": "plain",
+  "model": {
+    "principles": [
+      {
+        "id": "customer",
+        "label": "Start with the customer",
+        "light": "Name one moment this week where the work showed \"start with the customer\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"start with the customer\" matters most.",
+        "check": "Where did \"start with the customer\" show up this week?",
+        "themes": [
+          "Empathy",
+          "Individualization",
+          "Input"
+        ]
+      },
+      {
+        "id": "longterm",
+        "label": "Think long term",
+        "light": "Name one moment this week where the work showed \"think long term\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"think long term\" matters most.",
+        "check": "Where did \"think long term\" show up this week?",
+        "themes": [
+          "Futuristic",
+          "Strategic",
+          "Context"
+        ]
+      },
+      {
+        "id": "simple",
+        "label": "Keep it simple",
+        "light": "Name one moment this week where the work showed \"keep it simple\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"keep it simple\" matters most.",
+        "check": "Where did \"keep it simple\" show up this week?",
+        "themes": [
+          "Focus",
+          "Analytical",
+          "Discipline"
+        ]
+      },
+      {
+        "id": "curious",
+        "label": "Stay curious",
+        "light": "Name one moment this week where the work showed \"stay curious\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"stay curious\" matters most.",
+        "check": "Where did \"stay curious\" show up this week?",
+        "themes": [
+          "Learner",
+          "Input",
+          "Intellection"
+        ]
+      },
+      {
+        "id": "bar",
+        "label": "Raise the bar",
+        "light": "Name one moment this week where the work showed \"raise the bar\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"raise the bar\" matters most.",
+        "check": "Where did \"raise the bar\" show up this week?",
+        "themes": [
+          "Maximizer",
+          "Competition",
+          "Achiever"
+        ]
+      },
+      {
+        "id": "care",
+        "label": "Act with care",
+        "light": "Name one moment this week where the work showed \"act with care\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"act with care\" matters most.",
+        "check": "Where did \"act with care\" show up this week?",
+        "themes": [
+          "Responsibility",
+          "Deliberative",
+          "Consistency"
+        ]
+      },
+      {
+        "id": "evidence",
+        "label": "Decide with evidence",
+        "light": "Name one moment this week where the work showed \"decide with evidence\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"decide with evidence\" matters most.",
+        "check": "Where did \"decide with evidence\" show up this week?",
+        "themes": [
+          "Analytical",
+          "Deliberative",
+          "Context"
+        ]
+      },
+      {
+        "id": "pace",
+        "label": "Move at pace",
+        "light": "Name one moment this week where the work showed \"move at pace\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"move at pace\" matters most.",
+        "check": "Where did \"move at pace\" show up this week?",
+        "themes": [
+          "Activator",
+          "Achiever",
+          "Adaptability"
+        ]
+      },
+      {
+        "id": "promises",
+        "label": "Keep promises",
+        "light": "Name one moment this week where the work showed \"keep promises\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"keep promises\" matters most.",
+        "check": "Where did \"keep promises\" show up this week?",
+        "themes": [
+          "Responsibility",
+          "Discipline",
+          "Belief"
+        ]
+      },
+      {
+        "id": "speakup",
+        "label": "Speak up",
+        "light": "Name one moment this week where the work showed \"speak up\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"speak up\" matters most.",
+        "check": "Where did \"speak up\" show up this week?",
+        "themes": [
+          "Command",
+          "Self-Assurance",
+          "Communication"
+        ]
+      },
+      {
+        "id": "finish",
+        "label": "Finish what matters",
+        "light": "Name one moment this week where the work showed \"finish what matters\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"finish what matters\" matters most.",
+        "check": "Where did \"finish what matters\" show up this week?",
+        "themes": [
+          "Focus",
+          "Achiever",
+          "Arranger"
+        ]
+      },
+      {
+        "id": "hiring",
+        "label": "Hire for strengths",
+        "light": "Name one moment this week where the work showed \"hire for strengths\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"hire for strengths\" matters most.",
+        "check": "Where did \"hire for strengths\" show up this week?",
+        "themes": [
+          "Individualization",
+          "Developer",
+          "Maximizer"
+        ]
+      },
+      {
+        "id": "thrift",
+        "label": "Spend wisely",
+        "light": "Name one moment this week where the work showed \"spend wisely\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"spend wisely\" matters most.",
+        "check": "Where did \"spend wisely\" show up this week?",
+        "themes": [
+          "Deliberative",
+          "Discipline",
+          "Restorative"
+        ]
+      },
+      {
+        "id": "detail",
+        "label": "Know the detail",
+        "light": "Name one moment this week where the work showed \"know the detail\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"know the detail\" matters most.",
+        "check": "Where did \"know the detail\" show up this week?",
+        "themes": [
+          "Input",
+          "Analytical",
+          "Restorative"
+        ]
+      },
+      {
+        "id": "commit",
+        "label": "Disagree, then commit",
+        "light": "Name one moment this week where the work showed \"disagree, then commit\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"disagree, then commit\" matters most.",
+        "check": "Where did \"disagree, then commit\" show up this week?",
+        "themes": [
+          "Harmony",
+          "Command",
+          "Belief"
+        ]
+      },
+      {
+        "id": "together",
+        "label": "Win together",
+        "light": "Name one moment this week where the work showed \"win together\", and say it out loud.",
+        "personAsk": "Ask them to lead one piece of work where \"win together\" matters most.",
+        "check": "Where did \"win together\" show up this week?",
+        "themes": [
+          "Includer",
+          "Relator",
+          "Woo",
+          "Positivity"
+        ]
+      }
+    ]
+  }
+}

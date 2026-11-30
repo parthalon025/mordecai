@@ -1,4 +1,5 @@
 export const covers = [
+  "src/lib/company-model/**",
   "src/lib/ranks.ts",
   "src/lib/leadership.ts",
   "src/lib/crawler-sheet.ts",

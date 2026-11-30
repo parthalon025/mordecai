@@ -23,3 +23,9 @@ declare module "*.stl" {
   const url: string;
   export default url;
 }
+
+// Company files (`<product>.company/1`) are JSON read as untrusted data: readCompanyFile checks them.
+declare module "*.company.json" {
+  const file: unknown;
+  export default file;
+}

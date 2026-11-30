@@ -1,0 +1,145 @@
+{
+  "format": "<product>.company/1",
+  "allowedSkins": ["plain"],
+  "defaultSkin": "plain",
+  "model": {
+    "principles": [
+      {
+        "id": "direction",
+        "label": "Set direction",
+        "light": "Start each month by writing down the one result that matters most, and say it at every meeting.",
+        "personAsk": "Ask them to write the plan for the next piece of work and walk everyone through it.",
+        "check": "Could each person say what matters most this month, and why?",
+        "proficiencies": [
+          {
+            "id": "vision",
+            "label": "Paint the picture",
+            "how": "Describe where the work is heading so people can see it.",
+            "themes": ["Futuristic", "Strategic", "Ideation"],
+            "ask": "Ask them to describe what the work looks like a year from now.",
+            "habit": "Open each planning meeting with where the work is heading."
+          },
+          {
+            "id": "priorities",
+            "label": "Choose what matters",
+            "how": "Say what comes first, and what can wait.",
+            "themes": ["Focus", "Arranger", "Analytical"],
+            "ask": "Ask them to rank the open work and say what to drop.",
+            "habit": "Keep one ranked list of the work, and change it out loud."
+          },
+          {
+            "id": "explain",
+            "label": "Explain the why",
+            "how": "Connect each request to the reason behind it.",
+            "themes": ["Communication", "Context", "Belief"],
+            "ask": "Ask them to explain the reason behind the next big request.",
+            "habit": "Give the reason with every request."
+          }
+        ]
+      },
+      {
+        "id": "people",
+        "label": "Grow people",
+        "light": "Spend ten minutes a week with each person on what they want to learn next.",
+        "personAsk": "Ask them to help a newer colleague through a hard piece of work.",
+        "check": "Did each person get one piece of useful feedback this week?",
+        "proficiencies": [
+          {
+            "id": "feedback",
+            "label": "Give useful feedback",
+            "how": "Say what worked and what to change, soon after it happens.",
+            "themes": ["Developer", "Individualization", "Maximizer"],
+            "ask": "Ask them to give a colleague feedback on a piece of work.",
+            "habit": "End each piece of work with what worked and what to change."
+          },
+          {
+            "id": "belonging",
+            "label": "Make room for everyone",
+            "how": "Make sure every person is heard and has a place.",
+            "themes": ["Includer", "Empathy", "Harmony"],
+            "ask": "Ask them to bring a quiet colleague into the next decision.",
+            "habit": "Hear from everyone before a decision is made."
+          }
+        ]
+      },
+      {
+        "id": "results",
+        "label": "Get results",
+        "light": "Name one owner and one date for every piece of work, and check them weekly.",
+        "personAsk": "Ask them to own one result from start to finish.",
+        "check": "Did every piece of work have one owner and one date?",
+        "proficiencies": [
+          {
+            "id": "followthrough",
+            "label": "Follow through",
+            "how": "Finish what was started, and say early when it slips.",
+            "themes": ["Achiever", "Responsibility", "Discipline", "Focus"],
+            "ask": "Ask them to see one stuck piece of work through to the end.",
+            "habit": "Review what finished each week, not what started."
+          }
+        ]
+      },
+      {
+        "id": "candor",
+        "label": "Speak plainly",
+        "light": "Say the hard thing early and kindly, and ask others to do the same.",
+        "personAsk": "Ask them to raise the risk nobody has said out loud yet.",
+        "check": "Did someone disagree with you this week, and did you thank them?",
+        "themes": ["Command", "Self-Assurance", "Communication", "Significance"]
+      },
+      {
+        "id": "customers",
+        "label": "Serve customers",
+        "light": "Bring one customer story to every planning meeting.",
+        "personAsk": "Ask them to spend an hour with a customer and report back.",
+        "check": "Which customer did the work help this week?",
+        "proficiencies": [
+          {
+            "id": "listen",
+            "label": "Listen to customers",
+            "how": "Hear what customers need before deciding what to build.",
+            "themes": ["Empathy", "Input", "Relator"],
+            "ask": "Ask them to collect what three customers said about the last release.",
+            "habit": "Read one customer comment aloud each week."
+          },
+          {
+            "id": "fix",
+            "label": "Fix what's broken",
+            "how": "Find the cause of a problem and fix it for good.",
+            "themes": ["Restorative", "Deliberative", "Consistency"],
+            "ask": "Ask them to find the cause of the most common complaint.",
+            "habit": "For each repeat problem, ask why until the cause is clear."
+          },
+          {
+            "id": "improve",
+            "label": "Keep improving",
+            "how": "Make good work better, one step at a time.",
+            "themes": ["Learner", "Maximizer", "Competition"],
+            "ask": "Ask them to make one thing customers use a little better.",
+            "habit": "Pick one small improvement each week, and ship it."
+          },
+          {
+            "id": "reach",
+            "label": "Reach across groups",
+            "how": "Bring in other groups that can help customers sooner.",
+            "themes": ["Woo", "Connectedness", "Adaptability", "Positivity"],
+            "ask": "Ask them to find another group that has solved a problem like ours.",
+            "habit": "For each hard problem, ask which other group has solved it."
+          }
+        ]
+      }
+    ],
+    "performanceConversation": { "name": "Growth review", "season": "Review prep", "seasonWeeks": 4 },
+    "supportReferral": {
+      "program": "Employee assistance program",
+      "line": "Point them to your employee assistance program for free, confidential support. Listen and help; don't diagnose."
+    },
+    "cultureAndValues": {
+      "lenses": [
+        { "label": "Customers first", "text": "Which customer is better off, and how will we know?" },
+        { "label": "Say it straight", "text": "What haven't we said out loud yet?" },
+        { "label": "Leave it better", "text": "What will be easier for the next person?" }
+      ]
+    }
+  }
+}
