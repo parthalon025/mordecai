@@ -188,11 +188,13 @@ ok(parseLoot({ boxes: [{ about: ["Ghost"], kind: "insight", text: "Hi." }] }, pa
 // A Principle id the company file doesn't have is invalid Gestalt input (ADR-0002): the box is held back.
 const one = party[0]!.name;
 const naming = (principle: unknown) => parseLoot({ boxes: [{ id: "p-1", about: [one], kind: "insight", text: "Hi.", principle }] }, party);
-for (const unknown of ["not-a-principle", literal({ microsoft: "direction", "test-company": "clarity" }), 7]) {
+const near = PRINCIPLES[0]!.id;
+for (const unknown of ["not-a-principle", literal({ microsoft: "direction", "test-company": "clarity" }), 7, `not-a-${near}`, `${near}s`, `${near}-ish`]) {
   const r = naming(unknown);
   ok(r.boxes.length === 0 && r.skipped === 1, `a box naming the unknown Principle ${JSON.stringify(unknown)} is held back`);
 }
 for (const pr of PRINCIPLES) ok(naming(pr.id).boxes[0]?.principle === pr.id, `a box naming the Principle ${pr.id} keeps it`);
+ok(naming(`  ${near.toUpperCase()} `).boxes[0]?.principle === near, "a Principle id is matched whatever its case and surrounding spaces");
 ok(naming(undefined).boxes[0]?.principle === "" && naming("").boxes[0]?.principle === "", "a box naming no Principle is kept without one");
 
 /* ---------- Payload text ---------- */

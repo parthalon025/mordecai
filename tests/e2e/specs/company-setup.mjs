@@ -67,8 +67,10 @@ await step("Company setup: a Manager's app shows the change at its next start", 
   const { app, ctx } = await open("?variant=raw", { sharePoint: { [KEY]: saved } });
   await partyReady(app);
   const lead = app.locator("section", { has: app.getByRole("heading", { name: /Lead this week/ }) });
-  await lead.getByText(/Make it clear/).first().waitFor({ timeout: 15000 });
-  check(!/Create clarity/.test(await lead.innerText()), "the Manager's Lead this week uses the new Principle name, with no redeploy");
+  await lead.getByText(/Make it clear/).first().waitFor({ timeout: 15000 }).catch(() => {});
+  const text = await lead.innerText();
+  check(/Make it clear/.test(text), "the Manager's Lead this week shows the new Principle name, with no redeploy");
+  check(!/Create clarity/.test(text), "and no longer the old one");
   await ctx.close();
 });
 

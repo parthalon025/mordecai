@@ -5,7 +5,7 @@
 // src/index.css, never rebuilt the way the module builds them.
 import fs from "node:fs";
 import path from "node:path";
-import { DUNGEON, ICONS, activeSkin, flourishesOf, word } from "@/lib/skin";
+import { DUNGEON, ICONS, flourishesOf, word } from "@/lib/skin";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, useFun } from "@/lib/fun";
 import { ALL_LINES } from "@/lib/loot-announcer";
 import { BOSS_LINES } from "@/lib/boss-voice";
@@ -53,33 +53,27 @@ for (const w of Object.values(DUNGEON.words)) ok(glossaryNames.has(w.one.toLower
 
 /* ---------- Label pairs: game word and plain word, read from the Skin ---------- */
 
-ok(activeSkin() === DUNGEON, "the Dungeon Skin is the one in use");
-const L = DUNGEON.labels;
+// With no Skin named, words come from the Skin in use: Dungeon.
+eq(word("duel", { plain: true }), "Duel (1:1)", "the Skin in use gives Dungeon's words");
 // Circles of impact are the Company model's (tests/gen/company-model.ts), not the Skin's.
 // Paths
 eq(pathName(PATHS.find((p) => p.id === "guide")!), "Guide (explore people management)", "path name");
 eq(PATHS.map((p) => p.game).join(", "), "Specialist, Leader, Guide, Crossroads", "path game words");
-ok(PATHS.every((p) => p.game === L.paths[p.id].game && p.label === L.paths[p.id].plain), "Paths come from the Skin");
+eq(PATHS.map((p) => p.label).join(", "), "Deepen senior-IC leadership, Expand informal leadership, Explore people management, Still deciding", "path plain words");
 // Rapport
 eq(`${RAPPORT_LABEL.complement.game} (${RAPPORT_LABEL.complement.label})`, "Complements (they bring what you don't)", "rapport pair");
 eq(RAPPORT_LABEL.natural.game, "Natural allies", "rapport game word");
-ok((["natural", "complement", "flex"] as const).every((r) => RAPPORT_LABEL[r].game === L.rapport[r].game && RAPPORT_LABEL[r].label === L.rapport[r].plain), "rapport comes from the Skin");
 // Stages and Co-op phases
 eq(STAGES.map((s) => s.label).join(", "), "Forming, Storming, Norming, Performing", "Party stages");
-ok(STAGES.every((s) => s.label === L.stages[s.id]), "stages come from the Skin");
 eq(phaseName("adapt"), "Stars and wishes (Adapt)", "Co-op phase name");
 eq(TEAMING.map((t) => t.game).join(", "), "Session zero, Spotlight, Stars and wishes", "Co-op game words");
-ok(TEAMING.every((t) => t.game === L.teaming[t.id].game && t.label === L.teaming[t.id].plain), "Co-op phases come from the Skin");
 // Rule stack
 eq(ruleStack().map((r) => `${r.game} (${r.original})`).join(", "), "The setting (Culture), Table rules (Values)", "rule stack pairs");
-ok(ruleStack()[0]!.game === L.ruleStack.culture.game && ruleStack()[1]!.original === L.ruleStack.values.plain, "rule stack comes from the Skin");
 // Classes
 eq(DOMAINS.map((d) => `${DOMAIN_CLASS[d]!.cls} (${d})`).join(", "), "Wizard (Strategic Thinking), Fighter (Executing), Cleric (Relationship Building), Bard (Influencing)", "class names");
-ok(DOMAINS.every((d) => DOMAIN_CLASS[d] === DUNGEON.flourishes!.classes[d]), "classes come from the Skin");
 // Loot labels
 eq(LOOT_KINDS.map((k) => k.label).join(" | "), "Insight | Synergy | Tactic | Quest idea | Alliance idea | Duel (1:1) question | Recognition idea", "Loot kind labels");
 eq(RARITIES.map((r) => r.label).join(", "), "Legendary, Gold, Silver, Bronze", "rarity labels");
-ok(LOOT_KINDS.every((k) => k.label === L.lootKinds[k.id]) && RARITIES.every((r) => r.label === L.rarities[r.id]), "Loot labels come from the Skin");
 
 /* ---------- Flourishes and the Dungeon extras switch ---------- */
 
@@ -93,9 +87,11 @@ eq(F?.dice[19] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes p
 eq(F?.announcer.hook.bronze[0] ?? "", "HOLD YOUR CALLS!", "an announcer line");
 eq(F?.boss.contested[2] ?? "", "A photo finish! This is a real tradeoff, not a typo. Debate responsibly.", "a Boss Room line");
 // The extras switch and the System read them from the Skin.
-ok(ACHIEVEMENTS === F?.achievements && QUIPS === F.quips && DICE_LINES === F.dice, "achievements, quips and dice lines come from the Skin");
-ok(ALL_LINES.HOOK === F?.announcer.hook && ALL_LINES.CHECK_SOME === F.announcer.checkSome, "the System's Loot lines come from the Skin");
-ok(BOSS_LINES === F?.boss, "the System's Boss Room lines come from the Skin");
+eq(ACHIEVEMENTS["first-crawler"].title, "Party Starter", "the extras switch's achievement");
+eq(QUIPS[1] ?? "", "Pro tip from your game guide: recognition is a free buff. Use it often.", "the extras switch's quip");
+eq(DICE_LINES[19] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the extras switch's d20");
+eq(ALL_LINES.HOOK.bronze[0] ?? "", "HOLD YOUR CALLS!", "the System's Loot line");
+eq(BOSS_LINES.contested[2] ?? "", "A photo finish! This is a real tradeoff, not a typo. Debate responsibly.", "the System's Boss Room line");
 ok(useFun.getState().enabled, "Dungeon extras are on by default for a Skin with flourishes");
 useFun.getState().achieve("first-crawler");
 eq(useFun.getState().banners.map((b) => b.title).join(", "), "Party Starter", "an achievement shows its banner");

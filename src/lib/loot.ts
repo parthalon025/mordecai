@@ -206,7 +206,7 @@ export function parseLoot(raw: unknown, people: Person[]): LootFile {
     // A Principle the company's model doesn't have is invalid input: the box is held back.
     const named = o.principle !== undefined && o.principle !== null && o.principle !== "";
     const pr = typeof o.principle === "string" ? o.principle.trim().toLowerCase() : "";
-    const principle = PRINCIPLE_IDS.find((id) => pr === id || pr.includes(id));
+    const principle = PRINCIPLE_IDS.find((id) => id.toLowerCase() === pr);
     if (named && !principle) {
       skipped++;
       return;
