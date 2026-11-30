@@ -1,0 +1,119 @@
+import { readCompanyFile, runOnCompanyModel, type CompanyFile, type CompanyModel } from "@/lib/company-model";
+import { siteUrl } from "@/lib/boss-sources";
+import { isNotFound, lookupFile, mutateJson, readFile, readJson, readSharePointFile, writeText } from "@/lib/drive";
+import { SETTINGS_PATH } from "@/lib/insights-store";
+import { payloadText } from "@/lib/payload";
+import { ROSTER_PATH } from "@/lib/roster";
+
+// Where a Manager's company file comes from. The Company admin keeps it in a SharePoint location they
+// own, read-only for Managers (set up by hand, ADR 0005). Each Manager's settings file records that
+// location once; the last good copy is kept in the Manager's own folder, so the app still starts when
+// SharePoint can't be reached. A file with problems never replaces the last good copy.
+
+export interface CompanyLocation {
+  /** The SharePoint site's address, like https://contoso.sharepoint.com/sites/leadership. */
+  site: string;
+  /** The file's path within the site, like /Shared Documents/Mordecai/company.json. */
+  path: string;
+}
+
+/** The last good copy of the company file, in the Manager's own folder. */
+export const LAST_GOOD_PATH = "/Team Strengths Tracker/company-file.json";
+
+export type CompanyLoad =
+  | {
+      status: "ready";
+      file: CompanyFile;
+      model: CompanyModel;
+      /** Where the model came from: SharePoint, or the last good copy when SharePoint's can't be used. */
+      from: "SharePoint" | "last good copy";
+      /** The problems in SharePoint's copy, in plain words, when it has any. */
+      problems: string[];
+    }
+  | {
+      /** No company file has ever loaded: the Manager sees the setup screen. */
+      status: "setup";
+      /** The recorded location, or null when none is recorded yet. */
+      location: CompanyLocation | null;
+      /** What's missing, as one sentence for the Manager. */
+      missing: string;
+      /** The file's problems in plain words, when it was read but can't be used. */
+      problems: string[];
+    };
+
+const asText = (raw: unknown): string =>
+  raw && typeof raw === "object" && !ArrayBuffer.isView(raw) && !(raw instanceof ArrayBuffer) && typeof (raw as { $content?: unknown }).$content !== "string"
+    ? JSON.stringify(raw, null, 2)
+    : payloadText(raw);
+
+/**
+ * Where Microsoft keeps Microsoft's company file. Managers who used the app before company files are
+ * pointed here on their first run after the update. The owner sets the real site and path.
+ */
+export const MICROSOFT_LOCATION: CompanyLocation = {
+  site: "https://microsoft.sharepoint.com/sites/mordecai",
+  path: "/Shared Documents/microsoft.company.json",
+};
+
+const saveLocation = (company: CompanyLocation) => mutateJson<Record<string, unknown>>(SETTINGS_PATH, {}, (cur) => ({ ...cur, company }));
+
+/**
+ * Records where the company file is, from what the Manager pasted on the setup screen. Returns "" once
+ * saved, or what's wrong in plain words (nothing is saved then).
+ */
+export async function recordCompanyLocation(siteInput: string, pathInput: string): Promise<string> {
+  const site = siteUrl(siteInput);
+  if (!site) return "Paste the site's link, like https://contoso.sharepoint.com/sites/your-site.";
+  const path = pathInput.trim();
+  if (!/^\/.+\.json$/i.test(path) || path.length > 300) return "Give the file's path within the site, like /Shared Documents/company.json.";
+  await saveLocation({ site, path });
+  return "";
+}
+
+/** A location as the settings file holds it, or null when it holds none (or something else). */
+function locationOf(v: unknown): CompanyLocation | null {
+  if (!v || typeof v !== "object") return null;
+  const { site, path } = v as Record<string, unknown>;
+  return typeof site === "string" && site && typeof path === "string" && path ? { site, path } : null;
+}
+
+const setup = (location: CompanyLocation | null, missing: string, problems: string[] = []): CompanyLoad => ({ status: "setup", location, missing, problems });
+
+/**
+ * Loads the company file and makes its model the one the app runs on: SharePoint's copy when it can be
+ * read and has no problems (kept as the new last good copy), else the last good copy. With neither, the
+ * Manager gets the setup screen, saying what's missing.
+ */
+export async function loadCompany(): Promise<CompanyLoad> {
+  const settings = await readJson<Record<string, unknown> | null>(SETTINGS_PATH, null);
+  let location = locationOf(settings?.company);
+  // Before company files the app ran only at Microsoft: a Manager who already has settings or a Party
+  // is a Microsoft Manager, pointed to Microsoft's file once.
+  if (!location && (settings || (await lookupFile(ROSTER_PATH)).success)) {
+    location = MICROSOFT_LOCATION;
+    await saveLocation(location);
+  }
+  if (!location) return setup(null, "Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.");
+  const [res, saved] = await Promise.all([readSharePointFile(location.site, location.path), readFile(LAST_GOOD_PATH)]);
+  const savedText = saved.success ? asText(saved.data) : "";
+  let problems: string[] = [];
+  if (res.success) {
+    const text = asText(res.data);
+    const read = readCompanyFile(text);
+    if (read.ok) {
+      if (text !== savedText) await writeText(LAST_GOOD_PATH, text);
+      return ready(read.file, read.model, "SharePoint", []);
+    }
+    problems = read.problems;
+  }
+  const copy = readCompanyFile(savedText);
+  if (copy.ok) return ready(copy.file, copy.model, "last good copy", problems);
+  if (problems.length) return setup(location, "Your company file has problems, so Mordecai can't start from it yet. Send these to your Company admin:", problems);
+  if (isNotFound(res.error)) return setup(location, `There's no company file at ${location.path} on ${location.site}. Check the site and path with your Company admin.`);
+  return setup(location, "Mordecai couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.");
+}
+
+function ready(file: CompanyFile, model: CompanyModel, from: "SharePoint" | "last good copy", problems: string[]): CompanyLoad {
+  runOnCompanyModel(model);
+  return { status: "ready", file, model, from, problems };
+}

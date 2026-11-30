@@ -1,0 +1,141 @@
+// Storage seam for the company file: the Manager's OneDrive folder on the in-memory drive, the company's
+// SharePoint location on the in-memory SharePoint library. Expected models come from the company files
+// themselves (their Principle labels), and every sentence a Manager reads is written here as a literal.
+import { createMemoryDrive, createMemorySharePoint, setDriveAdapter, setSharePointAdapter } from "@/lib/drive";
+import { COMPANY_MODEL } from "@/lib/company-model";
+import { loadCompany, recordCompanyLocation, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
+import { ROSTER_PATH } from "@/lib/roster";
+import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-notes";
+import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
+import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
+import { done, ok } from "./lib/shapes";
+
+const SETTINGS = "/Team Strengths Tracker/team-settings.json";
+const SITE = "https://contoso.sharepoint.com/sites/leadership";
+const PATH = "/Shared Documents/Mordecai/company.json";
+const LOCATION = { site: SITE, path: PATH };
+const text = (f: unknown) => JSON.stringify(f, null, 2);
+const labels = (f: { model: { principles: { label: string }[] } }) => f.model.principles.map((p) => p.label).join(" | ");
+const TEST_COMPANY = labels(TEST_COMPANY_FILE);
+
+/** A Manager whose settings record the company file's location, and the company's SharePoint library. */
+function manager(sharePoint: Record<string, string>, folder: Record<string, string | object> = {}) {
+  const drive = createMemoryDrive({ [SETTINGS]: { introCompleted: "2026-10-01", company: LOCATION }, ...folder });
+  const sp = createMemorySharePoint(sharePoint);
+  setDriveAdapter(drive);
+  setSharePointAdapter(sp);
+  return { drive, sp };
+}
+
+/* ---------- The company file comes from SharePoint, and a last good copy is kept ---------- */
+{
+  const { drive } = manager({ [`${SITE}|${PATH}`]: text(TEST_COMPANY_FILE) });
+  const r = await loadCompany();
+  ok(r.status === "ready", `a readable company file is ready (got ${r.status})`);
+  ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === TEST_COMPANY, "the model is the company file's");
+  ok(COMPANY_MODEL.principles.map((p) => p.label).join(" | ") === TEST_COMPANY, "the app now runs on that model");
+  ok(drive.files.get(LAST_GOOD_PATH) === text(TEST_COMPANY_FILE), "a last good copy is kept in the Manager's own folder");
+}
+
+/* ---------- SharePoint can't be reached: the last good copy ---------- */
+{
+  const { sp } = manager({}, { [LAST_GOOD_PATH]: text(TEST_COMPANY_FILE) });
+  sp.down = true;
+  const r = await loadCompany();
+  ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === TEST_COMPANY, "SharePoint down: the app starts on the last good copy");
+  ok(r.status === "ready" && r.from === "last good copy", "and says where the model came from");
+}
+
+/* ---------- A file with problems never replaces the last good copy ---------- */
+{
+  const broken = { ...TEST_COMPANY_FILE, format: "acme.company/1" };
+  const { drive } = manager({ [`${SITE}|${PATH}`]: text(broken) }, { [LAST_GOOD_PATH]: text(MICROSOFT_FILE) });
+  const r = await loadCompany();
+  ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === labels(MICROSOFT_FILE), "a file with problems: the app keeps running on the last good copy");
+  ok(drive.files.get(LAST_GOOD_PATH) === text(MICROSOFT_FILE), "the last good copy is untouched");
+  ok(r.status === "ready" && r.problems.join(" / ") === 'The company file\'s "format" is "acme.company/1". It should be "<product>.company/1".', `the file's problems are listed in plain words (got ${r.status === "ready" ? r.problems.join(" / ") : r.status})`);
+  // Fixed on SharePoint: the next load takes it and keeps it as the new last good copy.
+  setSharePointAdapter(createMemorySharePoint({ [`${SITE}|${PATH}`]: text(TEST_COMPANY_FILE) }));
+  const fixed = await loadCompany();
+  ok(fixed.status === "ready" && fixed.from === "SharePoint" && fixed.problems.length === 0, "once fixed, the file loads with no problems");
+  ok(drive.files.get(LAST_GOOD_PATH) === text(TEST_COMPANY_FILE), "and becomes the last good copy");
+}
+
+/* ---------- Never loaded: the setup screen says what's missing ---------- */
+{
+  // A new Manager: no settings, no Party yet, no location.
+  setDriveAdapter(createMemoryDrive());
+  setSharePointAdapter(createMemorySharePoint());
+  const r = await loadCompany();
+  ok(r.status === "setup" && r.location === null, "a new Manager with no location gets the setup screen");
+  ok(r.status === "setup" && r.missing === "Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.", `it names what's missing (got ${r.status === "setup" ? r.missing : r.status})`);
+
+  const down = manager({});
+  down.sp.down = true;
+  const d = await loadCompany();
+  ok(d.status === "setup" && d.location?.site === SITE && d.missing === "Mordecai couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.", `SharePoint down and no copy (got ${d.status === "setup" ? d.missing : d.status})`);
+
+  manager({});
+  const gone = await loadCompany();
+  ok(gone.status === "setup" && gone.missing === `There's no company file at ${PATH} on ${SITE}. Check the site and path with your Company admin.`, `no file at the location (got ${gone.status === "setup" ? gone.missing : gone.status})`);
+
+  const { drive } = manager({ [`${SITE}|${PATH}`]: "{ not json" });
+  const bad = await loadCompany();
+  ok(bad.status === "setup" && bad.missing === "Your company file has problems, so Mordecai can't start from it yet. Send these to your Company admin:", `a file with problems and no copy (got ${bad.status === "setup" ? bad.missing : bad.status})`);
+  ok(bad.status === "setup" && bad.problems.join(" / ") === "The company file isn't valid JSON.", "with each problem in plain words");
+  ok(!drive.files.has(LAST_GOOD_PATH), "nothing is kept as a last good copy");
+}
+
+/* ---------- Existing Microsoft Managers: pointed to Microsoft's file on first run ---------- */
+{
+  const MS = `${MICROSOFT_LOCATION.site}|${MICROSOFT_LOCATION.path}`;
+  // A Manager from before company files: a Party and settings, no location.
+  const drive = createMemoryDrive({ [SETTINGS]: { introCompleted: "2026-10-01", seenVersion: "1.6.0" }, [ROSTER_PATH]: { people: [], pairingHistory: [] } });
+  setDriveAdapter(drive);
+  setSharePointAdapter(createMemorySharePoint({ [MS]: text(MICROSOFT_FILE) }));
+  const r = await loadCompany();
+  ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === labels(MICROSOFT_FILE), "an existing Manager runs on Microsoft's company file");
+  ok(r.status === "ready" && r.file.defaultSkin === "dungeon", "with Dungeon as the default Skin, so nothing changes");
+  const settings = JSON.parse(drive.files.get(SETTINGS)!);
+  ok(settings.company?.site === MICROSOFT_LOCATION.site && settings.company?.path === MICROSOFT_LOCATION.path, "Microsoft's location is recorded once in their settings");
+  ok(settings.introCompleted === "2026-10-01" && settings.seenVersion === "1.6.0", "and the rest of their settings are kept");
+
+  // Only a roster, no settings file yet (walkthrough never finished): still an existing Manager.
+  setDriveAdapter(createMemoryDrive({ [ROSTER_PATH]: { people: [], pairingHistory: [] } }));
+  ok((await loadCompany()).status === "ready", "a Party without settings counts as an existing Manager");
+}
+
+/* ---------- The setup screen records a location once ---------- */
+{
+  const drive = createMemoryDrive();
+  setDriveAdapter(drive);
+  setSharePointAdapter(createMemorySharePoint({ [`${SITE}|${PATH}`]: text(TEST_COMPANY_FILE) }));
+  ok((await recordCompanyLocation("contoso.sharepoint.com", PATH)) === "Paste the site's link, like https://contoso.sharepoint.com/sites/your-site.", "a site that isn't a SharePoint link is refused in plain words");
+  ok((await recordCompanyLocation(SITE, "company")) === "Give the file's path within the site, like /Shared Documents/company.json.", "a path that isn't a .json file's is refused");
+  ok(!drive.files.has(SETTINGS), "nothing is saved for a refused location");
+  ok((await recordCompanyLocation(`${SITE}/Shared%20Documents/Forms/AllItems.aspx`, ` ${PATH} `)) === "", "a site link with a page on the end is fine");
+  const settings = JSON.parse(drive.files.get(SETTINGS)!);
+  ok(settings.company?.site === SITE && settings.company?.path === PATH, "the site address and path are recorded");
+  const r = await loadCompany();
+  ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === TEST_COMPANY, "and the next load reads the company file from there");
+}
+
+/* ---------- A model change keeps saved ids ---------- */
+{
+  // Recognition saved under Microsoft's circles; then the company's file becomes one with no circles.
+  const notes = { version: 1, people: { "avery brooks": { notes: [], recognitions: [{ id: "r1", date: "2026-09-01", how: "Unblocked the renewal", circle: "assist" }] } } };
+  const { drive } = manager({ [`${SITE}|${PATH}`]: text(TEST_COMPANY_FILE) }, { [NOTES_PATH]: notes });
+  await loadCompany();
+  ok(!COMPANY_MODEL.circlesOfImpact, "the app now runs on a model with no Circles of impact");
+  ok(notesFor(await fetchNotes(), "Avery Brooks").recognitions[0]?.circle === "assist", "a saved circle id the model doesn't know is kept on read");
+  await addRecognition("Avery Brooks", { id: "r2", date: "2026-10-01", how: "Ran the retro" });
+  const saved = JSON.parse(drive.files.get(NOTES_PATH)!).people["avery brooks"].recognitions;
+  ok(saved.find((r: { id: string }) => r.id === "r1")?.circle === "assist", "and kept when the file is written again");
+  // Back on Microsoft's file: the recognition is sorted by its circle again.
+  setSharePointAdapter(createMemorySharePoint({ [`${SITE}|${PATH}`]: text(MICROSOFT_FILE) }));
+  await loadCompany();
+  ok(notesFor(await fetchNotes(), "Avery Brooks").recognitions.find((r) => r.id === "r1")?.circle === "assist", "back on a model with that circle, it counts again");
+  // Principle ids in Loot boxes: Gestalt's loot file is only ever read, and claims live in their own file.
+}
+
+done("company-store");

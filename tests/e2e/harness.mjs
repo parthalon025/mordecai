@@ -109,6 +109,14 @@ const DIVERSE = {
   ],
 };
 const TAYLOR = person("Taylor Reed", ["Maximizer", "Significance", "Self-Assurance", "Competition", "Futuristic"], ["Influencing"], 13);
+/* ---------------- Company files on the mocked SharePoint connector ---------------- */
+// Microsoft's company file at Microsoft's location (MICROSOFT_LOCATION in src/lib/company-store.ts), and
+// an invented company's location used by the setup screen's journey.
+export const COMPANY_LOCATIONS = {
+  microsoft: { site: "https://microsoft.sharepoint.com/sites/mordecai", path: "/Shared Documents/microsoft.company.json" },
+  contoso: { site: "https://contoso.sharepoint.com/sites/leadership", path: "/Shared Documents/Mordecai/company.json" },
+};
+const MICROSOFT_COMPANY_FILE = fs.readFileSync(path.join(APP, "src/lib/company-model/microsoft.company.json"), "utf8");
 
 /* ---------------- Host page with a stateful bridge ---------------- */
 function hostPage(variant) {
@@ -201,8 +209,16 @@ if (params.get("bossMap")) {
   };
   put("/Team Strengths Tracker/boss-sessions.json", JSON.stringify({ version: 1, sessions: [ses("map-a", "2026-08-12", "closed"), ses("map-b", "2026-09-14", "closed"), ses("map-c", "2026-10-16", "closed"), ses("map-ref", "2026-10-20", "closed", true)] }));
 }
-// Returning manager by default; ?firstRun=1 starts with no settings file.
-if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.6.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+// The company's SharePoint library: "site|path" -> text. Microsoft's file is always there; ?companyAt=contoso
+// also serves it at the invented company's location. ?spDown=1 makes every SharePoint file read fail.
+const LOC = ${embed(COMPANY_LOCATIONS)};
+const spFiles = new Map([[LOC.microsoft.site + "|" + LOC.microsoft.path, ${embed(MICROSOFT_COMPANY_FILE)}]]);
+if (params.get("companyAt") === "contoso") spFiles.set(LOC.contoso.site + "|" + LOC.contoso.path, ${embed(MICROSOFT_COMPANY_FILE)});
+// ?seedLastGood=1: the Manager's folder already holds a last good copy of Microsoft's file.
+if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
+// Returning manager by default, already pointed to Microsoft's company file; ?firstRun=1 starts with no
+// settings file, ?beforeCompany=1 with settings from before company files (no location).
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.6.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
 if (params.get("deep")) {
   put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "priya shah": {
     notes: [
@@ -280,6 +296,14 @@ function handle(p) {
       f.content = typeof body === "string" ? body : JSON.stringify(body);
       return json(200, { Id: f.id, Path: f.path });
     }
+  }
+  if (src === "sharepointonline" && op === "GetFileContentByPath") {
+    if (params.get("spDown")) return json(503, { error: { message: "simulated SharePoint outage" } });
+    // The site and path arrive encoded in the URL; match the file whose site and path both appear in it.
+    let url = p.url; try { url = decodeURIComponent(decodeURIComponent(p.url)); } catch { try { url = decodeURIComponent(p.url); } catch {} }
+    const hit = [...spFiles.entries()].find(([k]) => { const [site, file] = k.split("|"); return url.includes(site) && url.includes(file); });
+    S.spReads = (S.spReads || []).concat(url);
+    return hit ? fileResponse(hit[1]) : json(404, { status: 404, message: "File not found" });
   }
   if (src === "microsoftforms") {
     if (S.fail.forms) return json(500, { error: { message: "simulated forms outage" } });

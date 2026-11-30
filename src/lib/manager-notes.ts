@@ -1,4 +1,3 @@
-import { COMPANY_MODEL } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import type { CircleId, PathId } from "@/lib/paths";
 
@@ -58,7 +57,8 @@ const EMPTY_PERSON: PersonNotes = { notes: [], recognitions: [], readiness: null
 const LOG_KINDS: LogEntry["kind"][] = ["path", "readiness", "quest"];
 const LOG_MAX = 200;
 const LEVELS: ReadinessLevel[] = ["new", "struggling", "capable", "ready"];
-const isCircle = (id: unknown): id is CircleId => !!COMPANY_MODEL.circlesOfImpact?.circles.some((c) => c.id === id);
+/** Any saved circle id is kept, even one the current Company model doesn't have, so a model change loses nothing. */
+const isCircle = (id: unknown): id is CircleId => typeof id === "string" && !!id.trim() && id.length <= 40;
 const PATH_OK: PathId[] = ["specialist", "lead", "guide", "crossroads"];
 const key = (name: string) => name.trim().toLowerCase();
 

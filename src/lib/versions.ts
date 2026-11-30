@@ -6,6 +6,14 @@
 // version. APP_VERSION, What's new, the nav "New" tags, the handbook's version
 // history and Gestalt's rulebook all follow from that one entry.
 
+import { COMPANY_MODEL } from "@/lib/company-model";
+import { principleNames } from "@/lib/practices";
+import { countWord } from "@/lib/text";
+
+/** The company's Principles for a release note, or how many there are when there are too many to name. */
+const EVERY_PRINCIPLE = principleNames("or") ?? `one of ${COMPANY_MODEL.principles.length}`;
+const PRACTICE_COUNT = COMPANY_MODEL.proficiencies.length;
+
 export interface ReleaseItem {
   title: string;
   text: string;
@@ -219,7 +227,7 @@ export const RELEASES: Release[] = [
     items: [
       {
         title: "Leadership proficiencies",
-        text: "Which of the nine leadership practices each crawler's strengths tend to carry, and their strongest principle: create clarity, generate energy or deliver success.",
+        text: `Which of the ${PRACTICE_COUNT ? `${countWord(PRACTICE_COUNT)} leadership practices` : `${countWord(COMPANY_MODEL.principles.length)} leadership principles`} each crawler's strengths tend to carry, and their strongest principle: ${EVERY_PRINCIPLE}.`,
         to: "/people",
       },
       {

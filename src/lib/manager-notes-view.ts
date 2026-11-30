@@ -56,7 +56,7 @@ export function recognitionView(person: Person, all: Record<string, PersonNotes>
     last: last ? `Last recognized ${formatDate(last, "MMM d, yyyy")}` : "No recognition logged yet.",
     recent: log.slice(0, RECENT).map((r) => ({
       id: r.id,
-      text: `${formatDate(r.date, "MMM d")} · ${r.circle ? `${CIRCLES.find((c) => c.id === r.circle)!.game} · ` : ""}${r.how}`,
+      text: `${formatDate(r.date, "MMM d")} · ${CIRCLES.find((c) => c.id === r.circle)?.game.concat(" · ") ?? ""}${r.how}`,
     })),
     circles: tagged ? circlesLine(tally) : "",
     gap: gap ? `No ${circleName(gap)} logged yet. Look for one before their Connect.` : "",
