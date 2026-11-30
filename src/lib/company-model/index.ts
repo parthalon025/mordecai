@@ -8,6 +8,7 @@ import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
 
 export { COMPANY_FORMAT, readCompanyFile, type CompanyFile, type CompanyFileRead } from "@/lib/company-model/company-file";
 export {
+  SHOWN_FIRST,
   companyModel,
   type Circle,
   type CirclesOfImpact,

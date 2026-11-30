@@ -485,6 +485,15 @@ export function createRun(h, spec, only = "") {
         } catch {}
       }, DISCLOSURE_IDS);
     }
+    // ?company=<name> runs the app on tests/fixtures/company/<name>.company.json ("test-company",
+    // "sixteen-principles") instead of Microsoft's company file: the harness serves that file where the
+    // app reads its company file.
+    const company = new URLSearchParams(query.replace(/^\?/, "")).get("company");
+    if (company) {
+      if (!/^[a-z-]+$/.test(company)) throw new Error(`unknown company file: ${company}`);
+      const file = fs.readFileSync(path.join(APP, "tests/fixtures/company", `${company}.company.json`), "utf8");
+      await ctx.route(/\/src\/lib\/company-model\/microsoft\.company\.json/, (r) => r.fulfill({ contentType: "text/javascript", body: `export default ${file};` }));
+    }
     const page = await ctx.newPage();
     page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`[${current}] ${m.text().slice(0, 300)}`); });
     page.on("pageerror", (e) => consoleErrors.push(`[${current}] pageerror ${String(e).slice(0, 300)}`));

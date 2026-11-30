@@ -10,6 +10,8 @@ import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
 import { PILLARS, PRINCIPLES } from "@/lib/leadership";
 import { MANAGER_PRACTICES, PRINCIPLE_DOT, practicesOf } from "@/lib/practices";
+import { SHOWN_FIRST } from "@/lib/company-model";
+import { MD_COLS } from "@/lib/layout";
 import { APP_VERSION, RELEASES, formatVersion } from "@/lib/versions";
 import { formatDate } from "@/lib/development";
 import { Disclosure, DisclosureControls } from "@/components/strengths/disclosure";
@@ -187,17 +189,19 @@ export function HandbookPage() {
               Every crawler's moves <span className="font-normal text-muted-foreground">(leadership principles)</span>
             </p>
             <div>
-              <ul className="grid gap-2 text-sm md:grid-cols-3">
+              <ul className={cn("grid gap-2 text-sm", MD_COLS[Math.min(PRINCIPLES.length, SHOWN_FIRST)])} aria-label="Principles and what carries them">
                 {PRINCIPLES.map((p) => (
-                  <li key={p.id}>
+                  <li key={p.id} className="min-w-0">
                     <span className="flex items-center gap-1.5 font-medium">
                       <span aria-hidden="true" className={cn("size-2 rounded-full", PRINCIPLE_DOT[p.id])} />
                       {p.label}
                     </span>
                     <ul className="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
-                      {practicesOf(p.id).map((pr) => (
-                        <li key={pr.id}>{pr.label}</li>
-                      ))}
+                      {practicesOf(p.id).length ? (
+                        practicesOf(p.id).map((pr) => <li key={pr.id}>{pr.label}</li>)
+                      ) : (
+                        <li>{p.themes.join(", ")}</li>
+                      )}
                     </ul>
                   </li>
                 ))}
