@@ -124,6 +124,7 @@ export const FEATURES: Feature[] = [
     what: "For the Company admin: the company file, which holds the company's leadership model and the Skins its Managers may use.",
     parts: [
       "Open it from its SharePoint location; edit Principles, Proficiencies, Themes, the optional parts and the allowed Skins.",
+      "Draft with Copilot: copy a brief holding your company's own leadership documents, paste Copilot's draft back, and review it here before saving. Mordecai calls no AI itself.",
       "Every problem is listed in plain words as you edit, the same way every Manager's app checks the file when it loads. A file with problems is never saved.",
       "Save it back to SharePoint: Managers' apps use it from their next start.",
     ],

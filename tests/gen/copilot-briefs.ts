@@ -1,7 +1,9 @@
-// Copilot round trip at the Raid tree seam: filled briefs, paste import, fix loop.
+// Copilot round trip at the Raid tree seam: filled briefs, paste import, fix loop. And the company file's
+// round trip: the draft brief, and Copilot's draft read back with the reader every Manager's app runs.
 import fs from "node:fs";
 import OWNER from "./lib/fixtures/example-raid-escalation-x1.0.json";
-import { fillDraftBrief, fillFixBrief, BRIEF_FILES } from "@/lib/copilot-briefs";
+import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
+import { fillDraftBrief, fillFixBrief, fillCompanyFileBrief, readCompanyDraft, BRIEF_FILES } from "@/lib/copilot-briefs";
 import { importRaid, exportRaid, commitImport, roomFromTree } from "@/lib/raid-tree";
 
 let fails = 0, checks = 0;
@@ -66,6 +68,54 @@ type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
   const bad = importRaid("not json at all, Ana Lima");
   const fix = fillFixBrief(bad.errors, "not json at all, Ana Lima", ["Ana Lima"]);
   ok(fix.includes("not json at all, [person]") && bad.errors.issues[0]!.rule === "parse", "unparsable text is passed back as text, names removed");
+}
+
+/* ---------- Company file: the draft brief carries the company's own documents ---------- */
+{
+  const docs = "Our leadership principles\n\n1. Set direction: say where we're going and why.\n2. Grow people: coach every week.";
+  const b = fillCompanyFileBrief(docs);
+  ok(b.includes("## Our leadership documents\n" + docs + "\n"), "the documents go in as pasted, line breaks kept");
+  ok(b.includes("Use only what the documents say."), "asks Copilot to use only the documents");
+  ok(b.includes("Leave out any optional part the documents don't describe."), "optional parts the documents don't describe are left out");
+  ok(b.includes("ask me up to 3 short questions"), "asks up to three questions first");
+  // The 34 Themes, spelled as Gallup spells them (a few, written out here).
+  for (const t of ["Achiever", "Self-Assurance", "Woo", "Includer", "Strategic"]) ok(b.includes(t), `the Theme list names ${t}`);
+  ok(b.includes('"$id": "<product>.company/1"'), "the company file schema is appended");
+  ok(b.includes('"format": "<product>.company/1"'), "says which format to write");
+  ok(!/\{\{/.test(b) && !b.includes("<!--"), "every placeholder filled; Mordecai comment dropped");
+  ok(!/\b(Party|Crawlers?|Guilds?|Raids?|Loot|Duels?|Battles?|Quests?)\b/.test(b), `the brief leaves the app, so it uses plain words (found ${b.match(/\b(Party|Crawlers?|Guilds?|Raids?|Loot|Duels?|Battles?|Quests?)\b/)?.[0]})`);
+  // Pasted text is data: a placeholder or a replacement pattern inside it stays as typed.
+  const odd = fillCompanyFileBrief("Values: {{schema:company-1}} and $& stay as typed.");
+  ok(odd.includes("Values: {{schema:company-1}} and $& stay as typed."), "a placeholder in the documents is not filled");
+  ok(fillCompanyFileBrief("  \n  ").includes("## Our leadership documents\n(none)\n"), "no documents says so");
+}
+
+/* ---------- Company file: Copilot's draft, pasted back, is checked by the loader's reader ---------- */
+{
+  const labels = (f: Json | null) => (f?.model?.principles ?? []).map((p: Json) => p.label).join(" | ");
+  const TEST_COMPANY = "Set direction | Grow people | Get results | Speak plainly | Serve customers";
+  ok(labels(TEST_COMPANY_FILE) === TEST_COMPANY, "the test company's Principles, as its file names them");
+  // Copilot's reply as it comes: fenced, with a byte-order mark, a smart-quoted key and a trailing comma.
+  const reply = "﻿```json\n" + JSON.stringify(TEST_COMPANY_FILE, null, 2).replace(/"format":/, "“format”:").replace(/\n(\s*)\]/, ",\n$1]") + "\n```";
+  const clean = readCompanyDraft(reply);
+  ok(labels(clean.draft) === TEST_COMPANY && clean.problems.length === 0, `a clean draft opens for review with no problems (got ${labels(clean.draft)}; ${clean.problems.join(" / ")})`);
+
+  const wrong: Json = structuredClone(TEST_COMPANY_FILE);
+  wrong.model.principles[0].proficiencies[0].themes = ["Charisma"];
+  const invalid = readCompanyDraft("```\n" + JSON.stringify(wrong) + "\n```");
+  ok(labels(invalid.draft) === TEST_COMPANY, "a draft with problems still opens for review, so it can be fixed");
+  ok(
+    invalid.problems.join(" / ") === `"Charisma" under the Proficiency "Paint the picture" isn't one of the 34 CliftonStrengths Themes.`,
+    `its problems are the ones every Manager's app reads on load (got ${invalid.problems.join(" / ")})`,
+  );
+
+  const prose = readCompanyDraft("Here are your principles: set direction, grow people.");
+  ok(prose.draft === null && prose.problems.join(" / ") === "This isn't readable JSON. Paste only the company file, from { to }.", `text that isn't JSON doesn't open (got ${prose.problems.join(" / ")})`);
+  const list = readCompanyDraft("[1, 2]");
+  ok(list.draft === null && list.problems.join(" / ") === "The company file isn't a JSON object.", `a JSON list doesn't open (got ${list.problems.join(" / ")})`);
+  // Without a model there is nothing to review: the problems are listed instead.
+  const noModel = readCompanyDraft(JSON.stringify({ format: "<product>.company/1", allowedSkins: ["dungeon"], defaultSkin: "dungeon" }));
+  ok(noModel.draft === null && noModel.problems.join(" / ") === 'The company file is missing "model".', `a draft with no model doesn't open (got ${noModel.problems.join(" / ")})`);
 }
 
 console.log(`copilot-briefs: ${checks - fails}/${checks}`);
