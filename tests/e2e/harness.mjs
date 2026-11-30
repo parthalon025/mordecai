@@ -1,0 +1,511 @@
+// e2e harness for Mordecai (Team Strengths Explorer): host page, mocked connectors, browser helpers.
+// Drives the running dev preview in headless Chromium inside a host page that
+// plays the connector bridge with a STATEFUL in-memory OneDrive, Outlook and
+// Copilot Studio, so full flows (read -> edit -> save -> re-read -> export ->
+// email -> agent) run end to end without touching real tenant data.
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+/** The one test clock: every browser context starts at this instant (America/Chicago) and time runs on from it.
+ *  Fixtures and checks derive dates from it. E2E_NOW (any Date-parsable string) moves it. */
+export const TEST_TZ = "America/Chicago";
+export const TEST_NOW = new Date(process.env.E2E_NOW || "2026-10-15T15:00:00-05:00");
+if (Number.isNaN(TEST_NOW.getTime())) throw new Error(`E2E_NOW is not a date: ${process.env.E2E_NOW}`);
+/** yyyy-MM-dd for TEST_NOW + n days, as the app sees it in TEST_TZ. */
+export function testDay(n = 0) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TEST_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(TEST_NOW).map((x) => [x.type, x.value]));
+  const d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day + n));
+  return d.toISOString().slice(0, 10);
+}
+// Playwright helpers ship with the App Builder skill, whose folder moves between sessions:
+// CAPTURE_MJS wins, else search /opt/workspace-config/.github for app-generation/references/visual-qa/capture.mjs.
+const findCapture = () => {
+  const root = "/opt/workspace-config/.github", tail = "app-generation/references/visual-qa/capture.mjs";
+  const q = [root];
+  for (let depth = 0; q.length && depth < 4; depth++) for (const d of q.splice(0)) {
+    if (fs.existsSync(path.join(d, tail))) return path.join(d, tail);
+    try { for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) q.push(path.join(d, e.name)); } catch { /* unreadable */ }
+  }
+  throw new Error("capture.mjs not found; set CAPTURE_MJS");
+};
+const { findDevServer, resolvePlaywright } = await import(process.env.CAPTURE_MJS || findCapture());
+
+const APP = path.resolve(HERE, "../..");
+// Output lives OUTSIDE the app folder: any write inside it makes the dev server reload mid-test.
+const OUT = process.env.E2E_OUT || "/tmp/mordecai-e2e";
+fs.mkdirSync(OUT, { recursive: true });
+const appUrl = findDevServer(APP);
+
+/* ---------------- Fictional test roster ---------------- */
+const DOMAINS = {
+  "Strategic Thinking": "Analytical Context Futuristic Ideation Input Intellection Learner Strategic".split(" "),
+  Executing: "Achiever Arranger Belief Consistency Deliberative Discipline Focus Responsibility Restorative".split(" "),
+  "Relationship Building": "Adaptability Connectedness Developer Empathy Harmony Includer Individualization Positivity Relator".split(" "),
+  Influencing: "Activator Command Communication Competition Maximizer Self-Assurance Significance Woo".split(" "),
+};
+const TD = Object.fromEntries(Object.entries(DOMAINS).flatMap(([d, ts]) => ts.map((t) => [t, d])));
+const ALL = Object.keys(TD);
+function person(name, top, dom, seed) {
+  const rest = ALL.filter((t) => !top.includes(t)).sort((a, b) => ((a.charCodeAt(1) * seed) % 17) - ((b.charCodeAt(1) * seed) % 17) || a.localeCompare(b));
+  return { name, themes: [...top, ...rest].map((t, i) => ({ rank: i + 1, theme: t, domain: TD[t] })), dominantDomains: dom };
+}
+const ROSTER = {
+  people: [
+    person("Avery Brooks", ["Achiever", "Focus", "Discipline", "Responsibility", "Learner", "Arranger", "Relator", "Analytical", "Belief", "Developer"], ["Executing"], 3),
+    person("Priya Shah", ["Woo", "Communication", "Activator", "Relator", "Analytical", "Positivity", "Includer", "Strategic", "Command", "Focus"], ["Influencing"], 5),
+    person("Marcus Lee", ["Empathy", "Developer", "Harmony", "Includer", "Input", "Adaptability", "Connectedness", "Learner", "Consistency", "Woo"], ["Relationship Building"], 7),
+    person("Elena Ruiz", ["Strategic", "Ideation", "Futuristic", "Command", "Arranger", "Input", "Intellection", "Maximizer", "Learner", "Achiever"], ["Strategic Thinking"], 11),
+  ],
+  pairingHistory: [{ names: ["Avery Brooks", "Elena Ruiz"], date: testDay(-1) }],
+};
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const DIR = [
+  ["u-avery", "Avery Brooks", "Avery", "Program Manager", "Operations"],
+  ["u-priya", "Priya Shah", "Priya", "Customer Success Lead", "Customer Success"],
+  ["u-marcus", "Marcus Lee", "Marcus", "Support Engineer", "Customer Success"],
+  ["u-elena", "Elena Ruiz", "Elena", "Solutions Architect", "Customer Success"],
+  ["u-elena2", "Elena Ruiz-Ortega", "Elena", "Finance Analyst", "Finance"],
+  ["u-jordan", "Jordan Park", "Jordan", "Account Manager", "Customer Success"],
+  ["u-sam", "Sam Okafor", "Sam", "Data Analyst", "Customer Success"],
+  ["u-taylor", "Taylor Reed", "Taylor", "Partner Manager", "Customer Success"],
+  ["u-riley", "Riley Chen", "Riley", "Team Lead", "Customer Success"],
+  ["u-kai", "Kai Long", "Kai", "Engineer", "Customer Success"],
+].map(([id, displayName, givenName, jobTitle, department]) => ({ id, displayName, givenName, jobTitle, department, mail: displayName.toLowerCase().replace(/[^a-z]+/g, ".") + "@contoso.com" }));
+const TEAM_IDS = ["u-avery", "u-priya", "u-marcus", "u-elena", "u-jordan", "u-sam"];
+// Every shape of report: 1–34 themes, domain ties, unicode names, all consent states.
+function shaped(name, themes, consent) {
+  const ts = themes.map((t, i) => ({ rank: i + 1, theme: t, domain: TD[t] }));
+  const top = ts.slice(0, 5); const counts = {}; for (const t of top) counts[t.domain] = (counts[t.domain] || 0) + 1;
+  const max = Math.max(...Object.values(counts)); const dom = Object.keys(counts).filter((d) => counts[d] === max);
+  return { name, themes: ts, dominantDomains: dom, ...(consent === undefined ? {} : { sharedWithConsent: consent }) };
+}
+/* ---------------- Locked Raid tree (the owner's example) for ?bossTree=1 ---------------- */
+const RAID_EX = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/examples/example-raid-escalation-x1.0.json"), "utf8"));
+const RAID_TREE = {
+  version: 1, locked: true,
+  room: { title: RAID_EX.room.title, category: "customer-escalation", role: "general", pressures: RAID_EX.room.pressures, happening: RAID_EX.room.scenario, involved: RAID_EX.room.involved, stakes: RAID_EX.room.stakes, success: RAID_EX.room.success, constraints: RAID_EX.room.constraints },
+  approaches: RAID_EX.approaches, reactions: RAID_EX.reactions, counteractions: RAID_EX.counteractions, merge: RAID_EX.merge, injects: RAID_EX.contingencyInjects,
+};
+const DIVERSE = {
+  people: [
+    shaped("Zoë Nguyễn", ["Empathy"], "2026-02-01"),
+    shaped("José García", ["Command", "Analytical"], true),
+    shaped("Anna van der Berg", ["Restorative", "Harmony", "Ideation"], undefined),
+    shaped("李 华", ["Woo", "Focus", "Input", "Relator"], "2026-03-04"),
+    shaped("Ama Mensah", ["Achiever", "Discipline", "Strategic", "Learner", "Woo"], "2026-01-09"),
+    shaped("Siobhan O'Brien", ["Maximizer", "Significance", "Empathy", "Harmony", "Analytical", "Input", "Belief"], "2026-05-05"),
+    shaped("Priyanka Rao-Smith", ["Includer", "Developer", "Positivity", "Connectedness", "Adaptability", "Individualization", "Relator", "Empathy", "Harmony", "Woo"], "2026-06-06"),
+    shaped("Ola", ["Context", "Futuristic", "Strategic", "Intellection", "Activator", "Communication", "Competition", "Self-Assurance", "Arranger", "Belief", "Consistency", "Deliberative", "Responsibility", "Focus", "Learner", "Input", "Ideation"], "2026-07-07"),
+    shaped("Mary-Jane Watson Parker", ALL.slice().reverse(), "2026-08-08"),
+    // Full ranking with the analysis themes at the bottom and Woo last (opposite of Mary-Jane's #1).
+    shaped("Kenji Watanabe", [...ALL.filter((t) => !["Analytical", "Input", "Intellection", "Deliberative", "Learner", "Woo"].includes(t)), "Analytical", "Input", "Intellection", "Deliberative", "Learner", "Woo"], "2026-08-09"),
+  ],
+  pairingHistory: [
+    { names: ["Zoë Nguyễn", "Ola"], date: "2026-10-20", status: "active" },
+    { names: ["José García", "Ama Mensah"], date: "2026-01-02", status: "active", checkIn: "2026-10-01" },
+    { names: ["Anna van der Berg", "李 华"], date: "2026-03-03", status: "ended", endedOn: "2026-06-01" },
+  ],
+};
+const TAYLOR = person("Taylor Reed", ["Maximizer", "Significance", "Self-Assurance", "Competition", "Futuristic"], ["Influencing"], 13);
+
+/* ---------------- Host page with a stateful bridge ---------------- */
+function hostPage(variant) {
+  const embed = (v) => JSON.stringify(v).replaceAll("<", "\\u003c");
+  return `<!doctype html><meta charset="utf-8">
+<style>html,body{margin:0}iframe{display:block;border:0;width:100%;height:100vh}</style>
+<iframe id="app" title="app"></iframe>
+<script>
+const ROSTER_PATH = "/Team Strengths Tracker/roster.json";
+const params = new URLSearchParams(location.search);
+const VARIANT = ${embed(variant)};
+const enc = (s) => btoa(unescape(encodeURIComponent(s)));
+const DAY = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const AT = (n, h) => { const d = new Date(); d.setDate(d.getDate() + n); d.setHours(h, 0, 0, 0); return d.toISOString(); };
+const files = new Map();
+let nextId = 1;
+function put(path, content) { let f = files.get(path); if (!f) { f = { id: "file-" + (nextId++), path }; files.set(path, f); } f.content = content; return f; }
+const base = ${embed(ROSTER)}; const TAYLOR = ${embed(TAYLOR)};
+const roster = params.get("empty") ? { people: [], pairingHistory: [] }
+  : params.get("gestaltFormat") ? { schemaVersion: 1, people: base.people.map((p) => ({ name: p.name, themes: p.themes.map(({ theme, domain }) => ({ theme, domain })), dominantDomain: p.dominantDomains[0] })), pairingHistory: base.pairingHistory, lastUpdatedUtc: "2026-10-22T03:05:27Z" }
+  : params.get("diverse") ? ${embed(DIVERSE)}
+  : params.get("consent") ? { ...base, people: base.people.map((p) => ({ ...p, sharedWithConsent: p.name === "Priya Shah" ? true : p.name === "Marcus Lee" ? undefined : "2026-09-15" })) }
+  : base;
+if (params.get("diverse")) put("/Team Strengths Tracker/development-plans.json", JSON.stringify({ version: 1, plans: [
+  { person: "Zoë Nguyễn", goal: "Run the onboarding buddy program", leadTheme: "Empathy", approach: "", partner: "Ola", email: "", keyResult: "", checkIn: "2026-09-01", status: "in-progress", updatedAt: "2026-09-01T00:00:00Z" },
+  { person: "José García", goal: "Own the incident review", leadTheme: "Command", approach: "", partner: "", email: "", keyResult: "KR1: MTTR under 2h", checkIn: "2099-01-01", status: "not-started", updatedAt: "2026-09-01T00:00:00Z" },
+  { person: "Ama Mensah", goal: "Ship the dashboard", leadTheme: "Achiever", approach: "", partner: "", email: "", keyResult: "", checkIn: "", status: "done", updatedAt: "2026-09-01T00:00:00Z" },
+] }));
+if (params.get("diverse")) {
+  put("/Team Strengths Tracker/report-insights.json", JSON.stringify({ version: 1, people: { "ola": { name: "Ola", source: "Ola-ALL_34.pdf", importedOn: "2026-10-01", themes: { Context: { thrive: "", unique: "You look back to understand the present.", succeed: "Your sense of history helps the team avoid repeat mistakes. More.", actions: ["Share the backstory before big decisions. More."], blindSpots: ["You may hold onto how things were done. More."] } } } } }));
+  put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "josé garcía": { notes: [{ id: "n1", date: "2026-10-01", talked: "Incident follow-ups", quest: "", followUps: [{ id: "f1", text: "Share the incident timeline", done: false }] }], recognitions: [], readiness: { level: "struggling", date: "2026-10-01" } } } }));
+}
+if (params.get("notes")) put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "avery brooks": { notes: [{ id: "n1", date: "2026-09-01", talked: "Quarterly priorities. SECRET-NOTE-TEXT", quest: "Draft shared", followUps: [{ id: "f1", text: "Send the Q3 roadmap", done: false }, { id: "f2", text: "Book the offsite", done: true }] }], recognitions: [{ id: "r1", date: "2026-08-01", how: "Thanked in all-hands" }] } } }));
+if (!params.get("noRoster")) put(ROSTER_PATH, JSON.stringify(roster, null, 2));
+if (params.get("loot")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.stringify({ schemaVersion: 1, boxes: [
+  { id: "g-1", created: "2026-10-20", about: ["Priya Shah"], kind: "duel", title: "Ask who they'd like to win over next", text: "Their Woo and Communication light up when there's someone new to bring in. Ask which partner they'd most like to win over this quarter.", themes: ["Woo", "Communication"], principle: "energy" },
+  { id: "g-2", created: "2026-10-21", about: ["Priya Shah"], kind: "quest", title: "Run the partner kickoff", text: "Lead the next partner kickoff end to end, using Woo to open doors.", themes: ["Woo", "Activator"], principle: "success" },
+  { id: "g-3", created: "2026-10-22", about: ["priya shah", "Marcus Lee"], kind: "alliance", title: "Priya and Marcus on onboarding", text: "Priya opens doors; Marcus makes people feel at home. Pair them on onboarding new partners.", themes: ["Woo", "Empathy"] },
+  { id: "g-4", created: "2026-10-23", about: [], kind: "insight", title: "**Bold** party insight", text: "The party leans on <script>alert(1)<\\/script> relationships; plan one battle (meeting) a month on [hard calls](javascript:alert(1)).", themes: ["Relator"] },
+  { id: "g-5", created: "2026-10-23", about: ["Marcus Lee"], kind: "recognition", title: "Thank Marcus in front of the party", text: "Name the newcomer he helped settle in.", themes: ["Developer"] },
+  { id: "g-6", created: "2026-10-23", about: ["Ghost Person"], kind: "insight", title: "Left the party", text: "Should never show." },
+  "junk",
+] }));
+const BOSS_SOURCE = { kind: "forms", formId: "FORMID_abcdefghijklmnopqrstuvwxyz0123", link: "https://forms.office.com/Pages/ResponsePage.aspx?id=FORMID_abcdefghijklmnopqrstuvwxyz0123", title: "Boss Rooms votes", map: { first: "r1", second: "r2", third: "r3", why: "r4", want: "r5", most: "r6", least: "r7" }, calibratedRef: 1, sequential: "yes" };
+if (params.get("bossRaid")) {
+  const ap = [["A", "Pull both engineering groups into one call, name an owner and set update times.", "Executing"], ["B", "Brief your executive sponsor first so the CIO hears one clear message from us.", "Influencing"], ["C", "Call the project lead now, listen, and agree on how they want updates.", "Relationship Building"], ["D", "Map what failed and what the likely causes are before the customer call.", "Strategic Thinking"]].map(([id, text, domain]) => ({ id, text, domain }));
+  const re = (id) => ({ id, likely: { inject: "The CIO writes: nobody has called us.", source: "Email from the CIO", presses: "Relationship Building" }, dangerous: { inject: "The CIO escalates to your CEO.", source: "A call", presses: "Relationship Building" } });
+  put("/Team Strengths Tracker/boss-rooms.json", JSON.stringify({ version: 1, starter: {}, rooms: [{ key: "room-raid-e2e", source: "custom", title: "Outage Raid", category: "customer-escalation", role: "customer-success", pressures: ["time"], happening: "x", involved: "x", stakes: "x", success: "x", constraints: "x", approaches: ap, type: "raid", referenceType: "none", anonymized: true, updated: "2026-10-27", raid: { map: { A: "r1", B: "r1", C: "r2", D: "r1" }, reactions: [re("r1"), { ...re("r2"), likely: { inject: "Your sponsor asks for a one-line update.", source: "A call", presses: "Influencing" }, dangerous: { inject: "Your sponsor is now on the call.", source: "A call", presses: "Influencing" } }], counterOptions: ap, contingency: [{ id: "c1", kind: "speed-up", text: "The customer call moves up 10 minutes." }], merge: "Everyone joins the customer call together.", locked: true } }] }));
+}
+// ?bossTree=1 (with ?bossRaid=1): the Raid room carries the locked example tree from the start, so specs need no reseed and reload.
+if (params.get("bossRaid") && params.get("bossTree")) {
+  const f = JSON.parse(files.get("/Team Strengths Tracker/boss-rooms.json").content), t = ${embed(RAID_TREE)};
+  f.rooms[0].approaches = t.approaches.map(({ id, text, domain }) => ({ id, text, domain }));
+  // The room editor keeps the room's text in step with its tree.
+  for (const k of ["happening", "involved", "stakes", "success", "constraints"]) f.rooms[0][k] = t.room[k];
+  f.raidTrees = { "room-raid-e2e": [t] };
+  put("/Team Strengths Tracker/boss-rooms.json", JSON.stringify(f));
+}
+// ?bossWhy=1: Sessions holding saved why text and reason tags (ticket 05). Refs are out of the mock form's range, so live reads find nothing.
+if (params.get("bossWhy")) {
+  const ap = [["A", "Call the customer now.", "Influencing"], ["B", "Write a plan with steps.", "Executing"], ["C", "Listen to the people involved.", "Relationship Building"], ["D", "Look at the data first.", "Strategic Thinking"]].map(([id, text, domain]) => ({ id, text, domain }));
+  const room = { key: "room-why-e2e", source: "custom", title: "Why Room", category: "customer-escalation", role: "customer-success", pressures: ["time"], happening: "x", involved: "x", stakes: "x", success: "x", constraints: "x", approaches: ap, type: "single", referenceType: "none", anonymized: true, updated: "2026-10-27" };
+  const lines = [["901", "avery.brooks@contoso.com", "WHY-QUOTE-ONE the customer needs an answer today", ["customer", "speed"], true], ["902", "priya.shah@contoso.com", "WHY-QUOTE-TWO look at the data before we risk it", ["risk", "evidence"], false], ["903", "marcus.lee@contoso.com", "WHY-QUOTE-THREE because", ["untagged"], null]];
+  const ses = (id, status, saved) => ({ id, roomKey: room.key, room, group: { key: "party", name: "Party", members: [] }, date: "2026-10-28", settings: { wantToLead: false, approachRound: false, managerVotes: false, excludeManager: false },
+    windows: [{ id: id + "-w1", kind: "vote1", move: "main", open: "2026-10-28T09:00:00Z", close: "2026-10-28T09:05:00Z" }], status, approachOrder: ["A", "B", "C", "D"], domainOrder: [], chosen: null, tieBreak: false, moves: [], endedEarly: false, revealedAt: "", review: { planned: "", happened: "", why: "", sustain: "", improve: "" },
+    loadouts: lines.map(([ref, voter]) => ({ window: id + "-w1", voter, picks: ["Analytical", "Input", "Learner"], want: null, most: null, least: null, ref, submitted: "2026-10-28T09:01:00Z", flags: {} })),
+    held: [], decisions: [], outcomes: [], cursor: 999, startRef: 900, overrides: { assign: {}, ignore: [] }, currentMove: "main", stepAt: "", stepSeconds: 0, source: "forms", totalsKey: id,
+    ...(saved ? { whyText: Object.fromEntries(lines.map(([ref, , t]) => [ref, t])) } : {}), reasons: Object.fromEntries(lines.map(([ref, , , tags, matches]) => [ref, { tags, matches }])) });
+  put("/Team Strengths Tracker/boss-sessions.json", JSON.stringify({ version: 1, sessions: [ses("why-a", "closed", true), ses("why-b", "closed", true), ses("why-rr", "roundrobin", false), ses("why-live", "discussion", true)] }));
+}
+// ?bossMap=1: three closed Sessions and one revealed with a panel, for the thinking map (ticket 06). Avery keeps their first read; WHY-MAP-QUOTE is saved why text.
+if (params.get("bossMap")) {
+  const V = ["avery.brooks", "priya.shah", "marcus.lee", "elena.ruiz", "jordan.park", "sam.okafor"].map((x) => x + "@contoso.com");
+  const ap = [["A", "Call the customer now.", "Influencing"], ["B", "Write a plan with steps.", "Executing"], ["C", "Listen to the people involved.", "Relationship Building"], ["D", "Look at the data first.", "Strategic Thinking"]].map(([id, text, domain]) => ({ id, text, domain }));
+  const room = (k) => ({ key: "room-map-" + k, source: "custom", title: "Map Room " + k, category: "conflict-and-alignment", role: "general", pressures: ["conflict"], happening: "x", involved: "x", stakes: "x", success: "x", constraints: "x", approaches: ap, type: "single", referenceType: "judgment", anonymized: true, updated: "2026-10-01" });
+  const P = [["Restorative", "Communication", "Command"], ["Analytical", "Strategic", "Input"], ["Empathy", "Harmony", "Includer"], ["Achiever", "Focus", "Discipline"], ["Woo", "Command", "Activator"], ["Restorative", "Strategic", "Input"]];
+  const fl = (o) => ({ guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false, ...o });
+  const ses = (id, date, status, panel) => {
+    const wins = [{ id: id + "-1", kind: "vote1", move: "main", open: date + "T09:00:00Z", close: date + "T09:05:00Z" }, { id: id + "-2", kind: "vote2", move: "main", open: date + "T09:10:00Z", close: date + "T09:15:00Z" }];
+    if (panel) wins.unshift({ id: id + "-p", kind: "panel", move: "main", open: date + "T08:00:00Z", close: date + "T08:30:00Z" });
+    const ls = V.flatMap((v, i) => [
+      { window: id + "-1", voter: v, picks: P[i === 0 ? 0 : (i + 1) % 6], want: null, most: null, least: null, ref: id + "1" + i, submitted: date + "T09:01:00Z", flags: fl(), next: i < 4 ? "Influencing" : "Executing", sure: 3 + (i % 3), seconds: i === 0 ? 20 : 60 + i * 5 },
+      { window: id + "-2", voter: v, picks: P[i === 0 ? 0 : i], want: null, most: ["D", "A", "C", "B", "A", "D"][i], least: null, ref: id + "2" + i, submitted: date + "T09:11:00Z", flags: fl() },
+    ]);
+    if (panel) for (const [i, v] of ["peer.one@fabrikam.com", "peer.two@fabrikam.com", "peer.three@fabrikam.com"].entries()) ls.push({ window: id + "-p", voter: v, picks: P[(i + 3) % 6], want: null, most: null, least: null, ref: id + "p" + i, submitted: date + "T08:05:00Z", flags: fl({ panel: true }) });
+    return { id, roomKey: room(id).key, room: room(id), group: { key: "party", name: "Party", members: [] }, date, settings: { wantToLead: false, approachRound: true, managerVotes: false, excludeManager: false },
+      windows: wins, status, approachOrder: ["A", "B", "C", "D"], domainOrder: [], chosen: null, tieBreak: false, moves: [], endedEarly: false, revealedAt: date + "T09:20:00Z", review: { planned: "", happened: "", why: "", sustain: "", improve: "" },
+      loadouts: ls, held: [], decisions: [], outcomes: [], cursor: 999, startRef: 900, overrides: { assign: {}, ignore: [] }, currentMove: "main", stepAt: "", stepSeconds: 0, source: "forms", totalsKey: id,
+      whyText: { [id + "20"]: "WHY-MAP-QUOTE the customer needs an answer today" }, reasons: { [id + "20"]: { tags: ["customer", "speed"], matches: true }, [id + "21"]: { tags: ["evidence"], matches: true } } };
+  };
+  put("/Team Strengths Tracker/boss-sessions.json", JSON.stringify({ version: 1, sessions: [ses("map-a", "2026-08-12", "closed"), ses("map-b", "2026-09-14", "closed"), ses("map-c", "2026-10-16", "closed"), ses("map-ref", "2026-10-20", "closed", true)] }));
+}
+// Returning manager by default; ?firstRun=1 starts with no settings file.
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.6.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+if (params.get("deep")) {
+  put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "priya shah": {
+    notes: [
+      { id: "d1", date: DAY(-5), talked: "Roadmap review. Felt overwhelmed by the workload this sprint. Wants to mentor the new hires.", quest: "", followUps: [] },
+      { id: "d2", date: DAY(-19), talked: "Roadmap planning and the hiring plan.", quest: "", followUps: [] },
+    ],
+    recognitions: [{ id: "r1", date: DAY(-10), how: "Unblocked Marcus on the renewal", circle: "assist" }],
+    readiness: null, path: null, log: [],
+  } } }));
+  put("/Team Strengths Tracker/report-insights.json", JSON.stringify({ version: 1, people: { "priya shah": { name: "Priya Shah", source: "Priya-ALL_34.pdf", importedOn: DAY(-30), themes: {
+    Woo: { thrive: "You thrive when you can meet new people and win them over. Seek roles with a steady stream of new contacts.", unique: "You enjoy the challenge of meeting new people.", succeed: "You build networks quickly.", actions: ["Join a cross-group community."], blindSpots: ["You may spread yourself thin."] },
+  } } } }));
+}
+if (params.get("org") === "1") { const rr = JSON.parse(files.get(ROSTER_PATH).content); rr.people.push(TAYLOR); put(ROSTER_PATH, JSON.stringify(rr, null, 2)); }
+if (params.get("guilds") === "1") put("/Team Strengths Tracker/guilds.json", JSON.stringify({ version: 1, guilds: [{ id: "g1", name: "Contoso account", members: ["Priya Shah", "Marcus Lee"], stage: "", createdOn: "2026-10-01" }], orgStages: {} }));
+const DIR = ${embed(DIR)}; const TEAM_IDS = ${embed(TEAM_IDS)}; const PNG = ${embed(PNG)};
+const ME = params.get("meAs") === "avery"
+  ? { id: "u-avery", displayName: "Avery Brooks", givenName: "Avery", mail: "avery.brooks@contoso.com", jobTitle: "Program Manager" }
+  : { id: "u-me", displayName: "Dana Whitfield", givenName: "Dana", mail: "dana.whitfield@contoso.com", jobTitle: "Engineering Manager" };
+const MGR = { id: "u-mgr", displayName: "Lee Chen", givenName: "Lee", mail: "lee.chen@contoso.com" };
+const NO_REPORTS = params.get("noReports") === "1";
+const ORG = params.get("org") === "1";
+const v1 = (u) => ({ Id: u.id, DisplayName: u.displayName, GivenName: u.givenName, Mail: u.mail, JobTitle: u.jobTitle, Department: u.department });
+// version counts state changes, so the harness waits for the next one instead of polling.
+const S = window.__e2e = { version: 0, calls: [], emails: [], agent: [], fail: { roster: params.get("failRoster") === "1", forms: false }, put: (p, c) => { const f = put(p, c); S.version++; return f; }, files, taylor: ${embed(TAYLOR)} };
+const json = (status, body, type) => ({ status, headers: { "content-type": type || "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
+function fileResponse(content) {
+  if (VARIANT === "envelope") return json(200, { "$content-type": "application/octet-stream", "$content": enc(content) });
+  if (VARIANT === "json") return json(200, content, "application/json");
+  return json(200, content, "application/octet-stream");
+}
+function fileIdFrom(url) { const m = /files\\/([^/?]+)/.exec(url); return m ? decodeURIComponent(m[1]) : null; }
+S.forms = { responses: [{ responder: "dana.whitfield@contoso.com", submitDate: new Date(Date.now() - 86400000).toISOString(), r1: "Achiever (Executing)", r2: "Activator (Influencing)", r3: "Adaptability (Relationship Building)", r4: "setup check", r5: "1", r6: "A", r7: "B" }] };
+if (params.get("formsEmpty")) S.forms.responses = [];
+S.vote = (voter, picks, why, want, most) => {
+  const lab = (t) => t + " (" + ({ Achiever: "Executing" }[t] || "x") + ")";
+  S.version++;
+  S.forms.responses.push({ responder: voter, submitDate: new Date().toISOString(), r1: picks[0] + " (Domain)", r2: picks[1] + " (Domain)", r3: picks[2] + " (Domain)", r4: why, r5: want == null ? "" : String(want), r6: most || "", r7: "" });
+  return S.forms.responses.length;
+};
+function handle(p) {
+  const op = String(p.context.operationName).replace("connectorDataOperation.", "");
+  const src = p.context.connection.dataSourceName;
+  const u = new URL(p.url);
+  const q = Object.fromEntries(u.searchParams);
+  let body = p.body;
+  let parsed = body;
+  if (typeof body === "string") { try { parsed = JSON.parse(body); } catch { parsed = body; } }
+  S.calls.push({ src, op, method: p.method, url: p.url, q, body, headers: p.headers });
+  if (src === "onedriveforbusiness") {
+    if (op === "GetFileContentByPath") {
+      if (S.fail.roster && q.path === ROSTER_PATH) return json(500, { error: { message: "simulated outage" } });
+      const f = files.get(q.path); return f ? fileResponse(f.content) : json(404, { status: 404, message: "File not found" });
+    }
+    if (op === "GetFileMetadataByPath") {
+      const f = files.get(q.path); return f ? json(200, { Id: f.id, Name: f.path.split("/").pop(), Path: f.path, IsFolder: false }) : json(404, { status: 404, message: "File not found" });
+    }
+    if (op === "GetFileContent") {
+      const id = fileIdFrom(p.url); const f = [...files.values()].find((x) => x.id === id);
+      return f ? fileResponse(f.content) : json(404, { message: "File not found" });
+    }
+    if (op === "CreateFile") {
+      const raw = typeof body === "string" ? body : JSON.stringify(body);
+      const f = put((q.folderPath || "") + "/" + q.name, raw);
+      return json(200, { Id: f.id, Name: q.name, Path: f.path });
+    }
+    if (op === "DeleteFile") {
+      const id = fileIdFrom(p.url); const f = [...files.values()].find((x) => x.id === id);
+      if (f) files.delete(f.path);
+      return f ? json(200, {}) : json(404, { message: "File not found" });
+    }
+    if (op === "UpdateFile") {
+      const id = fileIdFrom(p.url); const f = [...files.values()].find((x) => x.id === id);
+      if (!f) return json(404, { message: "File not found" });
+      f.content = typeof body === "string" ? body : JSON.stringify(body);
+      return json(200, { Id: f.id, Path: f.path });
+    }
+  }
+  if (src === "microsoftforms") {
+    if (S.fail.forms) return json(500, { error: { message: "simulated forms outage" } });
+    if (op === "GetFormDetailsById") return json(200, { title: "Boss Rooms votes", status: "Active", createdDate: "2026-10-01" });
+    if (op === "GetFormResponseById") {
+      const m = /responses?\D{0,6}(\d+)/i.exec(decodeURIComponent(p.url));
+      const n = Number(q.response_id || (m && m[1]) || 0);
+      const r = S.forms.responses[n - 1];
+      S.formsUrl = p.url;
+      return r ? json(200, r) : json(404, { error: { code: "ResponseNotFound", message: "Response not found" } });
+    }
+  }
+  if (src === "office365users") {
+    const idm = /\\/users\\/([^/?]+)/.exec(u.pathname); const uid = idm ? decodeURIComponent(idm[1]) : null;
+    if (op === "MyProfile_V2") return json(200, ME);
+    if (op === "SearchUserV2") { const t = String(q.searchTerm || "").toLowerCase(); return json(200, { value: DIR.filter((x) => x.displayName.toLowerCase().includes(t)).map(v1) }); }
+    if (op === "Manager_V2") return uid === "u-me" ? json(200, MGR) : json(404, { message: "not found" });
+    if (op === "DirectReports_V2") {
+      const team = DIR.filter((x) => TEAM_IDS.includes(x.id));
+      if (uid === "u-me") return json(200, { value: NO_REPORTS ? [] : team });
+      if (uid === "u-mgr") return json(200, { value: [...team, ME] });
+      // ?org=1: Avery leads Taylor and Riley; Riley leads Kai.
+      if (ORG && uid === "u-avery") return json(200, { value: DIR.filter((x) => x.id === "u-taylor" || x.id === "u-riley") });
+      if (ORG && uid === "u-riley") return json(200, { value: DIR.filter((x) => x.id === "u-kai") });
+      return json(200, { value: [] });
+    }
+    if (op === "UserPhoto_V2") return uid === "u-avery" || uid === "u-priya" ? { status: 200, headers: { "content-type": "image/png" }, body: PNG } : json(404, { message: "no photo" });
+  }
+  if (src === "office365" && op === "GetEventsCalendarViewV3") {
+    if (!params.get("cal")) return json(200, { value: [] });
+    const me = ME.mail;
+    const ev = (start, subject, people, extra) => Object.assign({ id: "e-" + subject + start, subject, start: start.replace("Z", ""), end: start.replace("Z", ""), organizer: me, requiredAttendees: people.join(";") + ";", optionalAttendees: "", isAllDay: false, webLink: "https://outlook.office.com/calendar/item/x" }, extra || {});
+    return json(200, { value: [
+      ev(AT(1, 10), "Priya / Avery 1:1", [me, "priya.shah@contoso.com"]),
+      ev(AT(-13, 10), "Priya / Avery 1:1", [me, "priya.shah@contoso.com"]),
+      ev(AT(-27, 10), "Priya / Avery 1:1", [me, "priya.shah@contoso.com"]),
+      ev(AT(-3, 11), "Marcus sync", [me, "marcus.lee@contoso.com"]),
+      ev(AT(-2, 9), "Party battle", [me, "marcus.lee@contoso.com", "priya.shah@contoso.com"]),
+      ev(AT(-1, 9), "Canceled: Elena 1:1", [me, "elena.ruiz@contoso.com"]),
+    ] });
+  }
+  if (src === "office365" && op === "CalendarGetTables") return json(200, { value: [{ Name: "cal-birthdays", DisplayName: "Birthdays" }, { Name: "cal-main", DisplayName: "Calendar" }] });
+  if (src === "office365" && op === "V4CalendarPostItem") {
+    S.events = S.events || []; S.events.push({ table: u.pathname, item: parsed });
+    return json(200, { id: "evt-" + S.events.length, webLink: "https://outlook.office.com/calendar/item/evt-" + S.events.length, subject: parsed && parsed.subject });
+  }
+  if (src === "office365" && op === "SendEmailV2") {
+    const m = parsed && parsed.emailMessage ? parsed.emailMessage : parsed;
+    if (String(m && m.To).includes("fail@")) return json(500, { error: { message: "simulated send failure" } });
+    S.emails.push(m); return { status: 200, headers: {}, body: "" };
+  }
+  if (src === "microsoftcopilotstudio" && op === "ExecuteCopilotAsyncV2") {
+    const msg = parsed && parsed.message ? String(parsed.message) : "";
+    const conv = p.headers && (p.headers["x-ms-conversation-id"] || p.headers["X-Ms-Conversation-Id"]);
+    S.agent.push({ message: msg, conversation: conv || null, copilot: u.pathname, body: parsed });
+    if (params.get("agentHarness") === "1") {
+      const refusal = "This action doesn't support agents built with the GitHub Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)";
+      return json(200, { responses: [refusal], lastResponse: refusal, conversationId: "conv-h", completed: false });
+    }
+    if (/fail/i.test(msg)) return json(500, { error: { message: "simulated agent failure" } });
+    if (/notfound/i.test(msg)) return json(404, { error: { message: "bot not found" } });
+    if (/loot/i.test(msg)) {
+      const LP = "/Team Strengths Tracker/gestalt-loot.json";
+      const cur = files.get(LP) ? JSON.parse(files.get(LP).content) : { schemaVersion: 1, boxes: [] };
+      cur.boxes.push({ id: "g-chat-1", created: "2026-10-24", about: ["Elena Ruiz"], kind: "tactic", title: "Give Elena the first draft of the strategy", text: "Her Strategic and Ideation do best on a blank page. Hand her the first draft, then review it together.", themes: ["Strategic", "Ideation"] });
+      put(LP, JSON.stringify(cur));
+      return json(200, { responses: ["I dropped a loot box for Elena in Mordecai."], lastResponse: "Dropped", conversationId: "conv-loot", completed: true });
+    }
+    if (/add taylor reed/i.test(msg)) {
+      const r = JSON.parse(files.get(ROSTER_PATH).content); r.people.push(S.taylor); put(ROSTER_PATH, JSON.stringify(r));
+      return json(200, { responses: ["Added **Taylor Reed**: 1. Maximizer (Influencing), 2. Significance (Influencing). Dominant domain: **Influencing**."], lastResponse: "Added", conversationId: "conv-123", completed: true });
+    }
+    return json(200, {
+      responses: ["Here is your roster:\\n\\n- **Avery Brooks** — Executing\\n- **Priya Shah** — Influencing\\n\\nWant pairing ideas next?"],
+      lastResponse: "Here is your roster", conversationId: "conv-123", completed: true,
+    });
+  }
+  return json(404, { message: "no mock for " + src + "." + op });
+}
+const frame = document.getElementById("app");
+window.addEventListener("message", (e) => {
+  if (e.source !== frame.contentWindow) return;
+  const d = e.data;
+  if (d && d.type === "managed-host:sdk-port" && e.ports.length === 1) {
+    const port = e.ports[0];
+    port.onmessage = (rpc) => {
+      const m = rpc.data; const reply = (result) => port.postMessage({ jsonrpc: "2.0", id: m.id, result });
+      if (m.method === "channel/initialize") return reply({ protocolVersion: m.params && m.params.protocolVersion, capabilities: [], component: "e2e", componentVersion: "1" });
+      if (m.method === "data/getAppConnections") { const out = {}; for (const n of ["onedriveforbusiness", "office365", "microsoftcopilotstudio", "office365users", "microsoftforms", "excelonlinebusiness", "sharepointonline"]) out[n] = { apiId: "/providers/Microsoft.PowerApps/apis/shared_" + n, connectionId: "c-" + n, runtimeUrl: ${embed(appUrl.origin)}, tableName: n, datasetName: "default" }; return reply(out); }
+      if (m.method === "http/send") return setTimeout(() => { const r = handle(m.params); S.version++; reply(r); }, 120);
+      if (m.id !== undefined) reply({});
+    };
+    port.start();
+  }
+});
+frame.src = ${embed(appUrl.href)} + (params.get("route") || "");
+</script>`;
+}
+
+
+/* ---------------- Shared helpers (no per-run state) ---------------- */
+export { HERE, APP, OUT };
+/** One budget for page-load waits (party ready, a page's h1). Checks keep their own timeouts. */
+export const LOAD_MS = Number(process.env.E2E_LOAD_MS || 45000);
+export const DISCLOSURE_IDS = ["this-week", "loot", "lead-this-week", "connect-season", "log", "lens", "notes", "recognize", "combos", "party-flex-map", "my-synergies", "my-tensions", "versions", "stack", "glossary", "loot-lead", "loot-grow", "loot-duel"];
+/** Console errors that come from simulated failures, not bugs. */
+export const EXPECTED_ERRORS = /simulated|forms outage|status of 500|status of 404|Failed to load resource|roster read failed|agent request failed|agent call failed|share email failed|send email failed|connector error|development plans read failed/;
+
+/** The party overview, including sections that render just after first paint. */
+export async function partyReady(app, opts = {}) {
+  await app.getByRole("heading", { name: "Party overview" }).waitFor({ timeout: LOAD_MS, ...opts });
+  await app.getByRole("table", { name: /CliftonStrengths rank/ }).waitFor({ timeout: 15000 }).catch(() => {});
+}
+export async function go(app, label) {
+  await partyReady(app);
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: label }).click();
+}
+// Nav helper: tab names in order, read from each link's aria-label (icon-only tabs have no text).
+export const navLabels = async (app) =>
+  (await app.getByRole("navigation", { name: "Main" }).getByRole("link").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") || ""))).map((l) => l.replace(/, new features$/, ""));
+/** Snapshot of the page's mocked connectors (window.__e2e). */
+export const state = (page) => page.evaluate(() => ({ version: window.__e2e.version, events: window.__e2e.events || [], calls: window.__e2e.calls, emails: window.__e2e.emails, agent: window.__e2e.agent, files: Object.fromEntries([...window.__e2e.files.entries()].map(([k, v]) => [k, v.content])) }));
+/** Waits until pred(state) holds, re-checking on each change to the mocks (window.__e2e.version), not on a timer. */
+export const waitFor = async (page, pred, what, ms = 60000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const s = await state(page);
+    if (pred(s)) return true;
+    const left = end - Date.now();
+    if (left <= 0) throw new Error("timed out waiting for " + what);
+    await page.waitForFunction((v) => window.__e2e.version !== v, s.version, { timeout: left }).catch(() => {});
+  }
+};
+/**
+ * Waits until the app is settled: fonts loaded, the frame has painted twice (so a click's re-render and any
+ * query it starts are visible), then <html data-settled="true"> (src/lib/settled.ts: no query fetching, no
+ * mutation pending, no deferred section waiting, no finite animation or transition running).
+ * It can't see a route change still rendering in a transition: wait for the new page's heading first.
+ */
+export async function settled(page, ms = LOAD_MS) {
+  const frame = page.frame({ url: /\/v1\/dev\// });
+  await frame.evaluate(() => Promise.all([document.fonts.ready, new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))))]));
+  await frame.waitForFunction(() => document.documentElement.getAttribute("data-settled") === "true", null, { timeout: ms });
+}
+export async function shot(page, name) {
+  const frame = page.frame({ url: /\/v1\/dev\// });
+  const h = await frame.evaluate(() => document.documentElement.scrollHeight);
+  await page.setViewportSize({ width: page.viewportSize().width, height: Math.min(Math.max(h, 800), 4200) });
+  await settled(page);
+  await page.screenshot({ path: path.join(OUT, `${name}.png`) });
+}
+
+/* ---------------- Browser + host page server ---------------- */
+/** Starts the host-page server and one Chromium. Shared by every spec run. */
+export async function startHarness() {
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, "http://localhost");
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    res.end(hostPage(u.searchParams.get("variant") || "raw"));
+  });
+  // Port 0 = any free port, so back-to-back runs never clash. E2E_PORT pins one if needed.
+  await new Promise((ok) => server.listen(Number(process.env.E2E_PORT || 0), "localhost", ok));
+  const port = server.address().port;
+  const { chromium } = resolvePlaywright();
+  const browser = await chromium.launch({
+    executablePath: `${process.env.AETHER_DOCGEN_BROWSERS_PATH || "/opt/docgen-browsers"}/chromium-1208/chrome-linux64/chrome`,
+    args: ["--no-sandbox"],
+  });
+  return { browser, port, close: async () => { await browser.close(); server.close(); } };
+}
+
+/**
+ * Per-spec run: its own results, console errors and browser contexts, so specs can run in parallel.
+ * Returns what a spec's `steps()` receives. `only` = "a|b" step-name filter.
+ */
+export function createRun(h, spec, only = "") {
+  const results = [], consoleErrors = [], contexts = [];
+  let current = "";
+  function check(cond, what) {
+    results.push({ test: current, ok: !!cond, what });
+    if (!cond) console.log(`   ✗ [${spec}] ${what}`);
+  }
+  async function open(query = "", opts = {}) {
+    const ctx = await h.browser.newContext({ viewport: opts.viewport || { width: 1440, height: 1000 }, colorScheme: opts.dark ? "dark" : "light", acceptDownloads: true, timezoneId: TEST_TZ });
+    contexts.push(ctx);
+    // Pinned clock: Date starts at TEST_NOW and keeps running. Only Date moves; timers, requestAnimationFrame
+    // and performance.now stay real (Playwright's clock.install fakes those too and stalls the app's animations).
+    await ctx.addInitScript((pin) => {
+      const Real = Date, offset = pin - Real.now();
+      class Pinned extends Real {
+        constructor(...a) { if (a.length) super(...a); else super(Real.now() + offset); }
+        static now() { return Real.now() + offset; }
+      }
+      Object.defineProperty(Pinned, "name", { value: "Date" });
+      globalThis.Date = Pinned;
+    }, TEST_NOW.getTime());
+    // Older steps test what's inside sections, so they start with every collapsible section open.
+    // The progressive-disclosure step passes { collapsed: true } to test the real defaults.
+    if (!opts.collapsed) {
+      await ctx.addInitScript((ids) => {
+        try {
+          if (!localStorage.getItem("mordecai.open")) localStorage.setItem("mordecai.open", JSON.stringify(Object.fromEntries(ids.map((i) => [i, true]))));
+        } catch {}
+      }, DISCLOSURE_IDS);
+    }
+    const page = await ctx.newPage();
+    page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`[${current}] ${m.text().slice(0, 300)}`); });
+    page.on("pageerror", (e) => consoleErrors.push(`[${current}] pageerror ${String(e).slice(0, 300)}`));
+    await page.goto(`http://localhost:${h.port}/${query}`);
+    const app = page.frameLocator("#app");
+    return { ctx, page, app };
+  }
+  async function step(name, fn) {
+    if (only && !only.split("|").some((o) => name.toLowerCase().includes(o.toLowerCase()))) return;
+    current = name;
+    const t = Date.now();
+    try {
+      await fn();
+      console.log(`✓ [${spec}] ${name} (${Date.now() - t} ms)`);
+    } catch (e) {
+      results.push({ test: name, ok: false, what: `threw: ${String(e.message || e).split("\n")[0].slice(0, 300)}` });
+      const tag = `fail-${name.replace(/\W+/g, "-").slice(0, 40)}`;
+      try { let k = 0; for (const c of contexts) for (const pg of c.pages()) { await pg.screenshot({ path: path.join(OUT, `${tag}-${k++}.png`) }); const fr = pg.frame({ url: /\/v1\/dev\// }); if (fr) fs.writeFileSync(path.join(OUT, `${tag}-${k}.txt`), (await fr.evaluate(() => document.body.innerText)).slice(0, 4000)); } } catch {}
+      console.log(`✗ [${spec}] ${name}: ${String(e.message || e).split("\n").slice(0, 12).join(" | ").slice(0, 1500)}`);
+    }
+  }
+  const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
+  return { results, consoleErrors, closeAll, api: { step, check, open, go, partyReady, navLabels, state, waitFor, settled, shot, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
+}

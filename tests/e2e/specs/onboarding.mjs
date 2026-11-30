@@ -1,0 +1,194 @@
+export const covers = [
+  "src/components/strengths/intake-wizard.tsx",
+  "src/components/strengths/whats-new.tsx",
+  "src/components/strengths/site-footer.tsx",
+  "src/components/strengths/easter-eggs.tsx",
+  "src/lib/fun.ts",
+  "src/hooks/use-fun.ts",
+  "src/lib/versions.ts",
+  "src/pages/not-found.tsx",
+  "src/lib/store.ts",
+];
+
+export async function steps({ step, check, open, partyReady, state, waitFor, settled, OUT, LOAD_MS }) {
+await step("First-time walkthrough: intro, add yourself, party, stage, finish", async () => {
+  const w = await open("?variant=raw&firstRun=1");
+  const { app, page } = w;
+  const dlg = app.getByRole("dialog", { name: /Welcome to Mordecai\b/ });
+  await dlg.waitFor({ timeout: 25000 });
+  check(await dlg.getByText("Step 1 of 5").isVisible(), "opens automatically for a first-time manager");
+  check(await dlg.getByText(/Turn strengths reports into a playbook/).isVisible(), "intro explains the app");
+  check(await dlg.getByText(/saved in your own OneDrive/).isVisible(), "privacy explained up front");
+  check(await dlg.getByText("Lead at every level").isVisible() && (await dlg.getByText("Form guilds").isVisible()), "How it works covers leadership and guilds");
+  check(await dlg.getByText(/fuses them with Microsoft's leadership principles/).isVisible(), "How it works explains the CliftonStrengths × Microsoft fusion");
+  await settled(page); await page.screenshot({ path: `${OUT}/w1.png` });
+  await dlg.getByRole("button", { name: "Get started" }).click();
+  const you = app.getByRole("dialog", { name: "You" });
+  await you.getByLabel("Name").waitFor({ timeout: 15000 });
+  check((await you.getByLabel("Name").inputValue()) === "Dana Whitfield", "own name prefilled from Entra ID");
+  await you.getByLabel(/Or type or paste themes/).fill("Activator, Command, Strategic, Focus, Relator");
+  await you.getByLabel(/agreed to share these results/).click();
+  await you.getByRole("button", { name: "Add me" }).click();
+  const party = app.getByRole("dialog", { name: "Your party" });
+  await party.getByText(/4 of 6 in the party/).waitFor({ timeout: 20000 });
+  check(true, "team from Entra ID with who's already added");
+  let roster = JSON.parse((await state(page)).files["/Team Strengths Tracker/roster.json"]);
+  check(roster.people.some((p) => p.name === "Dana Whitfield" && p.themes[0].theme === "Activator"), "manager's own profile saved");
+  check(await party.getByRole("button", { name: "Ask 2 to share" }).isVisible(), "one-click ask for the rest");
+  check(await party.getByRole("button", { name: "Add Jordan Park" }).isVisible(), "add a teammate from the list");
+  await page.screenshot({ path: `${OUT}/w3.png` });
+  await party.getByRole("button", { name: "Next", exact: true }).click();
+  const stage = app.getByRole("dialog", { name: "Party stage" });
+  await stage.getByRole("radio", { name: /Norming/ }).click();
+  await stage.getByRole("button", { name: "Next", exact: true }).click();
+  const ready = app.getByRole("dialog", { name: "Ready" });
+  await ready.getByText(/Your party is ready/).waitFor();
+  check(/Crawlers\s*5/.test((await ready.innerText()).replace(/\n/g, " ")) && (await ready.getByText("Norming").isVisible()), "summary shows party size and stage");
+  await ready.getByRole("button", { name: "Back" }).click();
+  check(await app.getByRole("dialog", { name: "Party stage" }).isVisible(), "Back works");
+  await app.getByRole("dialog", { name: "Party stage" }).getByRole("button", { name: "Next", exact: true }).click();
+  await app.getByRole("dialog", { name: "Ready" }).getByRole("button", { name: "Enter the dungeon" }).click();
+  await app.getByText("Party assembled").waitFor({ timeout: 15000 });
+  await waitFor(page, (s) => /"stage":\s*"norming"/.test(s.files["/Team Strengths Tracker/team-settings.json"] || ""), "walkthrough settings saved", 15000).catch(() => {});
+  const settings = JSON.parse((await state(page)).files["/Team Strengths Tracker/team-settings.json"] || "{}");
+  check(/^\d{4}-\d{2}-\d{2}$/.test(settings.introCompleted || "") && settings.stage === "norming", "completion and stage saved");
+  check(settings.seenVersion === "1.6.0", "walkthrough counts as seeing this version (no extra pop-up)");
+  check(!(await app.getByRole("dialog").count()), "walkthrough closed");
+  // You and them now works for the manager
+  await page.screenshot({ path: `${OUT}/20-after-walkthrough.png` }).catch(() => {});
+  await app.getByRole("link", { name: "Priya Shah" }).first().click();
+  await app.getByRole("heading", { name: "Priya Shah", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await settled(page);
+  await page.screenshot({ path: `${OUT}/22-lens.png`, fullPage: true }).catch(() => {});
+  await app.getByRole("heading", { name: /You and Priya/ }).waitFor({ timeout: 15000 });
+  check(await app.getByText(/You drive the conversation|You set the pace|You both lead with Influencing/).first().isVisible(), "lens works after adding yourself");
+  // Reopen from the header
+  await app.getByRole("button", { name: "How it works" }).click();
+  const again = app.getByRole("dialog", { name: /Welcome to Mordecai\b/ });
+  await again.waitFor();
+  check(await again.getByText("Step 1 of 5").isVisible() && !(await again.getByRole("button", { name: "Skip the walkthrough" }).count()), "reopens at the start, with Close instead of Skip");
+  await again.getByRole("button", { name: "Close" }).last().click();
+  await w.ctx.close();
+});
+
+await step("First-time walkthrough: skip is remembered", async () => {
+  const w = await open("?variant=raw&firstRun=1");
+  const { app, page } = w;
+  const dlg = app.getByRole("dialog", { name: /Welcome to Mordecai\b/ });
+  await dlg.waitFor({ timeout: 25000 });
+  await dlg.getByRole("button", { name: "Skip the walkthrough" }).click();
+  await waitFor(page, (s) => /introCompleted/.test(s.files["/Team Strengths Tracker/team-settings.json"] || ""), "skip saved", 15000).catch(() => {});
+  const settings = JSON.parse((await state(page)).files["/Team Strengths Tracker/team-settings.json"] || "{}");
+  check(/^\d{4}-\d{2}-\d{2}$/.test(settings.introCompleted || ""), "skip saved so it won't reopen");
+  check(!(await app.getByRole("dialog").count()), "closed after skip");
+  await w.ctx.close();
+  const e = await open("?empty=1&firstRun=1");
+  await e.app.getByRole("dialog", { name: /Welcome to Mordecai\b/ }).waitFor({ timeout: 25000 });
+  await e.app.getByRole("button", { name: "Skip the walkthrough" }).click();
+  await e.page.screenshot({ path: `${OUT}/21-empty-after-skip.png` }).catch(() => {});
+  await e.app.getByRole("button", { name: "Start the walkthrough" }).waitFor({ timeout: 10000 }).catch(() => {});
+  check(await e.app.getByRole("button", { name: "Start the walkthrough" }).isVisible(), "empty party offers the walkthrough");
+  await e.ctx.close();
+});
+
+await step("What's new pops up once for returning managers", async () => {
+  const { app, page, ctx } = await open("?variant=raw&whatsNew=1");
+  const dlg = app.getByRole("dialog", { name: "What's new in Mordecai" });
+  await dlg.waitFor({ timeout: 25000 });
+  const dt = await dlg.innerText();
+  check(/You're on v1\.6\.0\. Here's everything since v1\.1\.0/.test(dt), "catches up on every version since the one last used");
+  const heads = await dlg.getByRole("heading", { level: 3 }).allInnerTexts();
+  check(heads.length === 5 && /v1\.6\.0/.test(heads[0]) && /v1\.5\.0/.test(heads[1]) && /v1\.4\.0/.test(heads[2]) && /v1\.3\.0/.test(heads[3]) && /v1\.2\.0/.test(heads[4]), `lists each missed version and none older (${heads.join(" | ")})`);
+  check(dt.indexOf("v1.4.0") < dt.indexOf("v1.3.0") && dt.indexOf("v1.3.0") < dt.indexOf("v1.2.0"), "newest first");
+  check(await dlg.getByText("Loot boxes from Gestalt").isVisible() && (await dlg.getByText("Flex for every crawler").isVisible()), "features from each version");
+  await dlg.getByRole("button", { name: "Back to the dungeon" }).click();
+  await waitFor(page, (st) => { const x = JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}"); return x.seenVersion === "1.6.0" && x.updatedFrom === "1.1.0" && /^\d{4}-\d{2}-\d{2}$/.test(x.updatedOn || ""); }, "version marked seen");
+  check(true, "dismissing saves the version, and where you came from");
+  await dlg.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+  check(!(await app.getByRole("dialog").count()), "closed");
+  const nav = app.getByRole("navigation", { name: "Main" });
+  await nav.getByRole("link", { name: /Tactics, new features/ }).waitFor({ timeout: 10000 });
+  check(await nav.getByRole("link", { name: /Crawlers, new features/ }).isVisible() && !(await nav.getByRole("link", { name: /Alliances, new features/ }).count()), "nav tags pages with new features, and only those");
+  check(/v1\.6\.0/.test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
+  await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
+  await dlg.waitFor();
+  check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.6.0").first().isVisible()), "from the footer: the current version");
+  await dlg.getByRole("button", { name: /^Raid tree builder/ }).click();
+  await app.getByRole("tab", { name: "Boss Rooms (scenario voting)", selected: true }).waitFor({ timeout: 15000 });
+  await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
+  await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
+  check(true, "update cards link to the feature; reopens from the footer");
+  const vh = app.locator("section#versions");
+  await vh.waitFor();
+  const vt = await vh.innerText();
+  check(/you're on v1\.6\.0/i.test(vt) && ["v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"].every((v) => vt.includes(v)), "handbook lists every version");
+  await ctx.close();
+  const again = await open("?variant=raw");
+  await partyReady(again.app);
+  // Settled = settings read and every section rendered: the intro would be open by now.
+  await settled(again.page);
+  check(!(await again.app.getByRole("dialog").count()), "doesn't pop up once seen");
+  await again.ctx.close();
+  // Someone who last saw the release before version numbers sees only what's newer.
+  const legacy = await open("?variant=raw&legacy=1");
+  const ld = legacy.app.getByRole("dialog", { name: "What's new in Mordecai" });
+  await ld.waitFor({ timeout: 25000 });
+  const lt = await ld.innerText();
+  check(lt.includes("v1.6.0") && lt.includes("v1.4.0") && /since v1\.3\.0/.test(lt) && !lt.includes("v1.2.0"), "an old release name maps to its version");
+  await ld.getByRole("button", { name: "Back to the dungeon" }).click();
+  await waitFor(legacy.page, (st) => JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}").updatedFrom === "1.3.0", "legacy update recorded");
+  check(true, "update from 1.3.0 recorded");
+  await legacy.ctx.close();
+});
+
+await step("Footer: get to know the creator", async () => {
+  const { app, page, ctx } = await open("?variant=raw");
+  await partyReady(app);
+  await app.getByRole("contentinfo").getByRole("button", { name: "Get to know the creator" }).click();
+  const dlg = app.getByRole("dialog", { name: "Get to know the creator" });
+  await dlg.waitFor();
+  check(await dlg.getByText("Justin McFarland", { exact: true }).isVisible(), "creator named");
+  const li = dlg.getByRole("link", { name: /Connect on LinkedIn/ });
+  check((await li.getAttribute("href")) === "https://www.linkedin.com/in/justin-mcfarland-profile" && (await li.getAttribute("target")) === "_blank", "LinkedIn link opens in a new tab");
+  check(/teams\.microsoft\.com\/l\/chat\/0\/0\?users=b-jmcfarland%40microsoft\.com/.test((await dlg.getByRole("link", { name: /Chat in Teams/ }).getAttribute("href")) || ""), "Teams chat link");
+  check(/^mailto:b-jmcfarland@microsoft\.com\?subject=Mordecai%20feedback$/.test((await dlg.getByRole("link", { name: /Email feedback/ }).getAttribute("href")) || ""), "email link");
+  await page.screenshot({ path: `${OUT}/60-creator.png` });
+  await ctx.close();
+});
+
+await step("Dungeon extras: achievements, d20, secret code, class, 404, off switch", async () => {
+  const { app, page, ctx } = await open("?variant=raw");
+  await partyReady(app);
+  const footer = app.getByRole("contentinfo");
+  await footer.getByRole("button", { name: "Roll a d20" }).click();
+  check(/Rolled \d+|Crit|Oof/.test(await footer.innerText()), "d20 rolls");
+  await page.keyboard.press("Alt+Shift+D");
+  const banners = app.getByRole("list", { name: "Achievements" });
+  await banners.getByText("Cheat Code Detected").waitFor({ timeout: 5000 });
+  check(true, "secret code (Alt+Shift+D) unlocks an achievement");
+  check(await banners.evaluate((el) => getComputedStyle(el).pointerEvents) === "none", "banners never block clicks");
+  for (let i = 0; i < 3; i++) await app.getByRole("button", { name: /Mordecai/ }).first().click();
+  await banners.getByText("Your game guide", { exact: true }).waitFor({ timeout: 5000 });
+  check(true, "logo clicks summon the game guide");
+  // achievement from real work
+  await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
+  await app.getByText("Class: Bard").waitFor({ timeout: 15000 });
+  check(true, "tabletop class on the crawler page");
+  const card = app.locator("section", { has: app.getByRole("heading", { name: "Recognize Priya" }) });
+  await card.getByRole("button", { name: "Log recognition" }).click();
+  await card.getByLabel("What did you recognize?").fill("Great demo");
+  await card.getByRole("button", { name: "Save" }).click();
+  await banners.getByText("Morale Boost").waitFor({ timeout: 15000 });
+  check(true, "first recognition earns an achievement");
+  await page.screenshot({ path: `${OUT}/61-achievement.png` });
+  // switch off
+  await footer.getByLabel("Dungeon extras").click();
+  check(!(await footer.getByRole("button", { name: "Roll a d20" }).count()) && !(await app.getByText("Class: Bard").count()), "extras can be switched off");
+  await ctx.close();
+  const nf = await open("?variant=raw&route=nowhere-floor");
+  await nf.app.getByRole("heading", { name: "You've wandered off the map" }).waitFor({ timeout: 25000 });
+  await nf.app.getByRole("list", { name: "Achievements" }).getByText("Off the Map").waitFor({ timeout: 5000 });
+  check(true, "404 is a lost floor with its own achievement");
+  await nf.ctx.close();
+});
+}

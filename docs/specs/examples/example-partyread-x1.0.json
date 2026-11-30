@@ -1,0 +1,108 @@
+{
+  "format": "mordecai.partyread/1",
+  "raid": { "title": "Outage at a top account", "treeVersion": "x1.0" },
+  "problemSet": { "category": "Critical escalation", "pressures": ["time", "conflict"] },
+  "session": { "date": "2026-10-27", "voterCount": 8, "runType": "Normal" },
+  "moves": [
+    {
+      "moveId": "M1",
+      "kind": "action",
+      "turn": 1,
+      "optionTaken": "A",
+      "reactionPressed": "Relationship Building",
+      "questionsAsked": { "expectedNext": true, "certainty": true, "prediction": true },
+      "vote1": {
+        "domainSplit": { "executing": 38, "influencing": 33, "relationshipBuilding": 19, "strategicThinking": 10 },
+        "topThemes": [
+          { "theme": "Restorative", "points": 14 },
+          { "theme": "Communication", "points": 13 },
+          { "theme": "Empathy", "points": 9 },
+          { "theme": "Strategic", "points": 5 },
+          { "theme": "Deliberative", "points": 4 }
+        ],
+        "agreement": "Mixed"
+      },
+      "vote2": {
+        "domainSplit": { "executing": 38, "influencing": 42, "relationshipBuilding": 12, "strategicThinking": 8 },
+        "topThemes": [
+          { "theme": "Restorative", "points": 14 },
+          { "theme": "Communication", "points": 13 },
+          { "theme": "Command", "points": 7 },
+          { "theme": "Empathy", "points": 6 },
+          { "theme": "Deliberative", "points": 4 }
+        ],
+        "agreement": "Strong"
+      },
+      "shiftPercent": 8,
+      "optionVotes": [
+        { "optionId": "A", "count": 4 },
+        { "optionId": "B", "count": 2 },
+        { "optionId": "C", "count": 1 },
+        { "optionId": "D", "count": 1 }
+      ],
+      "predictedMostPicked": [
+        { "optionId": "A", "count": 2 },
+        { "optionId": "B", "count": 5 },
+        { "optionId": "C", "count": 0 },
+        { "optionId": "D", "count": 1 }
+      ],
+      "expectedNext": { "executing": 1, "influencing": 4, "relationshipBuilding": 2, "strategicThinking": 1 },
+      "certaintyMedian": 4,
+      "reasonTags": { "customer": 4, "people": 1, "process": 2, "risk": 0, "speed": 3, "longTerm": 0, "evidence": 0, "untagged": 1 },
+      "blindSpots": [],
+      "whereMoved": "None"
+    },
+    {
+      "moveId": "M2",
+      "kind": "counteraction",
+      "turn": 1,
+      "optionTaken": "C1R",
+      "reactionPressed": "None",
+      "questionsAsked": { "expectedNext": false, "certainty": true, "prediction": false },
+      "vote1": {
+        "domainSplit": { "executing": 13, "influencing": 38, "relationshipBuilding": 37, "strategicThinking": 12 },
+        "topThemes": [
+          { "theme": "Communication", "points": 12 },
+          { "theme": "Relator", "points": 10 },
+          { "theme": "Empathy", "points": 8 },
+          { "theme": "Restorative", "points": 6 },
+          { "theme": "Command", "points": 6 }
+        ],
+        "agreement": "Mixed"
+      },
+      "vote2": {
+        "domainSplit": { "executing": 13, "influencing": 33, "relationshipBuilding": 44, "strategicThinking": 10 },
+        "topThemes": [
+          { "theme": "Relator", "points": 12 },
+          { "theme": "Communication", "points": 11 },
+          { "theme": "Empathy", "points": 9 },
+          { "theme": "Restorative", "points": 6 },
+          { "theme": "Command", "points": 5 }
+        ],
+        "agreement": "Strong"
+      },
+      "shiftPercent": 7,
+      "optionVotes": [
+        { "optionId": "C1E", "count": 1 },
+        { "optionId": "C1I", "count": 2 },
+        { "optionId": "C1R", "count": 4 },
+        { "optionId": "C1S", "count": 1 }
+      ],
+      "predictedMostPicked": [],
+      "expectedNext": { "executing": 0, "influencing": 0, "relationshipBuilding": 0, "strategicThinking": 0 },
+      "certaintyMedian": 3,
+      "reasonTags": { "customer": 3, "people": 4, "process": 0, "risk": 0, "speed": 0, "longTerm": 1, "evidence": 0, "untagged": 0 },
+      "blindSpots": [],
+      "whereMoved": "Relationship Building"
+    }
+  ],
+  "debrief": {
+    "mostUsefulStrength": [
+      { "theme": "Communication", "count": 3 },
+      { "theme": "Relator", "count": 2 },
+      { "theme": "Restorative", "count": 2 },
+      { "theme": "Empathy", "count": 1 }
+    ]
+  },
+  "history": { "sessionsInProblemSet": 1, "anchorDue": false, "lastPressedDomains": ["Relationship Building"] }
+}

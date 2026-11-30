@@ -1,0 +1,73 @@
+export const covers = [
+  "src/lib/agent.ts",
+  "src/components/strengths/agent-panel.tsx",
+  "src/lib/roster-write.ts",
+];
+
+export async function steps({ step, check, open, partyReady, state, LOAD_MS }) {
+await step("Agent skills in the app: add, record pairing, remove", async () => {
+  const r = await open("?variant=raw");
+  const { app, page } = r;
+  await partyReady(app);
+  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
+  const dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await dlg.waitFor();
+  await dlg.getByLabel("Name").fill("Jord");
+  await dlg.getByRole("button", { name: /Jordan Park/ }).click();
+  check((await dlg.getByLabel("Name").inputValue()) === "Jordan Park", "name picked from Entra ID");
+  await dlg.getByLabel("Themes in rank order").fill("CliftonStrengths Top 5 for Jordan Park\nYour Top 5\n1. Achiever 2. Relator\n3. Focus\n4. Learner\n5. Arranger\nAchiever: you work hard... your Learner theme");
+  await dlg.getByText(/5 themes found/).waitFor();
+  check(await dlg.getByText("Executing").first().isVisible(), "dominant domain previewed");
+  await dlg.getByLabel(/agreed to share these results/).click();
+  await dlg.getByRole("button", { name: "Add to party" }).click();
+  await app.getByRole("heading", { name: "Jordan Park", level: 1 }).waitFor({ timeout: LOAD_MS });
+  let s = await state(page);
+  let roster = JSON.parse(s.files["/Team Strengths Tracker/roster.json"]);
+  const j = roster.people.find((p) => p.name === "Jordan Park");
+  check(!!j && j.themes[0].theme === "Achiever" && j.themes[0].rank === 1 && j.themes[0].domain === "Executing" && j.themes.length === 5, "profile written in the agent's format");
+  check(j && j.dominantDomain === "Executing" && JSON.stringify(j.dominantDomains) === JSON.stringify(["Executing"]), "dominant domain saved in Gestalt's format");
+  check(roster.schemaVersion === 1 && /Z$/.test(roster.lastUpdatedUtc || ""), "Gestalt file fields kept (schemaVersion, lastUpdatedUtc)");
+  check(roster.people.length === 5 && roster.pairingHistory.length === 1, "other people and pairing history preserved");
+  check(s.calls.some((c) => c.op === "UpdateFile" && /"people"/.test(typeof c.body === "string" ? c.body : JSON.stringify(c.body || ""))) && !s.calls.some((c) => c.op === "CreateFile" && c.q.name === "roster.json"), "updated the existing roster file");
+
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Alliances" }).click();
+  await app.getByRole("heading", { name: "Alliances", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await app.getByRole("button", { name: "Form alliance" }).first().click();
+  await app.getByText("Alliance formed").waitFor({ timeout: 15000 });
+  s = await state(page);
+  roster = JSON.parse(s.files["/Team Strengths Tracker/roster.json"]);
+  const last = roster.pairingHistory[roster.pairingHistory.length - 1];
+  check(roster.pairingHistory.length === 2 && last.names.length === 2 && /^\d{4}-\d{2}-\d{2}$/.test(last.date), "pairing recorded with today's date");
+
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
+  await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Jordan Park" }).click();
+  await app.getByRole("heading", { name: "Jordan Park", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await app.getByRole("button", { name: "Remove", exact: true }).click();
+  await app.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await partyReady(app);
+  s = await state(page);
+  roster = JSON.parse(s.files["/Team Strengths Tracker/roster.json"]);
+  check(!roster.people.some((p) => p.name === "Jordan Park") && roster.people.length === 4, "profile removed");
+  check(roster.pairingHistory.length === 2, "pairing history kept on removal");
+
+  await app.getByRole("button", { name: "Ask Gestalt", exact: true }).click();
+  const link = app.getByRole("link", { name: /Open in Microsoft 365 Copilot/ });
+  check((await link.getAttribute("href")) === "https://m365.cloud.microsoft/chat/?titleId=T_04ea268a-d0d9-3b0f-bca2-a3fe521b691f" && (await link.getAttribute("target")) === "_blank", "Copilot handoff link");
+  await r.ctx.close();
+});
+
+await step("Agent on the GitHub Copilot harness: hand off instead of 'still working'", async () => {
+  const h = await open("?variant=raw&agentHarness=1");
+  const { app } = h;
+  await partyReady(app);
+  await app.getByRole("button", { name: "Ask Gestalt", exact: true }).click();
+  const sheet = app.getByRole("dialog", { name: /Gestalt/ });
+  await sheet.getByRole("button", { name: "Show the party roster" }).click();
+  await sheet.getByRole("heading", { name: /Use Gestalt in Microsoft 365 Copilot/ }).waitFor({ timeout: 15000 });
+  check(!(await sheet.getByText(/still working on this/).count()), "no misleading 'still working' message");
+  check(!(await sheet.getByRole("textbox", { name: /Message Gestalt/ }).count()), "chat box hidden when the agent can't be called");
+  check(await sheet.getByRole("link", { name: /Open Gestalt/ }).isVisible(), "handoff link offered");
+  check(await sheet.getByRole("button", { name: "Add a crawler here" }).isVisible(), "in-app action offered");
+  await h.ctx.close();
+});
+}

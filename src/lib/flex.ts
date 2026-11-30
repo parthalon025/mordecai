@@ -1,0 +1,96 @@
+import { DOMAIN_NEEDS, lensTip } from "@/lib/coaching";
+import { PRINCIPLES, READINESS, bringsPrinciple, type Readiness } from "@/lib/leadership";
+import { frictionBetween, recognitionStyle } from "@/lib/playbook";
+import { firstName, type Domain, type Person } from "@/lib/roster";
+
+// Flex: how you, the manager, adjust for one crawler, from both of your
+// strengths. Theme pairs that pull apart come first, then how to talk with them,
+// delegate to them and recognize them. Built only from themes on file.
+
+const SPEAK: Record<Domain, string> = {
+  "Strategic Thinking": "Send the topic ahead, share your reasoning, and give them time to think before you decide.",
+  Executing: "Be concrete: the outcome, the deadline and who owns what.",
+  Influencing: "Talk it through live, let them think out loud, and give them room to make the case.",
+  "Relationship Building": "Start with how they're doing, and say how a decision affects people.",
+};
+
+export type Rapport = "natural" | "complement" | "flex";
+
+export const RAPPORT_LABEL: Record<Rapport, { game: string; label: string; hint: string }> = {
+  natural: { game: "Natural allies", label: "easy rapport", hint: "You lead with the same domain or share several top themes. Watch for shared blind spots." },
+  complement: { game: "Complements", label: "they bring what you don't", hint: "Different strengths, no common clash. Let them lead where you're lighter." },
+  flex: { game: "Flex needed", label: "your styles pull apart", hint: "At least one of your themes pulls against one of theirs. Adjust first." },
+};
+
+export interface Flex {
+  rapport: Rapport;
+  /** The headline: how your lead domains meet. */
+  lens: string;
+  /** Your theme vs. theirs, where it pulls and how to flex. */
+  pulls: { mine: string; theirs: string; where: string; flex: string }[];
+  common: string[];
+  speak: string;
+  delegate: string;
+  recognize: string;
+  principles: string;
+  /** True when either profile is missing part of its top 10. */
+  partial: boolean;
+}
+
+const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+const lead = (p: Person): Domain => p.dominantDomains[0] ?? p.themes[0]?.domain ?? "Strategic Thinking";
+
+export function rapportOf(me: Person, them: Person): Rapport {
+  const f = frictionBetween(me, them);
+  if (f.tensions.length > 0) return "flex";
+  if (lead(me) === lead(them) || f.shared.length >= 2) return "natural";
+  return "complement";
+}
+
+export function flexFor(me: Person, them: Person, readiness: Readiness | null = null): Flex {
+  const f = frictionBetween(me, them);
+  const first = firstName(them.name);
+  const theirs = lead(them);
+  const autonomy = DOMAIN_NEEDS[theirs].find((n) => n.need === "Autonomy")?.move ?? DOMAIN_NEEDS[theirs][0]!.move;
+  const ready = READINESS.find((r) => r.id === readiness);
+  const style = recognitionStyle(them);
+  const myP = PRINCIPLES.find((x) => x.id === bringsPrinciple(me));
+  const theirP = PRINCIPLES.find((x) => x.id === bringsPrinciple(them));
+  const principles =
+    myP && theirP
+      ? myP.id === theirP.id
+        ? `You share a strongest principle: ${lower(myP.label)}. Lean on others in the party for the other two.`
+        : `Your strongest principle is ${lower(myP.label)}; ${first}'s is ${lower(theirP.label)}. Let them lead when that's what's needed.`
+      : "";
+  return {
+    rapport: f.tensions.length > 0 ? "flex" : lead(me) === theirs || f.shared.length >= 2 ? "natural" : "complement",
+    lens: lensTip(lead(me), theirs),
+    pulls: f.tensions.map((t) => ({ mine: t.aTheme, theirs: t.bTheme, where: t.where, flex: t.bridge })),
+    common: f.shared,
+    speak: SPEAK[theirs],
+    delegate: ready ? `${autonomy} ${ready.build}` : autonomy,
+    recognize: `${style.label}. ${style.how}`,
+    principles,
+    partial: me.themes.length < 10 || them.themes.length < 10,
+  };
+}
+
+/** Your whole party, grouped by how much you'll need to flex. */
+export function flexMap(me: Person, people: Person[]): Record<Rapport, { person: Person; why: string }[]> {
+  const out: Record<Rapport, { person: Person; why: string }[]> = { natural: [], complement: [], flex: [] };
+  for (const p of people) {
+    if (p.name === me.name) continue;
+    const f = frictionBetween(me, p);
+    const r = rapportOf(me, p);
+    const why =
+      r === "flex"
+        ? `Your ${f.tensions[0]!.aTheme} and their ${f.tensions[0]!.bTheme}`
+        : r === "natural"
+          ? f.shared.length >= 2
+            ? `Both have ${f.shared.slice(0, 2).join(" and ")}`
+            : `Both lead with ${lead(p)}`
+          : `They lead with ${lead(p)}`;
+    out[r].push({ person: p, why });
+  }
+  return out;
+}

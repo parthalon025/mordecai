@@ -1,0 +1,333 @@
+# Mordecai
+
+A strengths-based leadership playbook for managers, built from each person's CliftonStrengths report and Microsoft's leadership model, told in the language of a dungeon crawl. The game word comes first; the plain word follows in parentheses.
+
+## People and groups
+
+**Manager**:
+The person using Mordecai to lead their Party. Mordecai is private to them.
+_Avoid_: User, admin, leader (when you mean the app's owner)
+
+**Party**:
+Everyone the Manager leads.
+_Avoid_: Team, group, org
+
+**Guild**:
+A named group inside the Party, either from the org chart or formed by the Manager for an account, pod or project.
+_Avoid_: Sub-team, squad, pod (as the term itself)
+
+**Crawler**:
+A person in the Party.
+_Avoid_: Team member, teammate, employee, report, user
+
+**Profile**:
+A Crawler's ranked CliftonStrengths themes as recorded in Mordecai, either Top 5 or All 34.
+_Avoid_: Report (the Gallup document a Profile comes from), results
+
+**Partial profile**:
+A Profile with fewer than all 34 themes ranked.
+_Avoid_: Incomplete report
+
+**Level**:
+How much of the Party has a Profile.
+
+## Strengths
+
+**Theme**:
+One of the 34 CliftonStrengths, such as Achiever or Woo.
+_Avoid_: Talent, skill, trait
+
+**Domain**:
+One of the four groups the 34 Themes fall into: Strategic Thinking, Executing, Relationship Building and Influencing.
+
+**Class**:
+The Domain a Crawler leads with, shown as a game class.
+_Avoid_: Type, archetype
+
+**Top 5**:
+A Crawler's five highest-ranked Themes; where a Theme comes naturally to them.
+_Avoid_: Top 10 (as the meaning of "natural")
+
+**Growth zone**:
+A Theme ranked 6 to 17 for a Crawler: not natural yet, but within reach.
+_Avoid_: Weakness, development area (as a name for the ranks)
+
+**Synergy**:
+How two of one Crawler's Top 5 Themes work together.
+
+**Alliance synergy**:
+How one Theme from each of two Crawlers works together.
+_Avoid_: Combo, crawler combo, party combo
+
+**Buff, Debuff, Combo move**:
+The three effects of a Synergy or Alliance synergy: what the pair does at its best, what to watch for, and how to bring it out. "Combo move" is one fixed phrase; it is not a Combo.
+
+## Leadership
+
+**Principle**:
+One of Microsoft's three leadership principles: create clarity, generate energy, deliver success.
+
+**Proficiency**:
+One of the nine leadership practices, as carried by a Crawler's Themes.
+_Avoid_: Practice (in the app), competency, skill
+
+**Strongest principle**:
+The Principle a Crawler's Proficiencies add up to most.
+
+**Model · Coach · Care**:
+The three things a Manager does each week; the frame for Lead this week.
+
+**Flex**:
+How the Manager adjusts for one Crawler, given both of their Themes.
+
+**Readiness**:
+How ready a Crawler is for their current goal; it sets the coaching stance. Private.
+
+**Stage**:
+Where the Party or a Guild is in forming, storming, norming or performing.
+
+**Co-op**:
+How the Party works together in a Battle: Session zero, Spotlight, Stars and wishes.
+
+## Growth
+
+**Quest**:
+A growth goal a Crawler leads with one of their top Themes, with check-ins.
+_Avoid_: Development plan (except in emails, where plain words are used), goal, OKR
+
+**Alliance**:
+A partnership between two Crawlers whose strengths complement each other.
+_Avoid_: Pairing, partnership, buddy
+
+**Path**:
+What a Crawler wants next: Specialist, Leader, Guide or Crossroads. Private.
+_Avoid_: Career track, aspiration (as the name)
+
+**Leader**:
+The Path toward informal leadership without managing people.
+_Avoid_: Lead (as the Path's name)
+
+**Guide**:
+The Path toward managing people.
+_Avoid_: Using Guide for anyone who coaches or mentors
+
+**Campaign**:
+A 90-day plan in three floors toward a Path, which can become a Quest.
+
+**Stretch**:
+Work that calls on a Theme in a Crawler's Growth zone, always paired with someone for whom that Theme comes naturally.
+_Avoid_: Development assignment, reach
+
+**Mentor**:
+A Crawler who has a Theme in their Top 5 and helps another Crawler grow it.
+_Avoid_: Guide, coach, buddy
+
+**Learner**:
+A Crawler growing a Theme in their Growth zone, with a Mentor.
+
+## Conversations and recognition
+
+**Duel (1:1)**:
+A one-on-one conversation between the Manager and a Crawler.
+_Avoid_: One-on-one, check-in (as the name)
+
+**Battle (meeting)**:
+A meeting of the Party or a Guild.
+_Avoid_: Team meeting, sync
+
+**Circles of impact**:
+Solo (individual impact), Assist (contributing to others' success) and Combo (building on others' work); how recognition and Connect prep are sorted. Mentoring is always Assist.
+
+**Combo**:
+Only the third circle of impact: building on others' work.
+_Avoid_: Using Combo for Alliance synergies
+
+**Connect**:
+Microsoft's periodic performance conversation; Mordecai only helps prepare for it.
+
+**Connect season**:
+The six weeks before the Manager's next Connect.
+
+**Adventure log**:
+Everything that happened with one Crawler, newest first: Duels, recognition by circle, and Path, Readiness and Quest changes. Private.
+_Avoid_: Campaign log, history
+
+**Character sheet**:
+A Crawler's own plain-language summary, safe to share with them.
+_Avoid_: Profile page, report
+
+## Gestalt and the game layer
+
+**Gestalt**:
+The Manager's companion agent. It reads Mordecai's files and leaves suggestions; it is never called from inside Mordecai.
+_Avoid_: The bot, Copilot
+
+**Loot box**:
+A suggestion Gestalt leaves for the Manager to claim or toss.
+_Avoid_: Recommendation, suggestion card
+
+**Rarity**:
+How far a Loot box reaches: Bronze, Silver, Gold or Legendary. Set by Mordecai, never by Gestalt.
+
+**The System**:
+The dungeon's announcer, heard only while Dungeon extras are on.
+
+**Dungeon extras**:
+The switch for the game layer's flourishes: the System, achievements and quips.
+
+**Private**:
+Seen only by the Manager: never on a shared screen, in a download, an email, the handoff guide or Gestalt's files.
+
+**Presenting mode**:
+A state in which every Private section is hidden so the Manager can share their screen.
+
+**Focus mode**:
+When a section is opened or a card is selected to edit, the rest of the page fades (and blurs slightly on wider screens) so that one stands out. On by default; a top-bar switch turns it off. Off while presenting. Visual only.
+
+## Encounters
+
+**Encounters**:
+Exercises the whole Party (or a Guild) does together: Boss Rooms and the Battle kit.
+_Avoid_: Activities, workshops, games
+
+## Boss Rooms
+
+**Boss Room**:
+A common work situation the Party reads, votes on and talks through.
+_Avoid_: Scenario, case, exercise (as the name)
+
+**Starter pack**:
+The set of Boss Rooms that comes with a role, such as Customer success or Engineering.
+
+**Session**:
+One run of a Boss Room with the Party or a Guild.
+_Avoid_: Game, round, meeting
+
+**Loadout**:
+One Crawler's vote in a Session: the three Themes the situation calls on most, in order.
+_Avoid_: Ballot, response, pick
+
+**Vote 1, Vote 2**:
+The private votes before and after the discussion; the room's result comes from Vote 2.
+
+**Reveal**:
+The moment the Party's Loadout is shown: #3, #2, #1, then the analysis.
+
+**Agreement**:
+How closely Loadouts match: Strong, Mixed or Scattered.
+
+**Contested**:
+A result where the top two Themes, or the top two approaches, are too close to call.
+
+**Approach round**:
+Each Crawler picks the approach most and least like them (form questions "Most like me (optional)" and "Least like me (optional)").
+_Avoid_: Most likely, least likely
+
+**Reference**:
+A second view to compare the room with: Judgment (a panel or Gestalt's approved draft) or Consensus (other Parties). Never a correct answer.
+
+**Panel**:
+Peer managers or strong performers who vote on a Boss Room in advance to form a Judgment Reference.
+
+**Raid**:
+A Boss Room played as a wargame: action, the boss's reaction, the Party's counteraction, a merge and an after-action review.
+
+**Reaction**:
+What the situation does in response to the approach the Party chose; it presses a Domain that approach neglected.
+
+**Decision point**:
+A diamond on the Raid tree where the Party votes: after the room (the Approach vote) and after each Reaction (the Counteraction vote). Each choice from it is a branch.
+
+**Merge (shared sequel)**:
+The closing card every branch of a Raid reaches, so different Parties can be compared at the same point.
+
+**Tree picture**:
+The Raid tree drawn left to right with lines you can drag from a card's dot; below about 900 px it stacks into nested branches you open and close. The "Goes to" pickers set the same lines.
+
+**Normal, Heroic**:
+The two versions of every Reaction, named like raid difficulty: Normal on a Raid's first run, Heroic on reruns.
+_Avoid_: Most likely, most dangerous, deadly
+
+**Where the Party moved under pressure**:
+The Domain whose share rose most from action to counteraction. Never a grade, and Mordecai never suggests ending a Raid.
+_Avoid_: Gap cover, gap covered
+
+**Problem set**:
+A group of Boss Rooms that share a work category and the pressures they carry, such as customer escalations under time pressure.
+_Avoid_: Scenario type, bucket
+
+**First read**:
+A Crawler's Vote 1: what they notice when they think alone, before anyone speaks.
+
+**Vote 1 spread**:
+Every First read shown at once before the round robin: Domain shares and the most picked Themes, counts only, no names.
+
+**Speaking order**:
+The round robin's why lines in a random order, new on each move, so the first speakers don't always set the frame.
+
+**Paths not taken**:
+The Reactions a Raid never met, walked one at a time in the after-action review with the options the Party would have had.
+
+**Settled view**:
+A Crawler's Vote 2: where they land after the discussion.
+
+**Reason tags**:
+What a why line focuses on, such as the customer, people, process, risk, speed, the long term or evidence. Describes thinking; never a judgment.
+
+**Thinking map**:
+How a Crawler, or the Party, thinks about each Problem set: first read, settled view, what they expect next, certainty, reasons and what they reach for under pressure. Never a score or a right answer.
+_Avoid_: Assessment, accuracy, performance
+
+**Party read**:
+The totals for one played Session in the `mordecai.partyread/1` format: domain splits, top Themes, agreement, option counts, reason-tag counts and history. Never names, Crawler IDs, single answers, why text or debrief free text; blind spots stay empty under 5 voters.
+_Avoid_: Party report, results file
+
+**Anchor room**:
+The one Raid a Party reruns each quarter, so change stays visible while every other vignette adapts. While it is due, "Draft next vignette" stays off.
+
+**Next vignette**:
+The next Raid drafted from a Party read through Copilot or Gestalt. It presses the Domain the Party read least, never the same Domain more than 2 vignettes in a row, and arrives as a draft or Loot box for the Manager's approval. In Duel prep, Mordecai picks a Crawler's next vignette from the library by a fixed rule; nothing goes to AI.
+
+**Bestiary**:
+What the Party's work calls on, built from Sessions over time.
+_Avoid_: Demand report, heat map
+
+**Under pressure**:
+What the Party reaches for in Raid counteractions.
+
+**Gap map**:
+Each Theme placed as Covered, Critical gap, Untapped or Low priority, by demand against natural supply.
+
+**Natural supply**:
+How many Crawlers have a Theme in their Top 5.
+
+**Developed cover**:
+Crawlers who completed a Quest leading with a Theme. Shown beside natural supply; never changes a zone.
+
+**Matchup**:
+Private evidence for who could take the Lead, Support or Stretch role in a kind of work. Never a score.
+_Avoid_: Fit score, ranking, selection
+
+**Lead (Matchup role)**:
+The Crawler chosen to own a kind of work after a Session.
+_Avoid_: Owner, Leader (that's a Path)
+
+**Support (Matchup role)**:
+A Crawler whose Top 5 covers a Domain the Lead's doesn't.
+
+**Growth plan**:
+For each critical gap: its Mentors, its Learners and a Battle exercise.
+_Avoid_: Development plan
+
+**Load risk**:
+One Crawler is Lead or Support across three or more kinds of work.
+
+**Boss Rooms record**:
+How one Crawler reads situations across Sessions: what they pick compared with the Party, whether discussion changes their mind, the approaches they lean toward and their wish to lead over time. Private; never a rating.
+_Avoid_: Voting history, profile, score
+
+**Path fit**:
+Evidence that a Lead or Stretch matches the Path a Crawler said they want. Never a requirement.
+
+**Outcome log**:
+The Manager's record of how each Matchup decision went.

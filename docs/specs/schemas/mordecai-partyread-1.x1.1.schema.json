@@ -1,0 +1,578 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mordecai.partyread/1",
+  "title": "Mordecai Party read (mordecai.partyread/1) x1.1",
+  "description": "Totals only, exported for one played Session. Never contains names, Crawler IDs, individual answers, why text, or debrief free text. Blind spots are empty when fewer than 5 people voted. x1.1: category is an enum of the 8 RoomCategory IDs in src/lib/boss-types.ts (labels in src/lib/boss-content.ts CATEGORY_LABEL).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "raid",
+    "problemSet",
+    "session",
+    "moves",
+    "debrief",
+    "history"
+  ],
+  "properties": {
+    "format": {
+      "type": "string",
+      "enum": [
+        "mordecai.partyread/1"
+      ]
+    },
+    "raid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "treeVersion"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "treeVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        }
+      }
+    },
+    "problemSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "category",
+        "pressures"
+      ],
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "customer-escalation",
+            "renewal-and-growth",
+            "planning-and-priorities",
+            "change-and-adoption",
+            "conflict-and-alignment",
+            "delivery-under-pressure",
+            "people-and-growth",
+            "ethics-and-trust"
+          ],
+          "description": "One of the 8 Boss Room categories (RoomCategory IDs). Labels: Customer escalation, Renewal and growth, Planning and priorities, Change and adoption, Conflict and alignment, Delivery under pressure, People and growth, Ethics and trust."
+        },
+        "pressures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "time",
+              "ambiguity",
+              "conflict",
+              "resources",
+              "failure",
+              "opportunity",
+              "ethics",
+              "change"
+            ]
+          }
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "date",
+        "voterCount",
+        "runType"
+      ],
+      "properties": {
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "description": "YYYY-MM-DD only."
+        },
+        "voterCount": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "runType": {
+          "type": "string",
+          "enum": [
+            "Normal",
+            "Heroic"
+          ]
+        }
+      }
+    },
+    "moves": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "moveId",
+          "kind",
+          "turn",
+          "optionTaken",
+          "reactionPressed",
+          "questionsAsked",
+          "vote1",
+          "vote2",
+          "shiftPercent",
+          "optionVotes",
+          "predictedMostPicked",
+          "expectedNext",
+          "certaintyMedian",
+          "reasonTags",
+          "blindSpots",
+          "whereMoved"
+        ],
+        "properties": {
+          "moveId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "action",
+              "counteraction"
+            ]
+          },
+          "turn": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "optionTaken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12,
+            "description": "Approach ID (A-D) or counteraction ID."
+          },
+          "reactionPressed": {
+            "type": "string",
+            "enum": [
+              "Executing",
+              "Influencing",
+              "Relationship Building",
+              "Strategic Thinking",
+              "None"
+            ],
+            "description": "Domain pressed by the reaction that followed this move. None when the move went to MERGE."
+          },
+          "questionsAsked": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "expectedNext",
+              "certainty",
+              "prediction"
+            ],
+            "properties": {
+              "expectedNext": {
+                "type": "boolean"
+              },
+              "certainty": {
+                "type": "boolean"
+              },
+              "prediction": {
+                "type": "boolean"
+              }
+            }
+          },
+          "vote1": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "domainSplit",
+              "topThemes",
+              "agreement"
+            ],
+            "properties": {
+              "domainSplit": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "executing",
+                  "influencing",
+                  "relationshipBuilding",
+                  "strategicThinking"
+                ],
+                "properties": {
+                  "executing": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "influencing": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "relationshipBuilding": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "strategicThinking": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                }
+              },
+              "topThemes": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "theme",
+                    "points"
+                  ],
+                  "properties": {
+                    "theme": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 30
+                    },
+                    "points": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              },
+              "agreement": {
+                "type": "string",
+                "enum": [
+                  "Strong",
+                  "Mixed",
+                  "Scattered",
+                  "Too few"
+                ]
+              }
+            }
+          },
+          "vote2": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "domainSplit",
+              "topThemes",
+              "agreement"
+            ],
+            "properties": {
+              "domainSplit": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "executing",
+                  "influencing",
+                  "relationshipBuilding",
+                  "strategicThinking"
+                ],
+                "properties": {
+                  "executing": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "influencing": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "relationshipBuilding": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "strategicThinking": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  }
+                }
+              },
+              "topThemes": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "theme",
+                    "points"
+                  ],
+                  "properties": {
+                    "theme": {
+                      "type": "string",
+                      "minLength": 2,
+                      "maxLength": 30
+                    },
+                    "points": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              },
+              "agreement": {
+                "type": "string",
+                "enum": [
+                  "Strong",
+                  "Mixed",
+                  "Scattered",
+                  "Too few"
+                ]
+              }
+            }
+          },
+          "shiftPercent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "optionVotes": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "optionId",
+                "count"
+              ],
+              "properties": {
+                "optionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "predictedMostPicked": {
+            "type": "array",
+            "maxItems": 4,
+            "description": "Empty when the prediction question was not asked.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "optionId",
+                "count"
+              ],
+              "properties": {
+                "optionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "expectedNext": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "executing",
+              "influencing",
+              "relationshipBuilding",
+              "strategicThinking"
+            ],
+            "description": "Counts. All zero when the question was not asked.",
+            "properties": {
+              "executing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "influencing": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "relationshipBuilding": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "strategicThinking": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "certaintyMedian": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "0 when not asked."
+          },
+          "reasonTags": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "customer",
+              "people",
+              "process",
+              "risk",
+              "speed",
+              "longTerm",
+              "evidence",
+              "untagged"
+            ],
+            "properties": {
+              "customer": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "people": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "process": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "risk": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "speed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "longTerm": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "evidence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "untagged": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "blindSpots": {
+            "type": "array",
+            "maxItems": 4,
+            "uniqueItems": true,
+            "description": "Domains nobody read first on vote 1. Empty when voterCount < 5.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "Executing",
+                "Influencing",
+                "Relationship Building",
+                "Strategic Thinking"
+              ]
+            }
+          },
+          "whereMoved": {
+            "type": "string",
+            "enum": [
+              "Executing",
+              "Influencing",
+              "Relationship Building",
+              "Strategic Thinking",
+              "None"
+            ],
+            "description": "Counteraction moves: the domain the Party moved toward under pressure. Action moves: None."
+          }
+        }
+      }
+    },
+    "debrief": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mostUsefulStrength"
+      ],
+      "properties": {
+        "mostUsefulStrength": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "theme",
+              "count"
+            ],
+            "properties": {
+              "theme": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 30
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "history": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sessionsInProblemSet",
+        "anchorDue",
+        "lastPressedDomains"
+      ],
+      "properties": {
+        "sessionsInProblemSet": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "anchorDue": {
+          "type": "boolean",
+          "description": "True when the quarterly anchor room is due."
+        },
+        "lastPressedDomains": {
+          "type": "array",
+          "maxItems": 3,
+          "description": "Domains pressed by the last vignettes, most recent first.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "Executing",
+              "Influencing",
+              "Relationship Building",
+              "Strategic Thinking"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

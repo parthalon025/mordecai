@@ -1,0 +1,215 @@
+import { useEffect, useRef } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Bot, CircleHelp, RefreshCw, Swords } from "lucide-react";
+import { useIsFetching } from "@tanstack/react-query";
+import { Toaster } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
+import { routes } from "@/routes";
+import { usePrefetchTeamData, useRefreshTeamData, useTeamSettings } from "@/hooks/use-team-data";
+import { todayIso } from "@/lib/development";
+import { useAppStore } from "@/lib/store";
+import { useSettledSignal } from "@/lib/settled";
+import { AgentPanel } from "@/components/strengths/agent-panel";
+import { GuildScopeBar } from "@/components/strengths/guild-scope";
+import { FunBanners } from "@/components/strengths/easter-eggs";
+import { useLogoQuips, useSecretCode } from "@/hooks/use-fun";
+import { SiteFooter } from "@/components/strengths/site-footer";
+import { WhatsNew } from "@/components/strengths/whats-new";
+import { GuildBackdrop } from "@/components/strengths/guild-badge";
+import { useScope, useTerms } from "@/hooks/use-guilds";
+import { useMe } from "@/hooks/use-directory";
+import { Avatar } from "@/components/strengths/primitives";
+import { GuildBadge } from "@/components/strengths/guild-badge";
+import { IntakeWizard } from "@/components/strengths/intake-wizard";
+import { GuildsProvider } from "@/components/strengths/guilds-provider";
+import { cn } from "@/lib/utils";
+import { useRulebookSync } from "@/hooks/use-rulebook-sync";
+import { newPagePaths } from "@/lib/versions";
+import { PresentingBanner, PresentingToggle } from "@/components/strengths/private";
+import { FocusModeLayer, FocusModeToggle, useFocusModeScope } from "@/components/strengths/focus-mode";
+
+function Shell() {
+  useRulebookSync();
+  useSettledSignal();
+  const { pathname } = useLocation();
+  const refresh = useRefreshTeamData();
+  const fetching = useIsFetching() > 0;
+  const nav = routes.filter((r) => r.label);
+  const settings = useTeamSettings();
+  const fresh = settings.data ? newPagePaths(settings.data.updatedFrom, settings.data.updatedOn, todayIso()) : new Set<string>();
+  const openAgent = useAppStore((s) => s.openAgent);
+  const setIntroOpen = useAppStore((s) => s.setIntroOpen);
+
+  // The dungeon is always dark.
+  const { guild } = useScope();
+  const terms = useTerms();
+  useSecretCode();
+  usePrefetchTeamData();
+  const onLogo = useLogoQuips();
+  const me = useMe();
+  const chromeRef = useRef<HTMLDivElement>(null);
+  // Publish the fixed top bar's height so page title rows can stick right under it.
+  useEffect(() => {
+    const el = chromeRef.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty("--chrome-h", `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // A new page starts at the top, the way a new room is described from the door.
+  // Tab changes (search params) and in-page jumps keep their place.
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [pathname]);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("dark");
+    root.style.colorScheme = "dark";
+    document.title = "Mordecai";
+  }, []);
+
+  const focusScope = useFocusModeScope();
+  return (
+    <div className="flex min-h-screen flex-col bg-background" {...focusScope}>
+      <a
+        href="#content"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground"
+      >
+        Skip to content
+      </a>
+      <div ref={chromeRef} className="sticky top-0 z-30">
+      <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-card px-4 py-2.5">
+        <button
+          type="button"
+          onClick={onLogo}
+          title="Mordecai, your game guide"
+          className="flex items-center gap-2.5 rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
+            <Swords className="size-4" />
+          </span>
+          <span className="text-lg font-black tracking-[0.18em] uppercase">Mordecai</span>
+        </button>
+        <nav aria-label="Main" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {nav.map((r, i) => {
+            const Icon = r.icon;
+            const label = r.path === "/" ? terms.Party : r.label!;
+            const isNew = fresh.has(r.path);
+            const active = r.path === "/" ? pathname === "/" : pathname === r.path || pathname.startsWith(`${r.path}/`);
+            const link = (
+              <NavLink
+                to={r.path}
+                end={r.path === "/"}
+                aria-label={isNew ? `${label}, new features` : label}
+                className={cn(
+                  "relative inline-flex shrink-0 items-center rounded-md px-2.5 py-1.5 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+                  active ? "bg-muted text-foreground shadow-[inset_0_-2px_0_var(--primary)]" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {r.path === "/" && guild ? <GuildBadge badge={guild.badge} /> : Icon && <Icon aria-hidden="true" className="size-4 shrink-0" />}
+                {active && (
+                  <span aria-hidden="true" className="ml-2 whitespace-nowrap animate-in fade-in-0 slide-in-from-left-1 duration-300 motion-reduce:animate-none">
+                    {label}
+                  </span>
+                )}
+                {isNew &&
+                  (active ? (
+                    <span aria-hidden="true" className="ml-2 rounded bg-primary px-1 py-px font-mono text-[10px] leading-none font-bold tracking-wider text-primary-foreground uppercase">
+                      New
+                    </span>
+                  ) : (
+                    <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />
+                  ))}
+              </NavLink>
+            );
+            // The open page shows its name. Others grow a pill on hover or focus that slides out OVER
+            // its neighbours (absolute, pointer-events-none), so no tab ever moves under the pointer.
+            if (active) return <span key={r.path}>{link}</span>;
+            return (
+              <span key={r.path} className="group/nav relative inline-flex shrink-0">
+                {link}
+                <span
+                  aria-hidden="true"
+                  data-nav-pill
+                  className={cn("pointer-events-none absolute top-0 z-20 inline-flex h-full max-w-9 items-center overflow-hidden rounded-md border border-transparent px-2.5 text-sm font-medium whitespace-nowrap text-foreground opacity-0 transition-[max-width,opacity,background-color,box-shadow] duration-200 ease-out group-hover/nav:max-w-60 group-hover/nav:border-border group-hover/nav:bg-popover group-hover/nav:opacity-100 group-hover/nav:shadow-md group-focus-within/nav:max-w-60 group-focus-within/nav:border-border group-focus-within/nav:bg-popover group-focus-within/nav:opacity-100 group-focus-within/nav:shadow-md motion-reduce:transition-none", i >= nav.length - 2 ? "right-0 flex-row-reverse" : "left-0")}
+                >
+                  {r.path === "/" && guild ? <GuildBadge badge={guild.badge} /> : Icon && <Icon className="size-4 shrink-0" />}
+                  <span className={i >= nav.length - 2 ? "mr-2" : "ml-2"}>{label}</span>
+                  {isNew && (
+                    <span className="ml-2 rounded bg-primary px-1 py-px font-mono text-[10px] leading-none font-bold tracking-wider text-primary-foreground uppercase">New</span>
+                  )}
+                </span>
+              </span>
+            );
+          })}
+        </nav>
+        <div className="flex flex-wrap items-center gap-2">
+          {me.data?.displayName && (
+            <span className="hidden items-center gap-2 border-r pr-3 lg:inline-flex" aria-label={`Signed in as ${me.data.displayName}`}>
+              <Avatar name={me.data.displayName} size="sm" />
+              <span className="max-w-40 truncate text-sm font-medium">{me.data.displayName}</span>
+            </span>
+          )}
+          <PresentingToggle />
+          <FocusModeToggle />
+          <Button variant="ghost" size="icon-sm" aria-label="How it works" title="How it works" onClick={() => setIntroOpen(true)}>
+            <CircleHelp aria-hidden="true" className="size-4" />
+          </Button>
+          <Button variant="outline" size="icon-sm" aria-label="Refresh" title={fetching ? "Refreshing…" : "Refresh"} onClick={() => refresh()} disabled={fetching}>
+            <RefreshCw aria-hidden="true" className={cn("size-4", fetching && "animate-spin")} />
+          </Button>
+          <Button size="sm" onClick={() => openAgent()}>
+            <Bot aria-hidden="true" className="size-4" />
+            Ask Gestalt
+          </Button>
+        </div>
+      </header>
+      <PresentingBanner />
+      <FocusModeLayer />
+      <div className="bg-background">
+        <GuildScopeBar />
+      </div>
+      </div>
+      <main className="relative flex flex-1 flex-col">
+        {guild && <GuildBackdrop badge={guild.badge} />}
+
+        {/* A plain CSS fade on page change (cheaper than a JS animation; respects reduced motion). */}
+        <div
+          key={pathname}
+          id="content"
+          tabIndex={-1}
+          className="relative z-10 flex-1 outline-none animate-in fade-in slide-in-from-bottom-1 duration-150 motion-reduce:animate-none"
+        >
+          <Outlet />
+        </div>
+      </main>
+      <SiteFooter />
+      <AgentPanel />
+      <WhatsNew />
+      <FunBanners />
+      <IntakeWizard />
+      <Toaster
+        theme="dark"
+        toastOptions={{
+          classNames: {
+            toast: "font-mono border-l-4 border-l-primary",
+            title: "uppercase tracking-wide",
+          },
+        }}
+      />
+    </div>
+  );
+}
+
+/** The app frame. Guilds are worked out once here and shared with every page. */
+export function AppShell() {
+  return (
+    <GuildsProvider>
+      <Shell />
+    </GuildsProvider>
+  );
+}
+
+export default AppShell;

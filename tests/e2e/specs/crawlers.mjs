@@ -1,0 +1,262 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export const covers = [
+  "src/lib/ranks.ts",
+  "src/lib/report-import.ts",
+  "src/lib/ingest/*.ts",
+  "src/components/strengths/rank-fixer.tsx",
+  "src/lib/report-sections.ts",
+  "src/lib/theme-parse.ts",
+  "src/lib/insights-store.ts",
+  "src/lib/badge-image.ts",
+  "src/lib/roster-write.ts",
+  "src/components/strengths/profile-dialog.tsx",
+  "src/lib/crawler-intake.ts",
+  "src/components/strengths/person-insights.tsx",
+  "src/components/strengths/team-insights.tsx",
+  "src/components/strengths/crawler-depth.tsx",
+  "src/pages/person.tsx",
+  "src/pages/home.tsx",
+  "src/pages/partnerships.tsx",
+  "src/pages/tactics.tsx",
+];
+
+export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, OUT, HERE, LOAD_MS }) {
+await step("Add crawler: import a Gallup report PDF", async () => {
+  const r = await open("?variant=raw");
+  const { app, page } = r;
+  const FX = path.join(HERE, "fixtures") + "/";
+  await partyReady(app);
+  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
+  let dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await dlg.waitFor();
+  // not a report
+  await dlg.locator('input[type="file"]').setInputFiles(FX + "budget.pdf");
+  await dlg.getByText(/No CliftonStrengths themes found in this PDF/).waitFor({ timeout: 20000 });
+  check(true, "non-report PDF rejected with a clear message");
+  // Top 5 report
+  await dlg.locator('input[type="file"]').setInputFiles(FX + "Park-Jordan-SF_TOP_5.pdf");
+  await dlg.getByText("Park-Jordan-SF_TOP_5.pdf").waitFor({ timeout: 20000 });
+  check((await dlg.getByLabel("Name").inputValue()) === "Jordan Park", "name filled from the report");
+  check(await dlg.getByText(/5 themes found/).isVisible(), "5 themes found");
+  check(!(await dlg.getByText(/No CliftonStrengths themes found/).count()), "earlier error cleared");
+  check(!(await dlg.getByLabel(/Or type or paste themes/).count()), "manual box hidden while a report is attached");
+  await dlg.getByLabel(/agreed to share these results/).click();
+  await dlg.getByRole("button", { name: "Add to party" }).click();
+  await app.getByRole("heading", { name: "Jordan Park", level: 1 }).waitFor({ timeout: LOAD_MS });
+  let roster = JSON.parse((await state(page)).files["/Team Strengths Tracker/roster.json"]);
+  const j = roster.people.find((p) => p.name === "Jordan Park");
+  check(j && j.themes.map((t) => t.theme).join(",") === "Achiever,Relator,Focus,Learner,Arranger", `Top 5 order saved (${j && j.themes.map((t) => t.theme).join(",")})`);
+  check(j && j.dominantDomain === "Executing", "dominant domain from the report");
+  check(j && /^\d{4}-\d{2}-\d{2}$/.test(j.sharedWithConsent || ""), "consent date saved");
+  check(await app.getByText(/Shared with consent/).isVisible(), "consent shown on the crawler page");
+  check(await app.getByText("Top 5 only").isVisible(), "Top 5 only badge");
+  await app.getByRole("button", { name: "Ask for All 34" }).click();
+  const a34 = app.getByRole("dialog", { name: /Ask Jordan for their full 34/ });
+  check((await a34.getByLabel("To", { exact: true }).inputValue()) === "jordan.park@contoso.com", "All 34 request addressed from Entra ID");
+  await a34.getByRole("button", { name: "Cancel" }).click();
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
+  const cov = app.locator("section", { has: app.getByRole("heading", { name: /^Level/ }) });
+  await cov.getByText(/Top 5 only · 1/).waitFor({ timeout: 15000 });
+  check(await cov.getByRole("button", { name: "Ask 1 for All 34" }).isVisible(), "Top 5-only group with bulk request");
+  // All 34 report; typed name is kept, removing the file brings the manual box back
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
+  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
+  dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await dlg.getByLabel("Name").fill("Samuel Okafor");
+  await dlg.locator('input[type="file"]').setInputFiles(FX + "Okafor-Sam-ALL_34.pdf");
+  await dlg.getByText(/34 themes found/).waitFor({ timeout: 20000 });
+  await dlg.getByRole("button", { name: "Remove imported report" }).click();
+  check(await dlg.getByLabel(/Or type or paste themes/).isVisible(), "manual entry returns after removing the file");
+  await dlg.locator('input[type="file"]').setInputFiles(FX + "Okafor-Sam-ALL_34.pdf");
+  await dlg.getByText(/34 themes found/).waitFor({ timeout: 20000 });
+  await dlg.getByLabel(/agreed to share these results/).click();
+  await dlg.getByRole("button", { name: "Add to party" }).click();
+  await app.getByRole("heading", { name: "Samuel Okafor", level: 1 }).waitFor({ timeout: LOAD_MS });
+  roster = JSON.parse((await state(page)).files["/Team Strengths Tracker/roster.json"]);
+  const sm = roster.people.find((p) => p.name === "Samuel Okafor");
+  const want = JSON.parse(fs.readFileSync(FX + "all34-order.json", "utf8"));
+  check(sm && sm.themes.length === 34 && sm.themes.map((t) => t.theme).join(",") === want.join(","), "all 34 saved in report order");
+  check(sm && sm.dominantDomain === "Strategic Thinking", "All 34 dominant domain");
+  await r.ctx.close();
+});
+
+await step("Insights: report text, 1:1 prep, team insights, team stage", async () => {
+  const r = await open("?variant=raw");
+  const { app, page } = r;
+  const FX = path.join(HERE, "fixtures") + "/";
+  await partyReady(app);
+  // Team insights
+  const ti = app.locator("section", { has: app.getByRole("heading", { name: "Party insights" }) });
+  await ti.waitFor();
+  const over = ti.locator("div", { has: app.getByRole("heading", { name: "Overused strengths" }) }).last();
+  check(/Learner\s*3 of 4/.test((await over.innerText()).replace(/\n/g, " ")), "shared theme flagged (Learner 3 of 4)");
+  check(await ti.getByText(/Learning for its own sake/).isVisible(), "risk prompt for the shared theme");
+  check(await ti.getByText(/Admit one of your own mistakes/).isVisible(), "psychological safety prompts");
+  check(await ti.getByText(/Themes no one has in their top 10/).isVisible(), "blind-spot themes listed");
+  // Team stage
+  await ti.getByRole("combobox", { name: "Party stage" }).click();
+  await app.getByRole("option", { name: "Storming" }).click();
+  await ti.getByText(/Treat conflict as normal/).waitFor({ timeout: 15000 });
+  check(/Marcus/.test(await ti.innerText()), "lean-on people for the stage");
+  await waitFor(page, (x) => JSON.parse(x.files["/Team Strengths Tracker/team-settings.json"] || "{}").stage === "storming", "team stage saved");
+  let st = await state(page);
+  check(true, "team stage saved");
+  // Import All 34 with personal sections
+  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
+  const dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await dlg.locator('input[type="file"]').setInputFiles(FX + "Okafor-Sam-ALL_34.pdf");
+  await dlg.getByText(/personal insights for 2 themes/).waitFor({ timeout: 20000 });
+  await dlg.getByLabel(/agreed to share these results/).click();
+  await dlg.getByRole("button", { name: "Add to party" }).click();
+  await app.getByRole("heading", { name: "Sam Okafor", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await waitFor(page, (s) => /sam okafor/.test(s.files["/Team Strengths Tracker/report-insights.json"] || ""), "report insights saved", 15000).catch(() => {});
+  st = await state(page);
+  const ins = JSON.parse(st.files["/Team Strengths Tracker/report-insights.json"] || "{}");
+  const sam = ins.people && ins.people["sam okafor"];
+  check(sam && sam.themes.Strategic && /three routes/.test(sam.themes.Strategic.unique), "personal report text saved separately");
+  const rosterNow = JSON.parse(st.files["/Team Strengths Tracker/roster.json"]);
+  check(!JSON.stringify(rosterNow).includes("three routes"), "report text kept out of Gestalt's roster");
+  const words = app.locator("section", { has: app.getByRole("heading", { name: /In Sam's words/ }) });
+  await words.getByRole("button", { name: /Strategic/ }).click();
+  check(await words.getByText(/sketches three routes/).isVisible(), "personal 'why it's unique' shown");
+  check(await app.getByRole("table").getByText("You weigh alternative paths fast and pick the best one.").isVisible(), "Claim it uses their own report");
+  // 1:1 prep
+  const prep = app.locator("section", { has: app.getByRole("heading", { name: /Duel prep \(1:1\)/ }) });
+  await prep.getByText(/Style: Directing/).waitFor({ timeout: 15000 }).catch(() => {});
+  check(await prep.getByText(/Style: Directing/).isVisible(), "leadership style suggested (no quest yet)");
+  check(await prep.getByText(/Give them the problem, not the solution/).isVisible(), "motivation moves for their domain");
+  check(await prep.getByText("You weigh alternative paths fast and pick the best one.").isVisible(), "their-report excerpt in prep");
+  await prep.getByRole("button", { name: "Email to me" }).click();
+  const em = app.getByRole("dialog", { name: /Email yourself the duel prep \(1:1\)/ });
+  check((await em.getByLabel("To", { exact: true }).inputValue()) === "dana.whitfield@contoso.com", "prep goes to the signed-in manager");
+  await em.getByRole("button", { name: "Send" }).click();
+  await waitFor(page, (x) => x.emails.some((e) => /Duel prep \(1:1\): Sam Okafor/.test(e.Subject)), "prep email");
+  const pe = (await state(page)).emails.find((e) => /Duel prep \(1:1\)/.test(e.Subject));
+  check(/Motivate/.test(pe.Body) && /Watch for/.test(pe.Body), "prep email content");
+  await settled(page);
+  const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), prep.getByRole("button", { name: "Download prep" }).click()]);
+  const f = path.join(OUT, dl.suggestedFilename());
+  await dl.saveAs(f);
+  check(fs.readFileSync(f).subarray(0, 5).toString() === "%PDF-" && dl.suggestedFilename() === "Duel prep (1-1) Sam Okafor.pdf", `prep PDF downloads (${dl.suggestedFilename()})`);
+  // You and them, not in roster yet
+  const lens = app.locator("section", { has: app.getByRole("heading", { name: /You and Sam/ }) });
+  check(await lens.getByRole("button", { name: "Add my profile" }).isVisible(), "prompt to add the manager's own profile");
+  await shot(page, "08-insights-person");
+  await r.ctx.close();
+});
+
+await step("You and them: manager in the roster", async () => {
+  const r = await open("?variant=raw&meAs=avery");
+  const { app } = r;
+  await partyReady(app);
+  await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Priya Shah" }).click();
+  const lens = app.locator("section", { has: app.getByRole("heading", { name: /You and Priya/ }) });
+  await lens.getByText(/You want it done; they want it seen/).waitFor({ timeout: 20000 });
+  check(true, "domain-pair tip (Executing manager, Influencing report)");
+  check(/Relator|Analytical|Focus/.test(await lens.innerText()), "common ground listed");
+  await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Avery Brooks" }).click().catch(() => {});
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
+  await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Avery Brooks" }).click();
+  await app.getByText(/This is your profile/).waitFor({ timeout: 15000 });
+  check(true, "own profile recognized");
+  await r.ctx.close();
+});
+
+await step("Add crawler: an image upload points to Gestalt", async () => {
+  const { app, page } = await open("?variant=raw");
+  await partyReady(app);
+  // 1x1 transparent PNG written outside the app folder
+  const png = path.join(OUT, "report-picture.png");
+  fs.writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"));
+  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
+  const dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await dlg.waitFor();
+  await dlg.locator('input[type="file"]').setInputFiles(png);
+  const alert = dlg.getByRole("alert");
+  await alert.getByText(/can't read pictures of a report/).waitFor({ timeout: 20000 });
+  check(await alert.getByText(/attach the image in a Gestalt chat/).isVisible(), "image: says what to ask Gestalt");
+  check(!/team/i.test(await alert.innerText()), "image: never says team");
+  await alert.getByRole("button", { name: "Copy details" }).click();
+  const copied = await alert.getByLabel(/Select and copy these details/).inputValue();
+  check(/"errorClass": "image"/.test(copied), "image: details name the class");
+  check(!/iVBOR|PNG/.test(copied), "image: details hold no image content");
+});
+await step("Add crawler: import issues never dead-end", async () => {
+  const { app, page, ctx } = await open("?variant=raw");
+  const FX = path.join(HERE, "fixtures") + "/";
+  await partyReady(app);
+  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
+  const dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await dlg.waitFor();
+  // Sensitivity-labeled copy: plain message, the ways forward, never a hint to touch the label.
+  await dlg.locator('input[type="file"]').setInputFiles(FX + "protected-label.pdf");
+  const alert = dlg.getByRole("alert");
+  await alert.getByText(/has a Microsoft sensitivity label that locks its content/).waitFor({ timeout: 20000 });
+  check(await alert.getByText(/download the report again from Gallup's site/).isVisible(), "protected: suggests a fresh download from Gallup");
+  check(!/remov|downgrad|your label/i.test(await alert.innerText()), "protected: never suggests changing the label");
+  check(!(await dlg.getByText(/scan/i).count()), "protected is not called a scan");
+  // The preview host blocks the clipboard, so the details show for copying by hand.
+  await alert.getByRole("button", { name: "Copy details" }).click();
+  const details = alert.getByLabel(/Select and copy these details/);
+  await details.waitFor({ timeout: 10000 });
+  const copied = await details.inputValue();
+  check(/"errorClass": "protected"/.test(copied) && /"fileNamePattern": "x-x\.pdf"/.test(copied), "details name the class");
+  check(!/Achiever|Reyes|This PDF file/.test(copied), "details hold nothing personal or from the report");
+  // Enter Top 5 by hand
+  await alert.getByRole("button", { name: "Enter the order by hand" }).click();
+  const fixer = dlg.getByRole("group", { name: "Rank order" });
+  const top5 = ["Achiever", "Relator", "Focus", "Learner", "Arranger"];
+  for (const [i, t] of top5.entries()) await fixer.getByLabel(`Rank ${i + 1}`, { exact: true }).selectOption(t);
+  check(await fixer.getByText("5 of 5 placed").isVisible(), "manual Top 5 placed");
+  await dlg.getByLabel("Name").fill("Lee Manual");
+  await dlg.getByLabel(/agreed to share these results/).click();
+  await dlg.getByRole("button", { name: "Add to party" }).click();
+  await app.getByRole("heading", { name: "Lee Manual", level: 1 }).waitFor({ timeout: LOAD_MS });
+  let roster = JSON.parse((await state(page)).files["/Team Strengths Tracker/roster.json"]);
+  const lee = roster.people.find((p) => p.name === "Lee Manual");
+  check(lee && lee.themes.map((t) => t.theme).join(",") === top5.join(","), "manual order saved");
+  // Partial All 34: found ranks are kept, the manager places the missing ones.
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
+  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
+  const d2 = app.getByRole("dialog", { name: /Add a crawler/ });
+  await d2.locator('input[type="file"]').setInputFiles(FX + "Reyes-Ana-ALL_34.pdf");
+  await d2.getByText(/32 of 34 ranks read/).waitFor({ timeout: 20000 });
+  const f2 = d2.getByRole("group", { name: "Rank order" });
+  check(await f2.getByText("32 of 34 placed").isVisible(), "partial: found ranks pre-placed");
+  const want = JSON.parse(fs.readFileSync(FX + "all34-order.json", "utf8"));
+  await f2.getByLabel("Rank 12", { exact: true }).selectOption(want[11]);
+  await f2.getByLabel("Rank 20", { exact: true }).selectOption(want[19]);
+  check(await d2.getByText(/34 themes found/).isVisible(), "partial fixed: 34 themes");
+  await d2.getByLabel(/agreed to share these results/).click();
+  await d2.getByRole("button", { name: "Add to party" }).click();
+  await app.getByRole("heading", { name: "Ana Reyes", level: 1 }).waitFor({ timeout: LOAD_MS });
+  roster = JSON.parse((await state(page)).files["/Team Strengths Tracker/roster.json"]);
+  const ana = roster.people.find((p) => p.name === "Ana Reyes");
+  check(ana && ana.themes.map((t) => t.theme).join(",") === want.join(","), "partial fixed: all 34 saved in order");
+  await ctx.close();
+});
+
+await step("Add crawler: typed themes are checked, not silently dropped", async () => {
+  const { app, page, ctx } = await open("?variant=raw");
+  await partyReady(app);
+  await app.getByRole("button", { name: "Add crawler" }).click();
+  const dlg = app.getByRole("dialog");
+  await dlg.getByLabel("Name").fill("Robin Typo");
+  await dlg.getByLabel(/Or type or paste themes/).fill("Achiever, Strategy, Focuss, Woo, banana, woo");
+  await dlg.getByText(/"Strategy" isn't a CliftonStrengths theme\. Did you mean Strategic\?/).waitFor({ timeout: 10000 });
+  check(await dlg.getByText("2 themes found", { exact: false }).isVisible(), "preview shows what will actually be saved");
+  await dlg.getByRole("button", { name: "Use Strategic" }).click();
+  await dlg.getByRole("button", { name: "Use Focus" }).click();
+  check((await dlg.getByLabel(/Or type or paste themes/).inputValue()) === "Achiever, Strategic, Focus, Woo, banana, woo", "fixes replace the word where it was typed");
+  check(await dlg.getByText("4 themes found", { exact: false }).isVisible(), "fixed themes now count");
+  await dlg.getByLabel(/agreed to share these results/).click();
+  await dlg.getByRole("button", { name: "Add to party" }).click();
+  await app.getByRole("heading", { name: "Robin Typo", level: 1 }).waitFor({ timeout: LOAD_MS });
+  const r = JSON.parse((await state(page)).files["/Team Strengths Tracker/roster.json"]);
+  const robin = r.people.find((p) => p.name === "Robin Typo");
+  check(robin && robin.themes.map((t) => t.theme).join(",") === "Achiever,Strategic,Focus,Woo", `saved ranking matches the fixed list (${robin && robin.themes.map((t) => t.theme).join(",")})`);
+  await ctx.close();
+});
+}

@@ -1,0 +1,3 @@
+# SharePoint setup is guided, not automated, because of data policy
+
+In this organization, data policy blocks the SharePoint connector's "Send an HTTP request" and "Grant access" actions, and no other action can create lists, add columns, change list settings or set permissions. So the Loadouts list and the shared Bestiary list are created by people following steps in Mordecai. Mordecai checks the columns it can read, and asks the manager to confirm each setting it can't: item-level read, item-level create and edit, broken permission inheritance with Contribute rather than Edit for voters, and that only the user is an owner. If the policy changes, this can become automatic. Until then, don't add code that tries to create lists or set permissions.

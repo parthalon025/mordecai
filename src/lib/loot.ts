@@ -1,0 +1,314 @@
+import { mutateJson, readJson } from "@/lib/drive";
+import { THEME_DOMAIN, type Person } from "@/lib/roster";
+
+// Loot boxes (Gestalt's suggestions). Gestalt, the Copilot Studio agent, drops
+// suggestions into gestalt-loot.json in the manager's OneDrive. Mordecai shows
+// them where they belong; the manager claims or tosses each one, and those
+// decisions go to loot-claims.json. Each side writes only its own file, so the
+// two never overwrite each other. Everything here is private to the manager.
+//
+// Gestalt's file is untrusted input: every field is checked, trimmed and
+// capped, names must match the roster, and the text only ever shows as text.
+
+export const LOOT_PATH = "/Team Strengths Tracker/gestalt-loot.json";
+export const CLAIMS_PATH = "/Team Strengths Tracker/loot-claims.json";
+
+export const LOOT_LIMITS = { title: 90, text: 600, boxes: 300, idLength: 80 } as const;
+
+export type LootKind = "insight" | "synergy" | "tactic" | "quest" | "alliance" | "duel" | "recognition";
+export type Rarity = "bronze" | "silver" | "gold" | "legendary";
+export type SheetPlace = "lead" | "grow" | "duel";
+
+export interface LootKindInfo {
+  id: LootKind;
+  label: string;
+  /** What it is, for Gestalt and the handbook. */
+  means: string;
+  /** Where it shows on a crawler's sheet. */
+  place: SheetPlace;
+  claim: string;
+  /** What claiming does. */
+  claimDoes: string;
+}
+
+export const LOOT_KINDS: LootKindInfo[] = [
+  { id: "insight", label: "Insight", means: "Something worth knowing about how they tend to work.", place: "lead", claim: "Keep", claimDoes: "Keeps it on their sheet." },
+  { id: "synergy", label: "Synergy", means: "How two strengths work together, in one crawler or between crawlers.", place: "lead", claim: "Keep", claimDoes: "Keeps it on their sheet." },
+  { id: "tactic", label: "Tactic", means: "A specific way to lead them in a situation.", place: "lead", claim: "Keep", claimDoes: "Keeps it on their sheet." },
+  { id: "quest", label: "Quest idea", means: "A growth goal they could lead with one of their top themes.", place: "grow", claim: "Start as quest", claimDoes: "Opens their quest with the idea filled in; it's claimed when you save." },
+  { id: "alliance", label: "Alliance idea", means: "Two crawlers who could partner, and why.", place: "grow", claim: "Form alliance", claimDoes: "Records the alliance in the roster." },
+  { id: "duel", label: "Duel (1:1) question", means: "A question to ask in your next duel (1:1).", place: "duel", claim: "Add to next duel", claimDoes: "Lists it for your next duel until you log one." },
+  { id: "recognition", label: "Recognition idea", means: "A way to recognize them that fits their strengths.", place: "duel", claim: "Plan it", claimDoes: "Lists it until you log a recognition." },
+];
+
+export const KIND: Record<LootKind, LootKindInfo> = Object.fromEntries(LOOT_KINDS.map((k) => [k.id, k])) as Record<LootKind, LootKindInfo>;
+
+export interface RarityInfo {
+  id: Rarity;
+  label: string;
+  rule: string;
+}
+
+/** Rarity comes from what a box is, never from what Gestalt says it is. */
+export const RARITIES: RarityInfo[] = [
+  { id: "legendary", label: "Legendary", rule: "About two or more crawlers, or the whole party." },
+  { id: "gold", label: "Gold", rule: "A quest idea for one crawler." },
+  { id: "silver", label: "Silver", rule: "Something to do with one crawler this week: a duel (1:1) question, a recognition idea or a tactic." },
+  { id: "bronze", label: "Bronze", rule: "Something to know about one crawler: an insight or a synergy." },
+];
+
+export function rarityOf(kind: LootKind, about: string[]): Rarity {
+  if (about.length !== 1) return "legendary";
+  if (kind === "quest") return "gold";
+  if (kind === "duel" || kind === "recognition" || kind === "tactic") return "silver";
+  return "bronze";
+}
+
+export const PRINCIPLE_IDS = ["clarity", "energy", "success"] as const;
+export type LootPrinciple = (typeof PRINCIPLE_IDS)[number];
+
+export interface LootBox {
+  id: string;
+  /** yyyy-MM-dd, or "" if Gestalt didn't say. */
+  created: string;
+  /** Crawler names exactly as in the roster. Empty means the whole party. */
+  about: string[];
+  kind: LootKind;
+  title: string;
+  text: string;
+  themes: string[];
+  principle: LootPrinciple | "";
+  rarity: Rarity;
+}
+
+export interface LootFile {
+  boxes: LootBox[];
+  /** Boxes left out: about crawlers who aren't in the party, or unreadable. */
+  skipped: number;
+}
+
+/* ---------- Reading Gestalt's file ---------- */
+
+const PARTY_WORDS = new Set(["party", "everyone", "all", "whole party", "the party"]);
+
+const KIND_ALIASES: Record<string, LootKind> = {
+  insight: "insight",
+  observation: "insight",
+  synergy: "synergy",
+  combo: "synergy",
+  tactic: "tactic",
+  tip: "tactic",
+  quest: "quest",
+  goal: "quest",
+  alliance: "alliance",
+  pairing: "alliance",
+  partnership: "alliance",
+  duel: "duel",
+  question: "duel",
+  "1:1": "duel",
+  recognition: "recognition",
+  recognize: "recognition",
+};
+
+// Control characters, zero-width marks and text-direction overrides never show.
+const unsafe = (c: number) => c < 9 || (c > 10 && c < 32) || c === 127 || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
+
+/** Plain, single-spaced text: no control characters, no markdown markers, no links. */
+export function cleanText(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  const t = Array.from(v)
+    .filter((ch) => !unsafe(ch.codePointAt(0)!))
+    .join("")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__|`)/g, "")
+    .replace(/^\s*(#{1,6}|[-*•])\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+const isoDay = (v: unknown): string => {
+  if (typeof v !== "string") return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v.trim());
+  if (!m) return "";
+  const d = new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!));
+  return d.getUTCFullYear() === +m[1]! && d.getUTCMonth() === +m[2]! - 1 && d.getUTCDate() === +m[3]! ? m[0] : "";
+};
+
+// Stable id for a box without a usable one, so a claim sticks to the same box.
+function derivedId(parts: string[]): string {
+  let h = 0x811c9dc5;
+  const s = parts.join("\u0001");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `auto-${(h >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+const THEME_BY_LOWER: Record<string, string> = Object.fromEntries(Object.keys(THEME_DOMAIN).map((t) => [t.toLowerCase(), t]));
+
+/** Gestalt's boxes, checked against the party. Newest first. */
+export function parseLoot(raw: unknown, people: Person[]): LootFile {
+  const list: unknown[] = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object"
+      ? (["boxes", "loot", "suggestions", "items"].map((k) => (raw as Record<string, unknown>)[k]).find(Array.isArray) as unknown[] | undefined) ?? []
+      : [];
+  const names = new Map(people.map((p) => [p.name.trim().toLowerCase(), p.name]));
+  const seen = new Set<string>();
+  const boxes: { box: LootBox; order: number }[] = [];
+  let skipped = 0;
+  list.forEach((entry, order) => {
+    if (!entry || typeof entry !== "object") {
+      skipped++;
+      return;
+    }
+    const o = entry as Record<string, unknown>;
+    const text = cleanText(o.text ?? o.detail ?? o.body ?? o.suggestion, LOOT_LIMITS.text);
+    if (!text) {
+      skipped++;
+      return;
+    }
+    const kindRaw = typeof o.kind === "string" ? o.kind.trim().toLowerCase() : typeof o.type === "string" ? o.type.trim().toLowerCase() : "";
+    const kind: LootKind = KIND_ALIASES[kindRaw] ?? "insight";
+
+    const aboutRaw = o.about ?? o.crawlers ?? o.people ?? o.names ?? o.crawler ?? o.person;
+    const asked = (Array.isArray(aboutRaw) ? aboutRaw : typeof aboutRaw === "string" ? [aboutRaw] : []).filter((n): n is string => typeof n === "string" && !!n.trim());
+    const partyWide = asked.length === 0 || asked.some((n) => PARTY_WORDS.has(n.trim().toLowerCase()));
+    const about = partyWide ? [] : [...new Set(asked.map((n) => names.get(n.trim().toLowerCase())).filter((n): n is string => !!n))];
+    // Boxes about people who aren't in the party (any more) stay out.
+    if (!partyWide && about.length === 0) {
+      skipped++;
+      return;
+    }
+    if (kind === "alliance" && about.length !== 2) {
+      skipped++;
+      return;
+    }
+    const title = cleanText(o.title ?? o.name ?? o.headline, LOOT_LIMITS.title) || cleanText(text.split(/(?<=[.!?])\s/)[0], LOOT_LIMITS.title);
+    const themes = [
+      ...new Set(
+        (Array.isArray(o.themes) ? o.themes : typeof o.themes === "string" ? o.themes.split(",") : [])
+          .map((t) => (typeof t === "string" ? THEME_BY_LOWER[t.trim().toLowerCase()] : undefined))
+          .filter((t): t is string => !!t),
+      ),
+    ].slice(0, 6);
+    const pr = typeof o.principle === "string" ? o.principle.trim().toLowerCase() : "";
+    const principle = (PRINCIPLE_IDS as readonly string[]).find((id) => pr === id || pr.includes(id)) as LootPrinciple | undefined;
+    const created = isoDay(o.created ?? o.date ?? o.createdOn);
+
+    let id = typeof o.id === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(o.id.trim()) ? o.id.trim() : "";
+    if (!id || seen.has(id)) id = derivedId([kind, about.join("|"), title, text, created]);
+    while (seen.has(id)) id = `${id}-${order}`;
+    seen.add(id);
+
+    boxes.push({ box: { id, created, about, kind, title, text, themes, principle: principle ?? "", rarity: rarityOf(kind, about) }, order });
+  });
+  // Newest first: by date, then later in the file.
+  boxes.sort((a, b) => (b.box.created || "").localeCompare(a.box.created || "") || b.order - a.order);
+  const kept = boxes.slice(0, LOOT_LIMITS.boxes);
+  skipped += boxes.length - kept.length;
+  return { boxes: kept.map((x) => x.box), skipped };
+}
+
+export async function fetchLootRaw(): Promise<unknown> {
+  return readJson<unknown>(LOOT_PATH, { boxes: [] });
+}
+
+/* ---------- The manager's decisions ---------- */
+
+export type ClaimStatus = "claimed" | "tossed";
+
+export interface Claim {
+  status: ClaimStatus;
+  /** yyyy-MM-dd */
+  on: string;
+}
+
+export type Claims = Record<string, Claim>;
+
+function normalizeClaims(raw: unknown): Claims {
+  const out: Claims = {};
+  const src = raw && typeof raw === "object" ? (raw as Record<string, unknown>).claims : undefined;
+  if (!src || typeof src !== "object") return out;
+  for (const [id, v] of Object.entries(src as Record<string, unknown>)) {
+    if (!v || typeof v !== "object") continue;
+    const c = v as Record<string, unknown>;
+    if ((c.status === "claimed" || c.status === "tossed") && typeof c.on === "string") out[id] = { status: c.status, on: isoDay(c.on) };
+  }
+  return out;
+}
+
+export async function fetchClaims(): Promise<Claims> {
+  return normalizeClaims(await readJson<unknown>(CLAIMS_PATH, {}));
+}
+
+/** Set or clear (null) the decision on one box. */
+export function setClaim(id: string, claim: Claim | null): Promise<void> {
+  return mutateJson<Record<string, unknown>>(CLAIMS_PATH, { version: 1, claims: {} }, (cur) => {
+    const claims = { ...normalizeClaims(cur) };
+    if (claim) claims[id] = claim;
+    else delete claims[id];
+    return { ...cur, version: 1, claims };
+  });
+}
+
+/* ---------- What to show where ---------- */
+
+export interface LootView {
+  /** Unopened: not yet claimed or tossed. */
+  fresh: LootBox[];
+  /** Claimed and still useful: kept insights, a duel question before the next duel, a recognition still to give. */
+  kept: (LootBox & { claimedOn: string })[];
+}
+
+export interface LootContext {
+  /** Last duel note date per crawler (yyyy-MM-dd). */
+  lastDuel: (name: string) => string;
+  /** Last recognition date per crawler (yyyy-MM-dd). */
+  lastRecognition: (name: string) => string;
+}
+
+/** Whether a claimed box still belongs on screen. */
+function stillUseful(b: LootBox, on: string, ctx: LootContext): boolean {
+  if (b.kind === "quest" || b.kind === "alliance") return false;
+  if (b.kind === "duel") return b.about.some((n) => !(ctx.lastDuel(n) >= on));
+  if (b.kind === "recognition") return b.about.some((n) => !(ctx.lastRecognition(n) >= on));
+  return true;
+}
+
+/**
+ * Boxes for one place. `person` limits it to boxes about them; without it,
+ * `inScope` limits party-wide views to the crawlers on screen.
+ */
+export function lootView(
+  boxes: LootBox[],
+  claims: Claims,
+  ctx: LootContext,
+  opts: { person?: string; kinds?: LootKind[]; inScope?: (name: string) => boolean; partyWideOnly?: boolean },
+): LootView {
+  const fits = (b: LootBox) => {
+    if (opts.kinds && !opts.kinds.includes(b.kind)) return false;
+    if (opts.person) return b.about.includes(opts.person);
+    if (opts.partyWideOnly) return b.about.length === 0;
+    return b.about.length === 0 || !opts.inScope || b.about.some(opts.inScope);
+  };
+  const fresh: LootBox[] = [];
+  const kept: (LootBox & { claimedOn: string })[] = [];
+  for (const b of boxes) {
+    if (!fits(b)) continue;
+    const c = claims[b.id];
+    if (!c) fresh.push(b);
+    else if (c.status === "claimed" && stillUseful(b, c.on, ctx)) kept.push({ ...b, claimedOn: c.on });
+  }
+  return { fresh, kept };
+}
+
+/** The theme to lead a quest idea with: the first one it names from their top 10. */
+export function questLeadTheme(b: LootBox, p: Person): string {
+  return b.themes.find((t) => p.themes.some((x) => x.theme === t && x.rank <= 10)) ?? "";
+}

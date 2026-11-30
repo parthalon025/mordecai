@@ -1,0 +1,353 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mordecai.raid/1",
+  "title": "Mordecai Raid (mordecai.raid/1) x1.1",
+  "description": "Shape only. Tree rules (one line out, forward only, max 3 reactions per move, neglected domain, end early only after a Turn 1 reaction, ID references, wording lint) are checked by the Mordecai validator, not by this schema. Basic keywords only, so Copilot Studio structured output accepts it. x1.1: category is an enum of the 8 RoomCategory IDs in src/lib/boss-types.ts (labels in src/lib/boss-content.ts CATEGORY_LABEL).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "room",
+    "approaches",
+    "reactions",
+    "counteractions",
+    "merge",
+    "contingencyInjects"
+  ],
+  "properties": {
+    "format": {
+      "type": "string",
+      "enum": [
+        "mordecai.raid/1"
+      ]
+    },
+    "room": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "category",
+        "pressures",
+        "scenario",
+        "involved",
+        "stakes",
+        "success",
+        "constraints"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "customer-escalation",
+            "renewal-and-growth",
+            "planning-and-priorities",
+            "change-and-adoption",
+            "conflict-and-alignment",
+            "delivery-under-pressure",
+            "people-and-growth",
+            "ethics-and-trust"
+          ],
+          "description": "One of the 8 Boss Room categories (RoomCategory IDs). Labels: Customer escalation, Renewal and growth, Planning and priorities, Change and adoption, Conflict and alignment, Delivery under pressure, People and growth, Ethics and trust."
+        },
+        "pressures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "time",
+              "ambiguity",
+              "conflict",
+              "resources",
+              "failure",
+              "opportunity",
+              "ethics",
+              "change"
+            ]
+          }
+        },
+        "scenario": {
+          "type": "string",
+          "minLength": 200,
+          "maxLength": 900,
+          "description": "60-120 words, concrete, ends at a clear decision point. No real names."
+        },
+        "involved": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Roles only, no names."
+        },
+        "stakes": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "success": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "constraints": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        }
+      }
+    },
+    "approaches": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Exactly one approach per domain. The domain is hidden from voters.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "domain",
+          "text",
+          "goesTo"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ]
+          },
+          "domain": {
+            "type": "string",
+            "enum": [
+              "Executing",
+              "Influencing",
+              "Relationship Building",
+              "Strategic Thinking"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 40,
+            "maxLength": 300
+          },
+          "goesTo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12,
+            "description": "ID of a Turn 1 reaction."
+          }
+        }
+      }
+    },
+    "reactions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "description": "Turn 1: at most 3. Turn 2: at most 3 per counteraction move. Turn 1 needs normal and heroic. Turn 2 has one version (heroic is an empty string) unless the owner decides otherwise.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "turn",
+          "presses",
+          "source",
+          "normal",
+          "heroic"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12
+          },
+          "turn": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "presses": {
+            "type": "string",
+            "enum": [
+              "Executing",
+              "Influencing",
+              "Relationship Building",
+              "Strategic Thinking"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "Email",
+              "Phone call",
+              "Message",
+              "Meeting",
+              "Ticket",
+              "Report",
+              "In person",
+              "News"
+            ]
+          },
+          "normal": {
+            "type": "string",
+            "minLength": 40,
+            "maxLength": 500,
+            "description": "A plausible response from the other people in the situation."
+          },
+          "heroic": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 500,
+            "description": "The response that hurts the chosen approach most, as if the other side knows the move. Used on reruns."
+          }
+        }
+      }
+    },
+    "counteractions": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 48,
+      "description": "Each reaction is followed by a counteraction vote with 4 options, one per domain. Turn 1 options go to a Turn 2 reaction or to MERGE (end early). Turn 2 options go to MERGE.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "turn",
+          "afterReaction",
+          "domain",
+          "text",
+          "goesTo"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12
+          },
+          "turn": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ]
+          },
+          "afterReaction": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12
+          },
+          "domain": {
+            "type": "string",
+            "enum": [
+              "Executing",
+              "Influencing",
+              "Relationship Building",
+              "Strategic Thinking"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 300
+          },
+          "goesTo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12,
+            "description": "ID of a Turn 2 reaction, or MERGE."
+          }
+        }
+      }
+    },
+    "merge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "text"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "Email",
+            "Phone call",
+            "Message",
+            "Meeting",
+            "Ticket",
+            "Report",
+            "In person",
+            "News"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 100,
+          "maxLength": 900,
+          "description": "The shared sequel. Every path meets here."
+        }
+      }
+    },
+    "contingencyInjects": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "purpose",
+          "source",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "speed up",
+              "slow down",
+              "redirect"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "Email",
+              "Phone call",
+              "Message",
+              "Meeting",
+              "Ticket",
+              "Report",
+              "In person",
+              "News"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 300
+          }
+        }
+      }
+    }
+  }
+}
