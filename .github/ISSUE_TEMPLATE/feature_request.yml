@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest something new or a change to how Mordecai works.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What a Manager or Crawler is trying to do, and what gets in the way. Use the words in GLOSSARY.md.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: What you'd like to happen.
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy
+      description: Does anything new leave the Manager's view, or keep why text longer? (See docs/adr/.)

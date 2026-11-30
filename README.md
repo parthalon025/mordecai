@@ -1,11 +1,51 @@
-# App Builder Template
+# Mordecai
+
+A strengths-based leadership playbook for managers, built from each person's CliftonStrengths report and
+Microsoft's leadership model, told in the language of a dungeon crawl. It runs as an App Builder app on
+Microsoft 365 connectors (OneDrive, Excel, Forms, SharePoint, Outlook, Office 365 Users, Copilot Studio).
+
+## Getting started
+
+Needs [bun](https://bun.sh) and Node 24.
+
+```bash
+bun install --frozen-lockfile   # not npm ci: npm nests esbuild where tests/gen/run.sh can't find it
+bash scripts/verify.sh          # the gate: typecheck, lint, wording, test lint, logic suites
+bun run build                   # production build
+```
+
+`bun install` also turns on the pre-commit hook (`.githooks/pre-commit`), which runs the gate. The e2e suite
+needs the App Builder preview running; see `tests/README.md`.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Domain words (the UI never says "team") | `GLOSSARY.md` |
+| Review rules and design vocabulary | `CODING_STANDARDS.md` |
+| Decisions | `docs/adr/` |
+| Specs | `docs/specs/` |
+| Tests, how to run them, environment notes | `tests/README.md` |
+| Features, tabs and data files | `src/lib/features.ts` |
+| Release notes and version | `src/lib/versions.ts` |
+| Rules for coding agents | `AGENTS.md` |
+
+## Contributing
+
+- Work on a branch and open a pull request into `main`; the template asks for the checks and privacy points.
+- CI (`.github/workflows/ci.yml`) runs the gate and a production build on every pull request and push to `main`.
+- Fixtures are invented people only. Never commit a real person's report.
+
+---
+
+## App Builder template reference
 
 A React + TypeScript + Vite template for in-session mini-apps built by an AI agent inside the App
 Builder. It ships **shadcn/ui (new-york, Radix)** + **Tailwind CSS v4** and a small, familiar set of
 libraries — no heavy state/form/validation frameworks — so an agent can build a polished app fast and with
 few surprises.
 
-## Stack
+### Stack
 
 - **React 19** + **TypeScript** + **Vite 7** (run with **bun**)
 - **shadcn/ui** (`new-york`) on **Radix** primitives (the unified `radix-ui` package)
@@ -22,7 +62,7 @@ few surprises.
 - **@microsoft/managed-apps** — the connector runtime for an app that carries a
   data-source binding (Dataverse, SharePoint, Excel, Office 365, SQL, …)
 
-## Scripts
+### Scripts
 
 | Script | What it does |
 |--------|--------------|
@@ -33,7 +73,7 @@ few surprises.
 | `bun run build` | Production build (`vite build`) — no type-check |
 | `bun run preview` | Preview a production build |
 
-## Project layout
+### Project layout
 
 ```
 src/
@@ -55,7 +95,7 @@ not an app-authored or public imperative surface.
 
 Path alias: `@/` → `src/`.
 
-## Agent instructions
+### Agent instructions
 
 The build/iterate rules an agent needs at the per-app level — stack conventions, the Tailwind v4
 cheat-sheet, structure, and a one-line Capability controls list (each control's full how-to lives in the App
@@ -68,7 +108,7 @@ not to touch" ban list — which are enforced there and deliberately **not** dup
 (so this per-app file is intentionally not a self-sufficient contract for an external agent running outside
 the harness).
 
-## Live data
+### Live data
 
 An app that carries a data-source binding has its typed client in `generated/` and its
 connection reference in `ms.config.json`; the app-data-connectivity skill governs how the agent
@@ -81,7 +121,7 @@ not bound to and cannot bind, the agent builds with realistic sample data, ident
 dataset or entity as sample-backed in authoring chat only, and adds no sample/demo/mock/test-data
 provenance copy or UI treatment to the app.
 
-## Notes
+### Notes
 
 - This template is **in-memory by default** — a refresh resets app state.
 - `node_modules/` is baked into the orchestrator image and bind-mounted read-only; dependencies are not

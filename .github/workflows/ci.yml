@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Verify gate and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      # bun matches bun.lock (npm nests esbuild where tests/gen/run.sh can't find it).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      # @zxing/library asks for Node >= 24.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck, lint, wording, test lint, logic suites
+        run: bash scripts/verify.sh
+        env:
+          GEN_JOBS: 4
+          GEN_OUT: ${{ runner.temp }}/mordecai-gen
+
+      - name: Production build
+        run: bun run build
+
+      - name: Upload logic suite logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gen-logs
+          path: ${{ runner.temp }}/mordecai-gen/*.log
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,13 @@
+# Only GitHub Actions are updated here. package.json and the lockfiles belong to the
+# App Builder template (see AGENTS.md), so npm/bun updates come from the template, not Dependabot.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
