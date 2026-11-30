@@ -2,7 +2,7 @@
 import { BOSS_LINES, pickLine } from "@/lib/boss-voice";
 import { parseBossLoot } from "@/lib/boss-loot";
 import { rulebookMarkdown } from "@/lib/rulebook";
-import { GLOSSARY } from "@/lib/handbook-content";
+import { glossary } from "@/lib/handbook-content";
 import { RELEASES, APP_VERSION } from "@/lib/versions";
 import { DATA_FILES, ENCOUNTER_TABS, FEATURES, TACTICS_TABS } from "@/lib/features";
 import { newSession, goTo, revealNow, startCounter, chooseApproach, startMerge, windowFor, revealFor } from "@/lib/boss-session";
@@ -34,8 +34,8 @@ ok(/Copilot|Teams|reply-all|calendar|mute|spreadsheet/i.test(allLines), "office 
 ok(APP_VERSION === "1.6.0" && RELEASES[0].name === "Raid trees" && RELEASES[0].date === "2026-10-29" && RELEASES[1].version === "1.5.0", "release 1.6.0");
 ok(["Raid tree", "Focus mode", "Thinking map", "Party read", "Tree picture"].every((t) => RELEASES[0].items.some((i) => i.title.includes(t) || i.text.includes(t))) && RELEASES[0].items.length === 11, "1.6.0 items");
 ok(!RELEASES[0].items.some((i) => /\bteams?\b/i.test(i.title + i.text)), "1.6.0 wording");
-ok(["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"].every((t) => GLOSSARY.some((g) => g.term === t)), "1.6.0 glossary");
-for (const t of ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"]) ok(GLOSSARY.some((g) => g.term === t), `glossary: ${t}`);
+ok(["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"].every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
+for (const t of ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"]) ok(glossary().some((g) => g.term === t), `glossary: ${t}`);
 ok(ENCOUNTER_TABS.some((t) => t.id === "boss") && ENCOUNTER_TABS.some((t) => t.id === "meeting") && !TACTICS_TABS.some((t) => t.id === "boss" || t.id === "meeting"), "encounters tabs");
 ok(FEATURES.some((f) => f.page === "Encounters"), "features entry");
 const rb = rulebookMarkdown();
@@ -45,7 +45,7 @@ ok(DATA_FILES.find((d) => d.name === "boss-sessions.json")?.gestalt === "never",
 for (const k of ["room-draft", "reference-draft", "inject-list", "room-review"]) ok(rb.includes(k), `rulebook loot ${k}`);
 ok(rb.includes("Images of CliftonStrengths reports") && /never invent a rank/i.test(rb), "rulebook image section");
 ok(!BAD.test(rb), "rulebook has no undefined values");
-const ui = [...GLOSSARY.map((g) => g.means), ...RELEASES[0].items.map((i) => i.text), RELEASES[0].summary, ...FEATURES.find((f) => f.page === "Encounters")!.parts].join(" ");
+const ui = [...glossary().map((g) => g.means), ...RELEASES[0].items.map((i) => i.text), RELEASES[0].summary, ...FEATURES.find((f) => f.page === "Encounters")!.parts].join(" ");
 ok(!TEAM.test(ui), "new copy never says team");
 
 // Loot parsing: untrusted, capped, never names a crawler

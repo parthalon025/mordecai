@@ -16,7 +16,7 @@
 - `defaultSkin`: one of `allowedSkins`, or `plain`.
 - `model`: the Company model.
   - `principles` (required, at least one, any number): each has `id`, `label`, `light`, `personAsk`, `check`, and either `proficiencies` (the practices behind it, each with `id`, `label`, `how`, `themes`, `ask`, `habit`) or, for a flat Principle, its own `themes`. At most two levels: a Proficiency has no Proficiencies of its own.
-  - Optional parts, each left out when the company has none: `managerExpectations`, `performanceConversation` (`name`, `season`, `seasonWeeks`), `circlesOfImpact` (`circles`, `mentoring`), `supportReferral` (`program`, `line`), `cultureAndValues` (`lenses`), and `callsOn` (which Proficiencies each activity in the app calls on).
+  - Optional parts, each left out when the company has none: `managerExpectations`, `performanceConversation` (`name`, `season`, `seasonWeeks`), `circlesOfImpact` (`circles`, `mentoring`), `supportReferral` (`program`, `line`), `cultureAndValues` (`lenses`, and optionally the `culture` and `values` it states, each a list of names), and `callsOn` (which Proficiencies each activity in the app calls on).
 
 Limits: ids up to 40 characters, names up to 80, sentences up to 300. Themes are the 34 CliftonStrengths Themes, spelled as Gallup spells them.
 

@@ -38,12 +38,6 @@ export function otherPrinciplesCount(): string {
   return others > 0 ? countWord(others) : "";
 }
 
-/* ---------- Manager expectations: what people managers add ---------- */
-
-export const MANAGER_PRACTICES: Record<string, { label: string; how: string }[]> = fromModel((m) =>
-  Object.fromEntries((m.managerExpectations ?? []).map((x) => [x.id, x.practices])),
-);
-
 /* ---------- Reading strengths as practices ---------- */
 
 const known = (p: Person, theme: string) => {

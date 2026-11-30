@@ -82,6 +82,10 @@ export interface SupportReferralData {
 export interface CultureAndValuesData {
   /** Decision-check lenses drawn from the culture and values. */
   lenses: { label: string; text: string }[];
+  /** The culture the company states, in its own words. */
+  culture?: string[];
+  /** The values the company states. */
+  values?: string[];
 }
 
 export interface CompanyModelData {

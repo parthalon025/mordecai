@@ -1,6 +1,7 @@
 // What the Tactics leadership tools show: Coaching, Decision check, Care check, Your leadership
 // and the weekly self-check. Views only render these; the rules and text live here.
 import { lastWeeks, selfCheckStreak } from "@/lib/campaign-log";
+import { COMPANY_MODEL } from "@/lib/company-model";
 import { formatDate, isOverdue, type DevelopmentPlan } from "@/lib/development";
 import type { DuelInfo } from "@/lib/duels";
 import type { PrepSection } from "@/lib/email";
@@ -9,17 +10,18 @@ import { briefing, coverage, depthNote, reportActions, strainSigns, type Knowled
 import {
   COACHING_PURPOSES,
   DECISION_STEPS,
-  LEADER_CHECKS,
-  LENSES,
-  PILLARS,
   PRINCIPLES,
   STANCE,
   TRANSFER_JUDGMENT,
   UNDER_PRESSURE,
   coachingFlow,
   decisionCheck,
+  expectationsFrame,
+  leaderChecks,
   leaderProfile,
+  lenses,
   ownLoad,
+  pillars,
   type CoachingPurpose,
 } from "@/lib/leadership";
 import { lastDate, notesFor, type PersonNotes } from "@/lib/manager-notes";
@@ -110,7 +112,8 @@ export function decisionPlan(people: Person[], fast: boolean) {
     { title: "Watch for", lines: check.risks.map((r) => ({ label: r.bias, text: r.counter })) },
     { title: "Roles", lines: check.roles.filter((r) => r.person).map((r) => ({ label: r.role, text: `${r.person!.name} (${r.why})` })) },
     { title: stepsTitle, lines: steps.map((text) => ({ text })) },
-    { title: "Check it against", lines: LENSES },
+    // The company's culture and values, when it has them.
+    ...(lenses().length ? [{ title: "Check it against", lines: lenses() }] : []),
   ];
   return {
     coverageNote: coverage(people).note,
@@ -119,7 +122,7 @@ export function decisionPlan(people: Person[], fast: boolean) {
     roles: check.roles,
     stepsTitle,
     steps,
-    lenses: LENSES,
+    lenses: lenses(),
     sections,
     subtitle: plural(people.length, "crawler"),
   };
@@ -173,10 +176,11 @@ export function selfCheck(all: Record<string, string[]>, today: string) {
   const thisWeek = weeks[0]!;
   const ticked = new Set(all[thisWeek] ?? []);
   const streak = selfCheckStreak(all, today);
+  const checks = leaderChecks();
   return {
     thisWeek,
-    summary: `This week: ${ticked.size} of ${LEADER_CHECKS.length}${streak > 1 ? ` · ${streak}-week streak` : ""}. Dots show the last ${SELF_CHECK_WEEKS} weeks, oldest first.`,
-    items: LEADER_CHECKS.map((c) => {
+    summary: `This week: ${ticked.size} of ${checks.length}${streak > 1 ? ` · ${streak}-week streak` : ""}. Dots show the last ${SELF_CHECK_WEEKS} weeks, oldest first.`,
+    items: checks.map((c) => {
       const dots = [...weeks].reverse().map((w) => (all[w] ?? []).includes(c.label));
       return {
         label: c.label,
@@ -216,11 +220,15 @@ export function yourLeadership(me: Person, people: Person[]) {
     people: map[r].map((x) => ({ name: x.person.name, href: personHref(x.person.name), why: x.why })),
   }));
   const mySyn = synergies(me).map((s) => ({ pair: `${s.a} + ${s.b}`, best: s.best, watch: s.watch }));
+  const frame = expectationsFrame();
+  const program = COMPANY_MODEL.supportReferral?.program;
   const others = otherPrinciplesCount();
   return {
+    intro: `How your own strengths show up ${frame ? `in ${frame}` : "as a leader"}, and where to plan deliberately. Leading well starts with knowing yourself.`,
+    selfCare: `Look after yourself too.${program ? ` ${program} is there for managers as well.` : ""}`,
     depthLine: me.themes.length < 34 ? ` ${depthNote(me, true)}` : "",
     pillars: prof.pillars.map((pl) => {
-      const meta = PILLARS.find((p) => p.id === pl.id)!;
+      const meta = pillars().find((p) => p.id === pl.id)!;
       return { id: pl.id, label: meta.label, natural: pl.natural.join(", "), plan: pl.natural.length ? "" : pl.plan, ask: meta.ask };
     }),
     edge: principle

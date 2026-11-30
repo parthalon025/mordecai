@@ -13,3 +13,9 @@ export const GROWTH_RANGE = `${GROWTH_FROM}–${GROWTH_TO}`;
 
 export const isNatural = (rank: number) => rank <= NATURAL_TOP;
 export const isGrowth = (rank: number) => rank >= GROWTH_FROM && rank <= GROWTH_TO;
+
+/** 4 for the signature #1 theme, 3 for 2–5, 2 for 6–10, 1 for 11–17 (the "growth zone"), else 0. */
+export function weight(rank: number | undefined): number {
+  if (!rank) return 0;
+  return rank === 1 ? 4 : rank <= NATURAL_TOP ? 3 : rank <= 10 ? 2 : rank <= GROWTH_TO ? 1 : 0;
+}

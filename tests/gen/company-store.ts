@@ -3,11 +3,11 @@
 // themselves (their Principle labels), and every sentence a Manager reads is written here as a literal.
 import { createMemoryDrive, createMemorySharePoint, setDriveAdapter, setSharePointAdapter } from "@/lib/drive";
 import { COMPANY_MODEL } from "@/lib/company-model";
-import { CARE_STEPS, LENSES, PRINCIPLES, teamPrinciples } from "@/lib/leadership";
+import { PRINCIPLES, careSteps, lenses, teamPrinciples } from "@/lib/leadership";
 import { PRACTICES, PRINCIPLE_DOT } from "@/lib/practices";
 import { PRINCIPLE_IDS } from "@/lib/loot";
 import { seasonDays } from "@/lib/campaign-log";
-import { CIRCLES } from "@/lib/paths";
+import { circlesOfImpact } from "@/lib/paths";
 import { THEME_DOMAIN } from "@/lib/roster";
 import { loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
 import { ROSTER_PATH } from "@/lib/roster";
@@ -48,9 +48,9 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   ok(PRINCIPLE_IDS.join() === "direction,people,results,candor,customers", `Loot boxes check against its Principle ids (got ${PRINCIPLE_IDS.join()})`);
   const kai = { name: "Kai Osei", consentDate: "", dominantDomains: [], themes: ["Command", "Self-Assurance"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
   ok(teamPrinciples([kai]).lightest === "direction", "a Party's leadership reads the loaded model");
-  ok(CARE_STEPS.includes("Point them to your employee assistance program for free, confidential support. Listen and help; don't diagnose."), "care steps point to the loaded file's Support referral");
-  ok(seasonDays() === 28 && CIRCLES.length === 0, "the Performance season is four weeks, with no circles of impact");
-  ok(LENSES[0]?.label === "Customers first", "decision checks use the loaded file's culture lenses");
+  ok(careSteps().includes("Point them to your employee assistance program for free, confidential support. Listen and help; don't diagnose."), "care steps point to the loaded file's Support referral");
+  ok(seasonDays() === 28 && circlesOfImpact().length === 0, "the Performance season is four weeks, with no circles of impact");
+  ok(lenses()[0]?.label === "Customers first", "decision checks use the loaded file's culture lenses");
 }
 
 /* ---------- SharePoint can't be reached: the last good copy ---------- */

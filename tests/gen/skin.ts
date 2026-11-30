@@ -12,7 +12,7 @@ import { BOSS_LINES } from "@/lib/boss-voice";
 import { PATHS, pathName } from "@/lib/paths";
 import { RAPPORT_LABEL } from "@/lib/flex";
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
-import { RULE_STACK } from "@/lib/handbook-content";
+import { ruleStack } from "@/lib/handbook-content";
 import { DOMAIN_CLASS } from "@/lib/fun";
 import { LOOT_KINDS, RARITIES } from "@/lib/loot";
 import { DOMAINS } from "@/lib/roster";
@@ -71,8 +71,8 @@ eq(phaseName("adapt"), "Stars and wishes (Adapt)", "Co-op phase name");
 eq(TEAMING.map((t) => t.game).join(", "), "Session zero, Spotlight, Stars and wishes", "Co-op game words");
 ok(TEAMING.every((t) => t.game === L.teaming[t.id].game && t.label === L.teaming[t.id].plain), "Co-op phases come from the Skin");
 // Rule stack
-eq(RULE_STACK.map((r) => `${r.game} (${r.original})`).join(", "), "The setting (Culture), Table rules (Values)", "rule stack pairs");
-ok(RULE_STACK[0]!.game === L.ruleStack.culture.game && RULE_STACK[1]!.original === L.ruleStack.values.plain, "rule stack comes from the Skin");
+eq(ruleStack().map((r) => `${r.game} (${r.original})`).join(", "), "The setting (Culture), Table rules (Values)", "rule stack pairs");
+ok(ruleStack()[0]!.game === L.ruleStack.culture.game && ruleStack()[1]!.original === L.ruleStack.values.plain, "rule stack comes from the Skin");
 // Classes
 eq(DOMAINS.map((d) => `${DOMAIN_CLASS[d]!.cls} (${d})`).join(", "), "Wizard (Strategic Thinking), Fighter (Executing), Cleric (Relationship Building), Bard (Influencing)", "class names");
 ok(DOMAINS.every((d) => DOMAIN_CLASS[d] === DUNGEON.flourishes!.classes[d]), "classes come from the Skin");

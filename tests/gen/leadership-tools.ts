@@ -6,7 +6,7 @@ import { careCheck, coachingPlan, decisionPlan, selfCheck, tickSelfCheck, yourLe
 import type { PersonNotes } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { SIZES, done, knowledge, ok, party, plan, roster, scan } from "./lib/shapes";
-import { literal } from "./lib/company";
+import { foreignParts, literal, without } from "./lib/company";
 
 const unique = (xs: string[]) => new Set(xs).size === xs.length;
 const STEP_TITLES = ["Open", "Explore", "Use their strengths", "Commit", "Follow up"];
@@ -203,6 +203,54 @@ for (let trial = 0; trial < 18; trial++) {
   ok(v.overuse.map((o) => o.theme).join("|") === "Achiever|Focus|Relator", "you: overuse from your Top 3");
   ok(v.pressure.length > 0 && v.growthTrigger.length > 0, "you: under pressure and growth trigger");
 }
+
+// Your leadership's words around Manager expectations and the Support referral, from each company file.
+{
+  const me = party(950, 1, "all34")[0]!;
+  const v = yourLeadership(me, [me]);
+  ok(v.intro === literal({
+    microsoft: "How your own strengths show up in Model · Coach · Care, and where to plan deliberately. Leading well starts with knowing yourself.",
+    "test-company": "How your own strengths show up as a leader, and where to plan deliberately. Leading well starts with knowing yourself.",
+  }), `you: intro (${v.intro})`);
+  ok(v.selfCare === literal({
+    microsoft: "Look after yourself too. Microsoft CARES is there for managers as well.",
+    "test-company": "Look after yourself too. Employee assistance program is there for managers as well.",
+  }), `you: self-care line (${v.selfCare})`);
+}
+
+/* ---------- The optional parts, from each company file ---------- */
+// The test company has no Manager expectations and no Circles of impact, and a Growth review, an Employee
+// assistance program and three lenses of its own. Under it, nothing of Microsoft's optional parts shows anywhere.
+{
+  const people = party(960, 5, "all34");
+  const me = people[0]!;
+  const of = (p: Person) => knowledge(p, people.indexOf(p), []);
+  const notes = Object.fromEntries(people.map((p) => [p.name.toLowerCase(), emptyNotes()]));
+  const d = decisionPlan(people, false);
+  const firstLens = literal({ microsoft: "Which customer outcome changes, and how will we see it?", "test-company": "Which customer is better off, and how will we know?" });
+  ok(d.sections[3]?.title === "Check it against" && d.sections[3]!.lines[0]!.text === firstLens, "decision check emails the company's lenses");
+  const c = careCheck(people, { notes, plans: [], duels: {}, today: TODAY, of, me });
+  const program = literal({ microsoft: "Microsoft CARES", "test-company": "Employee assistance program" });
+  ok(c.ownLoad[c.ownLoad.length - 1] === `${program} offers free, confidential support to managers too.`, `own load names the company's program (${c.ownLoad.at(-1)})`);
+  const s = selfCheck({}, TODAY);
+  ok(s.items.map((i) => i.label).join("|") === literal({
+    microsoft: "Create clarity|Generate energy|Deliver success|Model|Coach|Care",
+    "test-company": "Set direction|Grow people|Get results|Speak plainly|Serve customers",
+  }), `one check per Principle, then one per Manager expectation (${s.items.map((i) => i.label)})`);
+  ok(s.summary === `This week: 0 of ${literal({ microsoft: 6, "test-company": 5 })}. Dots show the last 8 weeks, oldest first.`, `self-check summary (${s.summary})`);
+  const y = yourLeadership(me, people);
+  ok(y.pillars.length === literal({ microsoft: 3, "test-company": 0 }), "a Manager expectation column in Your leadership for each the company has");
+  const all = JSON.stringify([d, c, s, y, ...COACHING_PURPOSES.map((x) => coachingPlan(people, me.name, x.id, of, me))]);
+  ok(!foreignParts(all), `no other company's optional part in any leadership tool (${foreignParts(all)})`);
+}
+await without(["supportReferral", "cultureAndValues"], () => {
+  const people = party(970, 3, "top5");
+  const d = decisionPlan(people, true);
+  ok(d.lenses.length === 0 && !d.sections.some((x) => x.title === "Check it against"), "no Culture and values: no lenses in the decision check");
+  const c = careCheck(people, { notes: {}, plans: [], duels: {}, today: TODAY, of: (p) => knowledge(p, 0, []), me: people[0] });
+  ok(!c.ownLoad.some((l) => /program|CARES|support to managers/.test(l)), `no Support referral: no program named (${c.ownLoad})`);
+  ok(yourLeadership(people[0]!, people).selfCare === "Look after yourself too.", "no Support referral: self-care names no program");
+});
 
 // Your leadership edge: Strongest principle and the Proficiencies behind it, worked by hand from each
 // company file (Focus #1 = 4, Achiever #2 = 3, Discipline #3 = 3).

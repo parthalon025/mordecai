@@ -1,5 +1,4 @@
-import { weight } from "@/lib/playbook";
-import { FIT_TOP } from "@/lib/ranks";
+import { FIT_TOP, weight } from "@/lib/ranks";
 import type { Person } from "@/lib/roster";
 import type {
   CircleData,

@@ -32,7 +32,7 @@ const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, 
  * What each part of the file may hold. Text fields are checked by Checker.shape; lists and parts are
  * walked by checkModel. A trailing "?" makes a field optional.
  */
-type Field = "id" | "name" | "text" | "themes" | "list" | "part" | "other";
+type Field = "id" | "name" | "text" | "names" | "themes" | "list" | "part" | "other";
 type Shape = Record<string, Field | `${Field}?`>;
 const FOCUS: string[] = ["own", "others", "reuse"] satisfies CircleFocus[];
 /** Always allowed, whatever the file lists. */
@@ -58,7 +58,7 @@ const PERFORMANCE: Shape = { name: "name", season: "name", seasonWeeks: "other" 
 const CIRCLES: Shape = { circles: "list", mentoring: "id" };
 const CIRCLE: Shape = { id: "id", game: "name", label: "name", hint: "text", focus: "id", themes: "themes" };
 const REFERRAL: Shape = { program: "name", line: "text" };
-const CULTURE: Shape = { lenses: "list" };
+const CULTURE: Shape = { lenses: "list", culture: "names?", values: "names?" };
 const LENS: Shape = { label: "name", text: "text" };
 
 /** Collects every problem in one file. `owner` is a noun phrase naming the part being checked. */
@@ -74,6 +74,11 @@ class Checker {
       const required = !f.endsWith("?");
       const kind = f.replace("?", "") as Field;
       if (kind === "id" || kind === "name" || kind === "text") this.text(o, k, owner, required, LIMIT[kind]);
+      else if (kind === "names")
+        this.list(o, k, owner, required).forEach((v, i) => {
+          if (typeof v !== "string" || !v.trim()) this.add(`Item ${i + 1} of "${k}" of ${owner} should be text.`);
+          else this.length(v, `item ${i + 1} of "${k}" of ${owner}`, LIMIT.name);
+        });
       else if (kind === "themes")
         for (const t of this.list(o, k, owner, required))
           if (typeof t !== "string" || !Object.hasOwn(THEME_DOMAIN, t)) this.add(`${JSON.stringify(t)} under ${owner} isn't one of the 34 CliftonStrengths Themes.`);

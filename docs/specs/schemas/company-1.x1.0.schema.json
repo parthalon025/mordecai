@@ -530,6 +530,24 @@
                   }
                 }
               }
+            },
+            "culture": {
+              "description": "The culture the company states, in its own words. Optional.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            "values": {
+              "description": "The values the company states. Optional.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
             }
           }
         },

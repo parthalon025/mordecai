@@ -4,14 +4,13 @@ import { toast } from "sonner";
 import { ArrowRight, BookOpen, Bot, Copy, History, Layers, Repeat, Save, ScrollText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RULEBOOK_PATH, rulebookMarkdown } from "@/lib/rulebook";
-import { GLOSSARY, LOOP, RULE_STACK } from "@/lib/handbook-content";
+import { glossary, loop, ruleStack } from "@/lib/handbook-content";
 import { writeText } from "@/lib/onedrive-json";
-import { STICKY_TITLE } from "@/lib/layout";
+import { MD_COLS, STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
-import { PILLARS, PRINCIPLES } from "@/lib/leadership";
-import { MANAGER_PRACTICES, PRINCIPLE_DOT, practicesOf } from "@/lib/practices";
+import { PRINCIPLES, expectationsFrame, pillars } from "@/lib/leadership";
+import { PRINCIPLE_DOT, practicesOf } from "@/lib/practices";
 import { SHOWN_FIRST } from "@/lib/company-model";
-import { MD_COLS } from "@/lib/layout";
 import { APP_VERSION, RELEASES, formatVersion } from "@/lib/versions";
 import { formatDate } from "@/lib/development";
 import { Disclosure, DisclosureControls } from "@/components/strengths/disclosure";
@@ -124,7 +123,9 @@ export function HandbookPage() {
     const t = window.setTimeout(() => document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: "start" }), 50);
     return () => window.clearTimeout(t);
   }, [hash]);
-  const stack = RULE_STACK;
+  const stack = ruleStack();
+  const frame = expectationsFrame();
+  const terms = glossary();
   return (
     <div className="space-y-4 p-4 lg:p-6">
       <div className={cn("flex flex-wrap items-center justify-between gap-3", STICKY_TITLE)}>
@@ -141,7 +142,7 @@ export function HandbookPage() {
           The campaign loop
         </h2>
         <ol className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {LOOP.map((s, i) => (
+          {loop().map((s, i) => (
             <li key={s.title} className="flex gap-3 rounded-lg border p-3">
               <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/15 font-mono text-sm font-bold text-primary">
                 {i + 1}
@@ -166,11 +167,12 @@ export function HandbookPage() {
         id="stack"
         icon={<Layers aria-hidden="true" className="size-4 text-primary" />}
         title="How the rules stack"
-        summary="Culture, values, the three leadership principles, then Model · Coach · Care, all read through CliftonStrengths."
+        summary={`${stack.length ? "Culture, values, the" : "The"} three leadership principles${frame ? `, then ${frame}` : ""}, all read through CliftonStrengths.`}
       >
         <p className="mt-1 text-sm text-muted-foreground">
-          The first three layers apply to every crawler, at every level; Model · Coach · Care is what you add as their manager. CliftonStrengths is the
-          character sheet that reads all of it: it shows where each crawler already leads, so you build from strengths instead of gaps.
+          {stack.length ? "The first three layers apply" : "The leadership principles apply"} to every crawler, at every level
+          {frame ? `; ${frame} is what you add as their manager` : ""}. CliftonStrengths is the character sheet that reads all of it: it shows where each
+          crawler already leads, so you build from strengths instead of gaps.
         </p>
         <ol className="mt-3 space-y-2">
           {stack.map((l) => (
@@ -212,26 +214,28 @@ export function HandbookPage() {
               </p>
             </div>
           </li>
-          <li className="grid gap-1 rounded-lg border p-3 md:grid-cols-[14rem_1fr]">
-            <p className="font-semibold">
-              Your role at the table <span className="font-normal text-muted-foreground">(Model · Coach · Care)</span>
-            </p>
-            <div>
-              <ul className="grid gap-2 text-sm md:grid-cols-3">
-                {PILLARS.map(({ id, label }) => (
-                  <li key={id}>
-                    <span className="font-medium">{label}</span>
-                    <ul className="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
-                      {(MANAGER_PRACTICES[id] ?? []).map((x) => (
-                        <li key={x.label}>{x.label}</li>
-                      ))}
-                    </ul>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1 text-xs text-muted-foreground">In Mordecai: Lead this week, Lead on each crawler, and Your leadership.</p>
-            </div>
-          </li>
+          {frame && (
+            <li className="grid gap-1 rounded-lg border p-3 md:grid-cols-[14rem_1fr]">
+              <p className="font-semibold">
+                Your role at the table <span className="font-normal text-muted-foreground">({frame})</span>
+              </p>
+              <div>
+                <ul className="grid gap-2 text-sm md:grid-cols-3">
+                  {pillars().map(({ id, label, practices }) => (
+                    <li key={id}>
+                      <span className="font-medium">{label}</span>
+                      <ul className="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
+                        {practices.map((x) => (
+                          <li key={x.label}>{x.label}</li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-xs text-muted-foreground">In Mordecai: Lead this week, Lead on each crawler, and Your leadership.</p>
+              </div>
+            </li>
+          )}
         </ol>
       </Disclosure>
 
@@ -239,7 +243,7 @@ export function HandbookPage() {
         id="glossary"
         icon={<BookOpen aria-hidden="true" className="size-4 text-primary" />}
         title="Glossary"
-        summary={`${GLOSSARY.length} terms, from ${GLOSSARY[0]!.term} to ${GLOSSARY[GLOSSARY.length - 1]!.term}: what each means at work and where to find it.`}
+        summary={`${terms.length} terms, from ${terms[0]!.term} to ${terms[terms.length - 1]!.term}: what each means at work and where to find it.`}
       >
         <div className="mt-2 overflow-x-auto">
           <table className="w-full text-sm">
@@ -258,7 +262,7 @@ export function HandbookPage() {
               </tr>
             </thead>
             <tbody>
-              {GLOSSARY.map((g) => (
+              {terms.map((g) => (
                 <tr key={g.term} className="border-b align-top last:border-0">
                   <th scope="row" className="py-2 pr-3 text-left font-semibold whitespace-nowrap">
                     {g.term}

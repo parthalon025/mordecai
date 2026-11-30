@@ -24,7 +24,7 @@ export interface Recognition {
   id: string;
   date: string; // yyyy-MM-dd
   how: string;
-  /** Which circle of impact it recognized: Solo, Assist or Combo. */
+  /** Which circle of impact it recognized (at Microsoft: Solo, Assist or Combo); kept even when the Company model no longer has it. */
   circle?: CircleId;
 }
 

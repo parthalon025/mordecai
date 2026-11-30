@@ -18,6 +18,9 @@ import { todayIso } from "@/lib/development";
 import { inviteEmailHtml } from "@/lib/email";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { expectationsFrame } from "@/lib/leadership";
+import { circlesOfImpact } from "@/lib/paths";
+import { countWord } from "@/lib/text";
 
 const STEPS = ["Welcome", "You", "Your party", "Party stage", "Ready"] as const;
 const EMPTY_ROSTER = { people: [], pairingHistory: [] };
@@ -25,10 +28,12 @@ const EMPTY_ROSTER = { people: [], pairingHistory: [] };
 /* ---------- Step 1: intro ---------- */
 
 function Welcome() {
+  const frame = expectationsFrame();
+  const circles = circlesOfImpact().map((c) => c.game);
   const items = [
     { icon: Castle, title: "See your party", text: "Every crawler's 34 themes on one screen, plus This week: what needs you now." },
-    { icon: Compass, title: "Lead at every level", text: "Microsoft's leadership principles and Model · Coach · Care, read through each crawler's CliftonStrengths: who carries which practice, and what you add as their manager." },
-    { icon: Lightbulb, title: "Coach each crawler", text: "Duel prep (1:1), private notes, Solo, Assist and Combo recognition (the three circles of impact), and a path for what they want next, with a 90-day campaign." },
+    { icon: Compass, title: "Lead at every level", text: `Microsoft's leadership principles${frame ? ` and ${frame}` : ""}, read through each crawler's CliftonStrengths: who carries which practice, and what you add as their manager.` },
+    { icon: Lightbulb, title: "Coach each crawler", text: `Duel prep (1:1), private notes, ${circles.length ? `${circles.length < 2 ? circles[0] : `${circles.slice(0, -1).join(", ")} and ${circles[circles.length - 1]}`} recognition (the ${countWord(circles.length)} circles of impact)` : "recognition"}, and a path for what they want next, with a 90-day campaign.` },
     { icon: Flag, title: "Form guilds", text: "Group crawlers by account, pod, project or org chart. Each guild gets every view the party has." },
     { icon: HeartHandshake, title: "Form alliances", text: "Pair people whose strengths complement each other, and track how those partnerships go." },
     { icon: Swords, title: "Use tactics and quests", text: "Coaching, feedback, decisions, change, care checks and growth goals with calendar check-ins." },
@@ -39,7 +44,7 @@ function Welcome() {
         <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">Welcome, manager</p>
         <p className="text-2xl font-black tracking-wide uppercase">Turn strengths reports into a playbook</p>
         <p className="text-sm text-muted-foreground">
-          Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with Microsoft's leadership principles: create clarity, generate energy and deliver success, plus Model · Coach · Care. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.
+          Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with Microsoft's leadership principles: create clarity, generate energy and deliver success{frame ? `, plus ${frame}` : ""}. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.
         </p>
       </div>
       <ul className="grid gap-3 sm:grid-cols-2">

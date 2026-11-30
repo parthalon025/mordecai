@@ -139,7 +139,9 @@
         { "label": "Customers first", "text": "Which customer is better off, and how will we know?" },
         { "label": "Say it straight", "text": "What haven't we said out loud yet?" },
         { "label": "Leave it better", "text": "What will be easier for the next person?" }
-      ]
+      ],
+      "culture": ["Customers first", "Say it straight", "Leave it better"],
+      "values": ["Candor", "Care", "Craft"]
     }
   }
 }

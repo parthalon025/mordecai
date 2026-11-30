@@ -20,17 +20,18 @@ import { formatDate, isOverdue, todayIso } from "@/lib/development";
 import { sheetEmailHtml, type PrepSection } from "@/lib/email";
 import { lastDate, notesFor, openFollowUps } from "@/lib/manager-notes";
 import {
-  PILLARS,
   PRINCIPLES,
   READINESS,
   bringsPrinciple,
   connectPrep,
+  expectationsFrame,
   keepRethink,
+  leadColumns,
   mccForPerson,
-  pillarLines,
+  prepWords,
   teamMcc,
   teamPrinciples,
-  type Pillar,
+  type LeadColumn,
   type Readiness,
 } from "@/lib/leadership";
 import { daysSince, recognitionStyle } from "@/lib/playbook";
@@ -45,20 +46,20 @@ import { Disclosure } from "@/components/strengths/disclosure";
 
 /** One icon per Manager expectation, in the company's order. */
 const PILLAR_ICONS = [Mountain, Compass, HeartHandshake];
+/** Columns at width, by how many the company's Manager expectations make; one neutral column spans the row. */
+const COLUMNS: Record<number, string> = { 1: "", 2: "md:grid-cols-2", 3: "md:grid-cols-3", 4: "md:grid-cols-2 xl:grid-cols-4" };
 
-function PillarColumn({ pillar, lines }: { pillar: Pillar; lines: { label?: string; text: string }[] }) {
-  const at = PILLARS.findIndex((p) => p.id === pillar);
-  const meta = PILLARS[at]!;
+function PillarColumn({ column, at }: { column: LeadColumn<{ label?: string; text: string }>; at: number }) {
   const Icon = PILLAR_ICONS[at % PILLAR_ICONS.length]!;
   return (
     <div className="min-w-0 rounded-lg border bg-background/40 p-3">
       <h3 className="flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">
         <Icon aria-hidden="true" className="size-4" />
-        {meta.label}
+        {column.label}
       </h3>
-      <p className="mt-0.5 text-xs text-muted-foreground">{meta.ask}</p>
+      {column.ask && <p className="mt-0.5 text-xs text-muted-foreground">{column.ask}</p>}
       <ul className="mt-2 space-y-1.5 text-sm">
-        {lines.map((l, i) => (
+        {column.lines.map((l, i) => (
           <li key={i}>
             {l.label && <span className="font-semibold">{l.label}: </span>}
             {l.text}
@@ -154,21 +155,19 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
   const { party, Party } = useTerms();
 
   const moves = mcc.model.length + mcc.coach.length + mcc.care.length;
+  const frame = expectationsFrame();
+  const columns = leadColumns<string>(mcc);
   return (
     <Disclosure
       id="lead-this-week"
-      title={
-        <>
-          Lead this week <span className="font-normal text-muted-foreground">· Model · Coach · Care</span>
-        </>
-      }
+      title={<>Lead this week{frame && <span className="font-normal text-muted-foreground"> · {frame}</span>}</>}
       summary={`${moves} moves for the week. Lightest principle: ${light.label.toLowerCase()}.${
         uncovered.length ? ` ${uncovered.length === 1 ? "1 practice has" : `${uncovered.length} practices have`} no natural carrier yet.` : ""
       }`}
     >
-      <div className="mt-3 grid gap-3 md:grid-cols-3">
-        {PILLARS.map(({ id }) => (
-          <PillarColumn key={id} pillar={id} lines={pillarLines<string>(mcc, id).map((text) => ({ text }))} />
+      <div className={cn("mt-3 grid gap-3", COLUMNS[columns.length] ?? "md:grid-cols-3")}>
+        {columns.map((c, i) => (
+          <PillarColumn key={c.id} at={i} column={{ ...c, lines: c.lines.map((text) => ({ text })) }} />
         ))}
       </div>
 
@@ -230,12 +229,15 @@ export function PersonLeadership({ person }: { person: Person }) {
   const brings = bringsPrinciple(person);
   const first = firstName(person.name);
   const view = leadershipView(person);
+  const frame = expectationsFrame();
+  const columns = leadColumns<{ label?: string; text: string }>(mcc);
 
   return (
     <section aria-labelledby="mcc-heading" className="rounded-xl border bg-card p-4" data-pdf-exclude>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="mcc-heading" className="text-base font-semibold">
-          Lead {first} <span className="font-normal text-muted-foreground">· Model · Coach · Care</span>
+          Lead {first}
+          {frame && <span className="font-normal text-muted-foreground"> · {frame}</span>}
         </h2>
         {brings && (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 px-2.5 py-0.5 text-xs">
@@ -296,9 +298,9 @@ export function PersonLeadership({ person }: { person: Person }) {
           </span>
         )}
       </div>
-      <div className="mt-3 grid gap-3 lg:grid-cols-3">
-        {PILLARS.map(({ id }) => (
-          <PillarColumn key={id} pillar={id} lines={pillarLines(mcc, id)} />
+      <div className={cn("mt-3 grid gap-3", columns.length > 1 ? "lg:grid-cols-3" : "")}>
+        {columns.map((c, i) => (
+          <PillarColumn key={c.id} at={i} column={c} />
         ))}
       </div>
     </section>
@@ -345,10 +347,11 @@ export function ConnectPrepCard({ person, pairings }: { person: Person; pairings
   const all = useRoster().data?.pairingHistory ?? pairings;
   const prep = connectPrep(person, all, pn.path?.id ?? null);
   const kr = keepRethink(person);
-  const first = firstName(person.name);
   const signals = useBossSignals();
   const plansAll = usePlans();
   const guiding = guidingImpact(person.name, plansAll.data ?? [], (signals.data?.rows ?? []).filter((r) => r.zone === "Critical gap").map((r) => r.theme));
+  const words = prepWords(person);
+  if (!words) return null;
   const sections: PrepSection[] = [
     ...prep.circles.map((c) => ({ title: c.title, lines: c.prompts.map((text) => ({ text })) })),
     { title: "Keep doing", lines: kr.keep.map((k) => ({ label: k.theme, text: k.text })) },
@@ -359,19 +362,20 @@ export function ConnectPrepCard({ person, pairings }: { person: Person; pairings
     <section aria-labelledby="connect-heading" className="rounded-xl border bg-card" data-pdf-exclude>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <h2 id="connect-heading" className="text-base font-semibold">
-          Connect prep <span className="font-normal text-muted-foreground">· three circles of impact</span>
+          {words.title}
+          {words.circles && <span className="font-normal text-muted-foreground"> · {words.circles}</span>}
         </h2>
         {me.data?.mail && (
           <EmailButton
             size="sm"
             label="Email to me"
             draft={{
-              title: `Email yourself the Connect prep for ${first}`,
+              title: words.emailTitle,
               description: "Goes to your own inbox",
               defaultTo: me.data.mail,
-              defaultSubject: `Connect prep: ${person.name}`,
+              defaultSubject: words.emailSubject,
               defaultNote: "",
-              buildHtml: (note) => sheetEmailHtml(`Connect prep · ${person.name}`, "Three circles of impact", sections, note),
+              buildHtml: (note) => sheetEmailHtml(words.emailHeading, words.emailSubtitle, sections, note),
             }}
           />
         )}
@@ -424,7 +428,7 @@ export function ConnectPrepCard({ person, pairings }: { person: Person; pairings
         </div>
       </div>
       <p className="border-t px-4 py-2 text-xs text-muted-foreground">
-        Use alongside their own Connect. These prompts help you find evidence and ask good questions; they don't rate anyone. Recognition counts are private and stay out of the email.
+        {words.footer}
       </p>
     </section>
   );

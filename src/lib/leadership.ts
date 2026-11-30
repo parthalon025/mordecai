@@ -4,8 +4,9 @@ import { weight } from "@/lib/playbook";
 import { DOMAINS, firstName, type Domain, type Pairing, type Person } from "@/lib/roster";
 import { COMPANY_MODEL, fromModel, type Circle, type Principle } from "@/lib/company-model";
 import { naturalPractices } from "@/lib/practices";
-import { circleName, pathById, pathName, type PathId } from "@/lib/paths";
+import { circleName, circlesOfImpact, pathById, pathName, type PathId } from "@/lib/paths";
 import { FIT_TOP, isNatural } from "@/lib/ranks";
+import { countWord } from "@/lib/text";
 
 // Leadership layer for managers: the company's Manager expectations (at
 // Microsoft, Model · Coach · Care), its leadership principles, the circles of
@@ -17,7 +18,13 @@ import { FIT_TOP, isNatural } from "@/lib/ranks";
 
 const rankOf = (p: Person, theme: string) => p.themes.find((t) => t.theme === theme)?.rank;
 const lead = (p: Person): Domain => p.dominantDomains[0] ?? p.themes[0]?.domain ?? "Strategic Thinking";
-const EXPECTATIONS = fromModel((m) => m.managerExpectations ?? []);
+// The optional parts are read from the Company model when they're needed, never copied at load, so they
+// follow whichever company's model the app runs on.
+const expectations = () => COMPANY_MODEL.managerExpectations ?? [];
+const referral = () => COMPANY_MODEL.supportReferral;
+
+/** The company's Support referral line, or "" when it has none. */
+export const referralLine = () => referral()?.line ?? "";
 export const URGENT_LINE = "If someone may be in danger, contact local emergency services right away.";
 
 /* ---------- Manager expectations (Model · Coach · Care) ---------- */
@@ -25,10 +32,43 @@ export const URGENT_LINE = "If someone may be in danger, contact local emergency
 /** A Manager expectation's id, from the Company model. */
 export type Pillar = string;
 
-/** The Manager expectations, each with its formal practices. */
-export const PILLARS: { id: Pillar; label: string; ask: string }[] = fromModel((m) =>
-  (m.managerExpectations ?? []).map((x) => ({ id: x.id, label: x.label, ask: x.practices.map((p) => p.label).join(" · ") })),
-);
+export interface PillarMeta {
+  id: Pillar;
+  label: string;
+  /** Its formal practices, joined: "Live the culture · Embody the values · …". */
+  ask: string;
+  practices: { label: string; how: string }[];
+}
+
+/** The company's Manager expectations, each with its formal practices; none when it has none. */
+export function pillars(): PillarMeta[] {
+  return expectations().map((x) => ({ id: x.id, label: x.label, ask: x.practices.map((p) => p.label).join(" · "), practices: x.practices }));
+}
+
+/** The Manager expectations as one frame, "Model · Coach · Care"; "" when the company has none. */
+export function expectationsFrame(): string {
+  return expectations()
+    .map((x) => x.label)
+    .join(" · ");
+}
+
+export interface LeadColumn<T> {
+  id: string;
+  label: string;
+  ask: string;
+  lines: T[];
+}
+
+/**
+ * The columns Lead this week and Lead on each crawler show: one per Manager expectation with its lines,
+ * or, when the company has none (or none the lines are written for), one neutral "This week" column with every line.
+ */
+export function leadColumns<T>(m: object): LeadColumn<T>[] {
+  const framed = pillars().map((p) => ({ id: p.id, label: p.label, ask: p.ask, lines: pillarLines<T>(m, p.id) }));
+  if (framed.some((c) => c.lines.length)) return framed;
+  const all = Object.values(m).flatMap((v) => (Array.isArray(v) ? (v as T[]) : []));
+  return [{ id: "week", label: "This week", ask: "", lines: all }];
+}
 
 /** What each crawler most needs to see you do, by the domain they lead with. */
 const MODEL_FOR: Record<Domain, string[]> = {
@@ -265,6 +305,39 @@ export function connectPrep(p: Person, pairings: Pairing[], path?: PathId | null
   };
 }
 
+/** The words around Performance conversation prep for one Crawler, under the company's names. */
+export interface PrepWords {
+  /** "Connect prep". */
+  title: string;
+  /** "three circles of impact", or "" when the company has none. */
+  circles: string;
+  emailTitle: string;
+  emailSubject: string;
+  emailHeading: string;
+  emailSubtitle: string;
+  footer: string;
+}
+
+/** Null when the company has no Performance conversation: then there's no prep to show. */
+export function prepWords(p: Person): PrepWords | null {
+  const perf = COMPANY_MODEL.performanceConversation;
+  if (!perf) return null;
+  const n = COMPANY_MODEL.circlesOfImpact?.circles.length ?? 0;
+  const circles = n ? `${countWord(n)} circles of impact` : "";
+  const title = `${perf.name} prep`;
+  return {
+    title,
+    circles,
+    emailTitle: `Email yourself the ${title} for ${firstName(p.name)}`,
+    emailSubject: `${title}: ${p.name}`,
+    emailHeading: `${title} · ${p.name}`,
+    emailSubtitle: circles ? circles.charAt(0).toUpperCase() + circles.slice(1) : "Prompts and questions",
+    footer: `Use alongside their own ${perf.name}. These prompts help you find evidence and ask good questions; they don't rate anyone.${
+      n ? " Recognition counts are private and stay out of the email." : ""
+    }`,
+  };
+}
+
 /** "Keep doing / rethink" feedback, framed from a person's top themes. */
 export function keepRethink(p: Person): { keep: { theme: string; text: string }[]; rethink: { theme: string; text: string }[] } {
   const top = p.themes.filter((t) => isNatural(t.rank) && THEME_GUIDE[t.theme]);
@@ -369,8 +442,10 @@ export const DECISION_STEPS = [
   "Whose point of view haven't we heard: customers, partners, the people doing the work?",
 ];
 
-/** The company's culture and values as a final check on a decision. */
-export const LENSES: { label: string; text: string }[] = fromModel((m) => m.cultureAndValues?.lenses ?? []);
+/** The company's culture and values as a final check on a decision; none when it has none. */
+export function lenses(): { label: string; text: string }[] {
+  return COMPANY_MODEL.cultureAndValues?.lenses ?? [];
+}
 
 export const UNDER_PRESSURE = [
   "Observe: what's actually happening, beyond what we fear?",
@@ -419,22 +494,23 @@ export const ENERGY_PRACTICES = [
   { area: "Purpose", practice: "Connect the work to customers and to what each person cares about." },
 ];
 
-/** Care steps, with the company's Support referral line when it has one. */
-export const CARE_STEPS: string[] = fromModel((m) => [
-  "Ask privately: \"How are you doing, really?\" Then listen without fixing.",
-  "Ask what would help, and adjust workload, deadlines or priorities where you can.",
-  "Follow up within a week, and keep what they share confidential.",
-  ...(m.supportReferral ? [m.supportReferral.line] : []),
-  URGENT_LINE,
-]);
+/** How to check in on someone who's struggling, with the company's Support referral when it has one. */
+export function careSteps(): string[] {
+  return [
+    "Ask privately: \"How are you doing, really?\" Then listen without fixing.",
+    "Ask what would help, and adjust workload, deadlines or priorities where you can.",
+    "Follow up within a week, and keep what they share confidential.",
+    ...(referralLine() ? [referralLine()] : []),
+    URGENT_LINE,
+  ];
+}
 
 /* ---------- Your leadership (the manager's own strengths) ---------- */
 
 /** The weekly self-check: one question per principle, then one per Manager expectation. */
-export const LEADER_CHECKS: { label: string; text: string }[] = fromModel((m) => [
-  ...m.principles.map((p) => ({ label: p.label, text: p.check })),
-  ...(m.managerExpectations ?? []).map((x) => ({ label: x.label, text: x.check })),
-]);
+export function leaderChecks(): { label: string; text: string }[] {
+  return [...COMPANY_MODEL.principles.map((p) => ({ label: p.label, text: p.check })), ...expectations().map((x) => ({ label: x.label, text: x.check }))];
+}
 
 /** Staying a player-coach without becoming the bottleneck. */
 export const PLAYER_COACH = [
@@ -445,7 +521,8 @@ export const PLAYER_COACH = [
 
 /* ---------- Tensions every leader balances ---------- */
 
-export const TENSIONS: { label: string; pull: string[]; risk: string; move: string }[] = [
+/** `circles`: the move ends by naming the company's circles of impact, when it has them. */
+export const TENSIONS: { label: string; pull: string[]; risk: string; move: string; circles?: boolean }[] = [
   {
     label: "Empowerment vs. accountability",
     pull: ["Achiever", "Responsibility", "Focus", "Discipline", "Maximizer", "Restorative"],
@@ -474,7 +551,8 @@ export const TENSIONS: { label: string; pull: string[]; risk: string; move: stri
     label: "Your own impact vs. enabling others",
     pull: ["Competition", "Significance", "Achiever", "Self-Assurance"],
     risk: "may pull you toward winning it yourself",
-    move: "Keep a credible personal contribution, and invest in reusable work, mentoring and others' success. Solo, Assist and Combo all count.",
+    move: "Keep a credible personal contribution, and invest in reusable work, mentoring and others' success.",
+    circles: true,
   },
   {
     label: "Technical depth vs. leading the organization",
@@ -489,6 +567,13 @@ export const TENSIONS: { label: string; pull: string[]; risk: string; move: stri
     move: "Build energy by making progress possible, not by downplaying constraints or holding back bad news.",
   },
 ];
+
+/** A tension's move, naming the company's circles of impact where it counts them ("Solo, Assist and Combo all count."). */
+function moveOf(t: (typeof TENSIONS)[number]): string {
+  const games = circlesOfImpact().map((c) => c.game);
+  if (!t.circles || !games.length) return t.move;
+  return `${t.move} ${games.length < 2 ? games[0] : `${games.slice(0, -1).join(", ")} and ${games[games.length - 1]}`} all count.`;
+}
 
 /** The tensions your own known top 10 pulls on most; the two most common ones when none show. */
 export function myTensions(me: Person | undefined, max = 3): { label: string; text: string; move: string; mine: boolean }[] {
@@ -506,12 +591,12 @@ export function myTensions(me: Person | undefined, max = 3): { label: string; te
     const x = pool.shift()!;
     const cite = [...x.hits].sort((a, b) => Number(used.has(a.theme)) - Number(used.has(b.theme)) || a.rank - b.rank).slice(0, 2);
     cite.forEach((h) => used.add(h.theme));
-    mine.push({ label: x.t.label, text: `Your ${cite.map((h) => h.theme).join(" and ")} ${x.t.risk}.`, move: x.t.move, mine: true });
+    mine.push({ label: x.t.label, text: `Your ${cite.map((h) => h.theme).join(" and ")} ${x.t.risk}.`, move: moveOf(x.t), mine: true });
   }
   if (mine.length >= 2) return mine;
   const fill = TENSIONS.filter((t) => !mine.some((m) => m.label === t.label))
     .slice(0, 2 - mine.length)
-    .map((t) => ({ label: t.label, text: "Common for every manager.", move: t.move, mine: false }));
+    .map((t) => ({ label: t.label, text: "Common for every manager.", move: moveOf(t), mine: false }));
   return [...mine, ...fill];
 }
 
@@ -560,13 +645,13 @@ export function ownLoad(me: Person | undefined): string[] {
     "Supporting people through uncertainty while making hard calls is heavy. Talk it through with your manager or a peer.",
     ...(d ? [SELF_PRESSURE[d]] : []),
     "Kindness and clear expectations go together; caring doesn't mean carrying it all.",
-    ...(COMPANY_MODEL.supportReferral ? [`${COMPANY_MODEL.supportReferral.program} offers free, confidential support to managers too.`] : []),
+    ...(referral() ? [`${referral()!.program} offers free, confidential support to managers too.`] : []),
   ];
 }
 
 export function leaderProfile(me: Person) {
   const top10 = me.themes.filter((t) => t.rank <= 10);
-  const pillars = EXPECTATIONS.map((x) => {
+  const pillars = expectations().map((x) => {
     const natural = top10.filter((t) => x.themes.includes(t.theme)).map((t) => t.theme);
     return { id: x.id, natural, plan: x.plan };
   });
@@ -634,9 +719,10 @@ export function teamMcc(x: TeamMccInput): Record<Pillar, string[]> {
     const who = x.needPathNames?.length ? whoList(x.needPathNames) : x.needPath === 1 ? "1 crawler" : `${x.needPath} crawlers`;
     care.push(`Ask ${who} what they want next: Specialist (deeper expertise), Leader (informal leadership) or Guide (people management).`);
   }
+  const r = referral();
   care.push(
-    COMPANY_MODEL.supportReferral
-      ? `Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${COMPANY_MODEL.supportReferral.program}.`
+    r
+      ? `Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${r.program}.`
       : "Ask each crawler \"How are you doing, really?\", and listen before you fix.",
   );
   return { model: model.slice(0, 2), coach: coach.slice(0, 3), care: care.slice(0, 4) };

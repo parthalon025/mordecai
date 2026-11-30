@@ -6,7 +6,7 @@ import { PATHS, circleName, pathName } from "@/lib/paths";
 import { DOMAINS, DOMAIN_THEMES } from "@/lib/roster";
 import { countWord } from "@/lib/text";
 import { weight } from "@/lib/playbook";
-import { GLOSSARY, LOOP, RULE_STACK } from "@/lib/handbook-content";
+import { glossary, loop, ruleStack } from "@/lib/handbook-content";
 import { DATA_FILES, FEATURES } from "@/lib/features";
 import { APP_VERSION, RELEASES, formatVersion } from "@/lib/versions";
 import { CLAIMS_PATH, KIND, LOOT_KINDS, LOOT_LIMITS, LOOT_PATH, PRINCIPLE_IDS, RARITIES } from "@/lib/loot";
@@ -63,7 +63,7 @@ function rulebookBody(): string {
   );
 
   h("How the rules stack");
-  for (const r of RULE_STACK) lines.push(`- ${r.game} (${r.original}): ${r.items.join(", ")}. Shows up in: ${r.where}.`);
+  for (const r of ruleStack()) lines.push(`- ${r.game} (${r.original}): ${r.items.join(", ")}. Shows up in: ${r.where}.`);
   const one = principles.length === 1;
   lines.push(
     `- Then the company's ${countWord(principles.length)} leadership ${one ? "principle and its" : "principles and their"} practices, below${expectationNames ? `, and ${expectationNames} for the manager` : ""}.`,
@@ -113,10 +113,10 @@ function rulebookBody(): string {
   lines.push(`- Party stages: ${STAGES.map((s) => s.label).join(", ")}.`);
 
   h("The campaign loop");
-  LOOP.forEach((s, i) => lines.push(`${i + 1}. ${s.title}: ${s.text} (${s.link})`));
+  loop().forEach((s, i) => lines.push(`${i + 1}. ${s.title}: ${s.text} (${s.link})`));
 
   h("Glossary");
-  for (const g of GLOSSARY) lines.push(`- ${g.term}: ${g.means} Where: ${g.where}.`);
+  for (const g of glossary()) lines.push(`- ${g.term}: ${g.means} Where: ${g.where}.`);
 
   h("Features (what Mordecai can do, by page)");
   for (const f of FEATURES) {
