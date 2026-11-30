@@ -1,4 +1,5 @@
-import { naturalPractices, practiceFits, type PracticeId } from "@/lib/practices";
+import { COMPANY_MODEL, type Circle } from "@/lib/company-model";
+import { naturalPractices, practiceFits } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
@@ -7,14 +8,15 @@ import { activeSkin } from "@/lib/skin";
 // want next (deeper expertise, informal leadership, or people management),
 // recorded privately by the manager after a career conversation. It's a
 // development conversation, never a rating, and no path promises a role.
-// Next moves are ordered by the practices the crawler's own strengths carry.
+// Next moves are ordered by the practices the crawler's own strengths carry;
+// the Company model says which practices each move calls on.
 
 export type PathId = "specialist" | "lead" | "guide" | "crossroads";
 
 export interface PathMove {
   text: string;
-  /** The practices this move exercises, to match it to their strengths. */
-  practices: PracticeId[];
+  /** The ids of the practices this move exercises, to match it to their strengths. */
+  practices: string[];
 }
 
 export interface LeadPath {
@@ -35,17 +37,25 @@ const pair = (id: PathId) => {
   return { game: p.game, label: p.plain };
 };
 
-export const PATHS: LeadPath[] = [
+type PathDef = Omit<LeadPath, "moves"> & { moves: { text: string }[] };
+
+/** A Path with each move linked to the practices it calls on ("path.<id>.<n>", n from 1). */
+const linked = (p: PathDef): LeadPath => ({
+  ...p,
+  moves: p.moves.map((m, i) => ({ text: m.text, practices: COMPANY_MODEL.callsOn(`path.${p.id}.${i + 1}`).map((x) => x.id) })),
+});
+
+const PATH_DEFS: PathDef[] = [
   {
     id: "specialist",
     ...pair("specialist"),
     detail: "Lead through expertise and influence, without a title or direct reports.",
     moves: [
-      { text: "Lead one cross-boundary issue from ambiguity to closure.", practices: ["boundaryless", "course"] },
-      { text: "Turn one complex topic into a brief the whole party can use.", practices: ["synthesize", "shared"] },
-      { text: "Mentor someone through a real deliverable, and ask for feedback on the coaching.", practices: ["stronger"] },
-      { text: "Build something reusable that others can build on, and track who uses it.", practices: ["innovation", "tenacious"] },
-      { text: "Pair AI fluency with deeper technical, customer and business knowledge.", practices: ["innovation", "synthesize"] },
+      { text: "Lead one cross-boundary issue from ambiguity to closure." },
+      { text: "Turn one complex topic into a brief the whole party can use." },
+      { text: "Mentor someone through a real deliverable, and ask for feedback on the coaching." },
+      { text: "Build something reusable that others can build on, and track who uses it." },
+      { text: "Pair AI fluency with deeper technical, customer and business knowledge." },
     ],
     reflect: [
       "Where do people come to you for expertise, and how could more of them benefit?",
@@ -58,11 +68,11 @@ export const PATHS: LeadPath[] = [
     ...pair("lead"),
     detail: "Lead a workstream, guild or initiative, and own how the group works together.",
     moves: [
-      { text: "Own the decision log and dependency map for a live workstream.", practices: ["course", "synthesize"] },
-      { text: "Kick off a workstream or guild: purpose, roles and working agreements.", practices: ["shared", "course"] },
-      { text: "Lead one cross-group dependency or decision to closure.", practices: ["boundaryless", "tenacious"] },
-      { text: "Run the debrief after the next milestone, and turn it into one change.", practices: ["stronger", "environment"] },
-      { text: "Invite dissent, recognize contributions and rotate who gets the visible work.", practices: ["environment", "optimism"] },
+      { text: "Own the decision log and dependency map for a live workstream." },
+      { text: "Kick off a workstream or guild: purpose, roles and working agreements." },
+      { text: "Lead one cross-group dependency or decision to closure." },
+      { text: "Run the debrief after the next milestone, and turn it into one change." },
+      { text: "Invite dissent, recognize contributions and rotate who gets the visible work." },
     ],
     reflect: [
       "Where do you already help a group agree on what to do next?",
@@ -75,11 +85,11 @@ export const PATHS: LeadPath[] = [
     ...pair("guide"),
     detail: "Try the real work of managing before deciding. Every path is valued equally.",
     moves: [
-      { text: "Mentor or onboard a new crawler through real work.", practices: ["stronger", "environment"] },
-      { text: "Practice coaching questions before offering solutions.", practices: ["stronger", "shared"] },
-      { text: "Run a retrospective or alignment session for the party.", practices: ["shared", "environment"] },
-      { text: "Give one piece of clear, kind feedback on a hard issue.", practices: ["environment", "tenacious"] },
-      { text: "Shadow a manager routine, such as interviewing, onboarding or planning.", practices: [] },
+      { text: "Mentor or onboard a new crawler through real work." },
+      { text: "Practice coaching questions before offering solutions." },
+      { text: "Run a retrospective or alignment session for the party." },
+      { text: "Give one piece of clear, kind feedback on a hard issue." },
+      { text: "Shadow a manager routine, such as interviewing, onboarding or planning." },
     ],
     reflect: [
       "Do you already lead before you have authority: aligning people and closing work across groups?",
@@ -95,9 +105,9 @@ export const PATHS: LeadPath[] = [
     ...pair("crossroads"),
     detail: "Try a little of each path, then decide.",
     moves: [
-      { text: "Try one thing from each path: a hard problem to own, a small group to lead, someone to mentor.", practices: [] },
-      { text: "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact).", practices: [] },
-      { text: "Notice what energizes them and what drains them along the way.", practices: [] },
+      { text: "Try one thing from each path: a hard problem to own, a small group to lead, someone to mentor." },
+      { text: "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact)." },
+      { text: "Notice what energizes them and what drains them along the way." },
     ],
     reflect: [
       "Which parts of your work give you the most energy right now?",
@@ -106,6 +116,8 @@ export const PATHS: LeadPath[] = [
     ],
   },
 ];
+
+export const PATHS: LeadPath[] = PATH_DEFS.map(linked);
 
 export const PATH_NOTE = "A development conversation, not a rating. Every path is valued equally, and exploring one doesn't promise a role.";
 
@@ -222,20 +234,13 @@ export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme:
   };
 }
 
-/* ---------- Three circles of impact: Solo, Assist, Combo ---------- */
+/* ---------- Circles of impact (at Microsoft: Solo, Assist, Combo) ---------- */
 
-export type CircleId = "solo" | "assist" | "combo";
+/** A circle of impact's id, from the Company model. */
+export type CircleId = string;
 
-const circle = (id: CircleId) => {
-  const c = activeSkin().labels.circles[id];
-  return { id, game: c.game, label: c.plain };
-};
-
-export const CIRCLES: { id: CircleId; game: string; label: string; hint: string }[] = [
-  { ...circle("solo"), hint: "What they delivered, and the outcome it drove." },
-  { ...circle("assist"), hint: "Mentoring, unblocking or helping someone else win." },
-  { ...circle("combo"), hint: "Reusing or extending someone else's work instead of starting over." },
-];
+/** The company's circles of impact, in order; none when it has none. */
+export const CIRCLES: Circle[] = COMPANY_MODEL.circlesOfImpact?.circles ?? [];
 
 export const CIRCLE_IDS = CIRCLES.map((c) => c.id);
 
@@ -246,14 +251,14 @@ export function circleName(id: CircleId): string {
 }
 
 export function circleTally(log: Recognition[]): Record<CircleId, number> {
-  const out: Record<CircleId, number> = { solo: 0, assist: 0, combo: 0 };
-  for (const r of log) if (r.circle) out[r.circle]++;
+  const out: Record<CircleId, number> = Object.fromEntries(CIRCLE_IDS.map((id) => [id, 0]));
+  for (const r of log) if (r.circle && r.circle in out) out[r.circle]!++;
   return out;
 }
 
 /** The first circle with nothing logged, once at least two are tagged. */
 export function circleGap(t: Record<CircleId, number>): CircleId | null {
-  const total = t.solo + t.assist + t.combo;
+  const total = CIRCLE_IDS.reduce((s, id) => s + (t[id] ?? 0), 0);
   if (total < 2) return null;
   return CIRCLE_IDS.find((id) => t[id] === 0) ?? null;
 }

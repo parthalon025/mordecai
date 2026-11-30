@@ -3,15 +3,15 @@ import type { TeamStage, TeamingPhase } from "@/lib/coaching";
 import type { Achievement, AchievementId } from "@/lib/fun";
 import type { Rapport } from "@/lib/flex";
 import type { LootKind, Rarity } from "@/lib/loot";
-import type { CircleId, PathId } from "@/lib/paths";
+import type { PathId } from "@/lib/paths";
 import type { Domain } from "@/lib/roster";
 import { DUNGEON_LABELS, DUNGEON_LOOK, DUNGEON_WORDS } from "@/lib/skins/dungeon";
 import { DUNGEON_FLOURISHES } from "@/lib/skins/dungeon-flourishes";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 
 // The Skin: the fiction a Manager sees, as data. A Skin gives its word for
-// every glossary term, the labels screens show for fixed sets (circles, Paths,
-// rapport, stages, Co-op phases, the rule stack, Loot labels), its look, and
+// every glossary term, the labels screens show for fixed sets (Paths, rapport,
+// stages, Co-op phases, the rule stack, Loot labels), its look, and
 // optionally its flourishes (classes, achievements, quips, the System's lines).
 // Callers ask here and never write a game word themselves. The plain words
 // live in skins/plain-words.ts; the Dungeon Skin in skins/dungeon*.ts.
@@ -34,7 +34,7 @@ export interface Pair {
 
 /** The labels screens show for fixed sets of things, in this Skin's words. */
 export interface Labels {
-  circles: Record<CircleId, Pair>;
+  // Circles of impact are named by the Company model, not the Skin.
   paths: Record<PathId, Pair>;
   rapport: Record<Rapport, Pair>;
   /** Party stages. */

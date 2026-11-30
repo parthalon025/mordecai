@@ -9,7 +9,7 @@ import { DUNGEON, ICONS, activeSkin, flourishesOf, word } from "@/lib/skin";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, useFun } from "@/lib/fun";
 import { ALL_LINES } from "@/lib/loot-announcer";
 import { BOSS_LINES } from "@/lib/boss-voice";
-import { CIRCLES, PATHS, circleName, pathName } from "@/lib/paths";
+import { PATHS, pathName } from "@/lib/paths";
 import { RAPPORT_LABEL } from "@/lib/flex";
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { RULE_STACK } from "@/lib/handbook-content";
@@ -55,11 +55,7 @@ for (const w of Object.values(DUNGEON.words)) ok(glossaryNames.has(w.one.toLower
 
 ok(activeSkin() === DUNGEON, "the Dungeon Skin is the one in use");
 const L = DUNGEON.labels;
-// Circles of impact
-eq(circleName("assist"), "Assist (contributing to others' success)", "circle name");
-eq(CIRCLES.map((c) => c.game).join(", "), "Solo, Assist, Combo", "circle game words");
-eq(CIRCLES.map((c) => c.label).join(" | "), "Individual impact | Contributing to others' success | Building on others' work", "circle plain words");
-ok(CIRCLES.every((c) => c.game === L.circles[c.id].game && c.label === L.circles[c.id].plain), "circles come from the Skin");
+// Circles of impact are the Company model's (tests/gen/company-model.ts), not the Skin's.
 // Paths
 eq(pathName(PATHS.find((p) => p.id === "guide")!), "Guide (explore people management)", "path name");
 eq(PATHS.map((p) => p.game).join(", "), "Specialist, Leader, Guide, Crossroads", "path game words");

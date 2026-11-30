@@ -112,11 +112,6 @@ export const DUNGEON_WORDS: Record<TermId, Word> = {
 };
 
 export const DUNGEON_LABELS: Labels = {
-  circles: {
-    solo: { game: "Solo", plain: "Individual impact" },
-    assist: { game: "Assist", plain: "Contributing to others' success" },
-    combo: { game: "Combo", plain: "Building on others' work" },
-  },
   paths: {
     specialist: { game: "Specialist", plain: "Deepen senior-IC leadership" },
     lead: { game: "Leader", plain: "Expand informal leadership" },

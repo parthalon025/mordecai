@@ -1,7 +1,7 @@
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { BOSS_LOOT_KINDS } from "@/lib/boss-loot";
 import { DOMAIN_CLASS } from "@/lib/fun";
-import { PRINCIPLES } from "@/lib/leadership";
+import { PILLARS, PRINCIPLES } from "@/lib/leadership";
 import { CIRCLES, PATHS, circleName, pathName } from "@/lib/paths";
 import { MANAGER_PRACTICES, PRACTICES } from "@/lib/practices";
 import { DOMAINS, DOMAIN_THEMES } from "@/lib/roster";
@@ -9,7 +9,10 @@ import { weight } from "@/lib/playbook";
 import { GLOSSARY, LOOP, RULE_STACK } from "@/lib/handbook-content";
 import { DATA_FILES, FEATURES } from "@/lib/features";
 import { APP_VERSION, RELEASES, formatVersion } from "@/lib/versions";
-import { CLAIMS_PATH, KIND, LOOT_KINDS, LOOT_LIMITS, LOOT_PATH, RARITIES } from "@/lib/loot";
+import { CLAIMS_PATH, KIND, LOOT_KINDS, LOOT_LIMITS, LOOT_PATH, PRINCIPLE_IDS, RARITIES } from "@/lib/loot";
+
+/** "a, b or c". */
+const orList = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`);
 import { GROWTH_RANGE, NATURAL_LABEL } from "@/lib/ranks";
 
 // Mordecai's rulebook as plain text, for Gestalt (the Copilot Studio agent) and
@@ -80,7 +83,7 @@ function rulebookBody(): string {
   lines.push("", "A crawler's strongest principle is the one their practices add up to most, from themes in their top 10.");
 
   h("Model · Coach · Care (what the manager adds)");
-  for (const [id, list] of Object.entries(MANAGER_PRACTICES)) lines.push(`- ${id.charAt(0).toUpperCase() + id.slice(1)}: ${list.map((x) => x.label).join("; ")}.`);
+  for (const x of PILLARS) lines.push(`- ${x.label}: ${(MANAGER_PRACTICES[x.id] ?? []).map((p) => p.label).join("; ")}.`);
 
   h("Paths (what a crawler wants next)");
   for (const p of PATHS) lines.push(`- ${pathName(p)}: ${p.detail}`);
@@ -126,7 +129,7 @@ function rulebookBody(): string {
     "  - about: crawler names exactly as in roster.json. One name for a single crawler, two for an alliance or an alliance synergy, or [] for the whole party. Boxes about anyone not in the roster are left out.",
     `  - kind: one of ${LOOT_KINDS.map((k) => k.id).join(", ")}.`,
     `  - title: up to ${LOOT_LIMITS.title} characters. text: up to ${LOOT_LIMITS.text} characters, plain text with no markdown or links.`,
-    "  - themes: the CliftonStrengths themes it builds on, from their themes on file. principle: clarity, energy or success, if one fits; otherwise leave it out.",
+    `  - themes: the CliftonStrengths themes it builds on, from their themes on file. principle: ${orList(PRINCIPLE_IDS)}, if one fits; otherwise leave it out.`,
     "- Kinds, where they show and what claiming does:",
   );
   for (const k of LOOT_KINDS) lines.push(`  - ${k.id} (${k.label}): ${k.means} Shows in ${k.place === "lead" ? "Lead" : k.place === "grow" ? "Grow" : "Duel"} on their sheet. ${k.claim}: ${k.claimDoes}`);
@@ -138,7 +141,7 @@ function rulebookBody(): string {
     `- Keep the file under ${LOOT_LIMITS.boxes} boxes: when it's full, remove the oldest boxes that are already claimed or tossed.`,
     "- Boxes follow every rule in this rulebook: Party, Guild and Crawler wording, how people tend to work rather than performance, and no private notes.",
     "- Write title and text as plain, useful advice. Mordecai adds the System's theatrical loot announcement on top, so don't write announcer lines, jokes or rarity hype into a box.",
-    `- Example: {"id": "gestalt-2026-10-24-1", "created": "2026-10-24", "about": ["Alex Rivera"], "kind": "${KIND.duel.id}", "title": "Ask where they want more scope", "text": "Their Strategic and Futuristic pull toward bigger problems. Ask which problem they'd like to own next quarter.", "themes": ["Strategic", "Futuristic"], "principle": "clarity"}`,
+    `- Example: {"id": "gestalt-2026-10-24-1", "created": "2026-10-24", "about": ["Alex Rivera"], "kind": "${KIND.duel.id}", "title": "Ask where they want more scope", "text": "Their Strategic and Futuristic pull toward bigger problems. Ask which problem they'd like to own next quarter.", "themes": ["Strategic", "Futuristic"], "principle": ${JSON.stringify(PRINCIPLE_IDS[0] ?? "")}}`,
   );
 
   h("Boss Rooms");
