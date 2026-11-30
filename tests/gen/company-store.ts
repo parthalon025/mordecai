@@ -3,6 +3,10 @@
 // themselves (their Principle labels), and every sentence a Manager reads is written here as a literal.
 import { createMemoryDrive, createMemorySharePoint, setDriveAdapter, setSharePointAdapter } from "@/lib/drive";
 import { COMPANY_MODEL } from "@/lib/company-model";
+import { PRINCIPLES, teamPrinciples } from "@/lib/leadership";
+import { PRACTICES, PRINCIPLE_DOT } from "@/lib/practices";
+import { PRINCIPLE_IDS } from "@/lib/loot";
+import { THEME_DOMAIN } from "@/lib/roster";
 import { loadCompany, recordCompanyLocation, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
 import { ROSTER_PATH } from "@/lib/roster";
 import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-notes";
@@ -35,6 +39,13 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === TEST_COMPANY, "the model is the company file's");
   ok(COMPANY_MODEL.principles.map((p) => p.label).join(" | ") === TEST_COMPANY, "the app now runs on that model");
   ok(drive.files.get(LAST_GOOD_PATH) === text(TEST_COMPANY_FILE), "a last good copy is kept in the Manager's own folder");
+  // Names other modules took from the model when they first loaded (Microsoft's file) follow the loaded one.
+  ok(PRINCIPLES.map((p) => p.label).join(" | ") === TEST_COMPANY, `the Principles every screen lists are the loaded model's (got ${PRINCIPLES.map((p) => p.label).join(" | ")})`);
+  ok(PRACTICES.length === 10 && PRACTICES[0]?.label === "Paint the picture", `so are the Proficiencies (got ${PRACTICES.length}, ${PRACTICES[0]?.label})`);
+  ok(Object.keys(PRINCIPLE_DOT).join() === "direction,people,results,candor,customers", `each Principle has its colour (got ${Object.keys(PRINCIPLE_DOT).join()})`);
+  ok(PRINCIPLE_IDS.join() === "direction,people,results,candor,customers", `Loot boxes check against its Principle ids (got ${PRINCIPLE_IDS.join()})`);
+  const kai = { name: "Kai Osei", consentDate: "", dominantDomains: [], themes: ["Command", "Self-Assurance"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
+  ok(teamPrinciples([kai]).lightest === "direction", "a Party's leadership reads the loaded model");
 }
 
 /* ---------- SharePoint can't be reached: the last good copy ---------- */

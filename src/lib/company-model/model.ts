@@ -70,6 +70,13 @@ export interface CompanyModel {
   principleScores(p: Person): Record<string, number>;
   /** The Principle a Crawler's Proficiencies add up to most (the earlier one on a tie), or null when none. */
   strongestPrinciple(p: Person): Principle | null;
+  /**
+   * What a leadership screen shows first, given a score per Principle id (a Crawler's, or a Party's):
+   * every Principle in the company file's order when there are SHOWN_FIRST or fewer; otherwise the
+   * SHOWN_FIRST strongest first (strongest first, the earlier on a tie; a missing score counts as 0)
+   * and the rest, in the company file's order, for the screen to show on expand.
+   */
+  strongestFirst(scores: Record<string, number>): { first: Principle[]; rest: Principle[] };
   /** The Proficiencies an activity in the app calls on, most important first; none when the file doesn't link it. */
   callsOn(activity: string): Proficiency[];
   managerExpectations: ManagerExpectation[] | null;
@@ -78,6 +85,9 @@ export interface CompanyModel {
   supportReferral: SupportReferral | null;
   cultureAndValues: CultureAndValues | null;
 }
+
+/** How many Principles a leadership screen shows before "show more". */
+export const SHOWN_FIRST = 3;
 
 const known = (p: Person, theme: string) => {
   const r = p.themes.find((t) => t.theme === theme)?.rank;
@@ -124,6 +134,16 @@ export function companyModel(data: CompanyModelData): CompanyModel {
     strongestPrinciple: (p) => {
       const s = principleScores(p);
       return principles.reduce<Principle | null>((m, pr) => (s[pr.id]! > (m ? s[m.id]! : 0) ? pr : m), null);
+    },
+    strongestFirst: (scores) => {
+      if (principles.length <= SHOWN_FIRST) return { first: principles, rest: [] };
+      const score = (pr: Principle) => scores[pr.id] ?? 0;
+      const first = principles
+        .map((pr, i) => ({ pr, i }))
+        .sort((a, b) => score(b.pr) - score(a.pr) || a.i - b.i)
+        .slice(0, SHOWN_FIRST)
+        .map((x) => x.pr);
+      return { first, rest: principles.filter((pr) => !first.includes(pr)) };
     },
     callsOn: (activity) =>
       (data.callsOn?.[activity] ?? []).map((id) => proficiencies.find((x) => x.id === id)).filter((x): x is Proficiency => !!x),
