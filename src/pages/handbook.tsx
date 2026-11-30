@@ -8,7 +8,7 @@ import { GLOSSARY, LOOP, RULE_STACK } from "@/lib/handbook-content";
 import { writeText } from "@/lib/onedrive-json";
 import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
-import { PRINCIPLES } from "@/lib/leadership";
+import { PILLARS, PRINCIPLES } from "@/lib/leadership";
 import { MANAGER_PRACTICES, PRINCIPLE_DOT, practicesOf } from "@/lib/practices";
 import { APP_VERSION, RELEASES, formatVersion } from "@/lib/versions";
 import { formatDate } from "@/lib/development";
@@ -214,11 +214,11 @@ export function HandbookPage() {
             </p>
             <div>
               <ul className="grid gap-2 text-sm md:grid-cols-3">
-                {(["model", "coach", "care"] as const).map((id) => (
+                {PILLARS.map(({ id, label }) => (
                   <li key={id}>
-                    <span className="font-medium">{id.charAt(0).toUpperCase() + id.slice(1)}</span>
+                    <span className="font-medium">{label}</span>
                     <ul className="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
-                      {MANAGER_PRACTICES[id].map((x) => (
+                      {(MANAGER_PRACTICES[id] ?? []).map((x) => (
                         <li key={x.label}>{x.label}</li>
                       ))}
                     </ul>

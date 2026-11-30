@@ -1,3 +1,4 @@
+import { COMPANY_MODEL } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
 
@@ -64,8 +65,10 @@ export function rarityOf(kind: LootKind, about: string[]): Rarity {
   return "bronze";
 }
 
-export const PRINCIPLE_IDS = ["clarity", "energy", "success"] as const;
-export type LootPrinciple = (typeof PRINCIPLE_IDS)[number];
+/** The ids of the company's Principles, the only ones a Loot box may name. */
+export const PRINCIPLE_IDS: string[] = COMPANY_MODEL.principles.map((p) => p.id);
+/** A Principle id from the Company model. */
+export type LootPrinciple = string;
 
 export interface LootBox {
   id: string;
@@ -198,7 +201,7 @@ export function parseLoot(raw: unknown, people: Person[]): LootFile {
       ),
     ].slice(0, 6);
     const pr = typeof o.principle === "string" ? o.principle.trim().toLowerCase() : "";
-    const principle = (PRINCIPLE_IDS as readonly string[]).find((id) => pr === id || pr.includes(id)) as LootPrinciple | undefined;
+    const principle = PRINCIPLE_IDS.find((id) => pr === id || pr.includes(id));
     const created = isoDay(o.created ?? o.date ?? o.createdOn);
 
     let id = typeof o.id === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(o.id.trim()) ? o.id.trim() : "";

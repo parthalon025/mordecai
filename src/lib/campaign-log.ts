@@ -1,3 +1,4 @@
+import { COMPANY_MODEL } from "@/lib/company-model";
 import { addDays } from "@/lib/this-week";
 import { daysSince } from "@/lib/playbook";
 import { CIRCLES, type CircleId } from "@/lib/paths";
@@ -63,16 +64,16 @@ export interface LogSummary {
 }
 
 export function logSummary(items: LogItem[]): LogSummary {
-  const circles: Record<CircleId, number> = { solo: 0, assist: 0, combo: 0 };
-  for (const i of items) if (i.circle) circles[i.circle]++;
+  const circles: Record<CircleId, number> = Object.fromEntries(CIRCLES.map((c) => [c.id, 0]));
+  for (const i of items) if (i.circle && i.circle in circles) circles[i.circle]!++;
   const n = (k: LogKind) => items.filter((i) => i.kind === k).length;
   return { duels: n("duel"), recognitions: n("recognition"), circles, quests: n("quest"), paths: n("path"), alliances: n("alliance") };
 }
 
 /* ---------- Connect season ---------- */
 
-/** Weeks before a Connect when prep shows up across the app. */
-export const SEASON_DAYS = 42;
+/** Days before a Connect when prep shows up across the app: the company's Performance season. */
+export const SEASON_DAYS = (COMPANY_MODEL.performanceConversation?.seasonWeeks ?? 0) * 7;
 const PERIOD_DAYS = 182;
 
 export interface ConnectSeason {
@@ -109,7 +110,7 @@ export function connectReadiness(person: Person, pn: PersonNotes, plan: Developm
   if (!s.duels) gaps.push("No duel (1:1) notes this period");
   if (!s.recognitions) gaps.push("No recognition logged this period");
   else {
-    const tagged = s.circles.solo + s.circles.assist + s.circles.combo;
+    const tagged = CIRCLES.reduce((sum, c) => sum + (s.circles[c.id] ?? 0), 0);
     const missing = CIRCLES.filter((c) => !s.circles[c.id]).map((c) => c.game);
     if (tagged && missing.length) gaps.push(`No ${missing.join(" or ")} logged`);
   }
