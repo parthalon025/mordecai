@@ -22,6 +22,10 @@ Limits: ids up to 40 characters, names up to 80, sentences up to 300. Themes are
 
 The schema states shape only. The reader (`src/lib/company-model/company-file.ts`, `readCompanyFile`) runs on every load and lists every problem in plain words: missing parts, unknown fields, duplicate ids, more than two levels, a Theme that isn't one of the 34, a Principle with no carrier Theme (its own or through its Proficiencies), over-long text, and references that don't resolve (the default Skin, the mentoring circle, a circle's focus, the Proficiencies in `callsOn`). A file with any problem gives no model.
 
+Where it lives (ADR 0012): a SharePoint location the Company admin owns, Read for Managers. Each Manager's `team-settings.json` records it once as `company: { site, path }`, and `src/lib/company-store.ts` (`loadCompany`) reads it on every app start, keeping the last good copy as `company-file.json` in the Manager's folder. A file with problems never replaces that copy.
+
+Three ways to make it, all giving the same file: by hand in this format; the Company admin's company file screen (`/company`, `src/components/strengths/company-file-editor.tsx`), which opens the file from its location (`openCompanyFile`), lists every problem as the reader words it while you edit, and saves it back only when it has none (`saveCompanyFile`); and an AI draft through the Copilot round trip (ADR 0007): on the same screen, "Draft with Copilot" copies `../briefs/copilot-brief-draft-company-file-x1.0.md` filled with the company's own leadership documents and this schema (`fillCompanyFileBrief`), and Copilot's pasted draft is read tolerantly (code fences, smart quotes, trailing commas) and checked by the same reader (`readCompanyDraft`). A draft with a model opens in the screen for review, its problems listed; one with no model doesn't open. Saving writes it to the location in the screen, and never while it has problems. Mordecai calls no AI itself.
+
 Files:
 
 - Microsoft's company file: `src/lib/company-model/microsoft.company.json`.

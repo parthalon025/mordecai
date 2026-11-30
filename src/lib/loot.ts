@@ -1,4 +1,4 @@
-import { COMPANY_MODEL } from "@/lib/company-model";
+import { fromModel } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
@@ -69,7 +69,7 @@ export function rarityOf(kind: LootKind, about: string[]): Rarity {
 }
 
 /** The ids of the company's Principles, the only ones a Loot box may name. */
-export const PRINCIPLE_IDS: string[] = COMPANY_MODEL.principles.map((p) => p.id);
+export const PRINCIPLE_IDS: string[] = fromModel((m) => m.principles.map((p) => p.id));
 /** A Principle id from the Company model. */
 export type LootPrinciple = string;
 
@@ -203,8 +203,14 @@ export function parseLoot(raw: unknown, people: Person[]): LootFile {
           .filter((t): t is string => !!t),
       ),
     ].slice(0, 6);
+    // A Principle the company's model doesn't have is invalid input: the box is held back.
+    const named = o.principle !== undefined && o.principle !== null && o.principle !== "";
     const pr = typeof o.principle === "string" ? o.principle.trim().toLowerCase() : "";
     const principle = PRINCIPLE_IDS.find((id) => pr === id || pr.includes(id));
+    if (named && !principle) {
+      skipped++;
+      return;
+    }
     const created = isoDay(o.created ?? o.date ?? o.createdOn);
 
     let id = typeof o.id === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(o.id.trim()) ? o.id.trim() : "";

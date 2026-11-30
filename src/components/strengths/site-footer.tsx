@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { BookOpen, ExternalLink, Mail, MessageSquare, Sparkles, UserRound } from "lucide-react";
+import { BookOpen, Building2, ExternalLink, Mail, MessageSquare, Sparkles, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -112,6 +112,12 @@ export function SiteFooter() {
             <Link to="/handbook">
               <BookOpen aria-hidden="true" className="size-4" />
               Player's handbook
+            </Link>
+          </Button>
+          <Button asChild size="sm" variant="ghost">
+            <Link to="/company">
+              <Building2 aria-hidden="true" className="size-4" />
+              Company file
             </Link>
           </Button>
           <a href={feedbackMail} className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">

@@ -8,9 +8,78 @@ export const covers = [
   "src/lib/versions.ts",
   "src/pages/not-found.tsx",
   "src/lib/store.ts",
+  "src/lib/company-store.ts",
+  "src/hooks/use-company.ts",
+  "src/components/strengths/company-setup.tsx",
 ];
 
-export async function steps({ step, check, open, partyReady, state, waitFor, settled, OUT, LOAD_MS }) {
+const SETTINGS = "/Team Strengths Tracker/team-settings.json";
+const LAST_GOOD = "/Team Strengths Tracker/company-file.json";
+// The same locations the harness's mocked SharePoint serves (tests/e2e/harness.mjs COMPANY_LOCATIONS).
+const MICROSOFT = { site: "https://microsoft.sharepoint.com/sites/mordecai", path: "/Shared Documents/microsoft.company.json" };
+const CONTOSO = { site: "https://contoso.sharepoint.com/sites/leadership", path: "/Shared Documents/Mordecai/company.json" };
+const spRead = (s, loc) => s.calls.some((c) => c.src === "sharepointonline" && c.op === "GetFileContentByPath" && decodeURIComponent(decodeURIComponent(c.url)).includes(loc.path));
+
+export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, OUT, LOAD_MS }) {
+await step("Company setup screen: a new Manager with no company file", async () => {
+  const { app, page, ctx } = await open("?variant=raw&firstRun=1&noRoster=1&companyAt=contoso");
+  const h = app.getByRole("heading", { name: "Set up your company file", level: 1 });
+  await h.waitFor({ timeout: LOAD_MS });
+  check(!(await app.getByRole("navigation", { name: "Main" }).count()), "no screen of the app shows before a company file loads");
+  check(await app.getByText("Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.").isVisible(), "names what's missing");
+  const steps = await app.getByRole("list", { name: "Steps for your Company admin" }).innerText();
+  check(/give Managers Read, not Edit or Contribute/.test(steps) && /only owner/.test(steps), "guided steps give Managers read access only");
+  check(/doesn't let apps create sites or set permissions/.test(await app.getByRole("main").innerText()), "explains why setup is by hand (data policy)");
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await shot(page, `company-setup-${width}`);
+    check(await app.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth), `no sideways scroll at ${width}px`);
+  }
+  await app.getByLabel("Site link").fill("contoso.sharepoint.com");
+  await app.getByLabel("File path").fill(CONTOSO.path);
+  await app.getByRole("button", { name: "Load company file" }).click();
+  await app.getByText("Paste the site's link, like https://contoso.sharepoint.com/sites/your-site.").waitFor({ timeout: 10000 });
+  check(!(await state(page)).files[SETTINGS], "a wrong site link is refused in plain words, and nothing is saved");
+  await app.getByLabel("Site link").fill(CONTOSO.site);
+  await app.getByRole("button", { name: "Load company file" }).click();
+  await app.getByRole("dialog", { name: /Welcome to Mordecai\b/ }).waitFor({ timeout: LOAD_MS });
+  check(true, "with the location entered, the app starts (the first-time walkthrough opens)");
+  const s = await state(page);
+  const settings = JSON.parse(s.files[SETTINGS] || "{}");
+  check(settings.company?.site === CONTOSO.site && settings.company?.path === CONTOSO.path, "the location is recorded once in the Manager's settings");
+  check(spRead(s, CONTOSO), "the company file was read from SharePoint");
+  check(!s.calls.some((c) => c.src === "sharepointonline" && c.op !== "GetFileContentByPath"), "nothing but a read ever goes to SharePoint");
+  check(!!s.files[LAST_GOOD] && JSON.parse(s.files[LAST_GOOD]).format === "<product>.company/1", "the last good copy is kept in the Manager's own folder");
+  await ctx.close();
+});
+
+await step("Company file on first run: an existing Microsoft Manager sees no change", async () => {
+  const { app, page, ctx } = await open("?variant=raw&beforeCompany=1");
+  await partyReady(app);
+  check(!(await app.getByRole("heading", { name: "Set up your company file" }).count()), "no setup screen");
+  await waitFor(page, (s) => !!JSON.parse(s.files[SETTINGS] || "{}").company, "location recorded", 15000);
+  const s = await state(page);
+  const settings = JSON.parse(s.files[SETTINGS]);
+  check(settings.company.site === MICROSOFT.site && settings.company.path === MICROSOFT.path, "pointed to Microsoft's company file, recorded in their settings");
+  check(settings.introCompleted === "2026-10-01" && settings.seenVersion === "1.6.0", "the rest of their settings are untouched");
+  check(spRead(s, MICROSOFT), "Microsoft's file is read from SharePoint");
+  check(JSON.parse(s.files[LAST_GOOD] || "{}").defaultSkin === "dungeon", "its last good copy is kept, with Dungeon as the default Skin");
+  await settled(page);
+  check(!(await app.getByRole("dialog").count()), "no pop-up: nothing changes for them");
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Tactics" }).click();
+  await app.getByRole("heading", { name: "Tactics", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await app.getByRole("tab", { name: "Decision check" }).click();
+  await app.getByText(/One Microsoft/).first().waitFor({ timeout: 15000 });
+  check(true, "Microsoft's model is in use (One Microsoft in decision checks)");
+  await ctx.close();
+  // A later start with SharePoint down: the app starts from the last good copy.
+  const down = await open("?variant=raw&spDown=1&seedLastGood=1");
+  await partyReady(down.app);
+  check(!(await down.app.getByRole("heading", { name: "Set up your company file" }).count()), "SharePoint down: the app starts from the last good copy");
+  await down.ctx.close();
+});
+
+
 await step("First-time walkthrough: intro, add yourself, party, stage, finish", async () => {
   const w = await open("?variant=raw&firstRun=1");
   const { app, page } = w;

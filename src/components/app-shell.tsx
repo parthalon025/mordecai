@@ -22,6 +22,7 @@ import { Avatar } from "@/components/strengths/primitives";
 import { GuildBadge } from "@/components/strengths/guild-badge";
 import { IntakeWizard } from "@/components/strengths/intake-wizard";
 import { GuildsProvider } from "@/components/strengths/guilds-provider";
+import { CompanyGate } from "@/components/strengths/company-setup";
 import { cn } from "@/lib/utils";
 import { useRulebookSync } from "@/hooks/use-rulebook-sync";
 import { newPagePaths } from "@/lib/versions";
@@ -30,7 +31,6 @@ import { FocusModeLayer, FocusModeToggle, useFocusModeScope } from "@/components
 
 function Shell() {
   useRulebookSync();
-  useSettledSignal();
   const { pathname } = useLocation();
   const refresh = useRefreshTeamData();
   const fetching = useIsFetching() > 0;
@@ -40,7 +40,6 @@ function Shell() {
   const openAgent = useAppStore((s) => s.openAgent);
   const setIntroOpen = useAppStore((s) => s.setIntroOpen);
 
-  // The dungeon is always dark.
   const { guild } = useScope();
   const terms = useTerms();
   useSecretCode();
@@ -63,13 +62,6 @@ function Shell() {
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [pathname]);
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.add("dark");
-    root.style.colorScheme = "dark";
-    document.title = "Mordecai";
-  }, []);
-
   const focusScope = useFocusModeScope();
   return (
     <div className="flex min-h-screen flex-col bg-background" {...focusScope}>
@@ -203,12 +195,22 @@ function Shell() {
   );
 }
 
-/** The app frame. Guilds are worked out once here and shared with every page. */
+/** The app frame, once the company file has loaded. Guilds are worked out once here and shared with every page. */
 export function AppShell() {
+  useSettledSignal();
+  // The dungeon is always dark, the setup screen included.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("dark");
+    root.style.colorScheme = "dark";
+    document.title = "Mordecai";
+  }, []);
   return (
-    <GuildsProvider>
-      <Shell />
-    </GuildsProvider>
+    <CompanyGate>
+      <GuildsProvider>
+        <Shell />
+      </GuildsProvider>
+    </CompanyGate>
   );
 }
 

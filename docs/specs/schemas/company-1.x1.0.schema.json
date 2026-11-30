@@ -62,7 +62,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 40,
-                "description": "Unique across Principles. Saved in Managers' files and Loot boxes; never shown."
+                "description": "Unique across Principles. Saved in Managers' files; never shown."
               },
               "label": {
                 "type": "string",
@@ -74,13 +74,13 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 300,
-                "description": "How the Manager lights it up when the Party carries it least."
+                "description": "How the Manager lights it up when the people they lead carry it least."
               },
               "personAsk": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 300,
-                "description": "A stretch for a Crawler who brings it."
+                "description": "A stretch for someone who brings it."
               },
               "check": {
                 "type": "string",
@@ -393,7 +393,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 40,
-                    "description": "Saved on recognition and Duel notes; never shown."
+                    "description": "Saved on recognition and 1:1 notes; never shown."
                   },
                   "game": {
                     "type": "string",

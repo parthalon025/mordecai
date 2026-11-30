@@ -115,8 +115,19 @@ export const FEATURES: Feature[] = [
   {
     page: "Footer",
     path: "(bottom of every page)",
-    what: "The app's version number, What's new, the Player's handbook and the creator.",
+    what: "The app's version number, What's new, the Player's handbook, the company file and the creator.",
     parts: ["What's new opens by itself after an update and lists every release since the version you last used.", "Pages with new features carry a New tag in the navigation for two weeks after an update."],
+  },
+  {
+    page: "Company file",
+    path: "/company",
+    what: "For the Company admin: the company file, which holds the company's leadership model and the Skins its Managers may use.",
+    parts: [
+      "Open it from its SharePoint location; edit Principles, Proficiencies, Themes, the optional parts and the allowed Skins.",
+      "Draft with Copilot: copy a brief holding your company's own leadership documents, paste Copilot's draft back, and review it here before saving. Mordecai calls no AI itself.",
+      "Every problem is listed in plain words as you edit, the same way every Manager's app checks the file when it loads. A file with problems is never saved.",
+      "Save it back to SharePoint: Managers' apps use it from their next start.",
+    ],
   },
   {
     page: "Player's handbook",
@@ -168,6 +179,12 @@ export const DATA_FILES: DataFile[] = [
   { name: "development-plans.json", holds: "Quests: goal, lead theme, partner, key result, check-in date and status.", gestalt: "read" },
   { name: "report-insights.json", holds: "Text from each crawler's own Gallup report.", gestalt: "read" },
   { name: "team-settings.json", holds: "Party stage, Connect dates, and app settings.", gestalt: "read", rule: "Use only the party stage and Connect dates." },
+  {
+    name: "company-file.json",
+    holds: "The last good copy of the company file: the company's leadership model, kept so the app starts when SharePoint can't be reached.",
+    gestalt: "read",
+    rule: "Only Mordecai writes it. Never edit it.",
+  },
   {
     name: "gestalt-loot.json",
     holds: "Loot boxes: Gestalt's suggestions for crawlers or the whole party.",

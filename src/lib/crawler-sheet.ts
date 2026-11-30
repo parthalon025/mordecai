@@ -1,6 +1,7 @@
 // Crawler sheet: what the crawler page shows about one person, worked out from their
 // profile, the roster and what's on file. Pure: the page renders the result.
-import { naturalPractices, practiceWithThemes } from "@/lib/practices";
+import { COMPANY_MODEL } from "@/lib/company-model";
+import { PRINCIPLE_DOT, leadWithThemes, naturalLeadership, practiceWithThemes } from "@/lib/practices";
 import { synergies } from "@/lib/synergy";
 import { parseRecipients, type SheetExtras } from "@/lib/email";
 import type { PersonInsights } from "@/lib/insights-store";
@@ -83,13 +84,74 @@ export function summaryEmail(person: Person, signOff: string): DraftEmail & { la
 /** Their own character sheet, in plain words: how they lead, how their top themes work together, partnerships. */
 export function sheetExtras(person: Person, roster: Roster, path: { label: string; detail: string } | null): SheetExtras {
   return {
-    practices: naturalPractices(person, 3).map((f) => practiceWithThemes(f)),
+    practices: naturalLeadership(person, 3).map((f) => leadWithThemes(f)),
     synergies: synergies(person).map((x) => ({ pair: `${x.a} + ${x.b}`, text: x.best })),
     alliances: roster.pairingHistory
       .filter((h) => h.status === "active" && h.names.includes(person.name))
       .map((h) => `${h.names.filter((n) => n !== person.name).join(" and ")}${h.date ? `, since ${formatDate(h.date, "MMMM yyyy")}` : ""}`),
     ...(path ? { path: { label: path.label, detail: path.detail } } : {}),
   };
+}
+
+/* ---------- Lead them ---------- */
+
+/** One way they lead, as a chip: "Speak plainly (Command, Self-Assurance)". */
+export interface LeadChip {
+  id: string;
+  text: string;
+  /** "Principle: how it looks day to day", for the chip's tooltip. */
+  title: string;
+  /** The colour class of its Principle. */
+  dot: string;
+}
+
+/** One of the company's Principles as it shows for them. */
+export interface PrincipleRow {
+  id: string;
+  label: string;
+  dot: string;
+  /** It has no Proficiencies: it shows their Themes behind it directly. */
+  flat: boolean;
+  /** Their Proficiencies under it with the Themes behind each, strongest first; for a flat Principle, their Themes behind it. Empty when nothing on file carries it. */
+  carries: string[];
+}
+
+export interface LeadershipView {
+  /** Their strongest ways to lead, a flat Principle counting as one. */
+  natural: LeadChip[];
+  /** With more than three Principles: their three strongest first, the rest for "show more". Null when the company has three or fewer (the chips say it). */
+  principles: { first: PrincipleRow[]; rest: PrincipleRow[] } | null;
+}
+
+export function leadershipView(person: Person): LeadershipView {
+  const label = (id: string) => COMPANY_MODEL.principles.find((p) => p.id === id)?.label ?? "";
+  const natural = naturalLeadership(person, 3).map((f) => ({
+    id: f.id,
+    text: leadWithThemes(f),
+    title: `${label(f.principle)}: ${f.how}`,
+    dot: PRINCIPLE_DOT[f.principle] ?? "",
+  }));
+  const { first, rest } = COMPANY_MODEL.strongestFirst(COMPANY_MODEL.principleScores(person));
+  if (!rest.length) return { natural, principles: null };
+  const fits = COMPANY_MODEL.principleFits(person);
+  const prof = COMPANY_MODEL.proficiencyFits(person);
+  const row = (id: string): PrincipleRow => {
+    const fit = fits.find((f) => f.principle.id === id)!;
+    const own = prof.filter((f) => f.proficiency.principle === id);
+    return {
+      id,
+      label: fit.principle.label,
+      dot: PRINCIPLE_DOT[id] ?? "",
+      flat: !own.length,
+      carries: own.length
+        ? own
+            .filter((f) => f.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .map((f) => practiceWithThemes({ practice: f.proficiency, themes: f.themes }))
+        : fit.themes,
+    };
+  };
+  return { natural, principles: { first: first.map((p) => row(p.id)), rest: rest.map((p) => row(p.id)) } };
 }
 
 export function removeConfirm(person: Person) {

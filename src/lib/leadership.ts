@@ -2,7 +2,7 @@ import { DOMAIN_NEEDS, PRESSURE_SIGNS, STYLE_HOW, THEME_COACHING, type Style } f
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { weight } from "@/lib/playbook";
 import { DOMAINS, firstName, type Domain, type Pairing, type Person } from "@/lib/roster";
-import { COMPANY_MODEL, type Circle, type Principle } from "@/lib/company-model";
+import { COMPANY_MODEL, fromModel, type Circle, type Principle } from "@/lib/company-model";
 import { naturalPractices } from "@/lib/practices";
 import { circleName, circlesOfImpact, pathById, pathName, type PathId } from "@/lib/paths";
 import { FIT_TOP, isNatural } from "@/lib/ranks";
@@ -223,7 +223,7 @@ export function mccForPerson(p: Person, readiness: Readiness | "", recognizeHow:
 /* ---------- Leadership principles ---------- */
 
 /** The company's Principles, in order. */
-export const PRINCIPLES: Principle[] = COMPANY_MODEL.principles;
+export const PRINCIPLES: Principle[] = fromModel((m) => m.principles);
 
 /** How strongly someone's known top 10 carries each principle: the sum of its practices, by principle id. */
 export function principleScores(p: Person): Record<string, number> {
@@ -564,7 +564,7 @@ export const TENSIONS: { label: string; pull: string[]; risk: string; move: stri
     label: "Optimism vs. realism",
     pull: ["Positivity", "Futuristic", "Woo", "Belief", "Activator"],
     risk: "may lead you to play down constraints",
-    move: "Generate energy by making progress possible, not by downplaying constraints or holding back bad news.",
+    move: "Build energy by making progress possible, not by downplaying constraints or holding back bad news.",
   },
 ];
 

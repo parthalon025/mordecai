@@ -28,7 +28,7 @@ import { lastDate, notesFor, type PersonNotes } from "@/lib/manager-notes";
 import { strainCues } from "@/lib/note-signals";
 import { PATHS, pathById, pathMoves, pathName } from "@/lib/paths";
 import { daysSince } from "@/lib/playbook";
-import { practiceWithThemes } from "@/lib/practices";
+import { otherPrinciplesCount, practiceWithThemes } from "@/lib/practices";
 import { personHref, type Person } from "@/lib/roster";
 import { synergies } from "@/lib/synergy";
 import { plural } from "@/lib/text";
@@ -222,6 +222,7 @@ export function yourLeadership(me: Person, people: Person[]) {
   const mySyn = synergies(me).map((s) => ({ pair: `${s.a} + ${s.b}`, best: s.best, watch: s.watch }));
   const frame = expectationsFrame();
   const program = COMPANY_MODEL.supportReferral?.program;
+  const others = otherPrinciplesCount();
   return {
     intro: `How your own strengths show up ${frame ? `in ${frame}` : "as a leader"}, and where to plan deliberately. Leading well starts with knowing yourself.`,
     selfCare: `Look after yourself too.${program ? ` ${program} is there for managers as well.` : ""}`,
@@ -239,6 +240,8 @@ export function yourLeadership(me: Person, people: Person[]) {
               return t.charAt(0).toLowerCase() + t.slice(1);
             })
             .join(" and "),
+          /** "the other two principles" to partner on; "" when the company has only one. */
+          others: others ? `the other ${others} principle${PRINCIPLES.length === 2 ? "" : "s"}` : "",
         }
       : null,
     pressure: prof.pressure,

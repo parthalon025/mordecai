@@ -7,7 +7,7 @@ import type { TeamStage } from "@/lib/coaching";
 // Personal report text lives apart from Gestalt's roster so the agent's roster
 // stays lean. Only saved for people whose consent was recorded.
 const INSIGHTS_PATH = "/Team Strengths Tracker/report-insights.json";
-const SETTINGS_PATH = "/Team Strengths Tracker/team-settings.json";
+export const SETTINGS_PATH = "/Team Strengths Tracker/team-settings.json";
 
 export interface PersonInsights {
   name: string;

@@ -10,8 +10,14 @@ export function dueIn(days: number): string {
   return `in ${days} days`;
 }
 
-const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-/** "six" for 6; digits past twelve. */
+const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+
+/** "two", "nine", "16": a count in words up to twelve, then in digits. */
 export function countWord(n: number): string {
   return WORDS[n] ?? String(n);
+}
+
+/** "a, b and c", or "a, b or c". */
+export function listOf(items: string[], conj: "and" | "or" = "and"): string {
+  return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} ${conj} ${items[items.length - 1]}`;
 }

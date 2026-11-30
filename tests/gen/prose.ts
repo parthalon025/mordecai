@@ -1,13 +1,18 @@
+// Runs under every company file.
 import { THEME_DOMAIN, DOMAINS, firstName, type Person, type RankedTheme, type Pairing, type Domain } from "@/lib/roster";
 import { staffing, WORK_NEEDS, frictionBetween, newcomerFit, firstOneOnOneQuestions, allianceNextMove, exercises } from "@/lib/playbook";
 import { campaign, pathMoves } from "@/lib/paths";
 import { connectPrep, keepRethink, coachingFlow, decisionCheck, expectationsFrame, leadColumns, leaderProfile, myTensions, prepWords, teamMcc, mccForPerson, COACHING_PURPOSES } from "@/lib/leadership";
 import { guidingImpact } from "@/lib/boss-integrations";
-import { TEST_COMPANY, underCompany, without } from "./lib/company";
+import { campaignLog, connectReadiness, connectSeason } from "@/lib/campaign-log";
 import { dominantDomains } from "@/lib/theme-parse";
 import { thisWeek } from "@/lib/this-week";
 import type { PersonNotes } from "@/lib/manager-notes";
 import type { DevelopmentPlan } from "@/lib/development";
+import { CIRCLE_IDS, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal, without } from "./lib/company";
+import { flexFor, pairPrinciples } from "@/lib/flex";
+import { glossary, loop, ruleStack } from "@/lib/handbook-content";
+import { rulebookMarkdown } from "@/lib/rulebook";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -27,6 +32,7 @@ const grammar = (s: string, where: string) => {
   ok(!/\b1 (crawlers|people|follow-ups|themes|days|quests|guilds)\b/.test(s), `plural "1 Xs" in ${where}: ${s}`);
   ok(!/\b([02-9]|\d{2,}) (crawler|follow-up|theme|day|quest|guild)\b(?![-\w])(?! check-ins)/.test(s), `missing plural in ${where}: ${s}`);
   ok(!/ {2,}| ,| \.|\.\.(?!\.)|\(\s*\)|undefined|NaN|\[object/.test(s), `punctuation/undefined in ${where}: ${s}`);
+  ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: ${s}`);
 };
 const walk = (o: unknown, where: string) => {
   if (typeof o === "string") return grammar(o, where);
@@ -43,12 +49,15 @@ for (let trial = 0; trial < 250; trial++) {
     // Connect prep names the person's real top 3 and real alliance partners
     const cp = connectPrep(p, pairings);
     walk(cp, "connectPrep");
-    const ind = cp.circles[0]!.prompts[1]!;
-    ok(top3.every((t) => ind.includes(t)), `connect prep top themes for ${p.name}`);
-    const partner = pairings.find((h) => h.names.includes(p.name))?.names.find((n) => n !== p.name);
-    const others0 = people.filter((x) => x.name !== p.name).map((x) => x.name);
-    ok(partner ? cp.circles[1]!.prompts[0]!.includes(partner) : !others0.some((n) => cp.circles[1]!.prompts[0]!.includes(n)), `connect prep alliance partner for ${p.name}`);
-    ok(cp.circles[1]!.prompts[0]!.includes(firstName(p.name)), `connect prep uses ${p.name}'s first name`);
+    ok(cp.circles.map((c) => c.id).join() === CIRCLE_IDS.join(), `connect prep has the company file's circles for ${p.name}`);
+    if (CIRCLE_IDS.length) {
+      const ind = cp.circles[0]!.prompts[1]!;
+      ok(top3.every((t) => ind.includes(t)), `connect prep top themes for ${p.name}`);
+      const partner = pairings.find((h) => h.names.includes(p.name))?.names.find((n) => n !== p.name);
+      const others0 = people.filter((x) => x.name !== p.name).map((x) => x.name);
+      ok(partner ? cp.circles[1]!.prompts[0]!.includes(partner) : !others0.some((n) => cp.circles[1]!.prompts[0]!.includes(n)), `connect prep alliance partner for ${p.name}`);
+      ok(cp.circles[1]!.prompts[0]!.includes(firstName(p.name)), `connect prep uses ${p.name}'s first name`);
+    }
     // Keep/rethink cites only top-5 themes
     const kr = keepRethink(p);
     ok([...kr.keep, ...kr.rethink].every((k) => rank(p, k.theme) <= 5), `keep/rethink outside top 5 for ${p.name}`);
@@ -115,73 +124,165 @@ for (let trial = 0; trial < 250; trial++) {
   }
   ok(!wk.some((i) => /1 open follow-ups/.test(i.title)), "1 open follow-up singular");
 }
-/* ---------- Optional parts: Microsoft's frame, and the test company's ---------- */
+/* ---------- Optional parts: each company's own, and nothing for a part it lacks ---------- */
+// Microsoft: Model · Coach · Care, Connect with a six-week Connect season, Solo · Assist · Combo, Microsoft CARES.
+// The test company: no Manager expectations, no Circles of impact, a Growth review with four weeks of
+// Review prep, an Employee assistance program. The walk below fails on any Microsoft word under it.
 {
-  const p = mk(9001);
-  const x = { people: [p], stage: "", overdueQuests: 0, noQuest: 1, needOneOnOne: 1, needRecognition: 1, openFollowUps: 0 };
-  ok(leadColumns(teamMcc(x)).map((c) => c.label).join("|") === "Model|Coach|Care", "Microsoft: Lead this week in Model · Coach · Care columns");
-  ok(expectationsFrame() === "Model · Coach · Care", "Microsoft: the frame's name");
-  const w = prepWords(p)!;
-  ok(w.title === "Connect prep" && w.circles === "three circles of impact" && w.emailSubtitle === "Three circles of impact", `Microsoft: Connect prep words (${w.title} · ${w.circles})`);
-  ok(w.footer === "Use alongside their own Connect. These prompts help you find evidence and ask good questions; they don't rate anyone. Recognition counts are private and stay out of the email.", "Microsoft: Connect prep footer unchanged");
-  const plans = [{ person: "Ola Test1", partner: p.name, leadTheme: "Woo", goal: "Grow Woo" }] as DevelopmentPlan[];
-  ok(guidingImpact(p.name, plans, ["Woo"])?.text === "Mentoring Ola in Woo, a critical gap for the Party (Assist).", "Microsoft: mentoring falls in Assist");
-}
-await underCompany(TEST_COMPANY, () => {
   const people = Array.from({ length: 4 }, (_, i) => mk(9100 + i));
   const x = { people, stage: "storming", overdueQuests: 1, noQuest: 2, needOneOnOne: 1, needRecognition: 2, openFollowUps: 3, needPath: 1 };
   const team = teamMcc(x);
   const cols = leadColumns<string>(team);
-  ok(cols.length === 1 && cols[0]!.label === "This week" && cols[0]!.ask === "", `test company: Lead this week has one neutral column (${cols.map((c) => c.label)})`);
-  ok(cols[0]!.lines.length === team.model.length + team.coach.length + team.care.length, "test company: the neutral column keeps every move");
-  ok(cols[0]!.lines.includes(`Ask each crawler "How are you doing, really?", and point anyone who's struggling to Employee assistance program.`), "test company: Lead this week points to its program");
-  ok(expectationsFrame() === "", "test company: no frame name");
+  ok(cols.map((c) => c.label).join("|") === literal({ microsoft: "Model|Coach|Care", "test-company": "This week" }), `Lead this week: a column per Manager expectation, or one neutral column (${cols.map((c) => c.label)})`);
+  ok(cols.flatMap((c) => c.lines).length === team.model.length + team.coach.length + team.care.length, "Lead this week keeps every move");
+  const program = literal({ microsoft: "Microsoft CARES", "test-company": "Employee assistance program" });
+  ok(cols.some((c) => c.lines.includes(`Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${program}.`)), "Lead this week points to the company's program");
+  ok(expectationsFrame() === literal({ microsoft: "Model · Coach · Care", "test-company": "" }), "the frame's name");
   const person = leadColumns<{ text: string }>(mccForPerson(people[0]!, "capable", "Quietly"));
-  ok(person.length === 1 && person[0]!.label === "This week", "test company: Lead on a crawler has one neutral column");
+  ok(person.map((c) => c.label).join("|") === literal({ microsoft: "Model|Coach|Care", "test-company": "This week" }), "Lead on a crawler: the same columns");
   const cp = connectPrep(people[0]!, []);
-  ok(cp.circles.length === 0 && cp.questions.length === 6, "test company: prep has no circles, only questions");
+  ok(cp.circles.length === CIRCLE_IDS.length && cp.questions.length === 6, "prep has the company's circles, then its questions");
   const w = prepWords(people[0]!)!;
-  ok(w.title === "Growth review prep" && w.circles === "" && w.emailSubject === `Growth review prep: ${people[0]!.name}` && w.emailSubtitle === "Prompts and questions", `test company: Growth review prep words (${JSON.stringify(w)})`);
-  ok(w.footer === "Use alongside their own Growth review. These prompts help you find evidence and ask good questions; they don't rate anyone.", `test company: prep footer (${w.footer})`);
-  ok(guidingImpact(people[0]!.name, [{ person: people[1]!.name, partner: people[0]!.name, leadTheme: "Woo", goal: "Grow Woo" }] as DevelopmentPlan[], ["Woo"]) === null, "test company: no mentoring circle, so no impact line");
-  const text = JSON.stringify([team, person, cp, w, leaderProfile(people[0]!)]);
-  ok(!/Microsoft|CARES|\b(Connect (prep|season|period|dates)|(their|your|next|last|for|to|before) Connect)\b|\bSolo\b|\bAssist\b|\bCombo\b|Model · Coach/.test(text), `test company: no Microsoft optional part in leadership prose (${text.match(/Microsoft|CARES|\b(Connect (prep|season|period|dates)|(their|your|next|last|for|to|before) Connect)\b|\bSolo\b|\bAssist\b|\bCombo\b|Model · Coach/)?.[0]})`);
-  walk([team, person, cp, w], "test company prose");
+  ok(JSON.stringify([w.title, w.circles, w.emailSubject, w.emailSubtitle, w.footer]) === JSON.stringify(literal({
+    microsoft: ["Connect prep", "three circles of impact", `Connect prep: ${people[0]!.name}`, "Three circles of impact", "Use alongside their own Connect. These prompts help you find evidence and ask good questions; they don't rate anyone. Recognition counts are private and stay out of the email."],
+    "test-company": ["Growth review prep", "", `Growth review prep: ${people[0]!.name}`, "Prompts and questions", "Use alongside their own Growth review. These prompts help you find evidence and ask good questions; they don't rate anyone."],
+  })), `prep words (${JSON.stringify(w)})`);
+  const plans = [{ person: people[1]!.name, partner: people[0]!.name, leadTheme: "Woo", goal: "Grow Woo" }] as DevelopmentPlan[];
+  ok(guidingImpact(people[0]!.name, plans, ["Woo"])?.text === literal({ microsoft: `Mentoring ${firstName(people[1]!.name)} in Woo, a critical gap for the Party (Assist).`, "test-company": undefined }), "mentoring falls in the company's mentoring circle, or nowhere");
+  const prose = JSON.stringify([team, person, cp, w, leaderProfile(people[0]!)]);
+  ok(!foreignParts(prose), `no other company's optional part in leadership prose (${foreignParts(prose)})`);
+  walk([team, person, cp, w], "optional parts prose");
 
-  // Paths, campaigns, tensions, Battle exercises and alliance moves name no circles of impact.
+  // Paths, campaigns, tensions, Battle exercises and alliance moves name the circles only when the company has them.
+  const log = "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact).";
   const crossroads = pathMoves(people[0]!, "crossroads", 5).map((m) => m.text);
-  ok(crossroads.length === 2 && !crossroads.some((t) => /weekly log/.test(t)), `test company: no circles log among the crossroads moves (${crossroads})`);
-  ok(!campaign(people[0]!, "crossroads")[0]!.steps.some((t) => /weekly log/.test(t)), "test company: no circles log in a campaign's first floor");
-  ok(!exercises().some((e) => e.id === "circles"), "test company: no circles round among the Battle exercises");
+  ok(crossroads.includes(log) === !UNDER_TEST_COMPANY && crossroads.every((t) => t === log || !/weekly log/.test(t)), `the circles log among the crossroads moves (${crossroads})`);
+  ok(campaign(people[0]!, "lead")[0]!.steps.includes(log) === !UNDER_TEST_COMPANY, "the circles log on a campaign's first floor");
+  const round = exercises().find((e) => e.id === "circles");
+  ok(JSON.stringify(round && [round.title, round.why, ...round.steps]) === JSON.stringify(literal({
+    microsoft: [
+      "Solo, Assist, Combo round",
+      "Makes all three circles of impact visible, not only individual output.",
+      "Each crawler names one Solo result (individual impact).",
+      "Then one Assist (how they helped someone else succeed) and one Combo (work they built on).",
+      "Thank the people named, and note the examples for Connects.",
+    ],
+    "test-company": undefined,
+  })), `the circles round among the Battle exercises (${round?.title})`);
   const tension = myTensions({ ...people[0]!, themes: [{ rank: 1, theme: "Competition", domain: "Influencing" }] }).find((t) => t.label === "Your own impact vs. enabling others");
-  ok(tension?.move === "Keep a credible personal contribution, and invest in reusable work, mentoring and others' success.", `test company: the impact tension names no circles (${tension?.move})`);
+  ok(tension?.move === `Keep a credible personal contribution, and invest in reusable work, mentoring and others' success.${literal({ microsoft: " Solo, Assist and Combo all count.", "test-company": "" })}`, `the impact tension (${tension?.move})`);
   const day = (n: number) => new Date(Date.UTC(2026, 9, 22 - n)).toISOString().slice(0, 10);
   const established = allianceNextMove({ key: "k", names: ["A", "B"], date: day(90), status: "active", checkIn: "", endedOn: "" }, "2026-10-22");
   const long = allianceNextMove({ key: "k", names: ["A", "B"], date: day(200), status: "active", checkIn: "", endedOn: "" }, "2026-10-22");
-  ok(established?.move === "Take on something bigger together, or have each teach the other a skill.", `test company: established alliance move (${established?.move})`);
-  ok(long?.move === "Celebrate what it achieved, credit how each helped the other succeed, and consider rotating partners.", `test company: long-running alliance move (${long?.move})`);
-});
-{
-  // The same moves under Microsoft's file, as written before the circles came from the model.
-  const p = mk(9300);
-  const crossroads = pathMoves(p, "crossroads", 5).map((m) => m.text);
-  ok(crossroads.includes("Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact)."), "Microsoft: the circles log among the crossroads moves");
-  ok(campaign(p, "lead")[0]!.steps[2] === "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact).", "Microsoft: the circles log on a campaign's first floor");
-  const round = exercises().find((e) => e.id === "circles")!;
-  ok(round.title === "Solo, Assist, Combo round" && round.why === "Makes all three circles of impact visible, not only individual output.", `Microsoft: the circles round (${round.title})`);
-  ok(round.steps.join(" | ") === "Each crawler names one Solo result (individual impact). | Then one Assist (how they helped someone else succeed) and one Combo (work they built on). | Thank the people named, and note the examples for Connects.", `Microsoft: the circles round steps (${round.steps.join(" | ")})`);
-  const tension = myTensions({ ...p, themes: [{ rank: 1, theme: "Competition", domain: "Influencing" }] }).find((t) => t.label === "Your own impact vs. enabling others");
-  ok(tension?.move === "Keep a credible personal contribution, and invest in reusable work, mentoring and others' success. Solo, Assist and Combo all count.", `Microsoft: the impact tension (${tension?.move})`);
-  const day = (n: number) => new Date(Date.UTC(2026, 9, 22 - n)).toISOString().slice(0, 10);
-  ok(allianceNextMove({ key: "k", names: ["A", "B"], date: day(90), status: "active", checkIn: "", endedOn: "" }, "2026-10-22")?.move === "Take on something bigger together, or have each teach the other a skill. Note each Combo (building on the other's work) for Connect.", "Microsoft: established alliance move");
-  ok(allianceNextMove({ key: "k", names: ["A", "B"], date: day(200), status: "active", checkIn: "", endedOn: "" }, "2026-10-22")?.move === "Celebrate what it achieved, credit the Assists both ways (how each helped the other succeed), and consider rotating partners.", "Microsoft: long-running alliance move");
+  ok(established?.move === literal({
+    microsoft: "Take on something bigger together, or have each teach the other a skill. Note each Combo (building on the other's work) for Connect.",
+    "test-company": "Take on something bigger together, or have each teach the other a skill.",
+  }), `established alliance move (${established?.move})`);
+  ok(long?.move === literal({
+    microsoft: "Celebrate what it achieved, credit the Assists both ways (how each helped the other succeed), and consider rotating partners.",
+    "test-company": "Celebrate what it achieved, credit how each helped the other succeed, and consider rotating partners.",
+  }), `long-running alliance move (${long?.move})`);
 }
-await underCompany(without(TEST_COMPANY, "performanceConversation", "supportReferral"), () => {
-  const p = mk(9200);
-  ok(prepWords(p) === null, "no Performance conversation: no prep to show");
-  const team = teamMcc({ people: [p], stage: "", overdueQuests: 0, noQuest: 0, needOneOnOne: 0, needRecognition: 0, openFollowUps: 0 });
+
+/* ---------- Performance season, This week and the adventure log follow the Company model ---------- */
+{
+  // Microsoft: Connect, six weeks (42 days) of Connect season. The test company: Growth review, four weeks (28 days) of Review prep.
+  const last = literal({ microsoft: "2026-12-04", "test-company": "2026-11-20" });
+  ok(connectSeason(last, "", "2026-10-23").inSeason, `the last day in season is ${last}`);
+  ok(!connectSeason(literal({ microsoft: "2026-12-05", "test-company": "2026-11-21" }), "", "2026-10-23").inSeason, "the day after is not");
+  const P = (n: string): Person => ({ name: n, themes: [{ rank: 1, theme: "Woo", domain: "Influencing" }], dominantDomains: ["Influencing"], consentDate: "" });
+  const w = thisWeek([P("Priya Shah"), P("Sam Lee")], [], [], {}, "2026-10-23", { connect: { daysLeft: 20, needPrep: ["Priya Shah", "Sam Lee"] } });
+  const item = w.find((i) => i.kind === "connect");
+  ok(item?.title === `${literal({ microsoft: "Connect", "test-company": "Growth review" })} in 20 days: prep 2 crawlers`, `This week names the Performance conversation (${item?.title})`);
+  const priya = mk(9400);
+  const pairings: Pairing[] = [{ key: "a", names: [priya.name, "Ola 9"], date: "2026-08-01", status: "ended", checkIn: "", endedOn: "2026-10-01" }];
+  const pn: PersonNotes = {
+    notes: [{ id: "n1", date: "2026-10-20", talked: "Roadmap", quest: "", followUps: [] }], readiness: null, path: { id: "guide", date: "2026-10-05" },
+    recognitions: [{ id: "r1", date: "2026-10-12", how: "Unblocked Marcus", circle: "assist" }, { id: "r2", date: "2026-04-02", how: "Old win" }],
+    log: [{ date: "2026-10-06", kind: "quest", text: "Not started: 90-day campaign" }],
+  };
+  const r = connectReadiness(priya, pn, undefined, "2026-05-01", pairings);
+  ok(r.gaps.join("; ") === literal({ microsoft: "No Solo or Combo logged; No quest", "test-company": "No quest" }), `readiness gaps (${r.gaps.join("; ")})`);
+  const adventures = campaignLog(priya, pn, pairings);
+  walk(adventures.map((i) => [i.title, i.detail]), "adventure log");
+  ok(!foreignParts(JSON.stringify(adventures)), `the adventure log names no other company's circles (${foreignParts(JSON.stringify(adventures))})`);
+}
+await without(["performanceConversation"], () => {
+  ok(!connectSeason("2026-10-23", "", "2026-10-23").inSeason && !connectSeason("2026-10-24", "", "2026-10-23").inSeason, "no Performance conversation: never in season");
+  const P = { name: "Priya Shah", themes: [{ rank: 1, theme: "Woo", domain: "Influencing" as const }], dominantDomains: ["Influencing" as const], consentDate: "" };
+  ok(!thisWeek([P], [], [], {}, "2026-10-23", { connect: { daysLeft: 1, needPrep: ["Priya Shah"] } }).some((i) => i.kind === "connect"), "no Performance conversation: no This week item");
+  ok(prepWords(mk(9200)) === null, "no Performance conversation: no prep to show");
+});
+await without(["supportReferral"], () => {
+  const team = teamMcc({ people: [mk(9201)], stage: "", overdueQuests: 0, noQuest: 0, needOneOnOne: 0, needRecognition: 0, openFollowUps: 0 });
   ok(team.care.includes(`Ask each crawler "How are you doing, really?", and listen before you fix.`), "no Support referral: Lead this week names no program");
 });
+
+/* ---------- The handbook and rulebook name only the parts the Company model has, under its names ---------- */
+{
+  const g = glossary();
+  const season = g.find((x) => x.term === literal({ microsoft: "Connect season", "test-company": "Review prep" }));
+  ok(season?.means === literal({
+    microsoft: "The six weeks before your next Connect, when prep shows up on the Party page and in This week.",
+    "test-company": "The four weeks before your next Growth review, when prep shows up on the Party page and in This week.",
+  }), `the Performance season in the handbook (${season?.means})`);
+  ok(g.some((x) => x.term === "Solo, Assist, Combo") === !UNDER_TEST_COMPANY, "the handbook names circles of impact only when the company has them");
+  ok(ruleStack().map((r) => r.items.join(", ")).join(" | ") === literal({
+    microsoft: "Growth mindset, Customer obsessed, Diverse and inclusive, One Microsoft | Respect, Integrity, Accountability",
+    "test-company": "Customers first, Say it straight, Leave it better | Candor, Care, Craft",
+  }), `the rule stack holds the company's own culture and values (${ruleStack().map((r) => r.items.join(", ")).join(" | ")})`);
+  const text = JSON.stringify([g, loop(), ruleStack()]);
+  ok(!foreignParts(text) && !(UNDER_TEST_COMPANY && /six weeks/.test(text)), `the handbook never names another company's parts (${foreignParts(text)})`);
+  const rb = rulebookMarkdown();
+  ok(/## Model · Coach · Care \(what the manager adds\)/.test(rb) === !UNDER_TEST_COMPANY && /## Three circles of impact/.test(rb) === !UNDER_TEST_COMPANY, "the rulebook has Manager expectations and circles of impact only when the company has them");
+}
+await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Culture and values: an empty rule stack"));
+
+/* ---------- Worked examples: Principle prose follows the company file ---------- */
+// Strongest principles worked by hand from each company file (weights #1 = 4, #2–5 = 3):
+// Ana and Cara: Deliver success at Microsoft, Get results at the test company. Ben: Create clarity, Set direction.
+{
+  const crawler = (name: string, themes: string[]): Person => ({ name, themes: themes.map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })), dominantDomains: [], consentDate: "" });
+  const ana = crawler("Ana Reyes", ["Focus", "Achiever", "Discipline"]);
+  const ben = crawler("Ben Okafor", ["Strategic"]);
+  const cara = crawler("Cara Lind", ["Achiever", "Discipline", "Focus"]);
+  const same = flexFor(ana, cara).principles;
+  ok(same === literal({
+    microsoft: "You share a strongest principle: deliver success. Lean on others in the party for the other two.",
+    "test-company": "You share a strongest principle: get results. Lean on others in the party for the other four.",
+  }), `flex: a shared strongest principle counts the others (${same})`);
+  const differ = flexFor(ana, ben).principles;
+  ok(differ === literal({
+    microsoft: "Your strongest principle is deliver success; Ben's is create clarity. Let them lead when that's what's needed.",
+    "test-company": "Your strongest principle is get results; Ben's is set direction. Let them lead when that's what's needed.",
+  }), `flex: two strongest principles (${differ})`);
+  const pairSame = pairPrinciples(ana, cara);
+  ok(pairSame === literal({
+    microsoft: "Both have the same strongest principle, deliver success. Bring in someone who covers the other two.",
+    "test-company": "Both have the same strongest principle, get results. Bring in someone who covers the other four.",
+  }), `alliance: a shared strongest principle counts the others (${pairSame})`);
+  const pairDiffer = pairPrinciples(ana, ben);
+  ok(pairDiffer === literal({
+    microsoft: "Ana's strongest principle is deliver success; Ben's is create clarity. Two of the three in one alliance.",
+    "test-company": "Ana's strongest principle is get results; Ben's is set direction. Two of the five in one alliance.",
+  }), `alliance: two strongest principles out of the model's count (${pairDiffer})`);
+  const floor1 = campaign(ana, "lead")[0]!.steps[0]!;
+  ok(floor1 === literal({
+    microsoft: "Pick one important live outcome, and map it to create clarity, generate energy and deliver success.",
+    "test-company": "Pick one important live outcome, and map it to set direction, grow people, get results, speak plainly and serve customers.",
+  }), `campaign: floor 1 maps to every Principle (${floor1})`);
+  const strongest = glossary().find((g) => g.term === "Strongest principle")!.means;
+  ok(strongest === literal({
+    microsoft: "Create clarity, generate energy or deliver success: the one their practices add up to most.",
+    "test-company": "Set direction, grow people, get results, speak plainly or serve customers: the one their practices add up to most.",
+  }), `handbook: Strongest principle names every Principle (${strongest})`);
+  const lead = loop().find((l) => l.title === "See how they lead")!.text;
+  ok(lead === literal({
+    microsoft: "Leadership proficiencies: which of the nine leadership practices each crawler's strengths carry, no title needed.",
+    "test-company": "Leadership proficiencies: which of the ten leadership practices each crawler's strengths carry, no title needed.",
+  }), `handbook: the count of practices (${lead})`);
+  walk([same, differ, pairSame, pairDiffer, floor1, strongest, lead], "worked examples");
+}
 
 console.log(`prose checks: ${checks}; failures: ${fails}`);
 process.exit(fails ? 1 : 0);

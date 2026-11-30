@@ -1,12 +1,10 @@
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { BOSS_LOOT_KINDS } from "@/lib/boss-loot";
-import { DOMAIN_CLASS } from "@/lib/fun";
 import { COMPANY_MODEL } from "@/lib/company-model";
-import { PRINCIPLES, pillars } from "@/lib/leadership";
-import { PATHS, circleName, circlesOfImpact, pathName } from "@/lib/paths";
-import { PRACTICES } from "@/lib/practices";
-import { countWord } from "@/lib/text";
+import { DOMAIN_CLASS } from "@/lib/fun";
+import { PATHS, circleName, pathName } from "@/lib/paths";
 import { DOMAINS, DOMAIN_THEMES } from "@/lib/roster";
+import { countWord } from "@/lib/text";
 import { weight } from "@/lib/playbook";
 import { glossary, loop, ruleStack } from "@/lib/handbook-content";
 import { DATA_FILES, FEATURES } from "@/lib/features";
@@ -19,7 +17,9 @@ import { GROWTH_RANGE, NATURAL_LABEL } from "@/lib/ranks";
 
 // Mordecai's rulebook as plain text, for Gestalt (the Copilot Studio agent) and
 // anyone else who needs the whole model in one place. Built from the same lists
-// the app uses, so it never drifts from what managers see.
+// the app uses, so it never drifts from what managers see. The leadership model
+// (Principles, Proficiencies, their Themes, the valid Principle ids and the
+// optional parts) comes from the Company model, so Gestalt never mixes frameworks.
 
 export const RULEBOOK_PATH = "/Team Strengths Tracker/mordecai-rulebook.md";
 
@@ -39,6 +39,10 @@ function fingerprint(text: string): string {
 function rulebookBody(): string {
   const lines: string[] = [];
   const h = (t: string) => lines.push("", `## ${t}`, "");
+  const { principles, managerExpectations: expectations, circlesOfImpact: circles } = COMPANY_MODEL;
+  /** "Model · Coach · Care", or "" when the company has no Manager expectations. */
+  const expectationNames = (expectations ?? []).map((x) => x.label).join(" · ");
+  const combo = circles?.circles.find((c) => c.game.toLowerCase() === "combo");
 
   h("How to use this rulebook");
   lines.push(
@@ -60,9 +64,10 @@ function rulebookBody(): string {
 
   h("How the rules stack");
   for (const r of ruleStack()) lines.push(`- ${r.game} (${r.original}): ${r.items.join(", ")}. Shows up in: ${r.where}.`);
-  const expectations = pillars();
-  const frame = expectations.map((x) => x.label).join(" · ");
-  lines.push(`- Then Microsoft's three leadership principles and their practices, below${frame ? `, and ${frame} for the manager` : ""}.`);
+  const one = principles.length === 1;
+  lines.push(
+    `- Then the company's ${countWord(principles.length)} leadership ${one ? "principle and its" : "principles and their"} practices, below${expectationNames ? `, and ${expectationNames} for the manager` : ""}.`,
+  );
 
   h("Classes (the domain someone leads with)");
   for (const d of DOMAINS) lines.push(`- ${DOMAIN_CLASS[d]!.cls}: ${d}`);
@@ -80,14 +85,16 @@ function rulebookBody(): string {
   );
 
   h("Leadership principles and their practices (\"proficiencies\")");
-  for (const pr of PRINCIPLES) {
+  for (const pr of principles) {
     lines.push(`### ${pr.label}`);
-    for (const p of PRACTICES.filter((x) => x.principle === pr.id)) lines.push(`- ${p.label}: ${p.how} Themes that tend to carry it: ${p.themes.join(", ")}.`);
+    const practices = COMPANY_MODEL.proficienciesOf(pr.id);
+    for (const p of practices) lines.push(`- ${p.label}: ${p.how} Themes that tend to carry it: ${p.themes.join(", ")}.`);
+    if (!practices.length) lines.push(`- No practices of its own. Themes that tend to carry it: ${pr.themes.join(", ")}.`);
   }
   lines.push("", "A crawler's strongest principle is the one their practices add up to most, from themes in their top 10.");
 
-  if (expectations.length) {
-    h(`${frame} (what the manager adds)`);
+  if (expectations) {
+    h(`${expectationNames} (what the manager adds)`);
     for (const x of expectations) lines.push(`- ${x.label}: ${x.practices.map((p) => p.label).join("; ")}.`);
   }
 
@@ -95,13 +102,11 @@ function rulebookBody(): string {
   for (const p of PATHS) lines.push(`- ${pathName(p)}: ${p.detail}`);
   lines.push("- A 90-day campaign has three floors: days 1–30 establish a baseline, 31–60 lead beyond their own output, 61–90 test more scope. It can become their quest.");
 
-  const circles = circlesOfImpact();
-  if (circles.length) {
-    h(`${countWord(circles.length).replace(/^./, (c) => c.toUpperCase())} circles of impact`);
-    for (const c of circles) lines.push(`- ${circleName(c.id)}: ${c.hint}`);
+  if (circles) {
+    const count = countWord(circles.circles.length);
+    h(`${count.charAt(0).toUpperCase()}${count.slice(1)} circles of impact`);
+    for (const c of circles.circles) lines.push(`- ${circleName(c.id)}: ${c.hint}`);
   }
-  const perf = COMPANY_MODEL.performanceConversation;
-  if (perf) lines.push(`- Performance conversation prep is for ${perf.name}; ${perf.season} is the ${countWord(perf.seasonWeeks)} weeks before it.`);
 
   h("Co-op (how the party works together)");
   for (const t of TEAMING) lines.push(`- ${phaseName(t.id)}: ${t.what}`);
@@ -125,7 +130,7 @@ function rulebookBody(): string {
   lines.push(
     "- Every pair of strengths has three effects. Buff (at their best): what the pair does well. Debuff (watch for): what happens when both run hot. Combo move (how to use it): one move for each theme, in a natural order.",
     "- A crawler's synergies are the pairs among their top five themes on file, strongest first: the #1 theme and well-known pairs count most.",
-    "- An alliance synergy is the same idea between two crawlers: one top theme from each, different themes. (Combo means only the circle of impact.) The Party page shows the party's strongest alliance synergies and any synergy several crawlers share.",
+    `- An alliance synergy is the same idea between two crawlers: one top theme from each, different themes.${combo ? ` (${combo.game} means only the circle of impact.)` : ""} The Party page shows the party's strongest alliance synergies and any synergy several crawlers share.`,
     "- When you describe a synergy or combo, use the buff, debuff and combo move words, and stay with themes on file.",
   );
 
@@ -140,7 +145,7 @@ function rulebookBody(): string {
     "  - about: crawler names exactly as in roster.json. One name for a single crawler, two for an alliance or an alliance synergy, or [] for the whole party. Boxes about anyone not in the roster are left out.",
     `  - kind: one of ${LOOT_KINDS.map((k) => k.id).join(", ")}.`,
     `  - title: up to ${LOOT_LIMITS.title} characters. text: up to ${LOOT_LIMITS.text} characters, plain text with no markdown or links.`,
-    `  - themes: the CliftonStrengths themes it builds on, from their themes on file. principle: ${orList(PRINCIPLE_IDS)}, if one fits; otherwise leave it out.`,
+    `  - themes: the CliftonStrengths themes it builds on, from their themes on file. principle: ${orList(PRINCIPLE_IDS)}, if one fits; otherwise leave it out. Mordecai leaves out a box that names any other principle.`,
     "- Kinds, where they show and what claiming does:",
   );
   for (const k of LOOT_KINDS) lines.push(`  - ${k.id} (${k.label}): ${k.means} Shows in ${k.place === "lead" ? "Lead" : k.place === "grow" ? "Grow" : "Duel"} on their sheet. ${k.claim}: ${k.claimDoes}`);
@@ -169,7 +174,7 @@ function rulebookBody(): string {
     '- reference-draft payload: {"top": three {"theme", "reason"}, "phaseNote"}. Mordecai labels it "Judgment (Gestalt draft, approved by you)".',
     '- inject-list payload: {"reactions": up to three {"approaches": ["A", ...], "likely": {"inject", "source", "presses"}, "dangerous": {...}}, "counterOptions": four {"text", "domain"}, "merge"}. Each reaction presses the domain its approaches neglect. "likely" is the Normal version (first run) and "dangerous" the Heroic version (reruns); say Normal and Heroic to the manager.',
     '- room-review payload: {"rules": [{"rule": "No right answer", "pass": true, "note"}, {"rule": "Doesn\'t point to one strength", "pass": false, "note"}]}.',
-    `- The growth plan names Mentors (crawlers with the theme in their ${NATURAL_LABEL}) and Learners (ranks ${GROWTH_RANGE}) for each critical gap. Mentor is a Boss Rooms role, different from the Guide path. Mentoring someone counts as Assist impact.`,
+    `- The growth plan names Mentors (crawlers with the theme in their ${NATURAL_LABEL}) and Learners (ranks ${GROWTH_RANGE}) for each critical gap. Mentor is a Boss Rooms role, different from the Guide path.${circles ? ` Mentoring someone counts as ${circles.mentoring.game} impact.` : ""}`,
     "- Each crawler's Boss Rooms record (their picks against the party's, changes after discussion, approaches, want to lead) is private to the manager and built from boss-sessions.json. Never ask for it or guess it. Matchup notes when a Lead or Stretch fits a crawler's path, and a poor outcome prompts the manager to check readiness.",
     "- Form questions: Strength #1, #2 and #3, Why? (one line), Want to lead this?, Most like me, Least like me, What will this situation test next?, How sure are you?, Most useful strength today and One thing to change. Everything after the why is optional.",
     "- Reason tags Mordecai puts on why lines: customer, people, process, risk, speed, long term, evidence (or untagged). They describe thinking and are private to the manager.",
@@ -232,7 +237,7 @@ export function rulebookMarkdown(): string {
     `<!-- ${RULEBOOK_MARKER} ${version} -->`,
     "# Mordecai rulebook",
     "",
-    `App version ${formatVersion(APP_VERSION)} (rulebook ${version}). Mordecai fuses CliftonStrengths with Microsoft's leadership principles and keeps a Dungeon Crawler Carl / D&D voice. Use these words and meanings when you talk with the manager.`,
+    `App version ${formatVersion(APP_VERSION)} (rulebook ${version}). Mordecai fuses CliftonStrengths with the company's leadership principles and keeps a Dungeon Crawler Carl / D&D voice. Use these words and meanings when you talk with the manager.`,
     rulebookBody(),
   ].join("\n");
 }

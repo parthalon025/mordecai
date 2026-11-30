@@ -57,9 +57,8 @@ const EMPTY_PERSON: PersonNotes = { notes: [], recognitions: [], readiness: null
 const LOG_KINDS: LogEntry["kind"][] = ["path", "readiness", "quest"];
 const LOG_MAX = 200;
 const LEVELS: ReadinessLevel[] = ["new", "struggling", "capable", "ready"];
-// Any saved circle id is kept, even one the current Company model doesn't know: a model change loses nothing,
-// and views show only the circles the model has.
-const isCircle = (id: unknown): id is CircleId => typeof id === "string" && id.length > 0 && id.length <= 40;
+/** Any saved circle id is kept, even one the current Company model doesn't have, so a model change loses nothing. */
+const isCircle = (id: unknown): id is CircleId => typeof id === "string" && !!id.trim() && id.length <= 40;
 const PATH_OK: PathId[] = ["specialist", "lead", "guide", "crossroads"];
 const key = (name: string) => name.trim().toLowerCase();
 

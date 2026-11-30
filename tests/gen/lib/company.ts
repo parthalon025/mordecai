@@ -1,38 +1,60 @@
-// Running a suite's checks under another company's file: the app's Company model is swapped with
-// setCompanyModel for the length of a block, then Microsoft's is put back. Expected values in the
-// suites come from the company files themselves, written as literals.
-import { COMPANY_MODEL, readCompanyFile, setCompanyModel, type CompanyModel } from "@/lib/company-model";
-import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
-import TEST_COMPANY_FILE from "../../fixtures/company/test-company.company.json";
+// Which company file a suite runs under, read straight from the file (an independent source for
+// expected values). A suite with the line "// Runs under every company file." runs twice (run.sh):
+// once on Microsoft's file, once with the app's company file swapped for the test company's.
+// `without` is the one other way to change the model: for a check that needs this run's file with
+// optional parts left out, which no company file on disk is.
+import { COMPANY_MODEL, readCompanyFile, runOnCompanyModel } from "@/lib/company-model";
+import IN_EFFECT from "@/lib/company-model/microsoft.company.json"; // run.sh swaps this for the test company's file
+import MICROSOFT from "../../../src/lib/company-model/microsoft.company.json"; // a relative path, so never swapped
 
-type CompanyFileJson = { model: Record<string, unknown> } & Record<string, unknown>;
+type File = { model: { circlesOfImpact?: { circles: { id: string }[] }; principles: { id: string; label: string; check: string; proficiencies?: { id: string; label: string }[] }[] } };
 
-/** Microsoft's company file, as the app ships it. */
-export const MICROSOFT: CompanyFileJson = MICROSOFT_FILE as unknown as CompanyFileJson;
+/** "microsoft" or "test-company". */
+export const COMPANY: string = process.env.GEN_COMPANY ?? "microsoft";
+export const UNDER_TEST_COMPANY = COMPANY === "test-company";
 
-/** The test company's file: 5 Principles, no Manager expectations, no Circles of impact. */
-export const TEST_COMPANY: CompanyFileJson = TEST_COMPANY_FILE as CompanyFileJson;
+/** The company file the app runs on in this run. */
+export const FILE = IN_EFFECT as unknown as File;
+export const PRINCIPLES = FILE.model.principles;
+/** The circle ids, in order; none when the file has no Circles of impact. */
+export const CIRCLE_IDS = (FILE.model.circlesOfImpact?.circles ?? []).map((c) => c.id);
 
-/** A copy of a company file with these optional parts left out. */
-export function without(file: CompanyFileJson, ...parts: string[]): CompanyFileJson {
-  const model = { ...file.model };
+const ms = MICROSOFT as unknown as File;
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const msNames = [...ms.model.principles.map((p) => p.label), ...ms.model.principles.flatMap((p) => (p.proficiencies ?? []).map((x) => x.label))];
+/** Under the test company: a Microsoft Principle or Proficiency name, or Microsoft's counts ("nine", "three Principles"). */
+const FOREIGN = new RegExp(`\\b(${msNames.map(escape).join("|")}|nine|three principles)\\b`, "i");
+
+/** What in this text belongs to another company's model, or "" when nothing does. */
+export function foreignWords(s: string): string {
+  if (!UNDER_TEST_COMPANY) return "";
+  return FOREIGN.exec(s)?.[0] ?? "";
+}
+
+/** A name from Microsoft's optional parts that the test company leaves out or names its own way. */
+const FOREIGN_PARTS = /One Microsoft|CARES|Model · Coach|\b(Connect (prep|season|period|dates)|(their|your|next|last|for|to|before) Connect)\b|\b(Solo|Assist|Combo)\b|circles of impact/;
+
+/** Under the test company, which of Microsoft's optional parts this view model or prose names, or "" when none. */
+export function foreignParts(s: string): string {
+  if (!UNDER_TEST_COMPANY) return "";
+  return FOREIGN_PARTS.exec(s)?.[0] ?? "";
+}
+
+/** A literal per company file: the expected value under Microsoft's file and under the test company's. */
+export const literal = <T,>(byCompany: { microsoft: T; "test-company": T }): T => (UNDER_TEST_COMPANY ? byCompany["test-company"] : byCompany.microsoft);
+
+/** Runs `fn` with the app on this run's company file with these optional parts left out, then puts the model back. */
+export async function without(parts: string[], fn: () => void | Promise<void>): Promise<void> {
+  const raw = IN_EFFECT as unknown as { model: Record<string, unknown> };
+  const model = { ...raw.model };
   for (const p of parts) delete model[p];
-  return { ...file, model };
-}
-
-function modelOf(file: unknown): CompanyModel {
-  const read = readCompanyFile(file);
-  if (!read.ok) throw new Error(`The company file doesn't load: ${read.problems.join(" / ")}`);
-  return read.model;
-}
-
-/** Runs `fn` with the app on this company file's model, then puts the previous model back. */
-export async function underCompany(file: unknown, fn: () => void | Promise<void>): Promise<void> {
+  const read = readCompanyFile({ ...raw, model });
+  if (!read.ok) throw new Error(`The company file doesn't load without ${parts.join(", ")}: ${read.problems.join(" / ")}`);
   const before = COMPANY_MODEL;
-  setCompanyModel(modelOf(file));
+  runOnCompanyModel(read.model);
   try {
     await fn();
   } finally {
-    setCompanyModel(before);
+    runOnCompanyModel(before);
   }
 }

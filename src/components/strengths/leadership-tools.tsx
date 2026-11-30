@@ -392,8 +392,8 @@ export function YourLeadershipTab() {
               {view.edge ? (
                 <>
                   Your strongest principle is <span className="font-semibold">{view.edge.principle}</span>
-                  {view.edge.practices && <>, especially {view.edge.practices}</>}. Lean on it, and
-                  partner with crawlers strong in the other two principles.
+                  {view.edge.practices && <>, especially {view.edge.practices}</>}. Lean on it
+                  {view.edge.others && <>, and partner with crawlers strong in {view.edge.others}</>}.
                 </>
               ) : (
                 "Add your full All 34 to see your strongest leadership principle."

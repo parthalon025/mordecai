@@ -1,9 +1,9 @@
-import { COMPANY_MODEL, type Circle } from "@/lib/company-model";
-import { naturalPractices, practiceFits } from "@/lib/practices";
+import { COMPANY_MODEL, fromModel, type Circle } from "@/lib/company-model";
+import { naturalPractices, practiceFits, principleNames } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
-import { countWord } from "@/lib/text";
+import { countWord, listOf } from "@/lib/text";
 
 // Leadership at every level, in dungeon terms. A crawler's path is what they
 // want next (deeper expertise, informal leadership, or people management),
@@ -131,7 +131,8 @@ const PATH_DEFS: PathDef[] = [
   },
 ];
 
-export const PATHS: LeadPath[] = PATH_DEFS.map(linked);
+/** Each Path, its moves linked to the Proficiencies of the model the app runs on. */
+export const PATHS: LeadPath[] = fromModel(() => PATH_DEFS.map(linked));
 
 export const PATH_NOTE = "A development conversation, not a rating. Every path is valued equally, and exploring one doesn't promise a role.";
 
@@ -198,7 +199,7 @@ export function campaign(p: Person, id: PathId): Floor[] {
       days: "Days 1–30",
       title: "Establish a baseline",
       steps: [
-        "Pick one important live outcome, and map it to create clarity, generate energy and deliver success.",
+        `Pick one important live outcome, and map it to ${principleNames() ?? `each of the ${COMPANY_MODEL.principles.length} principles`}.`,
         start
           ? `Start from a strength: ${start.practice.label.charAt(0).toLowerCase()}${start.practice.label.slice(1)}, through their ${start.themes.slice(0, 2).join(" and ")}.`
           : "Start from a strength: ask which of their top themes they want to lead with.",
@@ -264,8 +265,7 @@ export function circlesOfImpact(): Circle[] {
 export function circleLogStep(): string {
   const games = circlesOfImpact().map((c) => c.game);
   if (!games.length) return "";
-  const list = games.length < 2 ? games[0] : `${games.slice(0, -1).join(", ")} and ${games[games.length - 1]}`;
-  return `Keep a weekly log of ${list} impact (all ${countWord(games.length)} circles of impact).`;
+  return `Keep a weekly log of ${listOf(games)} impact (all ${countWord(games.length)} circles of impact).`;
 }
 
 /** The circle with this id in the company's model; none for a saved id the model doesn't know. */

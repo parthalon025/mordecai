@@ -10,12 +10,10 @@ import { campaignLog, connectReadiness, connectSeason, inPeriod, isoWeek, lastWe
 import { coopRoles, exerciseRoles, pairsText } from "@/lib/roles";
 import { practiceFits } from "@/lib/practices";
 import { rulebookMarkdown } from "@/lib/rulebook";
-import { glossary, loop, ruleStack } from "@/lib/handbook-content";
 import { personEmailHtml } from "@/lib/email";
 import { thisWeek, addDays } from "@/lib/this-week";
 import { RELEASES } from "@/lib/versions";
 import type { PersonNotes } from "@/lib/manager-notes";
-import { TEST_COMPANY, underCompany, without } from "./lib/company";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -207,24 +205,6 @@ ok(isoWeek("2021-01-03") === "2020-W53" && isoWeek("2024-12-30") === "2025-W01" 
 ok(selfCheckStreak({ "2026-W43": ["Coach"], "2026-W42": ["Care"], "2026-W40": ["Model"] }, "2026-10-23") === 2, "streak stops at a gap");
 ok(selfCheckStreak({ "2026-W42": ["Care"], "2026-W41": ["Care"] }, "2026-10-23") === 2, "streak can end last week");
 
-/* ---------- Performance season follows the Company model ---------- */
-// Microsoft: Connect, six weeks (42 days). The test company: Growth review, four weeks (28 days).
-ok(connectSeason("2026-12-04", "", "2026-10-23").inSeason && !connectSeason("2026-12-05", "", "2026-10-23").inSeason, "Microsoft: Connect season is six weeks");
-await underCompany(TEST_COMPANY, () => {
-  ok(connectSeason("2026-11-20", "", "2026-10-23").inSeason, "test company: 28 days out is in Review prep");
-  ok(!connectSeason("2026-11-21", "", "2026-10-23").inSeason, "test company: 29 days out is not");
-  const w = thisWeek([P("Priya Shah"), P("Sam Lee")], [], [], {}, "2026-10-23", { connect: { daysLeft: 20, needPrep: ["Priya Shah", "Sam Lee"] } });
-  const item = w.find((i) => i.kind === "connect");
-  ok(item?.title === "Growth review in 20 days: prep 2 crawlers", `test company: This week names its Growth review (${item?.title})`);
-  const r = connectReadiness(priya, pn, undefined, "2026-05-01", pairings);
-  ok(r.gaps.join("; ") === "No quest", `test company: readiness gaps name no circles (${r.gaps.join("; ")})`);
-  ok(campaignLog(priya, pn, pairings).every((i) => !/Solo|Assist|Combo/.test(i.title)), "test company: the adventure log names no circles");
-});
-await underCompany(without(TEST_COMPANY, "performanceConversation"), () => {
-  ok(!connectSeason("2026-10-23", "", "2026-10-23").inSeason && !connectSeason("2026-10-24", "", "2026-10-23").inSeason, "no Performance conversation: never in season");
-  ok(!thisWeek([P("Priya Shah")], [], [], {}, "2026-10-23", { connect: { daysLeft: 1, needPrep: ["Priya Shah"] } }).some((i) => i.kind === "connect"), "no Performance conversation: no This week item");
-});
-
 /* ---------- Character sheet email and the rulebook ---------- */
 const html = personEmailHtml(priya, undefined, "Hi", false, { practices: ["Synthesize the complex (Analytical)"], synergies: [{ pair: "A + B", text: "Works well." }], alliances: ["Ola"], path: { label: "Explore people management", detail: "Try it." } });
 ok(/How you tend to lead/.test(html) && /How your top themes work together/.test(html) && /Your partnerships/.test(html) && /What you want next/.test(html), "sheet sections present");
@@ -232,26 +212,6 @@ ok(!/What you want next/.test(personEmailHtml(priya, undefined, "Hi", false, { p
 ok(!/\b(Crawler|Duel|Battle|Guild|Party)\b/.test(html.replace(/<[^>]+>/g, " ")), "the email to them uses plain wording");
 const rb = rulebookMarkdown();
 for (const t of ["Synthesize the complex", "Session zero (Align)", "Solo (individual impact)", "Guide (explore people management)", "Wizard", "Privacy", "Synergy", "Flex"]) ok(rb.includes(t), `rulebook covers ${t}`);
-// The handbook and rulebook name only the parts the Company model has, under its names.
-{
-  const terms = glossary().map((g) => g.term);
-  ok(terms.includes("Solo, Assist, Combo") && terms.includes("Connect season"), "Microsoft: the handbook names its circles and Connect season");
-  ok(glossary().find((g) => g.term === "Connect season")!.means === "The six weeks before your next Connect, when prep shows up on the Party page and in This week.", "Microsoft: Connect season meaning unchanged");
-  ok(ruleStack()[0]!.items.join(", ") === "Growth mindset, Customer obsessed, Diverse and inclusive, One Microsoft", "Microsoft: culture in the rule stack unchanged");
-}
-await underCompany(TEST_COMPANY, () => {
-  const g = glossary();
-  const season = g.find((x) => x.term === "Review prep");
-  ok(season?.means === "The four weeks before your next Growth review, when prep shows up on the Party page and in This week.", `test company: Review prep in the handbook (${season?.means})`);
-  ok(!g.some((x) => /Solo|Assist|Combo|circles of impact/.test(`${x.term} ${x.means}`)), "test company: no circles of impact in the handbook");
-  const text = JSON.stringify([g, loop(), ruleStack()]);
-  for (const w of ["Connect", "One Microsoft", "CARES", "Model · Coach · Care", "Solo", "Assist", "circles of impact", "six weeks"])
-    ok(!text.includes(w), `test company: the handbook never says "${w}"`);
-  ok(ruleStack().map((r) => r.items.join(", ")).join(" | ") === "Customers first, Say it straight, Leave it better | Candor, Care, Craft", `test company: the rule stack holds its own culture (${ruleStack().map((r) => r.items.join(", ")).join(" | ")})`);
-  const rb = rulebookMarkdown();
-  ok(!/## (Model · Coach · Care|Three circles of impact)|One Microsoft|Solo \(/.test(rb), "test company: the rulebook has no Manager expectations or circles of impact");
-});
-
 // Markdown indentation, JSON format examples and OneDrive folder and file names are allowed in the rulebook.
 scan(
   rb

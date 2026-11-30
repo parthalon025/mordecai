@@ -78,7 +78,7 @@ export function performanceConversation(): PerformanceConversation | null {
 }
 
 /** Days before the Performance conversation when prep shows up across the app: the company's Performance season. */
-const seasonDays = () => (performanceConversation()?.seasonWeeks ?? 0) * 7;
+export const seasonDays = () => (performanceConversation()?.seasonWeeks ?? 0) * 7;
 const PERIOD_DAYS = 182;
 
 export interface ConnectSeason {
