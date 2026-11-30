@@ -1,9 +1,11 @@
-import { OneDriveforBusinessService } from "../../generated";
+import { OneDriveforBusinessService, SharePointService } from "../../generated";
 import { parseJsonPayload } from "@/lib/payload";
 
 // The Drive module: every Party-file read and write (JSON, text, photo files,
-// workbook lookups) in the manager's OneDrive goes through here. The adapter
-// is the seam: the connector in the app, an in-memory drive in tests.
+// workbook lookups) in the manager's OneDrive goes through here, and so does every
+// read of a SharePoint file the Manager may only read (the company file). The
+// adapters are the seam: the connectors in the app, an in-memory drive and an
+// in-memory SharePoint library in tests.
 
 export interface DriveResult<T> {
   success: boolean;
@@ -105,6 +107,52 @@ export function createMemoryDrive(initial: Record<string, string | object> = {})
     hook?.();
   }
   return drive;
+}
+
+/** Reading a file in a SharePoint document library the Manager may only read. Mordecai never writes there. */
+export interface SharePointFiles {
+  /** A file's content by its site address and its path within the site. */
+  readByPath(site: string, path: string): Promise<DriveResult<unknown>>;
+}
+
+export const connectorSharePoint: SharePointFiles = {
+  readByPath: (site, path) => SharePointService.GetFileContentByPath(site, path, false),
+};
+
+let sharePoint: SharePointFiles = connectorSharePoint;
+
+/** Swaps the SharePoint adapter (tests). Returns the previous one. */
+export function setSharePointAdapter(next: SharePointFiles): SharePointFiles {
+  const prev = sharePoint;
+  sharePoint = next;
+  return prev;
+}
+
+export interface MemorySharePoint extends SharePointFiles {
+  /** "site|path" -> text content */
+  files: Map<string, string>;
+  /** While true, every read fails as if SharePoint can't be reached. */
+  down: boolean;
+}
+
+export function createMemorySharePoint(initial: Record<string, string | object> = {}): MemorySharePoint {
+  const files = new Map<string, string>();
+  for (const [k, v] of Object.entries(initial)) files.set(k, typeof v === "string" ? v : JSON.stringify(v));
+  const sp: MemorySharePoint = {
+    files,
+    down: false,
+    async readByPath(site, path) {
+      if (sp.down) return { success: false, error: { status: 503, message: "SharePoint can't be reached." } };
+      const k = `${site}|${path}`;
+      return files.has(k) ? { success: true, data: files.get(k) } : { success: false, error: NOT_FOUND };
+    },
+  };
+  return sp;
+}
+
+/** A SharePoint file's raw content by site and path, in the connector's result shape. */
+export function readSharePointFile(site: string, path: string): Promise<DriveResult<unknown>> {
+  return sharePoint.readByPath(site, path);
 }
 
 export function isNotFound(error: unknown): boolean {

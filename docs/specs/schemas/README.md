@@ -22,6 +22,8 @@ Limits: ids up to 40 characters, names up to 80, sentences up to 300. Themes are
 
 The schema states shape only. The reader (`src/lib/company-model/company-file.ts`, `readCompanyFile`) runs on every load and lists every problem in plain words: missing parts, unknown fields, duplicate ids, more than two levels, a Theme that isn't one of the 34, a Principle with no carrier Theme (its own or through its Proficiencies), over-long text, and references that don't resolve (the default Skin, the mentoring circle, a circle's focus, the Proficiencies in `callsOn`). A file with any problem gives no model.
 
+Where it lives (ADR 0012): a SharePoint location the Company admin owns, Read for Managers. Each Manager's `team-settings.json` records it once as `company: { site, path }`, and `src/lib/company-store.ts` (`loadCompany`) reads it on every app start, keeping the last good copy as `company-file.json` in the Manager's folder. A file with problems never replaces that copy.
+
 Files:
 
 - Microsoft's company file: `src/lib/company-model/microsoft.company.json`.

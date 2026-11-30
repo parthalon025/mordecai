@@ -169,6 +169,12 @@ export const DATA_FILES: DataFile[] = [
   { name: "report-insights.json", holds: "Text from each crawler's own Gallup report.", gestalt: "read" },
   { name: "team-settings.json", holds: "Party stage, Connect dates, and app settings.", gestalt: "read", rule: "Use only the party stage and Connect dates." },
   {
+    name: "company-file.json",
+    holds: "The last good copy of the company file: the company's leadership model, kept so the app starts when SharePoint can't be reached.",
+    gestalt: "read",
+    rule: "Only Mordecai writes it. Never edit it.",
+  },
+  {
     name: "gestalt-loot.json",
     holds: "Loot boxes: Gestalt's suggestions for crawlers or the whole party.",
     gestalt: "read and write",
