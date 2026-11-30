@@ -1,0 +1,97 @@
+export const covers = [
+  "src/lib/ranks.ts",
+  "src/lib/leadership.ts",
+  "src/lib/crawler-sheet.ts",
+  "src/components/strengths/leadership.tsx",
+  "src/components/strengths/leadership-tools.tsx",
+  "src/lib/leadership-tools.ts",
+  "src/lib/practices.ts",
+  "src/lib/paths.ts",
+  "src/components/strengths/path-card.tsx",
+  "src/lib/roles.ts",
+  "src/lib/flex.ts",
+  "src/lib/coaching.ts",
+  "src/lib/rulebook*.ts",
+  "src/hooks/use-rulebook-sync.ts",
+  "src/lib/calendar.ts",
+  "src/components/strengths/crawler-depth.tsx",
+  "src/pages/handbook.tsx",
+  "src/lib/handbook-content.ts",
+  "src/lib/theme-guide.ts",
+];
+
+export async function steps({ step, check, open, go, partyReady, state, OUT }) {
+await step("Leadership: lead this week, Model · Coach · Care per person, Connect prep", async () => {
+  const { app, page, ctx } = await open("?variant=raw");
+  await partyReady(app);
+  const lead = app.locator("section", { has: app.getByRole("heading", { name: /Lead this week/ }) });
+  await lead.waitFor({ timeout: 15000 });
+  const lt = await lead.innerText();
+  check(/MODEL/i.test(lt) && /COACH/i.test(lt) && /CARE/i.test(lt), "team Model · Coach · Care columns");
+  check(/Microsoft CARES/.test(lt), "care points to Microsoft CARES");
+  check(/Create clarity/.test(lt) && /Generate energy/.test(lt) && /Deliver success/.test(lt) && /Lightest:/.test(lt), "leadership principles balance with a move for the lightest");
+  check(/no growth goal/.test(lt), "coach prompt from quest data");
+  // Person page
+  await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
+  const mcc = app.locator("section", { has: app.getByRole("heading", { name: /Lead Priya/ }) });
+  await mcc.waitFor({ timeout: 15000 });
+  check(await mcc.getByText(/Strongest principle:/).isVisible(), "shows their strongest leadership principle");
+  check(await mcc.getByText(/Set readiness/).isVisible(), "asks for readiness before recommending a style");
+  await mcc.getByLabel("Ready for their current goal?").click();
+  await app.getByRole("option", { name: "Learning, and finding it hard" }).click();
+  await mcc.getByText(/Coaching style/).waitFor({ timeout: 15000 });
+  const f = JSON.parse((await state(page)).files["/Team Strengths Tracker/manager-notes.json"]);
+  check(f.people["priya shah"].readiness.level === "struggling", "readiness saved privately");
+  check(!/struggling/.test((await state(page)).files["/Team Strengths Tracker/roster.json"]), "readiness kept out of Gestalt's roster");
+  check(await mcc.getByText(/Break it into smaller steps/).isVisible(), "confidence-building move matches readiness");
+  const prep = app.locator("section", { has: app.getByRole("heading", { name: /Duel prep \(1:1\)/ }) });
+  check(/MODEL · COACH · CARE/i.test(await prep.innerText()) && /Coaching style/.test(await prep.innerText()), "1:1 prep includes Model · Coach · Care");
+  check(/Style: Coaching/.test(await prep.innerText()) && !/Style: Directing/.test(await prep.innerText()), "prep focus follows the readiness you set");
+  const con = app.locator("section", { has: app.getByRole("heading", { name: /Connect prep/ }) });
+  const ct = await con.innerText();
+  check(/Individual impact/i.test(ct) && /Contributing to others' success/i.test(ct) && /Building on others' work/i.test(ct), "three circles of impact");
+  check(/Keep doing/i.test(ct) && /Rethink/i.test(ct), "keep doing / rethink");
+  await con.getByRole("button", { name: "Email to me" }).click();
+  const dlg = app.getByRole("dialog", { name: /Connect prep for Priya/ });
+  await dlg.waitFor();
+  check((await dlg.getByLabel(/^To/).inputValue()) === "dana.whitfield@contoso.com", "Connect prep goes to the manager");
+  await dlg.getByRole("button", { name: /Cancel/ }).click();
+  await page.screenshot({ path: `${OUT}/50-person-leadership.png`, fullPage: false });
+  await ctx.close();
+});
+
+await step("Leadership tools: coaching, decision check, care check, your leadership, keep/rethink", async () => {
+  const { app, page, ctx } = await open("?variant=raw&meAs=avery&notes=1");
+  await partyReady(app);
+  await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
+  await app.getByRole("link", { name: "Coaching conversation with Priya" }).click();
+  await app.getByText("1. Open").waitFor({ timeout: 15000 });
+  check(await app.getByText(/How could Woo help here/).isVisible(), "coaching flow uses their top theme");
+  await app.getByLabel("After a setback").click();
+  check(await app.getByText(/How are you feeling about what happened/).isVisible(), "flow changes with the conversation type");
+  await app.getByRole("tab", { name: "Feedback" }).click();
+  await app.getByRole("heading", { name: "Keep doing" }).waitFor({ timeout: 10000 }).catch(() => {});
+  check(await app.getByRole("heading", { name: "Keep doing" }).isVisible() && (await app.getByRole("heading", { name: "Rethink" }).isVisible()), "feedback adds keep doing / rethink");
+  await app.getByRole("tab", { name: "Decision check" }).click();
+  await app.getByRole("heading", { name: "Give these roles" }).waitFor();
+  const dt = await app.locator("main").innerText();
+  check(/Devil's advocate/.test(dt) && /Closer/.test(dt), "decision roles assigned");
+  await app.getByLabel("We need to decide fast").click();
+  check(await app.getByText(/Observe: what's actually happening/).isVisible(), "fast decision mode");
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Tactics" }).click();
+  await app.getByRole("tab", { name: "Care check" }).click();
+  await app.getByRole("heading", { name: "Who to check in with" }).waitFor();
+  const care = await app.locator("main").innerText();
+  check(/Microsoft CARES/.test(care) && /emergency services/.test(care), "care steps include CARES and urgent help");
+  await app.getByRole("tab", { name: "Your leadership" }).click();
+  await app.getByRole("heading", { name: "Weekly self-check" }).waitFor({ timeout: 10000 });
+  await page.screenshot({ path: `${OUT}/51-your-leadership.png` });
+  await ctx.close();
+  const n = await open("?variant=raw");
+  await go(n.app, "Tactics");
+  await n.app.getByRole("tab", { name: "Your leadership" }).click();
+  await n.app.getByText("Add your own strengths to see this").waitFor({ timeout: 10000 });
+  check(true, "asks the manager to add themselves first");
+  await n.ctx.close();
+});
+}

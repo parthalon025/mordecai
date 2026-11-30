@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mordecai.importerrors/1",
+  "title": "Mordecai import errors (mordecai.importerrors/1) x1.0",
+  "description": "Validator output. Shown on the cards and copied by 'Copy errors for Copilot' so Copilot or Gestalt fixes the exact field. Lock needs zero errors; each warning needs an acknowledgment.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "ok", "issues"],
+  "properties": {
+    "format": { "type": "string", "enum": ["mordecai.importerrors/1"] },
+    "ok": { "type": "boolean", "description": "True when there are no errors. Warnings can remain." },
+    "issues": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "rule", "severity", "message"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1, "maxLength": 120, "description": "JSON path, for example reactions[1].presses" },
+          "rule": {
+            "type": "string",
+            "enum": [
+              "parse",
+              "schema-shape",
+              "unknown-field",
+              "too-long",
+              "duplicate-id",
+              "missing-ref",
+              "one-line-out",
+              "forward-only",
+              "max-3-reactions",
+              "approach-domains",
+              "counteraction-set",
+              "neglected-domain",
+              "shared-reaction-neglect",
+              "end-early-turn1",
+              "turn2-version",
+              "heroic-missing",
+              "unreachable-card",
+              "banned-word",
+              "real-name"
+            ]
+          },
+          "severity": { "type": "string", "enum": ["error", "warning"] },
+          "message": { "type": "string", "minLength": 5, "maxLength": 300, "description": "Plain wording. Says what is wrong and how to fix it." }
+        }
+      }
+    }
+  }
+}

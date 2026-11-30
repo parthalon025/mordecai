@@ -1,0 +1,251 @@
+import { naturalPractices, practiceFits, type PracticeId } from "@/lib/practices";
+import type { Recognition } from "@/lib/manager-notes";
+import type { Person } from "@/lib/roster";
+
+// Leadership at every level, in dungeon terms. A crawler's path is what they
+// want next (deeper expertise, informal leadership, or people management),
+// recorded privately by the manager after a career conversation. It's a
+// development conversation, never a rating, and no path promises a role.
+// Next moves are ordered by the practices the crawler's own strengths carry.
+
+export type PathId = "specialist" | "lead" | "guide" | "crossroads";
+
+export interface PathMove {
+  text: string;
+  /** The practices this move exercises, to match it to their strengths. */
+  practices: PracticeId[];
+}
+
+export interface LeadPath {
+  id: PathId;
+  /** The dungeon name. */
+  game: string;
+  /** What it means at work. */
+  label: string;
+  detail: string;
+  moves: PathMove[];
+  /** Reflection questions to ask them, not a checklist to score. */
+  reflect: string[];
+}
+
+export const PATHS: LeadPath[] = [
+  {
+    id: "specialist",
+    game: "Specialist",
+    label: "Deepen senior-IC leadership",
+    detail: "Lead through expertise and influence, without a title or direct reports.",
+    moves: [
+      { text: "Lead one cross-boundary issue from ambiguity to closure.", practices: ["boundaryless", "course"] },
+      { text: "Turn one complex topic into a brief the whole party can use.", practices: ["synthesize", "shared"] },
+      { text: "Mentor someone through a real deliverable, and ask for feedback on the coaching.", practices: ["stronger"] },
+      { text: "Build something reusable that others can build on, and track who uses it.", practices: ["innovation", "tenacious"] },
+      { text: "Pair AI fluency with deeper technical, customer and business knowledge.", practices: ["innovation", "synthesize"] },
+    ],
+    reflect: [
+      "Where do people come to you for expertise, and how could more of them benefit?",
+      "What could you build that others would reuse?",
+      "How are you keeping your depth current as AI changes the work?",
+    ],
+  },
+  {
+    id: "lead",
+    game: "Leader",
+    label: "Expand informal leadership",
+    detail: "Lead a workstream, guild or initiative, and own how the group works together.",
+    moves: [
+      { text: "Own the decision log and dependency map for a live workstream.", practices: ["course", "synthesize"] },
+      { text: "Kick off a workstream or guild: purpose, roles and working agreements.", practices: ["shared", "course"] },
+      { text: "Lead one cross-group dependency or decision to closure.", practices: ["boundaryless", "tenacious"] },
+      { text: "Run the debrief after the next milestone, and turn it into one change.", practices: ["stronger", "environment"] },
+      { text: "Invite dissent, recognize contributions and rotate who gets the visible work.", practices: ["environment", "optimism"] },
+    ],
+    reflect: [
+      "Where do you already help a group agree on what to do next?",
+      "How do you lead people who don't report to you?",
+      "What would you change about how your group works together?",
+    ],
+  },
+  {
+    id: "guide",
+    game: "Guide",
+    label: "Explore people management",
+    detail: "Try the real work of managing before deciding. Every path is valued equally.",
+    moves: [
+      { text: "Mentor or onboard a new crawler through real work.", practices: ["stronger", "environment"] },
+      { text: "Practice coaching questions before offering solutions.", practices: ["stronger", "shared"] },
+      { text: "Run a retrospective or alignment session for the party.", practices: ["shared", "environment"] },
+      { text: "Give one piece of clear, kind feedback on a hard issue.", practices: ["environment", "tenacious"] },
+      { text: "Shadow a manager routine, such as interviewing, onboarding or planning.", practices: [] },
+    ],
+    reflect: [
+      "Do you already lead before you have authority: aligning people and closing work across groups?",
+      "Does helping others succeed satisfy you as much as succeeding yourself?",
+      "Can you hold back your answer so others learn?",
+      "Can you give clear feedback on a hard issue and keep trust?",
+      "Are you curious about the whole job: priorities, hiring, careers, inclusion, performance and wellbeing?",
+      "Is your motivation about the people and the environment, more than promotion or control?",
+    ],
+  },
+  {
+    id: "crossroads",
+    game: "Crossroads",
+    label: "Still deciding",
+    detail: "Try a little of each path, then decide.",
+    moves: [
+      { text: "Try one thing from each path: a hard problem to own, a small group to lead, someone to mentor.", practices: [] },
+      { text: "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact).", practices: [] },
+      { text: "Notice what energizes them and what drains them along the way.", practices: [] },
+    ],
+    reflect: [
+      "Which parts of your work give you the most energy right now?",
+      "Would you rather own a hard problem, lead a group or grow people?",
+      "What would you need to try to know for sure?",
+    ],
+  },
+];
+
+export const PATH_NOTE = "A development conversation, not a rating. Every path is valued equally, and exploring one doesn't promise a role.";
+
+/** Days before a recorded path is worth revisiting. */
+export const PATH_REFRESH_DAYS = 180;
+
+export const pathById = (id: string | undefined | null) => PATHS.find((p) => p.id === id);
+
+/** "Guide (explore people management)". */
+export function pathName(p: LeadPath): string {
+  return `${p.game} (${p.label.charAt(0).toLowerCase()}${p.label.slice(1)})`;
+}
+
+export interface MoveFit {
+  text: string;
+  /** Their themes that make this a natural first step, strongest first. */
+  because: string[];
+}
+
+/** A path's moves, the ones their strengths already carry first. */
+export function pathMoves(p: Person, id: PathId, max = 3): MoveFit[] {
+  const path = pathById(id);
+  if (!path) return [];
+  const fits = new Map(practiceFits(p).map((f) => [f.practice.id, f]));
+  return path.moves
+    .map((m, i) => {
+      const hits = m.practices.map((pid) => fits.get(pid)).filter((f) => !!f && f.score > 0);
+      const score = hits.reduce((s, f) => s + f!.score, 0);
+      const because = [...new Set(hits.flatMap((f) => f!.themes))].slice(0, 2);
+      return { text: m.text, because, score, i };
+    })
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .slice(0, max)
+    .map(({ text, because }) => ({ text, because }));
+}
+
+/* ---------- The 90-day campaign: three floors ---------- */
+
+export interface Floor {
+  floor: number;
+  days: string;
+  title: string;
+  steps: string[];
+}
+
+const FLOOR3: Record<PathId, string> = {
+  specialist: "Teach the party something only they know, and leave it reusable.",
+  lead: "Run a retrospective or alignment session for a workstream or guild.",
+  guide: "Shadow a manager routine, such as interviewing, onboarding or planning.",
+  crossroads: "Run one retrospective, and shadow one manager routine.",
+};
+
+export function campaign(p: Person, id: PathId): Floor[] {
+  const path = pathById(id) ?? PATHS[3]!;
+  const start = naturalPractices(p, 1)[0];
+  const practice = id === "specialist" ? "Mentor someone through a real deliverable." : "Practice coaching questions before offering solutions.";
+  // Their best-fitting move, unless it's the practice step already on this floor.
+  const first = pathMoves(p, id, path.moves.length).find((m) => m.text !== practice && m.text !== "Mentor someone through a real deliverable, and ask for feedback on the coaching.");
+  return [
+    {
+      floor: 1,
+      days: "Days 1–30",
+      title: "Establish a baseline",
+      steps: [
+        "Pick one important live outcome, and map it to create clarity, generate energy and deliver success.",
+        start
+          ? `Start from a strength: ${start.practice.label.charAt(0).toLowerCase()}${start.practice.label.slice(1)}, through their ${start.themes.slice(0, 2).join(" and ")}.`
+          : "Start from a strength: ask which of their top themes they want to lead with.",
+        "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact).",
+        "Agree which capability would most expand their scope.",
+      ],
+    },
+    {
+      floor: 2,
+      days: "Days 31–60",
+      title: "Lead beyond their own output",
+      steps: [
+        first ? first.text : "Lead one cross-group dependency or decision.",
+        practice,
+        "Ask collaborators for targeted feedback.",
+      ],
+    },
+    {
+      floor: 3,
+      days: "Days 61–90",
+      title: "Test more scope",
+      steps: [
+        FLOOR3[path.id],
+        "Reflect: what energized them, what drained them, and whether they preferred owning a hard problem, leading a group or growing people.",
+        path.id === "crossroads"
+          ? "Decide the next step: the Specialist, Leader or Guide path."
+          : `Decide together: keep going on the ${path.game} path, or try another.`,
+      ],
+    },
+  ];
+}
+
+/** True when a quest was started from a path's 90-day campaign. */
+export function isCampaignQuest(goal: string): boolean {
+  return goal.startsWith("90-day campaign:");
+}
+
+/** A quest draft from a campaign: agree it with them before saving. */
+export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme: string; approach: string } {
+  const path = pathById(id) ?? PATHS[3]!;
+  const start = naturalPractices(p, 1)[0];
+  const top = p.themes.find((t) => t.rank === 1)?.theme ?? "";
+  return {
+    goal: `90-day campaign: ${pathName(path)}`,
+    leadTheme: start?.themes[0] ?? top,
+    approach: campaign(p, id)
+      .map((f) => `Floor ${f.floor} · ${f.days} · ${f.title}\n${f.steps.map((s) => `- ${s}`).join("\n")}`)
+      .join("\n\n"),
+  };
+}
+
+/* ---------- Three circles of impact: Solo, Assist, Combo ---------- */
+
+export type CircleId = "solo" | "assist" | "combo";
+
+export const CIRCLES: { id: CircleId; game: string; label: string; hint: string }[] = [
+  { id: "solo", game: "Solo", label: "Individual impact", hint: "What they delivered, and the outcome it drove." },
+  { id: "assist", game: "Assist", label: "Contributing to others' success", hint: "Mentoring, unblocking or helping someone else win." },
+  { id: "combo", game: "Combo", label: "Building on others' work", hint: "Reusing or extending someone else's work instead of starting over." },
+];
+
+export const CIRCLE_IDS = CIRCLES.map((c) => c.id);
+
+/** "Assist (contributing to others' success)". */
+export function circleName(id: CircleId): string {
+  const c = CIRCLES.find((x) => x.id === id)!;
+  return `${c.game} (${c.label.charAt(0).toLowerCase()}${c.label.slice(1)})`;
+}
+
+export function circleTally(log: Recognition[]): Record<CircleId, number> {
+  const out: Record<CircleId, number> = { solo: 0, assist: 0, combo: 0 };
+  for (const r of log) if (r.circle) out[r.circle]++;
+  return out;
+}
+
+/** The first circle with nothing logged, once at least two are tagged. */
+export function circleGap(t: Record<CircleId, number>): CircleId | null {
+  const total = t.solo + t.assist + t.combo;
+  if (total < 2) return null;
+  return CIRCLE_IDS.find((id) => t[id] === 0) ?? null;
+}

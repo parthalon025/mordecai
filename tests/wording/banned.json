@@ -1,0 +1,50 @@
+{
+  "_doc": "Words the app UI never shows. Source of truth for the wording check (tests/wording/check.mjs). Add a rule when GLOSSARY.md bans a word; add an allow pattern for an agreed exception. Matching is case-insensitive on whole words.",
+  "rules": [
+    {
+      "word": "team|teams|teammate|teammates|team member|team members",
+      "use": "Party, Guild or Crawler"
+    },
+    {
+      "word": "deadly",
+      "use": "Heroic"
+    },
+    {
+      "word": "campaign log",
+      "use": "Adventure log"
+    },
+    {
+      "word": "crawler combo|party combo|combo synergy|combo synergies",
+      "use": "Alliance synergy (Combo is only a circle of impact)"
+    },
+    {
+      "word": "development plan",
+      "use": "Growth plan"
+    },
+    {
+      "word": "team meeting",
+      "use": "Battle"
+    },
+    {
+      "word": "thinks",
+      "use": "reads situations"
+    }
+  ],
+  "allow": [
+    "Microsoft Teams",
+    "\\bTeams (chat|channel|meeting|call|message)",
+    "Team Strengths Tracker",
+    "Team Strengths Explorer",
+    "[\\w/-]*team[\\w-]*\\.(json|csv|xlsx|md)",
+    "^[\\w./-]+$",
+    "teams\\.microsoft\\.com",
+    "\\bin Teams\\b"
+  ],
+  "skipFiles": [
+    "src/generated/",
+    "src/components/ui/",
+    ".test.",
+    "src/lib/emails",
+    "src/lib/email"
+  ]
+}

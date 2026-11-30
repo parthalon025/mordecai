@@ -1,0 +1,3 @@
+#!/bin/bash
+# Enable once per clone: git config core.hooksPath .githooks   (npm/bun install does it via "prepare")
+exec bash "$(git rev-parse --show-toplevel)/scripts/verify.sh"

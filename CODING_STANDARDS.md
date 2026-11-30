@@ -1,0 +1,65 @@
+# Coding standards (read at review)
+
+Mechanical rules are checks, not standards: wording (`tests/wording`), types, lint and the suites in `tests/`. This file holds the judgement calls a reviewer must check in every diff.
+
+## Tests
+- A test that pins known-wrong behaviour is marked `KNOWN BUG:` with the to-do it waits on.
+- Reject speed changes without before/after measurements.
+
+## Wording
+- Game word first, original in brackets on first use in a view: "Duel (1:1)", "Battle (meeting)". Terms come from `GLOSSARY.md`; a new concept gets a glossary entry in the same change.
+- Plain words outside the app: emails to other people, PDFs meant for others and the handoff guide use everyday wording unless Justin says otherwise.
+- Guidance is unsourced: no citations, author names or "research shows" in tips and playbook text.
+- Boss Rooms and Raids describe how people think. No right/wrong, winner/loser or score-the-answer language.
+
+## Build for everyone
+- Never tailor features, logic, content or tests to the people currently loaded (Justin's or test data). Handle all 34 themes, any domain mix, Top 5 or All 34, any Party size and any names, including one person and none.
+- Thresholds and ranges come from one named constant (for example natural = Top 5, growth zone = ranks 6–17), never repeated literals.
+
+## Privacy
+- Private data (Boss Rooms crawler records, why text, Stretch notes) never goes into emails, PDFs for others, the handoff guide, the shared Bestiary or Gestalt's files. Check `DATA_FILES` in `src/lib/features.ts` when a new file is added: who can read it and whether Gestalt may.
+
+## Releases
+- A user-visible change updates `RELEASES` in `src/lib/versions.ts` (semantic versions; MINOR = new features), and through it the rulebook Gestalt reads. A new page or tab updates `FEATURES`.
+- A hard-to-reverse decision gets an ADR in `docs/adr/`.
+
+## Design vocabulary
+Words for talking about the code's design in plans, reviews, reports, commit messages and docs. Domain words (Party, Crawler, Raid…) live in `GLOSSARY.md`. Reviewers flag any "Don't say" word.
+
+Use these terms exactly. Never use the words in "Don't say". A file or folder name (for example `src/components/`) may be quoted as a path, not used as a term.
+
+| Term | What it means | Don't say |
+|---|---|---|
+| **Module** | Anything with an interface and an implementation. Deliberately scale-agnostic: a function, a class, a package, a slice spanning tiers. | unit, component, service |
+| **Interface** | Everything a caller must know to use it correctly: the type signature, plus invariants, ordering constraints, error modes, required config, performance characteristics. | API, signature |
+| **Depth** | Leverage at the interface: how much behaviour a caller or a test can exercise per unit of interface they have to learn. **Deep**: a lot of behaviour behind a small interface. **Shallow**: the interface is nearly as complex as the implementation. | — |
+| **Seam** | Michael Feathers' term: a place you can alter behaviour without editing in that place. It is the *location* of an interface, and where to put it is its own decision, separate from what goes behind it. | boundary |
+| **Adapter** | A concrete thing satisfying an interface at a seam. It names a role, not a kind of thing: an in-memory fake and a Postgres repo are both adapters. | — |
+| **Leverage** | What callers get from depth: more capability per unit of interface learned. | — |
+| **Locality** | What maintainers get from depth: changes, bugs and verification stay in one place, so one fix covers every caller. | — |
+
+### In this repo
+- The Drive module (`src/lib/drive.ts`) sits at the storage seam; the connector adapter runs in the app, the in-memory adapter in tests.
+- Prefer deep modules tested at their interface (`tests/gen`) over checks through the browser (`tests/e2e`).
+- When a report from a sub-agent uses a "Don't say" word, translate it before passing it on.
+
+## Deepening shallow modules
+How to deepen a cluster of shallow modules safely, given its dependencies. Adapted from mattpocock/skills, `codebase-design/DEEPENING.md` (MIT), with its wording translated into the design vocabulary above. A **port** is an interface defined at a seam so a dependency can be injected.
+
+### Dependency categories
+Classify the candidate's dependencies first. The category decides how the deepened module is tested across its seam.
+
+1. **In-process.** Pure computation, in-memory state, no I/O. Always deepenable: merge the modules and test through the new interface directly. No adapter needed. *Here:* `raid-tree`, `party-stats`, `boss-session-view`, `thinking-map`.
+2. **Local-substitutable.** The dependency has a local test stand-in (an in-memory filesystem, an embedded database). Deepenable if the stand-in exists. Test the deepened module with the stand-in running in the suite. The seam is internal; no port at the module's external interface.
+3. **Remote but owned.** Your own modules on the far side of a network (other deployed modules you own). Define a port at the seam. The deep module owns the logic; the transport is injected as an adapter. Tests use an in-memory adapter; production uses an HTTP, gRPC or queue adapter. Recommendation shape: *"Define a port at the seam, implement a production adapter and an in-memory adapter, so the logic sits in one deep module even though it's deployed across a network."*
+4. **True external.** Third-party modules you don't control. The deepened module takes the dependency as an injected port; tests provide a fake adapter. *Here:* the Microsoft 365 connectors. The Drive module (`src/lib/drive.ts`) is the port for OneDrive files: the connector adapter in the app, the in-memory adapter in `tests/gen`. Forms, Excel and SharePoint vote sources follow the same shape.
+
+### Seam discipline
+- **One adapter means a hypothetical seam; two adapters means a real one.** Don't introduce a port unless at least two adapters are justified (usually production + test). A single-adapter seam is just indirection.
+- **Internal seams vs external seams.** A deep module can have internal seams (private to its implementation, used by its own tests) as well as the external seam at its interface. Don't expose internal seams through the interface just because tests use them.
+
+### Testing strategy: replace, don't layer
+- Old tests on the shallow modules become waste once tests at the deepened module's interface exist; delete them. Likewise, delete browser checks (`tests/e2e`) that only verify logic now covered at the interface; keep journeys, wiring, layout, accessibility and privacy checks.
+- Write new tests at the deepened module's interface. **The interface is the test surface.**
+- Assert on observable outcomes through the interface, not internal state.
+- Tests should survive internal refactors, because they describe behaviour, not implementation. If a test has to change when the implementation changes, it's testing past the interface.

@@ -1,0 +1,109 @@
+// Boss Rooms copy, loot, the session state machine and the rulebook.
+import { BOSS_LINES, pickLine } from "@/lib/boss-voice";
+import { parseBossLoot } from "@/lib/boss-loot";
+import { rulebookMarkdown } from "@/lib/rulebook";
+import { GLOSSARY } from "@/lib/handbook-content";
+import { RELEASES, APP_VERSION } from "@/lib/versions";
+import { DATA_FILES, ENCOUNTER_TABS, FEATURES, TACTICS_TABS } from "@/lib/features";
+import { newSession, goTo, revealNow, startCounter, chooseApproach, startMerge, windowFor, revealFor } from "@/lib/boss-session";
+import { STARTER_ROOMS } from "@/lib/boss-content";
+import { discussionPrompts } from "@/components/boss/reveal";
+import { reveal } from "@/lib/boss-engine";
+import { bossWeekItems, bossMoves, calledUponLines, guidingImpact } from "@/lib/boss-integrations";
+import type { CountedLoadout, Room } from "@/lib/boss-types";
+
+let fails = 0, checks = 0;
+const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
+const TEAM = /\b(team|teams|teammates?)\b/i;
+const BAD = /undefined|NaN|\[object|null\b/;
+
+// Announcer voice
+for (const [m, lines] of Object.entries(BOSS_LINES)) {
+  ok(lines.length >= 2, `${m}: pool size`);
+  for (const l of lines) {
+    ok(!/\bask(s|ed|ing)?\b|\bquestions?\b/i.test(l), `${m}: no ask/question: ${l}`);
+    ok(!TEAM.test(l), `${m}: no team: ${l}`);
+    ok(/[.!?]$/.test(l) && l.length > 20, `${m}: sentence: ${l}`);
+  }
+  ok(new Set(Array.from({ length: 50 }, (_, i) => pickLine(m as keyof typeof BOSS_LINES, `seed${i}`))).size > 1, `${m}: varies`);
+}
+const allLines = Object.values(BOSS_LINES).flat().join(" ");
+ok(/Copilot|Teams|reply-all|calendar|mute|spreadsheet/i.test(allLines), "office and AI banter");
+
+// Release, glossary, rulebook
+ok(APP_VERSION === "1.6.0" && RELEASES[0].name === "Raid trees" && RELEASES[0].date === "2026-10-29" && RELEASES[1].version === "1.5.0", "release 1.6.0");
+ok(["Raid tree", "Focus mode", "Thinking map", "Party read", "Tree picture"].every((t) => RELEASES[0].items.some((i) => i.title.includes(t) || i.text.includes(t))) && RELEASES[0].items.length === 11, "1.6.0 items");
+ok(!RELEASES[0].items.some((i) => /\bteams?\b/i.test(i.title + i.text)), "1.6.0 wording");
+ok(["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"].every((t) => GLOSSARY.some((g) => g.term === t)), "1.6.0 glossary");
+for (const t of ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"]) ok(GLOSSARY.some((g) => g.term === t), `glossary: ${t}`);
+ok(ENCOUNTER_TABS.some((t) => t.id === "boss") && ENCOUNTER_TABS.some((t) => t.id === "meeting") && !TACTICS_TABS.some((t) => t.id === "boss" || t.id === "meeting"), "encounters tabs");
+ok(FEATURES.some((f) => f.page === "Encounters"), "features entry");
+const rb = rulebookMarkdown();
+ok(["mordecai.raid/1", "mordecai.partyread/1", "mordecai.importerrors/1", "Gestalt never opens boss-sessions.json", "How sure are you?", "long term"].every((x) => rb.includes(x)), "1.6.0 rulebook");
+for (const f of ["boss-rooms.json", "boss-sessions.json", "boss-rooms-totals.json"]) ok(rb.includes(f) && DATA_FILES.some((d) => d.name === f), `rulebook file ${f}`);
+ok(DATA_FILES.find((d) => d.name === "boss-sessions.json")?.gestalt === "never", "sessions never for Gestalt");
+for (const k of ["room-draft", "reference-draft", "inject-list", "room-review"]) ok(rb.includes(k), `rulebook loot ${k}`);
+ok(rb.includes("Images of CliftonStrengths reports") && /never invent a rank/i.test(rb), "rulebook image section");
+ok(!BAD.test(rb), "rulebook has no undefined values");
+const ui = [...GLOSSARY.map((g) => g.means), ...RELEASES[0].items.map((i) => i.text), RELEASES[0].summary, ...FEATURES.find((f) => f.page === "Encounters")!.parts].join(" ");
+ok(!TEAM.test(ui), "new copy never says team");
+
+// Loot parsing: untrusted, capped, never names a crawler
+const raw = { boxes: [
+  { id: "b1", kind: "room-draft", room: "", title: "Draft", payload: { title: "T", category: "nope", pressures: ["time", "bogus"], happening: "x ".repeat(2000), approaches: [{ text: "a", domain: "Executing" }, { text: "b" }, { text: "c" }, { text: "d" }] } },
+  { id: "b2", kind: "reference-draft", room: "r1", payload: { top: [{ theme: "Achiever (Executing)", reason: "r" }, { theme: "woo", reason: "r" }, { theme: "Focus", reason: "r" }] } },
+  { id: "b3", kind: "reference-draft", room: "r1", payload: { top: [{ theme: "Achiever" }, { theme: "Achiever" }, { theme: "Focus" }] } },
+  { id: "b4", kind: "room-review", room: "r1", payload: { rules: [{ rule: "No right answer", pass: true, note: "ok" }, { rule: "One strength", pass: false, note: "Priya Shah would" }] } },
+  { id: "b5", kind: "inject-list", room: "r1", payload: { reactions: [{ approaches: ["A", "B"], likely: { inject: "x", source: "s", presses: "Influencing" }, dangerous: { inject: "y" } }] } },
+  { id: "b6", kind: "duel", room: "r1" },
+  "junk",
+] };
+const parsed = parseBossLoot(raw, ["Priya Shah"], "2026-10-27");
+ok(parsed.length === 3, `parsed boss loot ${parsed.map((p) => p.id)}`);
+const d = parsed.find((p) => p.id === "b1")!;
+ok(d.draft!.happening.length <= 1200 && d.draft!.category === "customer-escalation" && d.draft!.pressures.join() === "time", "draft capped and cleaned");
+ok(parsed.find((p) => p.id === "b2")!.reference!.points.Woo === 2, "reference points 3/2/1");
+ok(!parsed.some((p) => p.id === "b4"), "box naming a crawler left out");
+ok(parsed.find((p) => p.id === "b5")!.raid!.map!.C === "r1", "inject map");
+
+// Session state machine
+const room = STARTER_ROOMS.find((r) => r.key === "starter:customer-success:outage-renewal")! as Room;
+let s = newSession({ room, group: { key: "", name: "Party", members: ["A"] }, settings: { wantToLead: true, approachRound: true, managerVotes: false, excludeManager: true }, cursor: 5, sessionCount: 3, source: "forms", today: "2026-10-27" });
+ok(s.startRef === 5 && s.cursor === 5 && s.status === "draft" && s.approachOrder.length === 4, "new session");
+s = goTo(s, "read", "2026-10-27T15:00:00Z");
+s = goTo(s, "vote1", "2026-10-27T15:02:00Z");
+ok(s.windows.length === 1 && !s.windows[0].close, "vote 1 opens a window");
+s = goTo(s, "roundrobin", "2026-10-27T15:03:00Z");
+ok(!!s.windows[0].close, "next step closes the window");
+s = goTo(goTo(s, "discussion", "2026-10-27T15:08:00Z"), "vote2", "2026-10-27T15:13:00Z");
+s = revealNow(s, "2026-10-27T15:14:00Z");
+ok(s.status === "revealed" && s.revealedAt === "2026-10-27T15:14:00Z" && s.windows.every((w) => w.close), "reveal closes everything");
+const lo = (w: string, picks: string[], most: "A" | "B" | "C" | "D"): CountedLoadout => ({ window: w, voter: Math.random() + "", picks: picks as [string, string, string], want: null, most, least: null, ref: "1", submitted: "", flags: { guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false } });
+s = { ...s, loadouts: [lo(windowFor(s, "vote2")!.id, ["Woo", "Focus", "Relator"], "A")] };
+const rv = revealFor(s, "main");
+ok(rv.votes === 1 && rv.top[0].theme === "Woo", "revealFor main");
+ok(discussionPrompts(rv).every((p) => !TEAM.test(p) && !BAD.test(p)), "prompts clean");
+// Raid: a Session started on a v1.5.0 plan, before Raid trees, still plays it
+const raidRoom = { ...room, type: "raid", raid: { map: { A: "r1", B: "r2", C: "r3", D: "r3" }, reactions: ["r1", "r2", "r3"].map((id) => ({ id, likely: { inject: `${id} likely`, source: "Email", presses: "Relationship Building" as const }, dangerous: { inject: `${id} danger`, source: "Call", presses: "Influencing" as const } })), counterOptions: room.approaches, contingency: [], merge: "Meet", locked: true } } as Room;
+let r = newSession({ room: raidRoom, group: { key: "", name: "Party", members: [] }, settings: s.settings, cursor: 0, sessionCount: 0, source: "forms", today: "2026-10-27" });
+ok(r.currentMove === "action" && r.moves[0].type === "action", "raid starts with action");
+r = revealNow(goTo(goTo(r, "vote1"), "vote2"));
+r = startCounter(chooseApproach(r, "B", false), false);
+ok(r.currentMove === "counter-1" && r.moves[1].reaction === "r2" && r.moves[1].version === "normal" && r.status === "read" && r.revealedAt === "", "counter uses the Normal version first");
+r = revealNow(goTo(goTo(r, "vote1"), "vote2"));
+const r2 = startCounter(chooseApproach(r, "C", false), true);
+ok(r2.currentMove === "counter-2" && r2.moves[2].version === "heroic", "turn 2 uses the Heroic version");
+const m = startMerge(r, true);
+ok(m.status === "merge" && m.endedEarly, "merge and ended early");
+
+// Integrations
+const empty = reveal([], []);
+ok(empty.top.length === 0, "empty reveal");
+ok(bossWeekItems([], [], [], [], "2026-10-27", () => true).length === 0, "no items without sessions");
+const mv = bossMoves([{ ...s, decisions: [{ name: "Ama Mensah", role: "lead", date: "2026-10-27" }] }], [], () => true);
+ok(mv.model.some((x) => x.includes("Ama")) && !TEAM.test(mv.model.join(" ")), "lead becomes a Model move");
+ok(calledUponLines({ picked: ["Woo"], mentor: [], led: ["customer-escalation"] }).every((l) => !BAD.test(l)), "called upon lines");
+ok(guidingImpact("G", [{ person: "L1", partner: "G", leadTheme: "Woo", goal: "x" } as never, { person: "L2", partner: "G", leadTheme: "Woo", goal: "y" } as never], ["Woo"])?.circle === "assist", "mentoring is always Assist");
+
+console.log(`${checks} checks, ${fails} failures`);
+process.exit(fails ? 1 : 0);
