@@ -3,6 +3,7 @@ import { naturalPractices, practiceFits } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
+import { countWord } from "@/lib/text";
 
 // Leadership at every level, in dungeon terms. A crawler's path is what they
 // want next (deeper expertise, informal leadership, or people management),
@@ -14,6 +15,7 @@ import { activeSkin } from "@/lib/skin";
 export type PathId = "specialist" | "lead" | "guide" | "crossroads";
 
 export interface PathMove {
+  /** "" when the move is the circles log and the company has no circles of impact; pathMoves leaves it out. */
   text: string;
   /** The ids of the practices this move exercises, to match it to their strengths. */
   practices: string[];
@@ -37,12 +39,24 @@ const pair = (id: PathId) => {
   return { game: p.game, label: p.plain };
 };
 
-type PathDef = Omit<LeadPath, "moves"> & { moves: { text: string }[] };
+/** `circleLog`: the move is the weekly log of every circle of impact, worded from the Company model (see circleLogStep). */
+type PathDef = Omit<LeadPath, "moves"> & { moves: { text: string; circleLog?: true }[] };
 
 /** A Path with each move linked to the practices it calls on ("path.<id>.<n>", n from 1). */
 const linked = (p: PathDef): LeadPath => ({
   ...p,
-  moves: p.moves.map((m, i) => ({ text: m.text, practices: COMPANY_MODEL.callsOn(`path.${p.id}.${i + 1}`).map((x) => x.id) })),
+  moves: p.moves.map((m, i) => {
+    const practices = COMPANY_MODEL.callsOn(`path.${p.id}.${i + 1}`).map((x) => x.id);
+    // The circles log is worded from the Company model each time it's read.
+    return m.circleLog
+      ? {
+          get text() {
+            return circleLogStep();
+          },
+          practices,
+        }
+      : { text: m.text, practices };
+  }),
 });
 
 const PATH_DEFS: PathDef[] = [
@@ -106,7 +120,7 @@ const PATH_DEFS: PathDef[] = [
     detail: "Try a little of each path, then decide.",
     moves: [
       { text: "Try one thing from each path: a hard problem to own, a small group to lead, someone to mentor." },
-      { text: "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact)." },
+      { text: "", circleLog: true },
       { text: "Notice what energizes them and what drains them along the way." },
     ],
     reflect: [
@@ -143,7 +157,9 @@ export function pathMoves(p: Person, id: PathId, max = 3): MoveFit[] {
   if (!path) return [];
   const fits = new Map(practiceFits(p).map((f) => [f.practice.id, f]));
   return path.moves
-    .map((m, i) => {
+    .map((m, i) => ({ m, i }))
+    .filter(({ m }) => m.text)
+    .map(({ m, i }) => {
       const hits = m.practices.map((pid) => fits.get(pid)).filter((f) => !!f && f.score > 0);
       const score = hits.reduce((s, f) => s + f!.score, 0);
       const because = [...new Set(hits.flatMap((f) => f!.themes))].slice(0, 2);
@@ -186,7 +202,7 @@ export function campaign(p: Person, id: PathId): Floor[] {
         start
           ? `Start from a strength: ${start.practice.label.charAt(0).toLowerCase()}${start.practice.label.slice(1)}, through their ${start.themes.slice(0, 2).join(" and ")}.`
           : "Start from a strength: ask which of their top themes they want to lead with.",
-        "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact).",
+        ...(circleLogStep() ? [circleLogStep()] : []),
         "Agree which capability would most expand their scope.",
       ],
     },
@@ -240,25 +256,40 @@ export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme:
 export type CircleId = string;
 
 /** The company's circles of impact, in order; none when it has none. */
-export const CIRCLES: Circle[] = COMPANY_MODEL.circlesOfImpact?.circles ?? [];
-
-export const CIRCLE_IDS = CIRCLES.map((c) => c.id);
-
-/** "Assist (contributing to others' success)". */
-export function circleName(id: CircleId): string {
-  const c = CIRCLES.find((x) => x.id === id)!;
-  return `${c.game} (${c.label.charAt(0).toLowerCase()}${c.label.slice(1)})`;
+export function circlesOfImpact(): Circle[] {
+  return COMPANY_MODEL.circlesOfImpact?.circles ?? [];
 }
 
+/** "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact)."; "" when the company has none. */
+export function circleLogStep(): string {
+  const games = circlesOfImpact().map((c) => c.game);
+  if (!games.length) return "";
+  const list = games.length < 2 ? games[0] : `${games.slice(0, -1).join(", ")} and ${games[games.length - 1]}`;
+  return `Keep a weekly log of ${list} impact (all ${countWord(games.length)} circles of impact).`;
+}
+
+/** The circle with this id in the company's model; none for a saved id the model doesn't know. */
+export function circleOf(id: CircleId | undefined): Circle | undefined {
+  return id ? circlesOfImpact().find((c) => c.id === id) : undefined;
+}
+
+/** "Assist (contributing to others' success)", or "" for an id the model doesn't know. */
+export function circleName(id: CircleId): string {
+  const c = circleOf(id);
+  return c ? `${c.game} (${c.label.charAt(0).toLowerCase()}${c.label.slice(1)})` : "";
+}
+
+/** How many recognitions fall in each of the company's circles; ids the model doesn't know aren't counted. */
 export function circleTally(log: Recognition[]): Record<CircleId, number> {
-  const out: Record<CircleId, number> = Object.fromEntries(CIRCLE_IDS.map((id) => [id, 0]));
+  const out: Record<CircleId, number> = Object.fromEntries(circlesOfImpact().map((c) => [c.id, 0]));
   for (const r of log) if (r.circle && r.circle in out) out[r.circle]!++;
   return out;
 }
 
 /** The first circle with nothing logged, once at least two are tagged. */
 export function circleGap(t: Record<CircleId, number>): CircleId | null {
-  const total = CIRCLE_IDS.reduce((s, id) => s + (t[id] ?? 0), 0);
+  const ids = circlesOfImpact().map((c) => c.id);
+  const total = ids.reduce((s, id) => s + (t[id] ?? 0), 0);
   if (total < 2) return null;
-  return CIRCLE_IDS.find((id) => t[id] === 0) ?? null;
+  return ids.find((id) => t[id] === 0) ?? null;
 }

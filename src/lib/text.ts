@@ -9,3 +9,9 @@ export function dueIn(days: number): string {
   if (days === 1) return "tomorrow";
   return `in ${days} days`;
 }
+
+const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+/** "six" for 6; digits past twelve. */
+export function countWord(n: number): string {
+  return WORDS[n] ?? String(n);
+}

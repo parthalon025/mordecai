@@ -344,7 +344,9 @@
           "label": "Security and quality",
           "text": "What could this put at risk, and who should check it?"
         }
-      ]
+      ],
+      "culture": ["Growth mindset", "Customer obsessed", "Diverse and inclusive", "One Microsoft"],
+      "values": ["Respect", "Integrity", "Accountability"]
     },
     "callsOn": {
       "coop.align": [

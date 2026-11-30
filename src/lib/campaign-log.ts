@@ -1,7 +1,7 @@
-import { COMPANY_MODEL } from "@/lib/company-model";
+import { COMPANY_MODEL, type PerformanceConversation } from "@/lib/company-model";
 import { addDays } from "@/lib/this-week";
 import { daysSince } from "@/lib/playbook";
-import { CIRCLES, type CircleId } from "@/lib/paths";
+import { circleOf, circlesOfImpact, type CircleId } from "@/lib/paths";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PersonNotes } from "@/lib/manager-notes";
 import { firstName, type Pairing, type Person } from "@/lib/roster";
@@ -34,7 +34,7 @@ export function campaignLog(person: Person, pn: PersonNotes, pairings: Pairing[]
   }
   for (const r of pn.recognitions) {
     if (!r.date) continue;
-    const c = CIRCLES.find((x) => x.id === r.circle);
+    const c = circleOf(r.circle);
     items.push({ date: r.date, kind: "recognition", title: c ? `Recognized · ${c.game}` : "Recognized", detail: clip(r.how), ...(c ? { circle: c.id } : {}) });
   }
   for (const e of pn.log) {
@@ -64,7 +64,7 @@ export interface LogSummary {
 }
 
 export function logSummary(items: LogItem[]): LogSummary {
-  const circles: Record<CircleId, number> = Object.fromEntries(CIRCLES.map((c) => [c.id, 0]));
+  const circles: Record<CircleId, number> = Object.fromEntries(circlesOfImpact().map((c) => [c.id, 0]));
   for (const i of items) if (i.circle && i.circle in circles) circles[i.circle]!++;
   const n = (k: LogKind) => items.filter((i) => i.kind === k).length;
   return { duels: n("duel"), recognitions: n("recognition"), circles, quests: n("quest"), paths: n("path"), alliances: n("alliance") };
@@ -72,8 +72,13 @@ export function logSummary(items: LogItem[]): LogSummary {
 
 /* ---------- Connect season ---------- */
 
-/** Days before a Connect when prep shows up across the app: the company's Performance season. */
-export const SEASON_DAYS = (COMPANY_MODEL.performanceConversation?.seasonWeeks ?? 0) * 7;
+/** The company's Performance conversation (at Microsoft, Connect, with a six-week Connect season); null when it has none. */
+export function performanceConversation(): PerformanceConversation | null {
+  return COMPANY_MODEL.performanceConversation;
+}
+
+/** Days before the Performance conversation when prep shows up across the app: the company's Performance season. */
+const seasonDays = () => (performanceConversation()?.seasonWeeks ?? 0) * 7;
 const PERIOD_DAYS = 182;
 
 export interface ConnectSeason {
@@ -86,7 +91,8 @@ export interface ConnectSeason {
 
 export function connectSeason(connectDate: string, lastConnectDate: string, today: string): ConnectSeason {
   const daysLeft = connectDate ? daysSince(today, connectDate) : null;
-  const inSeason = daysLeft !== null && daysLeft >= 0 && daysLeft <= SEASON_DAYS;
+  // A company with no Performance conversation has no season at all.
+  const inSeason = !!performanceConversation() && daysLeft !== null && daysLeft >= 0 && daysLeft <= seasonDays();
   const periodStart = lastConnectDate || addDays(connectDate || today, -PERIOD_DAYS);
   return { next: connectDate, daysLeft, inSeason, periodStart };
 }
@@ -110,8 +116,8 @@ export function connectReadiness(person: Person, pn: PersonNotes, plan: Developm
   if (!s.duels) gaps.push("No duel (1:1) notes this period");
   if (!s.recognitions) gaps.push("No recognition logged this period");
   else {
-    const tagged = CIRCLES.reduce((sum, c) => sum + (s.circles[c.id] ?? 0), 0);
-    const missing = CIRCLES.filter((c) => !s.circles[c.id]).map((c) => c.game);
+    const tagged = circlesOfImpact().reduce((sum, c) => sum + (s.circles[c.id] ?? 0), 0);
+    const missing = circlesOfImpact().filter((c) => !s.circles[c.id]).map((c) => c.game);
     if (tagged && missing.length) gaps.push(`No ${missing.join(" or ")} logged`);
   }
   if (!pathDiscussed) gaps.push("Path not discussed this period");

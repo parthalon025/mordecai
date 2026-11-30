@@ -1,4 +1,3 @@
-import { COMPANY_MODEL } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import type { CircleId, PathId } from "@/lib/paths";
 
@@ -25,7 +24,7 @@ export interface Recognition {
   id: string;
   date: string; // yyyy-MM-dd
   how: string;
-  /** Which circle of impact it recognized: Solo, Assist or Combo. */
+  /** Which circle of impact it recognized (at Microsoft: Solo, Assist or Combo); kept even when the Company model no longer has it. */
   circle?: CircleId;
 }
 
@@ -58,7 +57,9 @@ const EMPTY_PERSON: PersonNotes = { notes: [], recognitions: [], readiness: null
 const LOG_KINDS: LogEntry["kind"][] = ["path", "readiness", "quest"];
 const LOG_MAX = 200;
 const LEVELS: ReadinessLevel[] = ["new", "struggling", "capable", "ready"];
-const isCircle = (id: unknown): id is CircleId => !!COMPANY_MODEL.circlesOfImpact?.circles.some((c) => c.id === id);
+// Any saved circle id is kept, even one the current Company model doesn't know: a model change loses nothing,
+// and views show only the circles the model has.
+const isCircle = (id: unknown): id is CircleId => typeof id === "string" && id.length > 0 && id.length <= 40;
 const PATH_OK: PathId[] = ["specialist", "lead", "guide", "crossroads"];
 const key = (name: string) => name.trim().toLowerCase();
 

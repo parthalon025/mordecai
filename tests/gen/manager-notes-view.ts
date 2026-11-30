@@ -6,6 +6,7 @@ import { NOTES_PATH, addNote, addRecognition, fetchNotes, type PersonNotes, type
 import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { ROSTER_PATH, type Person } from "@/lib/roster";
 import { LENGTHS, done, mk, ok } from "./lib/shapes";
+import { MICROSOFT, TEST_COMPANY, underCompany, without } from "./lib/company";
 
 const person = (name: string, themes: string[]): Person =>
   ({ name, themes: themes.map((theme, i) => ({ rank: i + 1, theme, domain: "Executing" })), dominantDomains: [], consentDate: "" }) as unknown as Person;
@@ -19,6 +20,7 @@ const rec = (date: string, how: string, circle?: Recognition["circle"]): Recogni
   ok(v.first === "Priya" && v.last === "No recognition logged yet." && v.recent.length === 0, "nothing logged yet");
   ok(v.summary === `Not recognized yet · ${v.style.label}`, `summary before any recognition (${v.summary})`);
   ok(v.circles === "" && v.gap === "", "no circles line until one is tagged");
+  ok(v.tagHint === "Tag recognition Solo, Assist or Combo to track all three circles of impact for Connect.", `tag hint names the circles (${v.tagHint})`);
   ok(v.ideas.length > 0 && v.ideas.length <= 3 && v.ideas[0]!.theme === "Woo", `ideas from natural themes, lead first (${v.ideas.map((i) => i.theme)})`);
   ok(!v.ideas.some((i) => i.theme === "Learner"), "rank 6 is not a natural theme: no idea");
 
@@ -109,6 +111,42 @@ const rec = (date: string, how: string, circle?: Recognition["circle"]): Recogni
   ok([...drive.files.keys()].sort().join() === [NOTES_PATH, ROSTER_PATH].sort().join(), `only the notes file is written (${[...drive.files.keys()]})`);
   ok(drive.files.get(ROSTER_PATH) === roster, "roster untouched");
   ok(!/SECRET-NOTE-TEXT|Thanked in all-hands/.test(drive.files.get(ROSTER_PATH)!), "notes never in the roster");
+}
+
+/* ---------- Under the test company: no Circles of impact, so recognition is unsorted ---------- */
+await underCompany(TEST_COMPANY, async () => {
+  const log = [rec("2026-10-03", "Demo", "solo"), rec("2026-10-02", "Unblocked Sam", "assist"), rec("2026-09-20", "Thanked")];
+  const v = N.recognitionView(priya, notesOf({ recognitions: log }));
+  ok(v.recent.map((r) => r.text).join("|") === "Oct 3 · Demo|Oct 2 · Unblocked Sam|Sep 20 · Thanked", `test company: no circle on any line (${v.recent.map((r) => r.text).join("|")})`);
+  ok(v.circles === "" && v.gap === "", `test company: no circles line, no gap (${v.circles}|${v.gap})`);
+  ok(v.summary === `Last recognized Oct 3 · ${v.style.label}`, `test company: summary without circles (${v.summary})`);
+  ok(v.tagHint === "", "test company: no hint to tag circles");
+  const s = N.recognitionSaved({}, "", "Priya Shah");
+  ok(!s.fullCombo && s.description === "Priya Shah", "test company: no Full Combo");
+
+  // Saved circle ids the test company doesn't know are kept on read and write, and not shown.
+  const before = { version: 1, people: { "priya shah": { notes: [], recognitions: [{ id: "r1", date: "2026-10-03", how: "Demo", circle: "solo" }], readiness: null, path: null, log: [] } } };
+  const drive = createMemoryDrive({ [NOTES_PATH]: JSON.stringify(before) });
+  setDriveAdapter(drive);
+  const read = await fetchNotes();
+  ok(read["priya shah"]?.recognitions[0]?.circle === "solo", "test company: a saved circle id it doesn't know is kept on read");
+  ok(N.recognitionView(priya, read).recent[0]?.text === "Oct 3 · Demo", "test company: and not shown");
+  await addRecognition("Priya Shah", N.recognitionDraft("Thanked in all-hands", "", "2026-10-04")!);
+  const after = JSON.parse(drive.files.get(NOTES_PATH)!) as typeof before;
+  const kept = after.people["priya shah"].recognitions.find((r) => r.id === "r1");
+  ok(kept?.circle === "solo", "test company: and kept when the notes file is written again");
+});
+await underCompany(without(MICROSOFT, "performanceConversation"), () => {
+  const log = [rec("2026-10-03", "Demo", "solo"), rec("2026-10-02", "Unblocked Sam", "solo")];
+  const v = N.recognitionView(priya, notesOf({ recognitions: log }));
+  ok(v.gap === "No Assist (contributing to others' success) logged yet. Look for one.", `no Performance conversation: the gap names none (${v.gap})`);
+  ok(v.tagHint === "Tag recognition Solo, Assist or Combo to track all three circles of impact.", `no Performance conversation: the hint names none (${v.tagHint})`);
+});
+{
+  // Back on Microsoft's file, the same saved id is shown again.
+  const drive = createMemoryDrive({ [NOTES_PATH]: JSON.stringify({ version: 1, people: { "priya shah": { notes: [], recognitions: [{ id: "r1", date: "2026-10-03", how: "Demo", circle: "solo" }], readiness: null, path: null, log: [] } } }) });
+  setDriveAdapter(drive);
+  ok(N.recognitionView(priya, await fetchNotes()).recent[0]?.text === "Oct 3 · Solo · Demo", "Microsoft: the kept circle id shows again");
 }
 
 done("manager-notes-view");

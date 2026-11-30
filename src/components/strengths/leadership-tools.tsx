@@ -9,7 +9,7 @@ import { Block, EmailMe, PersonChip, PersonPicker } from "@/components/strengths
 import { useMyProfile } from "@/hooks/use-directory";
 import { useNotes, usePlans, useRoster } from "@/hooks/use-team-data";
 import { todayIso } from "@/lib/development";
-import { BURNOUT_SIGNS, CARE_STEPS, COACHING_PURPOSES, ENERGY_PRACTICES, GROWTH_LANGUAGE, PLAYER_COACH, TRANSFER_JUDGMENT, type CoachingPurpose } from "@/lib/leadership";
+import { BURNOUT_SIGNS, COACHING_PURPOSES, ENERGY_PRACTICES, GROWTH_LANGUAGE, PLAYER_COACH, TRANSFER_JUDGMENT, careSteps, type CoachingPurpose } from "@/lib/leadership";
 import { careCheck, coachingPlan, decisionPlan, selfCheck, tickSelfCheck, yourLeadership } from "@/lib/leadership-tools";
 import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -277,7 +277,7 @@ export function CareTab({ people }: { people: Person[] }) {
       <div className="rounded-xl border border-primary/40 bg-primary/5 p-4">
         <Block title="If someone is struggling">
           <ol className="list-decimal space-y-1.5 pl-5 text-sm">
-            {CARE_STEPS.map((s) => (
+            {careSteps().map((s) => (
               <li key={s}>{s}</li>
             ))}
           </ol>
@@ -360,7 +360,7 @@ export function YourLeadershipTab() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        How your own strengths show up in Model · Coach · Care, and where to plan deliberately. Leading well starts with knowing yourself.
+        {view.intro}
         {view.depthLine}
       </p>
       <div className="grid gap-3 md:grid-cols-3">
@@ -503,7 +503,7 @@ export function YourLeadershipTab() {
       </Disclosure>
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <HeartHandshake aria-hidden="true" className="size-3.5" />
-        Look after yourself too. Microsoft CARES is there for managers as well.{" "}
+        {view.selfCare}{" "}
         <Link to="/tactics?tab=care" className="text-primary underline-offset-4 hover:underline">
           Care check
         </Link>

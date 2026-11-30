@@ -1,13 +1,13 @@
 // Fused CliftonStrengths × Microsoft leadership checks, across every report shape.
 import { THEME_DOMAIN, DOMAINS, firstName, type Person, type RankedTheme, type Pairing, type Domain } from "@/lib/roster";
 import { STAGES, TEAMING, teamingPrompts, type TeamStage } from "@/lib/coaching";
-import { EXERCISES, KICKOFF, PATH_NEEDS, SAY_IT_STRAIGHT, STEP_IN, WORK_NEEDS, kickoffFor, onboardingPlan, recommendExercises, allianceNextMove } from "@/lib/playbook";
+import { exercises, KICKOFF, PATH_NEEDS, SAY_IT_STRAIGHT, STEP_IN, WORK_NEEDS, kickoffFor, onboardingPlan, recommendExercises, allianceNextMove } from "@/lib/playbook";
 import {
-  DECISION_STEPS, LEADER_CHECKS, LENSES, PILLARS, PLAYER_COACH, PRINCIPLES, READINESS, STANCE, TENSIONS, TRANSFER_JUDGMENT,
-  bringsPrinciple, careAndClarity, connectPrep, leaderProfile, mccForPerson, myTensions, ownLoad, principleScores, teamMcc, teamPrinciples,
+  DECISION_STEPS, PLAYER_COACH, PRINCIPLES, READINESS, STANCE, TENSIONS, TRANSFER_JUDGMENT,
+  bringsPrinciple, careAndClarity, connectPrep, leaderChecks, leaderProfile, lenses, pillars, mccForPerson, myTensions, ownLoad, principleScores, teamMcc, teamPrinciples,
 } from "@/lib/leadership";
-import { MANAGER_PRACTICES, PRACTICES, naturalPractices, partyPractices, practiceFits, practiceWithThemes } from "@/lib/practices";
-import { CIRCLES, PATHS, PATH_NOTE, campaign, campaignQuest, circleGap, circleName, circleTally, pathMoves, pathName, type CircleId, type PathId } from "@/lib/paths";
+import { PRACTICES, naturalPractices, partyPractices, practiceFits, practiceWithThemes } from "@/lib/practices";
+import { circlesOfImpact, PATHS, PATH_NOTE, campaign, campaignQuest, circleGap, circleName, circleTally, pathMoves, pathName, type CircleId, type PathId } from "@/lib/paths";
 import { briefing, knowledgeOf } from "@/lib/knowledge";
 import { weight } from "@/lib/playbook";
 import { dominantDomains } from "@/lib/theme-parse";
@@ -48,21 +48,20 @@ function scan(o: unknown, where: string): void {
 
 /* ---------- Static content ---------- */
 scan(PRACTICES.map((p) => [p.label, p.how, p.ask, p.habit]), "practices");
-scan(MANAGER_PRACTICES, "manager practices");
-scan(PILLARS, "pillars");
+scan(pillars(), "pillars");
 scan(PATHS.map((p) => [p.game, p.label, p.detail, p.moves.map((m) => m.text), p.reflect, pathName(p)]), "paths");
-scan(CIRCLES.map((c) => [c.game, c.label, c.hint, circleName(c.id)]), "circles");
+scan(circlesOfImpact().map((c) => [c.game, c.label, c.hint, circleName(c.id)]), "circles");
 scan([PATH_NOTE, TRANSFER_JUDGMENT, ...PLAYER_COACH, ...DECISION_STEPS, ...STEP_IN, ...SAY_IT_STRAIGHT], "lists");
-scan(LENSES, "lenses"); scan(LEADER_CHECKS, "checks"); scan(STANCE, "stance"); scan(KICKOFF, "kickoff");
+scan(lenses(), "lenses"); scan(leaderChecks(), "checks"); scan(STANCE, "stance"); scan(KICKOFF, "kickoff");
 scan(TENSIONS.map((t) => [t.label, t.risk, t.move]), "tensions");
-scan(TEAMING, "teaming"); scan(EXERCISES.map((e) => [e.title, e.why, e.steps]), "exercises");
+scan(TEAMING, "teaming"); scan(exercises().map((e) => [e.title, e.why, e.steps]), "exercises");
 for (const r of RELEASES) scan([r.name, r.summary, ...r.items.map((w) => [w.title, w.text])], `release ${r.version}`);
 for (const t of THEMES) ok(PRACTICES.some((p) => p.themes.includes(t)), `every theme carries a practice: ${t}`);
 for (const p of PRACTICES) ok(p.themes.every((t) => THEMES.includes(t)), `practice themes are real: ${p.label}`);
 for (const pr of PRINCIPLES) ok(PRACTICES.filter((p) => p.principle === pr.id).length === 3, `three practices per principle: ${pr.label}`);
 for (const t of TENSIONS) ok(t.pull.every((x) => THEMES.includes(x)), `tension themes are real: ${t.label}`);
-ok(EXERCISES.every((e) => TEAMING.some((t) => t.id === e.phase)), "every exercise has a teaming phase");
-for (const ph of TEAMING) ok(EXERCISES.some((e) => e.phase === ph.id), `exercises exist for ${ph.label}`);
+ok(exercises().every((e) => TEAMING.some((t) => t.id === e.phase)), "every exercise has a teaming phase");
+for (const ph of TEAMING) ok(exercises().some((e) => e.phase === ph.id), `exercises exist for ${ph.label}`);
 for (const [pid, ids] of Object.entries(PATH_NEEDS)) ok(ids.every((id) => WORK_NEEDS.some((n) => n.id === id)), `path needs are real work needs: ${pid}`);
 ok(PATHS.every((p) => p.id in PATH_NEEDS), "every path maps to work that moves it forward");
 // Named aspiration nudges read naturally for any number of crawlers.

@@ -129,6 +129,8 @@ ok(circles?.circles.map((c) => c.game).join("|") === "Solo|Assist|Combo", "Circl
 ok(circles?.mentoring.game === "Assist", "mentoring is always Assist");
 ok(model.supportReferral?.program === "Microsoft CARES", "Support referral: Microsoft CARES");
 ok(model.cultureAndValues?.lenses.map((l) => l.label).join("|") === "Customer obsessed|Diverse and inclusive|One Microsoft|Growth mindset|Security and quality", "Culture and values: five decision-check lenses");
+ok(model.cultureAndValues?.culture?.join("|") === "Growth mindset|Customer obsessed|Diverse and inclusive|One Microsoft", "Culture and values: the culture");
+ok(model.cultureAndValues?.values?.join("|") === "Respect|Integrity|Accountability", "Culture and values: the values");
 ok(model.callsOn("coop.align").map((p) => p.label).join("|") === "Ensure shared understanding|Define a course of action|Synthesize the complex", "an activity calls on Proficiencies, most important first");
 ok(model.callsOn("no such activity").length === 0, "an activity the company file doesn't link calls on nothing");
 {
@@ -264,6 +266,12 @@ rejects("a blank Proficiency text", (f) => (f.model.principles[0].proficiencies[
 rejects("text that isn't text", (f) => (f.model.principles[2].check = 7), ['"check" of the Principle "Deliver success" should be text.']);
 rejects("an optional part missing a required part", (f) => delete f.model.supportReferral.line, ['The Support referral is missing "line".']);
 rejects("a Performance season with no length", (f) => (f.model.performanceConversation.seasonWeeks = 0), ['"seasonWeeks" of the Performance conversation should be a whole number of weeks from 1 to 26.']);
+
+rejects("culture and values that aren't names", (f) => { f.model.cultureAndValues.culture = ["Growth mindset", 3]; f.model.cultureAndValues.values = "Respect"; }, [
+  'Item 2 of "culture" of Culture and values should be text.',
+  '"values" of Culture and values should be a list.',
+]);
+rejects("a value over the name limit", (f) => f.model.cultureAndValues.values.push("v".repeat(81)), ['Item 4 of "values" of Culture and values is 81 characters long. The most it can be is 80.']);
 
 // Duplicate ids.
 rejects("two Principles with one id", (f) => (f.model.principles[2].id = "clarity"), ['The id "clarity" is used by more than one Principle: "Create clarity" and "Deliver success". Give each its own id.']);

@@ -29,5 +29,13 @@ function fromFile(raw: unknown): CompanyModel {
   return read.model;
 }
 
-/** The Company model the app runs on: Microsoft's company file, until the company file is read at run time. */
-export const COMPANY_MODEL: CompanyModel = fromFile(MICROSOFT_FILE);
+/**
+ * The Company model the app runs on: Microsoft's company file, until another is set with
+ * `setCompanyModel`. A live binding: read it when it's needed, never copy it into a constant at load.
+ */
+export let COMPANY_MODEL: CompanyModel = fromFile(MICROSOFT_FILE);
+
+/** Run on this Company model from now on: the logic suites set the test company's, and the app will set the one its company file holds. */
+export function setCompanyModel(model: CompanyModel): void {
+  COMPANY_MODEL = model;
+}

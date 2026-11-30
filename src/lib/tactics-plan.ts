@@ -6,7 +6,6 @@ import { PRESSURE_SIGNS, STAGES, phaseName, type TeamStage } from "@/lib/coachin
 import type { PrepSection } from "@/lib/email";
 import {
   DOMAIN_OPENING,
-  EXERCISES,
   FEEDBACK_STEPS,
   FEEDBACK_TIPS,
   FEEDBACK_TOPICS,
@@ -26,6 +25,7 @@ import {
   newcomerFit,
   onboardingPlan,
   placeForChange,
+  exercises,
   recommendExercises,
   staffing,
   type Exercise,
@@ -391,7 +391,7 @@ export function meetingKit(people: Person[], stage: TeamStage | "") {
     if (r.facilitator) used.push(r.facilitator.person.name);
     roleFor.set(e.id, r);
   }
-  const rest: Exercise[] = EXERCISES.filter((e) => !picks.includes(e));
+  const rest: Exercise[] = exercises().filter((e) => !picks.some((x) => x.id === e.id));
   const stageLabel = STAGES.find((s) => s.id === stage)?.label;
   const sections: PrepSection[] = picks.map((e) => {
     const r = roleFor.get(e.id);

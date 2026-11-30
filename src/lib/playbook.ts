@@ -3,7 +3,11 @@ import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, type Domain, type Pairi
 import type { TeamStage, TeamingPhase } from "@/lib/coaching";
 import type { ReadinessLevel } from "@/lib/manager-notes";
 import type { PathId } from "@/lib/paths";
-import { GROWTH_TO, NATURAL_TOP, isNatural } from "@/lib/ranks";
+import { COMPANY_MODEL, type Circle } from "@/lib/company-model";
+import { isNatural, weight } from "@/lib/ranks";
+import { countWord } from "@/lib/text";
+
+export { weight };
 
 // Manager playbook: staffing, feedback, friction, change, new-hire fit,
 // recognition, alliance growth and team exercises. These are coaching prompts
@@ -11,11 +15,6 @@ import { GROWTH_TO, NATURAL_TOP, isNatural } from "@/lib/ranks";
 
 const rankOf = (p: Person, theme: string) => p.themes.find((t) => t.theme === theme)?.rank;
 
-/** 4 for the signature #1 theme, 3 for 2–5, 2 for 6–10, 1 for 11–17 (the "growth zone"), else 0. */
-export function weight(rank: number | undefined): number {
-  if (!rank) return 0;
-  return rank === 1 ? 4 : rank <= NATURAL_TOP ? 3 : rank <= 10 ? 2 : rank <= GROWTH_TO ? 1 : 0;
-}
 
 /* ---------- Who should take this? ---------- */
 
@@ -641,15 +640,61 @@ export function daysSince(date: string, today: string): number {
   return daysBetween(date, today);
 }
 
+/** The company's first circle of impact with this focus, if it has one. */
+const circleFor = (focus: Circle["focus"]) => COMPANY_MODEL.circlesOfImpact?.circles.find((c) => c.focus === focus);
+
+/** What a Party names for one circle of impact in the circles round, by what the circle asks about. */
+const ROUND_ASK: Record<Circle["focus"], (game: string) => string> = {
+  own: (g) => `one ${g} result (individual impact)`,
+  others: (g) => `one ${g} (how they helped someone else succeed)`,
+  reuse: (g) => `one ${g} (work they built on)`,
+};
+
+const CIRCLES_ROUND = "circles";
+
+/** The circles round, from the company's circles of impact; none when it has none. */
+function circlesRound(): Exercise | null {
+  const circles = COMPANY_MODEL.circlesOfImpact?.circles ?? [];
+  if (!circles.length) return null;
+  const perf = COMPANY_MODEL.performanceConversation;
+  const [first, ...rest] = circles;
+  const asks = rest.map((c) => ROUND_ASK[c.focus](c.game));
+  return {
+    ...EXERCISES.find((e) => e.id === CIRCLES_ROUND)!,
+    title: `${circles.map((c) => c.game).join(", ")} round`,
+    why: `Makes all ${countWord(circles.length)} circles of impact visible, not only individual output.`,
+    steps: [
+      `Each crawler names ${ROUND_ASK[first!.focus](first!.game)}.`,
+      ...(asks.length ? [`Then ${asks.length < 2 ? asks[0] : `${asks.slice(0, -1).join(", ")} and ${asks[asks.length - 1]}`}.`] : []),
+      perf ? `Thank the people named, and note the examples for ${perf.name}s.` : "Thank the people named.",
+    ],
+  };
+}
+
+/** Every Battle (meeting) exercise, the circles round only when the company has circles of impact. */
+export function exercises(): Exercise[] {
+  const round = circlesRound();
+  return EXERCISES.flatMap((e) => (e.id === CIRCLES_ROUND ? (round ? [round] : []) : [e]));
+}
+
 export function allianceNextMove(h: Pairing, today: string): { stage: string; move: string } | null {
   if (h.status !== "active") return null;
   const age = h.date ? daysBetween(h.date, today) : NaN;
   if (Number.isNaN(age) || age < 14)
     return { stage: "New", move: "Agree how you'll work together: who leads what, and how you'll share updates." };
   if (age < 60) return { stage: "Settling in", move: "Check in: what's working between you, and one thing to adjust?" };
+  const reuse = circleFor("reuse");
+  const others = circleFor("others");
+  const perf = COMPANY_MODEL.performanceConversation;
   if (age < 120)
-    return { stage: "Established", move: "Take on something bigger together, or have each teach the other a skill. Note each Combo (building on the other's work) for Connect." };
-  return { stage: "Long-running", move: "Celebrate what it achieved, credit the Assists both ways (how each helped the other succeed), and consider rotating partners." };
+    return {
+      stage: "Established",
+      move: `Take on something bigger together, or have each teach the other a skill.${reuse ? ` Note each ${reuse.game} (building on the other's work)${perf ? ` for ${perf.name}` : ""}.` : ""}`,
+    };
+  return {
+    stage: "Long-running",
+    move: `Celebrate what it achieved, credit ${others ? `the ${others.game}s both ways (how each helped the other succeed)` : "how each helped the other succeed"}, and consider rotating partners.`,
+  };
 }
 
 /* ---------- Party meeting kit ---------- */
@@ -667,7 +712,8 @@ export interface Exercise {
   steps: string[];
 }
 
-export const EXERCISES: Exercise[] = [
+/** The exercises as written; read them through exercises(), which fills in the circles round. */
+const EXERCISES: Exercise[] = [
   {
     id: "spotting",
     phase: "act",
@@ -802,19 +848,8 @@ export const EXERCISES: Exercise[] = [
       "Agree one version everyone can repeat, and who owns each priority.",
     ],
   },
-  {
-    id: "circles",
-    phase: "adapt",
-    title: "Solo, Assist, Combo round",
-    minutes: 20,
-    stages: ["norming", "performing"],
-    why: "Makes all three circles of impact visible, not only individual output.",
-    steps: [
-      "Each crawler names one Solo result (individual impact).",
-      "Then one Assist (how they helped someone else succeed) and one Combo (work they built on).",
-      "Thank the people named, and note the examples for Connects.",
-    ],
-  },
+  // The circles round: its words come from the company's circles of impact (see exercises()).
+  { id: "circles", phase: "adapt", title: "", minutes: 20, stages: ["norming", "performing"], why: "", steps: [] },
   {
     id: "boundary",
     phase: "act",
@@ -835,9 +870,10 @@ export function recommendExercises(people: Person[], stage: TeamStage | ""): Exe
   const lightest = DOMAINS.reduce((m, d) => (share[d] < share[m] ? d : m), DOMAINS[0]!);
   const score = (e: Exercise) => (stage && e.stages.includes(stage) ? 2 : 0) + (e.gap === lightest ? 2 : 0) + (stage ? 0 : e.stages.includes("forming") ? 1 : 0);
   // Best first, with a nudge toward a mix of Align, Act and Adapt.
+  const all = exercises();
   const picks: Exercise[] = [];
   while (picks.length < 3) {
-    const left = EXERCISES.filter((e) => !picks.includes(e));
+    const left = all.filter((e) => !picks.includes(e));
     const fresh = (e: Exercise) => (picks.some((x) => x.phase === e.phase) ? 0 : 1);
     const better = (e: Exercise, m: Exercise) => score(e) + fresh(e) - (score(m) + fresh(m)) || fresh(e) - fresh(m);
     picks.push(left.reduce((m, e) => (better(e, m) > 0 ? e : m), left[0]!));

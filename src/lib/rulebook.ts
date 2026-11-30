@@ -1,12 +1,14 @@
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { BOSS_LOOT_KINDS } from "@/lib/boss-loot";
 import { DOMAIN_CLASS } from "@/lib/fun";
-import { PILLARS, PRINCIPLES } from "@/lib/leadership";
-import { CIRCLES, PATHS, circleName, pathName } from "@/lib/paths";
-import { MANAGER_PRACTICES, PRACTICES } from "@/lib/practices";
+import { COMPANY_MODEL } from "@/lib/company-model";
+import { PRINCIPLES, pillars } from "@/lib/leadership";
+import { PATHS, circleName, circlesOfImpact, pathName } from "@/lib/paths";
+import { PRACTICES } from "@/lib/practices";
+import { countWord } from "@/lib/text";
 import { DOMAINS, DOMAIN_THEMES } from "@/lib/roster";
 import { weight } from "@/lib/playbook";
-import { GLOSSARY, LOOP, RULE_STACK } from "@/lib/handbook-content";
+import { glossary, loop, ruleStack } from "@/lib/handbook-content";
 import { DATA_FILES, FEATURES } from "@/lib/features";
 import { APP_VERSION, RELEASES, formatVersion } from "@/lib/versions";
 import { CLAIMS_PATH, KIND, LOOT_KINDS, LOOT_LIMITS, LOOT_PATH, PRINCIPLE_IDS, RARITIES } from "@/lib/loot";
@@ -57,8 +59,10 @@ function rulebookBody(): string {
   );
 
   h("How the rules stack");
-  for (const r of RULE_STACK) lines.push(`- ${r.game} (${r.original}): ${r.items.join(", ")}. Shows up in: ${r.where}.`);
-  lines.push("- Then Microsoft's three leadership principles and their practices, below, and Model · Coach · Care for the manager.");
+  for (const r of ruleStack()) lines.push(`- ${r.game} (${r.original}): ${r.items.join(", ")}. Shows up in: ${r.where}.`);
+  const expectations = pillars();
+  const frame = expectations.map((x) => x.label).join(" · ");
+  lines.push(`- Then Microsoft's three leadership principles and their practices, below${frame ? `, and ${frame} for the manager` : ""}.`);
 
   h("Classes (the domain someone leads with)");
   for (const d of DOMAINS) lines.push(`- ${DOMAIN_CLASS[d]!.cls}: ${d}`);
@@ -82,25 +86,32 @@ function rulebookBody(): string {
   }
   lines.push("", "A crawler's strongest principle is the one their practices add up to most, from themes in their top 10.");
 
-  h("Model · Coach · Care (what the manager adds)");
-  for (const x of PILLARS) lines.push(`- ${x.label}: ${(MANAGER_PRACTICES[x.id] ?? []).map((p) => p.label).join("; ")}.`);
+  if (expectations.length) {
+    h(`${frame} (what the manager adds)`);
+    for (const x of expectations) lines.push(`- ${x.label}: ${x.practices.map((p) => p.label).join("; ")}.`);
+  }
 
   h("Paths (what a crawler wants next)");
   for (const p of PATHS) lines.push(`- ${pathName(p)}: ${p.detail}`);
   lines.push("- A 90-day campaign has three floors: days 1–30 establish a baseline, 31–60 lead beyond their own output, 61–90 test more scope. It can become their quest.");
 
-  h("Three circles of impact");
-  for (const c of CIRCLES) lines.push(`- ${circleName(c.id)}: ${c.hint}`);
+  const circles = circlesOfImpact();
+  if (circles.length) {
+    h(`${countWord(circles.length).replace(/^./, (c) => c.toUpperCase())} circles of impact`);
+    for (const c of circles) lines.push(`- ${circleName(c.id)}: ${c.hint}`);
+  }
+  const perf = COMPANY_MODEL.performanceConversation;
+  if (perf) lines.push(`- Performance conversation prep is for ${perf.name}; ${perf.season} is the ${countWord(perf.seasonWeeks)} weeks before it.`);
 
   h("Co-op (how the party works together)");
   for (const t of TEAMING) lines.push(`- ${phaseName(t.id)}: ${t.what}`);
   lines.push(`- Party stages: ${STAGES.map((s) => s.label).join(", ")}.`);
 
   h("The campaign loop");
-  LOOP.forEach((s, i) => lines.push(`${i + 1}. ${s.title}: ${s.text} (${s.link})`));
+  loop().forEach((s, i) => lines.push(`${i + 1}. ${s.title}: ${s.text} (${s.link})`));
 
   h("Glossary");
-  for (const g of GLOSSARY) lines.push(`- ${g.term}: ${g.means} Where: ${g.where}.`);
+  for (const g of glossary()) lines.push(`- ${g.term}: ${g.means} Where: ${g.where}.`);
 
   h("Features (what Mordecai can do, by page)");
   for (const f of FEATURES) {

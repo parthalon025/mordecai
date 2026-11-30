@@ -19,12 +19,6 @@ export const practicesOf = (principle: string) => COMPANY_MODEL.proficienciesOf(
 const DOTS = ["bg-emerald-500", "bg-amber-500", "bg-violet-500", "bg-sky-500", "bg-rose-500", "bg-lime-500"];
 export const PRINCIPLE_DOT: Record<string, string> = Object.fromEntries(COMPANY_MODEL.principles.map((p, i) => [p.id, DOTS[i % DOTS.length]!]));
 
-/* ---------- Manager expectations: what people managers add ---------- */
-
-export const MANAGER_PRACTICES: Record<string, { label: string; how: string }[]> = Object.fromEntries(
-  (COMPANY_MODEL.managerExpectations ?? []).map((x) => [x.id, x.practices]),
-);
-
 /* ---------- Reading strengths as practices ---------- */
 
 const known = (p: Person, theme: string) => {

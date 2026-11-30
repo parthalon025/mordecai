@@ -7,7 +7,7 @@ import { parseLoot, lootView, rarityOf, cleanText, LOOT_KINDS, LOOT_LIMITS, KIND
 import { RELEASES, APP_VERSION, compareVersions, releasesSince, lastSeenVersion, newPagePaths, pagePathOf, isVersion } from "@/lib/versions";
 import { rulebookMarkdown, rulebookVersion, savedRulebookVersion } from "@/lib/rulebook";
 import { FEATURES, DATA_FILES, TACTICS_TABS } from "@/lib/features";
-import { GLOSSARY } from "@/lib/handbook-content";
+import { glossary } from "@/lib/handbook-content";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -217,7 +217,7 @@ for (const t of TACTICS_TABS) ok(rb.includes(t.label), `rulebook lists tactic ${
 for (const d of DATA_FILES) ok(rb.includes(d.name), `rulebook lists file ${d.name}`);
 for (const k of LOOT_KINDS) ok(rb.includes(`${k.id} (${k.label})`), `rulebook explains loot kind ${k.id}`);
 for (const r of RELEASES) ok(rb.includes(`v${r.version}`), `rulebook lists version ${r.version}`);
-for (const g of GLOSSARY) ok(rb.includes(`${g.term}:`), `rulebook glossary has ${g.term}`);
+for (const g of glossary()) ok(rb.includes(`${g.term}:`), `rulebook glossary has ${g.term}`);
 ok(/manager-notes\.json \(Gestalt: never\)/.test(rb), "rulebook keeps Gestalt out of private notes");
 for (const line of rb.split("\n")) {
   const allowed = line
