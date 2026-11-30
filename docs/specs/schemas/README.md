@@ -6,3 +6,23 @@
   - next-vignette step 5: "the group's most likely approach" becomes "the approach the group is expected to pick" (banned term, section 8.2).
   - draft-raid: adds "optimal" to the banned-word list (section 8.2 lists it; x1.0 omits it).
 - x1.1 is accepted (owner, 2026-10-29). The importer maps category labels and the alias "Critical escalation" to `customer-escalation`. See the spec appendix.
+
+# Company file
+
+`company-1.x1.0.schema.json` is the company file format, `<product>.company/1` (`<product>` stands in for the product's new name until it is chosen). One org-wide, read-only file per company holds:
+
+- `format`: always `<product>.company/1`.
+- `allowedSkins`: the Skin ids the company's Managers may pick. Plain (`plain`) is always allowed as well.
+- `defaultSkin`: one of `allowedSkins`, or `plain`.
+- `model`: the Company model.
+  - `principles` (required, at least one, any number): each has `id`, `label`, `light`, `personAsk`, `check`, and either `proficiencies` (the practices behind it, each with `id`, `label`, `how`, `themes`, `ask`, `habit`) or, for a flat Principle, its own `themes`. At most two levels: a Proficiency has no Proficiencies of its own.
+  - Optional parts, each left out when the company has none: `managerExpectations`, `performanceConversation` (`name`, `season`, `seasonWeeks`), `circlesOfImpact` (`circles`, `mentoring`), `supportReferral` (`program`, `line`), `cultureAndValues` (`lenses`), and `callsOn` (which Proficiencies each activity in the app calls on).
+
+Limits: ids up to 40 characters, names up to 80, sentences up to 300. Themes are the 34 CliftonStrengths Themes, spelled as Gallup spells them.
+
+The schema states shape only. The reader (`src/lib/company-model/company-file.ts`, `readCompanyFile`) runs on every load and lists every problem in plain words: missing parts, unknown fields, duplicate ids, more than two levels, a Theme that isn't one of the 34, a Principle with no carrier Theme (its own or through its Proficiencies), over-long text, and references that don't resolve (the default Skin, the mentoring circle, a circle's focus, the Proficiencies in `callsOn`). A file with any problem gives no model.
+
+Files:
+
+- Microsoft's company file: `src/lib/company-model/microsoft.company.json`.
+- Test only, never in a product build: the invented test company (`tests/fixtures/company/test-company.company.json`: 5 Principles with 3, 2, 1, no and 4 Proficiencies, no Manager expectations, a Growth review with four weeks of Review prep, no Circles of impact, a generic Support referral, Plain only) and sixteen flat Principles for layout (`tests/fixtures/company/sixteen-principles.company.json`).

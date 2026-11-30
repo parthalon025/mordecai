@@ -24,7 +24,10 @@ export interface PrincipleData {
   personAsk: string;
   /** The Manager's weekly self-check question for it. */
   check: string;
-  proficiencies: ProficiencyData[];
+  /** Its Proficiencies; none for a flat Principle, which names its own Themes. */
+  proficiencies?: ProficiencyData[];
+  /** Themes that tend to carry a flat Principle; only when it has no Proficiencies. */
+  themes?: string[];
 }
 
 /** One of the Manager expectations, with its practices and habits. */

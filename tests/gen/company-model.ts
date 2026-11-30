@@ -1,13 +1,24 @@
-// Company model interface, under Microsoft's model: each Proficiency fit and the Strongest principle
+// Company model interface: read a company file, then each Proficiency fit and the Strongest principle
 // for Crawler shapes (Top 5, partial, All 34, none), against worked examples written as literals.
-// Expected values are worked by hand from Microsoft's company file: carrier Themes per Proficiency,
-// and weights #1 = 4, #2–5 = 3, #6–10 = 2, below #10 unknown (not counted).
-import { companyModel } from "@/lib/company-model";
-import { MICROSOFT } from "@/lib/company-model/microsoft";
+// Expected values are worked by hand from each company file: carrier Themes per Proficiency (or per
+// flat Principle), and weights #1 = 4, #2–5 = 3, #6–10 = 2, below #10 unknown (not counted).
+import { COMPANY_FORMAT, readCompanyFile, type CompanyModel } from "@/lib/company-model";
+import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
+import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
+import SIXTEEN_FILE from "../fixtures/company/sixteen-principles.company.json";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
+import { schemaErrors } from "./lib/schema";
 import { done, ok } from "./lib/shapes";
 
-const model = companyModel(MICROSOFT);
+function load(file: unknown, name: string): CompanyModel {
+  const read = readCompanyFile(file);
+  if (!read.ok) throw new Error(`${name}'s company file doesn't load: ${read.problems.join(" / ")}`);
+  ok(true, `${name}'s company file loads`);
+  return read.model;
+}
+
+/* ---------- Microsoft's company file: exactly today's results ---------- */
+let model = load(MICROSOFT_FILE, "Microsoft");
 
 /** A Crawler whose Themes are ranked in the order given (#1 first). */
 const crawler = (name: string, themes: string[]): Person => ({
@@ -120,5 +131,208 @@ ok(model.supportReferral?.program === "Microsoft CARES", "Support referral: Micr
 ok(model.cultureAndValues?.lenses.map((l) => l.label).join("|") === "Customer obsessed|Diverse and inclusive|One Microsoft|Growth mindset|Security and quality", "Culture and values: five decision-check lenses");
 ok(model.callsOn("coop.align").map((p) => p.label).join("|") === "Ensure shared understanding|Define a course of action|Synthesize the complex", "an activity calls on Proficiencies, most important first");
 ok(model.callsOn("no such activity").length === 0, "an activity the company file doesn't link calls on nothing");
+{
+  const read = readCompanyFile(MICROSOFT_FILE);
+  ok(read.ok && read.file.allowedSkins.join() === "dungeon,plain" && read.file.defaultSkin === "dungeon", "Microsoft allows Dungeon and Plain, with Dungeon the default");
+}
+
+type PrincipleFits = Record<string, [score: number, themes: string[]]>;
+function checkPrincipleFits(p: Person, expected: PrincipleFits) {
+  const fits = model.principleFits(p);
+  ok(fits.map((f) => f.principle.id).join() === Object.keys(expected).join(), `${p.name}: one fit per Principle, in the company file's order`);
+  for (const f of fits) {
+    const [score, themes] = expected[f.principle.id] ?? [-1, []];
+    ok(f.score === score, `${p.name}: Principle ${f.principle.id} fit is ${score} (got ${f.score})`);
+    ok(f.themes.join() === themes.join(), `${p.name}: Principle ${f.principle.id} carried by ${themes.join(", ") || "nothing"} (got ${f.themes.join(", ")})`);
+  }
+}
+// Two-level Principles: the Crawler's Themes behind any of its Proficiencies, strongest first.
+checkPrincipleFits(top5, {
+  clarity: [10, ["Strategic", "Relator", "Includer"]],
+  energy: [15, ["Relator", "Learner", "Includer"]],
+  success: [13, ["Strategic", "Achiever", "Relator", "Includer"]],
+});
+
+/* ---------- The test company: 5 Principles, one flat, uneven Proficiencies, few optional parts ---------- */
+model = load(TEST_COMPANY_FILE, "The test company");
+ok(model.principles.map((p) => p.label).join("|") === "Set direction|Grow people|Get results|Speak plainly|Serve customers", "five Principles in order");
+ok(model.principles.map((p) => model.proficienciesOf(p.id).length).join() === "3,2,1,0,4", "uneven Proficiencies: 3, 2, 1, none and 4");
+ok(model.proficiencies.length === 10, "ten Proficiencies in all");
+ok(model.principles[3]?.themes.join() === "Command,Self-Assurance,Communication,Significance", "the flat Principle carries its own Themes");
+ok(model.managerExpectations === null, "no Manager expectations");
+ok(model.performanceConversation?.name === "Growth review" && model.performanceConversation.season === "Review prep" && model.performanceConversation.seasonWeeks === 4, "Performance conversation: Growth review, four weeks of Review prep");
+ok(model.circlesOfImpact === null, "no Circles of impact");
+ok(model.supportReferral?.program === "Employee assistance program", "a generic Support referral");
+ok(model.callsOn("coop.align").length === 0, "no activity calls on a Proficiency");
+{
+  const read = readCompanyFile(TEST_COMPANY_FILE);
+  ok(read.ok && read.file.allowedSkins.join() === "plain" && read.file.defaultSkin === "plain", "the test company allows only Plain");
+}
+
+// Top 5: Communication, Focus, Empathy, Maximizer, Command.
+const mixed = crawler("Mixed", ["Communication", "Focus", "Empathy", "Maximizer", "Command"]);
+checkFits(mixed, {
+  vision: [0, []],
+  priorities: [3, ["Focus"]],
+  explain: [4, ["Communication"]],
+  feedback: [3, ["Maximizer"]],
+  belonging: [3, ["Empathy"]],
+  followthrough: [3, ["Focus"]],
+  listen: [3, ["Empathy"]],
+  fix: [0, []],
+  improve: [3, ["Maximizer"]],
+  reach: [0, []],
+});
+checkPrincipleFits(mixed, {
+  direction: [7, ["Communication", "Focus"]],
+  people: [6, ["Empathy", "Maximizer"]],
+  results: [3, ["Focus"]],
+  candor: [7, ["Communication", "Command"]],
+  customers: [6, ["Empathy", "Maximizer"]],
+});
+checkStrongest(mixed, { direction: 7, people: 6, results: 3, candor: 7, customers: 6 }, "direction");
+
+// Partial, four Themes: the flat Principle is strongest.
+const plainSpoken = crawler("Plain-spoken", ["Command", "Self-Assurance", "Significance", "Achiever"]);
+checkPrincipleFits(plainSpoken, {
+  direction: [0, []],
+  people: [0, []],
+  results: [3, ["Achiever"]],
+  candor: [10, ["Command", "Self-Assurance", "Significance"]],
+  customers: [0, []],
+});
+checkStrongest(plainSpoken, { direction: 0, people: 0, results: 3, candor: 10, customers: 0 }, "candor");
+ok(model.proficiencyFits(plainSpoken).filter((f) => f.score).map((f) => f.proficiency.id).join() === "followthrough", "Plain-spoken: only Follow through has a Proficiency fit");
+checkStrongest(none, { direction: 0, people: 0, results: 0, candor: 0, customers: 0 }, null);
+
+/* ---------- Sixteen flat Principles (for layout) ---------- */
+model = load(SIXTEEN_FILE, "The sixteen-Principle");
+ok(model.principles.length === 16 && model.proficiencies.length === 0, "sixteen flat Principles, no Proficiencies");
+// Deliberative #1 (4), Discipline #2 (3), Responsibility #3 (3).
+const careful = crawler("Careful", ["Deliberative", "Discipline", "Responsibility"]);
+const carefulFits = Object.fromEntries(model.principleFits(careful).filter((f) => f.score).map((f) => [f.principle.id, `${f.score} ${f.themes.join("+")}`]));
+ok(
+  JSON.stringify(carefulFits) === JSON.stringify({ simple: "3 Discipline", care: "7 Deliberative+Responsibility", evidence: "4 Deliberative", promises: "6 Discipline+Responsibility", thrift: "7 Deliberative+Discipline" }),
+  `Careful: flat Principle fits (got ${JSON.stringify(carefulFits)})`,
+);
+ok(model.strongestPrinciple(careful)?.label === "Act with care", "Careful: a tie at 7 goes to the earlier Principle, Act with care");
+
+/* ---------- The documented format, and where the test files may be used ---------- */
+{
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const DOCS = path.resolve(process.cwd(), "../../docs/specs/schemas");
+  const schema = JSON.parse(fs.readFileSync(path.join(DOCS, "company-1.x1.0.schema.json"), "utf8"));
+  ok(schema.$id === COMPANY_FORMAT && schema.properties.format.enum.join() === COMPANY_FORMAT, "the schema's format id is the one the reader checks");
+  for (const [name, file] of [["Microsoft", MICROSOFT_FILE], ["test company", TEST_COMPANY_FILE], ["sixteen-Principle", SIXTEEN_FILE]] as const) {
+    const errs = schemaErrors(schema, file);
+    ok(errs.length === 0, `the ${name} file matches the documented schema (${errs.join("; ")})`);
+  }
+  ok(fs.readFileSync(path.join(DOCS, "README.md"), "utf8").includes("company-1.x1.0.schema.json"), "the schemas README documents the company file");
+  // The test company and the sixteen-Principle file are for tests only: nothing in the app reads them.
+  const SRC = path.resolve(process.cwd(), "../../src");
+  const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const users = walk(SRC).filter((f) => /fixtures\/company|test-company|sixteen-principles/.test(fs.readFileSync(f, "utf8")));
+  ok(users.length === 0, `no app file reads a test company file (got ${users.join(", ")})`);
+}
+
+/* ---------- Validation: every problem, in plain words ---------- */
+// Each case edits a copy of Microsoft's file and lists the exact sentences a Company admin reads.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Edit = (f: any) => void;
+function rejects(name: string, edit: Edit, expected: string[]) {
+  const f = JSON.parse(JSON.stringify(MICROSOFT_FILE));
+  edit(f);
+  const read = readCompanyFile(f);
+  const got = read.ok ? [] : read.problems;
+  ok(!read.ok, `${name}: the file is rejected`);
+  for (const e of expected) ok(got.includes(e), `${name}: lists "${e}" (got ${JSON.stringify(got)})`);
+  ok(got.length === expected.length, `${name}: lists ${expected.length} problem(s) (got ${JSON.stringify(got)})`);
+}
+
+// A missing required part.
+ok(!readCompanyFile(null).ok && (readCompanyFile(null) as { problems: string[] }).problems.join() === "The company file isn't a JSON object.", "a file that isn't an object is rejected");
+ok((readCompanyFile("{ not json") as { problems: string[] }).problems.join() === "The company file isn't valid JSON.", "text that isn't JSON is rejected");
+ok(readCompanyFile(JSON.stringify(MICROSOFT_FILE)).ok, "the file's JSON text loads too");
+rejects("no format", (f) => delete f.format, ['The company file is missing "format". It should be "<product>.company/1".']);
+rejects("another format", (f) => (f.format = "mordecai.raid/1"), ['The company file\'s "format" is "mordecai.raid/1". It should be "<product>.company/1".']);
+rejects("no model", (f) => delete f.model, ['The company file is missing "model".']);
+rejects("no Principles", (f) => { f.model.principles = []; delete f.model.callsOn; }, ["The model has no Principles. Add at least one."]);
+rejects("no Skins", (f) => { delete f.allowedSkins; delete f.defaultSkin; }, ['The company file is missing "allowedSkins".', 'The company file is missing "defaultSkin".']);
+rejects("a Principle with no label", (f) => delete f.model.principles[1].label, ['Principle 2 is missing "label".']);
+rejects("a blank Proficiency text", (f) => (f.model.principles[0].proficiencies[2].habit = "  "), ['The Proficiency "Define a course of action" is missing "habit".']);
+rejects("text that isn't text", (f) => (f.model.principles[2].check = 7), ['"check" of the Principle "Deliver success" should be text.']);
+rejects("an optional part missing a required part", (f) => delete f.model.supportReferral.line, ['The Support referral is missing "line".']);
+rejects("a Performance season with no length", (f) => (f.model.performanceConversation.seasonWeeks = 0), ['"seasonWeeks" of the Performance conversation should be a whole number of weeks from 1 to 26.']);
+
+// Duplicate ids.
+rejects("two Principles with one id", (f) => (f.model.principles[2].id = "clarity"), ['The id "clarity" is used by more than one Principle: "Create clarity" and "Deliver success". Give each its own id.']);
+rejects("three Proficiencies with one id, across Principles", (f) => { delete f.model.callsOn; f.model.principles[1].proficiencies[0].id = "shared"; f.model.principles[2].proficiencies[1].id = "shared"; }, [
+  'The id "shared" is used by more than one Proficiency: "Ensure shared understanding", "Inspire optimism, creativity and growth" and "Be boundary-less in seeking solutions". Give each its own id.',
+]);
+rejects("two Manager expectations with one id", (f) => (f.model.managerExpectations[2].id = "coach"), ['The id "coach" is used by more than one Manager expectation: "Coach" and "Care". Give each its own id.']);
+rejects("two circles with one id", (f) => (f.model.circlesOfImpact.circles[0].id = "combo"), ['The id "combo" is used by more than one circle of impact: "Solo" and "Combo". Give each its own id.']);
+rejects("two Skins with one id", (f) => (f.allowedSkins = ["dungeon", "plain", "dungeon"]), ['The Skin "dungeon" is allowed more than once. List each Skin once.']);
+
+// More than two levels.
+rejects("a Proficiency with Proficiencies of its own", (f) => (f.model.principles[0].proficiencies[0].proficiencies = [{ id: "deeper", label: "Go deeper", how: "x", themes: ["Input"], ask: "x", habit: "x" }]), [
+  'The Proficiency "Synthesize the complex" has Proficiencies of its own. A company file has at most two levels: Principles, and the Proficiencies under them.',
+]);
+rejects("a Principle with its own Themes and Proficiencies", (f) => (f.model.principles[1].themes = ["Woo"]), [
+  'The Principle "Generate energy" has Proficiencies, so its Themes go on its Proficiencies, not on the Principle.',
+]);
+rejects("a field the format doesn't know", (f) => (f.model.supportReferal = { program: "x", line: "y" }), ['The model has a field the format doesn\'t know: "supportReferal".']);
+
+// A Theme that isn't one of the 34.
+rejects("a misspelled Theme on a Proficiency", (f) => (f.model.principles[1].proficiencies[0].themes[3] = "Wooo"), [
+  '"Wooo" under the Proficiency "Inspire optimism, creativity and growth" isn\'t one of the 34 CliftonStrengths Themes.',
+]);
+rejects("a Theme in the wrong case, and one that isn't text", (f) => { f.model.managerExpectations[0].themes = ["achiever", 5]; f.model.circlesOfImpact.circles[1].themes.push("Teamwork"); }, [
+  '"achiever" under the Manager expectation "Model" isn\'t one of the 34 CliftonStrengths Themes.',
+  '5 under the Manager expectation "Model" isn\'t one of the 34 CliftonStrengths Themes.',
+  '"Teamwork" under the circle of impact "Assist" isn\'t one of the 34 CliftonStrengths Themes.',
+]);
+
+// A Principle with no carrier Theme, directly or through its Proficiencies.
+rejects("Proficiencies with no Themes", (f) => { for (const x of f.model.principles[0].proficiencies) x.themes = []; }, [
+  'The Principle "Create clarity" has no Themes, either its own or through its Proficiencies. Name at least one Theme that carries it.',
+]);
+rejects("a flat Principle with no Themes", (f) => { delete f.model.principles[2].proficiencies; f.model.principles[2].themes = []; f.model.callsOn = {}; }, [
+  'The Principle "Deliver success" has no Themes, either its own or through its Proficiencies. Name at least one Theme that carries it.',
+]);
+
+// Over-long text: ids up to 40 characters, names up to 80, sentences up to 300 (counted as characters, not bytes).
+{
+  const f = JSON.parse(JSON.stringify(MICROSOFT_FILE));
+  f.model.principles[0].id = "c".repeat(40);
+  f.model.principles[0].label = "é".repeat(80);
+  f.model.principles[0].light = "👍".repeat(300);
+  ok(readCompanyFile(f).ok, "text at each limit loads");
+}
+rejects("text over each limit", (f) => {
+  f.model.principles[0].id = "c".repeat(41);
+  f.model.principles[1].proficiencies[1].label = "Create an environment where everyone does their best work, every single day, everywhere";
+  f.model.supportReferral.line = "👍".repeat(301);
+  f.allowedSkins.push("d".repeat(41));
+  f.defaultSkin = "d".repeat(41);
+}, [
+  '"id" of the Principle "Create clarity" is 41 characters long. The most it can be is 40.',
+  '"label" of the Proficiency "Create an environment where everyone does their best work, every single day, everywhere" is 87 characters long. The most it can be is 80.',
+  '"line" of the Support referral is 301 characters long. The most it can be is 300.',
+  'Skin 3 of "allowedSkins" is 41 characters long. The most it can be is 40.',
+  '"defaultSkin" of the company file is 41 characters long. The most it can be is 40.',
+]);
+
+// What one part names must exist: the default Skin, the mentoring circle, a circle's focus, an activity's Proficiencies.
+rejects("a default Skin that isn't allowed", (f) => (f.defaultSkin = "gothic"), ['The default Skin "gothic" isn\'t one of "allowedSkins". Plain is always allowed too.']);
+{
+  const f = JSON.parse(JSON.stringify(MICROSOFT_FILE));
+  f.allowedSkins = [];
+  f.defaultSkin = "plain";
+  ok(readCompanyFile(f).ok, "Plain can be the default without being listed");
+}
+rejects("mentoring in a circle that isn't there", (f) => (f.model.circlesOfImpact.mentoring = "mentor"), ['Mentoring falls into "mentor", which isn\'t the id of one of the Circles of impact.']);
+rejects("a circle with an unknown focus", (f) => (f.model.circlesOfImpact.circles[2].focus = "team"), ['"focus" of the circle of impact "Combo" should be "own", "others" or "reuse".']);
+rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model.callsOn["coop.align"] = ["shared", "vision"]), ['The activity "coop.align" calls on "vision", which isn\'t the id of a Proficiency.']);
 
 done("company-model");
