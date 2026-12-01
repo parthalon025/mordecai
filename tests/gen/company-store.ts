@@ -11,7 +11,7 @@ import { THEME_DOMAIN } from "@/lib/roster";
 import { loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
 import { ROSTER_PATH } from "@/lib/roster";
 import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-notes";
-import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
+import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import { done, ok } from "./lib/shapes";
 

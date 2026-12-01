@@ -1,11 +1,11 @@
 // Which company file a suite runs under, read straight from the file (an independent source for
-// expected values). A suite with the line "// Runs under every company file." runs twice (run.sh):
-// once on Microsoft's file, once with the app's company file swapped for the test company's.
+// expected values). Every suite runs on a company file (stub/company.ts); one with the line
+// "// Runs under every company file." runs twice (run.sh): once on Microsoft's file, once on the test company's.
 // `without` is the one other way to change the model: for a check that needs this run's file with
 // optional parts left out, which no company file on disk is.
 import { COMPANY_MODEL, readCompanyFile, runOnCompanyModel } from "@/lib/company-model";
-import IN_EFFECT from "@/lib/company-model/microsoft.company.json"; // run.sh swaps this for the test company's file
-import MICROSOFT from "../../../src/lib/company-model/microsoft.company.json"; // a relative path, so never swapped
+import IN_EFFECT from "company-file-in-effect"; // run.sh points this at Microsoft's file or the test company's
+import MICROSOFT from "../../../docs/specs/companies/microsoft.company.json"; // a relative path, so always Microsoft's
 
 type File = { model: { circlesOfImpact?: { circles: { id: string }[] }; principles: { id: string; label: string; check: string; proficiencies?: { id: string; label: string }[] }[] } };
 

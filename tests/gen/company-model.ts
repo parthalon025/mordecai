@@ -3,7 +3,7 @@
 // Expected values are worked by hand from each company file: carrier Themes per Proficiency (or per
 // flat Principle), and weights #1 = 4, #2–5 = 3, #6–10 = 2, below #10 unknown (not counted).
 import { COMPANY_FORMAT, readCompanyFile, type CompanyModel } from "@/lib/company-model";
-import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
+import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import SIXTEEN_FILE from "../fixtures/company/sixteen-principles.company.json";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
@@ -258,6 +258,9 @@ checkFirst(
   const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
   const users = walk(SRC).filter((f) => /fixtures\/company|test-company|sixteen-principles/.test(fs.readFileSync(f, "utf8")));
   ok(users.length === 0, `no app file reads a test company file (got ${users.join(", ")})`);
+  // The app bundles no company's model, Microsoft's included: every model comes from a company file read at run time.
+  const bundled = walk(SRC).filter((f) => /\.company\.json$/.test(f) || /from\s+["'][^"']*\.company\.json["']/.test(fs.readFileSync(f, "utf8")));
+  ok(bundled.length === 0, `no company file is in or imported by the app (got ${bundled.join(", ")})`);
 }
 
 /* ---------- Validation: every problem, in plain words ---------- */

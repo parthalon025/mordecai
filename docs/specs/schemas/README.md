@@ -29,5 +29,5 @@ Three ways to make it, all giving the same file: by hand in this format; the Com
 
 Files:
 
-- Microsoft's company file: `src/lib/company-model/microsoft.company.json`.
-- Test only, never in a product build: the invented test company (`tests/fixtures/company/test-company.company.json`: 5 Principles with 3, 2, 1, no and 4 Proficiencies, no Manager expectations, a Growth review with four weeks of Review prep, no Circles of impact, a generic Support referral, Plain only) and sixteen flat Principles for layout (`tests/fixtures/company/sixteen-principles.company.json`).
+- Microsoft's company file: `docs/specs/companies/microsoft.company.json`. Data, not part of the app: Microsoft keeps it at its SharePoint location (`MICROSOFT_LOCATION` in `src/lib/company-store.ts`), and the logic suites and the e2e's mocked SharePoint read it from here. The app bundles no company's model.
+- Test only, never in a product build: the invented test company (`tests/fixtures/company/test-company.company.json`: 5 Principles with 3, 2, 1, no and 4 Proficiencies, no Manager expectations, a Growth review once a year with four weeks of Review prep, no Circles of impact, a generic Support referral, Plain only) and sixteen flat Principles for layout (`tests/fixtures/company/sixteen-principles.company.json`).

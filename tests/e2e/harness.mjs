@@ -116,7 +116,7 @@ export const COMPANY_LOCATIONS = {
   microsoft: { site: "https://microsoft.sharepoint.com/sites/mordecai", path: "/Shared Documents/microsoft.company.json" },
   contoso: { site: "https://contoso.sharepoint.com/sites/leadership", path: "/Shared Documents/Mordecai/company.json" },
 };
-const MICROSOFT_COMPANY_FILE = fs.readFileSync(path.join(APP, "src/lib/company-model/microsoft.company.json"), "utf8");
+const MICROSOFT_COMPANY_FILE = fs.readFileSync(path.join(APP, "docs/specs/companies/microsoft.company.json"), "utf8");
 // The test-only company files, for ?company=<name>.
 const COMPANY_FIXTURES = Object.fromEntries(
   ["test-company", "sixteen-principles"].map((n) => [n, fs.readFileSync(path.join(APP, "tests/fixtures/company", `${n}.company.json`), "utf8")]),

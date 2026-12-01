@@ -1,10 +1,9 @@
-import { readCompanyFile } from "@/lib/company-model/company-file";
-import type { Circle, CompanyModel, PerformanceConversation } from "@/lib/company-model/model";
-import MICROSOFT_FILE from "@/lib/company-model/microsoft.company.json";
+import { companyModel, type Circle, type CompanyModel, type PerformanceConversation } from "@/lib/company-model/model";
 
 // The Company model module: one employer's leadership model, read from its company file, answering
 // every leadership question. Only this module names Principle, Proficiency or circle ids; every other
-// module asks it.
+// module asks it. The app bundles no company's model: each one comes from its company file, which the
+// Manager's app reads from the company's SharePoint location (company-store).
 
 export { COMPANY_FORMAT, readCompanyFile, type CompanyFile, type CompanyFileRead } from "@/lib/company-model/company-file";
 export {
@@ -24,18 +23,12 @@ export {
 } from "@/lib/company-model/model";
 export type { CircleData, CircleFocus, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model/types";
 
-function fromFile(raw: unknown): CompanyModel {
-  const read = readCompanyFile(raw);
-  if (!read.ok) throw new Error(`The company file has problems: ${read.problems.join(" ")}`);
-  return read.model;
-}
-
 /**
  * The Company model the app runs on: the company file the Manager's app loaded (company-store), set
- * with runOnCompanyModel before any screen renders. Until then it holds Microsoft's file, which values
- * worked out when a module first loads still read.
+ * with runOnCompanyModel before any screen renders. Until then it is empty: no Principles and no
+ * optional parts, so a value worked out when a module first loads must not read it (use fromModel).
  */
-export let COMPANY_MODEL: CompanyModel = fromFile(MICROSOFT_FILE);
+export let COMPANY_MODEL: CompanyModel = companyModel({ principles: [] });
 
 /** The company's Performance conversation (at Microsoft, Connect), or null when its model has none. */
 export function performanceConversation(): PerformanceConversation | null {

@@ -2,8 +2,9 @@
 # Logic suites. Usage: tests/gen/run.sh [suite ...]   (no args = every *.ts here)
 # One esbuild pass bundles every suite (shared chunks, alias, tsconfig, clock inject), swaps generated
 # connector services for stub/, then runs each suite in its own node process so one failure hides nothing.
+# Every suite runs on a company file (stub/company.ts, injected): Microsoft's, docs/specs/companies/microsoft.company.json.
 # A suite with the line "// Runs under every company file." also runs as "<suite>@test-company": a second
-# pass bundles it with the app's company file swapped for tests/fixtures/company/test-company.company.json.
+# pass bundles it with tests/fixtures/company/test-company.company.json as the company file in effect.
 # Naming a suite runs both; "<suite>@test-company" runs only that one.
 # GEN_JOBS=n runs up to n suites at once (default 1; capped at the CPU count).
 set -e
@@ -24,10 +25,11 @@ CPUS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1); JOBS="${GEN_JOBS:-1}"
 [ "$JOBS" -gt "$CPUS" ] && JOBS="$CPUS"; [ "$JOBS" -ge 1 ] || JOBS=1
 rm -f "$OUT"/chunk-*.mjs # left by older splitting builds
 build() { # build <outdir> <company> <entry...>
-  local dir="$1" company="$2"; shift 2; local extra=()
-  [ "$company" = test-company ] && extra=("--alias:@/lib/company-model/microsoft.company.json=$APP/tests/fixtures/company/test-company.company.json")
+  local dir="$1" company="$2"; shift 2; local file="$APP/docs/specs/companies/microsoft.company.json"
+  [ "$company" = test-company ] && file="$APP/tests/fixtures/company/test-company.company.json"
   "$ESB" "$@" --bundle --platform=node --format=esm --outdir="$dir" --out-extension:.js=.mjs --log-level=error \
-    --tsconfig="$APP/tsconfig.app.json" "${extra[@]}" --alias:@="$APP/src" --alias:xlsx=xlsx/xlsx.mjs --inject:"$HERE/stub/clock.mjs" \
+    --tsconfig="$APP/tsconfig.app.json" "--alias:company-file-in-effect=$file" --alias:@="$APP/src" --alias:xlsx=xlsx/xlsx.mjs \
+    --inject:"$HERE/stub/clock.mjs" --inject:"$HERE/stub/company.ts" \
     "--define:process.env.GEN_COMPANY=\"$company\"" "--external:../../generated"
   sed -i 's#from "\.\./\.\./generated"#from "./generated.mjs"#g' $(ls "$dir"/*.mjs | grep -v '/generated\.mjs$')
 }
