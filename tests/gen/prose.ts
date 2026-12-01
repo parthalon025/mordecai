@@ -11,7 +11,7 @@ import type { PersonNotes } from "@/lib/manager-notes";
 import type { DevelopmentPlan } from "@/lib/development";
 import { CIRCLE_IDS, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal, without } from "./lib/company";
 import { flexFor, pairPrinciples } from "@/lib/flex";
-import { glossary, loop, ruleStack } from "@/lib/handbook-content";
+import { glossary, loop, ruleStack, welcome } from "@/lib/handbook-content";
 import { rulebookMarkdown } from "@/lib/rulebook";
 
 const THEMES = Object.keys(THEME_DOMAIN);
@@ -184,12 +184,32 @@ for (let trial = 0; trial < 250; trial++) {
   }), `long-running alliance move (${long?.move})`);
 }
 
+/* ---------- The welcome screen names the company's own Principles ---------- */
+{
+  const w = welcome();
+  walk(w, "welcome");
+  ok(!foreignParts(JSON.stringify(w)), `the welcome screen names no other company's parts (${foreignParts(JSON.stringify(w))})`);
+  const intro = literal({
+    microsoft: "Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: create clarity, generate energy and deliver success, plus Model · Coach · Care. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.",
+    "test-company": "Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: set direction, grow people, get results, speak plainly and serve customers. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.",
+  });
+  ok(w.intro === intro, `the welcome names the company's Principles (got ${w.intro})`);
+  ok(w.coach === literal({
+    microsoft: "Duel prep (1:1), private notes, Solo, Assist and Combo recognition (the three circles of impact), and a path for what they want next, with a 90-day campaign.",
+    "test-company": "Duel prep (1:1), private notes, recognition, and a path for what they want next, with a 90-day campaign.",
+  }), `the welcome's coaching line follows the circles of impact (got ${w.coach})`);
+}
+
 /* ---------- Performance season, This week and the adventure log follow the Company model ---------- */
 {
   // Microsoft: Connect, six weeks (42 days) of Connect season. The test company: Growth review, four weeks (28 days) of Review prep.
   const last = literal({ microsoft: "2026-12-04", "test-company": "2026-11-20" });
   ok(connectSeason(last, "", "2026-10-23").inSeason, `the last day in season is ${last}`);
   ok(!connectSeason(literal({ microsoft: "2026-12-05", "test-company": "2026-11-21" }), "", "2026-10-23").inSeason, "the day after is not");
+  // Microsoft holds Connect twice a year; the test company its Growth review once a year. With no last date on file, the period starts one cycle before the next.
+  const start = connectSeason("2026-12-01", "", "2026-10-23").periodStart;
+  ok(start === literal({ microsoft: "2026-06-01", "test-company": "2025-12-01" }), `the period starts one cycle before the next conversation (got ${start})`);
+  ok(connectSeason("2026-12-01", "2026-07-15", "2026-10-23").periodStart === "2026-07-15", "or at the last one, when it's on file");
   const P = (n: string): Person => ({ name: n, themes: [{ rank: 1, theme: "Woo", domain: "Influencing" }], dominantDomains: ["Influencing"], consentDate: "" });
   const w = thisWeek([P("Priya Shah"), P("Sam Lee")], [], [], {}, "2026-10-23", { connect: { daysLeft: 20, needPrep: ["Priya Shah", "Sam Lee"] } });
   const item = w.find((i) => i.kind === "connect");

@@ -31,8 +31,8 @@ export function foreignWords(s: string): string {
   return FOREIGN.exec(s)?.[0] ?? "";
 }
 
-/** A name from Microsoft's optional parts that the test company leaves out or names its own way. */
-const FOREIGN_PARTS = /One Microsoft|CARES|Model · Coach|\b(Connect (prep|season|period|dates)|(their|your|next|last|for|to|before) Connect)\b|\b(Solo|Assist|Combo)\b|circles of impact/;
+/** A name from Microsoft's optional parts that the test company leaves out or names its own way ("Combo move" is a synergy's, not a circle). */
+const FOREIGN_PARTS = /One Microsoft|CARES|Model · Coach|\b(Connect (prep|season|period|dates)|(their|your|next|last|for|to|before) Connect)\b|\b(Solo|Assist|Combo(?! moves?\b))\b|circles of impact/;
 
 /** Under the test company, which of Microsoft's optional parts this view model or prose names, or "" when none. */
 export function foreignParts(s: string): string {

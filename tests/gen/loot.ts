@@ -9,7 +9,7 @@ import { RELEASES, APP_VERSION, compareVersions, releasesSince, lastSeenVersion,
 import { rulebookMarkdown, rulebookVersion, savedRulebookVersion } from "@/lib/rulebook";
 import { FEATURES, DATA_FILES, TACTICS_TABS } from "@/lib/features";
 import { glossary } from "@/lib/handbook-content";
-import { PRINCIPLES, UNDER_TEST_COMPANY, foreignWords, literal } from "./lib/company";
+import { PRINCIPLES, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal } from "./lib/company";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -330,7 +330,11 @@ ok(
 ok(rb.includes("Mentoring someone counts as Assist impact.") === !UNDER_TEST_COMPANY && rb.includes("(Combo means only the circle of impact.)") === !UNDER_TEST_COMPANY, "rulebook names circles only when the company has them");
 ok(rb.includes("Mordecai fuses CliftonStrengths with the company's leadership principles and keeps"), "rulebook introduces the company's leadership principles");
 for (const line of rb.split("\n")) ok(!foreignWords(line), `another company's model (${foreignWords(line)}) in the rulebook: "${line.slice(0, 100)}"`);
-for (const h of ['Leadership principles and their practices ("proficiencies")', "Loot boxes (sending suggestions to Mordecai)"]) ok(!/Microsoft/.test(section(h) ?? ""), `rulebook section "${h}" doesn't name Microsoft`);
+// Under the test company, the whole rulebook names nothing of Microsoft's: Microsoft only as the maker of Teams, Forms, 365 and sensitivity labels.
+for (const line of rb.split("\n")) {
+  if (UNDER_TEST_COMPANY) ok(!/Microsoft(?! (Teams|Forms?|365|sensitivity)\b)/.test(line), `the rulebook names Microsoft: "${line.slice(0, 120)}"`);
+  ok(!foreignParts(line), `another company's optional part (${foreignParts(line)}) in the rulebook: "${line.slice(0, 120)}"`);
+}
 
 const exampleLine = rb.split("\n").find((l) => l.startsWith("- Example: "))!;
 const example = JSON.parse(exampleLine.replace("- Example: ", ""));

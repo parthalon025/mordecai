@@ -129,7 +129,7 @@
         ]
       }
     ],
-    "performanceConversation": { "name": "Growth review", "season": "Review prep", "seasonWeeks": 4 },
+    "performanceConversation": { "name": "Growth review", "season": "Review prep", "seasonWeeks": 4, "perYear": 1 },
     "supportReferral": {
       "program": "Employee assistance program",
       "line": "Point them to your employee assistance program for free, confidential support. Listen and help; don't diagnose."

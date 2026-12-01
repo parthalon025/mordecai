@@ -343,7 +343,8 @@
           "required": [
             "name",
             "season",
-            "seasonWeeks"
+            "seasonWeeks",
+            "perYear"
           ],
           "properties": {
             "name": {
@@ -361,7 +362,20 @@
             "seasonWeeks": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 26
+              "maximum": 26,
+              "description": "How many weeks the season before it lasts. No longer than the time between conversations."
+            },
+            "perYear": {
+              "type": "integer",
+              "enum": [
+                1,
+                2,
+                3,
+                4,
+                6,
+                12
+              ],
+              "description": "How many times a year the conversation happens: 1 (yearly), 2 (twice a year), 3, 4 (quarterly), 6 or 12 (monthly)."
             }
           }
         },

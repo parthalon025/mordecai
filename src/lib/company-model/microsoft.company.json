@@ -269,7 +269,8 @@
     "performanceConversation": {
       "name": "Connect",
       "season": "Connect season",
-      "seasonWeeks": 6
+      "seasonWeeks": 6,
+      "perYear": 2
     },
     "circlesOfImpact": {
       "circles": [

@@ -3,6 +3,7 @@ import { DOMAIN_CLASS } from "@/lib/fun";
 import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { PATHS, circleName, pathName } from "@/lib/paths";
 import { PRACTICES, principleNames } from "@/lib/practices";
+import { expectationsFrame } from "@/lib/leadership";
 import { DOMAINS } from "@/lib/roster";
 import { activeSkin } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
@@ -68,6 +69,19 @@ const LOOP_GROW: Step[] = [
 const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
 type Term = { term: string; means: string; where: string };
+
+/** What the welcome screen says Mordecai does, under the company's own names: its Principles, Manager expectations and circles of impact. */
+export function welcome(): { intro: string; lead: string; coach: string } {
+  const frame = expectationsFrame();
+  const names = principleNames();
+  const principles = names ? `your company's leadership principles: ${names}` : `your company's ${countWord(COMPANY_MODEL.principles.length)} leadership principles`;
+  const games = circlesOfImpact().map((c) => c.game);
+  return {
+    intro: `Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with ${principles}${frame ? `, plus ${frame}` : ""}. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.`,
+    lead: `Your company's leadership principles${frame ? ` and ${frame}` : ""}, read through each crawler's CliftonStrengths: who carries which practice, and what you add as their manager.`,
+    coach: `Duel prep (1:1), private notes, ${games.length ? `${listOf(games)} recognition (the ${countWord(games.length)} circles of impact)` : "recognition"}, and a path for what they want next, with a 90-day campaign.`,
+  };
+}
 
 /** Every game term, what it means at work and where to find it; the company's optional parts only when its model has them. */
 export function glossary(): Term[] {

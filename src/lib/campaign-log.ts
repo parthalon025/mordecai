@@ -1,4 +1,7 @@
 import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { format } from "date-fns/format";
+import { parseISO } from "date-fns/parseISO";
+import { subMonths } from "date-fns/subMonths";
 import { addDays } from "@/lib/this-week";
 import { daysSince } from "@/lib/playbook";
 import { circleOf, type CircleId } from "@/lib/paths";
@@ -70,17 +73,18 @@ export function logSummary(items: LogItem[]): LogSummary {
   return { duels: n("duel"), recognitions: n("recognition"), circles, quests: n("quest"), paths: n("path"), alliances: n("alliance") };
 }
 
-/* ---------- Connect season ---------- */
+/* ---------- Performance season ---------- */
 
 /** Days before the Performance conversation when prep shows up across the app: the company's Performance season. */
 export const seasonDays = () => (performanceConversation()?.seasonWeeks ?? 0) * 7;
-const PERIOD_DAYS = 182;
+/** Months between one Performance conversation and the next, from how often the company holds it (a year when it has none). */
+const cycleMonths = () => 12 / (performanceConversation()?.perYear ?? 1);
 
 export interface ConnectSeason {
   next: string;
   daysLeft: number | null;
   inSeason: boolean;
-  /** Start of this Connect period: your last Connect, or about six months before the next. */
+  /** Start of this Performance conversation period: your last one, or one cycle before the next (at Microsoft, six months). */
   periodStart: string;
 }
 
@@ -88,7 +92,7 @@ export function connectSeason(connectDate: string, lastConnectDate: string, toda
   const daysLeft = connectDate ? daysSince(today, connectDate) : null;
   // A company with no Performance conversation has no season at all.
   const inSeason = !!performanceConversation() && daysLeft !== null && daysLeft >= 0 && daysLeft <= seasonDays();
-  const periodStart = lastConnectDate || addDays(connectDate || today, -PERIOD_DAYS);
+  const periodStart = lastConnectDate || format(subMonths(parseISO(connectDate || today), cycleMonths()), "yyyy-MM-dd");
   return { next: connectDate, daysLeft, inSeason, periodStart };
 }
 

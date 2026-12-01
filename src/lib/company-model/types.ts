@@ -49,6 +49,8 @@ export interface PerformanceConversationData {
   /** Its name for the weeks before it. */
   season: string;
   seasonWeeks: number;
+  /** How many times a year it happens: 1, 2, 3, 4, 6 or 12. */
+  perYear: number;
 }
 
 /** What Performance conversation prep asks about a circle: their own results, helping others, or building on others' work. */

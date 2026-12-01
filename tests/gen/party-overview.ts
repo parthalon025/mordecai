@@ -3,6 +3,7 @@
 import * as O from "@/lib/party-overview";
 import { DOMAINS, THEME_DOMAIN, isPartialProfile, type Person } from "@/lib/roster";
 import { literal } from "./lib/company";
+import { LG_COLS, MD_COLS, gridCols } from "@/lib/layout";
 import type { Guild } from "@/lib/guilds";
 import type { DirectoryTeam } from "@/lib/directory-team";
 import type { DirectoryPerson, OrgMember, Resolution } from "@/lib/directory";
@@ -128,4 +129,10 @@ for (let trial = 0; trial < 30; trial++)
 }
 
 console.log(`party overviews: ${views}`);
+/* ---------- A row of columns leaves none empty ---------- */
+// Up to four items take one column each; more wrap three to a row.
+for (const [n, want] of [[1, ""], [2, "lg:grid-cols-2"], [3, "lg:grid-cols-3"], [4, "lg:grid-cols-4"], [5, "lg:grid-cols-3"], [16, "lg:grid-cols-3"]] as const)
+  ok(gridCols(LG_COLS, n) === want, `${n} columns from the large breakpoint up: "${gridCols(LG_COLS, n)}", want "${want}"`);
+ok(gridCols(MD_COLS, 4) === "md:grid-cols-2 lg:grid-cols-4", `four items from the medium breakpoint up: two, then four (got "${gridCols(MD_COLS, 4)}")`);
+
 done("party-overview");

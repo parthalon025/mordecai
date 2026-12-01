@@ -132,7 +132,7 @@ ok(model.proficienciesOf("energy").map((p) => p.label).join("|") === "Inspire op
 ok(model.proficienciesOf("nowhere").length === 0, "an unknown Principle has no Proficiencies");
 ok(model.managerExpectations?.map((x) => x.label).join("|") === "Model|Coach|Care", "Manager expectations: Model · Coach · Care");
 const perf = model.performanceConversation;
-ok(perf?.name === "Connect" && perf.season === "Connect season" && perf.seasonWeeks === 6, "Performance conversation: Connect, a six-week Connect season");
+ok(perf?.name === "Connect" && perf.season === "Connect season" && perf.seasonWeeks === 6 && perf.perYear === 2, "Performance conversation: Connect twice a year, a six-week Connect season");
 const circles = model.circlesOfImpact;
 ok(circles?.circles.map((c) => c.game).join("|") === "Solo|Assist|Combo", "Circles of impact: Solo, Assist, Combo");
 ok(circles?.mentoring.game === "Assist", "mentoring is always Assist");
@@ -171,7 +171,7 @@ ok(model.principles.map((p) => model.proficienciesOf(p.id).length).join() === "3
 ok(model.proficiencies.length === 10, "ten Proficiencies in all");
 ok(model.principles[3]?.themes.join() === "Command,Self-Assurance,Communication,Significance", "the flat Principle carries its own Themes");
 ok(model.managerExpectations === null, "no Manager expectations");
-ok(model.performanceConversation?.name === "Growth review" && model.performanceConversation.season === "Review prep" && model.performanceConversation.seasonWeeks === 4, "Performance conversation: Growth review, four weeks of Review prep");
+ok(model.performanceConversation?.name === "Growth review" && model.performanceConversation.season === "Review prep" && model.performanceConversation.seasonWeeks === 4 && model.performanceConversation.perYear === 1, "Performance conversation: Growth review once a year, four weeks of Review prep");
 ok(model.circlesOfImpact === null, "no Circles of impact");
 ok(model.supportReferral?.program === "Employee assistance program", "a generic Support referral");
 ok(model.callsOn("coop.align").length === 0, "no activity calls on a Proficiency");
@@ -288,6 +288,11 @@ rejects("a blank Proficiency text", (f) => (f.model.principles[0].proficiencies[
 rejects("text that isn't text", (f) => (f.model.principles[2].check = 7), ['"check" of the Principle "Deliver success" should be text.']);
 rejects("an optional part missing a required part", (f) => delete f.model.supportReferral.line, ['The Support referral is missing "line".']);
 rejects("a Performance season with no length", (f) => (f.model.performanceConversation.seasonWeeks = 0), ['"seasonWeeks" of the Performance conversation should be a whole number of weeks from 1 to 26.']);
+rejects("a Performance conversation with no cadence", (f) => delete f.model.performanceConversation.perYear, ['The Performance conversation is missing "perYear".']);
+rejects("a cadence that doesn't divide the year", (f) => (f.model.performanceConversation.perYear = 5), ['"perYear" of the Performance conversation should be how many times a year it happens: 1, 2, 3, 4, 6 or 12.']);
+rejects("a season longer than the time between conversations", (f) => (f.model.performanceConversation.perYear = 12), [
+  'The Performance season is 6 weeks long, but the Performance conversation comes every 4 weeks. Make the season shorter, or the conversation less often.',
+]);
 
 rejects("culture and values that aren't names", (f) => { f.model.cultureAndValues.culture = ["Growth mindset", 3]; f.model.cultureAndValues.values = "Respect"; }, [
   'Item 2 of "culture" of Culture and values should be text.',

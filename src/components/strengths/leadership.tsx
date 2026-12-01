@@ -39,7 +39,7 @@ import { PATH_REFRESH_DAYS, circleGap, circleTally, type CircleId } from "@/lib/
 import { PRINCIPLE_DOT, partyPractices } from "@/lib/practices";
 import { partyPrinciples, type PrincipleColumn } from "@/lib/party-overview";
 import { leadershipView, type PrincipleRow } from "@/lib/crawler-sheet";
-import { SM_COLS } from "@/lib/layout";
+import { LG_COLS, SM_COLS, gridCols } from "@/lib/layout";
 import { firstName, type Pairing, type Person } from "@/lib/roster";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/components/strengths/disclosure";
@@ -298,7 +298,7 @@ export function PersonLeadership({ person }: { person: Person }) {
           </span>
         )}
       </div>
-      <div className={cn("mt-3 grid gap-3", columns.length > 1 ? "lg:grid-cols-3" : "")}>
+      <div className={cn("mt-3 grid gap-3", gridCols(LG_COLS, columns.length))}>
         {columns.map((c, i) => (
           <PillarColumn key={c.id} at={i} column={c} />
         ))}

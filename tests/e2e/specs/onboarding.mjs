@@ -80,6 +80,16 @@ await step("Company file on first run: an existing Microsoft Manager sees no cha
 });
 
 
+await step("First-time walkthrough under the test company: the Manager sees its own Principles", async () => {
+  const { app, ctx } = await open("?variant=raw&firstRun=1&company=test-company");
+  const dlg = app.getByRole("dialog", { name: /Welcome to Mordecai\b/ });
+  await dlg.waitFor({ timeout: LOAD_MS });
+  const text = await dlg.innerText();
+  check(/your company's leadership principles: set direction, grow people, get results, speak plainly and serve customers\./.test(text), "the welcome names the test company's Principles");
+  check(!/Microsoft|create clarity|Model · Coach|circles of impact/i.test(text), "and nothing of Microsoft's model");
+  await ctx.close();
+});
+
 await step("First-time walkthrough: intro, add yourself, party, stage, finish", async () => {
   const w = await open("?variant=raw&firstRun=1");
   const { app, page } = w;
@@ -89,7 +99,7 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
   check(await dlg.getByText(/Turn strengths reports into a playbook/).isVisible(), "intro explains the app");
   check(await dlg.getByText(/saved in your own OneDrive/).isVisible(), "privacy explained up front");
   check(await dlg.getByText("Lead at every level").isVisible() && (await dlg.getByText("Form guilds").isVisible()), "How it works covers leadership and guilds");
-  check(await dlg.getByText(/fuses them with Microsoft's leadership principles/).isVisible(), "How it works explains the CliftonStrengths × Microsoft fusion");
+  check(await dlg.getByText(/fuses them with your company's leadership principles: create clarity, generate energy and deliver success/).isVisible(), "How it works explains the fusion with the company's Principles");
   await settled(page); await page.screenshot({ path: `${OUT}/w1.png` });
   await dlg.getByRole("button", { name: "Get started" }).click();
   const you = app.getByRole("dialog", { name: "You" });

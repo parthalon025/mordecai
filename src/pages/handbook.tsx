@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { RULEBOOK_PATH, rulebookMarkdown } from "@/lib/rulebook";
 import { glossary, loop, ruleStack } from "@/lib/handbook-content";
 import { writeText } from "@/lib/onedrive-json";
-import { MD_COLS, STICKY_TITLE } from "@/lib/layout";
+import { MD_COLS, STICKY_TITLE, gridCols } from "@/lib/layout";
 import { cn } from "@/lib/utils";
 import { PRINCIPLES, expectationsFrame, pillars } from "@/lib/leadership";
 import { PRINCIPLE_DOT, practicesOf } from "@/lib/practices";
@@ -131,7 +131,7 @@ export function HandbookPage() {
       <div className={cn("flex flex-wrap items-center justify-between gap-3", STICKY_TITLE)}>
         <div>
           <h1 className="text-xl font-black tracking-[0.12em] uppercase">Player's handbook</h1>
-          <p className="text-sm text-muted-foreground">How CliftonStrengths, Microsoft's leadership principles and the dungeon fit together, in one picture.</p>
+          <p className="text-sm text-muted-foreground">How CliftonStrengths, your company's leadership principles and the dungeon fit together, in one picture.</p>
         </div>
       </div>
 
@@ -220,7 +220,7 @@ export function HandbookPage() {
                 Your role at the table <span className="font-normal text-muted-foreground">({frame})</span>
               </p>
               <div>
-                <ul className="grid gap-2 text-sm md:grid-cols-3">
+                <ul className={cn("grid gap-2 text-sm", gridCols(MD_COLS, pillars().length))}>
                   {pillars().map(({ id, label, practices }) => (
                     <li key={id}>
                       <span className="font-medium">{label}</span>

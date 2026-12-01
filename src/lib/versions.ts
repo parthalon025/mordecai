@@ -6,9 +6,10 @@
 // version. APP_VERSION, What's new, the nav "New" tags, the handbook's version
 // history and Gestalt's rulebook all follow from that one entry.
 
-import { COMPANY_MODEL } from "@/lib/company-model";
+import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { expectationsFrame } from "@/lib/leadership";
 import { principlesInWords } from "@/lib/practices";
-import { countWord } from "@/lib/text";
+import { countWord, listOf } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
 const everyPrinciple = () => principlesInWords("or", "one of");
@@ -170,7 +171,11 @@ export const RELEASES: Release[] = [
       },
       {
         title: "Lead with what matters",
-        text: "This week, Loot, Lead this week, Connect season and the long tail of each character sheet now start closed, with a one-line summary. Open what you need; Mordecai remembers. Open all and Close all are at the top.",
+        // Getters here and below follow the Company model, so a note never names another company's parts.
+        get text() {
+          const season = performanceConversation()?.season;
+          return `This week, Loot, Lead this week${season ? `, ${season}` : ""} and the long tail of each character sheet now start closed, with a one-line summary. Open what you need; Mordecai remembers. Open all and Close all are at the top.`;
+        },
         to: "/",
       },
       {
@@ -202,8 +207,16 @@ export const RELEASES: Release[] = [
         to: "/",
       },
       {
-        title: "Adventure log and Connect season",
-        text: "A private history for each crawler, Connect dates, and prep that shows up across the app in the six weeks before your Connect.",
+        get title() {
+          const perf = performanceConversation();
+          return perf ? `Adventure log and ${perf.season}` : "Adventure log";
+        },
+        get text() {
+          const perf = performanceConversation();
+          return perf
+            ? `A private history for each crawler, ${perf.name} dates, and prep that shows up across the app in the ${countWord(perf.seasonWeeks)} weeks before your ${perf.name}.`
+            : "A private history for each crawler.";
+        },
         to: "/people",
       },
       {
@@ -222,7 +235,7 @@ export const RELEASES: Release[] = [
     version: "1.2.0",
     date: "2026-10-23",
     name: "Strengths meet leadership",
-    summary: "CliftonStrengths fused with Microsoft's leadership principles, in the dungeon's voice.",
+    summary: "CliftonStrengths fused with the company's leadership principles, in the dungeon's voice.",
     items: [
       {
         title: "Leadership proficiencies",
@@ -239,8 +252,16 @@ export const RELEASES: Release[] = [
         to: "/people",
       },
       {
-        title: "Three circles of impact",
-        text: "Recognize Solo, Assist and Combo impact, and bring all three to Connect prep.",
+        get title() {
+          const n = countWord(circlesOfImpact().length);
+          return circlesOfImpact().length ? `${n.charAt(0).toUpperCase()}${n.slice(1)} circles of impact` : "Recognition";
+        },
+        get text() {
+          const games = circlesOfImpact().map((c) => c.game);
+          const perf = performanceConversation();
+          if (!games.length) return perf ? `Recognize each crawler's impact, and bring it to ${perf.name} prep.` : "Recognize each crawler's impact.";
+          return `Recognize ${listOf(games)} impact${perf ? `, and bring all ${countWord(games.length)} to ${perf.name} prep` : ""}.`;
+        },
         to: "/people",
       },
       {
@@ -250,7 +271,10 @@ export const RELEASES: Release[] = [
       },
       {
         title: "Sharper tactics",
-        text: "Kickoff briefs, when to step in, how to say it straight, onboarding plans and a weekly self-check for Model · Coach · Care.",
+        get text() {
+          const frame = expectationsFrame();
+          return `Kickoff briefs, when to step in, how to say it straight, onboarding plans and a weekly self-check${frame ? ` for ${frame}` : ""}.`;
+        },
         to: "/tactics",
       },
       {

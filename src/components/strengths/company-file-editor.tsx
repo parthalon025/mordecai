@@ -106,7 +106,7 @@ function IconButton({ label, icon: Icon, onClick, disabled }: { label: string; i
 /** The optional parts a company may leave out, each with what an empty one starts as. */
 const OPTIONAL = [
   { key: "managerExpectations", title: "Manager expectations", what: "What the company expects a Manager to do each week; the frame for Lead this week." },
-  { key: "performanceConversation", title: "Performance conversation", what: "The company's performance conversation, and the weeks of prep before it." },
+  { key: "performanceConversation", title: "Performance conversation", what: "The company's performance conversation, how often it happens, and the weeks of prep before it." },
   { key: "circlesOfImpact", title: "Circles of impact", what: "The company's ways of sorting impact, for recognition and Performance conversation prep." },
   { key: "supportReferral", title: "Support referral", what: "The program a Manager points someone to when they need support." },
   { key: "cultureAndValues", title: "Culture and values", what: "The lenses decision checks draw on." },
@@ -115,7 +115,7 @@ type OptionalKey = (typeof OPTIONAL)[number]["key"];
 
 function emptyPart(key: OptionalKey): unknown {
   if (key === "managerExpectations") return [emptyExpectation([])];
-  if (key === "performanceConversation") return { name: "", season: "", seasonWeeks: 6 };
+  if (key === "performanceConversation") return { name: "", season: "", seasonWeeks: 6, perYear: 2 };
   if (key === "circlesOfImpact") {
     const c = emptyCircle([]);
     return { circles: [c], mentoring: c.id };
@@ -500,8 +500,9 @@ function OptionalPart({ k, m, edit }: { k: OptionalKey; m: CompanyModelData; edi
   if (k === "performanceConversation") {
     const pc = isObj(m.performanceConversation) ? m.performanceConversation : ({} as Obj);
     return (
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Field label="Its name" value={pc.name} onChange={(v) => edit((d) => void (model(d).performanceConversation!.name = v))} />
+        <OftenField value={pc.perYear} onChange={(v) => edit((d) => void (model(d).performanceConversation!.perYear = v))} />
         <Field label="The name of the weeks before it" value={pc.season} onChange={(v) => edit((d) => void (model(d).performanceConversation!.season = v))} />
         <WeeksField value={pc.seasonWeeks} onChange={(v) => edit((d) => void (model(d).performanceConversation!.seasonWeeks = v))} />
       </div>
@@ -625,6 +626,34 @@ function OptionalPart({ k, m, edit }: { k: OptionalKey; m: CompanyModelData; edi
 }
 
 /** Weeks as a whole number; anything else stays as typed, so the problem shows. */
+/** How often the Performance conversation happens, as the format's times a year. */
+const OFTEN = [
+  { perYear: 1, label: "Once a year" },
+  { perYear: 2, label: "Twice a year" },
+  { perYear: 3, label: "Three times a year" },
+  { perYear: 4, label: "Every quarter" },
+  { perYear: 6, label: "Every two months" },
+  { perYear: 12, label: "Every month" },
+];
+
+function OftenField({ value, onChange }: { value: unknown; onChange: (v: number) => void }) {
+  const id = useId();
+  const known = OFTEN.some((o) => o.perYear === value);
+  return (
+    <div className="min-w-0 space-y-1">
+      <Label htmlFor={id}>How often</Label>
+      <NativeSelect id={id} value={known ? String(value) : ""} onChange={(e) => onChange(Number(e.target.value))}>
+        {!known && <NativeSelectOption value="">Choose how often</NativeSelectOption>}
+        {OFTEN.map((o) => (
+          <NativeSelectOption key={o.perYear} value={String(o.perYear)}>
+            {o.label}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    </div>
+  );
+}
+
 function WeeksField({ value, onChange }: { value: unknown; onChange: (v: number) => void }) {
   const id = useId();
   return (

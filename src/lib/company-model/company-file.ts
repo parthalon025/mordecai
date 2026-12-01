@@ -53,7 +53,9 @@ const PRINCIPLE: Shape = { id: "id", label: "name", light: "text", personAsk: "t
 const PROFICIENCY: Shape = { id: "id", label: "name", how: "text", themes: "themes", ask: "text", habit: "text" };
 const EXPECTATION: Shape = { id: "id", label: "name", practices: "list", themes: "themes", plan: "text", check: "text" };
 const PRACTICE: Shape = { label: "name", how: "text" };
-const PERFORMANCE: Shape = { name: "name", season: "name", seasonWeeks: "other" };
+const PERFORMANCE: Shape = { name: "name", season: "name", seasonWeeks: "other", perYear: "other" };
+/** How many times a year a Performance conversation may happen: each divides the year into whole months. */
+const PER_YEAR = [1, 2, 3, 4, 6, 12];
 const CIRCLES: Shape = { circles: "list", mentoring: "id" };
 const CIRCLE: Shape = { id: "id", game: "name", label: "name", hint: "text", focus: "id", themes: "themes" };
 const REFERRAL: Shape = { program: "name", line: "text" };
@@ -167,8 +169,16 @@ function checkModel(c: Checker, m: Obj) {
 
   const perf = c.part(m, "performanceConversation", "the Performance conversation", PERFORMANCE);
   const weeks = perf?.seasonWeeks;
-  if (perf && !(Number.isInteger(weeks) && (weeks as number) >= 1 && (weeks as number) <= 26))
-    c.add('"seasonWeeks" of the Performance conversation should be a whole number of weeks from 1 to 26.');
+  const goodWeeks = Number.isInteger(weeks) && (weeks as number) >= 1 && (weeks as number) <= 26;
+  if (perf && !goodWeeks) c.add('"seasonWeeks" of the Performance conversation should be a whole number of weeks from 1 to 26.');
+  const perYear = perf?.perYear;
+  if (perf && perYear === undefined) c.add('The Performance conversation is missing "perYear".');
+  else if (perf && !PER_YEAR.includes(perYear as number))
+    c.add(`"perYear" of the Performance conversation should be how many times a year it happens: ${PER_YEAR.slice(0, -1).join(", ")} or ${PER_YEAR[PER_YEAR.length - 1]}.`);
+  else if (perf && goodWeeks && (weeks as number) > Math.floor(52 / (perYear as number)))
+    c.add(
+      `The Performance season is ${weeks} weeks long, but the Performance conversation comes every ${Math.floor(52 / (perYear as number))} weeks. Make the season shorter, or the conversation less often.`,
+    );
 
   const circles = c.part(m, "circlesOfImpact", "the Circles of impact", CIRCLES);
   if (circles) {
