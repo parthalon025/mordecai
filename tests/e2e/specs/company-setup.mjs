@@ -59,6 +59,12 @@ await step("Company setup: edit a Principle, an invalid edit is refused, fix and
   const file = JSON.parse(saved);
   check(file.model.principles[0].label === "Make it clear" && file.model.principles[1].label === "Generate energy", "the edited file is written to the mocked SharePoint location");
   check(file.format === "<product>.company/1" && file.defaultSkin === "dungeon", "with the rest of the file kept");
+  // The Company admin's own app loads the saved file at once.
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Party/ }).click();
+  await partyReady(app);
+  const lead = app.locator("section", { has: app.getByRole("heading", { name: /Lead this week/ }) });
+  await lead.getByText(/Make it clear/).first().waitFor({ timeout: 15000 }).catch(() => {});
+  check(/Make it clear/.test(await lead.innerText()), "the Company admin's own app runs on the saved file without a restart");
   await ctx.close();
 });
 

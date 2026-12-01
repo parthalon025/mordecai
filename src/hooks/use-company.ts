@@ -1,5 +1,5 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { loadCompany, recordCompanyLocation, recordedCompanyLocation } from "@/lib/company-store";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { loadCompany, openCompanyFile, recordCompanyLocation, recordedCompanyLocation, saveCompanyFile, type CompanyLocation } from "@/lib/company-store";
 
 export const COMPANY_KEY = ["company-file"] as const;
 
@@ -16,9 +16,26 @@ export function useRecordedCompanyLocation() {
 /** Records the location from the setup screen, then loads from it. Resolves to "" or what's wrong. */
 export function useRecordCompanyLocation() {
   const qc = useQueryClient();
-  return async (site: string, path: string) => {
-    const problem = await recordCompanyLocation(site, path);
-    if (!problem) await qc.invalidateQueries({ queryKey: COMPANY_KEY });
-    return problem;
-  };
+  return useMutation({
+    mutationFn: ({ site, path }: { site: string; path: string }) => recordCompanyLocation(site, path),
+    onSuccess: async (problem) => {
+      if (!problem) await qc.invalidateQueries({ queryKey: COMPANY_KEY });
+    },
+  });
+}
+
+/** Opens the company file from a SharePoint location for the Company admin's editor. */
+export function useOpenCompanyFile() {
+  return useMutation({ mutationFn: (location: CompanyLocation) => openCompanyFile(location) });
+}
+
+/** Saves the Company admin's edit to a SharePoint location; once saved, this app loads the company file again, so it runs on the change. */
+export function useSaveCompanyFile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ location, file }: { location: CompanyLocation; file: unknown }) => saveCompanyFile(location, file),
+    onSuccess: async (res) => {
+      if (res.saved) await qc.invalidateQueries({ queryKey: COMPANY_KEY });
+    },
+  });
 }

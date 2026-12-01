@@ -30,19 +30,11 @@ function CompanySetup({ location, missing, problems }: { location: CompanyLocati
   const record = useRecordCompanyLocation();
   const [site, setSite] = useState(location?.site ?? "");
   const [path, setPath] = useState(location?.path ?? "");
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState("");
-  const submit = async (e: FormEvent) => {
+  const problem = record.isError ? "Mordecai couldn't save the location to your OneDrive. Try again." : (record.data ?? "");
+  const busy = record.isPending;
+  const submit = (e: FormEvent) => {
     e.preventDefault();
-    setProblem("");
-    setBusy(true);
-    try {
-      setProblem(await record(site, path));
-    } catch {
-      setProblem("Mordecai couldn't save the location to your OneDrive. Try again.");
-    } finally {
-      setBusy(false);
-    }
+    record.mutate({ site, path });
   };
   const copySteps = () => {
     const text = `${ADMIN_STEPS.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n${POLICY_NOTE}`;

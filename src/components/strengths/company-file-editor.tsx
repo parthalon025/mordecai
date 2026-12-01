@@ -8,10 +8,10 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useConfirm } from "@/hooks/use-confirm";
-import { useRecordedCompanyLocation } from "@/hooks/use-company";
+import { useOpenCompanyFile, useRecordedCompanyLocation, useSaveCompanyFile } from "@/hooks/use-company";
 import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
 import type { CircleData, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model";
-import { openCompanyFile, saveCompanyFile, type CompanyLocation } from "@/lib/company-store";
+import type { CompanyLocation } from "@/lib/company-store";
 import { CompanyDraftCopilot } from "@/components/strengths/company-draft-copilot";
 import { BUILT_IN_SKINS, PLAIN, word } from "@/lib/skin";
 
@@ -128,13 +128,15 @@ const emptyCircle = (taken: unknown[]): CircleData => ({ id: freshId("circle", t
 
 export function CompanyFileEditor() {
   const recorded = useRecordedCompanyLocation();
+  const opening = useOpenCompanyFile();
+  const saving = useSaveCompanyFile();
+  const busy = opening.isPending || saving.isPending;
   const confirm = useConfirm();
   const [site, setSite] = useState<string | null>(null);
   const [path, setPath] = useState<string | null>(null);
   const [opened, setOpened] = useState<CompanyLocation | null>(null);
   const [draft, setDraft] = useState<CompanyFile | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState<"" | "open" | "save">("");
   const [openProblem, setOpenProblem] = useState("");
   const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
   // Bumped whenever a file or a draft opens, so every field starts from what it holds.
@@ -164,24 +166,18 @@ export function CompanyFileEditor() {
     e.preventDefault();
     if (dirty && !(await confirm({ title: "Open the file again?", description: "Your changes that aren't saved will be lost.", confirmLabel: "Open", destructive: true }))) return;
     const location = { site: siteValue.trim(), path: pathValue.trim() };
-    setBusy("open");
     setOpenProblem("");
     setSaveNote(null);
-    try {
-      const res = await openCompanyFile(location);
-      if (res.status === "unavailable") {
-        setOpenProblem(res.problem);
-        return;
-      }
-      setDraft(res.draft);
-      setOpened(location);
-      setDirty(false);
-      setGeneration((g) => g + 1);
-    } catch {
-      setOpenProblem("Mordecai couldn't reach SharePoint to open the company file. Try again in a moment.");
-    } finally {
-      setBusy("");
-    }
+    opening.mutate(location, {
+      onSuccess: (res) => {
+        if (res.status === "unavailable") return setOpenProblem(res.problem);
+        setDraft(res.draft);
+        setOpened(location);
+        setDirty(false);
+        setGeneration((g) => g + 1);
+      },
+      onError: () => setOpenProblem("Mordecai couldn't reach SharePoint to open the company file. Try again in a moment."),
+    });
   };
 
   /** Opens Copilot's draft for review. It isn't saved anywhere yet: saving writes it to the location above. */
@@ -195,23 +191,25 @@ export function CompanyFileEditor() {
     return true;
   };
 
-  const save = async (e: FormEvent) => {
+  const save = (e: FormEvent) => {
     e.preventDefault();
     if (!draft) return;
     // A file opened from SharePoint goes back where it came from; Copilot's draft goes to the location above.
     const target = opened ?? (siteValue.trim() && pathValue.trim() ? { site: siteValue.trim(), path: pathValue.trim() } : null);
     if (!target) return setSaveNote({ ok: false, text: "Give the site link and file path above, so Mordecai knows where to save it. Nothing was saved." });
-    setBusy("save");
-    try {
-      const res = await saveCompanyFile(target, draft);
-      if (res.saved) {
-        setOpened(target);
-        setDirty(false);
-        setSaveNote({ ok: true, text: "Saved. Managers' apps use it from their next start." });
-      } else setSaveNote({ ok: false, text: problems.length ? "Fix the problems listed before saving. Nothing was saved." : res.problems.join(" ") });
-    } finally {
-      setBusy("");
-    }
+    saving.mutate(
+      { location: target, file: draft },
+      {
+        onSuccess: (res) => {
+          if (res.saved) {
+            setOpened(target);
+            setDirty(false);
+            setSaveNote({ ok: true, text: "Saved. Managers' apps use it from their next start." });
+          } else setSaveNote({ ok: false, text: problems.length ? "Fix the problems listed before saving. Nothing was saved." : res.problems.join(" ") });
+        },
+        onError: () => setSaveNote({ ok: false, text: "Mordecai couldn't reach SharePoint to save the company file. Nothing was saved. Try again in a moment." }),
+      },
+    );
   };
 
   const m = draft && isObj(draft.model) ? (draft.model as CompanyModelData) : null;
@@ -244,8 +242,8 @@ export function CompanyFileEditor() {
           <Label htmlFor="company-file-path">File path</Label>
           <Input id="company-file-path" value={pathValue} onChange={(e) => setPath(e.target.value)} placeholder="/Shared Documents/company.json" />
         </div>
-        <Button type="submit" disabled={busy !== "" || !siteValue.trim() || !pathValue.trim()}>
-          {busy === "open" ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <FolderOpen aria-hidden="true" className="size-4" />}
+        <Button type="submit" disabled={busy || !siteValue.trim() || !pathValue.trim()}>
+          {opening.isPending ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <FolderOpen aria-hidden="true" className="size-4" />}
           Open company file
         </Button>
         {openProblem && (
@@ -478,8 +476,8 @@ export function CompanyFileEditor() {
           </section>
 
           <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-3 border-t bg-background py-3">
-            <Button type="submit" disabled={busy !== ""}>
-              {busy === "save" ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Save aria-hidden="true" className="size-4" />}
+            <Button type="submit" disabled={busy}>
+              {saving.isPending ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Save aria-hidden="true" className="size-4" />}
               Save to SharePoint
             </Button>
             {saveNote && (
