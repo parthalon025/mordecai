@@ -31,9 +31,15 @@ const allLines = Object.values(BOSS_LINES).flat().join(" ");
 ok(/Copilot|Teams|reply-all|calendar|mute|spreadsheet/i.test(allLines), "office and AI banter");
 
 // Release, glossary, rulebook
-ok(APP_VERSION === "1.6.0" && RELEASES[0].name === "Raid trees" && RELEASES[0].date === "2026-10-29" && RELEASES[1].version === "1.5.0", "release 1.6.0");
-ok(["Raid tree", "Focus mode", "Thinking map", "Party read", "Tree picture"].every((t) => RELEASES[0].items.some((i) => i.title.includes(t) || i.text.includes(t))) && RELEASES[0].items.length === 11, "1.6.0 items");
-ok(!RELEASES[0].items.some((i) => /\bteams?\b/i.test(i.title + i.text)), "1.6.0 wording");
+const v160 = RELEASES.find((r) => r.version === "1.6.0")!;
+ok(v160.name === "Raid trees" && v160.date === "2026-10-29" && RELEASES[RELEASES.indexOf(v160) + 1]?.version === "1.5.0", "release 1.6.0");
+ok(["Raid tree", "Focus mode", "Thinking map", "Party read", "Tree picture"].every((t) => v160.items.some((i) => i.title.includes(t) || i.text.includes(t))) && v160.items.length === 11, "1.6.0 items");
+ok(!v160.items.some((i) => /\bteams?\b/i.test(i.title + i.text)), "1.6.0 wording");
+// 1.7.0: the company file, its setup and the Copilot draft.
+ok(APP_VERSION === "1.7.0" && RELEASES[0].name === "Your company's model" && RELEASES[1] === v160, `release 1.7.0 is the newest (got ${APP_VERSION})`);
+ok(["Company file", "Company setup", "Draft with Copilot"].every((t) => RELEASES[0].items.some((i) => i.title === t)), "1.7.0 items: the company file, its setup and the Copilot draft");
+ok(RELEASES[0].items.filter((i) => i.title !== "Company setup").every((i) => i.to === "/company"), "the company file items point to its page");
+ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.7.0 wording");
 ok(["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"].every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
 for (const t of ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"]) ok(glossary().some((g) => g.term === t), `glossary: ${t}`);
 ok(ENCOUNTER_TABS.some((t) => t.id === "boss") && ENCOUNTER_TABS.some((t) => t.id === "meeting") && !TACTICS_TABS.some((t) => t.id === "boss" || t.id === "meeting"), "encounters tabs");
@@ -45,7 +51,7 @@ ok(DATA_FILES.find((d) => d.name === "boss-sessions.json")?.gestalt === "never",
 for (const k of ["room-draft", "reference-draft", "inject-list", "room-review"]) ok(rb.includes(k), `rulebook loot ${k}`);
 ok(rb.includes("Images of CliftonStrengths reports") && /never invent a rank/i.test(rb), "rulebook image section");
 ok(!BAD.test(rb), "rulebook has no undefined values");
-const ui = [...glossary().map((g) => g.means), ...RELEASES[0].items.map((i) => i.text), RELEASES[0].summary, ...FEATURES.find((f) => f.page === "Encounters")!.parts].join(" ");
+const ui = [...glossary().map((g) => g.means), ...v160.items.map((i) => i.text), v160.summary, ...RELEASES[0].items.map((i) => i.text), RELEASES[0].summary, ...FEATURES.find((f) => f.page === "Encounters")!.parts].join(" ");
 ok(!TEAM.test(ui), "new copy never says team");
 
 // Loot parsing: untrusted, capped, never names a crawler

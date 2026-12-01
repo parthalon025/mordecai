@@ -33,6 +33,29 @@ export interface Release {
 /** Newest first. */
 export const RELEASES: Release[] = [
   {
+    version: "1.7.0",
+    date: "2026-12-01",
+    name: "Your company's model",
+    summary: "Mordecai follows your company's own leadership model, read from one company file that your Company admin sets up, edits or drafts with Copilot.",
+    items: [
+      {
+        title: "Company file",
+        text: "The Company admin opens the company file from its SharePoint location and edits its leadership principles, practices, Themes, optional parts and allowed Skins. Every problem is listed in plain words, and the file is saved back only when there are none. Managers' apps use it from their next start.",
+        to: "/company",
+      },
+      {
+        title: "Company setup",
+        text: "Mordecai reads your company's leadership model from its company file. Enter the file's SharePoint location once; nothing shows until the file loads, and the last good copy keeps Mordecai working when SharePoint can't be reached.",
+        to: "/",
+      },
+      {
+        title: "Draft with Copilot",
+        text: "Copy a brief holding your company's own leadership documents to Copilot, paste its draft back, and review it on the company file screen before saving. Mordecai calls no AI itself.",
+        to: "/company",
+      },
+    ],
+  },
+  {
     version: "1.6.0",
     date: "2026-10-29",
     name: "Raid trees",
