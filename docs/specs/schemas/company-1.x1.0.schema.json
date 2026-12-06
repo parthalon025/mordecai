@@ -1,0 +1,575 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "<product>.company/1",
+  "title": "Company file (<product>.company/1) x1.0",
+  "description": "One org-wide, read-only file: the Company model, the Skins a company's Managers may use and the default Skin. <product> stands in for the product's new name. The schema states shape only; the reader (src/lib/company-model/company-file.ts) also checks unique ids, carrier Themes, that a Principle with Proficiencies has no Themes of its own, and every reference. All text is data, shown as text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "allowedSkins",
+    "defaultSkin",
+    "model"
+  ],
+  "properties": {
+    "format": {
+      "type": "string",
+      "enum": [
+        "<product>.company/1"
+      ]
+    },
+    "allowedSkins": {
+      "type": "array",
+      "description": "Skin ids the company's Managers may pick. Plain is always allowed as well.",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40
+      }
+    },
+    "defaultSkin": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "description": "One of allowedSkins, or plain."
+    },
+    "model": {
+      "description": "The Company model.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "principles"
+      ],
+      "properties": {
+        "principles": {
+          "type": "array",
+          "description": "The Principles, in order. Any number, at least one.",
+          "minItems": 1,
+          "items": {
+            "description": "One leadership principle. Needs at least one carrier Theme, its own or through its Proficiencies.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label",
+              "light",
+              "personAsk",
+              "check"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "description": "Unique across Principles. Saved in Managers' files; never shown."
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "description": "The Principle as the company names it."
+              },
+              "light": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "How the Manager lights it up when the people they lead carry it least."
+              },
+              "personAsk": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "A stretch for someone who brings it."
+              },
+              "check": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "The Manager's weekly self-check question for it."
+              },
+              "proficiencies": {
+                "type": "array",
+                "description": "The practices behind it, in order. Leave out (or empty) for a flat Principle.",
+                "items": {
+                  "description": "One leadership practice behind a Principle. Has no Proficiencies of its own: at most two levels.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "label",
+                    "how",
+                    "themes",
+                    "ask",
+                    "habit"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 40,
+                      "description": "Unique across all Proficiencies. Saved in Managers' files; never shown."
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80,
+                      "description": "The Proficiency as the company names it."
+                    },
+                    "how": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300,
+                      "description": "What it looks like day to day."
+                    },
+                    "themes": {
+                      "type": "array",
+                      "description": "Themes that tend to carry it. May be empty, as long as its Principle has a carrier Theme.",
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "Achiever",
+                          "Activator",
+                          "Adaptability",
+                          "Analytical",
+                          "Arranger",
+                          "Belief",
+                          "Command",
+                          "Communication",
+                          "Competition",
+                          "Connectedness",
+                          "Consistency",
+                          "Context",
+                          "Deliberative",
+                          "Developer",
+                          "Discipline",
+                          "Empathy",
+                          "Focus",
+                          "Futuristic",
+                          "Harmony",
+                          "Ideation",
+                          "Includer",
+                          "Individualization",
+                          "Input",
+                          "Intellection",
+                          "Learner",
+                          "Maximizer",
+                          "Positivity",
+                          "Relator",
+                          "Responsibility",
+                          "Restorative",
+                          "Self-Assurance",
+                          "Significance",
+                          "Strategic",
+                          "Woo"
+                        ]
+                      }
+                    },
+                    "ask": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300,
+                      "description": "A stretch for someone who carries it naturally."
+                    },
+                    "habit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300,
+                      "description": "A habit for when no one carries it naturally."
+                    }
+                  }
+                }
+              },
+              "themes": {
+                "type": "array",
+                "description": "Only for a flat Principle (no Proficiencies): the Themes that tend to carry it.",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "Achiever",
+                    "Activator",
+                    "Adaptability",
+                    "Analytical",
+                    "Arranger",
+                    "Belief",
+                    "Command",
+                    "Communication",
+                    "Competition",
+                    "Connectedness",
+                    "Consistency",
+                    "Context",
+                    "Deliberative",
+                    "Developer",
+                    "Discipline",
+                    "Empathy",
+                    "Focus",
+                    "Futuristic",
+                    "Harmony",
+                    "Ideation",
+                    "Includer",
+                    "Individualization",
+                    "Input",
+                    "Intellection",
+                    "Learner",
+                    "Maximizer",
+                    "Positivity",
+                    "Relator",
+                    "Responsibility",
+                    "Restorative",
+                    "Self-Assurance",
+                    "Significance",
+                    "Strategic",
+                    "Woo"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "managerExpectations": {
+          "type": "array",
+          "description": "Optional. What the company expects a Manager to do each week; the frame for Lead this week.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label",
+              "practices",
+              "themes",
+              "plan",
+              "check"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "practices": {
+                "type": "array",
+                "description": "Its practices, in order.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "label",
+                    "how"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "how": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300
+                    }
+                  }
+                }
+              },
+              "themes": {
+                "type": "array",
+                "description": "Themes that make it come naturally to a Manager.",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "Achiever",
+                    "Activator",
+                    "Adaptability",
+                    "Analytical",
+                    "Arranger",
+                    "Belief",
+                    "Command",
+                    "Communication",
+                    "Competition",
+                    "Connectedness",
+                    "Consistency",
+                    "Context",
+                    "Deliberative",
+                    "Developer",
+                    "Discipline",
+                    "Empathy",
+                    "Focus",
+                    "Futuristic",
+                    "Harmony",
+                    "Ideation",
+                    "Includer",
+                    "Individualization",
+                    "Input",
+                    "Intellection",
+                    "Learner",
+                    "Maximizer",
+                    "Positivity",
+                    "Relator",
+                    "Responsibility",
+                    "Restorative",
+                    "Self-Assurance",
+                    "Significance",
+                    "Strategic",
+                    "Woo"
+                  ]
+                }
+              },
+              "plan": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "A habit for a Manager it doesn't come naturally to."
+              },
+              "check": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "The Manager's weekly self-check question for it."
+              }
+            }
+          }
+        },
+        "performanceConversation": {
+          "description": "Optional. Leave out when the company has no periodic performance conversation.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "season",
+            "seasonWeeks",
+            "perYear"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "description": "The company's name for the conversation."
+            },
+            "season": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "description": "Its name for the weeks before it."
+            },
+            "seasonWeeks": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 26,
+              "description": "How many weeks the season before it lasts. No longer than the time between conversations."
+            },
+            "perYear": {
+              "type": "integer",
+              "enum": [
+                1,
+                2,
+                3,
+                4,
+                6,
+                12
+              ],
+              "description": "How many times a year the conversation happens: 1 (yearly), 2 (twice a year), 3, 4 (quarterly), 6 or 12 (monthly)."
+            }
+          }
+        },
+        "circlesOfImpact": {
+          "description": "Optional. The company's ways of sorting impact.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "circles",
+            "mentoring"
+          ],
+          "properties": {
+            "circles": {
+              "type": "array",
+              "description": "The circles, in order.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "game",
+                  "label",
+                  "hint",
+                  "focus",
+                  "themes"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "description": "Saved on recognition and 1:1 notes; never shown."
+                  },
+                  "game": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "description": "The circle's short name."
+                  },
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80,
+                    "description": "What it means at work."
+                  },
+                  "hint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "focus": {
+                    "type": "string",
+                    "enum": [
+                      "own",
+                      "others",
+                      "reuse"
+                    ],
+                    "description": "What Performance conversation prep asks about: their own results, helping others, or building on others' work."
+                  },
+                  "themes": {
+                    "type": "array",
+                    "description": "Themes that tend to show up as impact in this circle.",
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "Achiever",
+                        "Activator",
+                        "Adaptability",
+                        "Analytical",
+                        "Arranger",
+                        "Belief",
+                        "Command",
+                        "Communication",
+                        "Competition",
+                        "Connectedness",
+                        "Consistency",
+                        "Context",
+                        "Deliberative",
+                        "Developer",
+                        "Discipline",
+                        "Empathy",
+                        "Focus",
+                        "Futuristic",
+                        "Harmony",
+                        "Ideation",
+                        "Includer",
+                        "Individualization",
+                        "Input",
+                        "Intellection",
+                        "Learner",
+                        "Maximizer",
+                        "Positivity",
+                        "Relator",
+                        "Responsibility",
+                        "Restorative",
+                        "Self-Assurance",
+                        "Significance",
+                        "Strategic",
+                        "Woo"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "mentoring": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "description": "The id of the circle mentoring always falls into."
+            }
+          }
+        },
+        "supportReferral": {
+          "description": "Optional.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "program",
+            "line"
+          ],
+          "properties": {
+            "program": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80,
+              "description": "The program's name."
+            },
+            "line": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300,
+              "description": "What the Manager says to point someone to it."
+            }
+          }
+        },
+        "cultureAndValues": {
+          "description": "Optional.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "lenses"
+          ],
+          "properties": {
+            "lenses": {
+              "type": "array",
+              "description": "Decision-check lenses.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "label",
+                  "text"
+                ],
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                }
+              }
+            },
+            "culture": {
+              "description": "The culture the company states, in its own words. Optional.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            "values": {
+              "description": "The values the company states. Optional.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            }
+          }
+        },
+        "callsOn": {
+          "type": "object",
+          "description": "Optional. Which Proficiencies each activity in the app calls on, most important first: activity key to a list of Proficiency ids."
+        }
+      }
+    }
+  }
+}

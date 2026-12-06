@@ -6,3 +6,28 @@
   - next-vignette step 5: "the group's most likely approach" becomes "the approach the group is expected to pick" (banned term, section 8.2).
   - draft-raid: adds "optimal" to the banned-word list (section 8.2 lists it; x1.0 omits it).
 - x1.1 is accepted (owner, 2026-10-29). The importer maps category labels and the alias "Critical escalation" to `customer-escalation`. See the spec appendix.
+
+# Company file
+
+`company-1.x1.0.schema.json` is the company file format, `<product>.company/1` (`<product>` stands in for the product's new name until it is chosen). One org-wide, read-only file per company holds:
+
+- `format`: always `<product>.company/1`.
+- `allowedSkins`: the Skin ids the company's Managers may pick. Plain (`plain`) is always allowed as well.
+- `defaultSkin`: one of `allowedSkins`, or `plain`.
+- `model`: the Company model.
+  - `principles` (required, at least one, any number): each has `id`, `label`, `light`, `personAsk`, `check`, and either `proficiencies` (the practices behind it, each with `id`, `label`, `how`, `themes`, `ask`, `habit`) or, for a flat Principle, its own `themes`. At most two levels: a Proficiency has no Proficiencies of its own.
+  - Optional parts, each left out when the company has none: `managerExpectations`, `performanceConversation` (`name`, `season`, `seasonWeeks`, and `perYear`: how many times a year it happens, one of 1, 2, 3, 4, 6 or 12; at Microsoft, Connect twice a year with a six-week Connect season), `circlesOfImpact` (`circles`, `mentoring`), `supportReferral` (`program`, `line`), `cultureAndValues` (`lenses`, and optionally the `culture` and `values` it states, each a list of names), and `callsOn`.
+  - `callsOn`: which Proficiencies each activity in the app calls on, most important first, as an object from an activity key to a list of Proficiency ids. The app asks for these keys: `coop.<phase>` (who could lead each Co-op phase: `align`, `act`, `adapt`), `exercise` and `exercise.<id>` (who could facilitate a Battle (meeting) exercise; `exercise` is the fallback), and `path.<path>.<n>` (the nth move of a Path: `specialist`, `lead`, `guide`, `crossroads`). A key the app doesn't ask for is ignored; an activity with no key calls on none. Every id must be a Proficiency's. A flat model (no Proficiencies) leaves it out, and so does a Copilot draft.
+
+Limits: ids up to 40 characters, names up to 80, sentences up to 300. Themes are the 34 CliftonStrengths Themes, spelled as Gallup spells them.
+
+The schema states shape only. The reader (`src/lib/company-model/company-file.ts`, `readCompanyFile`) runs on every load and lists every problem in plain words: missing parts, unknown fields, duplicate ids, more than two levels, a Theme that isn't one of the 34, a Principle with no carrier Theme (its own or through its Proficiencies), over-long text, and references that don't resolve (the default Skin, the mentoring circle, a circle's focus, the Proficiencies in `callsOn`), and a Performance season longer than the time between conversations. A file with any problem gives no model.
+
+Where it lives (ADR 0012): a SharePoint location the Company admin owns, Read for Managers. Each Manager's `team-settings.json` records it once as `company: { site, path }`, and `src/lib/company-store.ts` (`loadCompany`) reads it on every app start, keeping the last good copy as `company-file.json` in the Manager's folder. A file with problems never replaces that copy.
+
+Three ways to make it, all giving the same file: by hand in this format; the Company admin's company file screen (`/company`, `src/components/strengths/company-file-editor.tsx`), which opens the file from its location (`openCompanyFile`), lists every problem as the reader words it while you edit, and saves it back only when it has none (`saveCompanyFile`); and an AI draft through the Copilot round trip (ADR 0007): on the same screen, "Draft with Copilot" copies `../briefs/copilot-brief-draft-company-file-x1.0.md` filled with the company's own leadership documents and this schema (`fillCompanyFileBrief`), and Copilot's pasted draft is read tolerantly (code fences, smart quotes, trailing commas) and checked by the same reader (`readCompanyDraft`). A draft with a model opens in the screen for review, its problems listed; one with no model doesn't open. Saving writes it to the location in the screen, and never while it has problems. Mordecai calls no AI itself.
+
+Files:
+
+- Microsoft's company file: `docs/specs/companies/microsoft.company.json`. Data, not part of the app: Microsoft keeps it at its SharePoint location (`MICROSOFT_LOCATION` in `src/lib/company-store.ts`), and the logic suites and the e2e's mocked SharePoint read it from here. The app bundles no company's model.
+- Test only, never in a product build: the invented test company (`tests/fixtures/company/test-company.company.json`: 5 Principles with 3, 2, 1, no and 4 Proficiencies, no Manager expectations, a Growth review once a year with four weeks of Review prep, no Circles of impact, a generic Support referral, Plain only) and sixteen flat Principles for layout (`tests/fixtures/company/sixteen-principles.company.json`).

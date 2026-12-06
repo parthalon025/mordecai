@@ -1,10 +1,12 @@
+// Runs under every company file.
 // Crawler sheet view model across profile depths (1–34 themes), party sizes and what's on file.
 import * as C from "@/lib/crawler-sheet";
 import { emptyPlan, STATUS_LABEL } from "@/lib/development";
-import { DOMAINS, firstName, type Person } from "@/lib/roster";
+import { DOMAINS, THEME_DOMAIN, firstName, type Person } from "@/lib/roster";
 import type { PersonInsights } from "@/lib/insights-store";
 import type { Resolution } from "@/lib/directory";
 import { LENGTHS, SIZES, done, mk, ok, plan, roster, scan } from "./lib/shapes";
+import { literal } from "./lib/company";
 
 const dir = (i: number): Resolution | undefined =>
   [
@@ -81,5 +83,38 @@ for (let trial = 0; trial < 30; trial++)
       scan(links, `links${tag}`);
       ok(links.length === (size > 1 ? 4 : 2) && links.every((l) => l.label.includes(firstName(person.name))), `tactics links${tag}`);
     }
+// How they lead, on the character sheet: the company's Proficiencies their strengths carry, worked by
+// hand from each company file (Focus #1 = 4, Achiever #2 = 3, Discipline #3 = 3).
+{
+  const ana: Person = { name: "Ana Reyes", consentDate: "yes", dominantDomains: [], themes: ["Focus", "Achiever", "Discipline"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
+  const practices = C.sheetExtras(ana, roster([ana], 0), null).practices;
+  ok(JSON.stringify(practices) === JSON.stringify(literal({
+    microsoft: ["Tenaciously pursue the right outcomes (Focus, Achiever)", "Define a course of action (Focus)"],
+    "test-company": ["Follow through (Focus, Achiever)", "Choose what matters (Focus)"],
+  })), `sheet: how they lead, from the company's Proficiencies (${practices})`);
+}
+
+// Lead them, on the crawler page: their strongest Proficiencies, a flat Principle counting as one, and
+// with more than three Principles their three strongest Principles first. Worked by hand from each
+// company file (Command #1 = 4, Self-Assurance #2 = 3, Significance #3 = 3, Achiever #4 = 3).
+{
+  const kai: Person = { name: "Kai Osei", consentDate: "yes", dominantDomains: [], themes: ["Command", "Self-Assurance", "Significance", "Achiever"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
+  const view = C.leadershipView(kai);
+  const natural = view.natural.map((x) => x.text);
+  ok(JSON.stringify(natural) === JSON.stringify(literal({
+    microsoft: ["Tenaciously pursue the right outcomes (Self-Assurance, Achiever)", "Define a course of action (Command)", "Drive innovation people love (Significance)"],
+    "test-company": ["Speak plainly (Command, Self-Assurance)", "Follow through (Achiever)"],
+  })), `lead them: their strongest Proficiencies, a flat Principle as one (${natural})`);
+  const rows = (list: { label: string; flat: boolean; carries: string[] }[]) => list.map((r) => `${r.label}${r.flat ? " [flat]" : ""}: ${r.carries.join("; ")}`);
+  const principles = view.principles && { first: rows(view.principles.first), rest: rows(view.principles.rest) };
+  ok(JSON.stringify(principles) === JSON.stringify(literal({
+    microsoft: null,
+    "test-company": {
+      first: ["Speak plainly [flat]: Command; Self-Assurance; Significance", "Get results: Follow through (Achiever)", "Set direction: "],
+      rest: ["Grow people: ", "Serve customers: "],
+    },
+  })), `lead them: with more than three Principles, their three strongest first (${JSON.stringify(principles)})`);
+}
+
 console.log(`crawler sheets: ${views}`);
 done("crawler-sheet");

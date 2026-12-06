@@ -1,7 +1,7 @@
 // Depth and personalization checks across every report shape.
 import { THEME_DOMAIN, DOMAINS, firstName, type Person, type RankedTheme, type Pairing } from "@/lib/roster";
 import { dominantDomains } from "@/lib/theme-parse";
-import { weight, EXERCISES, TENSIONS } from "@/lib/playbook";
+import { weight, exercises, TENSIONS } from "@/lib/playbook";
 import { synergyOf, synergies, CURATED_PAIRS } from "@/lib/synergy";
 import { flexFor, flexMap, rapportOf, RAPPORT_LABEL } from "@/lib/flex";
 import { lastTalked, recurringTopics, strainCues, pathHints } from "@/lib/note-signals";
@@ -114,7 +114,7 @@ for (let trial = 0; trial < 140; trial++) {
     usedSoFar.add(r.person.name);
   }
   const used: string[] = [];
-  for (const e of EXERCISES) {
+  for (const e of exercises()) {
     const er = exerciseRoles(e, people, [], used);
     if (er.facilitator) used.push(er.facilitator.person.name);
     const flat = er.pairs.flat().map((p) => p.name);

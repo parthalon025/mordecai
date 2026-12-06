@@ -24,7 +24,7 @@ export interface Recognition {
   id: string;
   date: string; // yyyy-MM-dd
   how: string;
-  /** Which circle of impact it recognized: Solo, Assist or Combo. */
+  /** Which circle of impact it recognized (at Microsoft: Solo, Assist or Combo); kept even when the Company model no longer has it. */
   circle?: CircleId;
 }
 
@@ -57,7 +57,8 @@ const EMPTY_PERSON: PersonNotes = { notes: [], recognitions: [], readiness: null
 const LOG_KINDS: LogEntry["kind"][] = ["path", "readiness", "quest"];
 const LOG_MAX = 200;
 const LEVELS: ReadinessLevel[] = ["new", "struggling", "capable", "ready"];
-const CIRCLE_OK: CircleId[] = ["solo", "assist", "combo"];
+/** Any saved circle id is kept, even one the current Company model doesn't have, so a model change loses nothing. */
+const isCircle = (id: unknown): id is CircleId => typeof id === "string" && !!id.trim() && id.length <= 40;
 const PATH_OK: PathId[] = ["specialist", "lead", "guide", "crossroads"];
 const key = (name: string) => name.trim().toLowerCase();
 
@@ -91,7 +92,7 @@ function normalizePerson(raw: unknown): PersonNotes {
   const recognitions = Array.isArray(o.recognitions)
     ? o.recognitions.map((r) => {
         const x = (r ?? {}) as Record<string, unknown>;
-        const circle = CIRCLE_OK.includes(x.circle as CircleId) ? (x.circle as CircleId) : undefined;
+        const circle = isCircle(x.circle) ? x.circle : undefined;
         return { id: str(x.id) || newId(), date: str(x.date), how: str(x.how), ...(circle ? { circle } : {}) };
       })
     : [];

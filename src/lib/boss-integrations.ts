@@ -1,3 +1,4 @@
+import { COMPANY_MODEL } from "@/lib/company-model";
 import { matchupReady } from "@/lib/party-stats";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { WeekItem } from "@/lib/this-week";
@@ -86,14 +87,15 @@ export function calledUponLines(c: CalledUpon): string[] {
   return out;
 }
 
-/** Mentoring a crawler in a critical gap counts as Assist impact in Connect prep (contributing to others' success). */
-export function guidingImpact(name: string, plans: DevelopmentPlan[], gapThemes: string[]): { circle: "assist"; text: string } | null {
+/** Mentoring a crawler in a critical gap counts as impact in the company's mentoring circle (at Microsoft, Assist) in Performance conversation prep. */
+export function guidingImpact(name: string, plans: DevelopmentPlan[], gapThemes: string[]): { circle: string; text: string } | null {
+  const mentoring = COMPANY_MODEL.circlesOfImpact?.mentoring;
   const guided = plans.filter((p) => p.partner === name && p.person !== name && p.leadTheme && gapThemes.includes(p.leadTheme) && p.goal.trim());
-  if (!guided.length) return null;
+  if (!mentoring || !guided.length) return null;
   const who = [...new Set(guided.map((p) => firstName(p.person)))];
   const themes = [...new Set(guided.map((p) => p.leadTheme))];
   return {
-    circle: "assist",
-    text: `Mentoring ${who.join(", ")} in ${themes.join(", ")}, a critical gap for the Party (Assist).`,
+    circle: mentoring.id,
+    text: `Mentoring ${who.join(", ")} in ${themes.join(", ")}, a critical gap for the Party (${mentoring.game}).`,
   };
 }

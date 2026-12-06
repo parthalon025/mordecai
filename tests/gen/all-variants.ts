@@ -1,7 +1,7 @@
 import { THEME_DOMAIN, DOMAINS, firstName, isPartialProfile, type Person, type RankedTheme, type Pairing } from "@/lib/roster";
 import { suggestStyle, lensTip, safetyPrompts, STAGES } from "@/lib/coaching";
 import { staffing, WORK_NEEDS, frictionBetween, changeGroups, newcomerFit, recognitionStyle, recommendExercises, firstOneOnOneQuestions, allianceNextMove, fitForWork } from "@/lib/playbook";
-import { mccForPerson, connectPrep, keepRethink, coachingFlow, decisionCheck, leaderProfile, teamPrinciples, bringsPrinciple, teamMcc, READINESS, COACHING_PURPOSES, principleScores } from "@/lib/leadership";
+import { mccForPerson, connectPrep, keepRethink, coachingFlow, decisionCheck, leaderProfile, principleShares, bringsPrinciple, teamMcc, READINESS, COACHING_PURPOSES, principleScores } from "@/lib/leadership";
 import { dominantDomains } from "@/lib/theme-parse";
 import { pairInsights } from "@/lib/partners";
 import { thisWeek } from "@/lib/this-week";
@@ -82,8 +82,8 @@ for (let trial = 0; trial < 160; trial++) {
     for (const d of DOMAINS) scan(lensTip(d, p.dominantDomains[0]!), `lens[${n}]`);
   }
   scan(decisionCheck(people), `decision[${size}]`);
-  scan(teamPrinciples(people).champions && Object.values(teamPrinciples(people).share).map(String), `principles[${size}]`);
-  ok(Math.abs(Object.values(teamPrinciples(people).share).reduce((a, b) => a + b, 0) - 1) < 1e-9 || people.every((p) => Object.values(principleScores(p)).every((v) => v === 0)), `principle shares sum to 100% (${size})`);
+  scan(principleShares(people).champions && Object.values(principleShares(people).share).map(String), `principles[${size}]`);
+  ok(Math.abs(Object.values(principleShares(people).share).reduce((a, b) => a + b, 0) - 1) < 1e-9 || people.every((p) => Object.values(principleScores(p)).every((v) => v === 0)), `principle shares sum to 100% (${size})`);
   const groups = changeGroups(people);
   ok(groups.reduce((s, g) => s + g.people.length, 0) === size, `change groups cover everyone (${size})`);
   for (const nd of WORK_NEEDS) { const st = staffing(people, [nd.id]); scan(st.natural.map((f) => f.natural.map((t) => `${t.theme} #${t.rank}`).join(", ") || "none"), `staffing[${size}]`); ok(st.stretch.every((f) => f.growth.every((t) => t.rank >= 6 && t.rank <= 17)), "stretch range (growth zone 6-17, ADR)"); fitForWork(people, [nd.id]); }

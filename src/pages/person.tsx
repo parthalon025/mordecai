@@ -32,6 +32,8 @@ import { PersonGuilds } from "@/components/strengths/person-guilds";
 import { Deferred } from "@/components/strengths/deferred";
 import { ClassChip } from "@/components/strengths/easter-eggs";
 import { ConnectPrepCard, PersonLeadership } from "@/components/strengths/leadership";
+import { performanceConversation } from "@/lib/company-model";
+import { expectationsFrame } from "@/lib/leadership";
 import { PathCard } from "@/components/strengths/path-card";
 import { CampaignLogCard, SheetGroup, SheetJumpBar } from "@/components/strengths/crawler-depth";
 import { SynergiesCard } from "@/components/strengths/synergy-cards";
@@ -807,7 +809,7 @@ function PersonView({ roster }: { roster: Roster }) {
           <CrawlerLoot person={person} place="lead" />
           <CalledUponCard person={person} />
           <Deferred minHeight={360} order={1}>
-            <Private label="Readiness and Model · Coach · Care for this crawler">
+            <Private label={`Readiness and ${expectationsFrame() || "how to lead them"} for this crawler`}>
               <PersonLeadership person={person} />
             </Private>
           </Deferred>
@@ -847,9 +849,11 @@ function PersonView({ roster }: { roster: Roster }) {
         <SheetGroup id="connect" pdf={false}>
           <Deferred minHeight={320} order={5}>
             <div className="space-y-4">
-              <Private label="Connect prep">
-                <ConnectPrepCard person={person} pairings={roster.pairingHistory} />
-              </Private>
+              {performanceConversation() && (
+                <Private label={`${performanceConversation()!.name} prep`}>
+                  <ConnectPrepCard person={person} pairings={roster.pairingHistory} />
+                </Private>
+              )}
               <CampaignLogCard person={person} />
             </div>
           </Deferred>

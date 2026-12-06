@@ -12,7 +12,8 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { useNotes, useNotesChanges } from "@/hooks/use-team-data";
 import { todayIso } from "@/lib/development";
 import { achieve } from "@/lib/fun";
-import { CIRCLES, circleName, type CircleId } from "@/lib/paths";
+import { circlesOfImpact } from "@/lib/company-model";
+import { circleName, type CircleId } from "@/lib/paths";
 import type { Person } from "@/lib/roster";
 import { Disclosure } from "@/components/strengths/disclosure";
 import { useDisclosure } from "@/lib/disclosure";
@@ -95,9 +96,7 @@ export function RecognitionCard({ person }: { person: Person }) {
             ))}
           </ul>
         )}
-        {!view.circles && (
-          <p className="mt-1 text-xs text-muted-foreground">Tag recognition Solo, Assist or Combo to track all three circles of impact for Connect.</p>
-        )}
+        {!view.circles && view.tagHint && <p className="mt-1 text-xs text-muted-foreground">{view.tagHint}</p>}
         {view.circles && (
           <p className="mt-1 text-xs" aria-label="Circles of impact recognized">
             {view.circles}
@@ -114,6 +113,7 @@ export function RecognitionCard({ person }: { person: Person }) {
               rows={2}
               placeholder="Thanked them in standup for unblocking the release"
             />
+            {view.tagHint && (
             <fieldset className="space-y-1">
               <legend className="text-xs text-muted-foreground">Circle of impact (optional)</legend>
               <ToggleGroup
@@ -123,7 +123,7 @@ export function RecognitionCard({ person }: { person: Person }) {
                 className="flex flex-wrap justify-start gap-1.5"
                 aria-label="Circle of impact"
               >
-                {CIRCLES.map((c) => (
+                {circlesOfImpact().map((c) => (
                   <ToggleGroupItem
                     key={c.id}
                     value={c.id}
@@ -139,6 +139,7 @@ export function RecognitionCard({ person }: { person: Person }) {
               </ToggleGroup>
               {circle && <p className="text-xs text-muted-foreground">{circleName(circle)}</p>}
             </fieldset>
+            )}
             <div className="flex gap-2">
               <Button type="submit" size="sm" disabled={!how.trim() || recognize.isPending}>
                 Save

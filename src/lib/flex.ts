@@ -1,7 +1,10 @@
 import { DOMAIN_NEEDS, lensTip } from "@/lib/coaching";
 import { PRINCIPLES, READINESS, bringsPrinciple, type Readiness } from "@/lib/leadership";
 import { frictionBetween, recognitionStyle } from "@/lib/playbook";
+import { otherPrinciplesCount } from "@/lib/practices";
+import { countWord } from "@/lib/text";
 import { firstName, type Domain, type Person } from "@/lib/roster";
+import { activeSkin } from "@/lib/skin";
 
 // Flex: how you, the manager, adjust for one crawler, from both of your
 // strengths. Theme pairs that pull apart come first, then how to talk with them,
@@ -16,10 +19,15 @@ const SPEAK: Record<Domain, string> = {
 
 export type Rapport = "natural" | "complement" | "flex";
 
+const rapport = (r: Rapport) => {
+  const p = activeSkin().labels.rapport[r];
+  return { game: p.game, label: p.plain };
+};
+
 export const RAPPORT_LABEL: Record<Rapport, { game: string; label: string; hint: string }> = {
-  natural: { game: "Natural allies", label: "easy rapport", hint: "You lead with the same domain or share several top themes. Watch for shared blind spots." },
-  complement: { game: "Complements", label: "they bring what you don't", hint: "Different strengths, no common clash. Let them lead where you're lighter." },
-  flex: { game: "Flex needed", label: "your styles pull apart", hint: "At least one of your themes pulls against one of theirs. Adjust first." },
+  natural: { ...rapport("natural"), hint: "You lead with the same domain or share several top themes. Watch for shared blind spots." },
+  complement: { ...rapport("complement"), hint: "Different strengths, no common clash. Let them lead where you're lighter." },
+  flex: { ...rapport("flex"), hint: "At least one of your themes pulls against one of theirs. Adjust first." },
 };
 
 export interface Flex {
@@ -56,10 +64,11 @@ export function flexFor(me: Person, them: Person, readiness: Readiness | null = 
   const style = recognitionStyle(them);
   const myP = PRINCIPLES.find((x) => x.id === bringsPrinciple(me));
   const theirP = PRINCIPLES.find((x) => x.id === bringsPrinciple(them));
+  const others = otherPrinciplesCount();
   const principles =
     myP && theirP
       ? myP.id === theirP.id
-        ? `You share a strongest principle: ${lower(myP.label)}. Lean on others in the party for the other two.`
+        ? `You share a strongest principle: ${lower(myP.label)}.${others ? ` Lean on others in the party for the other ${others}.` : ""}`
         : `Your strongest principle is ${lower(myP.label)}; ${first}'s is ${lower(theirP.label)}. Let them lead when that's what's needed.`
       : "";
   return {
@@ -73,6 +82,21 @@ export function flexFor(me: Person, them: Person, readiness: Readiness | null = 
     principles,
     partial: me.themes.length < 10 || them.themes.length < 10,
   };
+}
+
+/** Which Strongest principle each of two allies brings, and how many of the company's Principles that covers. */
+export function pairPrinciples(a: Person, b: Person): string {
+  const pa = PRINCIPLES.find((x) => x.id === bringsPrinciple(a));
+  const pb = PRINCIPLES.find((x) => x.id === bringsPrinciple(b));
+  const others = otherPrinciplesCount();
+  if (pa && pb && pa.id === pb.id)
+    return `Both have the same strongest principle, ${lower(pa.label)}.${others ? ` Bring in someone who covers the other ${others}.` : ""}`;
+  if (pa && pb) {
+    const covered = PRINCIPLES.length === 2 ? "Both principles in one alliance." : `Two of the ${countWord(PRINCIPLES.length)} in one alliance.`;
+    return `${firstName(a.name)}'s strongest principle is ${lower(pa.label)}; ${firstName(b.name)}'s is ${lower(pb.label)}. ${covered}`;
+  }
+  const one = pa ? { p: a, pr: pa } : pb ? { p: b, pr: pb } : null;
+  return one ? `${firstName(one.p.name)}'s strongest principle is ${lower(one.pr.label)}.` : "";
 }
 
 /** Your whole party, grouped by how much you'll need to flex. */

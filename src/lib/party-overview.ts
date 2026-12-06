@@ -5,6 +5,9 @@ import type { DirectoryPerson, OrgMember, Resolution } from "@/lib/directory";
 import type { Guild } from "@/lib/guilds";
 import { isOverdue, type DevelopmentPlan } from "@/lib/development";
 import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, isPartialProfile, type Domain, type Person } from "@/lib/roster";
+import { COMPANY_MODEL, SHOWN_FIRST, type Principle } from "@/lib/company-model";
+import { principleShares } from "@/lib/leadership";
+import { PRINCIPLE_DOT, partyPractices } from "@/lib/practices";
 
 /** Natural themes (Top 5) and the "top 10" window the common-strengths table counts. */
 export const TOP_FIVE = 5;
@@ -248,5 +251,71 @@ export function overviewEmail(people: Person[], guild: Guild | undefined, signOf
     // wording-ok: email to other people
     note: `Hi team,\n\nHere's a snapshot of our strengths as a team: where we're strongest, where we complement each other, and where we can lean on partners.\n\n${signOff}`,
     fileName: guild ? `Mordecai ${guild.name} overview` : "Mordecai party overview",
+  };
+}
+
+/* ---------- Leadership principles in this Party ---------- */
+
+/** One Principle's column: its share of the Party's leadership, whose strongest it is, and who carries it. */
+export interface PrincipleColumn {
+  id: string;
+  label: string;
+  dot: string;
+  /** Share of the Party's Principle scores, 0–100. */
+  pct: number;
+  /** First names of the Crawlers whose Strongest principle it is. */
+  strongestFor: string[];
+  /** It has no Proficiencies: its carriers show directly. */
+  flat: boolean;
+  /** Its Proficiencies with the first names of the Crawlers who carry each naturally, strongest first. */
+  proficiencies: { id: string; label: string; how: string; carriers: string[] }[];
+  /** For a flat Principle, the first names of the Crawlers who carry it naturally, strongest first. */
+  carriers: string[];
+}
+
+export interface PartyPrinciples {
+  /** Grid columns on wider screens: one per Principle, up to three, so no column is left empty. */
+  columns: number;
+  /** Every Principle in the company file's order, or with more than three the Party's three strongest. */
+  first: PrincipleColumn[];
+  /** The rest, for "show more". */
+  rest: PrincipleColumn[];
+  /** The Principle the Party carries least. */
+  lightest: Principle;
+}
+
+export function partyPrinciples(people: Person[]): PartyPrinciples {
+  const party = principleShares(people);
+  const practices = partyPractices(people);
+  const byScore = (id: string) =>
+    people
+      .map((p) => ({ p, score: COMPANY_MODEL.principleScores(p)[id] ?? 0 }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.p.name.localeCompare(b.p.name))
+      .map((x) => firstName(x.p.name));
+  const column = (pr: Principle): PrincipleColumn => {
+    const own = COMPANY_MODEL.proficienciesOf(pr.id);
+    return {
+      id: pr.id,
+      label: pr.label,
+      dot: PRINCIPLE_DOT[pr.id] ?? "",
+      pct: Math.round(party.share[pr.id]! * 100),
+      strongestFor: party.champions[pr.id]!.map((p) => firstName(p.name)),
+      flat: !own.length,
+      proficiencies: own.map((x) => ({
+        id: x.id,
+        label: x.label,
+        how: x.how,
+        carriers: practices.find((r) => r.practice.id === x.id)!.carriers.map((c) => firstName(c.person.name)),
+      })),
+      carriers: own.length ? [] : byScore(pr.id),
+    };
+  };
+  const { first, rest } = COMPANY_MODEL.strongestFirst(party.share);
+  return {
+    columns: Math.min(COMPANY_MODEL.principles.length, SHOWN_FIRST),
+    first: first.map(column),
+    rest: rest.map(column),
+    lightest: COMPANY_MODEL.principles.find((p) => p.id === party.lightest)!,
   };
 }

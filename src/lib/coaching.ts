@@ -1,4 +1,5 @@
 import type { Domain } from "@/lib/roster";
+import { activeSkin } from "@/lib/skin";
 
 // Built-in manager guidance. Grounded in established practice: motivation
 // needs (autonomy, competence, belonging), adapting leadership style to the
@@ -198,25 +199,25 @@ export type TeamStage = "forming" | "storming" | "norming" | "performing";
 export const STAGES: { id: TeamStage; label: string; leader: string; lean: string[] }[] = [
   {
     id: "forming",
-    label: "Forming",
+    label: activeSkin().labels.stages.forming,
     leader: "Set direction, roles and norms clearly; help people get to know each other.",
     lean: ["Includer", "Woo", "Relator", "Communication", "Focus", "Arranger"],
   },
   {
     id: "storming",
-    label: "Storming",
+    label: activeSkin().labels.stages.storming,
     leader: "Treat conflict as normal. Surface it, keep it about the work, and coach people through it.",
     lean: ["Harmony", "Empathy", "Command", "Consistency", "Individualization", "Deliberative"],
   },
   {
     id: "norming",
-    label: "Norming",
+    label: activeSkin().labels.stages.norming,
     leader: "Shift from directing to supporting; let the party set and own its ways of working.",
     lean: ["Discipline", "Responsibility", "Developer", "Arranger", "Consistency", "Connectedness"],
   },
   {
     id: "performing",
-    label: "Performing",
+    label: activeSkin().labels.stages.performing,
     leader: "Delegate, stretch people with bigger goals, and protect the party from distraction.",
     lean: ["Maximizer", "Strategic", "Futuristic", "Achiever", "Activator", "Learner"],
   },
@@ -227,10 +228,15 @@ export const STAGES: { id: TeamStage; label: string; leader: string; lean: strin
 export type TeamingPhase = "align" | "act" | "adapt";
 
 /** Align · Act · Adapt, each named for the tabletop habit that does the same job. */
+const phase = (id: TeamingPhase) => {
+  const p = activeSkin().labels.teaming[id];
+  return { id, game: p.game, label: p.plain };
+};
+
 export const TEAMING: { id: TeamingPhase; game: string; label: string; what: string }[] = [
-  { id: "align", game: "Session zero", label: "Align", what: "Clarify purpose and priorities, confirm roles and strengths, and agree how you'll work." },
-  { id: "act", game: "Spotlight", label: "Act", what: "Make it easy to speak up, trade perspectives, and coach and help one another." },
-  { id: "adapt", game: "Stars and wishes", label: "Adapt", what: "Stay aware, debrief early and often, and change what isn't working." },
+  { ...phase("align"), what: "Clarify purpose and priorities, confirm roles and strengths, and agree how you'll work." },
+  { ...phase("act"), what: "Make it easy to speak up, trade perspectives, and coach and help one another." },
+  { ...phase("adapt"), what: "Stay aware, debrief early and often, and change what isn't working." },
 ];
 
 /** "Session zero (Align)". */

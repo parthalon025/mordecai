@@ -10,7 +10,7 @@ import { EmailButton } from "@/components/strengths/share-actions";
 import { useMe, useMyProfile } from "@/hooks/use-directory";
 import { useNotes } from "@/hooks/use-team-data";
 import { notesFor, openFollowUps } from "@/lib/manager-notes";
-import { READINESS, mccForPerson } from "@/lib/leadership";
+import { READINESS, expectationsFrame, leadColumns, mccForPerson } from "@/lib/leadership";
 import { RAPPORT_LABEL, flexFor } from "@/lib/flex";
 import { cadencePhrase } from "@/lib/duels";
 import { useDuels } from "@/hooks/use-duels";
@@ -405,13 +405,17 @@ export function OneOnOnePrep({
     flex: flex ? (flex.pulls[0] ? `Your ${flex.pulls[0].mine} and their ${flex.pulls[0].theirs}: ${flex.pulls[0].flex}` : flex.speak) : undefined,
     synergy: syn ? { pair: `${syn.a} + ${syn.b}`, watch: syn.watch } : undefined,
   });
+  // One line per Manager expectation, labelled with the expectation it falls under (at Microsoft, Model · Coach · Care).
+  const columns = leadColumns<{ text: string }>(mcc);
+  const under = (line: { text: string }) => (expectationsFrame() ? columns.find((c) => c.lines.includes(line))?.label : undefined);
+  const lead = [
+    { line: mcc.model[0]!, text: mcc.model[0]!.text },
+    { line: mcc.coach[0]!.label === "Set readiness" ? mcc.coach[1]! : mcc.coach[0]!, text: mcc.coach[0]!.label === "Set readiness" ? mcc.coach[1]!.text : `${mcc.coach[0]!.label}. ${mcc.coach[0]!.text}` },
+    { line: mcc.care[2]!, text: `Help them recharge: ${lowerFirst(mcc.care[2]!.text)}` },
+  ];
   sections.unshift({
-    title: "Model · Coach · Care",
-    lines: [
-      { label: "Model", text: mcc.model[0]!.text },
-      { label: "Coach", text: mcc.coach[0]!.label === "Set readiness" ? mcc.coach[1]!.text : `${mcc.coach[0]!.label}. ${mcc.coach[0]!.text}` },
-      { label: "Care", text: `Help them recharge: ${lowerFirst(mcc.care[2]!.text)}` },
-    ],
+    title: expectationsFrame() || "Lead them this week",
+    lines: lead.map((l) => ({ ...(under(l.line) ? { label: under(l.line) } : {}), text: l.text })),
   });
   const when = nextDuel
     ? `Next duel ${formatDate(nextDuel, "EEE, MMM d · h:mm a")}`

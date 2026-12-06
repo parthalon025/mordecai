@@ -1,10 +1,12 @@
 import { THEME_COACHING } from "@/lib/coaching";
+import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { formatDate } from "@/lib/development";
 import { lastDate, newId, notesFor, openFollowUps, type FollowUp, type OneOnOneNote, type PersonNotes, type Recognition } from "@/lib/manager-notes";
-import { CIRCLES, circleGap, circleName, circleTally, type CircleId } from "@/lib/paths";
+import { circleGap, circleName, circleOf, circleTally, type CircleId } from "@/lib/paths";
 import { recognitionStyle, type RecognitionStyle } from "@/lib/playbook";
 import { isNatural } from "@/lib/ranks";
 import { firstName, type Person } from "@/lib/roster";
+import { countWord } from "@/lib/text";
 
 // What the private Recognition and Duel log (1:1 notes) sections show, and the
 // records their forms save. Private to the manager: the records go only to the
@@ -33,18 +35,30 @@ export interface RecognitionView {
   circles: string;
   /** The circle still missing once two are tagged, else "". */
   gap: string;
+  /** Until one is tagged, how tagging helps; "" when the company has no circles of impact. */
+  tagHint: string;
   tally: Record<CircleId, number>;
 }
 
-const circlesLine = (tally: Record<CircleId, number>) => CIRCLES.map((c) => `${c.game} ${tally[c.id]}`).join(" · ");
+const circlesLine = (tally: Record<CircleId, number>) => circlesOfImpact().map((c) => `${c.game} ${tally[c.id]}`).join(" · ");
+
+/** "Tag recognition Solo, Assist or Combo to track all three circles of impact for Connect." */
+function tagHint(): string {
+  const games = circlesOfImpact().map((c) => c.game);
+  if (!games.length) return "";
+  const perf = performanceConversation();
+  const list = games.length < 2 ? games[0] : `${games.slice(0, -1).join(", ")} or ${games[games.length - 1]}`;
+  return `Tag recognition ${list} to track all ${countWord(games.length)} circles of impact${perf ? ` for ${perf.name}` : ""}.`;
+}
 
 export function recognitionView(person: Person, all: Record<string, PersonNotes> | undefined): RecognitionView {
+  const perf = performanceConversation();
   const style = recognitionStyle(person);
   const log = notesFor(all, person.name).recognitions;
   const last = lastDate(log);
   const tally = circleTally(log);
   const gap = circleGap(tally);
-  const tagged = tally.solo + tally.assist + tally.combo > 0;
+  const tagged = circlesOfImpact().some((c) => (tally[c.id] ?? 0) > 0);
   return {
     first: firstName(person.name),
     style,
@@ -56,10 +70,11 @@ export function recognitionView(person: Person, all: Record<string, PersonNotes>
     last: last ? `Last recognized ${formatDate(last, "MMM d, yyyy")}` : "No recognition logged yet.",
     recent: log.slice(0, RECENT).map((r) => ({
       id: r.id,
-      text: `${formatDate(r.date, "MMM d")} · ${r.circle ? `${CIRCLES.find((c) => c.id === r.circle)!.game} · ` : ""}${r.how}`,
+      text: `${formatDate(r.date, "MMM d")} · ${circleOf(r.circle) ? `${circleOf(r.circle)!.game} · ` : ""}${r.how}`,
     })),
     circles: tagged ? circlesLine(tally) : "",
-    gap: gap ? `No ${circleName(gap)} logged yet. Look for one before their Connect.` : "",
+    gap: gap ? `No ${circleName(gap)} logged yet. Look for one${perf ? ` before their ${perf.name}` : ""}.` : "",
+    tagHint: tagHint(),
     tally,
   };
 }
@@ -76,11 +91,11 @@ export function recognitionSaved(
   circle: CircleId | "",
   name: string,
 ): { fullCombo: boolean; title: string; description: string } {
-  const after = { ...tally, ...(circle ? { [circle]: tally[circle] + 1 } : {}) };
+  const after: Record<CircleId, number> = { ...tally, ...(circle ? { [circle]: (tally[circle] ?? 0) + 1 } : {}) };
   return {
-    fullCombo: Boolean(after.solo && after.assist && after.combo),
+    fullCombo: circlesOfImpact().length > 0 && circlesOfImpact().every((c) => !!after[c.id]),
     title: "Recognition logged",
-    description: circle ? `${name} · ${circleName(circle)}` : name,
+    description: circleOf(circle) ? `${name} · ${circleName(circle)}` : name,
   };
 }
 

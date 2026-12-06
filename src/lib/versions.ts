@@ -6,6 +6,14 @@
 // version. APP_VERSION, What's new, the nav "New" tags, the handbook's version
 // history and Gestalt's rulebook all follow from that one entry.
 
+import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { expectationsFrame } from "@/lib/leadership";
+import { principlesInWords } from "@/lib/practices";
+import { countWord, listOf } from "@/lib/text";
+
+/** The company's Principles for a release note, or how many there are when there are too many to name. */
+const everyPrinciple = () => principlesInWords("or", "one of");
+
 export interface ReleaseItem {
   title: string;
   text: string;
@@ -24,6 +32,29 @@ export interface Release {
 
 /** Newest first. */
 export const RELEASES: Release[] = [
+  {
+    version: "1.7.0",
+    date: "2026-12-01",
+    name: "Your company's model",
+    summary: "Mordecai follows your company's own leadership model, read from one company file that your Company admin sets up, edits or drafts with Copilot.",
+    items: [
+      {
+        title: "Company file",
+        text: "The Company admin opens the company file from its SharePoint location and edits its leadership principles, practices, Themes, optional parts and allowed Skins. Every problem is listed in plain words, and the file is saved back only when there are none. Managers' apps use it from their next start.",
+        to: "/company",
+      },
+      {
+        title: "Company setup",
+        text: "Mordecai reads your company's leadership model from its company file. Enter the file's SharePoint location once; nothing shows until the file loads, and the last good copy keeps Mordecai working when SharePoint can't be reached.",
+        to: "/",
+      },
+      {
+        title: "Draft with Copilot",
+        text: "Copy a brief holding your company's own leadership documents to Copilot, paste its draft back, and review it on the company file screen before saving. Mordecai calls no AI itself.",
+        to: "/company",
+      },
+    ],
+  },
   {
     version: "1.6.0",
     date: "2026-10-29",
@@ -163,7 +194,11 @@ export const RELEASES: Release[] = [
       },
       {
         title: "Lead with what matters",
-        text: "This week, Loot, Lead this week, Connect season and the long tail of each character sheet now start closed, with a one-line summary. Open what you need; Mordecai remembers. Open all and Close all are at the top.",
+        // Getters here and below follow the Company model, so a note never names another company's parts.
+        get text() {
+          const season = performanceConversation()?.season;
+          return `This week, Loot, Lead this week${season ? `, ${season}` : ""} and the long tail of each character sheet now start closed, with a one-line summary. Open what you need; Mordecai remembers. Open all and Close all are at the top.`;
+        },
         to: "/",
       },
       {
@@ -195,8 +230,16 @@ export const RELEASES: Release[] = [
         to: "/",
       },
       {
-        title: "Adventure log and Connect season",
-        text: "A private history for each crawler, Connect dates, and prep that shows up across the app in the six weeks before your Connect.",
+        get title() {
+          const perf = performanceConversation();
+          return perf ? `Adventure log and ${perf.season}` : "Adventure log";
+        },
+        get text() {
+          const perf = performanceConversation();
+          return perf
+            ? `A private history for each crawler, ${perf.name} dates, and prep that shows up across the app in the ${countWord(perf.seasonWeeks)} weeks before your ${perf.name}.`
+            : "A private history for each crawler.";
+        },
         to: "/people",
       },
       {
@@ -215,11 +258,15 @@ export const RELEASES: Release[] = [
     version: "1.2.0",
     date: "2026-10-23",
     name: "Strengths meet leadership",
-    summary: "CliftonStrengths fused with Microsoft's leadership principles, in the dungeon's voice.",
+    summary: "CliftonStrengths fused with the company's leadership principles, in the dungeon's voice.",
     items: [
       {
         title: "Leadership proficiencies",
-        text: "Which of the nine leadership practices each crawler's strengths tend to carry, and their strongest principle: create clarity, generate energy or deliver success.",
+        // A getter, so it names the Principles of the model the app runs on.
+        get text() {
+          const n = COMPANY_MODEL.proficiencies.length;
+          return `Which of the ${n ? `${countWord(n)} leadership practices` : `${countWord(COMPANY_MODEL.principles.length)} leadership principles`} each crawler's strengths tend to carry, and their strongest principle: ${everyPrinciple()}.`;
+        },
         to: "/people",
       },
       {
@@ -228,8 +275,16 @@ export const RELEASES: Release[] = [
         to: "/people",
       },
       {
-        title: "Three circles of impact",
-        text: "Recognize Solo, Assist and Combo impact, and bring all three to Connect prep.",
+        get title() {
+          const n = countWord(circlesOfImpact().length);
+          return circlesOfImpact().length ? `${n.charAt(0).toUpperCase()}${n.slice(1)} circles of impact` : "Recognition";
+        },
+        get text() {
+          const games = circlesOfImpact().map((c) => c.game);
+          const perf = performanceConversation();
+          if (!games.length) return perf ? `Recognize each crawler's impact, and bring it to ${perf.name} prep.` : "Recognize each crawler's impact.";
+          return `Recognize ${listOf(games)} impact${perf ? `, and bring all ${countWord(games.length)} to ${perf.name} prep` : ""}.`;
+        },
         to: "/people",
       },
       {
@@ -239,7 +294,10 @@ export const RELEASES: Release[] = [
       },
       {
         title: "Sharper tactics",
-        text: "Kickoff briefs, when to step in, how to say it straight, onboarding plans and a weekly self-check for Model · Coach · Care.",
+        get text() {
+          const frame = expectationsFrame();
+          return `Kickoff briefs, when to step in, how to say it straight, onboarding plans and a weekly self-check${frame ? ` for ${frame}` : ""}.`;
+        },
         to: "/tactics",
       },
       {

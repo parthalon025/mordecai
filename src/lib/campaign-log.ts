@@ -1,6 +1,10 @@
+import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { format } from "date-fns/format";
+import { parseISO } from "date-fns/parseISO";
+import { subMonths } from "date-fns/subMonths";
 import { addDays } from "@/lib/this-week";
 import { daysSince } from "@/lib/playbook";
-import { CIRCLES, type CircleId } from "@/lib/paths";
+import { circleOf, type CircleId } from "@/lib/paths";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PersonNotes } from "@/lib/manager-notes";
 import { firstName, type Pairing, type Person } from "@/lib/roster";
@@ -33,7 +37,7 @@ export function campaignLog(person: Person, pn: PersonNotes, pairings: Pairing[]
   }
   for (const r of pn.recognitions) {
     if (!r.date) continue;
-    const c = CIRCLES.find((x) => x.id === r.circle);
+    const c = circleOf(r.circle);
     items.push({ date: r.date, kind: "recognition", title: c ? `Recognized · ${c.game}` : "Recognized", detail: clip(r.how), ...(c ? { circle: c.id } : {}) });
   }
   for (const e of pn.log) {
@@ -63,30 +67,32 @@ export interface LogSummary {
 }
 
 export function logSummary(items: LogItem[]): LogSummary {
-  const circles: Record<CircleId, number> = { solo: 0, assist: 0, combo: 0 };
-  for (const i of items) if (i.circle) circles[i.circle]++;
+  const circles: Record<CircleId, number> = Object.fromEntries(circlesOfImpact().map((c) => [c.id, 0]));
+  for (const i of items) if (i.circle && i.circle in circles) circles[i.circle]!++;
   const n = (k: LogKind) => items.filter((i) => i.kind === k).length;
   return { duels: n("duel"), recognitions: n("recognition"), circles, quests: n("quest"), paths: n("path"), alliances: n("alliance") };
 }
 
-/* ---------- Connect season ---------- */
+/* ---------- Performance season ---------- */
 
-/** Weeks before a Connect when prep shows up across the app. */
-export const SEASON_DAYS = 42;
-const PERIOD_DAYS = 182;
+/** Days before the Performance conversation when prep shows up across the app: the company's Performance season. */
+export const seasonDays = () => (performanceConversation()?.seasonWeeks ?? 0) * 7;
+/** Months between one Performance conversation and the next, from how often the company holds it (a year when it has none). */
+const cycleMonths = () => 12 / (performanceConversation()?.perYear ?? 1);
 
 export interface ConnectSeason {
   next: string;
   daysLeft: number | null;
   inSeason: boolean;
-  /** Start of this Connect period: your last Connect, or about six months before the next. */
+  /** Start of this Performance conversation period: your last one, or one cycle before the next (at Microsoft, six months). */
   periodStart: string;
 }
 
 export function connectSeason(connectDate: string, lastConnectDate: string, today: string): ConnectSeason {
   const daysLeft = connectDate ? daysSince(today, connectDate) : null;
-  const inSeason = daysLeft !== null && daysLeft >= 0 && daysLeft <= SEASON_DAYS;
-  const periodStart = lastConnectDate || addDays(connectDate || today, -PERIOD_DAYS);
+  // A company with no Performance conversation has no season at all.
+  const inSeason = !!performanceConversation() && daysLeft !== null && daysLeft >= 0 && daysLeft <= seasonDays();
+  const periodStart = lastConnectDate || format(subMonths(parseISO(connectDate || today), cycleMonths()), "yyyy-MM-dd");
   return { next: connectDate, daysLeft, inSeason, periodStart };
 }
 
@@ -109,8 +115,8 @@ export function connectReadiness(person: Person, pn: PersonNotes, plan: Developm
   if (!s.duels) gaps.push("No duel (1:1) notes this period");
   if (!s.recognitions) gaps.push("No recognition logged this period");
   else {
-    const tagged = s.circles.solo + s.circles.assist + s.circles.combo;
-    const missing = CIRCLES.filter((c) => !s.circles[c.id]).map((c) => c.game);
+    const tagged = circlesOfImpact().reduce((sum, c) => sum + (s.circles[c.id] ?? 0), 0);
+    const missing = circlesOfImpact().filter((c) => !s.circles[c.id]).map((c) => c.game);
     if (tagged && missing.length) gaps.push(`No ${missing.join(" or ")} logged`);
   }
   if (!pathDiscussed) gaps.push("Path not discussed this period");

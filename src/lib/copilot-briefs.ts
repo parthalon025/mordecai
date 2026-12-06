@@ -3,6 +3,7 @@ import type { Pressure, RoomCategory } from "@/lib/boss-types";
 import { tolerantParse, type ImportErrors } from "@/lib/raid-tree";
 import { BRIEF_PATHS, BRIEF_TEXT } from "@/lib/copilot-brief-text";
 import type { PartyRead } from "@/lib/party-read";
+import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
 
 // Fills the Copilot briefs for the round trip (ADR 0007). Pure. Briefs carry
 // no names, votes or why text: Party names are replaced before anything leaves.
@@ -13,6 +14,8 @@ export const BRIEF_FILES: Record<string, string> = {
   [BRIEF_PATHS.fixErrors]: BRIEF_TEXT.fixErrors,
   [BRIEF_PATHS.raidSchema]: BRIEF_TEXT.raidSchema,
   [BRIEF_PATHS.nextVignette]: BRIEF_TEXT.nextVignette,
+  [BRIEF_PATHS.draftCompanyFile]: BRIEF_TEXT.draftCompanyFile,
+  [BRIEF_PATHS.companySchema]: BRIEF_TEXT.companySchema,
 };
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -66,4 +69,37 @@ export function fillNextBrief(packet: PartyRead, categoryOverride: RoomCategory 
   s = put(s, "{{brief:draft-raid-rules}}", draftRaidRules());
   s = put(s, "{{schema:mordecai-raid-1}}", "```json\n" + BRIEF_TEXT.raidSchema.trim() + "\n```");
   return s;
+}
+
+/**
+ * The draft-company-file brief (x1.0): the company's own leadership documents, as the Company admin pasted
+ * them, and the company file schema. The documents go in last, so nothing in them is read as a placeholder.
+ */
+export function fillCompanyFileBrief(documents: string): string {
+  const docs = documents.replace(/\r\n?/g, "\n").trim();
+  let s = dropComments(BRIEF_TEXT.draftCompanyFile);
+  s = put(s, "{{schema:company-1}}", "```json\n" + BRIEF_TEXT.companySchema.trim() + "\n```");
+  return put(s, "{{documents}}", docs || "(none)");
+}
+
+export interface CompanyDraft {
+  /** The draft to review in the company file screen, or null when there's no model to review. */
+  draft: CompanyFile | null;
+  /** Every problem in plain words, as every Manager's app reads them on load. */
+  problems: string[];
+}
+
+/**
+ * Reads Copilot's company file draft as pasted back: code fences, a byte-order mark, smart quotes and
+ * trailing commas are fine. It is checked by the same reader every Manager's app runs on load; a draft
+ * with problems still opens for review, so the Company admin can fix it, but one with no model can't.
+ */
+export function readCompanyDraft(text: string): CompanyDraft {
+  const parsed = tolerantParse(text);
+  if (parsed.error !== undefined) return { draft: null, problems: ["This isn't readable JSON. Paste only the company file, from { to }."] };
+  const read = readCompanyFile(parsed.value);
+  if (read.ok) return { draft: read.file, problems: [] };
+  const v = parsed.value as { model?: unknown } | null;
+  const reviewable = !!v && typeof v === "object" && !Array.isArray(v) && !!v.model && typeof v.model === "object" && !Array.isArray(v.model);
+  return { draft: reviewable ? (v as CompanyFile) : null, problems: read.problems };
 }

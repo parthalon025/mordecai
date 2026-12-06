@@ -7,7 +7,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { useScope, useTerms } from "@/hooks/use-guilds";
 import { STICKY_TITLE } from "@/lib/layout";
 import { allianceNextMove } from "@/lib/playbook";
-import { PRINCIPLES, bringsPrinciple } from "@/lib/leadership";
+import { pairPrinciples } from "@/lib/flex";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "sonner";
 import { useRosterChanges } from "@/hooks/use-team-data";
@@ -130,19 +130,6 @@ function DomainCompass({ people, pairs }: { people: Person[]; pairs: PairInsight
 }
 
 /* ---------- Pair card ---------- */
-
-const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
-
-/** Which leadership principle each of them brings, from their strengths. */
-function pairPrinciples(a: Person, b: Person): string {
-  const pa = PRINCIPLES.find((x) => x.id === bringsPrinciple(a));
-  const pb = PRINCIPLES.find((x) => x.id === bringsPrinciple(b));
-  if (pa && pb && pa.id === pb.id) return `Both have the same strongest principle, ${lowerFirst(pa.label)}. Bring in someone who covers the other two.`;
-  if (pa && pb)
-    return `${firstName(a.name)}'s strongest principle is ${lowerFirst(pa.label)}; ${firstName(b.name)}'s is ${lowerFirst(pb.label)}. Two of the three in one alliance.`;
-  const one = pa ? { p: a, pr: pa } : pb ? { p: b, pr: pb } : null;
-  return one ? `${firstName(one.p.name)}'s strongest principle is ${lowerFirst(one.pr.label)}.` : "";
-}
 
 function PairCard({ pair }: { pair: PairInsight }) {
   const { a, b, axis, axisSides, fits } = pair;

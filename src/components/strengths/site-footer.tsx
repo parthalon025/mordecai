@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { BookOpen, ExternalLink, Mail, MessageSquare, Sparkles, UserRound } from "lucide-react";
+import { BookOpen, Building2, ExternalLink, Mail, MessageSquare, Sparkles, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar } from "@/components/strengths/primitives";
 import { D20 } from "@/components/strengths/easter-eggs";
 import { useFun } from "@/lib/fun";
+import { activeSkin } from "@/lib/skin";
 import { useAppStore } from "@/lib/store";
 import { safeUrl } from "@/lib/safe-url";
 import { APP_VERSION, formatVersion } from "@/lib/versions";
@@ -113,6 +114,12 @@ export function SiteFooter() {
               Player's handbook
             </Link>
           </Button>
+          <Button asChild size="sm" variant="ghost">
+            <Link to="/company">
+              <Building2 aria-hidden="true" className="size-4" />
+              Company file
+            </Link>
+          </Button>
           <a href={feedbackMail} className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
             Send feedback
           </a>
@@ -120,12 +127,14 @@ export function SiteFooter() {
         <div className="flex items-center gap-3">
           {fun && late && <span className="hidden text-xs text-muted-foreground md:inline">The safe room is open. Log off soon, crawler.</span>}
           <D20 />
-          <span className="flex items-center gap-2">
-            <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label="Dungeon extras" />
-            <Label htmlFor="fun-mode" className="text-xs font-normal text-muted-foreground" title="Achievements, game-guide tips and a secret code (Alt+Shift+D)">
-              Dungeon extras
-            </Label>
-          </span>
+          {activeSkin().flourishes && (
+            <span className="flex items-center gap-2">
+              <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label="Dungeon extras" />
+              <Label htmlFor="fun-mode" className="text-xs font-normal text-muted-foreground" title="Achievements, game-guide tips and a secret code (Alt+Shift+D)">
+                Dungeon extras
+              </Label>
+            </span>
+          )}
         </div>
       </div>
       <CreatorDialog open={creatorOpen} onOpenChange={setCreatorOpen} />

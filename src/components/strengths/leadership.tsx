@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useBossSignals } from "@/hooks/use-boss-insights";
 import { bossMoves, guidingImpact } from "@/lib/boss-integrations";
 import { ClassTag } from "@/components/strengths/easter-eggs";
 import { toast } from "sonner";
 import { Compass, HeartHandshake, Lock, Mountain, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Avatar } from "@/components/strengths/primitives";
 import { EmailButton } from "@/components/strengths/share-actions";
@@ -19,39 +20,46 @@ import { formatDate, isOverdue, todayIso } from "@/lib/development";
 import { sheetEmailHtml, type PrepSection } from "@/lib/email";
 import { lastDate, notesFor, openFollowUps } from "@/lib/manager-notes";
 import {
-  PILLARS,
   PRINCIPLES,
   READINESS,
   bringsPrinciple,
   connectPrep,
+  expectationsFrame,
   keepRethink,
+  leadColumns,
   mccForPerson,
+  prepWords,
   teamMcc,
-  teamPrinciples,
-  type Pillar,
+  principleShares,
+  type LeadColumn,
   type Readiness,
 } from "@/lib/leadership";
 import { daysSince, recognitionStyle } from "@/lib/playbook";
 import { PATH_REFRESH_DAYS, circleGap, circleTally, type CircleId } from "@/lib/paths";
-import { PRINCIPLE_DOT, naturalPractices, partyPractices, practicesOf, practiceWithThemes } from "@/lib/practices";
+import { PRINCIPLE_DOT, partyPractices } from "@/lib/practices";
+import { partyPrinciples, type PrincipleColumn } from "@/lib/party-overview";
+import { leadershipView, type PrincipleRow } from "@/lib/crawler-sheet";
+import { LG_COLS, SM_COLS, gridCols } from "@/lib/layout";
 import { firstName, type Pairing, type Person } from "@/lib/roster";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/components/strengths/disclosure";
 
-const PILLAR_ICON: Record<Pillar, typeof Compass> = { model: Mountain, coach: Compass, care: HeartHandshake };
+/** One icon per Manager expectation, in the company's order. */
+const PILLAR_ICONS = [Mountain, Compass, HeartHandshake];
+/** Columns at width, by how many the company's Manager expectations make; one neutral column spans the row. */
+const COLUMNS: Record<number, string> = { 1: "", 2: "md:grid-cols-2", 3: "md:grid-cols-3", 4: "md:grid-cols-2 xl:grid-cols-4" };
 
-function PillarColumn({ pillar, lines }: { pillar: Pillar; lines: { label?: string; text: string }[] }) {
-  const meta = PILLARS.find((p) => p.id === pillar)!;
-  const Icon = PILLAR_ICON[pillar];
+function PillarColumn({ column, at }: { column: LeadColumn<{ label?: string; text: string }>; at: number }) {
+  const Icon = PILLAR_ICONS[at % PILLAR_ICONS.length]!;
   return (
     <div className="min-w-0 rounded-lg border bg-background/40 p-3">
       <h3 className="flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">
         <Icon aria-hidden="true" className="size-4" />
-        {meta.label}
+        {column.label}
       </h3>
-      <p className="mt-0.5 text-xs text-muted-foreground">{meta.ask}</p>
+      {column.ask && <p className="mt-0.5 text-xs text-muted-foreground">{column.ask}</p>}
       <ul className="mt-2 space-y-1.5 text-sm">
-        {lines.map((l, i) => (
+        {column.lines.map((l, i) => (
           <li key={i}>
             {l.label && <span className="font-semibold">{l.label}: </span>}
             {l.text}
@@ -59,6 +67,38 @@ function PillarColumn({ pillar, lines }: { pillar: Pillar; lines: { label?: stri
         ))}
       </ul>
     </div>
+  );
+}
+
+/** One Principle on the Party: its share, whose strongest it is, and who carries each Proficiency (or the Principle itself when it is flat). */
+function PrincipleItem({ column: c }: { column: PrincipleColumn }) {
+  const names = (list: string[]) =>
+    list.length ? list.slice(0, 3).join(", ") : <span className="text-muted-foreground italic">no natural carrier yet</span>;
+  return (
+    <li className="min-w-0">
+      <span className="flex items-center gap-1.5 font-medium">
+        <span aria-hidden="true" className={cn("size-2 rounded-full", c.dot)} />
+        {c.label} · {c.pct}%
+      </span>
+      <span className="block truncate text-xs text-muted-foreground">
+        {c.strongestFor.length ? `Strongest principle for ${c.strongestFor.join(", ")}` : "No one's strongest principle yet"}
+      </span>
+      <ul className="mt-1.5 space-y-1 text-xs" aria-label={`${c.label} practices`}>
+        {c.flat ? (
+          <li>
+            <span className="font-medium">Carried by: </span>
+            {names(c.carriers)}
+          </li>
+        ) : (
+          c.proficiencies.map((pr) => (
+            <li key={pr.id} title={pr.how}>
+              <span className="font-medium">{pr.label}: </span>
+              {names(pr.carriers)}
+            </li>
+          ))
+        )}
+      </ul>
+    </li>
   );
 }
 
@@ -104,29 +144,30 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
     return { model: [...base.model, ...extra.model], coach: [...base.coach, ...extra.coach], care: [...base.care, ...extra.care] };
   }, [people, plans.data, notes.data, stage, today, duels.byName, boss.sessions, boss.plan]);
 
-  const principles = useMemo(() => teamPrinciples(people), [people]);
-  const light = PRINCIPLES.find((p) => p.id === principles.lightest)!;
+  const principles = useMemo(() => partyPrinciples(people), [people]);
+  const light = principles.lightest;
+  const [allPrinciples, setAllPrinciples] = useState(false);
+  const shown = allPrinciples ? [...principles.first, ...principles.rest] : principles.first;
+  const { share } = useMemo(() => principleShares(people), [people]);
   const practices = useMemo(() => partyPractices(people), [people]);
   const uncovered = practices.filter((x) => x.carriers.length === 0);
   const partial = people.some((p) => p.themes.length < 10);
   const { party, Party } = useTerms();
 
   const moves = mcc.model.length + mcc.coach.length + mcc.care.length;
+  const frame = expectationsFrame();
+  const columns = leadColumns<string>(mcc);
   return (
     <Disclosure
       id="lead-this-week"
-      title={
-        <>
-          Lead this week <span className="font-normal text-muted-foreground">· Model · Coach · Care</span>
-        </>
-      }
+      title={<>Lead this week{frame && <span className="font-normal text-muted-foreground"> · {frame}</span>}</>}
       summary={`${moves} moves for the week. Lightest principle: ${light.label.toLowerCase()}.${
         uncovered.length ? ` ${uncovered.length === 1 ? "1 practice has" : `${uncovered.length} practices have`} no natural carrier yet.` : ""
       }`}
     >
-      <div className="mt-3 grid gap-3 md:grid-cols-3">
-        {(["model", "coach", "care"] as Pillar[]).map((id) => (
-          <PillarColumn key={id} pillar={id} lines={mcc[id].map((text) => ({ text }))} />
+      <div className={cn("mt-3 grid gap-3", COLUMNS[columns.length] ?? "md:grid-cols-3")}>
+        {columns.map((c, i) => (
+          <PillarColumn key={c.id} at={i} column={{ ...c, lines: c.lines.map((text) => ({ text })) }} />
         ))}
       </div>
 
@@ -136,45 +177,22 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
         <div
           className="mt-2 flex h-2.5 overflow-hidden rounded-full bg-muted"
           role="img"
-          aria-label={PRINCIPLES.map((p) => `${p.label} ${Math.round(principles.share[p.id] * 100)}%`).join(", ")}
+          aria-label={PRINCIPLES.map((p) => `${p.label} ${Math.round(share[p.id]! * 100)}%`).join(", ")}
         >
           {PRINCIPLES.map((p) => (
-            <div key={p.id} className={PRINCIPLE_DOT[p.id]} style={{ width: `${principles.share[p.id] * 100}%` }} />
+            <div key={p.id} className={PRINCIPLE_DOT[p.id]} style={{ width: `${share[p.id]! * 100}%` }} />
           ))}
         </div>
-        <ul className="mt-2 grid gap-2 text-sm sm:grid-cols-3">
-          {PRINCIPLES.map((p) => (
-            <li key={p.id} className="min-w-0">
-              <span className="flex items-center gap-1.5 font-medium">
-                <span aria-hidden="true" className={cn("size-2 rounded-full", PRINCIPLE_DOT[p.id])} />
-                {p.label} · {Math.round(principles.share[p.id] * 100)}%
-              </span>
-              <span className="block truncate text-xs text-muted-foreground">
-                {principles.champions[p.id].length
-                  ? `Strongest principle for ${principles.champions[p.id].map((x) => firstName(x.name)).join(", ")}`
-                  : "No one's strongest principle yet"}
-              </span>
-              <ul className="mt-1.5 space-y-1 text-xs" aria-label={`${p.label} practices`}>
-                {practicesOf(p.id).map((pr) => {
-                  const row = practices.find((x) => x.practice.id === pr.id)!;
-                  return (
-                    <li key={pr.id} title={pr.how}>
-                      <span className="font-medium">{pr.label}: </span>
-                      {row.carriers.length ? (
-                        row.carriers
-                          .slice(0, 3)
-                          .map((c) => firstName(c.person.name))
-                          .join(", ")
-                      ) : (
-                        <span className="text-muted-foreground italic">no natural carrier yet</span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </li>
+        <ul className={cn("mt-2 grid gap-2 text-sm", SM_COLS[principles.columns])} aria-label="Leadership principles">
+          {shown.map((c) => (
+            <PrincipleItem key={c.id} column={c} />
           ))}
         </ul>
+        {principles.rest.length > 0 && (
+          <Button size="sm" variant="ghost" className="mt-1" aria-expanded={allPrinciples} onClick={() => setAllPrinciples((v) => !v)}>
+            {allPrinciples ? `Show the top ${principles.first.length}` : `Show ${principles.rest.length} more principles`}
+          </Button>
+        )}
         <p className="mt-2 text-sm">
           <span className="font-semibold">Lightest: {light.label}. </span>
           {light.light}
@@ -210,13 +228,16 @@ export function PersonLeadership({ person }: { person: Person }) {
   const mcc = thrive ? { ...base, care: [...base.care.slice(0, 3), { label: "Thrives when", text: `"${thrive.text}" (${thrive.theme})` }, ...base.care.slice(3)] } : base;
   const brings = bringsPrinciple(person);
   const first = firstName(person.name);
-  const natural = naturalPractices(person, 3);
+  const view = leadershipView(person);
+  const frame = expectationsFrame();
+  const columns = leadColumns<{ label?: string; text: string }>(mcc);
 
   return (
     <section aria-labelledby="mcc-heading" className="rounded-xl border bg-card p-4" data-pdf-exclude>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="mcc-heading" className="text-base font-semibold">
-          Lead {first} <span className="font-normal text-muted-foreground">· Model · Coach · Care</span>
+          Lead {first}
+          {frame && <span className="font-normal text-muted-foreground"> · {frame}</span>}
         </h2>
         {brings && (
           <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 px-2.5 py-0.5 text-xs">
@@ -227,18 +248,16 @@ export function PersonLeadership({ person }: { person: Person }) {
       </div>
       <div className="mt-2">
         <h3 className="text-xs text-muted-foreground">
-          <span className="font-semibold text-foreground">Leadership proficiencies</span> · How {first} leads, no title needed
+          <span className="font-semibold text-foreground">{view.principles ? "Leadership principles" : "Leadership proficiencies"}</span> · How {first} leads, no title needed
         </h3>
-        {natural.length ? (
+        {view.principles ? (
+          <PrincipleRows first={first} rows={view.principles} />
+        ) : view.natural.length ? (
           <ul className="mt-1 flex flex-wrap gap-1.5" aria-label={`How ${first} leads`}>
-            {natural.map((f) => (
-              <li
-                key={f.practice.id}
-                className="inline-flex items-center gap-1.5 rounded-full border bg-background/40 px-2.5 py-0.5 text-xs"
-                title={`${PRINCIPLES.find((x) => x.id === f.practice.principle)!.label}: ${f.practice.how}`}
-              >
-                <span aria-hidden="true" className={cn("size-2 rounded-full", PRINCIPLE_DOT[f.practice.principle])} />
-                {practiceWithThemes(f)}
+            {view.natural.map((f) => (
+              <li key={f.id} className="inline-flex items-center gap-1.5 rounded-full border bg-background/40 px-2.5 py-0.5 text-xs" title={f.title}>
+                <span aria-hidden="true" className={cn("size-2 rounded-full", f.dot)} />
+                {f.text}
               </li>
             ))}
           </ul>
@@ -279,12 +298,40 @@ export function PersonLeadership({ person }: { person: Person }) {
           </span>
         )}
       </div>
-      <div className="mt-3 grid gap-3 lg:grid-cols-3">
-        <PillarColumn pillar="model" lines={mcc.model} />
-        <PillarColumn pillar="coach" lines={mcc.coach} />
-        <PillarColumn pillar="care" lines={mcc.care} />
+      <div className={cn("mt-3 grid gap-3", gridCols(LG_COLS, columns.length))}>
+        {columns.map((c, i) => (
+          <PillarColumn key={c.id} at={i} column={c} />
+        ))}
       </div>
     </section>
+  );
+}
+
+/** With more than three Principles: a Crawler's three strongest, each with what carries it, then the rest on expand. */
+function PrincipleRows({ first, rows }: { first: string; rows: { first: PrincipleRow[]; rest: PrincipleRow[] } }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? [...rows.first, ...rows.rest] : rows.first;
+  return (
+    <>
+      <ul className={cn("mt-1 grid gap-2 text-sm", SM_COLS[rows.first.length])} aria-label={`${first}'s principles`}>
+        {shown.map((r) => (
+          <li key={r.id} className="min-w-0 rounded-lg border bg-background/40 px-2.5 py-1.5">
+            <span className="flex items-center gap-1.5 font-medium">
+              <span aria-hidden="true" className={cn("size-2 rounded-full", r.dot)} />
+              {r.label}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              {r.carries.length ? (r.flat ? `Carried by ${r.carries.join(", ")}` : r.carries.join("; ")) : "Not in the themes on file yet"}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {rows.rest.length > 0 && (
+        <Button size="sm" variant="ghost" className="mt-1" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+          {all ? `Show the top ${rows.first.length}` : `Show ${rows.rest.length} more principles`}
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -300,10 +347,11 @@ export function ConnectPrepCard({ person, pairings }: { person: Person; pairings
   const all = useRoster().data?.pairingHistory ?? pairings;
   const prep = connectPrep(person, all, pn.path?.id ?? null);
   const kr = keepRethink(person);
-  const first = firstName(person.name);
   const signals = useBossSignals();
   const plansAll = usePlans();
   const guiding = guidingImpact(person.name, plansAll.data ?? [], (signals.data?.rows ?? []).filter((r) => r.zone === "Critical gap").map((r) => r.theme));
+  const words = prepWords(person);
+  if (!words) return null;
   const sections: PrepSection[] = [
     ...prep.circles.map((c) => ({ title: c.title, lines: c.prompts.map((text) => ({ text })) })),
     { title: "Keep doing", lines: kr.keep.map((k) => ({ label: k.theme, text: k.text })) },
@@ -314,19 +362,20 @@ export function ConnectPrepCard({ person, pairings }: { person: Person; pairings
     <section aria-labelledby="connect-heading" className="rounded-xl border bg-card" data-pdf-exclude>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <h2 id="connect-heading" className="text-base font-semibold">
-          Connect prep <span className="font-normal text-muted-foreground">· three circles of impact</span>
+          {words.title}
+          {words.circles && <span className="font-normal text-muted-foreground"> · {words.circles}</span>}
         </h2>
         {me.data?.mail && (
           <EmailButton
             size="sm"
             label="Email to me"
             draft={{
-              title: `Email yourself the Connect prep for ${first}`,
+              title: words.emailTitle,
               description: "Goes to your own inbox",
               defaultTo: me.data.mail,
-              defaultSubject: `Connect prep: ${person.name}`,
+              defaultSubject: words.emailSubject,
               defaultNote: "",
-              buildHtml: (note) => sheetEmailHtml(`Connect prep · ${person.name}`, "Three circles of impact", sections, note),
+              buildHtml: (note) => sheetEmailHtml(words.emailHeading, words.emailSubtitle, sections, note),
             }}
           />
         )}
@@ -379,7 +428,7 @@ export function ConnectPrepCard({ person, pairings }: { person: Person; pairings
         </div>
       </div>
       <p className="border-t px-4 py-2 text-xs text-muted-foreground">
-        Use alongside their own Connect. These prompts help you find evidence and ask good questions; they don't rate anyone. Recognition counts are private and stay out of the email.
+        {words.footer}
       </p>
     </section>
   );

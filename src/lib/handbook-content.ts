@@ -1,20 +1,62 @@
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { DOMAIN_CLASS } from "@/lib/fun";
-import { CIRCLES, PATHS, circleName, pathName } from "@/lib/paths";
+import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { PATHS, circleName, pathName } from "@/lib/paths";
+import { PRACTICES, principleNames } from "@/lib/practices";
+import { expectationsFrame } from "@/lib/leadership";
 import { DOMAINS } from "@/lib/roster";
+import { activeSkin } from "@/lib/skin";
+import { countWord, listOf } from "@/lib/text";
 
 // The Player's handbook content, shared by the handbook page and Gestalt's
-// rulebook so the two can never say different things.
+// rulebook so the two can never say different things. The company's optional
+// parts (Manager expectations, Performance conversation, Circles of impact,
+// Culture and values) appear only when its Company model has them, under its names.
 
-export const LOOP = [
+type Step = { title: string; text: string; to: string; link: string };
+
+/** The campaign loop, from knowing the Party to counting every kind of impact. */
+export function loop(): Step[] {
+  const expectations = COMPANY_MODEL.managerExpectations ?? [];
+  const circles = circlesOfImpact();
+  const perf = performanceConversation();
+  return [
+    ...LOOP_START,
+    {
+      title: "Lead them",
+      text: `${expectations.length ? `${expectations.map((x) => x.label).join(" · ")} each week, d` : "D"}uel prep (1:1), and tactics for every situation.`,
+      to: "/tactics",
+      link: "Tactics",
+    },
+    ...LOOP_GROW,
+    ...(circles.length
+      ? [
+          {
+            title: "Count every kind of impact",
+            text: `Recognize ${listOf(circles.map((c) => c.game))}${perf ? `, and bring all ${countWord(circles.length)} circles of impact to ${perf.name}` : ""}.`,
+            to: "/people",
+            link: "Crawlers",
+          },
+        ]
+      : []),
+  ];
+}
+
+const LOOP_START: Step[] = [
   { title: "Know the party", text: "Every crawler's CliftonStrengths: 34 themes, four domains and a class.", to: "/", link: "Party" },
   {
     title: "See how they lead",
-    text: "Leadership proficiencies: which of Microsoft's nine leadership practices each crawler's strengths carry, no title needed.",
+    get text() {
+      return PRACTICES.length
+        ? `Leadership proficiencies: which of the ${countWord(PRACTICES.length)} leadership practices each crawler's strengths carry, no title needed.`
+        : `Leadership principles: which of the ${countWord(COMPANY_MODEL.principles.length)} leadership principles each crawler's strengths carry, no title needed.`;
+    },
     to: "/people",
     link: "Crawlers",
   },
-  { title: "Lead them", text: "Model · Coach · Care each week, duel prep (1:1), and tactics for every situation.", to: "/tactics", link: "Tactics" },
+];
+
+const LOOP_GROW: Step[] = [
   { title: "Grow them", text: "A path for what they want next, a 90-day campaign in three floors, and a quest with check-ins.", to: "/people", link: "Crawlers" },
   {
     title: "Play as a party",
@@ -22,12 +64,58 @@ export const LOOP = [
     to: "/partnerships",
     link: "Alliances",
   },
-  { title: "Count every kind of impact", text: "Recognize Solo, Assist and Combo, and bring all three circles of impact to Connect.", to: "/people", link: "Crawlers" },
 ];
 
 const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
-export const GLOSSARY: { term: string; means: string; where: string }[] = [
+type Term = { term: string; means: string; where: string };
+
+/** What the welcome screen says Mordecai does, under the company's own names: its Principles, Manager expectations and circles of impact. */
+export function welcome(): { intro: string; lead: string; coach: string } {
+  const frame = expectationsFrame();
+  const names = principleNames();
+  const principles = names ? `your company's leadership principles: ${names}` : `your company's ${countWord(COMPANY_MODEL.principles.length)} leadership principles`;
+  const games = circlesOfImpact().map((c) => c.game);
+  return {
+    intro: `Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with ${principles}${frame ? `, plus ${frame}` : ""}. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.`,
+    lead: `Your company's leadership principles${frame ? ` and ${frame}` : ""}, read through each crawler's CliftonStrengths: who carries which practice, and what you add as their manager.`,
+    coach: `Duel prep (1:1), private notes, ${games.length ? `${listOf(games)} recognition (the ${countWord(games.length)} circles of impact)` : "recognition"}, and a path for what they want next, with a 90-day campaign.`,
+  };
+}
+
+/** Every game term, what it means at work and where to find it; the company's optional parts only when its model has them. */
+export function glossary(): Term[] {
+  const circles = circlesOfImpact();
+  const perf = performanceConversation();
+  const perfPlace = perf ? `${perf.name}, on each crawler` : "Adventure log, on each crawler";
+  return TERMS.flatMap((t): Term[] => {
+    if (t.term === "Circles of impact")
+      return circles.length
+        ? [
+            {
+              term: circles.map((c) => c.game).join(", "),
+              means: `The ${countWord(circles.length)} circles of impact: ${circles.map((c) => lower(circleName(c.id))).join("; ")}.`,
+              where: perf ? `Recognize and ${perf.name} prep` : "Recognize",
+            },
+          ]
+        : [];
+    if (t.term === "Performance season")
+      return perf
+        ? [
+            {
+              term: perf.season,
+              means: `The ${countWord(perf.seasonWeeks)} weeks before your next ${perf.name}, when prep shows up on the Party page and in This week.`,
+              where: `Party, and ${perf.name} prep`,
+            },
+          ]
+        : [];
+    if (t.term === "Adventure log") return [{ ...t, where: perfPlace }];
+    return [t];
+  });
+}
+
+/** The glossary as written, with placeholders for the parts that come from the Company model. */
+const TERMS: Term[] = [
   { term: "Party", means: "Your whole group, everyone you lead.", where: "Party" },
   { term: "Guild", means: "A group inside the party: from your org chart, or one you form for an account, pod or project.", where: "Guilds" },
   { term: "Crawler", means: "A person in your party.", where: "Crawlers" },
@@ -49,15 +137,25 @@ export const GLOSSARY: { term: string; means: string; where: string }[] = [
   { term: "Rarity", means: "How far a loot box reaches: Bronze to know, Silver to do this week, Gold for a quest, Legendary for two or more crawlers or the whole party.", where: "On each loot box" },
   { term: "Version", means: "Mordecai's version number. A higher number means new features; What's new catches you up on every version you missed.", where: "Footer and Player's handbook" },
   { term: "Flex", means: "How you adjust for one crawler, from both of your strengths: where your themes pull apart, how to talk with them, hand them work and recognize them.", where: "You and them, on each crawler; Your leadership" },
-  { term: "Strongest principle", means: "Create clarity, generate energy or deliver success: the one their practices add up to most.", where: "Crawlers, Party and Alliances" },
+  {
+    term: "Strongest principle",
+    get means() {
+      // "create clarity, generate energy or deliver success"; null when there are too many to name.
+      const every = principleNames("or");
+      return every
+        ? `${every.charAt(0).toUpperCase()}${every.slice(1)}: the one their practices add up to most.`
+        : `The one of the ${COMPANY_MODEL.principles.length} principles their practices add up to most.`;
+    },
+    where: "Crawlers, Party and Alliances",
+  },
   { term: "Path", means: `What they want next: ${PATHS.map(pathName).join(", ")}.`, where: "Their path, on each crawler" },
   { term: "Campaign", means: "A 90-day plan in three floors, which can become their quest.", where: "Their path, on each crawler" },
-  { term: "Solo, Assist, Combo", means: `The three circles of impact: ${CIRCLES.map((c) => lower(circleName(c.id))).join("; ")}.`, where: "Recognize and Connect prep" },
+  { term: "Circles of impact", means: "", where: "" },
   { term: "Co-op", means: `How the party works together: ${TEAMING.map((t) => phaseName(t.id)).join(", ")}.`, where: "Party insights, Battle kit and New crawler" },
   { term: "Stage", means: `Where the party is: ${STAGES.map((s) => s.label).join(", ")}.`, where: "Party insights" },
   { term: "Readiness", means: "How ready someone is for their current goal; it sets your coaching style.", where: "Lead, on each crawler" },
-  { term: "Adventure log", means: "Everything with one crawler, newest first: duels, recognition by circle, and path, readiness and quest changes.", where: "Connect, on each crawler" },
-  { term: "Connect season", means: "The six weeks before your next Connect, when prep shows up on the Party page and in This week.", where: "Party, and Connect prep" },
+  { term: "Adventure log", means: "Everything with one crawler, newest first: duels, recognition by circle, and path, readiness and quest changes.", where: "" },
+  { term: "Performance season", means: "", where: "" },
   { term: "Character sheet", means: "Their own summary, in plain words: strengths, how they lead, synergies, partnerships and their quest. Their path only if you include it.", where: "Email, on each crawler" },
   { term: "Level", means: "How much of your party has a strengths profile.", where: "Party" },
   { term: "Private", means: "Only you see it: duel notes, readiness, paths and recognition counts. Never in downloads, emails or the handoff guide.", where: "Marked with a lock" },
@@ -96,8 +194,15 @@ export const GLOSSARY: { term: string; means: string; where: string }[] = [
 ];
 
 
-/** The culture and values every principle sits on. */
-export const RULE_STACK = [
-  { game: "The setting", original: "Culture", items: ["Growth mindset", "Customer obsessed", "Diverse and inclusive", "One Microsoft"], where: "Model, and the decision check's lenses" },
-  { game: "Table rules", original: "Values", items: ["Respect", "Integrity", "Accountability"], where: "Model, feedback and friction" },
-];
+/** The culture and values every principle sits on, as the company states them; none when its model has no Culture and values. */
+export function ruleStack(): { game: string; original: string; items: string[]; where: string }[] {
+  const stack = activeSkin().labels.ruleStack;
+  const cv = COMPANY_MODEL.cultureAndValues;
+  // The first Manager expectation is where the Manager models the culture (at Microsoft, Model).
+  const first = COMPANY_MODEL.managerExpectations?.[0]?.label;
+  const where = (rest: string) => (first ? `${first}, ${rest}` : rest.charAt(0).toUpperCase() + rest.slice(1));
+  return [
+    ...(cv?.culture?.length ? [{ game: stack.culture.game, original: stack.culture.plain, items: cv.culture, where: where("and the decision check's lenses") }] : []),
+    ...(cv?.values?.length ? [{ game: stack.values.game, original: stack.values.plain, items: cv.values, where: where("feedback and friction") }] : []),
+  ];
+}

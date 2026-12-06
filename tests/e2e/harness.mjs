@@ -109,6 +109,18 @@ const DIVERSE = {
   ],
 };
 const TAYLOR = person("Taylor Reed", ["Maximizer", "Significance", "Self-Assurance", "Competition", "Futuristic"], ["Influencing"], 13);
+/* ---------------- Company files on the mocked SharePoint connector ---------------- */
+// Microsoft's company file at Microsoft's location (MICROSOFT_LOCATION in src/lib/company-store.ts), and
+// an invented company's location used by the setup screen's journey.
+export const COMPANY_LOCATIONS = {
+  microsoft: { site: "https://microsoft.sharepoint.com/sites/mordecai", path: "/Shared Documents/microsoft.company.json" },
+  contoso: { site: "https://contoso.sharepoint.com/sites/leadership", path: "/Shared Documents/Mordecai/company.json" },
+};
+const MICROSOFT_COMPANY_FILE = fs.readFileSync(path.join(APP, "docs/specs/companies/microsoft.company.json"), "utf8");
+// The test-only company files, for ?company=<name>.
+const COMPANY_FIXTURES = Object.fromEntries(
+  ["test-company", "sixteen-principles"].map((n) => [n, fs.readFileSync(path.join(APP, "tests/fixtures/company", `${n}.company.json`), "utf8")]),
+);
 
 /* ---------------- Host page with a stateful bridge ---------------- */
 function hostPage(variant) {
@@ -201,8 +213,24 @@ if (params.get("bossMap")) {
   };
   put("/Team Strengths Tracker/boss-sessions.json", JSON.stringify({ version: 1, sessions: [ses("map-a", "2026-08-12", "closed"), ses("map-b", "2026-09-14", "closed"), ses("map-c", "2026-10-16", "closed"), ses("map-ref", "2026-10-20", "closed", true)] }));
 }
-// Returning manager by default; ?firstRun=1 starts with no settings file.
-if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.6.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+// The company's SharePoint library: "site|path" -> text. Microsoft's file is always there; ?companyAt=contoso
+// also serves it at the invented company's location. ?spDown=1 makes every SharePoint file read fail.
+// ?company=test-company (or sixteen-principles) serves that test-only file at the Manager's location instead,
+// so the app runs on another Company model.
+const LOC = ${embed(COMPANY_LOCATIONS)};
+const FIXTURES = ${embed(COMPANY_FIXTURES)};
+const spFiles = new Map([[LOC.microsoft.site + "|" + LOC.microsoft.path, FIXTURES[params.get("company")] ?? ${embed(MICROSOFT_COMPANY_FILE)}]]);
+if (params.get("companyAt") === "contoso") spFiles.set(LOC.contoso.site + "|" + LOC.contoso.path, ${embed(MICROSOFT_COMPANY_FILE)});
+// open(query, { sharePoint: { "site|path": text } }) seeds files before the app loads (an init script sets this).
+for (const [k, v] of Object.entries(window.__e2eSharePoint || {})) spFiles.set(k, v);
+const spIds = new Map(); // id -> "site|path", for the metadata, update and create calls of the Company admin's save
+const spDecoded = (raw) => { try { return decodeURIComponent(decodeURIComponent(raw)); } catch { try { return decodeURIComponent(raw); } catch { return raw; } } };
+const spKeyIn = (url) => [...spFiles.keys()].find((k) => { const [site, file] = k.split("|"); return url.includes(site) && url.includes(file); });
+// ?seedLastGood=1: the Manager's folder already holds a last good copy of Microsoft's file.
+if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
+// Returning manager by default, already pointed to Microsoft's company file; ?firstRun=1 starts with no
+// settings file, ?beforeCompany=1 with settings from before company files (no location).
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.7.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
 if (params.get("deep")) {
   put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "priya shah": {
     notes: [
@@ -227,7 +255,7 @@ const NO_REPORTS = params.get("noReports") === "1";
 const ORG = params.get("org") === "1";
 const v1 = (u) => ({ Id: u.id, DisplayName: u.displayName, GivenName: u.givenName, Mail: u.mail, JobTitle: u.jobTitle, Department: u.department });
 // version counts state changes, so the harness waits for the next one instead of polling.
-const S = window.__e2e = { version: 0, calls: [], emails: [], agent: [], fail: { roster: params.get("failRoster") === "1", forms: false }, put: (p, c) => { const f = put(p, c); S.version++; return f; }, files, taylor: ${embed(TAYLOR)} };
+const S = window.__e2e = { version: 0, calls: [], emails: [], agent: [], fail: { roster: params.get("failRoster") === "1", forms: false }, put: (p, c) => { const f = put(p, c); S.version++; return f; }, files, spFiles, taylor: ${embed(TAYLOR)} };
 const json = (status, body, type) => ({ status, headers: { "content-type": type || "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 function fileResponse(content) {
   if (VARIANT === "envelope") return json(200, { "$content-type": "application/octet-stream", "$content": enc(content) });
@@ -280,6 +308,35 @@ function handle(p) {
       f.content = typeof body === "string" ? body : JSON.stringify(body);
       return json(200, { Id: f.id, Path: f.path });
     }
+  }
+  if (src === "sharepointonline" && op === "GetFileContentByPath") {
+    if (params.get("spDown")) return json(503, { error: { message: "simulated SharePoint outage" } });
+    // The site and path arrive encoded in the URL; match the file whose site and path both appear in it.
+    const url = spDecoded(p.url);
+    const key = spKeyIn(url);
+    S.spReads = (S.spReads || []).concat(url);
+    return key ? fileResponse(spFiles.get(key)) : json(404, { status: 404, message: "File not found" });
+  }
+  // The Company admin's save: look the file up by path, then update it by id (or create it).
+  if (src === "sharepointonline" && op === "GetFileMetadataByPath") {
+    if (params.get("spDown")) return json(503, { error: { message: "simulated SharePoint outage" } });
+    const key = spKeyIn(spDecoded(p.url));
+    if (!key) return json(404, { status: 404, message: "File not found" });
+    const id = "sp-" + ([...spIds.values()].indexOf(key) + 1 || spIds.size + 1);
+    spIds.set(id, key);
+    return json(200, { Id: id, Name: key.split("/").pop(), Path: key.split("|")[1], IsFolder: false });
+  }
+  if (src === "sharepointonline" && op === "UpdateFile") {
+    const id = [...spIds.keys()].find((x) => spDecoded(p.url).includes("/files/" + x));
+    if (!id) return json(404, { message: "File not found" });
+    spFiles.set(spIds.get(id), typeof body === "string" ? body : JSON.stringify(body));
+    return json(200, { Id: id });
+  }
+  if (src === "sharepointonline" && op === "CreateFile") {
+    const url = spDecoded(p.url), site = [LOC.microsoft.site, LOC.contoso.site].find((x) => url.includes(x));
+    if (!site) return json(404, { message: "Site not found" });
+    spFiles.set(site + "|" + (q.folderPath || "") + "/" + q.name, typeof body === "string" ? body : JSON.stringify(body));
+    return json(200, { Id: "sp-new", Name: q.name });
   }
   if (src === "microsoftforms") {
     if (S.fail.forms) return json(500, { error: { message: "simulated forms outage" } });
@@ -401,7 +458,7 @@ export async function go(app, label) {
 export const navLabels = async (app) =>
   (await app.getByRole("navigation", { name: "Main" }).getByRole("link").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") || ""))).map((l) => l.replace(/, new features$/, ""));
 /** Snapshot of the page's mocked connectors (window.__e2e). */
-export const state = (page) => page.evaluate(() => ({ version: window.__e2e.version, events: window.__e2e.events || [], calls: window.__e2e.calls, emails: window.__e2e.emails, agent: window.__e2e.agent, files: Object.fromEntries([...window.__e2e.files.entries()].map(([k, v]) => [k, v.content])) }));
+export const state = (page) => page.evaluate(() => ({ version: window.__e2e.version, events: window.__e2e.events || [], calls: window.__e2e.calls, emails: window.__e2e.emails, agent: window.__e2e.agent, files: Object.fromEntries([...window.__e2e.files.entries()].map(([k, v]) => [k, v.content])), sharePoint: Object.fromEntries(window.__e2e.spFiles) }));
 /** Waits until pred(state) holds, re-checking on each change to the mocks (window.__e2e.version), not on a timer. */
 export const waitFor = async (page, pred, what, ms = 60000) => {
   const end = Date.now() + ms;
@@ -485,6 +542,8 @@ export function createRun(h, spec, only = "") {
         } catch {}
       }, DISCLOSURE_IDS);
     }
+    // SharePoint files seeded before the app loads ({ "site|path": text }), read by the host page's mock library.
+    if (opts.sharePoint) await ctx.addInitScript((files) => { window.__e2eSharePoint = files; }, opts.sharePoint);
     const page = await ctx.newPage();
     page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`[${current}] ${m.text().slice(0, 300)}`); });
     page.on("pageerror", (e) => consoleErrors.push(`[${current}] pageerror ${String(e).slice(0, 300)}`));

@@ -1,4 +1,5 @@
 export const covers = [
+  "src/lib/company-model/**",
   "src/lib/ranks.ts",
   "src/lib/leadership.ts",
   "src/lib/crawler-sheet.ts",
@@ -18,9 +19,10 @@ export const covers = [
   "src/pages/handbook.tsx",
   "src/lib/handbook-content.ts",
   "src/lib/theme-guide.ts",
+  "src/lib/party-overview.ts",
 ];
 
-export async function steps({ step, check, open, go, partyReady, state, OUT }) {
+export async function steps({ step, check, open, go, partyReady, state, OUT, LOAD_MS }) {
 await step("Leadership: lead this week, Model · Coach · Care per person, Connect prep", async () => {
   const { app, page, ctx } = await open("?variant=raw");
   await partyReady(app);
@@ -93,5 +95,43 @@ await step("Leadership tools: coaching, decision check, care check, your leaders
   await n.app.getByText("Add your own strengths to see this").waitFor({ timeout: 10000 });
   check(true, "asks the manager to add themselves first");
   await n.ctx.close();
+});
+
+await step("Leadership under the test company: its Principles and Proficiencies on screen", async () => {
+  // Expected words come from tests/fixtures/company/test-company.company.json; Priya's order is worked by
+  // hand from her ranks (Woo #1 = 4, Communication to Analytical #2–5 = 3, Positivity to Focus #6–10 = 2):
+  // Set direction 10, Serve customers 9, Speak plainly 5, Grow people 2, Get results 2.
+  const MICROSOFT = /Create clarity|Generate energy|Deliver success|Synthesize the complex|Tenaciously pursue/;
+  const { app, ctx } = await open("?variant=raw&company=test-company");
+  await partyReady(app);
+  const lead = app.locator("#lead-this-week");
+  await lead.getByRole("button", { name: "Show 2 more principles" }).click();
+  const party = lead.getByRole("list", { name: "Leadership principles", exact: true });
+  const pt = await party.innerText();
+  check(["Set direction", "Grow people", "Get results", "Speak plainly", "Serve customers"].every((p) => pt.includes(p)), "the Party shows the test company's five Principles");
+  check(["Paint the picture", "Choose what matters", "Give useful feedback", "Follow through", "Listen to customers", "Reach across groups"].every((p) => pt.includes(p)), "each with its own Proficiencies");
+  const flat = party.locator(":scope > li").filter({ hasText: /^Speak plainly/ });
+  check(/Carried by:/.test(await flat.innerText()), "the flat Principle shows its carriers with no Proficiency layer");
+  check(!MICROSOFT.test(await lead.innerText()), "no Microsoft Principle or Proficiency in Lead this week");
+
+  await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
+  const mine = app.locator("section[aria-labelledby=mcc-heading]");
+  await mine.waitFor({ timeout: LOAD_MS });
+  check(await mine.getByText("Strongest principle: set direction").isVisible(), "Priya's Strongest principle comes from the test company");
+  const rows = mine.getByRole("list", { name: "Priya's principles" }).locator(":scope > li");
+  const first = await rows.allInnerTexts();
+  check(first.length === 3 && first[0].startsWith("Set direction") && first[1].startsWith("Serve customers") && first[2].startsWith("Speak plainly"), `her three strongest first: ${first.map((t) => t.split("\n")[0]).join(", ")}`);
+  check(/Choose what matters \(Analytical, Focus\)/.test(first[0]) && /Reach across groups \(Woo, Positivity\)/.test(first[1]), "with the Proficiencies her Themes carry");
+  check(/Carried by Communication, Command/.test(first[2]), "and the flat Principle's Themes she has");
+  await mine.getByRole("button", { name: "Show 2 more principles" }).click();
+  check((await rows.count()) === 5, "the other two on expand");
+  check(!MICROSOFT.test(await mine.innerText()), "no Microsoft Principle or Proficiency in Lead Priya");
+
+  await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
+  const book = app.getByRole("list", { name: "Principles and what carries them" });
+  await book.waitFor({ timeout: LOAD_MS });
+  const bt = await book.innerText();
+  check(/Speak plainly\s+Command, Self-Assurance, Communication, Significance/.test(bt) && bt.includes("Keep improving"), "the handbook lists the flat Principle's Themes and the others' Proficiencies");
+  await ctx.close();
 });
 }

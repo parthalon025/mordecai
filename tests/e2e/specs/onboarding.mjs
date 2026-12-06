@@ -8,9 +8,88 @@ export const covers = [
   "src/lib/versions.ts",
   "src/pages/not-found.tsx",
   "src/lib/store.ts",
+  "src/lib/company-store.ts",
+  "src/hooks/use-company.ts",
+  "src/components/strengths/company-setup.tsx",
 ];
 
-export async function steps({ step, check, open, partyReady, state, waitFor, settled, OUT, LOAD_MS }) {
+const SETTINGS = "/Team Strengths Tracker/team-settings.json";
+const LAST_GOOD = "/Team Strengths Tracker/company-file.json";
+// The same locations the harness's mocked SharePoint serves (tests/e2e/harness.mjs COMPANY_LOCATIONS).
+const MICROSOFT = { site: "https://microsoft.sharepoint.com/sites/mordecai", path: "/Shared Documents/microsoft.company.json" };
+const CONTOSO = { site: "https://contoso.sharepoint.com/sites/leadership", path: "/Shared Documents/Mordecai/company.json" };
+const spRead = (s, loc) => s.calls.some((c) => c.src === "sharepointonline" && c.op === "GetFileContentByPath" && decodeURIComponent(decodeURIComponent(c.url)).includes(loc.path));
+
+export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, OUT, LOAD_MS }) {
+await step("Company setup screen: a new Manager with no company file", async () => {
+  const { app, page, ctx } = await open("?variant=raw&firstRun=1&noRoster=1&companyAt=contoso");
+  const h = app.getByRole("heading", { name: "Set up your company file", level: 1 });
+  await h.waitFor({ timeout: LOAD_MS });
+  check(!(await app.getByRole("navigation", { name: "Main" }).count()), "no screen of the app shows before a company file loads");
+  check(await app.getByText("Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.").isVisible(), "names what's missing");
+  const steps = await app.getByRole("list", { name: "Steps for your Company admin" }).innerText();
+  check(/give Managers Read, not Edit or Contribute/.test(steps) && /only owner/.test(steps), "guided steps give Managers read access only");
+  check(/doesn't let apps create sites or set permissions/.test(await app.getByRole("main").innerText()), "explains why setup is by hand (data policy)");
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await shot(page, `company-setup-${width}`);
+    check(await app.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth), `no sideways scroll at ${width}px`);
+  }
+  await app.getByLabel("Site link").fill("contoso.sharepoint.com");
+  await app.getByLabel("File path").fill(CONTOSO.path);
+  await app.getByRole("button", { name: "Load company file" }).click();
+  await app.getByText("Paste the site's link, like https://contoso.sharepoint.com/sites/your-site.").waitFor({ timeout: 10000 });
+  check(!(await state(page)).files[SETTINGS], "a wrong site link is refused in plain words, and nothing is saved");
+  await app.getByLabel("Site link").fill(CONTOSO.site);
+  await app.getByRole("button", { name: "Load company file" }).click();
+  await app.getByRole("dialog", { name: /Welcome to Mordecai\b/ }).waitFor({ timeout: LOAD_MS });
+  check(true, "with the location entered, the app starts (the first-time walkthrough opens)");
+  const s = await state(page);
+  const settings = JSON.parse(s.files[SETTINGS] || "{}");
+  check(settings.company?.site === CONTOSO.site && settings.company?.path === CONTOSO.path, "the location is recorded once in the Manager's settings");
+  check(spRead(s, CONTOSO), "the company file was read from SharePoint");
+  check(!s.calls.some((c) => c.src === "sharepointonline" && c.op !== "GetFileContentByPath"), "nothing but a read ever goes to SharePoint");
+  check(!!s.files[LAST_GOOD] && JSON.parse(s.files[LAST_GOOD]).format === "<product>.company/1", "the last good copy is kept in the Manager's own folder");
+  await ctx.close();
+});
+
+await step("Company file on first run: an existing Microsoft Manager sees no change", async () => {
+  const { app, page, ctx } = await open("?variant=raw&beforeCompany=1");
+  await partyReady(app);
+  check(!(await app.getByRole("heading", { name: "Set up your company file" }).count()), "no setup screen");
+  await waitFor(page, (s) => !!JSON.parse(s.files[SETTINGS] || "{}").company, "location recorded", 15000);
+  const s = await state(page);
+  const settings = JSON.parse(s.files[SETTINGS]);
+  check(settings.company.site === MICROSOFT.site && settings.company.path === MICROSOFT.path, "pointed to Microsoft's company file, recorded in their settings");
+  check(settings.introCompleted === "2026-10-01" && settings.seenVersion === "1.7.0", "the rest of their settings are untouched");
+  check(spRead(s, MICROSOFT), "Microsoft's file is read from SharePoint");
+  check(JSON.parse(s.files[LAST_GOOD] || "{}").defaultSkin === "dungeon", "its last good copy is kept, with Dungeon as the default Skin");
+  await settled(page);
+  check(!(await app.getByRole("dialog").count()), "no pop-up: nothing changes for them");
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Tactics" }).click();
+  await app.getByRole("heading", { name: "Tactics", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await app.getByRole("tab", { name: "Decision check" }).click();
+  await app.getByText(/One Microsoft/).first().waitFor({ timeout: 15000 });
+  check(true, "Microsoft's model is in use (One Microsoft in decision checks)");
+  await ctx.close();
+  // A later start with SharePoint down: the app starts from the last good copy.
+  const down = await open("?variant=raw&spDown=1&seedLastGood=1");
+  await partyReady(down.app);
+  check(!(await down.app.getByRole("heading", { name: "Set up your company file" }).count()), "SharePoint down: the app starts from the last good copy");
+  await down.ctx.close();
+});
+
+
+await step("First-time walkthrough under the test company: the Manager sees its own Principles", async () => {
+  const { app, ctx } = await open("?variant=raw&firstRun=1&company=test-company");
+  const dlg = app.getByRole("dialog", { name: /Welcome to Mordecai\b/ });
+  await dlg.waitFor({ timeout: LOAD_MS });
+  const text = await dlg.innerText();
+  check(/your company's leadership principles: set direction, grow people, get results, speak plainly and serve customers\./.test(text), "the welcome names the test company's Principles");
+  check(!/Microsoft|create clarity|Model · Coach|circles of impact/i.test(text), "and nothing of Microsoft's model");
+  await ctx.close();
+});
+
 await step("First-time walkthrough: intro, add yourself, party, stage, finish", async () => {
   const w = await open("?variant=raw&firstRun=1");
   const { app, page } = w;
@@ -20,7 +99,7 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
   check(await dlg.getByText(/Turn strengths reports into a playbook/).isVisible(), "intro explains the app");
   check(await dlg.getByText(/saved in your own OneDrive/).isVisible(), "privacy explained up front");
   check(await dlg.getByText("Lead at every level").isVisible() && (await dlg.getByText("Form guilds").isVisible()), "How it works covers leadership and guilds");
-  check(await dlg.getByText(/fuses them with Microsoft's leadership principles/).isVisible(), "How it works explains the CliftonStrengths × Microsoft fusion");
+  check(await dlg.getByText(/fuses them with your company's leadership principles: create clarity, generate energy and deliver success/).isVisible(), "How it works explains the fusion with the company's Principles");
   await settled(page); await page.screenshot({ path: `${OUT}/w1.png` });
   await dlg.getByRole("button", { name: "Get started" }).click();
   const you = app.getByRole("dialog", { name: "You" });
@@ -52,7 +131,7 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
   await waitFor(page, (s) => /"stage":\s*"norming"/.test(s.files["/Team Strengths Tracker/team-settings.json"] || ""), "walkthrough settings saved", 15000).catch(() => {});
   const settings = JSON.parse((await state(page)).files["/Team Strengths Tracker/team-settings.json"] || "{}");
   check(/^\d{4}-\d{2}-\d{2}$/.test(settings.introCompleted || "") && settings.stage === "norming", "completion and stage saved");
-  check(settings.seenVersion === "1.6.0", "walkthrough counts as seeing this version (no extra pop-up)");
+  check(settings.seenVersion === "1.7.0", "walkthrough counts as seeing this version (no extra pop-up)");
   check(!(await app.getByRole("dialog").count()), "walkthrough closed");
   // You and them now works for the manager
   await page.screenshot({ path: `${OUT}/20-after-walkthrough.png` }).catch(() => {});
@@ -96,32 +175,32 @@ await step("What's new pops up once for returning managers", async () => {
   const dlg = app.getByRole("dialog", { name: "What's new in Mordecai" });
   await dlg.waitFor({ timeout: 25000 });
   const dt = await dlg.innerText();
-  check(/You're on v1\.6\.0\. Here's everything since v1\.1\.0/.test(dt), "catches up on every version since the one last used");
+  check(/You're on v1\.7\.0\. Here's everything since v1\.1\.0/.test(dt), "catches up on every version since the one last used");
   const heads = await dlg.getByRole("heading", { level: 3 }).allInnerTexts();
-  check(heads.length === 5 && /v1\.6\.0/.test(heads[0]) && /v1\.5\.0/.test(heads[1]) && /v1\.4\.0/.test(heads[2]) && /v1\.3\.0/.test(heads[3]) && /v1\.2\.0/.test(heads[4]), `lists each missed version and none older (${heads.join(" | ")})`);
+  check(heads.length === 6 && /v1\.7\.0/.test(heads[0]) && /v1\.6\.0/.test(heads[1]) && /v1\.5\.0/.test(heads[2]) && /v1\.4\.0/.test(heads[3]) && /v1\.3\.0/.test(heads[4]) && /v1\.2\.0/.test(heads[5]), `lists each missed version and none older (${heads.join(" | ")})`);
   check(dt.indexOf("v1.4.0") < dt.indexOf("v1.3.0") && dt.indexOf("v1.3.0") < dt.indexOf("v1.2.0"), "newest first");
   check(await dlg.getByText("Loot boxes from Gestalt").isVisible() && (await dlg.getByText("Flex for every crawler").isVisible()), "features from each version");
   await dlg.getByRole("button", { name: "Back to the dungeon" }).click();
-  await waitFor(page, (st) => { const x = JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}"); return x.seenVersion === "1.6.0" && x.updatedFrom === "1.1.0" && /^\d{4}-\d{2}-\d{2}$/.test(x.updatedOn || ""); }, "version marked seen");
+  await waitFor(page, (st) => { const x = JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}"); return x.seenVersion === "1.7.0" && x.updatedFrom === "1.1.0" && /^\d{4}-\d{2}-\d{2}$/.test(x.updatedOn || ""); }, "version marked seen");
   check(true, "dismissing saves the version, and where you came from");
   await dlg.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   check(!(await app.getByRole("dialog").count()), "closed");
   const nav = app.getByRole("navigation", { name: "Main" });
   await nav.getByRole("link", { name: /Tactics, new features/ }).waitFor({ timeout: 10000 });
   check(await nav.getByRole("link", { name: /Crawlers, new features/ }).isVisible() && !(await nav.getByRole("link", { name: /Alliances, new features/ }).count()), "nav tags pages with new features, and only those");
-  check(/v1\.6\.0/.test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
+  check(/v1\.7\.0/.test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
-  check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.6.0").first().isVisible()), "from the footer: the current version");
-  await dlg.getByRole("button", { name: /^Raid tree builder/ }).click();
-  await app.getByRole("tab", { name: "Boss Rooms (scenario voting)", selected: true }).waitFor({ timeout: 15000 });
+  check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.7.0").first().isVisible()), "from the footer: the current version");
+  await dlg.getByRole("button", { name: /^Company file/ }).click();
+  await app.getByRole("heading", { name: "Company file", level: 1 }).waitFor({ timeout: 15000 });
   await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
   await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
   check(true, "update cards link to the feature; reopens from the footer");
   const vh = app.locator("section#versions");
   await vh.waitFor();
   const vt = await vh.innerText();
-  check(/you're on v1\.6\.0/i.test(vt) && ["v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"].every((v) => vt.includes(v)), "handbook lists every version");
+  check(/you're on v1\.7\.0/i.test(vt) && ["v1.7.0", "v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"].every((v) => vt.includes(v)), "handbook lists every version");
   await ctx.close();
   const again = await open("?variant=raw");
   await partyReady(again.app);
@@ -134,7 +213,7 @@ await step("What's new pops up once for returning managers", async () => {
   const ld = legacy.app.getByRole("dialog", { name: "What's new in Mordecai" });
   await ld.waitFor({ timeout: 25000 });
   const lt = await ld.innerText();
-  check(lt.includes("v1.6.0") && lt.includes("v1.4.0") && /since v1\.3\.0/.test(lt) && !lt.includes("v1.2.0"), "an old release name maps to its version");
+  check(lt.includes("v1.7.0") && lt.includes("v1.4.0") && /since v1\.3\.0/.test(lt) && !lt.includes("v1.2.0"), "an old release name maps to its version");
   await ld.getByRole("button", { name: "Back to the dungeon" }).click();
   await waitFor(legacy.page, (st) => JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}").updatedFrom === "1.3.0", "legacy update recorded");
   check(true, "update from 1.3.0 recorded");

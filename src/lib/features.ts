@@ -1,13 +1,29 @@
+import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { expectationsFrame, lenses } from "@/lib/leadership";
+import { countWord } from "@/lib/text";
+
 // What Mordecai can do and what it keeps where, in one list. The Tactics and
 // Encounters pages build their tabs from TACTICS_TABS and ENCOUNTER_TABS, and Gestalt's rulebook prints all of it,
-// so adding a feature here is what tells Gestalt about it.
+// so adding a feature here is what tells Gestalt about it. Text that names one of the company's optional
+// parts is a getter, so it follows the Company model the app runs on and says nothing of a part it lacks.
+
+/** The Performance conversation's name for a parenthesis or list ("Connect"), or "" when the company has none. */
+const perfName = () => performanceConversation()?.name ?? "";
+/** "Model · Coach · Care", or "" when the company has no Manager expectations. */
+const frame = () => expectationsFrame();
 
 export const TACTICS_TABS = [
   { id: "staffing", label: "Who should take this?", what: "Who fits a piece of work: natural fit, who to pair them with, a stretch, who'd likely find it draining, fit with their path, and a kickoff brief." },
   { id: "coaching", label: "Coaching", what: "A coaching conversation for one crawler: the stance their readiness calls for, synergies, your flex, and questions about their path." },
   { id: "feedback", label: "Feedback", what: "Feedback that lands for their strengths, how to say it straight, and your flex for them." },
   { id: "friction", label: "Friction", what: "Where two crawlers pull apart, their common ground, talking points, and when to step in." },
-  { id: "decision", label: "Decision check", what: "Questions to ask before a decision (or a shorter set under pressure), checked against Microsoft's culture lenses and the strengths of the crawlers involved." },
+  {
+    id: "decision",
+    label: "Decision check",
+    get what() {
+      return `Questions to ask before a decision (or a shorter set under pressure), checked against ${lenses().length ? "the company's culture lenses and " : ""}the strengths of the crawlers involved.`;
+    },
+  },
   { id: "change", label: "Change", what: "How to roll out a change: who will likely welcome it, who needs the reasons, who needs time, and what each group hears." },
   { id: "care", label: "Care check", what: "Who may need care: strain cues from your private notes, time since your last duel (1:1) or recognition, overdue quest check-ins, and finding their goal hard." },
   { id: "newcomer", label: "New crawler", what: "Welcoming a new crawler: what they add, first duel (1:1) questions, an onboarding buddy and their first 90 days." },
@@ -38,17 +54,20 @@ export const FEATURES: Feature[] = [
     page: "Party",
     path: "/",
     what: "The whole party at a glance, or one guild.",
-    parts: [
-      "This week: what needs you now (upcoming duels from your Outlook calendar, duel notes due, quest check-ins, Connect).",
-      "Connect season: a countdown and readiness for each crawler in the six weeks before your next Connect.",
+    get parts() {
+      const perf = performanceConversation();
+      return [
+      `This week: what needs you now (upcoming duels from your Outlook calendar, duel notes due, quest check-ins${perf ? `, ${perf.name}` : ""}).`,
+      ...(perf ? [`${perf.season}: a countdown and readiness for each crawler in the ${countWord(perf.seasonWeeks)} weeks before your next ${perf.name}.`] : []),
       "Loot boxes (Gestalt's suggestions): every unopened box for the crawlers on screen, by rarity, to claim or toss, plus kept loot for the whole party. With Dungeon extras on, the System announces each box and comments on every claim and toss.",
-      "Lead this week · Model · Coach · Care: a short plan for the week.",
+      `Lead this week${frame() ? ` · ${frame()}` : ""}: a short plan for the week.`,
       "Party strengths, top-5 themes by domain, party members and their classes.",
       "Party insights: overused strengths, blind spots, psychological safety, under pressure, party stage and co-op.",
       "Party alliance synergies: the crawlers whose strengths combine best, with buff, debuff and combo move, and any synergy several crawlers share.",
       "Most common strengths, level (how much of the party has a profile), quest log and stat sheet.",
       "Download or email a PDF of the party overview.",
-    ],
+      ];
+    },
   },
   {
     page: "Encounters",
@@ -79,16 +98,22 @@ export const FEATURES: Feature[] = [
     page: "Crawlers",
     path: "/people",
     what: "Every crawler, and a character sheet for each one.",
-    parts: [
+    get parts() {
+      const perf = performanceConversation();
+      const circles = circlesOfImpact().length;
+      return [
       "Add a crawler by importing their Gallup report PDF or typing their themes; names and emails come from the directory.",
       "Sheet: class, signature themes, all ranked themes, their report in their own words, synergies among their top five themes (buff, debuff and combo move for each pair) and combos with other crawlers.",
-      "Lead: Model · Coach · Care for them, leadership proficiencies, strongest principle, readiness, your flex (You and them) and tactics for them.",
+      `Lead: ${frame() ? `${frame()} for them, ` : ""}leadership proficiencies, strongest principle, readiness, your flex (You and them) and tactics for them.`,
       "Grow: their path, a 90-day campaign in three floors, their quest with check-ins on your calendar, and possible allies.",
-      "Duel: duel (1:1) prep with the next duel from your calendar and questions from their Boss Rooms, private duel notes, follow-ups, recognition by circle of impact, and their private Boss Rooms record.",
-      "Connect: Connect prep across the three circles of impact, Connect dates, and the private adventure log.",
+      `Duel: duel (1:1) prep with the next duel from your calendar and questions from their Boss Rooms, private duel notes, follow-ups, recognition${circles ? " by circle of impact" : ""}, and their private Boss Rooms record.`,
+      perf
+        ? `${perf.name}: ${perf.name} prep${circles ? ` across the ${countWord(circles)} circles of impact` : ""}, ${perf.name} dates, and the private adventure log.`
+        : "Adventure log: the private history of each crawler.",
       "Loot boxes from Gestalt show in Lead (insights, synergies, tactics), Grow (quest and alliance ideas) and Duel (duel questions and recognition ideas).",
       "Email them their character sheet in plain words, with a PDF; their path only if you include it.",
-    ],
+      ];
+    },
   },
   {
     page: "Alliances",
@@ -115,13 +140,24 @@ export const FEATURES: Feature[] = [
   {
     page: "Footer",
     path: "(bottom of every page)",
-    what: "The app's version number, What's new, the Player's handbook and the creator.",
+    what: "The app's version number, What's new, the Player's handbook, the company file and the creator.",
     parts: ["What's new opens by itself after an update and lists every release since the version you last used.", "Pages with new features carry a New tag in the navigation for two weeks after an update."],
+  },
+  {
+    page: "Company file",
+    path: "/company",
+    what: "For the Company admin: the company file, which holds the company's leadership model and the Skins its Managers may use.",
+    parts: [
+      "Open it from its SharePoint location; edit Principles, Proficiencies, Themes, the optional parts and the allowed Skins.",
+      "Draft with Copilot: copy a brief holding your company's own leadership documents, paste Copilot's draft back, and review it here before saving. Mordecai calls no AI itself.",
+      "Every problem is listed in plain words as you edit, the same way every Manager's app checks the file when it loads. A file with problems is never saved.",
+      "Save it back to SharePoint: Managers' apps use it from their next start.",
+    ],
   },
   {
     page: "Player's handbook",
     path: "/handbook",
-    what: "How CliftonStrengths, Microsoft's leadership principles and the dungeon fit together.",
+    what: "How CliftonStrengths, the company's leadership principles and the dungeon fit together.",
     parts: ["The campaign loop, how the rules stack, the glossary, the version history, and this rulebook."],
   },
   {
@@ -167,7 +203,22 @@ export const DATA_FILES: DataFile[] = [
   { name: "guilds.json", holds: "The guilds the manager formed and who is in each.", gestalt: "read" },
   { name: "development-plans.json", holds: "Quests: goal, lead theme, partner, key result, check-in date and status.", gestalt: "read" },
   { name: "report-insights.json", holds: "Text from each crawler's own Gallup report.", gestalt: "read" },
-  { name: "team-settings.json", holds: "Party stage, Connect dates, and app settings.", gestalt: "read", rule: "Use only the party stage and Connect dates." },
+  {
+    name: "team-settings.json",
+    get holds() {
+      return perfName() ? `Party stage, ${perfName()} dates, and app settings.` : "Party stage and app settings.";
+    },
+    gestalt: "read",
+    get rule() {
+      return perfName() ? `Use only the party stage and ${perfName()} dates.` : "Use only the party stage.";
+    },
+  },
+  {
+    name: "company-file.json",
+    holds: "The last good copy of the company file: the company's leadership model, kept so the app starts when SharePoint can't be reached.",
+    gestalt: "read",
+    rule: "Only Mordecai writes it. Never edit it.",
+  },
   {
     name: "gestalt-loot.json",
     holds: "Loot boxes: Gestalt's suggestions for crawlers or the whole party.",

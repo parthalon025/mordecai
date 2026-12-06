@@ -1,6 +1,7 @@
 import { formatDate, type DevelopmentPlan } from "@/lib/development";
 import { lastDate, notesFor, openFollowUps, type PersonNotes } from "@/lib/manager-notes";
 import { daysSince } from "@/lib/playbook";
+import { performanceConversation } from "@/lib/company-model";
 import { dueIn } from "@/lib/text";
 import { firstName, isPartialProfile, type Pairing, type Person } from "@/lib/roster";
 
@@ -39,7 +40,7 @@ export interface WeekItem {
 export interface WeekExtras {
   /** Duels from your calendar (ISO date-times), when it can be read. */
   duels?: Record<string, { last?: string; next?: string }>;
-  /** Connect season: days left, and who still has gaps. */
+  /** Performance season (at Microsoft, Connect season): days left, and who still has gaps. */
   connect?: { daysLeft: number; needPrep: string[] };
   /** Unopened loot boxes from Gestalt for the crawlers on screen, and how many are Legendary. */
   loot?: { fresh: number; legendary: number };
@@ -80,7 +81,8 @@ export function thisWeek(
 ): WeekItem[] {
   const items: WeekItem[] = [];
   const weekEnd = addDays(today, 7);
-  if (extras.connect && extras.connect.needPrep.length) {
+  const perf = performanceConversation();
+  if (perf && extras.connect && extras.connect.needPrep.length) {
     const { daysLeft, needPrep } = extras.connect;
     const n = needPrep.length;
     const who = needPrep.slice(0, 3).map(firstName).join(", ") + (n > 3 ? ` and ${n - 3} more` : "");
@@ -88,7 +90,7 @@ export function thisWeek(
       id: "connect",
       kind: "connect",
       priority: daysLeft <= 7 ? 0 : 1,
-      title: `Connect in ${daysLeft === 0 ? "less than a day" : daysLeft === 1 ? "1 day" : `${daysLeft} days`}: prep ${n === 1 ? "1 crawler" : `${n} crawlers`}`,
+      title: `${perf.name} in ${daysLeft === 0 ? "less than a day" : daysLeft === 1 ? "1 day" : `${daysLeft} days`}: prep ${n === 1 ? "1 crawler" : `${n} crawlers`}`,
       detail: `Gaps for ${who}.`,
       names: needPrep,
       to: "#connect-season",

@@ -2,34 +2,73 @@ import { DOMAIN_NEEDS, PRESSURE_SIGNS, STYLE_HOW, THEME_COACHING, type Style } f
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { weight } from "@/lib/playbook";
 import { DOMAINS, firstName, type Domain, type Pairing, type Person } from "@/lib/roster";
-import { MANAGER_PRACTICES, PRACTICES, naturalPractices, practiceFits } from "@/lib/practices";
+import { COMPANY_MODEL, circlesOfImpact, fromModel, performanceConversation, type Circle, type Principle } from "@/lib/company-model";
+import { naturalPractices } from "@/lib/practices";
 import { circleName, pathById, pathName, type PathId } from "@/lib/paths";
-import { isNatural } from "@/lib/ranks";
+import { FIT_TOP, isNatural } from "@/lib/ranks";
+import { countWord } from "@/lib/text";
 
-// Leadership layer for managers at Microsoft: Model · Coach · Care, the
-// leadership principles (create clarity, generate energy, deliver success),
-// the three circles of impact used in Connect conversations, and "keep doing /
-// rethink" feedback. The practices behind each prompt draw on established
+// Leadership layer for managers: the company's Manager expectations (at
+// Microsoft, Model · Coach · Care), its leadership principles, the circles of
+// impact used in Performance conversation prep, and "keep doing / rethink"
+// feedback. The Company model holds the company's own parts; this module holds
+// the coaching around them. The practices behind each prompt draw on established
 // leadership, coaching, motivation, decision and wellbeing research. Prompts
 // describe how people tend to work, never their performance.
 
 const rankOf = (p: Person, theme: string) => p.themes.find((t) => t.theme === theme)?.rank;
 const lead = (p: Person): Domain => p.dominantDomains[0] ?? p.themes[0]?.domain ?? "Strategic Thinking";
+// The optional parts are read from the Company model when they're needed, never copied at load, so they
+// follow whichever company's model the app runs on.
+const expectations = () => COMPANY_MODEL.managerExpectations ?? [];
+const referral = () => COMPANY_MODEL.supportReferral;
 
-export const CARES_LINE =
-  "Point them to Microsoft CARES for free, confidential counseling and support, for them and their family. Listen and help; don't diagnose.";
+/** The company's Support referral line, or "" when it has none. */
+export const referralLine = () => referral()?.line ?? "";
 export const URGENT_LINE = "If someone may be in danger, contact local emergency services right away.";
 
-/* ---------- Model · Coach · Care ---------- */
+/* ---------- Manager expectations (Model · Coach · Care) ---------- */
 
-export type Pillar = "model" | "coach" | "care";
+/** A Manager expectation's id, from the Company model. */
+export type Pillar = string;
 
-/** Model · Coach · Care, each with its three formal practices. */
-export const PILLARS: { id: Pillar; label: string; ask: string }[] = (["model", "coach", "care"] as Pillar[]).map((id) => ({
-  id,
-  label: id.charAt(0).toUpperCase() + id.slice(1),
-  ask: MANAGER_PRACTICES[id].map((x) => x.label).join(" · "),
-}));
+export interface PillarMeta {
+  id: Pillar;
+  label: string;
+  /** Its formal practices, joined: "Live the culture · Embody the values · …". */
+  ask: string;
+  practices: { label: string; how: string }[];
+}
+
+/** The company's Manager expectations, each with its formal practices; none when it has none. */
+export function pillars(): PillarMeta[] {
+  return expectations().map((x) => ({ id: x.id, label: x.label, ask: x.practices.map((p) => p.label).join(" · "), practices: x.practices }));
+}
+
+/** The Manager expectations as one frame, "Model · Coach · Care"; "" when the company has none. */
+export function expectationsFrame(): string {
+  return expectations()
+    .map((x) => x.label)
+    .join(" · ");
+}
+
+export interface LeadColumn<T> {
+  id: string;
+  label: string;
+  ask: string;
+  lines: T[];
+}
+
+/**
+ * The columns Lead this week and Lead on each crawler show: one per Manager expectation with its lines,
+ * or, when the company has none (or none the lines are written for), one neutral "This week" column with every line.
+ */
+export function leadColumns<T>(m: object): LeadColumn<T>[] {
+  const framed = pillars().map((p) => ({ id: p.id, label: p.label, ask: p.ask, lines: pillarLines<T>(m, p.id) }));
+  if (framed.some((c) => c.lines.length)) return framed;
+  const all = Object.values(m).flatMap((v) => (Array.isArray(v) ? (v as T[]) : []));
+  return [{ id: "week", label: "This week", ask: "", lines: all }];
+}
 
 /** What each crawler most needs to see you do, by the domain they lead with. */
 const MODEL_FOR: Record<Domain, string[]> = {
@@ -137,6 +176,12 @@ export interface PersonMcc {
   style: Style;
 }
 
+/** The lines under one Manager expectation, by its id; none when there are none for it. */
+export function pillarLines<T>(m: object, pillar: Pillar): T[] {
+  const lines = (m as Record<string, unknown>)[pillar];
+  return Array.isArray(lines) ? (lines as T[]) : [];
+}
+
 export function mccForPerson(p: Person, readiness: Readiness | "", recognizeHow: string, path: PathId | null = null): PersonMcc {
   const d = lead(p);
   const top = p.themes.filter((t) => isNatural(t.rank));
@@ -175,69 +220,42 @@ export function mccForPerson(p: Person, readiness: Readiness | "", recognizeHow:
   };
 }
 
-/* ---------- Leadership principles: clarity, energy, success ---------- */
+/* ---------- Leadership principles ---------- */
 
-export type PrincipleId = "clarity" | "energy" | "success";
+/** The company's Principles, in order. */
+export const PRINCIPLES: Principle[] = fromModel((m) => m.principles);
 
-/** Every theme behind a principle's three practices. */
-function principleThemes(id: PrincipleId): string[] {
-  return [...new Set(PRACTICES.filter((p) => p.principle === id).flatMap((p) => p.themes))];
+/** How strongly someone's known top 10 carries each principle: the sum of its practices, by principle id. */
+export function principleScores(p: Person): Record<string, number> {
+  return COMPANY_MODEL.principleScores(p);
 }
 
-export const PRINCIPLES: { id: PrincipleId; label: string; themes: string[]; light: string; personAsk: string }[] = [
-  {
-    id: "clarity",
-    label: "Create clarity",
-    themes: principleThemes("clarity"),
-    light: "Before work starts, write down the goal, why it matters and what done looks like. Ask each person to say it back in their own words.",
-    personAsk: "Ask them to turn a messy problem into a one-page plan the party can follow.",
-  },
-  {
-    id: "energy",
-    label: "Generate energy",
-    themes: principleThemes("energy"),
-    light: "Open each battle (meeting) with a recent win, connect the work to customers and mission, and recognize effort publicly.",
-    personAsk: "Ask them to kick off the next push and rally people around it.",
-  },
-  {
-    id: "success",
-    label: "Deliver success",
-    themes: principleThemes("success"),
-    light: "Agree one owner and date per action, review progress weekly, and remove one blocker every week.",
-    personAsk: "Ask them to own delivery of one outcome end to end, with the party's milestones.",
-  },
-];
-
-/** How strongly someone's known top 10 carries each principle: the sum of its three practices. */
-export function principleScores(p: Person): Record<PrincipleId, number> {
-  const out: Record<PrincipleId, number> = { clarity: 0, energy: 0, success: 0 };
-  for (const f of practiceFits(p)) out[f.practice.principle] += f.score;
-  return out;
+/** The id of the principle a person most naturally brings (their Strongest principle). */
+export function bringsPrinciple(p: Person): string | null {
+  return COMPANY_MODEL.strongestPrinciple(p)?.id ?? null;
 }
 
-/** The principle a person most naturally brings. */
-export function bringsPrinciple(p: Person): PrincipleId | null {
-  const s = principleScores(p);
-  const best = PRINCIPLES.reduce((m, pr) => (s[pr.id] > s[m.id] ? pr : m), PRINCIPLES[0]!);
-  return s[best.id] > 0 ? best.id : null;
-}
-
-export function teamPrinciples(people: Person[]) {
-  const totals = Object.fromEntries(PRINCIPLES.map((pr) => [pr.id, 0])) as Record<PrincipleId, number>;
-  const champions = Object.fromEntries(PRINCIPLES.map((pr) => [pr.id, [] as Person[]])) as Record<PrincipleId, Person[]>;
+/**
+ * How a Party's leadership spreads over the Principles: each Principle's share of the Party's summed
+ * Principle scores, the Crawlers whose Strongest principle each one is, and the id of the Principle the
+ * Party carries least.
+ */
+export function principleShares(people: Person[]) {
+  const totals: Record<string, number> = Object.fromEntries(PRINCIPLES.map((pr) => [pr.id, 0]));
+  const champions: Record<string, Person[]> = Object.fromEntries(PRINCIPLES.map((pr) => [pr.id, [] as Person[]]));
   for (const p of people) {
     const s = principleScores(p);
-    for (const pr of PRINCIPLES) totals[pr.id] += s[pr.id];
+    for (const pr of PRINCIPLES) totals[pr.id] += s[pr.id]!;
     const b = bringsPrinciple(p);
-    if (b) champions[b].push(p);
+    if (b) champions[b]!.push(p);
   }
   const sum = Object.values(totals).reduce((a, b) => a + b, 0) || 1;
-  const share = Object.fromEntries(PRINCIPLES.map((pr) => [pr.id, totals[pr.id] / sum])) as Record<PrincipleId, number>;
-  const lightest = PRINCIPLES.reduce((m, pr) => (share[pr.id] < share[m.id] ? pr : m), PRINCIPLES[0]!).id;
+  const share: Record<string, number> = Object.fromEntries(PRINCIPLES.map((pr) => [pr.id, totals[pr.id]! / sum]));
+  const lightest = PRINCIPLES.reduce((m, pr) => (share[pr.id]! < share[m.id]! ? pr : m), PRINCIPLES[0]!).id;
   return { share, champions, lightest };
 }
 
-/* ---------- Connect prep: three circles of impact ---------- */
+/* ---------- Performance conversation prep: circles of impact ---------- */
 
 const INDIVIDUAL_BY_DOMAIN: Record<Domain, string> = {
   Executing: "What did they deliver, and what customer or business outcome did it drive?",
@@ -246,51 +264,41 @@ const INDIVIDUAL_BY_DOMAIN: Record<Domain, string> = {
   "Strategic Thinking": "Which insight, plan or analysis changed a decision?",
 };
 
-const CONTRIBUTE_THEMES = ["Developer", "Includer", "Arranger", "Individualization", "Relator", "Empathy", "Maximizer", "Positivity"];
-const BUILD_ON_THEMES = ["Input", "Learner", "Connectedness", "Context", "Adaptability", "Arranger", "Intellection", "Strategic"];
-
 export interface ConnectPrep {
-  circles: { id: "solo" | "assist" | "combo"; title: string; prompts: string[] }[];
+  circles: { id: string; title: string; prompts: string[] }[];
   questions: string[];
 }
 
 export function connectPrep(p: Person, pairings: Pairing[], path?: PathId | null): ConnectPrep {
   const first = firstName(p.name);
   const d = lead(p);
-  const helpThemes = CONTRIBUTE_THEMES.filter((t) => (rankOf(p, t) ?? 99) <= 10);
-  const buildThemes = BUILD_ON_THEMES.filter((t) => (rankOf(p, t) ?? 99) <= 10);
   const partners = pairings
     .filter((h) => h.status === "active" && h.names.includes(p.name))
     .flatMap((h) => h.names.filter((n) => n !== p.name));
   const top = p.themes.filter((t) => t.rank <= 3).map((t) => t.theme);
-  return {
-    circles: [
-      {
-        id: "solo",
-        title: circleName("solo"),
-        prompts: [INDIVIDUAL_BY_DOMAIN[d], top.length ? `Where did ${top.join(", ")} show up in the results?` : "Which strengths showed up in the results?"],
-      },
-      {
-        id: "assist",
-        title: circleName("assist"),
-        prompts: [
+  const prompts = (c: Circle): string[] => {
+    const themes = c.themes.filter((t) => (rankOf(p, t) ?? 99) <= FIT_TOP);
+    switch (c.focus) {
+      case "own":
+        return [INDIVIDUAL_BY_DOMAIN[d], top.length ? `Where did ${top.join(", ")} show up in the results?` : "Which strengths showed up in the results?"];
+      case "others":
+        return [
           partners.length ? `How did ${first} help ${partners.join(", ")} succeed in their alliance?` : `Whose success did ${first} help with this period?`,
-          helpThemes.length
-            ? `${helpThemes.slice(0, 2).join(" and ")} often ${helpThemes.length > 1 ? "show" : "shows"} up as mentoring, unblocking or connecting people. Look for examples.`
+          themes.length
+            ? `${themes.slice(0, 2).join(" and ")} often ${themes.length > 1 ? "show" : "shows"} up as mentoring, unblocking or connecting people. Look for examples.`
             : "Look for mentoring, unblocking and knowledge sharing that others benefited from.",
-        ],
-      },
-      {
-        id: "combo",
-        title: circleName("combo"),
-        prompts: [
+        ];
+      case "reuse":
+        return [
           "What did they reuse, adapt or build on instead of starting from scratch?",
-          buildThemes.length
-            ? `${buildThemes.slice(0, 2).join(" and ")} ${buildThemes.length > 1 ? "tend" : "tends"} to find and build on what already exists. Ask where that saved time.`
+          themes.length
+            ? `${themes.slice(0, 2).join(" and ")} ${themes.length > 1 ? "tend" : "tends"} to find and build on what already exists. Ask where that saved time.`
             : "Ask whose ideas or work made their results possible.",
-        ],
-      },
-    ],
+        ];
+    }
+  };
+  return {
+    circles: circlesOfImpact().map((c) => ({ id: c.id, title: circleName(c.id), prompts: prompts(c) })),
     questions: [
       "What are you most proud of since we last talked?",
       "Who helped you, and whose success did you help?",
@@ -299,6 +307,39 @@ export function connectPrep(p: Person, pairings: Pairing[], path?: PathId | null
       pathById(path)?.reflect[0] ?? "Which kind of leadership do you want to grow next: deeper expertise, leading a group, or managing people?",
       "What should I keep doing, and what should I rethink, to support you?",
     ],
+  };
+}
+
+/** The words around Performance conversation prep for one Crawler, under the company's names. */
+export interface PrepWords {
+  /** "Connect prep". */
+  title: string;
+  /** "three circles of impact", or "" when the company has none. */
+  circles: string;
+  emailTitle: string;
+  emailSubject: string;
+  emailHeading: string;
+  emailSubtitle: string;
+  footer: string;
+}
+
+/** Null when the company has no Performance conversation: then there's no prep to show. */
+export function prepWords(p: Person): PrepWords | null {
+  const perf = performanceConversation();
+  if (!perf) return null;
+  const n = circlesOfImpact().length;
+  const circles = n ? `${countWord(n)} circles of impact` : "";
+  const title = `${perf.name} prep`;
+  return {
+    title,
+    circles,
+    emailTitle: `Email yourself the ${title} for ${firstName(p.name)}`,
+    emailSubject: `${title}: ${p.name}`,
+    emailHeading: `${title} · ${p.name}`,
+    emailSubtitle: circles ? circles.charAt(0).toUpperCase() + circles.slice(1) : "Prompts and questions",
+    footer: `Use alongside their own ${perf.name}. These prompts help you find evidence and ask good questions; they don't rate anyone.${
+      n ? " Recognition counts are private and stay out of the email." : ""
+    }`,
   };
 }
 
@@ -406,14 +447,10 @@ export const DECISION_STEPS = [
   "Whose point of view haven't we heard: customers, partners, the people doing the work?",
 ];
 
-/** Microsoft's culture as a final check on a decision. */
-export const LENSES = [
-  { label: "Customer obsessed", text: "Which customer outcome changes, and how will we see it?" },
-  { label: "Diverse and inclusive", text: "Whose perspective is missing? Ask for dissent before the decision hardens." },
-  { label: "One Microsoft", text: "Which other groups does this touch, and who should hear it from us first?" },
-  { label: "Growth mindset", text: "What will we learn, and what would make us change course?" },
-  { label: "Security and quality", text: "What could this put at risk, and who should check it?" },
-];
+/** The company's culture and values as a final check on a decision; none when it has none. */
+export function lenses(): { label: string; text: string }[] {
+  return COMPANY_MODEL.cultureAndValues?.lenses ?? [];
+}
 
 export const UNDER_PRESSURE = [
   "Observe: what's actually happening, beyond what we fear?",
@@ -462,36 +499,23 @@ export const ENERGY_PRACTICES = [
   { area: "Purpose", practice: "Connect the work to customers and to what each person cares about." },
 ];
 
-export const CARE_STEPS = [
-  "Ask privately: \"How are you doing, really?\" Then listen without fixing.",
-  "Ask what would help, and adjust workload, deadlines or priorities where you can.",
-  "Follow up within a week, and keep what they share confidential.",
-  CARES_LINE,
-  URGENT_LINE,
-];
+/** How to check in on someone who's struggling, with the company's Support referral when it has one. */
+export function careSteps(): string[] {
+  return [
+    "Ask privately: \"How are you doing, really?\" Then listen without fixing.",
+    "Ask what would help, and adjust workload, deadlines or priorities where you can.",
+    "Follow up within a week, and keep what they share confidential.",
+    ...(referralLine() ? [referralLine()] : []),
+    URGENT_LINE,
+  ];
+}
 
 /* ---------- Your leadership (the manager's own strengths) ---------- */
 
-const PILLAR_THEMES: Record<Pillar, string[]> = {
-  model: ["Responsibility", "Belief", "Consistency", "Discipline", "Command", "Self-Assurance", "Achiever", "Significance"],
-  coach: ["Developer", "Individualization", "Maximizer", "Learner", "Arranger", "Strategic", "Futuristic", "Ideation"],
-  care: ["Empathy", "Harmony", "Includer", "Relator", "Positivity", "Connectedness", "Adaptability", "Woo"],
-};
-
-const PILLAR_PLAN: Record<Pillar, string> = {
-  model: "Pick one behavior you want the party to copy this month, and do it visibly every week.",
-  coach: "Put one coaching question on every duel (1:1) agenda, and let them answer before you advise.",
-  care: "Block 10 minutes a week to check how each person is doing, not just what they're doing.",
-};
-
-export const LEADER_CHECKS = [
-  { label: "Create clarity", text: "Could each crawler say the outcome, owner and date for their top priority?" },
-  { label: "Generate energy", text: "Did each crawler hear why their work matters, and did you thank someone for helping another succeed?" },
-  { label: "Deliver success", text: "Did you remove one blocker, especially one that crosses a boundary?" },
-  { label: "Model", text: "Did you act on respect, integrity and accountability, especially under pressure?" },
-  { label: "Coach", text: "Did you ask \"What would you do?\" before giving your answer?" },
-  { label: "Care", text: "Did you adapt one thing to a crawler's strengths or to what they want next?" },
-];
+/** The weekly self-check: one question per principle, then one per Manager expectation. */
+export function leaderChecks(): { label: string; text: string }[] {
+  return [...COMPANY_MODEL.principles.map((p) => ({ label: p.label, text: p.check })), ...expectations().map((x) => ({ label: x.label, text: x.check }))];
+}
 
 /** Staying a player-coach without becoming the bottleneck. */
 export const PLAYER_COACH = [
@@ -502,7 +526,8 @@ export const PLAYER_COACH = [
 
 /* ---------- Tensions every leader balances ---------- */
 
-export const TENSIONS: { label: string; pull: string[]; risk: string; move: string }[] = [
+/** `circles`: the move ends by naming the company's circles of impact, when it has them. */
+export const TENSIONS: { label: string; pull: string[]; risk: string; move: string; circles?: boolean }[] = [
   {
     label: "Empowerment vs. accountability",
     pull: ["Achiever", "Responsibility", "Focus", "Discipline", "Maximizer", "Restorative"],
@@ -531,7 +556,8 @@ export const TENSIONS: { label: string; pull: string[]; risk: string; move: stri
     label: "Your own impact vs. enabling others",
     pull: ["Competition", "Significance", "Achiever", "Self-Assurance"],
     risk: "may pull you toward winning it yourself",
-    move: "Keep a credible personal contribution, and invest in reusable work, mentoring and others' success. Solo, Assist and Combo all count.",
+    move: "Keep a credible personal contribution, and invest in reusable work, mentoring and others' success.",
+    circles: true,
   },
   {
     label: "Technical depth vs. leading the organization",
@@ -543,9 +569,16 @@ export const TENSIONS: { label: string; pull: string[]; risk: string; move: stri
     label: "Optimism vs. realism",
     pull: ["Positivity", "Futuristic", "Woo", "Belief", "Activator"],
     risk: "may lead you to play down constraints",
-    move: "Generate energy by making progress possible, not by downplaying constraints or holding back bad news.",
+    move: "Build energy by making progress possible, not by downplaying constraints or holding back bad news.",
   },
 ];
+
+/** A tension's move, naming the company's circles of impact where it counts them ("Solo, Assist and Combo all count."). */
+function moveOf(t: (typeof TENSIONS)[number]): string {
+  const games = circlesOfImpact().map((c) => c.game);
+  if (!t.circles || !games.length) return t.move;
+  return `${t.move} ${games.length < 2 ? games[0] : `${games.slice(0, -1).join(", ")} and ${games[games.length - 1]}`} all count.`;
+}
 
 /** The tensions your own known top 10 pulls on most; the two most common ones when none show. */
 export function myTensions(me: Person | undefined, max = 3): { label: string; text: string; move: string; mine: boolean }[] {
@@ -563,12 +596,12 @@ export function myTensions(me: Person | undefined, max = 3): { label: string; te
     const x = pool.shift()!;
     const cite = [...x.hits].sort((a, b) => Number(used.has(a.theme)) - Number(used.has(b.theme)) || a.rank - b.rank).slice(0, 2);
     cite.forEach((h) => used.add(h.theme));
-    mine.push({ label: x.t.label, text: `Your ${cite.map((h) => h.theme).join(" and ")} ${x.t.risk}.`, move: x.t.move, mine: true });
+    mine.push({ label: x.t.label, text: `Your ${cite.map((h) => h.theme).join(" and ")} ${x.t.risk}.`, move: moveOf(x.t), mine: true });
   }
   if (mine.length >= 2) return mine;
   const fill = TENSIONS.filter((t) => !mine.some((m) => m.label === t.label))
     .slice(0, 2 - mine.length)
-    .map((t) => ({ label: t.label, text: "Common for every manager.", move: t.move, mine: false }));
+    .map((t) => ({ label: t.label, text: "Common for every manager.", move: moveOf(t), mine: false }));
   return [...mine, ...fill];
 }
 
@@ -617,15 +650,15 @@ export function ownLoad(me: Person | undefined): string[] {
     "Supporting people through uncertainty while making hard calls is heavy. Talk it through with your manager or a peer.",
     ...(d ? [SELF_PRESSURE[d]] : []),
     "Kindness and clear expectations go together; caring doesn't mean carrying it all.",
-    "Microsoft CARES offers free, confidential support to managers too.",
+    ...(referral() ? [`${referral()!.program} offers free, confidential support to managers too.`] : []),
   ];
 }
 
 export function leaderProfile(me: Person) {
   const top10 = me.themes.filter((t) => t.rank <= 10);
-  const pillars = (Object.keys(PILLAR_THEMES) as Pillar[]).map((id) => {
-    const natural = top10.filter((t) => PILLAR_THEMES[id].includes(t.theme)).map((t) => t.theme);
-    return { id, natural, plan: PILLAR_PLAN[id] };
+  const pillars = expectations().map((x) => {
+    const natural = top10.filter((t) => x.themes.includes(t.theme)).map((t) => t.theme);
+    return { id: x.id, natural, plan: x.plan };
   });
   const principle = bringsPrinciple(me);
   const d = lead(me);
@@ -691,6 +724,11 @@ export function teamMcc(x: TeamMccInput): Record<Pillar, string[]> {
     const who = x.needPathNames?.length ? whoList(x.needPathNames) : x.needPath === 1 ? "1 crawler" : `${x.needPath} crawlers`;
     care.push(`Ask ${who} what they want next: Specialist (deeper expertise), Leader (informal leadership) or Guide (people management).`);
   }
-  care.push("Ask each crawler \"How are you doing, really?\", and point anyone who's struggling to Microsoft CARES.");
+  const r = referral();
+  care.push(
+    r
+      ? `Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${r.program}.`
+      : "Ask each crawler \"How are you doing, really?\", and listen before you fix.",
+  );
   return { model: model.slice(0, 2), coach: coach.slice(0, 3), care: care.slice(0, 4) };
 }

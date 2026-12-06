@@ -7,3 +7,5 @@ Mordecai stores everything (roster, guilds, quests, notes, loot, Boss Rooms) as 
 - Writes re-read the file first and merge, because Mordecai and Gestalt can both write some files.
 - The folder name "Team Strengths Tracker" can't be renamed without migrating every manager and Gestalt's instructions, even though the app avoids the word "team".
 - There is no cross-manager query; anything shared across Parties (the combined Bestiary) needs its own opt-in store.
+
+Amended by ADR 0012: company setup (the company file) is the one org-wide setup, kept in SharePoint by the Company admin.

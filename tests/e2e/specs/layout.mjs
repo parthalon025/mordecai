@@ -9,9 +9,14 @@ export const covers = [
   "src/index.css",
   "src/components/ui/**",
   "src/hooks/use-mobile.ts",
+  "src/lib/company-model/**",
+  "src/lib/party-overview.ts",
+  "src/lib/crawler-sheet.ts",
+  "src/components/strengths/leadership.tsx",
+  "src/pages/handbook.tsx",
 ];
 
-export async function steps({ step, check, open, partyReady, state, settled, shot, LOAD_MS }) {
+export async function steps({ step, check, open, partyReady, state, settled, shot, LOAD_MS, OUT }) {
 await step("Progressive disclosure: secondary sections start closed, summarize, open on demand and remember", async () => {
   const { app, page, ctx } = await open("?variant=raw&loot=1&deep=1&cal=1&meAs=avery", { collapsed: true });
   await partyReady(app);
@@ -160,5 +165,94 @@ await step("Top bar: open page named, others icons with a floating label", async
   await t.app.getByRole("tab", { name: "Boss Rooms (scenario voting)", selected: true }).waitFor({ timeout: 15000 });
   check(true, "Encounters opens on Boss Rooms");
   await t.ctx.close();
+});
+
+await step("Leadership principles follow the company file at 390, 900 and 1280: no overflow, no empty columns, strongest three first", async () => {
+  // Microsoft's three Principles, the test company's five (one flat) and sixteen flat Principles.
+  const companies = [
+    { name: "microsoft", query: "", count: 3 },
+    { name: "test-company", query: "&company=test-company", count: 5 },
+    { name: "sixteen-principles", query: "&company=sixteen-principles", count: 16 },
+  ];
+  // A Principle item reads "<label> · <pct>%" on the Party; the share is the strength the order follows.
+  const pctOf = (t) => Number(/· (\d+)%/.exec(t)?.[1] ?? NaN);
+  const frameOf = (page) => page.frame({ url: /\/v1\/dev\// });
+  /** Overflow past the viewport (of the whole page, or of one section), and for each list the grid's columns against the columns its items fill. */
+  const measure = (page, lists, scope) =>
+    frameOf(page).evaluate(([labels, scope]) => ({
+      overflow: scope
+        ? Math.max(0, Math.round(document.querySelector(scope).getBoundingClientRect().right - document.documentElement.clientWidth), document.querySelector(scope).scrollWidth - document.querySelector(scope).clientWidth)
+        : document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      grids: labels.map((label) => {
+        const ul = document.querySelector(`ul[aria-label="${label}"]`);
+        if (!ul) return { label, missing: true };
+        const cols = getComputedStyle(ul).gridTemplateColumns.split(" ").filter(Boolean).length;
+        const filled = new Set([...ul.children].map((li) => Math.round(li.getBoundingClientRect().left))).size;
+        const wide = [...ul.querySelectorAll("*")].some((e) => e.scrollWidth - e.clientWidth > 1 && getComputedStyle(e).overflowX === "visible" && e.getBoundingClientRect().right > ul.getBoundingClientRect().right + 1);
+        return { label, cols, filled, wide };
+      }),
+    }), [lists, scope]);
+  // scope: measure one section's overflow instead of the page's.
+  const atWidths = async (page, lists, what, scope = "") => {
+    for (const width of [390, 900, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await settled(page);
+      const m = await measure(page, lists, scope);
+      check(m.overflow <= 1, `${what} at ${width}: no horizontal overflow (${m.overflow}px)`);
+      for (const g of m.grids) check(!g.missing && g.cols === g.filled && !g.wide, `${what} at ${width}: "${g.label}" fills each of its ${g.cols} column(s) (${g.filled})`);
+    }
+  };
+  for (const c of companies) {
+    const { app, page, ctx } = await open(`?variant=raw${c.query}`);
+    await partyReady(app);
+    const party = app.getByRole("list", { name: "Leadership principles", exact: true });
+    await party.waitFor({ timeout: LOAD_MS });
+    const items = party.locator(":scope > li");
+    const more = app.getByRole("button", { name: `Show ${c.count - 3} more principles` });
+    if (c.count > 3) {
+      check((await items.count()) === 3, `${c.name}: the Party shows three Principles first`);
+      check(await more.isVisible(), `${c.name}: the other ${c.count - 3} are on expand`);
+      const firstPcts = (await items.allInnerTexts()).map(pctOf);
+      await more.click();
+      check((await items.count()) === c.count, `${c.name}: expanding shows all ${c.count}`);
+      const restPcts = (await items.allInnerTexts()).slice(3).map(pctOf);
+      check(Math.min(...firstPcts) >= Math.max(...restPcts), `${c.name}: the three first are the Party's strongest (${firstPcts} then ${restPcts})`);
+    } else {
+      check((await items.count()) === c.count && !(await app.getByRole("button", { name: /more principles/ }).count()), `${c.name}: every Principle shows, nothing on expand`);
+    }
+    await atWidths(page, ["Leadership principles"], `${c.name} Party`);
+    // Screenshots on a tall page, so nothing scrolls: Microsoft's are compared with the screens before company files.
+    const tall = async () => { await page.setViewportSize({ width: 1280, height: 4200 }); await settled(page); };
+    await tall();
+    await app.locator("#lead-this-week").screenshot({ path: `${OUT}/principles-party-${c.name}.png` });
+    // One Crawler: their three strongest Principles first, then the rest on expand.
+    await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
+    const lead = app.locator("section[aria-labelledby=mcc-heading]");
+    await lead.waitFor({ timeout: LOAD_MS });
+    const mine = lead.getByRole("list", { name: "Priya's principles" });
+    if (c.count > 3) {
+      const rows = mine.locator(":scope > li");
+      check((await rows.count()) === 3, `${c.name}: Priya's three strongest Principles first`);
+      const strongest = (await lead.getByText(/^Strongest principle:/).innerText()).replace(/^Strongest principle:\s*/, "").trim();
+      check((await rows.first().innerText()).toLowerCase().startsWith(strongest.toLowerCase()), `${c.name}: her Strongest principle (${strongest}) leads`);
+      await lead.getByRole("button", { name: `Show ${c.count - 3} more principles` }).click();
+      check((await rows.count()) === c.count, `${c.name}: expanding shows all ${c.count} of hers`);
+      await atWidths(page, ["Priya's principles"], `${c.name} Lead Priya`, "section[aria-labelledby=mcc-heading]");
+    } else {
+      check(!(await mine.count()), `${c.name}: Lead Priya keeps its Proficiency chips`);
+      await atWidths(page, [], `${c.name} Lead Priya`, "section[aria-labelledby=mcc-heading]");
+    }
+    await tall();
+    await lead.screenshot({ path: `${OUT}/principles-person-${c.name}.png` });
+    // The handbook lists every Principle, each with its Proficiencies or, when flat, its Themes.
+    await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
+    await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
+    const book = app.getByRole("list", { name: "Principles and what carries them" });
+    check((await book.locator(":scope > li").count()) === c.count, `${c.name}: the handbook lists all ${c.count} Principles`);
+    await atWidths(page, ["Principles and what carries them"], `${c.name} handbook`);
+    await tall();
+    await book.screenshot({ path: `${OUT}/principles-handbook-${c.name}.png` });
+    await ctx.close();
+  }
 });
 }
