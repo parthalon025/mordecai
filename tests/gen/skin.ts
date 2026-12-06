@@ -5,7 +5,7 @@
 // src/index.css, never rebuilt the way the module builds them.
 import fs from "node:fs";
 import path from "node:path";
-import { DUNGEON, ICONS, flourishesOf, word } from "@/lib/skin";
+import { DUNGEON, ICONS, flourishesOf, word, type TermId } from "@/lib/skin";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, useFun } from "@/lib/fun";
 import { ALL_LINES } from "@/lib/loot-announcer";
 import { BOSS_LINES } from "@/lib/boss-voice";
@@ -37,6 +37,13 @@ eq(word("bossRoom", { many: true, lower: true }, DUNGEON), "Boss Rooms", "Boss R
 eq(word("theSystem", { lower: true }, DUNGEON), "the System", "the System mid-sentence");
 eq(word("manager", { plain: true }, DUNGEON), "Manager", "no parentheses when the plain word is the same word");
 eq(word("principle", { many: true, plain: true, lower: true }, DUNGEON), "principles", "company-neutral terms stay as they are");
+// Plain words the owner approved (GLOSSARY.md "Plain:" lines).
+eq(word("party", { plain: true }, DUNGEON), "Party (org)", "party with plain: org, never team");
+eq(word("crawler", { many: true, plain: true, lower: true }, DUNGEON), "crawlers (people)", "crawlers with plain, mid-sentence");
+eq(word("quest", { plain: true }, DUNGEON), "Quest (growth goal)", "quest with plain");
+eq(word("campaign", { many: true, plain: true }, DUNGEON), "Campaigns (90-day plans)", "campaigns with plain");
+eq(word("bossRoom", { plain: true, lower: true }, DUNGEON), "Boss Room (work scenario)", "Boss Room with plain, mid-sentence");
+eq(word("gestalt", { plain: true }, DUNGEON), "Gestalt", "Gestalt keeps its name in every Skin");
 
 /* ---------- Every glossary term has a Dungeon word ---------- */
 
@@ -50,6 +57,30 @@ const dungeonOnes = new Set(Object.values(DUNGEON.words).map((w) => w.one.toLowe
 for (const t of named) ok(dungeonOnes.has(t.toLowerCase()), `glossary term "${t}" has a Dungeon word`);
 const glossaryNames = new Set(named.map((t) => t.toLowerCase()));
 for (const w of Object.values(DUNGEON.words)) ok(glossaryNames.has(w.one.toLowerCase()), `Dungeon word "${w.one}" is a glossary term`);
+
+/* ---------- Every glossary entry has a Plain word, and the Skin gives it ---------- */
+
+// Each entry carries "Plain: <word>" (one per term in a "Vote 1, Vote 2"
+// heading, in the same order); a parenthesis there is the plural.
+const termOf = new Map(Object.entries(DUNGEON.words).map(([id, w]) => [w.one.toLowerCase(), id as TermId]));
+const entries = glossary.split(/^(?=\*\*.+\*\*:$)/m).slice(1);
+eq(String(entries.length), String(headings.length), "glossary entries read");
+for (const entry of entries) {
+  const heading = entry.match(/^\*\*(.+)\*\*:$/m)![1]!;
+  const plainLine = entry.match(/^Plain: (.+)$/m)?.[1];
+  ok(plainLine !== undefined, `glossary entry "${heading}" has a Plain: line`);
+  if (plainLine === undefined) continue;
+  const terms = heading.replace(/\s*\([^)]*\)/g, "").split(/,\s*/);
+  const plains = plainLine.replace(/\s*\([^)]*\)/g, "").split(/,\s*/);
+  eq(String(plains.length), String(terms.length), `"${heading}" has one Plain word per term`);
+  terms.forEach((t, i) => {
+    const id = termOf.get(t.toLowerCase());
+    if (!id || !plains[i]) return;
+    const got = word(id, { plain: true }, DUNGEON).toLowerCase();
+    const want = plains[i]!.toLowerCase() === t.toLowerCase() ? t.toLowerCase() : `${t} (${plains[i]})`.toLowerCase();
+    eq(got, want, `the Skin's plain word for ${t}`);
+  });
+}
 
 /* ---------- Label pairs: game word and plain word, read from the Skin ---------- */
 
