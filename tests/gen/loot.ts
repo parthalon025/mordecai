@@ -4,12 +4,17 @@ import { THEME_DOMAIN, firstName, payloadText, type Person, type RankedTheme } f
 import { dominantDomains } from "@/lib/theme-parse";
 import { weight } from "@/lib/playbook";
 import { synergyOf, allSynergies, synergies, comboOf, combosFor, partyCombos, sharedSynergy, THEME_FRAGMENTS, CURATED_PAIRS } from "@/lib/synergy";
-import { parseLoot, lootView, rarityOf, cleanText, LOOT_KINDS, LOOT_LIMITS, KIND, type Claims, type LootKind } from "@/lib/loot";
+import { parseLoot, lootView, rarityOf, cleanText, LOOT_KINDS, LOOT_LIMITS, KIND, RARITIES, type Claims, type LootKind } from "@/lib/loot";
 import { RELEASES, APP_VERSION, compareVersions, releasesSince, lastSeenVersion, newPagePaths, pagePathOf, isVersion } from "@/lib/versions";
 import { rulebookMarkdown, rulebookVersion, savedRulebookVersion } from "@/lib/rulebook";
-import { FEATURES, DATA_FILES, TACTICS_TABS } from "@/lib/features";
-import { glossary } from "@/lib/handbook-content";
+import { FEATURES, DATA_FILES, ENCOUNTER_TABS, TACTICS_TABS } from "@/lib/features";
+import { glossary, loop, welcome } from "@/lib/handbook-content";
 import { PRINCIPLES, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal } from "./lib/company";
+import { DUNGEON, onSkin } from "@/lib/skin";
+import { dungeonWords, bySkin, onCompanySkin } from "./lib/skin";
+
+// Loot boxes, features, release notes and the handbook speak through the Skin: under the test company, Plain.
+onCompanySkin();
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -242,15 +247,17 @@ for (const line of rb.split("\n")) {
   ok(!/undefined|NaN|\[object|\{who\}/.test(line), `rulebook clean: "${line.slice(0, 100)}"`);
 }
 /* ---------- The rulebook follows the Company model ---------- */
+// Its company parts, read in Dungeon's words: tests/gen/rulebook.ts checks how each Skin words it.
+const rbDungeon = onSkin(DUNGEON, () => rulebookMarkdown());
 /** The lines under one "## " heading, up to the next one, without the blank lines around them; null when the rulebook has no such heading. */
 const section = (heading: string): string | null => {
-  const lines = rb.split("\n");
+  const lines = rbDungeon.split("\n");
   const at = lines.indexOf(`## ${heading}`);
   if (at < 0) return null;
   const end = lines.findIndex((l, k) => k > at && l.startsWith("## "));
   return lines.slice(at + 1, end < 0 ? undefined : end).join("\n").trim();
 };
-const has = (line: string) => rb.split("\n").includes(line);
+const has = (line: string) => rbDungeon.split("\n").includes(line);
 ok(
   section('Leadership principles and their practices ("proficiencies")') ===
     literal({
@@ -327,8 +334,8 @@ ok(
     }),
   "rulebook lists Circles of impact only when the company has them",
 );
-ok(rb.includes("Mentoring someone counts as Assist impact.") === !UNDER_TEST_COMPANY && rb.includes("(Combo means only the circle of impact.)") === !UNDER_TEST_COMPANY, "rulebook names circles only when the company has them");
-ok(rb.includes("Mordecai fuses CliftonStrengths with the company's leadership principles and keeps"), "rulebook introduces the company's leadership principles");
+ok(rbDungeon.includes("Mentoring someone counts as Assist impact.") === !UNDER_TEST_COMPANY && rbDungeon.includes("(Combo means only the circle of impact.)") === !UNDER_TEST_COMPANY, "rulebook names circles only when the company has them");
+ok(rbDungeon.includes("Mordecai fuses CliftonStrengths with the company's leadership principles and keeps"), "rulebook introduces the company's leadership principles");
 for (const line of rb.split("\n")) ok(!foreignWords(line), `another company's model (${foreignWords(line)}) in the rulebook: "${line.slice(0, 100)}"`);
 // Under the test company, the whole rulebook names nothing of Microsoft's: Microsoft only as the maker of Teams, Forms, 365 and sensitivity labels.
 for (const line of rb.split("\n")) {
@@ -340,6 +347,31 @@ const exampleLine = rb.split("\n").find((l) => l.startsWith("- Example: "))!;
 const example = JSON.parse(exampleLine.replace("- Example: ", ""));
 const exParsed = parseLoot({ boxes: [example] }, [{ name: "Alex Rivera", themes: [{ rank: 1, theme: "Strategic", domain: "Strategic Thinking" }, { rank: 2, theme: "Futuristic", domain: "Strategic Thinking" }], dominantDomains: ["Strategic Thinking"], consentDate: "" }]);
 ok(exParsed.boxes.length === 1 && exParsed.skipped === 0 && exParsed.boxes[0]!.id === example.id, "the rulebook's example box reads cleanly");
+
+/* ---------- Loot boxes, features, release notes and the handbook in the Skin's words ---------- */
+// Every string they show, filled in from the Skin in use: no placeholder left over, and under Plain no
+// dungeon word (file names are saved ids, never shown as words).
+const strings = (o: unknown): string[] => (typeof o === "string" ? [o] : Array.isArray(o) ? o.flatMap(strings) : o && typeof o === "object" ? Object.values(o).flatMap(strings) : []);
+const shown: [string, unknown][] = [["Loot kinds", LOOT_KINDS], ["rarities", RARITIES], ["features", FEATURES], ["Tactics tabs", TACTICS_TABS], ["Encounters tabs", ENCOUNTER_TABS], ["data files", DATA_FILES], ["release notes", RELEASES], ["glossary", glossary()], ["the loop", loop()], ["welcome", welcome()]];
+for (const [what, text] of shown)
+  for (const s of strings(text)) {
+    if (/^[a-z0-9./?=#&:_-]+$/.test(s)) continue; // an id or a link, never shown as words
+    ok(!/\{(?:[Aa] )?[A-Za-z0-9]+\+?\}/.test(s), `a placeholder that names no term in ${what}: "${s.slice(0, 120)}"`);
+    const w = dungeonWords(s.replace(/[\w-]+\.(json|md|csv|xlsx|pdf)\b/g, ""));
+    ok(!w, `a dungeon word (${w}) in ${what}: "${s.slice(0, 120)}"`);
+  }
+// The words themselves, as each Skin writes them (GLOSSARY.md's terms and "Plain:" words).
+const pages = FEATURES.map((f) => f.page).join(", ");
+ok(pages === bySkin({ dungeon: "Party, Encounters, Guilds, Crawlers, Alliances, Tactics, Handoff guide, Footer, Company file, Player's handbook, Ask Gestalt", plain: "Org, Group exercises, Groups, People, Partnerships, Tactics, Handoff guide, Footer, Company file, Player's handbook, Ask Gestalt" }), `feature pages in the Skin's words: ${pages}`);
+const guilds = FEATURES.find((f) => f.path === "/guilds")!;
+ok(guilds.what === bySkin({ dungeon: "Groups inside the party.", plain: "Groups inside the org." }), `a feature in the Skin's words: "${guilds.what}"`);
+const allianceKind = KIND.alliance;
+ok(`${allianceKind.means} ${allianceKind.claim}: ${allianceKind.claimDoes}` === bySkin({ dungeon: "Two crawlers who could partner, and why. Form alliance: Records the alliance in the roster.", plain: "Two people who could partner, and why. Form partnership: Records the partnership in the roster." }), `a Loot kind in the Skin's words: "${allianceKind.means} ${allianceKind.claim}: ${allianceKind.claimDoes}"`);
+const guildsRelease = RELEASES.flatMap((r) => r.items).find((i) => i.to === "/guilds")!;
+ok(guildsRelease.title === bySkin({ dungeon: "Guilds", plain: "Groups" }), `a release note in the Skin's words: "${guildsRelease.title}"`);
+const crawlerTerm = glossary().find((g) => g.means === bySkin({ dungeon: "A person in your party.", plain: "A person in your org." }));
+ok(crawlerTerm?.term === bySkin({ dungeon: "Crawler", plain: "Person" }), `the glossary in the Skin's words: ${JSON.stringify(crawlerTerm)}`);
+ok(glossary().some((g) => g.means.startsWith("The dungeon's smug announcer")) === bySkin({ dungeon: true, plain: false }), "the System is in the glossary only in a Skin with flourishes");
 
 console.log(`people generated: many; checks: ${checks}; failures: ${fails}`);
 if (fails) process.exitCode = 1;

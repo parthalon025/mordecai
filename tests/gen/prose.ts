@@ -1,7 +1,7 @@
 // Runs under every company file.
 import { THEME_DOMAIN, DOMAINS, firstName, type Person, type RankedTheme, type Pairing, type Domain } from "@/lib/roster";
 import { staffing, WORK_NEEDS, frictionBetween, newcomerFit, firstOneOnOneQuestions, allianceNextMove, exercises } from "@/lib/playbook";
-import { campaign, pathMoves } from "@/lib/paths";
+import { campaign, campaignName, pathMoves } from "@/lib/paths";
 import { connectPrep, keepRethink, coachingFlow, decisionCheck, expectationsFrame, leadColumns, leaderProfile, myTensions, prepWords, teamMcc, mccForPerson, COACHING_PURPOSES } from "@/lib/leadership";
 import { guidingImpact } from "@/lib/boss-integrations";
 import { campaignLog, connectReadiness, connectSeason } from "@/lib/campaign-log";
@@ -31,19 +31,18 @@ function mk(i: number): Person {
   return { name: `${FIRST[i % FIRST.length]} Test${i}`, themes, dominantDomains: dominantDomains(themes), consentDate: "2026-01-01" };
 }
 const rank = (p: Person, t: string) => p.themes.find((x) => x.theme === t)?.rank ?? 99;
-// Grammar rules for any generated sentence. Leadership and coaching prose (this area) also has no
-// dungeon word under Plain; `otherArea` marks prose another area writes, still to move to the Skin's words.
-const grammar = (s: string, where: string, otherArea = false) => {
+// Grammar rules for any generated sentence, which also has no dungeon word under Plain.
+const grammar = (s: string, where: string) => {
   ok(!/\b1 (crawlers|people|follow-ups|themes|days|quests|guilds)\b/.test(s), `plural "1 Xs" in ${where}: ${s}`);
   ok(!/\b([02-9]|\d{2,}) (crawler|follow-up|theme|day|quest|guild)\b(?![-\w])(?! check-ins)/.test(s), `missing plural in ${where}: ${s}`);
   ok(!/ {2,}| ,| \.|\.\.(?!\.)|\(\s*\)|undefined|NaN|\[object/.test(s), `punctuation/undefined in ${where}: ${s}`);
   ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: ${s}`);
-  if (!otherArea) ok(!dungeonWords(s), `dungeon word under Plain (${dungeonWords(s)}) in ${where}: ${s}`);
+  ok(!dungeonWords(s), `dungeon word under Plain (${dungeonWords(s)}) in ${where}: ${s}`);
 };
-const walk = (o: unknown, where: string, otherArea = false) => {
-  if (typeof o === "string") return grammar(o, where, otherArea);
-  if (Array.isArray(o)) o.forEach((x) => walk(x, where, otherArea));
-  else if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "fit", "a", "b"].includes(k)) walk(v, where, otherArea);
+const walk = (o: unknown, where: string) => {
+  if (typeof o === "string") return grammar(o, where);
+  if (Array.isArray(o)) o.forEach((x) => walk(x, where));
+  else if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "fit", "a", "b"].includes(k)) walk(v, where);
 };
 
 for (let trial = 0; trial < 250; trial++) {
@@ -120,7 +119,7 @@ for (let trial = 0; trial < 250; trial++) {
   if (people[0]) notes[people[0].name.toLowerCase()] = { notes: [{ id: "a", date: "2026-10-01", talked: "", quest: "", followUps: [{ id: "f", text: "Do X", done: false }] }], recognitions: [], readiness: null };
   const wk = thisWeek(people, pairings, plans, notes, "2026-10-22");
   for (const it of wk) {
-    grammar(it.title + " " + it.detail, "thisWeek", true);
+    grammar(it.title + " " + it.detail, "thisWeek");
     if (it.person) ok(it.title.includes(firstName(it.person)), `this-week title names ${it.person}`);
   }
   if (size >= 3) {
@@ -193,16 +192,16 @@ for (let trial = 0; trial < 250; trial++) {
 /* ---------- The welcome screen names the company's own Principles ---------- */
 {
   const w = welcome();
-  walk(w, "welcome", true);
+  walk(w, "welcome");
   ok(!foreignParts(JSON.stringify(w)), `the welcome screen names no other company's parts (${foreignParts(JSON.stringify(w))})`);
   const intro = literal({
     microsoft: "Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: create clarity, generate energy and deliver success, plus Model · Coach · Care. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.",
-    "test-company": "Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: set direction, grow people, get results, speak plainly and serve customers. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.",
+    "test-company": "Mordecai reads your org's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: set direction, grow people, get results, speak plainly and serve customers. You get concrete moves for 1:1s, meetings, pairings and growth.",
   });
   ok(w.intro === intro, `the welcome names the company's Principles (got ${w.intro})`);
   ok(w.coach === literal({
     microsoft: "Duel prep (1:1), private notes, Solo, Assist and Combo recognition (the three circles of impact), and a path for what they want next, with a 90-day campaign.",
-    "test-company": "Duel prep (1:1), private notes, recognition, and a path for what they want next, with a 90-day campaign.",
+    "test-company": "1:1 prep, private notes, recognition, and a path for what they want next, with a 90-day plan.",
   }), `the welcome's coaching line follows the circles of impact (got ${w.coach})`);
 }
 
@@ -219,18 +218,19 @@ for (let trial = 0; trial < 250; trial++) {
   const P = (n: string): Person => ({ name: n, themes: [{ rank: 1, theme: "Woo", domain: "Influencing" }], dominantDomains: ["Influencing"], consentDate: "" });
   const w = thisWeek([P("Priya Shah"), P("Sam Lee")], [], [], {}, "2026-10-23", { connect: { daysLeft: 20, needPrep: ["Priya Shah", "Sam Lee"] } });
   const item = w.find((i) => i.kind === "connect");
-  ok(item?.title === `${literal({ microsoft: "Connect", "test-company": "Growth review" })} in 20 days: prep 2 crawlers`, `This week names the Performance conversation (${item?.title})`);
+  ok(item?.title === `${literal({ microsoft: "Connect", "test-company": "Growth review" })} in 20 days: prep 2 ${bySkin({ dungeon: "crawlers", plain: "people" })}`, `This week names the Performance conversation (${item?.title})`);
   const priya = mk(9400);
   const pairings: Pairing[] = [{ key: "a", names: [priya.name, "Ola 9"], date: "2026-08-01", status: "ended", checkIn: "", endedOn: "2026-10-01" }];
   const pn: PersonNotes = {
     notes: [{ id: "n1", date: "2026-10-20", talked: "Roadmap", quest: "", followUps: [] }], readiness: null, path: { id: "guide", date: "2026-10-05" },
     recognitions: [{ id: "r1", date: "2026-10-12", how: "Unblocked Marcus", circle: "assist" }, { id: "r2", date: "2026-04-02", how: "Old win" }],
-    log: [{ date: "2026-10-06", kind: "quest", text: "Not started: 90-day campaign" }],
+    // What the app wrote when the quest started, in the Skin in use.
+    log: [{ date: "2026-10-06", kind: "quest", text: `Not started: ${campaignName()}` }],
   };
   const r = connectReadiness(priya, pn, undefined, "2026-05-01", pairings);
-  ok(r.gaps.join("; ") === literal({ microsoft: "No Solo or Combo logged; No quest", "test-company": "No quest" }), `readiness gaps (${r.gaps.join("; ")})`);
+  ok(r.gaps.join("; ") === literal({ microsoft: "No Solo or Combo logged; No quest", "test-company": "No growth goal" }), `readiness gaps (${r.gaps.join("; ")})`);
   const adventures = campaignLog(priya, pn, pairings);
-  walk(adventures.map((i) => [i.title, i.detail]), "adventure log", true);
+  walk(adventures.map((i) => [i.title, i.detail]), "adventure log");
   ok(!foreignParts(JSON.stringify(adventures)), `the adventure log names no other company's circles (${foreignParts(JSON.stringify(adventures))})`);
 }
 await without(["performanceConversation"], () => {
@@ -250,7 +250,7 @@ await without(["supportReferral"], () => {
   const season = g.find((x) => x.term === literal({ microsoft: "Connect season", "test-company": "Review prep" }));
   ok(season?.means === literal({
     microsoft: "The six weeks before your next Connect, when prep shows up on the Party page and in This week.",
-    "test-company": "The four weeks before your next Growth review, when prep shows up on the Party page and in This week.",
+    "test-company": "The four weeks before your next Growth review, when prep shows up on the Org page and in This week.",
   }), `the Performance season in the handbook (${season?.means})`);
   ok(g.some((x) => x.term === "Solo, Assist, Combo") === !UNDER_TEST_COMPANY, "the handbook names circles of impact only when the company has them");
   ok(ruleStack().map((r) => r.items.join(", ")).join(" | ") === literal({
@@ -305,10 +305,10 @@ await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Cultu
   const lead = loop().find((l) => l.title === "See how they lead")!.text;
   ok(lead === literal({
     microsoft: "Leadership proficiencies: which of the nine leadership practices each crawler's strengths carry, no title needed.",
-    "test-company": "Leadership proficiencies: which of the ten leadership practices each crawler's strengths carry, no title needed.",
+    "test-company": "Leadership proficiencies: which of the ten leadership practices each person's strengths carry, no title needed.",
   }), `handbook: the count of practices (${lead})`);
   walk([same, differ, pairSame, pairDiffer], "worked examples");
-  walk([floor1, strongest, lead], "worked examples", true);
+  walk([floor1, strongest, lead], "worked examples");
 }
 
 console.log(`prose checks: ${checks}; failures: ${fails}`);

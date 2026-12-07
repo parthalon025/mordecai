@@ -1,11 +1,13 @@
 // Which Skin a suite runs on, and the dungeon words Plain must never show. Two ways a suite meets Plain:
 // - one that calls `onCompanySkin()` runs on its company file's default Skin, as a new Manager's app does:
-//   Dungeon under Microsoft's file, Plain under the test company's (prose, leadership-tools, tactics-plan);
+//   Dungeon under Microsoft's file, Plain under the test company's (prose, leadership-tools, tactics-plan, loot, party-overview,
+//   crawler-sheet, manager-notes-view);
 // - one with the line "// Runs under every Skin." also runs as "<suite>@plain", on Microsoft's file with
 //   Plain in use from the start (run.sh, stub/skin.ts): the Boss Rooms suites.
 // Either way the Skin in use is read when asked (`UNDER_PLAIN()`), never fixed when this module loads.
 // The dungeon words come from GLOSSARY.md (an independent source): each term whose "Plain:" word is a
-// different word, plus the fiction's own words that no glossary term names.
+// different word, plus the fiction's own words that no glossary term names. Text that leaves the app (emails,
+// downloads, Copilot briefs) is checked in every Skin: it stays in plain words, as it always has.
 import fs from "node:fs";
 import path from "node:path";
 import { activeSkin, builtInSkin, runOnSkin } from "@/lib/skin";
@@ -30,8 +32,8 @@ const ORDINARY = new Set(["leader", "lead", "support", "reference", "stretch"]);
 // Ordinary English that is a dungeon word only with its capital, as a name: "the Merge", "Normal",
 // "The System", "the Guide path". "a merge", "the next level", "can flex" are plain English.
 const CAPITAL_ONLY = new Set(["the system", "flex", "normal", "merge", "level", "class", "path", "guide"]);
-/** The fiction's own words, which no glossary term names: the boss a Boss Room is named for, loot, the dungeon. */
-const FICTION = ["boss", "dungeon", "loot", "vignette"];
+/** The fiction's own words, which no glossary term names: the boss a Boss Room is named for, loot, the dungeon, a Legendary box. */
+const FICTION = ["boss", "dungeon", "loot", "vignette", "Legendary"];
 
 const glossary = fs.readFileSync(path.resolve(process.cwd(), "../../GLOSSARY.md"), "utf8");
 const entries = [...glossary.matchAll(/^\*\*(.+)\*\*:\n[^\n]*\nPlain: ([^\n]+)$/gm)].map((m) => ({ terms: m[1]!, plain: m[2]! }));
@@ -58,9 +60,12 @@ const DUNGEON_NAMED = new RegExp(`\\b(${[...new Set(named)].sort(byLength).map(e
 /** An id ("raid", "counter-1") is no word on screen. */
 const isId = (s: string) => /^[a-z0-9:_-]+$/.test(s);
 
-/** Under Plain, the first dungeon word in this text, or "" when there is none (always "" under Dungeon). Ids hold none. */
-export function dungeonWords(s: string): string {
-  if (!UNDER_PLAIN() || isId(s)) return "";
+/**
+ * Under Plain (or, for text that leaves the app, in any Skin), the first dungeon word in this text, or ""
+ * when there is none. Ids hold none.
+ */
+export function dungeonWords(s: string, leavesTheApp = false): string {
+  if ((!leavesTheApp && !UNDER_PLAIN()) || isId(s)) return "";
   return DUNGEON.exec(s)?.[0] ?? DUNGEON_NAMED.exec(s)?.[0] ?? "";
 }
 

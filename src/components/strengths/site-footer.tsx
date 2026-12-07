@@ -12,6 +12,7 @@ import { useFun } from "@/lib/fun";
 import { useAppStore } from "@/lib/store";
 import { safeUrl } from "@/lib/safe-url";
 import { APP_VERSION, formatVersion } from "@/lib/versions";
+import { fill } from "@/lib/skin";
 
 const CREATOR = {
   name: "Justin McFarland",
@@ -50,6 +51,7 @@ function ContactLink({ href, icon: Icon, label, detail }: { href: string; icon: 
 }
 
 function CreatorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const skin = useSkin();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -66,13 +68,15 @@ function CreatorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
         </div>
         <div className="space-y-2 text-sm">
           <p>
-            Justin built Mordecai to help managers turn strengths reports into everyday leadership: better duels (1:1s) and battles (meetings), stronger partnerships and parties
-            where people do more of what they do best.
+            {fill("Justin built Mordecai to help managers turn strengths reports into everyday leadership: better {duel:many,plain} and {battle:many,plain}, stronger partnerships and {party:many} where people do more of what they do best.")}
           </p>
-          <p className="text-muted-foreground">
-            The dungeon theme is a nod to <span className="italic">Dungeon Crawler Carl</span> and tabletop RPGs: every crew at work is a party, and
-            every party needs a good game guide.
-          </p>
+          {/* The book and the game behind the Dungeon Skin; a Skin without flourishes doesn't mention them. */}
+          {skin.flourishes && (
+            <p className="text-muted-foreground">
+              {/* wording-ok: the Dungeon Skin's own story, shown only with its flourishes */}
+              The dungeon theme is a nod to <span className="italic">Dungeon Crawler Carl</span> and tabletop RPGs: every crew at work is a party, and every party needs a good game guide.
+            </p>
+          )}
         </div>
         <div className="grid gap-2">
           <ContactLink href={CREATOR.linkedin} icon={UserRound} label="Connect on LinkedIn" detail="linkedin.com/in/justin-mcfarland-profile" />
@@ -126,15 +130,15 @@ export function SiteFooter() {
           </a>
         </div>
         <div className="flex items-center gap-3">
-          {fun && late && <span className="hidden text-xs text-muted-foreground md:inline">The safe room is open. Log off soon, crawler.</span>}
+          {fun && late && <span className="hidden text-xs text-muted-foreground md:inline">{fill("The safe room is open. Log off soon, {crawler}.")}</span>}
           <D20 />
           <SkinPicker />
           {/* Dungeon extras switches a Skin's flourishes, so a Skin without them doesn't offer it. */}
           {skin.flourishes && (
             <span className="flex items-center gap-2">
-              <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label="Dungeon extras" />
+              <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label={fill("{DungeonExtras}")} />
               <Label htmlFor="fun-mode" className="text-xs font-normal text-muted-foreground" title="Achievements, game-guide tips and a secret code (Alt+Shift+D)">
-                Dungeon extras
+                {fill("{DungeonExtras}")}
               </Label>
             </span>
           )}

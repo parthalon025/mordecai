@@ -1,5 +1,6 @@
 import type { DirectoryPerson, OrgMember, OrgTree, Resolution } from "@/lib/directory";
 import type { Person } from "@/lib/roster";
+import { fill } from "@/lib/skin";
 
 // What the directory (Office 365 Users) lookups mean for the Party: whose
 // Party the directory shows, which lookups run, the sign-off, the manager's
@@ -143,7 +144,7 @@ export function votingGroup(s: {
   const people = s.all.filter((p) => s.names.includes(p.name));
   return {
     key: s.guild?.key ?? "",
-    name: s.guild?.name ?? "Party",
+    name: s.guild?.name ?? fill("{Party}"),
     people,
     members: people.map((p) => mailByName.get(p.name) ?? "").filter(Boolean),
     nameOf: (v) => byMail.get(v.toLowerCase()),

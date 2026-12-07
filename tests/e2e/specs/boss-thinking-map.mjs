@@ -74,7 +74,7 @@ await step("Thinking map: a Crawler's map on their Boss Rooms record and in Duel
   check(/In the last 4 rooms .*Avery/.test(t), `the Crawler's own map is shown: ${t}`);
   check(/WHY-MAP-QUOTE/.test(t), "quotes while the why text is saved");
   check(/hidden in Presenting mode, never in PDFs, emails or Gestalt files/i.test(t), "privacy note");
-  await app.getByRole("heading", { name: /Duel prep \(1:1\)/ }).scrollIntoViewIfNeeded({ timeout: 20000 }).catch(() => app.locator("#duel").scrollIntoViewIfNeeded());
+  await app.getByRole("heading", { name: S.duelPrep }).scrollIntoViewIfNeeded({ timeout: 20000 }).catch(() => app.locator("#duel").scrollIntoViewIfNeeded());
   const dl = app.getByTestId("duel-thinking-map");
   await dl.waitFor({ timeout: 20000 });
   check(/In the last \d+ /.test(await dl.innerText()), "Duel prep shows thinking map statements");

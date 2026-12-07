@@ -55,7 +55,7 @@ import {
   type Roster,
 } from "@/lib/roster";
 import { cn } from "@/lib/utils";
-import { word } from "@/lib/skin";
+import { word, fill } from "@/lib/skin";
 import { fittedPdfOptions } from "@/lib/pdf-fit";
 import { PartyCombosCard } from "@/components/strengths/synergy-cards";
 import { PartyLoot } from "@/components/strengths/loot-card";
@@ -234,7 +234,7 @@ function Hero({ people, plans, plansLoaded }: { people: Person[]; plans: Develop
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => openAgent("Suggest strength pairings for the party")}
+              onClick={() => openAgent(fill("Suggest strength pairings for the {party}"))}
             >
               <Bot aria-hidden="true" className="size-4" />
               Ask Gestalt for {word("alliance", { many: true, lower: true })}

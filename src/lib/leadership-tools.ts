@@ -85,7 +85,7 @@ export function coachingPlan(people: Person[], name: string, purpose: CoachingPu
     { title: "Before you start", lines: [{ text: flow.setup }] },
     { title: "What you know going in", lines: known },
     { title: "Your answer or their learning?", lines: [{ label: stance.label, text: stance.text }, { text: TRANSFER_JUDGMENT }] },
-    ...(careerLines.length ? [{ title: "Paths to explore", lines: careerLines }] : []),
+    ...(careerLines.length ? [{ title: fill("{Path:many} to explore"), lines: careerLines }] : []),
     ...flow.steps.map((s) => ({ title: s.title, lines: s.lines.map((text) => ({ text })) })),
     ...(ideas.length ? [{ title: "Ideas from their report (offer, don't prescribe)", lines: ideas.map((i) => ({ label: i.theme, text: i.text })) }] : []),
   ];

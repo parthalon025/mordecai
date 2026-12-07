@@ -19,11 +19,10 @@ const allow = cfg.allow.map((a) => new RegExp(a, "gi"));
 const files = [];
 const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.(ts|tsx)$/.test(e.name)) files.push(p); } };
 walk(path.join(APP, "src"));
-const hits = [];
-for (const f of files) {
-  const rel = path.relative(APP, f).replaceAll("\\", "/");
-  if (cfg.skipFiles.some((s) => rel.includes(s))) continue;
-  const text = fs.readFileSync(f, "utf8");
+/** The banned words in one file's UI strings, as report lines. */
+function scan(rel, text) {
+  const hits = [];
+  const f = rel;
   const lines = text.split("\n");
   const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const visit = (n) => {
@@ -53,6 +52,14 @@ for (const f of files) {
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  return hits;
+}
+
+const hits = [];
+for (const f of files) {
+  const rel = path.relative(APP, f).replaceAll("\\", "/");
+  if (cfg.skipFiles.some((s) => rel.includes(s))) continue;
+  hits.push(...scan(rel, fs.readFileSync(f, "utf8")));
 }
 if (hits.length) { console.log(`Wording check: ${hits.length} banned word(s) in UI strings\n` + hits.join("\n")); process.exit(1); }
 console.log(`Wording check: ok (${files.length} files)`);

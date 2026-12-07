@@ -5,6 +5,7 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { HIDDEN_WHILE_PRESENTING, usePresenting } from "@/lib/presenting";
 import { cn } from "@/lib/utils";
 import { w } from "@/lib/boss-words";
+import { fill } from "@/lib/skin";
 
 /**
  * The one shared way to mark something private. While Presenting mode is on,
@@ -52,8 +53,8 @@ export function PresentingToggle() {
       title: "Turn off Presenting mode?",
       description:
         reason === "session"
-          ? "A Boss Room is live. Private sections, like names next to answers and Matchup, will show on your screen."
-          : "Private sections, like duel (1:1) notes and loot, will show on your screen.",
+          ? fill("{BossRoom:a} is live. Private sections, like names next to answers and {Matchup}, will show on your screen.")
+          : fill("Private sections, like {duel:plain} notes and {lootBox:many}, will show on your screen."),
       confirmLabel: "Show private sections",
       cancelLabel: "Keep presenting",
     });

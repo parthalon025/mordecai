@@ -5,11 +5,11 @@
 // src/index.css, never rebuilt the way the module builds them.
 import fs from "node:fs";
 import path from "node:path";
-import { DUNGEON, ICONS, PLAIN, activeSkin, fill, flourishesOf, glossed, runOnSkin, subscribeSkin, word, type TermId } from "@/lib/skin";
+import { DUNGEON, ICONS, PLAIN, activeSkin, fill, flourishesOf, glossed, onSkin, runOnSkin, subscribeSkin, word, type TermId } from "@/lib/skin";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, useFun } from "@/lib/fun";
 import { ALL_LINES } from "@/lib/loot-announcer";
 import { BOSS_LINES } from "@/lib/boss-voice";
-import { PATHS, pathName } from "@/lib/paths";
+import { PATHS, campaignName, isCampaignQuest, pathName } from "@/lib/paths";
 import { RAPPORT_LABEL } from "@/lib/flex";
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { ruleStack } from "@/lib/handbook-content";
@@ -101,6 +101,10 @@ eq(glossed("buff", word("buff", {}, DUNGEON), "at their best", DUNGEON), "Buff (
 eq(glossed("buff", word("buff", {}, PLAIN), "at their best", PLAIN), "At its best", "a plain word needs no gloss");
 eq(glossed("battle", fill("{Battle} kit", PLAIN), "meetings", PLAIN), "Meeting kit", "a plain label needs no gloss");
 eq(fill("{BossRoom:many} and {lootBox:many}", DUNGEON), "Boss Rooms and loot boxes", "a capitalised id names the same term");
+eq(fill("{Duel prep:plain} and {duel notes:plain}", DUNGEON), "Duel prep (1:1) and duel notes (1:1)", "words after the term come before the plain word");
+eq(fill("{Duel prep:plain} and {duel notes:plain}", PLAIN), "1:1 prep and 1:1 notes", "words after the term in Plain");
+eq(fill("{AdventureLog:a}, {raid:a} and {battle:many,plain}", DUNGEON), "An adventure log, a Raid and battles (meetings)", "an article, a proper word, a plural with its plain word");
+eq(fill("{AdventureLog:a}, {raid:a} and {battle:many,plain}", PLAIN), "An activity log, a wargame and meetings", "the same in Plain");
 eq(fill("No placeholders here.", PLAIN), "No placeholders here.", "text without placeholders is unchanged");
 const who = "Ana {party}";
 eq(fill`Ask each {crawler} about ${who}.`, "Ask each crawler about Ana {party}.", "as a tag, a value put in is never filled");
@@ -210,8 +214,18 @@ for (const i of ICONS) ok(lucide.includes(`declare const ${i}:`), `allow-listed 
 // loaded follow it, the same way names taken from the Company model follow the loaded company file.
 let heard = 0;
 const stop = subscribeSkin(() => heard++);
+
+// Text that leaves the app (emails, Character sheet downloads, Copilot briefs) is read on Plain
+// while the Manager stays on their Skin: nothing switches and nobody hears a switch.
+eq(onSkin(PLAIN, () => `${fill("{Party}")}: ${PATHS.find((p) => p.id === "guide")!.game}`), "Org: People manager", "read on Plain, names that follow the Skin are Plain's");
+eq(activeSkin().name, "Dungeon", "after reading on Plain, the Skin in use is still Dungeon");
+eq(fill("{Party}"), "Party", "and Dungeon's words are back");
+ok(heard === 0, `reading on another Skin isn't a switch (heard ${heard})`);
+eq(campaignName({ many: true }), "90-day campaigns", "Dungeon's campaigns say how long they run");
 runOnSkin(PLAIN);
 eq(activeSkin().name, "Plain", "the Skin in use is now Plain");
+eq(campaignName(), "90-day plan", "Plain's word already says how long, so it is said once");
+ok(isCampaignQuest("90-day campaign: People manager") && isCampaignQuest("90-day plan: People manager") && !isCampaignQuest("Lead the review"), "a quest from a campaign is known whichever Skin saved it");
 ok(heard === 1, `whoever shows the Skin hears the switch (heard ${heard})`);
 eq(word("duel", { plain: true }), "1:1", "words with no Skin named are Plain's");
 eq(word("party", { many: true, lower: true }), "orgs", "Plain's Parties mid-sentence");

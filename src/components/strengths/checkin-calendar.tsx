@@ -12,6 +12,7 @@ import { connectorErrorMessage } from "@/lib/connector-error";
 import { formatDate, type DevelopmentPlan } from "@/lib/development";
 import { firstName } from "@/lib/roster";
 import { safeUrl } from "@/lib/safe-url";
+import { fill } from "@/lib/skin";
 
 const TIMES = Array.from({ length: 21 }, (_, i) => {
   const mins = 8 * 60 + i * 30; // 8:00 to 18:00
@@ -41,7 +42,7 @@ function CalendarForm({ plan, email, onDone }: { plan: DevelopmentPlan; email: s
       const [y, mo, d] = plan.checkIn.split("-").map(Number);
       const start = new Date(y!, mo! - 1, d!, h, m);
       const body = [
-        `Quest check-in with ${plan.person}.`,
+        fill`{Quest} check-in with ${plan.person}.`,
         plan.goal ? `Goal: ${plan.goal}` : "",
         plan.leadTheme ? `Leading with: ${plan.leadTheme}` : "",
         plan.keyResult ? `Key result: ${plan.keyResult}` : "",
@@ -49,7 +50,7 @@ function CalendarForm({ plan, email, onDone }: { plan: DevelopmentPlan; email: s
         .filter(Boolean)
         .join("\n");
       const ev = await createCheckIn({
-        subject: `Quest check-in: ${plan.person}`,
+        subject: fill`{Quest} check-in: ${plan.person}`,
         start,
         minutes: Number(minutes),
         attendees: invite && email ? [email] : [],

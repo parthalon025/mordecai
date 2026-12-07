@@ -8,6 +8,7 @@ import { useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
 import { APP_VERSION, RELEASES, formatVersion, lastSeenVersion, releasesSince, type Release } from "@/lib/versions";
 import { todayIso } from "@/lib/development";
 import { useAppStore } from "@/lib/store";
+import { useSkin } from "@/components/strengths/skin-frame";
 
 /**
  * "What's new" for returning managers. Opens once per version (after the
@@ -16,6 +17,7 @@ import { useAppStore } from "@/lib/store";
  * any time from the footer, too.
  */
 export function WhatsNew() {
+  const skin = useSkin();
   const open = useAppStore((s) => s.whatsNewOpen);
   const setOpen = useAppStore((s) => s.setWhatsNewOpen);
   const introOpen = useAppStore((s) => s.introOpen);
@@ -113,7 +115,8 @@ export function WhatsNew() {
             Replay How it works
           </Button>
           <Button onClick={close}>
-            Back to the dungeon
+            {/* wording-ok: the Dungeon Skin's flourish; other Skins say it plainly */}
+            {skin.flourishes ? "Back to the dungeon" : "Back to Mordecai"}
             <ArrowRight aria-hidden="true" className="size-4" />
           </Button>
         </DialogFooter>

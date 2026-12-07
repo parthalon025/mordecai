@@ -20,7 +20,7 @@ const SAYS = {
     locked: (n, of) => `${n} of ${of} loadouts locked in`, oneDuplicate: /One loadout picked a strength twice/,
     presentingRoom: /Presenting mode is on for this Boss Room/, partyLoadout: "The party's loadout",
     matchup: "Matchup", matchupHidden: /Matchup \(private\): hidden while presenting/i, matchupPrivate: "Matchup · private to you",
-    bestiary: "Bestiary · what the work calls on", calledUpon: /Called upon · Boss Rooms/, record: /Boss Rooms record/,
+    bestiary: "Bestiary · what the work calls on", calledUpon: /Called upon · Boss Rooms/, record: /Boss Rooms record/, duelPrep: /Duel prep \(1:1\)/,
     changedNone: /Changed their loadout after the discussion: 0 of 1/, changedAny: /Changed their loadout/,
     fromBossRooms: "From Boss Rooms", duelQuestion: /You changed your loadout after the discussion on "Down for three hours, renewal in four months"\. What moved you\?/,
     // The Crawler sheet's history is the Crawlers page's, not Boss Rooms': its Plain name isn't this ticket's.
@@ -42,7 +42,7 @@ const SAYS = {
     locked: (n, of) => `${n} of ${of} top-3 votes locked in`, oneDuplicate: /One top-3 vote picked a strength twice/,
     presentingRoom: /Presenting mode is on for this work scenario/, partyLoadout: "The org's top-3 vote",
     matchup: "Role evidence", matchupHidden: /Role evidence \(private\): hidden while presenting/i, matchupPrivate: "Role evidence · private to you",
-    bestiary: "Strengths demand · what the work calls on", calledUpon: /Called upon · Work scenarios/, record: /Scenario record/,
+    bestiary: "Strengths demand · what the work calls on", calledUpon: /Called upon · Work scenarios/, record: /Scenario record/, duelPrep: /1:1 prep/,
     changedNone: /Changed their top-3 vote after the discussion: 0 of 1/, changedAny: /Changed their top-3 vote/,
     fromBossRooms: "From work scenarios", duelQuestion: /You changed your top-3 vote after the discussion on "Down for three hours, renewal in four months"\. What moved you\?/,
     log: /Adventure log|Activity log/,

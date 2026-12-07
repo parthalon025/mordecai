@@ -1,5 +1,5 @@
-// Self-test for the wording check's area rules: a literal game word in a Boss Rooms UI string is flagged,
-// the Skin's word (word()) is not, and the same literal outside the area is left to that area's own rules.
+// Self-test for the wording check's area rules: a literal game word in a migrated area's UI string is flagged,
+// the Skin's word (word(), fill()) is not, and the same literal outside the area is left to that area's own rules.
 //   node tests/wording/check.test.mjs
 import fs from "node:fs";
 import os from "node:os";
@@ -52,6 +52,24 @@ ok(r.code === 0, `the Skin's words, ids and ordinary words pass (${r.out.trim()}
 // Outside the area the area rules don't apply.
 r = run({ "src/lib/elsewhere.ts": 'export const s = "Start the Raid";\n' });
 ok(r.code === 0, `the Boss Rooms rules stay in their area (${r.out.trim()})`);
+
+// The Party, Crawlers, Guilds, Loot boxes, handbook, features and release notes, and the leadership and
+// Tactics files: a literal game word is flagged; fill()'s placeholders pass.
+for (const [rel, text, word] of [
+  ["src/pages/guilds.tsx", 'export const t = "Form a guild";\n', "guild"],
+  ["src/components/strengths/loot-card.tsx", "export const X = () => <p>No loot yet</p>;\n", "loot"],
+  ["src/lib/versions.ts", "export const t = (n: string) => `Duel prep for ${n}`;\n", "Duel"],
+  ["src/lib/ingest/index.ts", 'export const t = "Add a crawler";\n', "crawler"],
+  ["src/pages/tactics.tsx", 'export const t = "Plan a duel";\n', "duel"],
+]) {
+  r = run({ [rel]: text });
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `a literal "${word}" in ${rel} is flagged (${r.out.trim()})`);
+}
+r = run({
+  "src/pages/guilds.tsx": 'import { fill } from "@/lib/skin";\nexport const t = fill("Form {guild:a}");\n',
+  "src/lib/party-overview.ts": 'import { fill } from "@/lib/skin";\nexport const t = fill("{Duel prep:plain} for {Party:many} and {crawler:many,own} notes");\n',
+});
+ok(r.code === 0, `fill()'s placeholders pass (${r.out.trim()})`);
 
 console.log(fails ? `wording self-test: ${fails} failure(s)` : "wording self-test ok");
 process.exit(fails ? 1 : 0);

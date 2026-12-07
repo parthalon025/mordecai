@@ -263,7 +263,7 @@ await step("Download PDF (individual and team)", async () => {
   const file2 = path.join(OUT, dl2.suggestedFilename());
   await dl2.saveAs(file2);
   const buf2 = fs.readFileSync(file2);
-  check(dl2.suggestedFilename() === "Mordecai party overview.pdf", `team PDF name (${dl2.suggestedFilename()})`);
+  check(dl2.suggestedFilename() === "Mordecai org overview.pdf", `team PDF name (${dl2.suggestedFilename()})`);
   check(buf2.subarray(0, 5).toString() === "%PDF-" && buf2.length > 20000, `team PDF valid (${buf2.length} bytes)`);
   check(!(await app.getByText("PDF export failed.").count()), "no PDF export error shown");
 });
@@ -327,7 +327,7 @@ await step("Email without attachment, team email, and send failure", async () =>
   await app.getByText("Email sent to team@contoso.com").waitFor({ timeout: 10000 });
   s = await state(page);
   const t = s.emails[s.emails.length - 1];
-  check(t.To === "team@contoso.com" && t.Body.includes("Team strengths summary") && t.Attachments?.[0]?.Name === "Mordecai party overview.pdf", "team email with team PDF");
+  check(t.To === "team@contoso.com" && t.Body.includes("Team strengths summary") && t.Attachments?.[0]?.Name === "Mordecai org overview.pdf", "team email with team PDF");
   fs.writeFileSync(path.join(OUT, "email-team.html"), t.Body);
 });
 

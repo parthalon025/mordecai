@@ -4,6 +4,7 @@ import { daysSince } from "@/lib/playbook";
 import { performanceConversation } from "@/lib/company-model";
 import { dueIn } from "@/lib/text";
 import { firstName, isPartialProfile, type Pairing, type Person } from "@/lib/roster";
+import { activeSkin, fill } from "@/lib/skin";
 
 export type WeekKind =
   | "quest-overdue"
@@ -55,6 +56,13 @@ export function localDay(iso: string): string {
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const weekday = (day: string) => WEEKDAY[new Date(`${day}T12:00:00`).getDay()] ?? "";
 
+/** "2 Legendary." with Dungeon's rarity names, "2 for several people." with plain ones. */
+function legendaryCount(n: number): string {
+  const skin = activeSkin();
+  const name = skin.labels.rarities.legendary;
+  return skin.flourishes ? `${n} ${name}.` : `${n} for ${name.toLowerCase()}.`;
+}
+
 const ONE_ON_ONE_DAYS = 21;
 const RECOGNIZE_DAYS = 30;
 const ALLIANCE_QUIET_DAYS = 30;
@@ -90,7 +98,7 @@ export function thisWeek(
       id: "connect",
       kind: "connect",
       priority: daysLeft <= 7 ? 0 : 1,
-      title: `${perf.name} in ${daysLeft === 0 ? "less than a day" : daysLeft === 1 ? "1 day" : `${daysLeft} days`}: prep ${n === 1 ? "1 crawler" : `${n} crawlers`}`,
+      title: `${perf.name} in ${daysLeft === 0 ? "less than a day" : daysLeft === 1 ? "1 day" : `${daysLeft} days`}: prep ${fill(n === 1 ? "1 {crawler}" : `${n} {crawler:many}`)}`,
       detail: `Gaps for ${who}.`,
       names: needPrep,
       to: "#connect-season",
@@ -103,8 +111,8 @@ export function thisWeek(
       id: "loot",
       kind: "loot",
       priority: 1,
-      title: `Open ${fresh === 1 ? "1 loot box" : `${fresh} loot boxes`} from Gestalt`,
-      detail: legendary ? `${legendary} Legendary. Claim what helps and toss the rest.` : "Claim what helps and toss the rest.",
+      title: `Open ${fill(fresh === 1 ? "1 {lootBox}" : `${fresh} {lootBox:many}`)} from Gestalt`,
+      detail: legendary ? `${legendaryCount(legendary)} Claim what helps and toss the rest.` : "Claim what helps and toss the rest.",
       to: "#loot",
     });
   }
@@ -114,9 +122,9 @@ export function thisWeek(
     const plan = plans.find((x) => x.person === p.name);
     const active = plan && plan.goal.trim() && plan.status !== "done";
     if (active && plan.checkIn && plan.checkIn < today) {
-      items.push({ id: `qo-${p.name}`, kind: "quest-overdue", priority: 0, person: p.name, title: `Check in on ${first}'s quest`, detail: `Check-in was due ${ago(daysSince(plan.checkIn, today))}.` });
+      items.push({ id: `qo-${p.name}`, kind: "quest-overdue", priority: 0, person: p.name, title: fill`Check in on ${first}'s {quest}`, detail: `Check-in was due ${ago(daysSince(plan.checkIn, today))}.` });
     } else if (active && plan.checkIn && plan.checkIn <= weekEnd) {
-      items.push({ id: `qd-${p.name}`, kind: "quest-due", priority: 1, person: p.name, title: `Quest check-in with ${first}`, detail: `Due ${dueIn(daysSince(today, plan.checkIn))}.` });
+      items.push({ id: `qd-${p.name}`, kind: "quest-due", priority: 1, person: p.name, title: fill`{Quest} check-in with ${first}`, detail: `Due ${dueIn(daysSince(today, plan.checkIn))}.` });
     }
 
     if (notes) {
@@ -131,13 +139,13 @@ export function thisWeek(
       const calNext = cal?.next ? localDay(cal.next) : "";
       if (calNext && calNext >= today && calNext <= addDays(today, 6)) {
         const d = daysSince(today, calNext);
-        items.push({ id: `ds-${p.name}`, kind: "duel-soon", priority: d <= 1 ? 0 : 1, person: p.name, title: `Duel with ${first} ${d === 0 ? "today" : d === 1 ? "tomorrow" : `on ${weekday(calNext)}`}`, detail: "Open their duel prep (1:1)." });
+        items.push({ id: `ds-${p.name}`, kind: "duel-soon", priority: d <= 1 ? 0 : 1, person: p.name, title: fill`{Duel} with ${first} ${d === 0 ? "today" : d === 1 ? "tomorrow" : `on ${weekday(calNext)}`}`, detail: fill("Open their {duel prep:plain}.") });
       }
       const effective = calLast > last1 ? calLast : last1;
       if (calLast && calLast > last1 && daysSince(calLast, today) <= 14) {
-        items.push({ id: `nd-${p.name}`, kind: "notes-due", priority: 2, person: p.name, title: `Add notes from your duel with ${first}`, detail: `Duel on ${formatDate(calLast, "EEE, MMM d")}; no notes yet.` });
+        items.push({ id: `nd-${p.name}`, kind: "notes-due", priority: 2, person: p.name, title: fill`Add notes from your {duel} with ${first}`, detail: fill`{Duel} on ${formatDate(calLast, "EEE, MMM d")}; no notes yet.` });
       } else if (!effective || daysSince(effective, today) >= ONE_ON_ONE_DAYS) {
-        items.push({ id: `oo-${p.name}`, kind: "one-on-one", priority: 1, person: p.name, title: `Log a duel (1:1) with ${first}`, detail: last1 ? `Last duel (1:1) note ${ago(daysSince(last1, today))}.` : "No duel (1:1) notes yet." });
+        items.push({ id: `oo-${p.name}`, kind: "one-on-one", priority: 1, person: p.name, title: fill`Log {duel:a,plain} with ${first}`, detail: last1 ? fill`Last {duel:plain} note ${ago(daysSince(last1, today))}.` : fill("No {duel:plain} notes yet.") });
       }
       const lastR = lastDate(pn.recognitions);
       if (!lastR || daysSince(lastR, today) >= RECOGNIZE_DAYS) {
@@ -146,7 +154,7 @@ export function thisWeek(
     }
 
     if (!active) {
-      items.push({ id: `nq-${p.name}`, kind: "no-quest", priority: 2, person: p.name, title: `Set a quest for ${first}`, detail: plan?.status === "done" ? "Last quest is done. Time for the next one." : "No development goal yet." });
+      items.push({ id: `nq-${p.name}`, kind: "no-quest", priority: 2, person: p.name, title: fill`Set {quest:a} for ${first}`, detail: plan?.status === "done" ? fill("Last {quest} is done. Time for the next one.") : "No development goal yet." });
     }
     if (isPartialProfile(p)) {
       items.push({ id: `a34-${p.name}`, kind: "all34", priority: 2, person: p.name, title: `Ask ${first} for their All 34`, detail: `Only ${p.themes.length} of 34 themes on file.` });
@@ -157,9 +165,9 @@ export function thisWeek(
     if (h.status !== "active" || h.names.length < 2) continue;
     const label = h.names.map(firstName).join(" + ");
     if (h.checkIn && h.checkIn < today) {
-      items.push({ id: `al-${h.key}`, kind: "alliance", priority: 0, names: h.names, title: `Check in on ${label}`, detail: `Alliance check-in was due ${ago(daysSince(h.checkIn, today))}.` });
+      items.push({ id: `al-${h.key}`, kind: "alliance", priority: 0, names: h.names, title: `Check in on ${label}`, detail: fill`{Alliance} check-in was due ${ago(daysSince(h.checkIn, today))}.` });
     } else if (h.checkIn && h.checkIn <= weekEnd) {
-      items.push({ id: `al-${h.key}`, kind: "alliance", priority: 1, names: h.names, title: `Alliance check-in: ${label}`, detail: `Due ${dueIn(daysSince(today, h.checkIn))}.` });
+      items.push({ id: `al-${h.key}`, kind: "alliance", priority: 1, names: h.names, title: fill`{Alliance} check-in: ${label}`, detail: `Due ${dueIn(daysSince(today, h.checkIn))}.` });
     } else if (!h.checkIn && h.date && daysSince(h.date, today) >= ALLIANCE_QUIET_DAYS) {
       items.push({ id: `al-${h.key}`, kind: "alliance", priority: 1, names: h.names, title: `Set a check-in for ${label}`, detail: `Formed ${ago(daysSince(h.date, today))} with no check-in set.` });
     }

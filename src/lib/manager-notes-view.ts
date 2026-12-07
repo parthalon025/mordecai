@@ -7,6 +7,7 @@ import { recognitionStyle, type RecognitionStyle } from "@/lib/playbook";
 import { isNatural } from "@/lib/ranks";
 import { firstName, type Person } from "@/lib/roster";
 import { countWord } from "@/lib/text";
+import { fill } from "@/lib/skin";
 
 // What the private Recognition and Duel log (1:1 notes) sections show, and the
 // records their forms save. Private to the manager: the records go only to the
@@ -150,8 +151,8 @@ export function duelLogView(name: string, all: Record<string, PersonNotes> | und
     summary: loading
       ? "Loading your notes…"
       : n === 0
-        ? `No duels logged with ${first} yet.`
-        : `${n === 1 ? "1 duel" : `${n} duels`} logged · last ${formatDate(lastDate(mine.notes), "MMM d")} · ${open.length === 1 ? "1 open follow-up" : `${open.length} open follow-ups`}`,
+        ? fill`No {duel:many} logged with ${first} yet.`
+        : `${fill(n === 1 ? "1 {duel}" : `${n} {duel:many}`)} logged · last ${formatDate(lastDate(mine.notes), "MMM d")} · ${open.length === 1 ? "1 open follow-up" : `${open.length} open follow-ups`}`,
     open: open.map((o) => ({ noteId: o.noteId, item: o.item, from: `· from ${formatDate(o.date, "MMM d")}` })),
     shown: showAll ? mine.notes : mine.notes.slice(0, HISTORY),
     total: n,
@@ -164,7 +165,7 @@ export const deleteNoteLabel = (date: string): string => `Delete the note from $
 
 export function deleteNotePrompt(date: string) {
   return {
-    title: "Delete this duel (1:1) note?",
+    title: fill("Delete this {duel:plain} note?"),
     description: `The note from ${formatDate(date, "MMM d, yyyy")} and its follow-ups will be removed.`,
     confirmLabel: "Delete",
     destructive: true,

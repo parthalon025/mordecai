@@ -3,7 +3,7 @@ import { naturalPractices, practiceFits, principlesInWords } from "@/lib/practic
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { follow } from "@/lib/follow";
-import { activeSkin, pairName } from "@/lib/skin";
+import { BUILT_IN_SKINS, PLAIN, activeSkin, pairName, fill, word, type Skin } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
 // Leadership at every level, in dungeon terms. A crawler's path is what they
@@ -68,7 +68,7 @@ const pathDefs = (): PathDef[] => [
     detail: "Lead through expertise and influence, without a title or direct reports.",
     moves: [
       { text: "Lead one cross-boundary issue from ambiguity to closure." },
-      { text: "Turn one complex topic into a brief the whole party can use." },
+      { text: fill("Turn one complex topic into a brief the whole {party} can use.") },
       { text: "Mentor someone through a real deliverable, and ask for feedback on the coaching." },
       { text: "Build something reusable that others can build on, and track who uses it." },
       { text: "Pair AI fluency with deeper technical, customer and business knowledge." },
@@ -82,10 +82,10 @@ const pathDefs = (): PathDef[] => [
   {
     id: "lead",
     ...pair("lead"),
-    detail: "Lead a workstream, guild or initiative, and own how the group works together.",
+    detail: fill("Lead a workstream, {guild} or initiative, and own how the group works together."),
     moves: [
       { text: "Own the decision log and dependency map for a live workstream." },
-      { text: "Kick off a workstream or guild: purpose, roles and working agreements." },
+      { text: fill("Kick off a workstream or {guild}: purpose, roles and working agreements.") },
       { text: "Lead one cross-group dependency or decision to closure." },
       { text: "Run the debrief after the next milestone, and turn it into one change." },
       { text: "Invite dissent, recognize contributions and rotate who gets the visible work." },
@@ -101,9 +101,9 @@ const pathDefs = (): PathDef[] => [
     ...pair("guide"),
     detail: "Try the real work of managing before deciding. Every path is valued equally.",
     moves: [
-      { text: "Mentor or onboard a new crawler through real work." },
+      { text: fill("Mentor or onboard a new {crawler} through real work.") },
       { text: "Practice coaching questions before offering solutions." },
-      { text: "Run a retrospective or alignment session for the party." },
+      { text: fill("Run a retrospective or alignment session for the {party}.") },
       { text: "Give one piece of clear, kind feedback on a hard issue." },
       { text: "Shadow a manager routine, such as interviewing, onboarding or planning." },
     ],
@@ -182,12 +182,13 @@ export interface Floor {
   steps: string[];
 }
 
-const FLOOR3: Record<PathId, string> = {
-  specialist: "Teach the party something only they know, and leave it reusable.",
-  lead: "Run a retrospective or alignment session for a workstream or guild.",
+/** Floor 3's first step on each path, worded when read so it follows the Skin. */
+const floor3 = (): Record<PathId, string> => ({
+  specialist: fill("Teach the {party} something only they know, and leave it reusable."),
+  lead: fill("Run a retrospective or alignment session for a workstream or {guild}."),
   guide: "Shadow a manager routine, such as interviewing, onboarding or planning.",
   crossroads: "Run one retrospective, and shadow one manager routine.",
-};
+});
 
 export function campaign(p: Person, id: PathId): Floor[] {
   const path = pathById(id) ?? PATHS[3]!;
@@ -224,7 +225,7 @@ export function campaign(p: Person, id: PathId): Floor[] {
       days: "Days 61–90",
       title: "Test more scope",
       steps: [
-        FLOOR3[path.id],
+        floor3()[path.id],
         "Reflect: what energized them, what drained them, and whether they preferred owning a hard problem, leading a group or growing people.",
         path.id === "crossroads"
           ? "Decide the next step: the Specialist, Leader or Guide path."
@@ -234,9 +235,18 @@ export function campaign(p: Person, id: PathId): Floor[] {
   ];
 }
 
-/** True when a quest was started from a path's 90-day campaign. */
+/**
+ * "90-day campaign" ("90-day campaigns" with many), or the Skin's word alone when it already says how
+ * long it runs (Plain's "90-day plan").
+ */
+export function campaignName(opts: { many?: boolean } = {}, skin: Skin = activeSkin()): string {
+  const w = word("campaign", { many: opts.many, lower: true }, skin);
+  return /^90-day\b/i.test(w) ? w : `90-day ${w}`;
+}
+
+/** True when a quest was started from a path's 90-day campaign, in whichever Skin it was saved. */
 export function isCampaignQuest(goal: string): boolean {
-  return goal.startsWith("90-day campaign:");
+  return [...BUILT_IN_SKINS, PLAIN].some((skin) => goal.startsWith(`${campaignName({}, skin)}:`));
 }
 
 /** A quest draft from a campaign: agree it with them before saving. */
@@ -245,7 +255,7 @@ export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme:
   const start = naturalPractices(p, 1)[0];
   const top = p.themes.find((t) => t.rank === 1)?.theme ?? "";
   return {
-    goal: `90-day campaign: ${pathName(path)}`,
+    goal: `${campaignName()}: ${pathName(path)}`,
     leadTheme: start?.themes[0] ?? top,
     approach: campaign(p, id)
       .map((f) => `Floor ${f.floor} · ${f.days} · ${f.title}\n${f.steps.map((s) => `- ${s}`).join("\n")}`)

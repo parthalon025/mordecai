@@ -169,6 +169,21 @@ export function runOnSkin(skin: Skin): void {
   for (const l of [...listeners]) l();
 }
 
+/**
+ * What `read` gives with `skin` in use, without switching: for text that leaves the app (emails,
+ * Character sheet downloads, Copilot briefs), read on Plain whatever Skin the Manager is on.
+ * Nobody hears a switch, and the Skin in use is back when it returns.
+ */
+export function onSkin<T>(skin: Skin, read: () => T): T {
+  const was = SKIN;
+  SKIN = skin;
+  try {
+    return read();
+  } finally {
+    SKIN = was;
+  }
+}
+
 /** Hears every switch of Skin (for React, with useSyncExternalStore). Returns how to stop. */
 export function subscribeSkin(listener: () => void): () => void {
   listeners.add(listener);
@@ -209,14 +224,15 @@ export function pairName(game: string, plain: string): string {
   return plain.toLowerCase() === game.toLowerCase() ? game : `${game} (${plain.charAt(0).toLowerCase()}${plain.slice(1)})`;
 }
 
-const PLACEHOLDER = /\{([A-Za-z0-9]+)(?::([a-z,]+))?\}/g;
+const PLACEHOLDER = /\{([A-Za-z0-9]+)((?: [a-z][a-z-]*)*)(?::([a-z,]+))?\}/g;
 
 /**
  * Prose written once, in the Skin's words: each {term} placeholder becomes the Skin's word for that
  * glossary term. {crawler} is the word mid-sentence and {Crawler} starts a sentence; after a colon,
  * "many" gives the plural, "plain" adds the plain word in parentheses (Dungeon's "duel (1:1)"), "a"
  * puts "a" or "an" ahead of it ({Crawler:a} starts a sentence: "A crawler"), and "own" makes it
- * possessive ({crawler:many,own}: "crawlers'", "people's"). An unknown term throws: a placeholder is
+ * possessive ({crawler:many,own}: "crawlers'", "people's"). Words after the term, inside the braces, come
+ * before the plain word ({Duel prep:plain}: "Duel prep (1:1)", or "1:1 prep" in Plain). An unknown term throws: a placeholder is
  * never shown. As a tag (fill`Ask each {crawler} about ${goal}.`) it fills
  * only the text written here, never a value put into it: names and notes are never read as placeholders.
  */
@@ -228,12 +244,16 @@ export function fill(text: string | TemplateStringsArray, ...rest: unknown[]): s
 }
 
 function fillText(text: string, skin: Skin): string {
-  return text.replace(PLACEHOLDER, (_, name: string, mods = "") => {
+  return text.replace(PLACEHOLDER, (_, name: string, after: string, mods = "") => {
     const term = (name.charAt(0).toLowerCase() + name.slice(1)) as TermId;
     if (!(term in skin.words)) throw new Error(`No glossary term "${name}" to fill in: ${text}`);
     const opts = mods.split(",");
     const a = opts.includes("a");
-    const w = word(term, { many: opts.includes("many"), plain: opts.includes("plain"), lower: a || name === term }, skin);
+    const how = { many: opts.includes("many"), lower: a || name === term };
+    const shown = word(term, how, skin);
+    const both = word(term, { ...how, plain: opts.includes("plain") }, skin);
+    // "Duel (1:1)" with "prep" after it reads "Duel prep (1:1)".
+    const w = both === shown ? shown + after : `${shown}${after}${both.slice(shown.length)}`;
     const own = opts.includes("own") ? `${w}${w.endsWith("s") ? "'" : "'s"}` : w;
     if (!a) return own;
     const article = /^[aeiou]/i.test(w) ? "an" : "a";
