@@ -125,9 +125,19 @@ export interface Skin {
   look: Look;
   /** Absent for a Skin with no game layer. */
   flourishes?: Flourishes;
+  /** The fiction's voice, as Gestalt's rulebook names it ("a D&D voice"). Absent for a Skin in plain words. */
+  voice?: string;
 }
 
-export const DUNGEON: Skin = { id: "dungeon", name: "Dungeon", words: DUNGEON_WORDS, labels: DUNGEON_LABELS, look: DUNGEON_LOOK, flourishes: DUNGEON_FLOURISHES };
+export const DUNGEON: Skin = {
+  id: "dungeon",
+  name: "Dungeon",
+  words: DUNGEON_WORDS,
+  labels: DUNGEON_LABELS,
+  look: DUNGEON_LOOK,
+  flourishes: DUNGEON_FLOURISHES,
+  voice: "a Dungeon Crawler Carl / D&D voice",
+};
 
 /** Every Skin built into the app, besides Plain. */
 export const BUILT_IN_SKINS: readonly Skin[] = [DUNGEON];
