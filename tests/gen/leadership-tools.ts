@@ -1,4 +1,5 @@
 // Runs under every company file.
+// Runs under every Skin.
 // Leadership tools (Coaching, Decision check, Care check, Your leadership, weekly self-check)
 // across party sizes 0/1/many, Top 5, All 34 and mixed depths, plus worked examples with known answers.
 import { COACHING_PURPOSES, type CoachingPurpose } from "@/lib/leadership";

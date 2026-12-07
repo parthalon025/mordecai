@@ -1,6 +1,6 @@
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { DOMAIN_CLASS } from "@/lib/fun";
-import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { COMPANY_MODEL, circleShortNames, circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { PATHS, campaignName, circleName, pathName } from "@/lib/paths";
 import { PRACTICES, principleNames } from "@/lib/practices";
 import { expectationsFrame } from "@/lib/leadership";
@@ -34,7 +34,9 @@ export function loop(): Step[] {
       ? [
           {
             title: "Count every kind of impact",
-            text: `Recognize ${listOf(circles.map((c) => c.game))}${perf ? `, and bring all ${countWord(circles.length)} circles of impact to ${perf.name}` : ""}.`,
+            text: circleShortNames().length
+              ? `Recognize ${listOf(circleShortNames())}${perf ? `, and bring all ${countWord(circles.length)} circles of impact to ${perf.name}` : ""}.`
+              : `Recognize impact in all ${countWord(circles.length)} circles of impact${perf ? `, and bring it to ${perf.name}` : ""}.`,
             to: "/people",
             link: "{Crawler:many}",
           },
@@ -84,11 +86,12 @@ export function welcome(): { intro: string; lead: string; coach: string } {
   const frame = expectationsFrame();
   const names = principleNames();
   const principles = names ? `your company's leadership principles: ${names}` : `your company's ${countWord(COMPANY_MODEL.principles.length)} leadership principles`;
-  const games = circlesOfImpact().map((c) => c.game);
+  const n = circlesOfImpact().length;
+  const games = circleShortNames();
   return fillAll({
     intro: `{product} reads your {party}'s Gallup CliftonStrengths reports and fuses them with ${principles}${frame ? `, plus ${frame}` : ""}. You get concrete moves for {duel:many,plain}, {battle:many,plain}, pairings and growth.`,
     lead: `Your company's leadership principles${frame ? ` and ${frame}` : ""}, read through each {crawler}'s CliftonStrengths: who carries which practice, and what you add as their manager.`,
-    coach: `{Duel prep:plain}, private notes, ${games.length ? `${listOf(games)} recognition (the ${countWord(games.length)} circles of impact)` : "recognition"}, and a path for what they want next, with a ${campaignName()}.`,
+    coach: `{Duel prep:plain}, private notes, ${games.length ? `${listOf(games)} recognition (the ${countWord(games.length)} circles of impact)` : n ? `recognition across the ${countWord(n)} circles of impact` : "recognition"}, and a path for what they want next, with a ${campaignName()}.`,
   });
 }
 
@@ -103,7 +106,7 @@ export function glossary(): Term[] {
       return circles.length
         ? [
             {
-              term: circles.map((c) => c.game).join(", "),
+              term: circleShortNames().length ? circleShortNames().join(", ") : "{CirclesOfImpact}",
               means: `The ${countWord(circles.length)} circles of impact: ${circles.map((c) => lower(circleName(c.id))).join("; ")}.`,
               where: perf ? `Recognize and ${perf.name} prep` : "Recognize",
             },

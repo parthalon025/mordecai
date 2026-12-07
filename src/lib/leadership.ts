@@ -3,7 +3,7 @@ import { DOMAIN_NEEDS, PRESSURE_SIGNS, STYLE_HOW, THEME_COACHING, type Style } f
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { weight } from "@/lib/playbook";
 import { DOMAINS, firstName, type Domain, type Pairing, type Person } from "@/lib/roster";
-import { COMPANY_MODEL, circlesOfImpact, fromModel, performanceConversation, type Circle, type Principle } from "@/lib/company-model";
+import { COMPANY_MODEL, circleShortNames, circlesOfImpact, fromModel, performanceConversation, type Circle, type Principle } from "@/lib/company-model";
 import { naturalPractices } from "@/lib/practices";
 import { circleName, pathById, pathName, type PathId } from "@/lib/paths";
 import { FIT_TOP, isNatural } from "@/lib/ranks";
@@ -576,8 +576,10 @@ export const TENSIONS: { label: string; pull: string[]; risk: string; move: stri
 
 /** A tension's move, naming the company's circles of impact where it counts them ("Solo, Assist and Combo all count."). */
 function moveOf(t: (typeof TENSIONS)[number]): string {
-  const games = circlesOfImpact().map((c) => c.game);
-  if (!t.circles || !games.length) return t.move;
+  const n = circlesOfImpact().length;
+  if (!t.circles || !n) return t.move;
+  const games = circleShortNames();
+  if (!games.length) return `${t.move} All ${countWord(n)} circles of impact count.`;
   return `${t.move} ${games.length < 2 ? games[0] : `${games.slice(0, -1).join(", ")} and ${games[games.length - 1]}`} all count.`;
 }
 

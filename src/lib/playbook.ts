@@ -644,12 +644,15 @@ export function daysSince(date: string, today: string): number {
 /** The company's first circle of impact with this focus, if it has one. */
 const circleFor = (focus: Circle["focus"]) => circlesOfImpact().find((c) => c.focus === focus);
 
-/** What a Party names for one circle of impact in the circles round, by what the circle asks about. */
-const ROUND_ASK: Record<Circle["focus"], (game: string) => string> = {
-  own: (g) => `one ${g} result (individual impact)`,
-  others: (g) => `one ${g} (how they helped someone else succeed)`,
-  reuse: (g) => `one ${g} (work they built on)`,
+/** What a Party names for one circle of impact in the circles round, by what the circle asks about: with the circle's short name, or in plain words. */
+const ROUND_ASK: Record<Circle["focus"], { named: (name: string) => string; plain: string }> = {
+  own: { named: (g) => `one ${g} result (individual impact)`, plain: "one result of their own" },
+  others: { named: (g) => `one ${g} (how they helped someone else succeed)`, plain: "one way they helped someone else succeed" },
+  reuse: { named: (g) => `one ${g} (work they built on)`, plain: "one piece of someone else's work they built on" },
 };
+/** True when the Skin shows the circle by a short name of its own ("Assist"), not by what it means at work. */
+const shortName = (c: Circle) => c.name !== c.label;
+const roundAsk = (c: Circle) => (shortName(c) ? ROUND_ASK[c.focus].named(c.name) : ROUND_ASK[c.focus].plain);
 
 const CIRCLES_ROUND = "circles";
 
@@ -659,13 +662,13 @@ function circlesRound(): Exercise | null {
   if (!circles.length) return null;
   const perf = performanceConversation();
   const [first, ...rest] = circles;
-  const asks = rest.map((c) => ROUND_ASK[c.focus](c.game));
+  const asks = rest.map(roundAsk);
   return {
     ...EXERCISES.find((e) => e.id === CIRCLES_ROUND)!,
-    title: `${circles.map((c) => c.game).join(", ")} round`,
+    title: circles.every(shortName) ? `${circles.map((c) => c.name).join(", ")} round` : fill("{CirclesOfImpact} round"),
     why: `Makes all ${countWord(circles.length)} circles of impact visible, not only individual output.`,
     steps: [
-      fill`Each {crawler} names ${ROUND_ASK[first!.focus](first!.game)}.`,
+      fill`Each {crawler} names ${roundAsk(first!)}.`,
       ...(asks.length ? [`Then ${asks.length < 2 ? asks[0] : `${asks.slice(0, -1).join(", ")} and ${asks[asks.length - 1]}`}.`] : []),
       perf ? `Thank the people named, and note the examples for ${perf.name}s.` : "Thank the people named.",
     ],
@@ -690,11 +693,11 @@ export function allianceNextMove(h: Pairing, today: string): { stage: string; mo
   if (age < 120)
     return {
       stage: "Established",
-      move: `Take on something bigger together, or have each teach the other a skill.${reuse ? ` Note each ${reuse.game} (building on the other's work)${perf ? ` for ${perf.name}` : ""}.` : ""}`,
+      move: `Take on something bigger together, or have each teach the other a skill.${reuse ? ` Note ${shortName(reuse) ? `each ${reuse.name} (building on the other's work)` : "each time one builds on the other's work"}${perf ? ` for ${perf.name}` : ""}.` : ""}`,
     };
   return {
     stage: "Long-running",
-    move: `Celebrate what it achieved, credit ${others ? `the ${others.game}s both ways (how each helped the other succeed)` : "how each helped the other succeed"}, and consider rotating partners.`,
+    move: `Celebrate what it achieved, credit ${others && shortName(others) ? `the ${others.name}s both ways (how each helped the other succeed)` : "how each helped the other succeed"}, and consider rotating partners.`,
   };
 }
 

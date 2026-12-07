@@ -1,22 +1,13 @@
 // Runs under every company file.
 // Gestalt's rulebook in the Manager's Skin: each line the rulebook writes itself, as a literal in Dungeon's
 // words (today's rulebook, unchanged) and in Plain's; and, under Plain, no dungeon word anywhere in the
-// rulebook's own words, ids in its file formats aside. The dungeon words come from the Skin word lists
-// (an independent source for what Plain must never say), never from the rulebook.
+// rulebook, ids in its file-format examples aside: its own words, and what it quotes from the company file,
+// the glossary, features, release notes, data files and the other areas. The dungeon words come from
+// GLOSSARY.md (an independent source for what Plain must never say), never from the rulebook.
 import { DUNGEON, PLAIN, runOnSkin, type Skin } from "@/lib/skin";
-import { DUNGEON_LABELS, DUNGEON_WORDS } from "@/lib/skins/dungeon";
-import { DUNGEON_FLOURISHES } from "@/lib/skins/dungeon-flourishes";
-import { PLAIN_WORDS } from "@/lib/skins/plain-words";
-import { PLAIN_LABELS } from "@/lib/skins/plain";
 import { rulebookMarkdown } from "@/lib/rulebook";
-import { glossary, loop, ruleStack } from "@/lib/handbook-content";
-import { DATA_FILES, FEATURES } from "@/lib/features";
-import { RELEASES } from "@/lib/versions";
-import { PATHS } from "@/lib/paths";
-import { LOOT_KINDS, RARITIES } from "@/lib/loot";
-import { BOSS_LOOT_KINDS } from "@/lib/boss-loot";
-import { TEAMING } from "@/lib/coaching";
-import { FILE, literal } from "./lib/company";
+import { literal } from "./lib/company";
+import { anyDungeonWord, bookName } from "./lib/skin";
 import { done, ok } from "./lib/shapes";
 
 /** The rulebook as a Manager on this Skin gets it. */
@@ -283,7 +274,7 @@ says(
       "test-company": "- The growth plan names Mentors (adventurers with the theme in their Top 5) and Learners (ranks 6–17) for each critical gap. Mentor is a Boss Rooms role, different from the Guide path.",
     }),
     plain: literal({
-      microsoft: "- The growth plan names Mentors (people with the theme in their Top 5) and Learners (ranks 6–17) for each critical gap. Mentor is a work scenario role, different from the People manager career direction. Mentoring someone counts as Assist impact.",
+      microsoft: "- The growth plan names Mentors (people with the theme in their Top 5) and Learners (ranks 6–17) for each critical gap. Mentor is a work scenario role, different from the People manager career direction. Mentoring someone counts as contributing to others' success.",
       "test-company": "- The growth plan names Mentors (people with the theme in their Top 5) and Learners (ranks 6–17) for each critical gap. Mentor is a work scenario role, different from the People manager career direction.",
     }),
   },
@@ -350,73 +341,26 @@ says(
 
 /* ---------- Under Plain, no dungeon word in the rulebook's own words ---------- */
 
-// The dungeon words: every Dungeon word and label that isn't also Plain's, Dungeon's classes, and the
-// fiction's own words that no glossary term names. Ordinary English counts only as a name, with its capital.
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const plainWords = [
-  ...Object.values(PLAIN_WORDS).flatMap((x) => [x.one, x.many]),
-  ...Object.values(PLAIN_LABELS.paths).flatMap((p) => [p.game, p.plain]),
-  ...Object.values(PLAIN_LABELS.lootKinds),
-];
-const alsoPlain = (d: string) => plainWords.some((p) => new RegExp(`\\b${escape(d)}\\b`, "i").test(p));
-const ORDINARY = ["Level", "Levels", "Class", "Classes", "Path", "Paths", "Guide", "Guides", "Flex", "Flexes", "Normal", "Merge", "Merges", "Treasure"];
-const FICTION = ["dungeon", "dungeons", "loot", "boss", "bosses", "vignette", "vignettes", "D&D", "Crawler Carl", "game word"];
-const dungeonWords = [
-  ...Object.values(DUNGEON_WORDS).flatMap((x) => [x.one, x.many]),
-  ...Object.values(DUNGEON_LABELS.paths).map((p) => p.game),
-  ...Object.values(DUNGEON_LABELS.rapport).map((p) => p.game),
-  ...Object.values(DUNGEON_LABELS.teaming).map((p) => p.game),
-  ...Object.values(DUNGEON_LABELS.ruleStack).map((p) => p.game),
-  ...Object.values(DUNGEON_LABELS.lootKinds),
-  ...Object.values(DUNGEON_LABELS.rarities),
-  ...Object.values(DUNGEON_FLOURISHES.classes).map((c) => c.cls),
-].filter((d) => !alsoPlain(d));
-const ANY = new RegExp(`\\b(${[...dungeonWords.filter((d) => !ORDINARY.includes(d)), ...FICTION].sort((x, y) => y.length - x.length).map(escape).join("|")})(?![\\w&])`, "i");
-const NAMED = new RegExp(`\\b(${dungeonWords.filter((d) => ORDINARY.includes(d)).map(escape).join("|")})\\b`);
-const dungeonWord = (s: string) => ANY.exec(s)?.[0] ?? NAMED.exec(s)?.[0] ?? "";
+// The dungeon words come from GLOSSARY.md, read by tests/wording/game-words.mjs as the wording check and the
+// e2e smoke read them; the book's names fail in every Skin.
+const dungeonWord = (s: string) => anyDungeonWord(s) || bookName(s);
 
 // Saved ids in the rulebook's file formats, the same in every Skin: Loot kinds, and the Boss Rooms kinds.
 const LOOT_IDS = ["insight", "synergy", "tactic", "quest", "alliance", "duel", "recognition"];
-/** A line without its file-format examples and ids: JSON, quoted field names and values, file names, format ids and Loot kind ids. */
+/** A line without its file-format examples and ids: JSON, quoted field names and values, file names, format ids, page paths and Loot kind ids. */
 const withoutIds = (line: string) =>
   line
     .replace(/\{.*\}/g, "")
+    .replace(/\(\/[\w/?=&-]*\)/g, "")
     .replace(/"[^"]*"/g, "")
     .replace(/[\w.-]+\.(json|md)\b/g, "")
     .replace(/mordecai[.-][\w/.-]+/g, "")
     .replace(/^ {2}- kind: one of .*$/, "")
     .replace(new RegExp(`^ {2}- (${LOOT_IDS.join("|")}) \\(`), "  - (");
-// Text the rulebook quotes from the company file is the company's own, and text it quotes from other
-// areas (the glossary, features, release notes, data files, Paths, Loot kinds, Boss Rooms kinds, Co-op
-// phases and the rule stack) is put in Skin words by those areas (#17, #18, #19) and checked in their suites.
-function quoted(): string[] {
-  runOnSkin(PLAIN);
-  try {
-    const strings = (o: unknown): string[] => (typeof o === "string" ? [o] : Array.isArray(o) ? o.flatMap(strings) : o && typeof o === "object" ? Object.values(o).flatMap(strings) : []);
-    return [
-      ...strings(FILE),
-      ...glossary().flatMap((g) => [g.term, g.means, g.where]),
-      ...loop().flatMap((s) => [s.title, s.text, s.link]),
-      ...ruleStack().flatMap((r) => [...r.items, r.where]),
-      ...FEATURES.flatMap((f) => [f.page, f.path, f.what, ...f.parts]),
-      ...DATA_FILES.flatMap((f) => [f.holds, f.rule ?? ""]),
-      ...RELEASES.flatMap((r) => [r.name, r.summary, ...r.items.flatMap((i) => [i.title, i.text])]),
-      ...PATHS.map((p) => p.detail),
-      ...LOOT_KINDS.flatMap((k) => [k.means, k.claim, k.claimDoes]),
-      ...RARITIES.map((r) => r.rule),
-      ...BOSS_LOOT_KINDS.flatMap((k) => [k.label, k.means]),
-      ...TEAMING.map((t) => t.what),
-    ]
-      .filter((t) => t.length > 2)
-      .sort((x, y) => y.length - x.length);
-  } finally {
-    runOnSkin(DUNGEON);
-  }
-}
-const QUOTED = quoted();
-/** A line of the rulebook in its own words: what it quotes and its file-format ids left out. */
-const ownWords = (line: string) => QUOTED.reduce((l, q) => l.split(q).join(""), withoutIds(line));
+/** A line of the rulebook in its own words, and the words it quotes from the company file and the other areas: its file-format ids left out. */
+const ownWords = withoutIds;
 
+for (const l of BOOK.Dungeon) ok(!bookName(withoutIds(l)), `a name from the book (${bookName(withoutIds(l))}) in the Dungeon rulebook: "${l.slice(0, 140)}"`);
 const found = BOOK.Plain.map((l) => [l, dungeonWord(ownWords(l))] as const).filter(([, d]) => d);
 for (const [line, d] of found) ok(false, `a dungeon word (${d}) in the Plain rulebook: "${line.slice(0, 140)}"`);
 // The check sees dungeon words where there are some: the same lines in Dungeon have many.

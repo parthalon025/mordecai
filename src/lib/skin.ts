@@ -225,12 +225,23 @@ function filled(skin: Skin): Flourishes | null {
   if (!skin.flourishes) return null;
   let f = FILLED.get(skin);
   if (!f) {
-    const each = (o: unknown): unknown =>
-      typeof o === "string" ? fillText(o, skin, false) : Array.isArray(o) ? o.map(each) : o && typeof o === "object" ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, each(v)])) : o;
-    f = each(skin.flourishes) as Flourishes;
+    f = mapStrings(skin.flourishes, (s) => fillText(s, skin, false));
     FILLED.set(skin, f);
   }
   return f;
+}
+
+/**
+ * Every string in a list or record (any depth) put through `each`, which also gets where the string sits
+ * (".a[2].b"); the shape is kept. The one walk over prose in lists and records (fillAll, the flourishes,
+ * the logic suites' scans).
+ */
+export function mapStrings<T>(o: T, each: (s: string, where: string) => string, where = ""): T {
+  if (typeof o === "string") return each(o, where) as T;
+  if (Array.isArray(o)) return o.map((x, i) => mapStrings(x, each, `${where}[${i}]`)) as T;
+  if (o && typeof o === "object" && !(o instanceof Map) && !(o instanceof Set))
+    return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, mapStrings(v, each, `${where}.${k}`)])) as T;
+  return o;
 }
 
 /** The product's name in the Skin in use (see Skin.product). */
@@ -301,10 +312,25 @@ function fillText(text: string, skin: Skin, strict = true): string {
 
 /** Every string in a list or record of prose, filled in (see fill). */
 export function fillAll<T>(o: T, skin: Skin = activeSkin()): T {
-  if (typeof o === "string") return fill(o, skin) as T;
-  if (Array.isArray(o)) return o.map((x) => fillAll(x, skin)) as T;
-  if (o && typeof o === "object") return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fillAll(v, skin)])) as T;
-  return o;
+  return mapStrings(o, (s) => fillText(s, skin));
+}
+
+/** The placeholders in this text that name no glossary term ("{player}"), which fill would refuse; none when every one is known. */
+export function unknownPlaceholders(text: string): string[] {
+  return [...text.matchAll(PLACEHOLDER)].filter(([, name]) => {
+    const term = name!.charAt(0).toLowerCase() + name!.slice(1);
+    return term !== "product" && !(term in PLAIN_WORDS);
+  }).map((m) => m[0]);
+}
+
+/** True when this text has a {term} placeholder, known or not. */
+export function hasPlaceholder(text: string): boolean {
+  return new RegExp(PLACEHOLDER.source).test(text);
+}
+
+/** True when the Skin has a game word of its own for some term; Plain, whose words are all the plain ones, has none. */
+export function hasGameWords(skin: Skin = activeSkin()): boolean {
+  return (Object.keys(skin.words) as TermId[]).some((t) => !isPlainWord(t, skin));
 }
 
 /**

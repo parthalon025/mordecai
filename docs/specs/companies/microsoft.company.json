@@ -11,8 +11,8 @@
         "id": "clarity",
         "label": "Create clarity",
         "light": "Before work starts, write down the goal, why it matters and what done looks like. Ask each person to say it back in their own words.",
-        "personAsk": "Ask them to turn a messy problem into a one-page plan the party can follow.",
-        "check": "Could each crawler say the outcome, owner and date for their top priority?",
+        "personAsk": "Ask them to turn a messy problem into a one-page plan the {party} can follow.",
+        "check": "Could each {crawler} say the outcome, owner and date for their top priority?",
         "proficiencies": [
           {
             "id": "synthesize",
@@ -41,8 +41,8 @@
               "Harmony",
               "Relator"
             ],
-            "ask": "Ask them to close the next battle (meeting) by checking that every crawler can say the decision back.",
-            "habit": "End each battle (meeting) by asking each crawler to say the decision and their next step back."
+            "ask": "Ask them to close the next {battle:plain} by checking that every {crawler} can say the decision back.",
+            "habit": "End each {battle:plain} by asking each {crawler} to say the decision and their next step back."
           },
           {
             "id": "course",
@@ -64,9 +64,9 @@
       {
         "id": "energy",
         "label": "Generate energy",
-        "light": "Open each battle (meeting) with a recent win, connect the work to customers and mission, and recognize effort publicly.",
+        "light": "Open each {battle:plain} with a recent win, connect the work to customers and mission, and recognize effort publicly.",
         "personAsk": "Ask them to kick off the next push and rally people around it.",
-        "check": "Did each crawler hear why their work matters, and did you thank someone for helping another succeed?",
+        "check": "Did each {crawler} hear why their work matters, and did you thank someone for helping another succeed?",
         "proficiencies": [
           {
             "id": "optimism",
@@ -81,7 +81,7 @@
               "Learner"
             ],
             "ask": "Ask them to open the next push with what's possible and one new idea worth trying.",
-            "habit": "Open each battle (meeting) with one win and one thing the party learned."
+            "habit": "Open each {battle:plain} with one win and one thing the {party} learned."
           },
           {
             "id": "environment",
@@ -100,7 +100,7 @@
           },
           {
             "id": "stronger",
-            "label": "Build parties stronger tomorrow than today",
+            "label": "Build {party:many} stronger tomorrow than today",
             "how": "Grow people's skills, share what you know and spread ownership.",
             "themes": [
               "Developer",
@@ -111,7 +111,7 @@
               "Relator"
             ],
             "ask": "Ask them to mentor someone through a real piece of work.",
-            "habit": "Rotate who leads each piece of work, and pair each crawler with someone to learn from."
+            "habit": "Rotate who leads each piece of work, and pair each {crawler} with someone to learn from."
           }
         ]
       },
@@ -119,7 +119,7 @@
         "id": "success",
         "label": "Deliver success",
         "light": "Agree one owner and date per action, review progress weekly, and remove one blocker every week.",
-        "personAsk": "Ask them to own delivery of one outcome end to end, with the party's milestones.",
+        "personAsk": "Ask them to own delivery of one outcome end to end, with the {party:own} milestones.",
         "check": "Did you remove one blocker, especially one that crosses a boundary?",
         "proficiencies": [
           {
@@ -135,7 +135,7 @@
               "Significance",
               "Competition"
             ],
-            "ask": "Ask them to bring one customer-tested idea to the next battle (meeting).",
+            "ask": "Ask them to bring one customer-tested idea to the next {battle:plain}.",
             "habit": "Start each new piece of work with one customer story: what would they love?"
           },
           {
@@ -168,7 +168,7 @@
               "Self-Assurance",
               "Competition"
             ],
-            "ask": "Ask them to own one outcome end to end, including the blockers outside the party.",
+            "ask": "Ask them to own one outcome end to end, including the blockers outside the {party}.",
             "habit": "Review outcomes, not activity: what moved for customers or the business this week?"
           }
         ]
@@ -189,7 +189,7 @@
           },
           {
             "label": "Practice the leadership principles",
-            "how": "Create clarity, generate energy and deliver success where the party can see it."
+            "how": "Create clarity, generate energy and deliver success where the {party} can see it."
           }
         ],
         "themes": [
@@ -202,7 +202,7 @@
           "Achiever",
           "Significance"
         ],
-        "plan": "Pick one behavior you want the party to copy this month, and do it visibly every week.",
+        "plan": "Pick one behavior you want the {party} to copy this month, and do it visibly every week.",
         "check": "Did you act on respect, integrity and accountability, especially under pressure?"
       },
       {
@@ -210,15 +210,15 @@
         "label": "Coach",
         "practices": [
           {
-            "label": "Define party objectives and outcomes",
+            "label": "Define {party} objectives and outcomes",
             "how": "Agree what success looks like, then let people own how."
           },
           {
             "label": "Enable success across boundaries",
-            "how": "Clear blockers with other groups, and connect crawlers to people who can help."
+            "how": "Clear blockers with other groups, and connect {crawler:many} to others who can help."
           },
           {
-            "label": "Help the party adapt and learn",
+            "label": "Help the {party} adapt and learn",
             "how": "Debrief often, and turn lessons into the next plan."
           }
         ],
@@ -232,7 +232,7 @@
           "Futuristic",
           "Ideation"
         ],
-        "plan": "Put one coaching question on every duel (1:1) agenda, and let them answer before you advise.",
+        "plan": "Put one coaching question on every {duel:plain} agenda, and let them answer before you advise.",
         "check": "Did you ask \"What would you do?\" before giving your answer?"
       },
       {
@@ -241,11 +241,11 @@
         "practices": [
           {
             "label": "Attract and retain great people",
-            "how": "Make this a party people want to join and stay in."
+            "how": "Make this {party:a} people want to join and stay in."
           },
           {
             "label": "Know individual capabilities and aspirations",
-            "how": "Know each crawler's strengths and what they want next."
+            "how": "Know each {crawler:own} strengths and what they want next."
           },
           {
             "label": "Invest in others' growth",
@@ -263,7 +263,7 @@
           "Woo"
         ],
         "plan": "Block 10 minutes a week to check how each person is doing, not just what they're doing.",
-        "check": "Did you adapt one thing to a crawler's strengths or to what they want next?"
+        "check": "Did you adapt one thing to {crawler:a,own} strengths or to what they want next?"
       }
     ],
     "performanceConversation": {

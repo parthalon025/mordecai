@@ -9,7 +9,7 @@
         "label": "Set direction",
         "light": "Start each month by writing down the one result that matters most, and say it at every meeting.",
         "personAsk": "Ask them to write the plan for the next piece of work and walk everyone through it.",
-        "check": "Could each person say what matters most this month, and why?",
+        "check": "Could each {crawler} say what matters most this month, and why?",
         "proficiencies": [
           {
             "id": "vision",

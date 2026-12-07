@@ -7,7 +7,8 @@
 // history and Gestalt's rulebook all follow from that one entry. Release text is
 // written once with term placeholders ({crawler}, {duel:plain}) that the Skin in use fills in.
 
-import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { TEAMING } from "@/lib/coaching";
+import { COMPANY_MODEL, circleShortNames, circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { follow } from "@/lib/follow";
 import { expectationsFrame } from "@/lib/leadership";
 import { PATHS, campaignName } from "@/lib/paths";
@@ -54,7 +55,11 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "Leadership and Tactics in Plain",
-        text: "Leadership practices, coaching tips, the leadership tools and every Tactics plan now speak your Skin's words: in Plain, 1:1s, partnerships, theme pairings and the org, with no game words left. Your company's own habits and Proficiencies still come from its company file.",
+        // A getter, so it names circles of impact only when the company has them.
+        get text() {
+          const circles = circlesOfImpact().length ? ", and in Plain each circle of impact goes by what it means" : "";
+          return `Leadership practices, coaching tips, the leadership tools and every Tactics plan now speak your Skin's words: in Plain, 1:1s, partnerships, theme pairings and the org, with no game words left. Your company's own habits and Proficiencies still come from its company file, now in your Skin's words too${circles}.`;
+        },
         to: "/tactics",
       },
       {
@@ -64,7 +69,7 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "Work scenarios in Plain",
-        text: "In Plain, scenario voting speaks everyday words from setup to review: top-3 votes, the first and second vote, wargames with a shared sequel, the org's role evidence, strengths demand and the scenario record. Saved Sessions, your forms and lists, and exported files keep their names, so nothing needs setting up again when you switch Skins.",
+        text: "In Plain, scenario voting speaks everyday words from setup to review: top-3 votes, the first and second vote, wargames with a shared sequel, the org's role evidence, strengths demand and the scenario record. Saved Sessions, your forms and lists keep their names, so nothing needs setting up again when you switch Skins, and the Share and Private workbooks you download are in everyday words whatever Skin you pick.",
         to: "/encounters?tab=boss",
       },
       {
@@ -339,8 +344,10 @@ const RELEASE_TEXT: Release[] = [
           return circlesOfImpact().length ? `${n.charAt(0).toUpperCase()}${n.slice(1)} circles of impact` : "Recognition";
         },
         get text() {
-          const games = circlesOfImpact().map((c) => c.game);
+          const n = circlesOfImpact().length;
+          const games = circleShortNames();
           const perf = performanceConversation();
+          if (n && !games.length) return `Recognize impact in all ${countWord(n)} circles of impact${perf ? `, and bring it to ${perf.name} prep` : ""}.`;
           if (!games.length) return perf ? `Recognize each {crawler}'s impact, and bring it to ${perf.name} prep.` : "Recognize each {crawler}'s impact.";
           return `Recognize ${listOf(games)} impact${perf ? `, and bring all ${countWord(games.length)} to ${perf.name} prep` : ""}.`;
         },
@@ -348,7 +355,11 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "{Coop}",
-        text: "How the {party} works together: Session zero, Spotlight, and Stars and wishes, with {battle:plain} exercises for each.",
+        // A getter, so the Co-op phases' names follow the Skin.
+        get text() {
+          const [align, act, adapt] = TEAMING.map((t) => t.game);
+          return `How the {party} works together: ${align}, ${act}, and ${adapt}, with {battle:plain} exercises for each.`;
+        },
         to: "/encounters?tab=meeting",
       },
       {

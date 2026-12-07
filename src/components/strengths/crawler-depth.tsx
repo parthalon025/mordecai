@@ -169,7 +169,8 @@ export function CampaignLogCard({ person }: { person: Person }) {
         {circlesOfImpact().map((c) => (
           <div key={c.id} className="rounded-lg border p-2">
             <dt className="text-xs text-muted-foreground">
-              {c.game} <span className="sr-only">({c.label.toLowerCase()})</span>
+              {c.name}
+              {c.name !== c.label && <span className="sr-only"> ({c.label.toLowerCase()})</span>}
             </dt>
             <dd className="text-lg font-bold tabular-nums">{sum.circles[c.id]}</dd>
           </div>
@@ -340,7 +341,7 @@ export function ConnectSeasonCard({ people, pairings }: { people: Person[]; pair
               <th scope="col" className="py-1.5 pr-3 font-medium">{fill("{Duel:many}")}</th>
               {circlesOfImpact().map((c) => (
                 <th key={c.id} scope="col" className="py-1.5 pr-3 font-medium" title={c.label}>
-                  {c.game}
+                  {c.name}
                 </th>
               ))}
               <th scope="col" className="py-1.5 font-medium">Still to do</th>

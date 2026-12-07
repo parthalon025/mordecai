@@ -1,4 +1,5 @@
 // Runs under every company file.
+// Runs under every Skin.
 import { THEME_DOMAIN, DOMAINS, firstName, type Person, type RankedTheme, type Pairing, type Domain } from "@/lib/roster";
 import { staffing, WORK_NEEDS, frictionBetween, newcomerFit, firstOneOnOneQuestions, allianceNextMove, exercises } from "@/lib/playbook";
 import { campaign, campaignName, pathMoves } from "@/lib/paths";
@@ -153,38 +154,53 @@ for (let trial = 0; trial < 250; trial++) {
     "test-company": ["Growth review prep", "", `Growth review prep: ${people[0]!.name}`, "Prompts and questions", "Use alongside their own Growth review. These prompts help you find evidence and ask good questions; they don't rate anyone."],
   })), `prep words (${JSON.stringify(w)})`);
   const plans = [{ person: people[1]!.name, partner: people[0]!.name, leadTheme: "Woo", goal: "Grow Woo" }] as DevelopmentPlan[];
-  ok(guidingImpact(people[0]!.name, plans, ["Woo"])?.text === literal({ microsoft: `Mentoring ${firstName(people[1]!.name)} in Woo, a critical gap for the party (Assist).`, "test-company": undefined }), "mentoring falls in the company's mentoring circle, or nowhere");
+  ok(guidingImpact(people[0]!.name, plans, ["Woo"])?.text === literal({ microsoft: bySkin({ dungeon: `Mentoring ${firstName(people[1]!.name)} in Woo, a critical gap for the party (Assist).`, plain: `Mentoring ${firstName(people[1]!.name)} in Woo, a critical gap for the org (contributing to others' success).` }), "test-company": undefined }), "mentoring falls in the company's mentoring circle, or nowhere");
   const prose = JSON.stringify([team, person, cp, w, leaderProfile(people[0]!)]);
   ok(!foreignParts(prose), `no other company's optional part in leadership prose (${foreignParts(prose)})`);
   walk([team, person, cp, w], "optional parts prose");
 
   // Paths, campaigns, tensions, Battle exercises and alliance moves name the circles only when the company has them.
-  const log = "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact).";
+  const log = bySkin({ dungeon: "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact).", plain: "Keep a weekly log of impact in all three circles of impact." });
   const crossroads = pathMoves(people[0]!, "crossroads", 5).map((m) => m.text);
   ok(crossroads.includes(log) === !UNDER_TEST_COMPANY && crossroads.every((t) => t === log || !/weekly log/.test(t)), `the circles log among the crossroads moves (${crossroads})`);
   ok(campaign(people[0]!, "lead")[0]!.steps.includes(log) === !UNDER_TEST_COMPANY, "the circles log on a campaign's first floor");
   const round = exercises().find((e) => e.id === "circles");
   ok(JSON.stringify(round && [round.title, round.why, ...round.steps]) === JSON.stringify(literal({
-    microsoft: [
-      "Solo, Assist, Combo round",
-      "Makes all three circles of impact visible, not only individual output.",
-      "Each adventurer names one Solo result (individual impact).",
-      "Then one Assist (how they helped someone else succeed) and one Combo (work they built on).",
-      "Thank the people named, and note the examples for Connects.",
-    ],
+    microsoft: bySkin({
+      dungeon: [
+        "Solo, Assist, Combo round",
+        "Makes all three circles of impact visible, not only individual output.",
+        "Each adventurer names one Solo result (individual impact).",
+        "Then one Assist (how they helped someone else succeed) and one Combo (work they built on).",
+        "Thank the people named, and note the examples for Connects.",
+      ],
+      plain: [
+        "Circles of impact round",
+        "Makes all three circles of impact visible, not only individual output.",
+        "Each person names one result of their own.",
+        "Then one way they helped someone else succeed and one piece of someone else's work they built on.",
+        "Thank the people named, and note the examples for Connects.",
+      ],
+    }),
     "test-company": undefined,
   })), `the circles round among the Battle exercises (${round?.title})`);
   const tension = myTensions({ ...people[0]!, themes: [{ rank: 1, theme: "Competition", domain: "Influencing" }] }).find((t) => t.label === "Your own impact vs. enabling others");
-  ok(tension?.move === `Keep a credible personal contribution, and invest in reusable work, mentoring and others' success.${literal({ microsoft: " Solo, Assist and Combo all count.", "test-company": "" })}`, `the impact tension (${tension?.move})`);
+  ok(tension?.move === `Keep a credible personal contribution, and invest in reusable work, mentoring and others' success.${literal({ microsoft: bySkin({ dungeon: " Solo, Assist and Combo all count.", plain: " All three circles of impact count." }), "test-company": "" })}`, `the impact tension (${tension?.move})`);
   const day = (n: number) => new Date(Date.UTC(2026, 9, 22 - n)).toISOString().slice(0, 10);
   const established = allianceNextMove({ key: "k", names: ["A", "B"], date: day(90), status: "active", checkIn: "", endedOn: "" }, "2026-10-22");
   const long = allianceNextMove({ key: "k", names: ["A", "B"], date: day(200), status: "active", checkIn: "", endedOn: "" }, "2026-10-22");
   ok(established?.move === literal({
-    microsoft: "Take on something bigger together, or have each teach the other a skill. Note each Combo (building on the other's work) for Connect.",
+    microsoft: bySkin({
+      dungeon: "Take on something bigger together, or have each teach the other a skill. Note each Combo (building on the other's work) for Connect.",
+      plain: "Take on something bigger together, or have each teach the other a skill. Note each time one builds on the other's work for Connect.",
+    }),
     "test-company": "Take on something bigger together, or have each teach the other a skill.",
   }), `established alliance move (${established?.move})`);
   ok(long?.move === literal({
-    microsoft: "Celebrate what it achieved, credit the Assists both ways (how each helped the other succeed), and consider rotating partners.",
+    microsoft: bySkin({
+      dungeon: "Celebrate what it achieved, credit the Assists both ways (how each helped the other succeed), and consider rotating partners.",
+      plain: "Celebrate what it achieved, credit how each helped the other succeed, and consider rotating partners.",
+    }),
     "test-company": "Celebrate what it achieved, credit how each helped the other succeed, and consider rotating partners.",
   }), `long-running alliance move (${long?.move})`);
 }
@@ -195,12 +211,18 @@ for (let trial = 0; trial < 250; trial++) {
   walk(w, "welcome");
   ok(!foreignParts(JSON.stringify(w)), `the welcome screen names no other company's parts (${foreignParts(JSON.stringify(w))})`);
   const intro = literal({
-    microsoft: "Lanternkeep reads your party's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: create clarity, generate energy and deliver success, plus Model · Coach · Care. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.",
+    microsoft: bySkin({
+      dungeon: "Lanternkeep reads your party's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: create clarity, generate energy and deliver success, plus Model · Coach · Care. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.",
+      plain: "Lanternkeep reads your org's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: create clarity, generate energy and deliver success, plus Model · Coach · Care. You get concrete moves for 1:1s, meetings, pairings and growth.",
+    }),
     "test-company": "Lanternkeep reads your org's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: set direction, grow people, get results, speak plainly and serve customers. You get concrete moves for 1:1s, meetings, pairings and growth.",
   });
   ok(w.intro === intro, `the welcome names the company's Principles (got ${w.intro})`);
   ok(w.coach === literal({
-    microsoft: "Duel prep (1:1), private notes, Solo, Assist and Combo recognition (the three circles of impact), and a path for what they want next, with a 90-day campaign.",
+    microsoft: bySkin({
+      dungeon: "Duel prep (1:1), private notes, Solo, Assist and Combo recognition (the three circles of impact), and a path for what they want next, with a 90-day campaign.",
+      plain: "1:1 prep, private notes, recognition across the three circles of impact, and a path for what they want next, with a 90-day plan.",
+    }),
     "test-company": "1:1 prep, private notes, recognition, and a path for what they want next, with a 90-day plan.",
   }), `the welcome's coaching line follows the circles of impact (got ${w.coach})`);
 }
@@ -228,7 +250,7 @@ for (let trial = 0; trial < 250; trial++) {
     log: [{ date: "2026-10-06", kind: "quest", text: `Not started: ${campaignName()}` }],
   };
   const r = connectReadiness(priya, pn, undefined, "2026-05-01", pairings);
-  ok(r.gaps.join("; ") === literal({ microsoft: "No Solo or Combo logged; No quest", "test-company": "No growth goal" }), `readiness gaps (${r.gaps.join("; ")})`);
+  ok(r.gaps.join("; ") === literal({ microsoft: bySkin({ dungeon: "No Solo or Combo logged; No quest", plain: "No recognition for individual impact or building on others' work logged; No growth goal" }), "test-company": "No growth goal" }), `readiness gaps (${r.gaps.join("; ")})`);
   const adventures = campaignLog(priya, pn, pairings);
   walk(adventures.map((i) => [i.title, i.detail]), "adventure log");
   ok(!foreignParts(JSON.stringify(adventures)), `the adventure log names no other company's circles (${foreignParts(JSON.stringify(adventures))})`);
@@ -249,10 +271,10 @@ await without(["supportReferral"], () => {
   const g = glossary();
   const season = g.find((x) => x.term === literal({ microsoft: "Connect season", "test-company": "Review prep" }));
   ok(season?.means === literal({
-    microsoft: "The six weeks before your next Connect, when prep shows up on the Party page and in This week.",
+    microsoft: `The six weeks before your next Connect, when prep shows up on the ${bySkin({ dungeon: "Party", plain: "Org" })} page and in This week.`,
     "test-company": "The four weeks before your next Growth review, when prep shows up on the Org page and in This week.",
   }), `the Performance season in the handbook (${season?.means})`);
-  ok(g.some((x) => x.term === "Solo, Assist, Combo") === !UNDER_TEST_COMPANY, "the handbook names circles of impact only when the company has them");
+  ok(g.some((x) => x.term === bySkin({ dungeon: "Solo, Assist, Combo", plain: "Circles of impact" })) === !UNDER_TEST_COMPANY, "the handbook names circles of impact only when the company has them");
   ok(ruleStack().map((r) => r.items.join(", ")).join(" | ") === literal({
     microsoft: "Growth mindset, Customer obsessed, Diverse and inclusive, One Microsoft | Respect, Integrity, Accountability",
     "test-company": "Customers first, Say it straight, Leave it better | Candor, Care, Craft",
@@ -274,7 +296,7 @@ await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Cultu
   const cara = crawler("Cara Lind", ["Achiever", "Discipline", "Focus"]);
   const same = flexFor(ana, cara).principles;
   ok(same === literal({
-    microsoft: "You share a strongest principle: deliver success. Lean on others in the party for the other two.",
+    microsoft: `You share a strongest principle: deliver success. Lean on others in the ${bySkin({ dungeon: "party", plain: "org" })} for the other two.`,
     "test-company": "You share a strongest principle: get results. Lean on others in the org for the other four.",
   }), `flex: a shared strongest principle counts the others (${same})`);
   const differ = flexFor(ana, ben).principles;
@@ -289,7 +311,7 @@ await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Cultu
   }), `alliance: a shared strongest principle counts the others (${pairSame})`);
   const pairDiffer = pairPrinciples(ana, ben);
   ok(pairDiffer === literal({
-    microsoft: "Ana's strongest principle is deliver success; Ben's is create clarity. Two of the three in one alliance.",
+    microsoft: `Ana's strongest principle is deliver success; Ben's is create clarity. Two of the three in one ${bySkin({ dungeon: "alliance", plain: "partnership" })}.`,
     "test-company": "Ana's strongest principle is get results; Ben's is set direction. Two of the five in one partnership.",
   }), `alliance: two strongest principles out of the model's count (${pairDiffer})`);
   const floor1 = campaign(ana, "lead")[0]!.steps[0]!;
@@ -304,7 +326,7 @@ await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Cultu
   }), `handbook: Strongest principle names every Principle (${strongest})`);
   const lead = loop().find((l) => l.title === "See how they lead")!.text;
   ok(lead === literal({
-    microsoft: "Leadership proficiencies: which of the nine leadership practices each adventurer's strengths carry, no title needed.",
+    microsoft: `Leadership proficiencies: which of the nine leadership practices each ${bySkin({ dungeon: "adventurer", plain: "person" })}'s strengths carry, no title needed.`,
     "test-company": "Leadership proficiencies: which of the ten leadership practices each person's strengths carry, no title needed.",
   }), `handbook: the count of practices (${lead})`);
   walk([same, differ, pairSame, pairDiffer], "worked examples");

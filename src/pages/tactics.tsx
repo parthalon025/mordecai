@@ -544,7 +544,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
                 </ul>
               )}
             </Block>
-            <Block title="First 90 days · Session zero, Spotlight, Stars and wishes">
+            <Block title={`First 90 days · ${TEAMING.map((t) => t.game).join(", ")}`}>
               <ol className="space-y-2">
                 {view.plan90.map((ph) => (
                   <li key={ph.phase} className="rounded-lg border p-3">

@@ -1,4 +1,4 @@
-import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { circleShortNames, circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { format } from "date-fns/format";
 import { parseISO } from "date-fns/parseISO";
 import { subMonths } from "date-fns/subMonths";
@@ -39,7 +39,7 @@ export function campaignLog(person: Person, pn: PersonNotes, pairings: Pairing[]
   for (const r of pn.recognitions) {
     if (!r.date) continue;
     const c = circleOf(r.circle);
-    items.push({ date: r.date, kind: "recognition", title: c ? `Recognized · ${c.game}` : "Recognized", detail: clip(r.how), ...(c ? { circle: c.id } : {}) });
+    items.push({ date: r.date, kind: "recognition", title: c ? `Recognized · ${c.name}` : "Recognized", detail: clip(r.how), ...(c ? { circle: c.id } : {}) });
   }
   for (const e of pn.log) {
     const title = e.kind === "path" ? fill("{Path}") : e.kind === "readiness" ? "Readiness" : fill("{Quest}");
@@ -117,8 +117,10 @@ export function connectReadiness(person: Person, pn: PersonNotes, plan: Developm
   if (!s.recognitions) gaps.push("No recognition logged this period");
   else {
     const tagged = circlesOfImpact().reduce((sum, c) => sum + (s.circles[c.id] ?? 0), 0);
-    const missing = circlesOfImpact().filter((c) => !s.circles[c.id]).map((c) => c.game);
-    if (tagged && missing.length) gaps.push(`No ${missing.join(" or ")} logged`);
+    const missing = circlesOfImpact().filter((c) => !s.circles[c.id]);
+    const named = circleShortNames().length > 0;
+    if (tagged && missing.length)
+      gaps.push(named ? `No ${missing.map((c) => c.name).join(" or ")} logged` : `No recognition for ${missing.map((c) => c.label.charAt(0).toLowerCase() + c.label.slice(1)).join(" or ")} logged`);
   }
   if (!pathDiscussed) gaps.push(fill("{Path} not discussed this period"));
   if (!hasQuest) gaps.push(fill("No {quest}"));

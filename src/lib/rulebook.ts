@@ -1,6 +1,6 @@
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { BOSS_LOOT_KINDS } from "@/lib/boss-loot";
-import { COMPANY_MODEL } from "@/lib/company-model";
+import { COMPANY_MODEL, circleInText, type Circle } from "@/lib/company-model";
 import { DOMAIN_CLASS } from "@/lib/fun";
 import { PATHS, circleName, pathName } from "@/lib/paths";
 import { DOMAINS, DOMAIN_THEMES } from "@/lib/roster";
@@ -38,6 +38,9 @@ const headed = (t: TermId, means: string, many = false) => (isPlainWord(t) ? `${
 const a = (s: string) => `${/^[aeiou]/i.test(s) ? "an" : "a"} ${s}`;
 /** "A crawler", "An org". */
 const A = (s: string) => `${/^[aeiou]/i.test(s) ? "An" : "A"} ${s}`;
+
+/** "Assist impact", or "contributing to others' success" in a Skin that names the circle by what it means. */
+const mentoringImpact = (c: Circle) => (c.name === c.label ? circleInText(c) : `${c.name} impact`);
 
 export const RULEBOOK_PATH = "/Team Strengths Tracker/mordecai-rulebook.md";
 
@@ -219,7 +222,7 @@ function rulebookBody(): string {
     `- reference-draft payload: {"top": three {"theme", "reason"}, "phaseNote"}. ${productName()} labels it "Judgment (Gestalt draft, approved by you)".`,
     `- inject-list payload: {"reactions": up to three {"approaches": ["A", ...], "likely": {"inject", "source", "presses"}, "dangerous": {...}}, "counterOptions": four {"text", "domain"}, "merge"}. Each reaction presses the domain its approaches neglect. "likely" is the ${W("normal")} version (first run) and "dangerous" the ${W("heroic")} version (reruns); say ${W("normal")} and ${W("heroic")} to the manager.`,
     '- room-review payload: {"rules": [{"rule": "No right answer", "pass": true, "note"}, {"rule": "Doesn\'t point to one strength", "pass": false, "note"}]}.',
-    `- The growth plan names ${W("mentor", true)} (${w("crawler", true)} with the theme in their ${NATURAL_LABEL}) and ${W("learner", true)} (ranks ${GROWTH_RANGE}) for each critical gap. ${W("mentor")} is ${a(rooms)} role, different from the ${W("guide")} ${w("path")}.${circles ? ` Mentoring someone counts as ${circles.mentoring.game} impact.` : ""}`,
+    `- The growth plan names ${W("mentor", true)} (${w("crawler", true)} with the theme in their ${NATURAL_LABEL}) and ${W("learner", true)} (ranks ${GROWTH_RANGE}) for each critical gap. ${W("mentor")} is ${a(rooms)} role, different from the ${W("guide")} ${w("path")}.${circles ? ` Mentoring someone counts as ${mentoringImpact(circles.mentoring)}.` : ""}`,
     `- Each ${w("crawler")}'s ${w("bossRoomsRecord")} (their picks against the ${w("party")}'s, changes after discussion, approaches, want to lead) is private to the manager and built from boss-sessions.json. Never ask for it or guess it. ${W("matchup")} notes when a ${W("lead")} or ${W("stretch")} fits ${a(w("crawler"))}'s ${w("path")}, and a poor outcome prompts the manager to check readiness.`,
     "- Form questions: Strength #1, #2 and #3, Why? (one line), Want to lead this?, Most like me, Least like me, What will this situation test next?, How sure are you?, Most useful strength today and One thing to change. Everything after the why is optional.",
     `- Reason tags ${productName()} puts on why lines: customer, people, process, risk, speed, long term, evidence (or untagged). They describe thinking and are private to the manager.`,

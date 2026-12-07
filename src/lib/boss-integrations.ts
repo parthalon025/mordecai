@@ -1,4 +1,4 @@
-import { COMPANY_MODEL } from "@/lib/company-model";
+import { COMPANY_MODEL, circleInText } from "@/lib/company-model";
 import { matchupReady } from "@/lib/party-stats";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { WeekItem } from "@/lib/this-week";
@@ -98,6 +98,6 @@ export function guidingImpact(name: string, plans: DevelopmentPlan[], gapThemes:
   const themes = [...new Set(guided.map((p) => p.leadTheme))];
   return {
     circle: mentoring.id,
-    text: `Mentoring ${who.join(", ")} in ${themes.join(", ")}, a critical gap for the ${w("party")} (${mentoring.game}).`,
+    text: `Mentoring ${who.join(", ")} in ${themes.join(", ")}, a critical gap for the ${w("party")} (${circleInText(mentoring)}).`,
   };
 }

@@ -173,7 +173,7 @@ Plain: meeting
 _Avoid_: Team meeting, sync
 
 **Circles of impact**:
-The company's ways of sorting impact, used for recognition and **Performance conversation** prep. At Microsoft: Solo (individual impact), Assist (contributing to others' success) and Combo (building on others' work); mentoring is always Assist.
+The company's ways of sorting impact, used for recognition and **Performance conversation** prep. At Microsoft: Solo (individual impact), Assist (contributing to others' success) and Combo (building on others' work); mentoring is always Assist. Those short names are the company file's game names; Plain names each circle by what it means.
 Plain: circles of impact
 
 **Combo**:

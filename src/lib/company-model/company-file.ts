@@ -1,7 +1,7 @@
 import { companyModel, type CompanyModel } from "@/lib/company-model/model";
 import type { CircleFocus, CompanyModelData } from "@/lib/company-model/types";
 import { THEME_DOMAIN } from "@/lib/roster";
-import { PLAIN } from "@/lib/skin";
+import { PLAIN, hasPlaceholder, unknownPlaceholders } from "@/lib/skin";
 
 // The company file (`<product>.company/1`, documented in docs/specs/schemas/README.md): one org-wide,
 // read-only JSON document holding the Company model, the Skins a company's Managers may use and the
@@ -74,11 +74,19 @@ class Checker {
     for (const [k, f] of Object.entries(shape)) {
       const required = !f.endsWith("?");
       const kind = f.replace("?", "") as Field;
-      if (kind === "id" || kind === "name" || kind === "text") this.text(o, k, owner, required, LIMIT[kind]);
+      if (kind === "id" || kind === "name" || kind === "text") {
+        this.text(o, k, owner, required, LIMIT[kind]);
+        const v = o[k];
+        if (typeof v === "string" && kind === "id" && hasPlaceholder(v)) this.add(`"${k}" of ${owner} has a placeholder. Ids stay the same in every Skin, so they hold none.`);
+        else if (typeof v === "string" && kind !== "id") this.placeholders(v, `"${k}" of ${owner}`);
+      }
       else if (kind === "names")
         this.list(o, k, owner, required).forEach((v, i) => {
           if (typeof v !== "string" || !v.trim()) this.add(`Item ${i + 1} of "${k}" of ${owner} should be text.`);
-          else this.length(v, `item ${i + 1} of "${k}" of ${owner}`, LIMIT.name);
+          else {
+            this.length(v, `item ${i + 1} of "${k}" of ${owner}`, LIMIT.name);
+            this.placeholders(v, `item ${i + 1} of "${k}" of ${owner}`);
+          }
         });
       else if (kind === "themes")
         for (const t of this.list(o, k, owner, required))
@@ -91,6 +99,11 @@ class Checker {
       if (required) this.add(`${cap(owner)} is missing "${key}".`);
     } else if (typeof v !== "string") this.add(`"${key}" of ${owner} should be text.`);
     else this.length(v, `"${key}" of ${owner}`, limit);
+  }
+  /** Placeholders a Skin can't fill in: each must name a glossary term ({crawler}, {battle:plain}). `what` names the text. */
+  placeholders(v: string, what: string) {
+    for (const p of unknownPlaceholders(v))
+      this.add(`${cap(what)} has ${p}, which isn't a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.`);
   }
   /** Text over its limit, counted in characters. `what` names it, ready to start a sentence. */
   length(v: string, what: string, limit: number) {

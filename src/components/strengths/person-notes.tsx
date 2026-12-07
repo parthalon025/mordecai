@@ -134,7 +134,7 @@ export function RecognitionCard({ person }: { person: Person }) {
                     title={`${c.label}: ${c.hint}`}
                     className="rounded-full! border px-3 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
                   >
-                    {c.game}
+                    {c.name}
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>

@@ -1,4 +1,4 @@
-import { COMPANY_MODEL, circlesOfImpact, type Circle } from "@/lib/company-model";
+import { COMPANY_MODEL, circleShortNames, circlesOfImpact, type Circle } from "@/lib/company-model";
 import { naturalPractices, practiceFits, principlesInWords } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
@@ -270,8 +270,10 @@ export type CircleId = string;
 
 /** "Keep a weekly log of Solo, Assist and Combo impact (all three circles of impact)."; "" when the company has none. */
 export function circleLogStep(): string {
-  const games = circlesOfImpact().map((c) => c.game);
-  if (!games.length) return "";
+  const n = circlesOfImpact().length;
+  if (!n) return "";
+  const games = circleShortNames();
+  if (!games.length) return `Keep a weekly log of impact in all ${countWord(n)} circles of impact.`;
   return `Keep a weekly log of ${listOf(games)} impact (all ${countWord(games.length)} circles of impact).`;
 }
 
@@ -280,10 +282,10 @@ export function circleOf(id: CircleId | undefined): Circle | undefined {
   return id ? circlesOfImpact().find((c) => c.id === id) : undefined;
 }
 
-/** "Assist (contributing to others' success)", or "" for an id the model doesn't know. */
+/** "Assist (contributing to others' success)", "Contributing to others' success" in a Skin without game words, or "" for an id the model doesn't know. */
 export function circleName(id: CircleId): string {
   const c = circleOf(id);
-  return c ? `${c.game} (${c.label.charAt(0).toLowerCase()}${c.label.slice(1)})` : "";
+  return c ? pairName(c.name, c.label) : "";
 }
 
 /** How many recognitions fall in each of the company's circles; ids the model doesn't know aren't counted. */

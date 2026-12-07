@@ -7,6 +7,7 @@ import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import SIXTEEN_FILE from "../fixtures/company/sixteen-principles.company.json";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
+import { DUNGEON, PLAIN, onSkin } from "@/lib/skin";
 import { schemaErrors } from "./lib/schema";
 import { done, ok } from "./lib/shapes";
 
@@ -137,6 +138,30 @@ const circles = model.circlesOfImpact;
 ok(circles?.circles.map((c) => c.game).join("|") === "Solo|Assist|Combo", "Circles of impact: Solo, Assist, Combo");
 ok(circles?.mentoring.game === "Assist", "mentoring is always Assist");
 ok(model.supportReferral?.program === "Microsoft CARES", "Support referral: Microsoft CARES");
+
+/* ---------- Company text in the Skin's words ---------- */
+// Microsoft's file writes its sentences with {term} placeholders: Dungeon's words in Dungeon, Plain's in Plain,
+// read when they're asked for, so a switch of Skin reaches them.
+{
+  const both = (what: string, read: () => string, dungeon: string, plain: string) => {
+    ok(onSkin(DUNGEON, read) === dungeon, `${what} in Dungeon: "${dungeon}" (got "${onSkin(DUNGEON, read)}")`);
+    ok(onSkin(PLAIN, read) === plain, `${what} in Plain: "${plain}" (got "${onSkin(PLAIN, read)}")`);
+  };
+  both("a Proficiency's label", () => model.proficienciesOf("energy")[2]!.label, "Build parties stronger tomorrow than today", "Build orgs stronger tomorrow than today");
+  both("a Principle's check", () => model.principles[0]!.check, "Could each adventurer say the outcome, owner and date for their top priority?", "Could each person say the outcome, owner and date for their top priority?");
+  both(
+    "a Proficiency's stretch",
+    () => model.proficienciesOf("clarity")[1]!.ask,
+    "Ask them to close the next battle (meeting) by checking that every adventurer can say the decision back.",
+    "Ask them to close the next meeting by checking that every person can say the decision back.",
+  );
+  both("a Manager expectation's practice", () => model.managerExpectations![1]!.practices[0]!.label, "Define party objectives and outcomes", "Define org objectives and outcomes");
+  both("an article and a possessive", () => model.managerExpectations![2]!.check, "Did you adapt one thing to an adventurer's strengths or to what they want next?", "Did you adapt one thing to a person's strengths or to what they want next?");
+  // A circle's name on screen: its short name in a Skin with game words, what it means at work in Plain.
+  both("the circles' names", () => model.circlesOfImpact!.circles.map((c) => c.name).join("|"), "Solo|Assist|Combo", "Individual impact|Contributing to others' success|Building on others' work");
+  both("the mentoring circle's name", () => model.circlesOfImpact!.mentoring.name, "Assist", "Contributing to others' success");
+  ok(onSkin(PLAIN, () => model.circlesOfImpact!.circles.map((c) => c.id).join("|")) === "solo|assist|combo", "circle ids stay the same in every Skin");
+}
 ok(model.cultureAndValues?.lenses.map((l) => l.label).join("|") === "Customer obsessed|Diverse and inclusive|One Microsoft|Growth mindset|Security and quality", "Culture and values: five decision-check lenses");
 ok(model.cultureAndValues?.culture?.join("|") === "Growth mindset|Customer obsessed|Diverse and inclusive|One Microsoft", "Culture and values: the culture");
 ok(model.cultureAndValues?.values?.join("|") === "Respect|Integrity|Accountability", "Culture and values: the values");
@@ -371,6 +396,12 @@ rejects("a default Skin that isn't allowed", (f) => (f.defaultSkin = "gothic"), 
 }
 rejects("mentoring in a circle that isn't there", (f) => (f.model.circlesOfImpact.mentoring = "mentor"), ['Mentoring falls into "mentor", which isn\'t the id of one of the Circles of impact.']);
 rejects("a circle with an unknown focus", (f) => (f.model.circlesOfImpact.circles[2].focus = "team"), ['"focus" of the circle of impact "Combo" should be "own", "others" or "reuse".']);
+// Placeholders name a glossary term; ids hold none, since they stay the same in every Skin.
+rejects("a placeholder that names no term", (f) => { f.model.principles[0].check = "Could each {player} say what matters?"; f.model.cultureAndValues.values.push("{Guildmate:many} first"); }, [
+  '"check" of the Principle "Create clarity" has {player}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+  'Item 4 of "values" of Culture and values has {Guildmate:many}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+]);
+rejects("a placeholder in an id", (f) => (f.model.circlesOfImpact.circles[0].id = "{crawler}-solo"), ['"id" of the circle of impact "Solo" has a placeholder. Ids stay the same in every Skin, so they hold none.']);
 rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model.callsOn["coop.align"] = ["shared", "vision"]), ['The activity "coop.align" calls on "vision", which isn\'t the id of a Proficiency.']);
 
 done("company-model");

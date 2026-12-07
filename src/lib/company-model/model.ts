@@ -1,3 +1,4 @@
+import { follow } from "@/lib/follow";
 import { fitRank, weight } from "@/lib/ranks";
 import type { Person } from "@/lib/roster";
 import type {
@@ -10,11 +11,14 @@ import type {
   ProficiencyData,
   SupportReferralData,
 } from "@/lib/company-model/types";
+import { activeSkin, fillAll, hasGameWords, type Skin } from "@/lib/skin";
 
 // One employer's leadership model, built from the model part of its company file, answering every
 // leadership question. Proficiency fit reads only Themes ranked in a Crawler's top FIT_TOP: a Theme
 // outside a partial Profile is unknown, not weak. Each optional part is null when the company file
-// leaves it out.
+// leaves it out. The file's text may name glossary terms with {term} placeholders ("each {crawler}",
+// "the next {battle:plain}"), filled in from the Skin in use whenever the model is read, so a company's
+// sentences follow a switch of Skin like the app's own.
 
 export interface Proficiency extends ProficiencyData {
   /** The Principle it sits under. */
@@ -43,7 +47,10 @@ export interface PrincipleFit {
 
 export type ManagerExpectation = ManagerExpectationData;
 export type PerformanceConversation = PerformanceConversationData;
-export type Circle = CircleData;
+export interface Circle extends CircleData {
+  /** The name screens show: its short name (`game`, "Assist") in a Skin with game words, what it means at work (`label`) in a Skin without. */
+  name: string;
+}
 export type SupportReferral = SupportReferralData;
 export type CultureAndValues = CultureAndValuesData;
 
@@ -99,7 +106,23 @@ function fitOf(p: Person, themes: string[]): { themes: string[]; score: number }
 
 const rankOf = (p: Person, theme: string) => fitRank(p, theme) ?? Infinity;
 
+/**
+ * The Company model for this model data, in the words of the Skin in use: each read fills the file's
+ * placeholders from the Skin in use (worked out once per Skin), so a value read after a switch is in the
+ * new Skin's words. Ids and Themes are never placeholders (readCompanyFile checks), so they stay the same.
+ */
 export function companyModel(data: CompanyModelData): CompanyModel {
+  const bySkin = new WeakMap<Skin, CompanyModel>();
+  const inSkin = (skin: Skin): CompanyModel => {
+    let m = bySkin.get(skin);
+    if (!m) bySkin.set(skin, (m = modelOf(fillAll(data, skin), hasGameWords(skin))));
+    return m;
+  };
+  return follow(() => [activeSkin()], () => inSkin(activeSkin()));
+}
+
+/** The model for data whose text is already in one Skin's words; `gameNames` when that Skin has game words of its own. */
+function modelOf(data: CompanyModelData, gameNames: boolean): CompanyModel {
   const proficiencies = data.principles.flatMap((pr: PrincipleData) => (pr.proficiencies ?? []).map((x) => ({ ...x, principle: pr.id })));
   const principles: Principle[] = data.principles.map(({ proficiencies: list = [], themes = [], ...pr }) => ({
     ...pr,
@@ -116,8 +139,8 @@ export function companyModel(data: CompanyModelData): CompanyModel {
     });
   };
   const principleScores = (p: Person) => Object.fromEntries(principleFits(p).map((f) => [f.principle.id, f.score]));
-  const circles = data.circlesOfImpact;
-  const mentoring = circles?.circles.find((c) => c.id === circles.mentoring);
+  const circles = data.circlesOfImpact?.circles.map((c): Circle => ({ ...c, name: gameNames ? c.game : c.label }));
+  const mentoring = circles?.find((c) => c.id === data.circlesOfImpact!.mentoring);
   return {
     principles,
     proficiencies,
@@ -143,7 +166,7 @@ export function companyModel(data: CompanyModelData): CompanyModel {
       (data.callsOn?.[activity] ?? []).map((id) => proficiencies.find((x) => x.id === id)).filter((x): x is Proficiency => !!x),
     managerExpectations: data.managerExpectations ?? null,
     performanceConversation: data.performanceConversation ?? null,
-    circlesOfImpact: circles && mentoring ? { circles: circles.circles, mentoring } : null,
+    circlesOfImpact: circles && mentoring ? { circles, mentoring } : null,
     supportReferral: data.supportReferral ?? null,
     cultureAndValues: data.cultureAndValues ?? null,
   };
