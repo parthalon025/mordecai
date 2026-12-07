@@ -36,6 +36,7 @@ export const PLAIN_LABELS: Labels = {
     recognition: "Recognition idea",
   },
   rarities: { legendary: "Several people", gold: "Growth", silver: "This week", bronze: "Good to know" },
+  branch: "Branch",
 };
 
 /** Light, the app's own light palette; banners in ordinary type. */

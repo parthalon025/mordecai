@@ -25,9 +25,10 @@ import { fromSkin, fill } from "@/lib/skin";
 export const SHEET_GROUPS = fromSkin(() => [
   { id: "sheet", label: "Sheet", hint: fill("Strengths, report and {synergy:many}") },
   { id: "lead", label: "Lead", hint: "How to lead and flex" },
-  { id: "grow", label: "Grow", hint: fill("Path, {campaign} and {quest}") },
+  { id: "grow", label: "Grow", hint: fill("{Path}, {campaign} and {quest}") },
   { id: "duel", label: fill("{Duel}"), hint: "Prep, notes and recognition" },
-  { id: "connect", label: "Connect", hint: fill("Three circles and the {adventureLog}") },
+  // Named for the company's Performance conversation and circles of impact by sheetGroups.
+  { id: "connect", label: "", hint: "" },
 ] as const);
 
 /** The sheet's groups, the last named for the company's Performance conversation and circles of impact (at Microsoft, Connect). */
@@ -93,7 +94,7 @@ type Period = "connect" | "30" | "90" | "all";
 const KIND_LABEL: Record<LogKind, string> = fromSkin(() => ({
   duel: fill("{Duel}"),
   recognition: "Recognition",
-  path: "Path",
+  path: fill("{Path}"),
   readiness: "Readiness",
   quest: fill("{Quest}"),
   alliance: fill("{Alliance}"),

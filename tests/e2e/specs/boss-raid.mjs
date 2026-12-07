@@ -3,7 +3,7 @@
 // tests/gen/boss-session-flow.ts and boss-raid-live.ts; this spec checks the screens and the saved Session.
 import fs from "node:fs";
 import path from "node:path";
-import { frameText, VOTERS, V2, vote, says, DUNGEON_ON_SCREEN, dungeonAt } from "./_boss.mjs";
+import { frameText, VOTERS, V2, vote, says } from "./_boss.mjs";
 export { skins } from "./_boss.mjs";
 
 export const covers = [
@@ -109,9 +109,6 @@ await step("Live Raid: Turn 1 option to Turn 2, no end suggestion, Turn 2 to the
   check(lit.length === 6 && ["B", "R2", "C2I", "T2B", "T2BS", S.merge].every((id) => lit.some((x) => x.startsWith(id))), `the played path is lit: ${lit.map((x) => x.split("\n")[0])}`);
   check((await app.locator('section[aria-labelledby="played-path"] li[data-lit="false"]').count()) > 20, "untaken branches stay faint");
   check(await app.getByText(S.pathsNotTaken, { exact: true }).isVisible(), "Paths not taken lists the rest");
-  // The room's own title ("Outage Raid", the harness seed) is company content, not a Skin word.
-  const pp = (await frameText(page)).replaceAll("Outage Raid", "");
-  check(!DUNGEON_ON_SCREEN.test(skin === "plain" ? pp : ""), `no dungeon word on the review in Plain (${dungeonAt(pp)})`);
   await settled(page, (x) => x.moves?.[2]?.counteraction, "Turn 2 option saved");
   const pc = app.getByTestId("played-canvas");
   const litTree = await pc.locator('[data-state="lit"][data-node]').evaluateAll((xs) => xs.map((x) => x.dataset.node));

@@ -36,7 +36,7 @@ function Shell() {
   const { pathname } = useLocation();
   const refresh = useRefreshTeamData();
   const fetching = useIsFetching() > 0;
-  const nav = routes.filter((r) => r.label);
+  const nav = routes.filter((r) => r.label || r.term);
   const settings = useTeamSettings();
   const fresh = settings.data ? newPagePaths(settings.data.updatedFrom, settings.data.updatedOn, todayIso()) : new Set<string>();
   const openAgent = useAppStore((s) => s.openAgent);

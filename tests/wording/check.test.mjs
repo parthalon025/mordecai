@@ -49,18 +49,20 @@ r = run({
 });
 ok(r.code === 0, `the Skin's words, ids and ordinary words pass (${r.out.trim()})`);
 
-// Outside the area the area rules don't apply.
-r = run({ "src/lib/elsewhere.ts": 'export const s = "Start the Raid";\n' });
-ok(r.code === 0, `the Boss Rooms rules stay in their area (${r.out.trim()})`);
-
-// The Party, Crawlers, Guilds, Loot boxes, handbook, features and release notes, and the leadership and
-// Tactics files: a literal game word is flagged; fill()'s placeholders pass.
+// Every file in src: a literal game word is flagged wherever it is, any glossary term whose Plain word
+// differs (GLOSSARY.md) and the fiction's own words, capital-only names only with their capital;
+// fill()'s placeholders pass.
 for (const [rel, text, word] of [
+  ["src/lib/elsewhere.ts", 'export const s = "Start the Raid";\n', "Raid"],
   ["src/pages/guilds.tsx", 'export const t = "Form a guild";\n', "guild"],
   ["src/components/strengths/loot-card.tsx", "export const X = () => <p>No loot yet</p>;\n", "loot"],
   ["src/lib/versions.ts", "export const t = (n: string) => `Duel prep for ${n}`;\n", "Duel"],
   ["src/lib/ingest/index.ts", 'export const t = "Add a crawler";\n', "crawler"],
   ["src/pages/tactics.tsx", 'export const t = "Plan a duel";\n', "duel"],
+  ["src/pages/person.tsx", "export const X = () => <h3>Path (what they want next)</h3>;\n", "Path"],
+  ["src/components/strengths/person-insights.tsx", "export const X = () => <dt>Flex:</dt>;\n", "Flex"],
+  ["src/hooks/use-anything.ts", 'export const t = "a synergy between two themes";\n', "synergy"],
+  ["src/lib/anything.ts", 'export const label = "Heroic";\n', "Heroic"],
 ]) {
   r = run({ [rel]: text });
   ok(r.code === 1 && r.out.includes(`"${word}"`), `a literal "${word}" in ${rel} is flagged (${r.out.trim()})`);
@@ -70,6 +72,62 @@ r = run({
   "src/lib/party-overview.ts": 'import { fill } from "@/lib/skin";\nexport const t = fill("{Duel prep:plain} for {Party:many} and {crawler:many,own} notes");\n',
 });
 ok(r.code === 0, `fill()'s placeholders pass (${r.out.trim()})`);
+r = run({ "src/lib/anything.ts": 'export const s = ["the next level of detail", "a path forward", "can flex", "the two lists merge"];\n' });
+ok(r.code === 0, `capital-only names in their ordinary sense pass (${r.out.trim()})`);
+
+// A one-word lower-case string is an id, unless it's put on screen: in JSX, in a template's text, in a
+// label attribute, or as the noun of a count.
+for (const [text, word] of [
+  ['export const X = ({ n }: { n: number }) => <p>{n} {n === 1 ? "crawler" : "crawlers"}</p>;', "crawler"],
+  ['export const X = ({ n }: { n: number }) => <a aria-label={`Open, ${n} ${n === 1 ? "crawler" : "crawlers"}`}>x</a>;', "crawler"],
+  ['import { plural as p } from "@/lib/text";\nexport const t = (n: number) => p(n, "raid");', "raid"],
+]) {
+  r = run({ "src/components/strengths/anything.tsx": `${text}\n` });
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `"${word}" put on screen is flagged (${r.out.trim()})`);
+}
+r = run({
+  "src/lib/anything.ts": [
+    'import { count } from "@/lib/boss-words";',
+    'export const kind = (x: boolean) => (x ? "raid" : "room");',
+    'export const ids = ["quest", "duel"];',
+    "export const W = (t: string) => t;",
+    'export const l = W("crawler");',
+    "export const t = (n: number) => `${count(n, \"raid\")} left`;",
+    "",
+  ].join("\n"),
+});
+ok(r.code === 0, `ids pass (${r.out.trim()})`);
+
+// The Skin word lists are where the game words live.
+r = run({ "src/lib/skins/dungeon.ts": 'export const W = { raid: { one: "Raid", many: "Raids" }, loot: "Loot box", voice: "a dungeon voice" };\n' });
+ok(r.code === 0, `the Skin word lists hold game words (${r.out.trim()})`);
+
+// Microsoft's names and counts are flagged in every file: its Principle and Proficiency names (from Microsoft's
+// company file), its optional parts and its counts.
+for (const [text, word] of [
+  ["Create clarity", "Create clarity"],
+  ["Ask them to synthesize the complex", "synthesize the complex"],
+  ["Point them to Microsoft CARES", "Microsoft CARES"],
+  ["Model · Coach · Care this week", "Model · Coach · Care"],
+  ["Prep for Connect season", "Connect season"],
+  ["Sorted into Solo and Assist", "Solo"],
+  ["Our nine practices", "nine practices"],
+  ["Across three Principles", "three Principles"],
+  ["Live One Microsoft", "One Microsoft"],
+]) {
+  r = run({ "src/components/strengths/anything.tsx": `export const X = () => <p>${text}</p>;\n` });
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `"${word}" is flagged (${r.out.trim()})`);
+}
+// The Microsoft 365 platform every company runs on is not Microsoft's Company model.
+r = run({
+  "src/components/boss/forms.tsx": [
+    "export const X = () => <p>Open in Microsoft 365 Copilot. Microsoft Forms didn't respond. Pick a Microsoft Form.</p>;",
+    'export const Y = () => <p>From your organization chart in Microsoft Entra ID, or a Microsoft sensitivity label.</p>;',
+    'export const url = "https://m365.cloud.microsoft/chat/";',
+    "",
+  ].join("\n"),
+});
+ok(r.code === 0, `Microsoft 365 product names and addresses pass (${r.out.trim()})`);
 
 console.log(fails ? `wording self-test: ${fails} failure(s)` : "wording self-test ok");
 process.exit(fails ? 1 : 0);

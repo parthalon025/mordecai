@@ -19,7 +19,7 @@ export const DUNGEON_FLOURISHES: Flourishes = {
     "first-recognition": { title: "Morale Boost", text: "You recognized a crawler. The audience approves.", reward: "Gold Fan Box" },
     "first-path": { title: "Pathfinder", text: "You asked a crawler what they want next, and wrote it down.", reward: "Silver Compass Box" },
     "first-campaign": { title: "Campaign Begins", text: "A 90-day campaign is underway. Three floors to clear.", reward: "Gold Map Box" },
-    "full-combo": { title: "Full Combo", text: "Solo, Assist and Combo, all recognized for one crawler.", reward: "Platinum Combo Box" },
+    "full-combo": { title: "Full Combo", text: "Every circle of impact recognized for one crawler.", reward: "Platinum Combo Box" },
     "loot-goblin": { title: "Loot Goblin", text: "You claimed your first loot box from Gestalt.", reward: "Sponsor's Gratitude Box" },
     konami: { title: "Cheat Code Detected", text: "The System noticed. It's… impressed?", reward: "Legendary Box of Absolutely Nothing" },
     "nat-20": { title: "Natural 20", text: "Critical success! Your next duel (1:1) goes perfectly.", reward: "Gold Dice Box" },
@@ -266,6 +266,7 @@ export const DUNGEON_FLOURISHES: Flourishes = {
       "Use it anyway. Small wins still count. Barely. Officially.",
       "Pin it somewhere. The System will act surprised when it works.",
     ],
+    discovered: ["Loot discovered: {item}. Rarity: {RARITY}!"],
     signoff: [
       "Back to your regularly scheduled meetings!",
       "This announcement could have been an email. You're welcome it wasn't.",

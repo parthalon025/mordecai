@@ -5,7 +5,7 @@ import type { Rapport } from "@/lib/flex";
 import type { LootKind, Rarity } from "@/lib/loot";
 import type { PathId } from "@/lib/paths";
 import type { Domain } from "@/lib/roster";
-import { DUNGEON_LABELS, DUNGEON_LOOK, DUNGEON_WORDS } from "@/lib/skins/dungeon";
+import { DUNGEON_ABOUT, DUNGEON_LABELS, DUNGEON_LOOK, DUNGEON_WORDS } from "@/lib/skins/dungeon";
 import { DUNGEON_FLOURISHES } from "@/lib/skins/dungeon-flourishes";
 import { follow } from "@/lib/follow";
 import { PLAIN_LABELS, PLAIN_LOOK } from "@/lib/skins/plain";
@@ -49,6 +49,8 @@ export interface Labels {
   ruleStack: { culture: Pair; values: Pair };
   lootKinds: Record<LootKind, string>;
   rarities: Record<Rarity, string>;
+  /** One branch of a Raid walked in its after-action review, as Paths not taken name them. */
+  branch: string;
 }
 
 /**
@@ -68,6 +70,8 @@ export interface AnnouncerLines {
   letdown: string[];
   letdownEnd: string[];
   signoff: string[];
+  /** "Loot discovered": {RARITY} is the rarity, in capitals. */
+  discovered: string[];
   claim: Record<LootKind, string[]>;
   toss: string[];
   undo: string[];
@@ -130,13 +134,11 @@ export interface Skin {
 }
 
 export const DUNGEON: Skin = {
-  id: "dungeon",
-  name: "Dungeon",
+  ...DUNGEON_ABOUT,
   words: DUNGEON_WORDS,
   labels: DUNGEON_LABELS,
   look: DUNGEON_LOOK,
   flourishes: DUNGEON_FLOURISHES,
-  voice: "a Dungeon Crawler Carl / D&D voice",
 };
 
 /** Every Skin built into the app, besides Plain. */

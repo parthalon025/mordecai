@@ -535,7 +535,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
                       <p className="text-sm text-muted-foreground">{b.why}</p>
                       {of(b.person).path === "guide" && (
                         <p className="text-sm">
-                          <span className="font-semibold">On the Guide path: </span>
+                          <span className="font-semibold">{fill("On the {Guide} path: ")}</span>
                           {fill("onboarding a new {crawler} is one of their next moves.")}
                         </p>
                       )}

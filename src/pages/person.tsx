@@ -80,7 +80,7 @@ import { CrawlerLoot } from "@/components/strengths/loot-card";
 import { useLootActions } from "@/hooks/use-loot";
 import type { QuestDraft } from "@/lib/store";
 import { DisclosureControls } from "@/components/strengths/disclosure";
-import { fill } from "@/lib/skin";
+import { fill, glossed } from "@/lib/skin";
 
 const NO_PARTNER = "__none";
 
@@ -823,7 +823,7 @@ function PersonView({ roster }: { roster: Roster }) {
         <SheetGroup id="grow">
           <CrawlerLoot person={person} place="grow" />
           <Deferred minHeight={360} order={2}>
-            <Private label="Path (what they want next)">
+            <Private label={glossed("path", fill("{Path}"), "what they want next")}>
               <PathCard person={person} />
             </Private>
           </Deferred>

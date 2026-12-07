@@ -1,5 +1,5 @@
 {
-  "_doc": "Words the app UI never shows. Source of truth for the wording check (tests/wording/check.mjs). Add a rule when GLOSSARY.md bans a word; add an allow pattern for an agreed exception. Matching is case-insensitive on whole words, unless a rule says \"case\": true. A rule with \"in\" applies only to files whose path starts with one of those paths; \"labels\": true also checks one-word capitalized strings (see check.mjs).",
+  "_doc": "Words the app UI never shows. Source of truth for the wording check (tests/wording/check.mjs). Add a rule when GLOSSARY.md bans a word; add an allow pattern for an agreed exception. Matching is case-insensitive on whole words, unless a rule says \"case\": true. A rule applies to every file in src/ except the paths in its \"except\"; \"finder\": \"dungeon\" is every dungeon word in GLOSSARY.md, \"names\" adds a company file's Principle and Proficiency names, \"labels\": true also checks one-word capitalized strings (see check.mjs).",
   "rules": [
     {
       "word": "team|teams|teammate|teammates|team member|team members",
@@ -10,137 +10,35 @@
       "use": "Heroic"
     },
     {
-      "word": "campaign log",
-      "use": "Adventure log"
-    },
-    {
-      "word": "crawler combo|party combo|combo synergy|combo synergies",
-      "use": "Alliance synergy (Combo is only a circle of impact)"
-    },
-    {
       "word": "development plan",
       "use": "Growth plan"
-    },
-    {
-      "word": "team meeting",
-      "use": "Battle"
     },
     {
       "word": "thinks",
       "use": "reads situations"
     },
     {
-      "word": "boss|bosses|raids?|loadouts?|bestiary|bestiaries|matchups?|party|parties|crawlers?|guilds?|quests?|alliances?|duels?|battles?|battle kit|loot|the system|encounters|campaigns?|adventure log|character sheets?|first reads?|settled views?|paths not taken|path fit|anchor rooms?|vignettes?|tree pictures?|approach rounds?|vote [12]|heroic|dungeon|load risks?",
-      "use": "the Skin's word, word(term) from src/lib/skin.ts (Boss Rooms area: game words come from the Skin)",
+      "finder": "dungeon",
       "labels": true,
-      "in": ["src/components/boss/", "src/pages/boss-", "src/pages/encounters.tsx", "src/lib/boss-", "src/lib/raid-", "src/lib/thinking-map.ts", "src/lib/party-read.ts", "src/lib/party-stats.ts", "src/lib/vote-source.ts"]
-    },
-    {
-      "word": "Merges?|Normal|Stretch",
-      "case": true,
-      "labels": true,
-      "use": "the Skin's word, word(\"merge\"), word(\"normal\") or word(\"stretch\") (Boss Rooms area: game words come from the Skin)",
-      "in": ["src/components/boss/", "src/pages/boss-", "src/pages/encounters.tsx", "src/lib/boss-", "src/lib/raid-", "src/lib/thinking-map.ts", "src/lib/party-read.ts", "src/lib/party-stats.ts", "src/lib/vote-source.ts"]
-    },
-    {
-      "word": "part(y|ies)|guilds?|crawlers?|synerg(y|ies)|buffs?|debuffs?|combos?|combo moves?|co-op|quests?|alliances?|campaigns?|duels?|battles?|adventure logs?|character sheets?|loot box(es)?|rarit(y|ies)|the system|dungeon extras|encounters|boss rooms?|loadouts?|raids?|bestiar(y|ies)|matchups?|loot|dungeon",
-      "use": "the Skin's word: fill(\"{party}\") or word(\"party\") (src/lib/skin.ts)",
-      "in": [
-        "src/lib/coaching.ts",
-        "src/lib/leadership.ts",
-        "src/lib/practices.ts",
-        "src/lib/playbook.ts",
-        "src/lib/synergy.ts",
-        "src/lib/flex.ts",
-        "src/lib/tactics-plan.ts",
-        "src/lib/leadership-tools.ts",
-        "src/components/strengths/leadership.tsx",
-        "src/components/strengths/leadership-tools.tsx",
-        "src/components/strengths/synergy-cards.tsx",
-        "src/components/strengths/tactic-parts.tsx",
-        "src/pages/tactics.tsx",
-        "src/lib/theme-guide.ts",
-        "src/lib/knowledge.ts",
-        "src/lib/party-overview.ts",
-        "src/lib/loot.ts",
-        "src/lib/loot-claim.ts",
-        "src/lib/crawler-sheet.ts",
-        "src/lib/manager-notes-view.ts",
-        "src/lib/guild-data.ts",
-        "src/lib/guilds.ts",
-        "src/lib/party-data.ts",
-        "src/lib/crawler-intake.ts",
-        "src/lib/campaign-log.ts",
-        "src/lib/paths.ts",
-        "src/lib/development.ts",
-        "src/lib/features.ts",
-        "src/lib/versions.ts",
-        "src/lib/handbook-content.ts",
-        "src/lib/this-week.ts",
-        "src/lib/roster-write.ts",
-        "src/lib/ingest/",
-        "src/lib/directory-team.ts",
-        "src/pages/guilds.tsx",
-        "src/pages/partnerships.tsx",
-        "src/pages/person.tsx",
-        "src/pages/handbook.tsx",
-        "src/pages/home.tsx",
-        "src/pages/handoff.tsx",
-        "src/pages/not-found.tsx",
-        "src/components/app-shell.tsx",
-        "src/components/states.tsx",
-        "src/components/strengths/intake-wizard.tsx",
-        "src/components/strengths/person-insights.tsx",
-        "src/components/strengths/loot-card.tsx",
-        "src/components/strengths/crawler-depth.tsx",
-        "src/components/strengths/with-roster.tsx",
-        "src/components/strengths/path-card.tsx",
-        "src/components/strengths/agent-panel.tsx",
-        "src/components/strengths/person-guilds.tsx",
-        "src/components/strengths/person-notes.tsx",
-        "src/components/strengths/site-footer.tsx",
-        "src/components/strengths/guild-scope.tsx",
-        "src/components/strengths/team-insights.tsx",
-        "src/components/strengths/guilds-strip.tsx",
-        "src/components/strengths/primitives.tsx",
-        "src/components/strengths/private.tsx",
-        "src/components/strengths/guild-badge.tsx",
-        "src/components/strengths/profile-dialog.tsx",
-        "src/components/strengths/checkin-calendar.tsx",
-        "src/components/strengths/whats-new.tsx",
-        "src/components/strengths/this-week.tsx",
-        "src/components/strengths/theme-map.tsx",
-        "src/components/strengths/rank-fixer.tsx",
-        "src/components/strengths/disclosure.tsx",
-        "src/components/strengths/share-actions.tsx",
-        "src/components/strengths/strength-wheel.tsx",
-        "src/components/strengths/guilds-provider.tsx",
-        "src/components/strengths/deferred.tsx"
+      "use": "the Skin's word: word(term) or fill(\"{term}\") (src/lib/skin.ts); game words live only in the Skin word lists",
+      "except": [
+        "src/lib/skins/"
       ]
     },
     {
-      "word": "Microsoft|Model · Coach · Care|Connect (season|prep)|create clarity|generate energy|deliver success|Solo|Assist",
-      "use": "the Company model (src/lib/company-model)",
-      "in": [
-        "src/lib/coaching.ts",
-        "src/lib/leadership.ts",
-        "src/lib/practices.ts",
-        "src/lib/playbook.ts",
-        "src/lib/synergy.ts",
-        "src/lib/flex.ts",
-        "src/lib/tactics-plan.ts",
-        "src/lib/leadership-tools.ts",
-        "src/components/strengths/leadership.tsx",
-        "src/components/strengths/leadership-tools.tsx",
-        "src/components/strengths/synergy-cards.tsx",
-        "src/components/strengths/tactic-parts.tsx",
-        "src/pages/tactics.tsx",
-        "src/lib/theme-guide.ts",
-        "src/lib/knowledge.ts"
-      ]
+      "word": "Microsoft CARES|One Microsoft|Microsoft|Model · Coach · Care|Connect (season|prep)|Solo|Assist|nine (practices|proficiencies)|three (principles|circles)",
+      "names": "docs/specs/companies/microsoft.company.json",
+      "use": "the Company model (src/lib/company-model); Microsoft's names live only in its company file"
     }
   ],
   "allow": [
+    "© Microsoft",
+    "\\bmordecai\\.[a-z]+/\\d+\\b",
+    "Microsoft (365|Forms?|Entra( ID)?|Teams|sensitivity label)",
+    "[\\w.-]*\\.microsoft\\.com\\b[\\w./?=&#%-]*",
+    "[\\w.-]*cloud\\.microsoft\\b[\\w./?=&#%-]*",
+    "/Team Strengths Tracker/[\\w./-]+",
+    "\\{\\{[\\w:-]+\\}\\}",
     "Microsoft Teams",
     "\\bTeams (chat|channel|meeting|call|message)",
     "Team Strengths Tracker",
@@ -148,7 +46,7 @@
     "[\\w/-]*team[\\w-]*\\.(json|csv|xlsx|md)",
     "[\\w/-]*(boss|raid|party)[\\w-]*\\.(json|csv|xlsx|md)",
     "/Boss Rooms votes\\.xlsx",
-    "^/[\\w./?=&#-]*$",
+    "^/[\\w./?=&#:-]*$",
     "^#[\\w-]+$",
     "^\\]\\.[\\w.]+$",
     "^[\\w./-]+$",

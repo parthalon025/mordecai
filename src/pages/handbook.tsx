@@ -286,7 +286,7 @@ export function HandbookPage() {
 
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <ScrollText aria-hidden="true" className="size-3.5" />
-        Describes how people tend to work, never their performance. Paths and readiness are for development conversations, not ratings.
+        {fill("Describes how people tend to work, never their performance. {Path:many} and readiness are for development conversations, not ratings.")}
       </p>
     </div>
   );

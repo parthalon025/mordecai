@@ -92,7 +92,7 @@ function rulebookBody(): string {
 
   // Classes are a flourish: a Skin without them names the domain itself.
   if (DOMAINS.every((d) => DOMAIN_CLASS[d])) {
-    h("Classes (the domain someone leads with)");
+    h(`${W("class", true)} (the domain someone leads with)`);
     for (const d of DOMAINS) lines.push(`- ${DOMAIN_CLASS[d]!.cls}: ${d}`);
   } else h("The domain someone leads with");
   lines.push(
@@ -159,7 +159,7 @@ function rulebookBody(): string {
     `- ${A(w("allianceSynergy"))} is the same idea between two ${w("crawler", true)}: one top theme from each, different themes.${combo && !isPlainWord("comboMove") ? ` (${combo.game} means only the circle of impact.)` : ""} The ${W("party")} page shows the ${w("party")}'s strongest ${w("allianceSynergy", true)} and any ${w("synergy")} several ${w("crawler", true)} share.`,
     isPlainWord("buff")
       ? `- When you describe ${a(w("synergy"))}, say what it does ${w("buff")}, the ${w("debuff")} and ${w("comboMove")}, and stay with themes on file.`
-      : `- When you describe ${a(w("synergy"))} or combo, use the ${w("buff")}, ${w("debuff")} and ${w("comboMove")} words, and stay with themes on file.`,
+      : `- When you describe ${a(w("synergy"))} or ${w("combo")}, use the ${w("buff")}, ${w("debuff")} and ${w("comboMove")} words, and stay with themes on file.`,
   );
 
   // A Loot box is a "box" in Dungeon's words and a "suggestion" in Plain's; in Plain, a box of one kind is named by its kind.
@@ -191,7 +191,7 @@ function rulebookBody(): string {
     `- Keep the file under ${LOOT_LIMITS.boxes} ${box(true)}: when it's full, remove the oldest ${box(true)} that are already claimed or tossed.`,
     `- ${Box(true)} follow every rule in this rulebook: ${W("party")}, ${W("guild")} and ${W("crawler")} wording, how people tend to work rather than performance, and no private notes.`,
     activeSkin().flourishes
-      ? `- Write title and text as plain, useful advice. Mordecai adds ${w("theSystem")}'s theatrical loot announcement on top, so don't write announcer lines, jokes or ${w("rarity")} hype into ${a(box())}.`
+      ? `- Write title and text as plain, useful advice. Mordecai adds ${w("theSystem")}'s theatrical announcement on top, so don't write announcer lines, jokes or ${w("rarity")} hype into ${a(box())}.`
       : "- Write title and text as plain, useful advice, with no jokes or hype.",
     `- Example: {"id": "gestalt-2026-10-24-1", "created": "2026-10-24", "about": ["Alex Rivera"], "kind": "${KIND.duel.id}", "title": "Ask where they want more scope", "text": "Their Strategic and Futuristic pull toward bigger problems. Ask which problem they'd like to own next quarter.", "themes": ["Strategic", "Futuristic"], "principle": ${JSON.stringify(PRINCIPLE_IDS[0] ?? "")}}`,
   );

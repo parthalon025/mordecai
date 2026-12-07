@@ -58,7 +58,9 @@ const asText = (raw: unknown): string =>
  * pointed here on their first run after the update. The owner sets the real site and path.
  */
 export const MICROSOFT_LOCATION: CompanyLocation = {
+  // wording-ok: Microsoft's location, recorded for its Managers' first run (ADR 0012); never shown
   site: "https://microsoft.sharepoint.com/sites/mordecai",
+  // wording-ok: the file's name at that location
   path: "/Shared Documents/microsoft.company.json",
 };
 

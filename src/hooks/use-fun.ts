@@ -1,12 +1,13 @@
 import { useRef } from "react";
 import { useAppShortcut } from "@/components/shortcut-provider";
 import { achieve, useFun } from "@/lib/fun";
+import { fill } from "@/lib/skin";
 
 /** The secret code: Alt+Shift+D ("D for dungeon"). */
 export const SECRET_SHORTCUT = "alt+shift+d";
 
 export function useSecretCode() {
-  useAppShortcut(SECRET_SHORTCUT, () => achieve("konami"), { description: "Dungeon secret" });
+  useAppShortcut(SECRET_SHORTCUT, () => achieve("konami"), { description: fill("{DungeonExtras}: the secret code") });
 }
 
 /** Clicking the logo summons the game guide; ten clicks earns his attention. */

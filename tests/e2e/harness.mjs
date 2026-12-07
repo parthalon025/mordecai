@@ -478,13 +478,15 @@ export const waitFor = async (page, pred, what, ms = 60000) => {
  * mutation pending, no deferred section waiting, no finite animation or transition running).
  * It can't see a route change still rendering in a transition: wait for the new page's heading first.
  */
+// The app's frame: its URL is the dev base, with no trailing slash on the Party page ("/v1/dev").
+const APP_FRAME = /\/v1\/dev(\/|\?|$)/;
 export async function settled(page, ms = LOAD_MS) {
-  const frame = page.frame({ url: /\/v1\/dev\// });
+  const frame = page.frame({ url: APP_FRAME });
   await frame.evaluate(() => Promise.all([document.fonts.ready, new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))))]));
   await frame.waitForFunction(() => document.documentElement.getAttribute("data-settled") === "true", null, { timeout: ms });
 }
 export async function shot(page, name) {
-  const frame = page.frame({ url: /\/v1\/dev\// });
+  const frame = page.frame({ url: APP_FRAME });
   const h = await frame.evaluate(() => document.documentElement.scrollHeight);
   await page.setViewportSize({ width: page.viewportSize().width, height: Math.min(Math.max(h, 800), 4200) });
   await settled(page);
@@ -572,7 +574,7 @@ export function createRun(h, spec, only = "", skin = "dungeon") {
     } catch (e) {
       results.push({ test: name, ok: false, what: `threw: ${String(e.message || e).split("\n")[0].slice(0, 300)}` });
       const tag = `fail-${name.replace(/\W+/g, "-").slice(0, 40)}`;
-      try { let k = 0; for (const c of contexts) for (const pg of c.pages()) { await pg.screenshot({ path: path.join(OUT, `${tag}-${k++}.png`) }); const fr = pg.frame({ url: /\/v1\/dev\// }); if (fr) fs.writeFileSync(path.join(OUT, `${tag}-${k}.txt`), (await fr.evaluate(() => document.body.innerText)).slice(0, 4000)); } } catch {}
+      try { let k = 0; for (const c of contexts) for (const pg of c.pages()) { await pg.screenshot({ path: path.join(OUT, `${tag}-${k++}.png`) }); const fr = pg.frame({ url: APP_FRAME }); if (fr) fs.writeFileSync(path.join(OUT, `${tag}-${k}.txt`), (await fr.evaluate(() => document.body.innerText)).slice(0, 4000)); } } catch {}
       console.log(`✗ [${spec}] ${name}: ${String(e.message || e).split("\n").slice(0, 12).join(" | ").slice(0, 1500)}`);
     }
   }

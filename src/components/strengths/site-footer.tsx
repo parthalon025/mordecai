@@ -16,7 +16,9 @@ import { fill } from "@/lib/skin";
 
 const CREATOR = {
   name: "Justin McFarland",
+  // wording-ok: the creator's employer and address, not a Company model
   role: "Military Affairs, Microsoft",
+  // wording-ok: the creator's address
   email: "b-jmcfarland@microsoft.com",
   linkedin: "https://www.linkedin.com/in/justin-mcfarland-profile",
 };

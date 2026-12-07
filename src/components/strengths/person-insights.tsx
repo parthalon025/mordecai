@@ -175,7 +175,7 @@ export function ManagerLens({ person, roster }: { person: Person; roster: Roster
                     </p>
                     <p>{x.where}</p>
                     <p className="text-muted-foreground">
-                      <span className="font-medium text-foreground">Flex: </span>
+                      <span className="font-medium text-foreground">{fill("{Flex}")}: </span>
                       {x.flex}
                     </p>
                   </li>
@@ -269,7 +269,7 @@ function buildPrep(
   if (alliances.length) {
     focus.push({ label: fill("{Alliance:many}"), text: alliances.map((a) => a.names.filter((n) => n !== person.name).join(", ")).join("; ") });
   }
-  if (extra?.flex) focus.push({ label: "Flex", text: extra.flex });
+  if (extra?.flex) focus.push({ label: fill("{Flex}"), text: extra.flex });
 
   const motivate: PrepSection["lines"] = DOMAIN_NEEDS[dominant].map((n) => ({ label: n.need, text: n.move }));
   const recognize: PrepSection["lines"] = top.slice(0, 3).map((t) => ({ label: t.theme, text: THEME_COACHING[t.theme]?.recognize ?? "" }));

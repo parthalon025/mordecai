@@ -1,6 +1,6 @@
 import { firstName } from "@/lib/roster";
 import type { LootBox } from "@/lib/loot";
-import { fromSkin, skinFlourishes, type AnnouncerLines } from "@/lib/skin";
+import { fill as inSkin, fromSkin, skinFlourishes, type AnnouncerLines } from "@/lib/skin";
 
 // The System, announcing your loot: a smug, theatrical dungeon host who finds
 // modern office life (meetings, Teams, AI, inboxes, remote work) hilarious.
@@ -30,6 +30,7 @@ const BREAKING = lines("breaking");
 const LETDOWN = lines("letdown");
 const LETDOWN_END = lines("letdownEnd");
 const SIGNOFF = lines("signoff");
+const DISCOVERED = lines("discovered");
 const CLAIM = lines("claim");
 const TOSS = lines("toss");
 const UNDO = lines("undo");
@@ -52,9 +53,9 @@ function hash(s: string): number {
 /** The same line for the same box every time; a different seed picks a different line. */
 const pick = (list: string[], seed: string) => list[hash(seed) % list.length]!;
 
-/** First names, or "the whole party". */
+/** First names, or "the whole party" in the Skin's words. */
 export function whoOf(about: string[]): string {
-  if (!about.length) return "the whole party";
+  if (!about.length) return inSkin("the whole {party}");
   const names = about.map(firstName);
   if (names.length === 1) return names[0]!;
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -102,7 +103,7 @@ export function announceBox(box: LootBox, day = today()): string {
   let parts: string[];
   switch (shapeOf(box, day)) {
     case "discovered":
-      parts = [`Loot discovered: {item}. Rarity: ${r.toUpperCase()}!`, hook(), quip(), ...kicker()];
+      parts = [pick(DISCOVERED, `${seed}:discovered`).replaceAll("{RARITY}", r.toUpperCase()), hook(), quip(), ...kicker()];
       break;
     case "reveal-first":
       parts = [reveal(), hook(), quip(), signoff()];

@@ -228,7 +228,7 @@ says(
 );
 says(
   {
-    dungeon: "- Write title and text as plain, useful advice. Mordecai adds the System's theatrical loot announcement on top, so don't write announcer lines, jokes or rarity hype into a box.",
+    dungeon: "- Write title and text as plain, useful advice. Mordecai adds the System's theatrical announcement on top, so don't write announcer lines, jokes or rarity hype into a box.",
     plain: "- Write title and text as plain, useful advice, with no jokes or hype.",
   },
   "the System announces Loot only in a Skin with flourishes",

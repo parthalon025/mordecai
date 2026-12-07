@@ -4,6 +4,7 @@ import { Dices, Gift, HeartPulse, MessageCircleMore, Music, Sword, Wand2 } from 
 import { useRoster } from "@/hooks/use-team-data";
 import { Button } from "@/components/ui/button";
 import { ACHIEVEMENTS, DICE_LINES, DOMAIN_CLASS, achieve, useFun } from "@/lib/fun";
+import { fill } from "@/lib/skin";
 
 const SHOW_MS = 5500;
 
@@ -96,7 +97,7 @@ export function ClassChip({ domain }: { domain: string | undefined }) {
       className="inline-flex items-center gap-1 rounded-full border border-dashed border-primary/50 px-2 py-0.5 font-mono text-[0.7rem] tracking-wide text-primary uppercase"
       title={c.why}
     >
-      Class: {c.cls}
+      {fill("{Class}")}: {c.cls}
       <span className="sr-only">. {c.why}</span>
     </span>
   );

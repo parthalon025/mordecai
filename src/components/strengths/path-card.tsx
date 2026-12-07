@@ -122,7 +122,7 @@ export function PathCard({ person }: { person: Person }) {
           <p className="text-sm">
             Ask {first}: "Which kind of leadership do you want to grow next: deeper expertise, leading a group, or managing people?"
           </p>
-          <ul className="grid gap-2 sm:grid-cols-2" aria-label="Paths">
+          <ul className="grid gap-2 sm:grid-cols-2" aria-label={fill("{Path:many}")}>
             {PATHS.map((x) => (
               <li key={x.id} className="rounded-lg border p-2.5 text-sm">
                 <span className="font-semibold">{pathName(x)}</span>

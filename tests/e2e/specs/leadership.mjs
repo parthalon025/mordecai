@@ -101,7 +101,6 @@ await step("Leadership under the test company: its Principles and Proficiencies 
   // Expected words come from tests/fixtures/company/test-company.company.json; Priya's order is worked by
   // hand from her ranks (Woo #1 = 4, Communication to Analytical #2–5 = 3, Positivity to Focus #6–10 = 2):
   // Set direction 10, Serve customers 9, Speak plainly 5, Grow people 2, Get results 2.
-  const MICROSOFT = /Create clarity|Generate energy|Deliver success|Synthesize the complex|Tenaciously pursue/;
   const { app, ctx } = await open("?variant=raw&company=test-company");
   await partyReady(app);
   const lead = app.locator("#lead-this-week");
@@ -112,7 +111,6 @@ await step("Leadership under the test company: its Principles and Proficiencies 
   check(["Paint the picture", "Choose what matters", "Give useful feedback", "Follow through", "Listen to customers", "Reach across groups"].every((p) => pt.includes(p)), "each with its own Proficiencies");
   const flat = party.locator(":scope > li").filter({ hasText: /^Speak plainly/ });
   check(/Carried by:/.test(await flat.innerText()), "the flat Principle shows its carriers with no Proficiency layer");
-  check(!MICROSOFT.test(await lead.innerText()), "no Microsoft Principle or Proficiency in Lead this week");
 
   await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
   const mine = app.locator("section[aria-labelledby=mcc-heading]");
@@ -125,7 +123,6 @@ await step("Leadership under the test company: its Principles and Proficiencies 
   check(/Carried by Communication, Command/.test(first[2]), "and the flat Principle's Themes she has");
   await mine.getByRole("button", { name: "Show 2 more principles" }).click();
   check((await rows.count()) === 5, "the other two on expand");
-  check(!MICROSOFT.test(await mine.innerText()), "no Microsoft Principle or Proficiency in Lead Priya");
 
   await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
   const book = app.getByRole("list", { name: "Principles and what carries them" });

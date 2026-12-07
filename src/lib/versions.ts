@@ -69,7 +69,7 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "Plain words on every page",
-        text: "On Plain, the people pages, groups, partnerships, growth goals, career directions, 1:1 notes, the activity log, Gestalt's suggestions, this handbook and these release notes use everyday words too. Emails, strengths summary downloads and Copilot briefs stay in everyday words whatever Skin you pick, as before.",
+        text: "On Plain, the people pages, groups, partnerships, growth goals, career directions, 1:1 notes, the activity log, Gestalt's suggestions, this handbook and these release notes use everyday words too, down to the head counts, the career direction and adjustment labels and each branch of a wargame's review. Emails, strengths summary downloads and Copilot briefs stay in everyday words whatever Skin you pick, as before.",
         to: "/handbook",
       },
     ],
