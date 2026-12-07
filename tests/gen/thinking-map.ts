@@ -1,11 +1,13 @@
 // Thinking map (ticket 06): Crawler and Party statements per Problem set, from session data.
+// Runs under every Skin.
 import { THEME_DOMAIN, DOMAIN_THEMES, DOMAINS, type Person, type RankedTheme } from "@/lib/roster";
 import { dominantDomains } from "@/lib/theme-parse";
 import * as E from "@/lib/boss-engine";
 import * as T from "@/lib/thinking-map";
 import { withoutWhyText } from "@/lib/boss-why";
 import type { CountedLoadout, Pressure, Room, RoomCategory, Session } from "@/lib/boss-types";
-import { CATEGORY_IDS, FORM_INTRO } from "@/lib/boss-content";
+import { CATEGORY_IDS, formIntro } from "@/lib/boss-content";
+import { bySkin, dungeonTexts } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const seen = new Set<string>();
@@ -43,8 +45,9 @@ ex[0].reasons = { [`a-2:ben@x`]: { tags: ["customer", "speed"], matches: true } 
   const m = T.crawlerMap("ben@x", "Ben", ex);
   ok(m.map((g) => g.label).join("|") === "rooms|conflict rooms|conflict and alignment rooms", `levels all → pressure → category: ${m.map((g) => g.label)}`);
   const all = m[0];
+  ok(dungeonTexts([m, T.partyMap(ex), T.duelPrep(m)], "thinking maps").length === 0, `no dungeon word in Plain: ${dungeonTexts([m, T.partyMap(ex), T.duelPrep(m)], "thinking maps").slice(0, 2)}`);
   ok(!all.earlyRead && all.sessions === 3, "3 Sessions: not an early read");
-  ok(all.statements.some((s) => s.startsWith("In the last 3 rooms (Aug to Oct 2026), Ben kept their first read in 3 of 3")), `kept first read: ${all.statements.join(" / ")}`);
+  ok(all.statements.some((s) => s.startsWith(bySkin({ dungeon: "In the last 3 rooms (Aug to Oct 2026), Ben kept their first read in 3 of 3", plain: "In the last 3 rooms (Aug to Oct 2026), Ben kept their first take in 3 of 3" }))), `kept first read: ${all.statements.join(" / ")}`);
   ok(all.statements.some((s) => /expected the situation to test Influencing next in 3 of 3/.test(s)), "expectations");
   ok(all.statements.some((s) => /median 4 of 5/.test(s)), "certainty");
   ok(all.statements.some((s) => /Strategic Thinking approach as most like them in 3 of 3/.test(s)), "instinct to act");
@@ -63,7 +66,7 @@ ex[0].reasons = { [`a-2:ben@x`]: { tags: ["customer", "speed"], matches: true } 
   ok(!party.statements.some((s) => /blind spot|no one picked/i.test(s)), "blind spots hidden under 5 voters");
   const deb = ex.map((s) => ({ ...s, debrief: [{ voter: "ben@x", useful: "Empathy", change: "", ref: "d1", submitted: "" }, { voter: "kim@x", useful: "Empathy", change: "", ref: "d2", submitted: "" }] }));
   const cred = T.partyMap(deb)[0].statements.join(" / ");
-  ok(/the debrief credited Empathy most \(6 answers\); vote 2 picked Restorative most \(3 with a debrief\)/.test(cred), `credited vs picked from the debrief: ${cred}`);
+  ok(bySkin({ dungeon: /the debrief credited Empathy most \(6 answers\); vote 2 picked Restorative most \(3 with a debrief\)/, plain: /the debrief credited Empathy most \(6 answers\); second vote picked Restorative most \(3 with a debrief\)/ }).test(cred), `credited vs picked from the debrief: ${cred}`);
   ok(/reasons spread across customer \(1\) and speed \(1\)/.test(party.statements.join(" ")), `reason spread from vote 2 tags: ${party.statements.join(" / ")}`);
 }
 
@@ -145,7 +148,7 @@ ok(T.crawlerMap("", "x", ex).length === 0 && T.crawlerMap("nobody@x", "", ex).le
 ok(T.timeWindow(["2025-12-01", "2026-01-30"]) === "Dec 2025 to Jan 2026" && T.timeWindow(["", "bad"]) === "", "time windows");
 
 /* ---------- Privacy: the form says so (C7a); no file that leaves the app imports the map ---------- */
-ok(FORM_INTRO.includes("private view of patterns"), "form tells Crawlers the manager has a private view of patterns");
+ok(formIntro().includes("private view of patterns"), "form tells Crawlers the manager has a private view of patterns");
 {
   // Only the private screens import the map: no PDF, email, export or Gestalt file can carry it.
   const { readFileSync, readdirSync } = await import("node:fs");

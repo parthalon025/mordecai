@@ -4,6 +4,7 @@ import { readableBands, BLIND_SPOT_MIN_VOTERS, certaintyMedian, DEFAULT_THRESHOL
 import { CATEGORY_LABEL } from "@/lib/boss-content";
 import { REASON_TAGS, savedWhy } from "@/lib/boss-why";
 import type { CountedLoadout, Pressure, RoomCategory, Session } from "@/lib/boss-types";
+import { count as countOf, lw, w } from "@/lib/boss-words";
 
 // The thinking map: how a Crawler, or the Party, reads situations per Problem set.
 // Plain statements with a count and a time window, never traits or scores.
@@ -135,8 +136,8 @@ function crawlerStatements(name: string, ms: Mine[], label: string): string[] {
     const kept = both.filter((m) => sameSet(m.v1!.picks, m.v2.picks)).length;
     const d1 = tally(both.map((m) => firstDomain(m.v1!)).filter(Boolean) as Domain[])[0]?.[0];
     const d2 = tally(both.map((m) => firstDomain(m.v2)).filter(Boolean) as Domain[])[0]?.[0];
-    if (kept * 2 >= both.length) out.push(`${head}, ${name} kept their first read in ${kept} of ${both.length}.`);
-    if (d1 && d2) out.push(d1 === d2 ? `${head}, ${name}'s first read and settled view both led with ${d1}.` : `${head}, ${name}'s first read led with ${d1}; the settled view led with ${d2}.`);
+    if (kept * 2 >= both.length) out.push(`${head}, ${name} kept their ${w("firstRead")} in ${kept} of ${both.length}.`);
+    if (d1 && d2) out.push(d1 === d2 ? `${head}, ${name}'s ${w("firstRead")} and ${w("settledView")} both led with ${d1}.` : `${head}, ${name}'s ${w("firstRead")} led with ${d1}; the ${w("settledView")} led with ${d2}.`);
     const changed = both.length - kept;
     if (changed > 0) out.push(`${head}, ${name} changed picks after the discussion in ${changed} of ${both.length}.`);
   }
@@ -156,12 +157,12 @@ function crawlerStatements(name: string, ms: Mine[], label: string): string[] {
   const raids = ms.filter((m) => m.counters.length);
   if (raids.length) {
     const d = movedToward(raids.map((m) => m.v2), raids.flatMap((m) => m.counters));
-    out.push(d ? `${head}, under pressure ${name} reached for ${d} more than in their first picks (${raids.length} ${raids.length === 1 ? "Raid" : "Raids"}).` : `${head}, under pressure ${name} kept a similar mix of picks (${raids.length} ${raids.length === 1 ? "Raid" : "Raids"}).`);
+    out.push(d ? `${head}, under pressure ${name} reached for ${d} more than in their first picks (${countOf(raids.length, "raid")}).` : `${head}, under pressure ${name} kept a similar mix of picks (${countOf(raids.length, "raid")}).`);
   }
   const paces = ms.map((m) => (m.v1 && typeof m.v1.seconds === "number" ? paceBand(m.v1.seconds, m.party1.map((l) => l.seconds ?? NaN)) : null)).filter((p): p is Pace => !!p);
   if (paces.length) {
     const [p, k] = tally(paces)[0];
-    out.push(`${head}, ${name} voted at a ${p} pace in ${k} of ${paces.length}, compared with the Party.`);
+    out.push(`${head}, ${name} voted at a ${p} pace in ${k} of ${paces.length}, compared with the ${w("party")}.`);
   }
   const lines = ms.map((m) => tagList(m.s, [m.v1?.ref, m.v2.ref, ...m.counters.map((c) => c.ref)].filter((r): r is string => !!r)));
   const withTags = lines.filter((t) => t.length).length;
@@ -175,7 +176,7 @@ function crawlerStatements(name: string, ms: Mine[], label: string): string[] {
 /** One Crawler's thinking map, per pattern level. `voter` is their sign-in address; `name` is how statements name them. */
 export function crawlerMap(voter: string, name: string, sessions: Session[]): ProblemSetMap[] {
   const v = (voter ?? "").toLowerCase();
-  const who = (name ?? "").trim() || "This Crawler";
+  const who = (name ?? "").trim() || `This ${w("crawler")}`;
   if (!v) return [];
   const mine = new Map<string, Mine>();
   for (const s of sessions) {
@@ -214,12 +215,12 @@ function partyStatements(rs: PartyRoom[], label: string): string[] {
   const spread = readableBands(rs.map((r) => r.v1));
   if (spread.length) {
     const [l, k] = tally(spread)[0];
-    out.push(`${head}, first reads were ${l.toLowerCase()} in ${k} of ${spread.length} with enough votes to read.`);
-  } else out.push(`${head}, too few first-read votes to describe the spread (fewer than ${FEW_VOTES} per room).`);
+    out.push(`${head}, ${w("firstRead", true)} were ${l.toLowerCase()} in ${k} of ${spread.length} with enough votes to read.`);
+  } else out.push(`${head}, too few ${w("firstRead")} votes to describe the spread (fewer than ${FEW_VOTES} per room).`);
   const shifts = rs.filter((r) => r.v1.length).map((r) => shift(points(r.v1), points(r.v2))).filter((x): x is number => typeof x === "number" && Number.isFinite(x));
   if (shifts.length) {
     const moved = shifts.filter((x) => x >= 0.1).length;
-    out.push(`${head}, picks moved after the discussion in ${moved} of ${shifts.length}${moved ? "" : "; the settled view stayed close to the first read"}.`);
+    out.push(`${head}, picks moved after the discussion in ${moved} of ${shifts.length}${moved ? "" : `; the ${w("settledView")} stayed close to the ${w("firstRead")}`}.`);
   }
   const big = rs.filter((r) => new Set(r.v2.map((l) => l.voter)).size >= BLIND_SPOT_VOTERS);
   if (big.length) {
@@ -239,7 +240,7 @@ function partyStatements(rs: PartyRoom[], label: string): string[] {
   const raids = rs.filter((r) => r.counters.length && r.v1.length);
   if (raids.length) {
     const d = movedToward(raids.flatMap((r) => r.v1), raids.flatMap((r) => r.counters));
-    out.push(d ? `${head}, where the Party moved under pressure: toward ${d}, compared with first reads (${raids.length} ${raids.length === 1 ? "Raid" : "Raids"}).` : `${head}, under pressure the Party kept a mix close to its first reads (${raids.length} ${raids.length === 1 ? "Raid" : "Raids"}).`);
+    out.push(d ? `${head}, where the ${w("party")} moved under pressure: toward ${d}, compared with ${w("firstRead", true)} (${countOf(raids.length, "raid")}).` : `${head}, under pressure the ${w("party")} kept a mix close to its ${w("firstRead", true)} (${countOf(raids.length, "raid")}).`);
   }
   const debriefed = rs.filter((r) => (r.s.debrief ?? []).some((d) => themeFrom(d.useful)));
   if (debriefed.length) {
@@ -247,13 +248,13 @@ function partyStatements(rs: PartyRoom[], label: string): string[] {
     const picked = ranked(points(debriefed.flatMap((r) => r.v2)))[0]?.theme;
     if (credited && picked)
       out.push(credited[0] === picked
-        ? `${head}, the debrief credited ${picked} most (${credited[1]} answers), the same strength vote 2 picked most (${debriefed.length} with a debrief).`
-        : `${head}, the debrief credited ${credited[0]} most (${credited[1]} answers); vote 2 picked ${picked} most (${debriefed.length} with a debrief).`);
+        ? `${head}, the debrief credited ${picked} most (${credited[1]} answers), the same strength ${lw("vote2")} picked most (${debriefed.length} with a debrief).`
+        : `${head}, the debrief credited ${credited[0]} most (${credited[1]} answers); ${lw("vote2")} picked ${picked} most (${debriefed.length} with a debrief).`);
   }
   const tags = rs.flatMap((r) => tagList(r.s, r.v2.map((l) => l.ref)));
   if (tags.length) {
     const t = tally(tags).slice(0, 4).map(([x, k]) => `${x} (${k})`);
-    out.push(`${head}, the Party's reasons spread across ${and(t)}.`);
+    out.push(`${head}, the ${w("party")}'s reasons spread across ${and(t)}.`);
   }
   return out;
 }

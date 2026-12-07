@@ -31,19 +31,18 @@ function mk(i: number): Person {
   return { name: `${FIRST[i % FIRST.length]} Test${i}`, themes, dominantDomains: dominantDomains(themes), consentDate: "2026-01-01" };
 }
 const rank = (p: Person, t: string) => p.themes.find((x) => x.theme === t)?.rank ?? 99;
-// Grammar rules for any generated sentence. Leadership and coaching prose (this area) also has no
-// dungeon word under Plain; `otherArea` marks prose another area writes, still to move to the Skin's words.
-const grammar = (s: string, where: string, otherArea = false) => {
+// Grammar rules for any generated sentence, which also has no dungeon word under Plain.
+const grammar = (s: string, where: string) => {
   ok(!/\b1 (crawlers|people|follow-ups|themes|days|quests|guilds)\b/.test(s), `plural "1 Xs" in ${where}: ${s}`);
   ok(!/\b([02-9]|\d{2,}) (crawler|follow-up|theme|day|quest|guild)\b(?![-\w])(?! check-ins)/.test(s), `missing plural in ${where}: ${s}`);
   ok(!/ {2,}| ,| \.|\.\.(?!\.)|\(\s*\)|undefined|NaN|\[object/.test(s), `punctuation/undefined in ${where}: ${s}`);
   ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: ${s}`);
-  if (!otherArea) ok(!dungeonWords(s), `dungeon word under Plain (${dungeonWords(s)}) in ${where}: ${s}`);
+  ok(!dungeonWords(s), `dungeon word under Plain (${dungeonWords(s)}) in ${where}: ${s}`);
 };
-const walk = (o: unknown, where: string, otherArea = false) => {
-  if (typeof o === "string") return grammar(o, where, otherArea);
-  if (Array.isArray(o)) o.forEach((x) => walk(x, where, otherArea));
-  else if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "fit", "a", "b"].includes(k)) walk(v, where, otherArea);
+const walk = (o: unknown, where: string) => {
+  if (typeof o === "string") return grammar(o, where);
+  if (Array.isArray(o)) o.forEach((x) => walk(x, where));
+  else if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "fit", "a", "b"].includes(k)) walk(v, where);
 };
 
 for (let trial = 0; trial < 250; trial++) {
@@ -154,7 +153,7 @@ for (let trial = 0; trial < 250; trial++) {
     "test-company": ["Growth review prep", "", `Growth review prep: ${people[0]!.name}`, "Prompts and questions", "Use alongside their own Growth review. These prompts help you find evidence and ask good questions; they don't rate anyone."],
   })), `prep words (${JSON.stringify(w)})`);
   const plans = [{ person: people[1]!.name, partner: people[0]!.name, leadTheme: "Woo", goal: "Grow Woo" }] as DevelopmentPlan[];
-  ok(guidingImpact(people[0]!.name, plans, ["Woo"])?.text === literal({ microsoft: `Mentoring ${firstName(people[1]!.name)} in Woo, a critical gap for the Party (Assist).`, "test-company": undefined }), "mentoring falls in the company's mentoring circle, or nowhere");
+  ok(guidingImpact(people[0]!.name, plans, ["Woo"])?.text === literal({ microsoft: `Mentoring ${firstName(people[1]!.name)} in Woo, a critical gap for the party (Assist).`, "test-company": undefined }), "mentoring falls in the company's mentoring circle, or nowhere");
   const prose = JSON.stringify([team, person, cp, w, leaderProfile(people[0]!)]);
   ok(!foreignParts(prose), `no other company's optional part in leadership prose (${foreignParts(prose)})`);
   walk([team, person, cp, w], "optional parts prose");

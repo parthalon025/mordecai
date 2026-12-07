@@ -10,9 +10,9 @@
 import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { follow } from "@/lib/follow";
 import { expectationsFrame } from "@/lib/leadership";
-import { campaignName } from "@/lib/paths";
+import { PATHS, campaignName } from "@/lib/paths";
 import { principlesInWords } from "@/lib/practices";
-import { activeSkin, fillAll } from "@/lib/skin";
+import { activeSkin, fillAll, word } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
@@ -56,6 +56,16 @@ const RELEASE_TEXT: Release[] = [
         title: "Leadership and Tactics in Plain",
         text: "Leadership practices, coaching tips, the leadership tools and every Tactics plan now speak your Skin's words: in Plain, 1:1s, partnerships, theme pairings and the org, with no game words left. Your company's own habits and Proficiencies still come from its company file.",
         to: "/tactics",
+      },
+      {
+        title: "Gestalt speaks your Skin",
+        text: "Gestalt's rulebook in your OneDrive is written in the Skin you use, and written again when you switch, so in Plain Gestalt uses the same everyday words you see. File names and the ids inside its file formats stay as they are.",
+        to: "/handbook",
+      },
+      {
+        title: "Work scenarios in Plain",
+        text: "In Plain, scenario voting speaks everyday words from setup to review: top-3 votes, the first and second vote, wargames with a shared sequel, the org's role evidence, strengths demand and the scenario record. Saved Sessions, your forms and lists, and exported files keep their names, so nothing needs setting up again when you switch Skins.",
+        to: "/encounters?tab=boss",
       },
       {
         title: "Plain words on every page",
@@ -105,7 +115,7 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "Live {Raid} with {Normal} and {Heroic}",
-        text: "Run Turn 1, Turn 2 and the sequel (Merge) from a locked tree. Ties are handled, {Normal} is the first run, {Heroic} is for reruns, and the played path lights up. Walk a path privately, and review {PathsNotTaken}.",
+        text: "Run Turn 1, Turn 2 and the {merge:plain} from a locked tree. Ties are handled, {Normal} is the first run, {Heroic} is for reruns, and the played path lights up. Walk a path privately, and review {PathsNotTaken}.",
         to: "/encounters?tab=boss",
       },
       {
@@ -130,7 +140,7 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "{PartyRead} and {nextVignette}",
-        text: "Export a totals-only {PartyRead} and draft the {nextVignette} from it. The {anchorRoom} comes back each quarter, and {Duel} prep picks a vignette locally.",
+        text: "Export a totals-only {PartyRead} and draft the {nextVignette} from it. The {anchorRoom} comes back each quarter, and {Duel} prep picks a scenario locally.",
         to: "/encounters?tab=boss",
       },
       {
@@ -178,7 +188,7 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "{Matchup} and {Raid:many}",
-        text: "Private, evidence-only help choosing a Lead, Support and Stretch for each kind of work, an Outcome log, and {Raid:many} where the boss reacts and the {party} counters.",
+        text: "Private, evidence-only help choosing a Lead, Support and Stretch for each kind of work, an Outcome log, and {Raid:many} where the scenario reacts and the {party} counters.",
         to: "/encounters?tab=boss",
       },
       {
@@ -302,12 +312,12 @@ const RELEASE_TEXT: Release[] = [
         to: "/people",
       },
       {
-        // Getters, so the 90-day campaign's name follows the Skin.
+        // Getters, so the Path and 90-day campaign names follow the Skin.
         get title() {
-          return `Paths and ${campaignName({ many: true })}`;
+          return `${word("path", { many: true })} and ${campaignName({ many: true })}`;
         },
         get text() {
-          return `Record what each {crawler} wants next (Specialist, Leader, Guide or Crossroads) and turn it into a ${campaignName()} in three floors.`;
+          return `Record what each {crawler} wants next (${listOf(PATHS.map((p) => p.game), "or")}) and turn it into a ${campaignName()} in three floors.`;
         },
         to: "/people",
       },

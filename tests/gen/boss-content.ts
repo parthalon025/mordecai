@@ -1,4 +1,5 @@
 // Starter packs: every room passes the authoring standard.
+// Runs under every Skin.
 import { STARTER_ROOMS, ROLE_LABEL, CATEGORY_LABEL, PRESSURE_LABEL } from "@/lib/boss-content";
 import { checkRoom, packPressures, wordCount } from "@/lib/boss-engine";
 import { DOMAINS } from "@/lib/roster";

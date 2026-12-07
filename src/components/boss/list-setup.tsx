@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useBossSettings } from "@/hooks/use-boss";
 import { checkList, findWorkbook, checkWorkbook, LIST_COLUMNS, LIST_OPTIONAL, siteUrl, SourceError } from "@/lib/boss-sources";
 import { ALL_THEMES, themeLabel } from "@/lib/boss-engine";
+import { w } from "@/lib/boss-words";
 
 const CONFIRMS = [
   { id: "read-own", text: 'In List settings → Advanced settings, "Read access" is set to "Read items that were created by the user".' },
@@ -24,6 +25,7 @@ export function ListSetup() {
   const { boss, save } = useBossSettings();
   const cur = boss.source?.kind === "list" ? boss.source : null;
   const [site, setSite] = useState(cur?.site ?? "");
+  // wording-ok: the SharePoint list's default name, which the manager creates by this name
   const [list, setList] = useState(cur?.list ?? "Loadouts");
   const [confirmed, setConfirmed] = useState<string[]>(cur?.confirmed ?? []);
   const [busy, setBusy] = useState(false);
@@ -41,7 +43,7 @@ export function ListSetup() {
       if (r.empty) setNote("The list is empty, so Mordecai can't check its columns yet. Add one test vote, then check again (you can delete it after).");
       if (confirmed.length < CONFIRMS.length) return setProblem("Confirm each setting Mordecai can't read.");
       await save({ source: { kind: "list", site: url, list: list.trim(), confirmed } });
-      toast.success("Your Loadouts list is ready for Boss Rooms.");
+      toast.success(`Your "${list.trim()}" list is ready for ${w("bossRoom", true)}.`);
     } catch (e) {
       setProblem(e instanceof SourceError ? `${e.connection}: ${e.message}` : "SharePoint didn't respond. Try again.");
     } finally {
@@ -53,6 +55,7 @@ export function ListSetup() {
       <p className="text-muted-foreground">{POLICY_NOTE}</p>
       <ol className="list-decimal space-y-2 pl-5">
         <li>
+          {/* wording-ok: the list's name, which the check looks for */}
           On a SharePoint site you own, create a list named "Loadouts" with these columns: {LIST_COLUMNS.first}, {LIST_COLUMNS.second} and {LIST_COLUMNS.third} (Choice, required, with the 34 options like "{themeLabel(ALL_THEMES[0])}"), {LIST_COLUMNS.why} (single line of text, required), {LIST_COLUMNS.want} (number 1–5), {LIST_COLUMNS.most} and {LIST_COLUMNS.least} (Choice: A, B, C, D). Optional: {LIST_OPTIONAL.next} (Choice: the four domains), {LIST_OPTIONAL.sure} (number 1–5), {LIST_OPTIONAL.useful} (Choice, the 34 options) and {LIST_OPTIONAL.change} (single line of text).
           <div>
             <Button

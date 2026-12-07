@@ -19,9 +19,12 @@ export const covers = [
   "src/components/app-shell.tsx",
   "src/pages/home.tsx",
   "src/routes.tsx",
+  "src/lib/rulebook*.ts",
+  "src/hooks/use-rulebook-sync.ts",
 ];
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
+const RULEBOOK = "/Team Strengths Tracker/mordecai-rulebook.md";
 // Where the harness's mocked SharePoint serves the Manager's company file (tests/e2e/harness.mjs COMPANY_LOCATIONS),
 // which the default settings record.
 const MICROSOFT = { site: "https://microsoft.sharepoint.com/sites/mordecai", path: "/Shared Documents/microsoft.company.json" };
@@ -54,6 +57,9 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   const extras = app.getByRole("switch", { name: "Dungeon extras" });
   check(await extras.isVisible(), "Dungeon extras is offered in Dungeon");
 
+  // Gestalt's rulebook is saved in Dungeon's words.
+  await waitFor(page, (s) => /Dungeon Crawler Carl/.test(s.files[RULEBOOK] || ""), "the rulebook in Dungeon's words", 15000);
+
   // The picker: a labelled control listing the company's Skins.
   const picker = app.getByRole("combobox", { name: "Skin" });
   check(await picker.isVisible(), "the Skin picker has the name Skin");
@@ -85,6 +91,11 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   saved = (await state(page)).files[SETTINGS];
   const settings = JSON.parse(saved);
   check(settings.skin === "plain" && settings.introCompleted === "2026-10-01" && !!settings.company?.site, "the choice is written to the settings file, the rest kept");
+
+  // Gestalt's rulebook is saved again, in Plain's words, so Gestalt speaks Plain too.
+  await waitFor(page, (s) => /in plain, everyday words/.test(s.files[RULEBOOK] || ""), "the rulebook rewritten in Plain's words", 15000);
+  const rulebook = (await state(page)).files[RULEBOOK];
+  check(/^## Work scenarios$/m.test(rulebook) && !/Dungeon Crawler Carl|^## Boss Rooms$/m.test(rulebook), "Gestalt's rulebook is rewritten in Plain's words");
 
   // Keyboard and screen-reader names in Plain: every tab has a name, and Enter on one opens it.
   const people = app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "People", exact: true });

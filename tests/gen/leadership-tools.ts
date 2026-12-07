@@ -10,6 +10,8 @@ import { bySkin, onCompanySkin } from "./lib/skin";
 import { foreignParts, literal, without } from "./lib/company";
 
 onCompanySkin();
+/** The coaching section of career directions, as each Skin titles it. */
+const PATHS_TITLE = () => bySkin({ dungeon: "Paths to explore", plain: "Career directions to explore" });
 const unique = (xs: string[]) => new Set(xs).size === xs.length;
 const STEP_TITLES = ["Open", "Explore", "Use their strengths", "Commit", "Follow up"];
 const ROLES = ["Devil's advocate", "People impact", "Long view", "Facts", "Closer"];
@@ -46,10 +48,10 @@ for (let trial = 0; trial < 18; trial++) {
     for (const p of people.slice(0, 5))
       for (const { id } of COACHING_PURPOSES) {
         const v = coachingPlan(people, p.name, id, of, me)!; views++;
-        // Path moves are the growth area's text (src/lib/paths.ts), which moves to the Skin's words on its own.
-        scan(v.sections.filter((s) => s.title !== "Paths to explore"), `coaching.sections${tag}`);
+        // Path moves come from the growth area (src/lib/paths.ts), also in the Skin's words.
+        scan(v.sections.filter((s) => s.title !== PATHS_TITLE()), `coaching.sections${tag}`);
         scan({ setup: v.setup, known: v.known, stance: v.stance, ideas: v.ideas, steps: v.steps }, `coaching${tag}`);
-        scan({ paths: v.sections.filter((s) => s.title === "Paths to explore"), careerLines: v.careerLines }, `coaching${tag}`);
+        scan({ paths: v.sections.filter((s) => s.title === PATHS_TITLE()), careerLines: v.careerLines }, `coaching${tag}`);
         const titles = v.sections.map((s) => s.title);
         ok(unique(titles), `coaching: section titles unique${tag}`);
         ok(titles.slice(0, 3).join("|") === "Before you start|What you know going in|Your answer or their learning?", `coaching: opening sections in order${tag}`);
@@ -58,7 +60,7 @@ for (let trial = 0; trial < 18; trial++) {
         ok(unique(v.known.map((l) => l.label)) && unique(v.careerLines.map((l) => l.text)) && unique(v.ideas.map((i) => i.text)), `coaching: list keys unique${tag}`);
         ok(v.steps.every((s) => unique(s.lines)), `coaching: step lines unique${tag}`);
         ok(v.ideas.length <= 3, `coaching: at most 3 ideas${tag}`);
-        ok((v.careerLines.length > 0) === (id === "career") && titles.includes("Paths to explore") === (id === "career"), `coaching: paths only in a career talk${tag}`);
+        ok((v.careerLines.length > 0) === (id === "career") && titles.includes(PATHS_TITLE()) === (id === "career"), `coaching: paths only in a career talk${tag}`);
         if (id === "career") ok(!v.known.some((l) => l.label === "Their path"), `coaching: career talk doesn't repeat their path${tag}`);
         const k = of(p);
         ok(v.stance.label === STANCE_LABEL[k.readiness ?? "unset"], `coaching: stance from readiness${tag}`);

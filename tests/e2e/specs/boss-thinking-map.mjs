@@ -1,6 +1,7 @@
 // Thinking map (v1.6.0 ticket 06): the Party map on the Boss Rooms hub, a Crawler's map on their record and in
 // Duel prep, hidden in Presenting mode, and the reference comparison behind a manager toggle (C8).
-import { frameText } from "./_boss.mjs";
+import { frameText, says } from "./_boss.mjs";
+export { skins } from "./_boss.mjs";
 
 export const covers = [
   "src/lib/thinking-map.ts",
@@ -20,7 +21,8 @@ const presentingOff = async (app) => {
   }
 };
 
-export async function steps({ step, check, open, settled, shot, LOAD_MS }) {
+export async function steps({ skin, step, check, open, settled, shot, LOAD_MS }) {
+const S = says(skin);
 await step("Thinking map: the Party map on the Boss Rooms hub shows situational statements per Problem set", async () => {
   const { app, page, ctx } = await open(at("tactics?tab=boss"));
   await presentingOff(app);
@@ -57,7 +59,7 @@ await step("Thinking map: Presenting mode hides the Party map and the Crawler ma
   await p.app.getByText(/Presenting mode is on/).waitFor();
   await settled(p.page);
   const pt = await frameText(p.page);
-  check(!/kept their first read|WHY-MAP-QUOTE|From the thinking map/.test(pt), "the record and Duel prep hide the map while presenting");
+  check(!S.keptFirstRead.test(pt) && !/WHY-MAP-QUOTE|From the thinking map/.test(pt), "the record and Duel prep hide the map while presenting");
   await p.ctx.close();
 });
 
@@ -65,14 +67,14 @@ await step("Thinking map: a Crawler's map on their Boss Rooms record and in Duel
   const { app, page, ctx } = await open(at("people/Avery%20Brooks"));
   await app.getByRole("heading", { name: "Avery Brooks", level: 1 }).waitFor({ timeout: LOAD_MS });
   await presentingOff(app);
-  await app.getByRole("button", { name: /Boss Rooms record/ }).click({ timeout: 20000 });
+  await app.getByRole("button", { name: S.record }).click({ timeout: 20000 });
   const map = app.getByTestId("crawler-thinking-map");
   await map.waitFor({ timeout: 15000 });
   const t = await map.innerText();
   check(/In the last 4 rooms .*Avery/.test(t), `the Crawler's own map is shown: ${t}`);
   check(/WHY-MAP-QUOTE/.test(t), "quotes while the why text is saved");
   check(/hidden in Presenting mode, never in PDFs, emails or Gestalt files/i.test(t), "privacy note");
-  await app.getByRole("heading", { name: /Duel prep \(1:1\)/ }).scrollIntoViewIfNeeded({ timeout: 20000 }).catch(() => app.locator("#duel").scrollIntoViewIfNeeded());
+  await app.getByRole("heading", { name: S.duelPrep }).scrollIntoViewIfNeeded({ timeout: 20000 }).catch(() => app.locator("#duel").scrollIntoViewIfNeeded());
   const dl = app.getByTestId("duel-thinking-map");
   await dl.waitFor({ timeout: 20000 });
   check(/In the last \d+ /.test(await dl.innerText()), "Duel prep shows thinking map statements");
@@ -84,7 +86,7 @@ await step("Thinking map: the panel comparison is relabeled and behind a manager
   const { app, page, ctx } = await open(at("boss/map-ref"));
   await app.getByRole("button", { name: "Presenting" }).waitFor({ timeout: LOAD_MS });
   await presentingOff(app);
-  const toggle = app.getByRole("switch", { name: /where the Party and the panel read it differently/i });
+  const toggle = app.getByRole("switch", { name: S.differentlySwitch });
   await toggle.waitFor({ timeout: LOAD_MS });
   check((await app.getByTestId("reveal-differently").count()) === 0, "hidden until the manager turns it on");
   await toggle.focus();
@@ -92,7 +94,7 @@ await step("Thinking map: the panel comparison is relabeled and behind a manager
   const sec = app.getByTestId("reveal-differently");
   await sec.waitFor({ timeout: 10000 });
   const t = await sec.innerText();
-  check(/Where the Party and the panel read it differently/.test(t) && !/Room vs\. reference|correct/i.test(t), "relabeled, never a right answer");
+  check(S.differently.test(t) && !/Room vs\. reference|correct/i.test(t), "relabeled, never a right answer");
   for (const w of [390, 900, 1280]) { await page.setViewportSize({ width: w, height: 900 }); await shot(page, `thinking-map-differently-${w}`); }
   await ctx.close();
 });

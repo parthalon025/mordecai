@@ -84,6 +84,7 @@ const EXAMPLE_ROOMS: Room[] = [
     involved: "The customer's CIO and project lead, your executive sponsor, and two engineering groups.",
     stakes: "Their production system today, and a renewal four months out.",
     success: "The customer knows who owns the fix and when they'll hear next, and the case has one owner.",
+    // wording-ok: the customer's production system, not the System
     constraints: "You can't fix the system yourself. The next customer call starts in 30 minutes.",
     approaches: [
       { id: "A", text: "Pull both engineering groups into one call, name an owner and set update times.", domain: "Executing" },
@@ -230,6 +231,7 @@ const CUSTOMER_SUCCESS: Draft[] = [
     category: "people-and-growth",
     pressures: ["failure", "resources"],
     happening:
+      // wording-ok: the customer records system, not the System
       "You manage a crew of six account managers. One joined four months ago and is behind: two customers have emailed you directly about slow replies, and her notes in the system are thin. In your one-on-one yesterday she said she's fine and just needs time. Your busiest quarter starts in three weeks, and you have no slack to take accounts off her plate. What would you do over the next three weeks?",
     involved: "The new account manager, two unhappy customers, and the rest of your crew.",
     stakes: "Her growth and confidence, and two customers who are losing patience.",
@@ -1071,10 +1073,12 @@ const PROGRAM: Draft[] = [
     category: "change-and-adoption",
     pressures: ["failure", "opportunity"],
     happening:
+      // wording-ok: a marketing campaign, not the Campaign term
       "Your product launched eight weeks ago. Only 12 percent of eligible customers have tried it, against a target of 40 percent. Support tickets show confusion about setup, and two big customers say they didn't know it existed. Leadership asks in tomorrow's review whether to keep investing. Marketing has budget for one more campaign this quarter and wants your call today. What would you do?",
     involved: "Leadership, marketing, support, and eligible customers.",
     stakes: "The product's future and the investment already made.",
     success: "Leadership gets a clear plan to grow use, backed by evidence.",
+    // wording-ok: a marketing campaign, not the Campaign term
     constraints: "One campaign left, and the review is tomorrow.",
     options: [
       [R, "Call five customers who tried it to hear what got in their way."],

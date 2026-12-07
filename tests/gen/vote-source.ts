@@ -1,6 +1,7 @@
 // The vote source at its interface: Microsoft Forms, the form's Excel workbook and a SharePoint list, each on a
 // fake of the Microsoft 365 connector calls. What the manager sees of the source, where a new Session starts
 // reading, what one read finds (re-reads after a reload, new votes, gaps) and which votes a delete removes.
+// Runs under every Skin.
 import { voteSource, type VoteConnectors } from "@/lib/vote-source";
 import type { FormMap, VoteSource } from "@/lib/boss-store";
 import type { Session } from "@/lib/boss-types";

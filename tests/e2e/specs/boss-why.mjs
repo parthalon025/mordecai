@@ -2,6 +2,7 @@
 // delete with the Session, each followed by the guided "Clear Form responses" step; the round robin falls
 // back to tags once text is deleted; the Private export leaves why text out unless included.
 import { frameText } from "./_boss.mjs";
+export { skins } from "./_boss.mjs";
 
 export const covers = [
   "src/lib/boss-why.ts",

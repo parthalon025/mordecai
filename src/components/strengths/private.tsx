@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/hooks/use-confirm";
 import { HIDDEN_WHILE_PRESENTING, usePresenting } from "@/lib/presenting";
 import { cn } from "@/lib/utils";
+import { w } from "@/lib/boss-words";
 import { fill } from "@/lib/skin";
 
 /**
@@ -83,7 +84,7 @@ export function PresentingBanner() {
         <p className="flex items-center justify-center gap-2 border-b border-primary/40 bg-primary/15 px-4 py-1.5 text-center text-xs font-medium">
           <MonitorUp aria-hidden="true" className="size-3.5 text-primary" />
           {reason === "session"
-            ? fill("Presenting mode is on for this {BossRoom}. Private sections are hidden.")
+            ? `Presenting mode is on for this ${w("bossRoom")}. Private sections are hidden.`
             : "Presenting mode is on. Private sections are hidden while you share your screen."}
         </p>
       )}

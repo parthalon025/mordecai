@@ -10,6 +10,7 @@ import { rulebookMarkdown, rulebookVersion, savedRulebookVersion } from "@/lib/r
 import { FEATURES, DATA_FILES, ENCOUNTER_TABS, TACTICS_TABS } from "@/lib/features";
 import { glossary, loop, welcome } from "@/lib/handbook-content";
 import { PRINCIPLES, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal } from "./lib/company";
+import { DUNGEON, onSkin } from "@/lib/skin";
 import { dungeonWords, bySkin, onCompanySkin } from "./lib/skin";
 
 // Loot boxes, features, release notes and the handbook speak through the Skin: under the test company, Plain.
@@ -246,15 +247,17 @@ for (const line of rb.split("\n")) {
   ok(!/undefined|NaN|\[object|\{who\}/.test(line), `rulebook clean: "${line.slice(0, 100)}"`);
 }
 /* ---------- The rulebook follows the Company model ---------- */
+// Its company parts, read in Dungeon's words: tests/gen/rulebook.ts checks how each Skin words it.
+const rbDungeon = onSkin(DUNGEON, () => rulebookMarkdown());
 /** The lines under one "## " heading, up to the next one, without the blank lines around them; null when the rulebook has no such heading. */
 const section = (heading: string): string | null => {
-  const lines = rb.split("\n");
+  const lines = rbDungeon.split("\n");
   const at = lines.indexOf(`## ${heading}`);
   if (at < 0) return null;
   const end = lines.findIndex((l, k) => k > at && l.startsWith("## "));
   return lines.slice(at + 1, end < 0 ? undefined : end).join("\n").trim();
 };
-const has = (line: string) => rb.split("\n").includes(line);
+const has = (line: string) => rbDungeon.split("\n").includes(line);
 ok(
   section('Leadership principles and their practices ("proficiencies")') ===
     literal({
@@ -331,8 +334,8 @@ ok(
     }),
   "rulebook lists Circles of impact only when the company has them",
 );
-ok(rb.includes("Mentoring someone counts as Assist impact.") === !UNDER_TEST_COMPANY && rb.includes("(Combo means only the circle of impact.)") === !UNDER_TEST_COMPANY, "rulebook names circles only when the company has them");
-ok(rb.includes("Mordecai fuses CliftonStrengths with the company's leadership principles and keeps"), "rulebook introduces the company's leadership principles");
+ok(rbDungeon.includes("Mentoring someone counts as Assist impact.") === !UNDER_TEST_COMPANY && rbDungeon.includes("(Combo means only the circle of impact.)") === !UNDER_TEST_COMPANY, "rulebook names circles only when the company has them");
+ok(rbDungeon.includes("Mordecai fuses CliftonStrengths with the company's leadership principles and keeps"), "rulebook introduces the company's leadership principles");
 for (const line of rb.split("\n")) ok(!foreignWords(line), `another company's model (${foreignWords(line)}) in the rulebook: "${line.slice(0, 100)}"`);
 // Under the test company, the whole rulebook names nothing of Microsoft's: Microsoft only as the maker of Teams, Forms, 365 and sensitivity labels.
 for (const line of rb.split("\n")) {

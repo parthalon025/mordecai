@@ -74,7 +74,7 @@ export function CoachingTab({ people, initial }: { people: Person[]; initial: st
               <p className="mt-1 text-sm text-muted-foreground">{TRANSFER_JUDGMENT}</p>
             </Block>
             {plan.careerLines.length > 0 && (
-              <Block title="Paths to explore">
+              <Block title={fill("{Path:many} to explore")}>
                 <ul className="space-y-1 text-sm">
                   {plan.careerLines.map((l) => (
                     <li key={l.text}>

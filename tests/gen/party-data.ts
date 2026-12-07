@@ -131,5 +131,18 @@ const seedParty = async () => {
   ok(!due({ settingsLoaded: true, introCompleted: true, rosterLoaded: true }) && runs === 1, "ready again: no second check");
 }
 
+/* ---------- Rulebook check: again when the Manager switches Skin, so Gestalt reads it in their words ---------- */
+{
+  let runs = 0;
+  const due = createRulebookSync(async () => { runs++; return "written"; });
+  const ready = { settingsLoaded: true, introCompleted: true, rosterLoaded: true };
+  ok(!due({ ...ready, introCompleted: false, skin: "plain" }) && runs === 0, "a switch before setup is finished creates no files");
+  ok(due({ ...ready, skin: "dungeon" }) && runs === 1, "ready: one check, in the Skin in use");
+  ok(!due({ ...ready, skin: "dungeon" }) && runs === 1, "the same Skin: no second check");
+  ok(due({ ...ready, skin: "plain" }) && runs === 2, "a switch to Plain: the rulebook is checked again");
+  ok(!due({ ...ready, skin: "plain" }) && runs === 2, "still Plain: no third check");
+  ok(due({ ...ready, skin: "dungeon" }) && runs === 3, "back to Dungeon: checked again");
+}
+
 console.log(`${checks - fails}/${checks} checks passed`);
 if (fails) process.exit(1);

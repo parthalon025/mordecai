@@ -43,6 +43,7 @@ import { useSystemVoice } from "@/components/boss/voice";
 import { ClearFormDialog, SessionWhyPanel, showClearFormStep } from "@/components/boss/why-text";
 import { safeCopy } from "@/lib/boss-why";
 import { celebrateReveal } from "@/lib/boss-achievements";
+import { W, w } from "@/lib/boss-words";
 
 function useVoteLink(): string {
   return useBossSettings().source?.link ?? "";
@@ -245,7 +246,7 @@ function SessionView({ s }: { s: Session }) {
           )}
           <Button asChild variant="ghost" size="sm">
             <Link to="/encounters?tab=boss">
-              <ArrowLeft aria-hidden="true" className="size-4" /> Boss Rooms
+              <ArrowLeft aria-hidden="true" className="size-4" /> {W("bossRoom", true)}
             </Link>
           </Button>
         </div>
@@ -254,7 +255,7 @@ function SessionView({ s }: { s: Session }) {
       {p.inject && (
         <section aria-labelledby="inject" className="rounded-xl border border-red-500/60 bg-red-500/10 p-4">
           <h2 id="inject" className="flex items-center gap-2 font-bold">
-            <Megaphone aria-hidden="true" className="size-4" /> The boss reacts · {p.inject.source}
+            <Megaphone aria-hidden="true" className="size-4" /> The situation reacts · {p.inject.source}
           </h2>
           <p className="mt-1 text-lg">{p.inject.inject}</p>
         </section>
@@ -312,7 +313,7 @@ function SessionView({ s }: { s: Session }) {
 
       {p.merge && (
         <section className="space-y-3 rounded-xl border bg-card p-4">
-          <h2 className="font-semibold">Merge: everyone meets here</h2>
+          <h2 className="font-semibold">{W("merge")}: everyone meets here</h2>
           <p className="text-lg">{p.merge.text}</p>
           <DebriefVote view={p.merge.debrief} link={link} onOpen={() => save(openDebrief(s))} />
           <Button onClick={() => go("review")}>
@@ -351,7 +352,7 @@ function SessionView({ s }: { s: Session }) {
             <h2 id="rr" className="font-semibold">
               Round robin: the why lines, no names
             </h2>
-            <p className="text-sm text-muted-foreground">Each crawler speaks once, starting from their own line. No debate yet. {order.note}</p>
+            <p className="text-sm text-muted-foreground">Each {w("crawler")} speaks once, starting from their own line. No debate yet. {order.note}</p>
             {order.quotes.length ? (
               <ol aria-label="Speaking order" className="mt-2 grid list-decimal gap-2 pl-6 md:grid-cols-2">
                 {order.quotes.map((wl, i) => (
@@ -383,7 +384,7 @@ function SessionView({ s }: { s: Session }) {
             Discussion
           </h2>
           <p className="mt-1 flex items-center gap-1.5 font-medium text-primary">
-            <Flag aria-hidden="true" className="size-4" /> Speak last, so your view doesn't anchor the Party.
+            <Flag aria-hidden="true" className="size-4" /> Speak last, so your view doesn't anchor the {w("party")}.
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5">
             <li>What did you notice first, and what did you notice later?</li>
@@ -414,9 +415,9 @@ function SessionView({ s }: { s: Session }) {
                 Under pressure
               </h2>
               <p>
-                {metrics.movedToward ? `Where the Party moved under pressure: toward ${metrics.movedToward}` : "Where the Party moved under pressure: no domain rose"} · Adaptation {pct(metrics.adaptation)}
+                {metrics.movedToward ? `${W("movedUnderPressure")}: toward ${metrics.movedToward}` : `${W("movedUnderPressure")}: no domain rose`} · Adaptation {pct(metrics.adaptation)}
               </p>
-              <p className="text-xs text-muted-foreground">When to end the Raid is your call.</p>
+              <p className="text-xs text-muted-foreground">When to end the {w("raid")} is your call.</p>
             </section>
           )}
         </>
@@ -467,10 +468,10 @@ function SessionView({ s }: { s: Session }) {
             </>
           )}
           {a.matchup && (
-            <Private label="Matchup (private)" compact>
+            <Private label={`${W("matchup")} (private)`} compact>
               <Button asChild variant="outline">
                 <Link to={`/boss/${s.id}/matchup`}>
-                  <Users aria-hidden="true" className="size-4" /> Matchup
+                  <Users aria-hidden="true" className="size-4" /> {W("matchup")}
                 </Link>
               </Button>
             </Private>
@@ -504,7 +505,7 @@ function SessionView({ s }: { s: Session }) {
           <RevealView rv={actionRv ?? rv} options={s.room.approaches} order={s.approachOrder} chosen={s.chosen} presenting={presenting} approachRound={s.settings.approachRound} />
           <Button asChild variant="outline">
             <Link to={`/boss/${s.id}/matchup`}>
-              <Users aria-hidden="true" className="size-4" /> Matchup
+              <Users aria-hidden="true" className="size-4" /> {W("matchup")}
             </Link>
           </Button>
         </section>
@@ -588,7 +589,7 @@ function ReviewPanel({ s, onSave }: { s: Session; onSave: (s: Session) => void }
       ) : (
         notTaken.length > 0 && (
           <div className="text-sm">
-            <p className="font-medium">Paths not taken</p>
+            <p className="font-medium">{W("pathsNotTaken")}</p>
             <ul className="list-disc pl-5">
               {notTaken.map((x) => (
                 <li key={x.id}>{x.text}</li>
@@ -601,7 +602,7 @@ function ReviewPanel({ s, onSave }: { s: Session; onSave: (s: Session) => void }
         <Button variant="outline" onClick={() => onSave({ ...s, review: r })}>
           Save review
         </Button>
-        <Button onClick={() => onSave({ ...goTo({ ...s, review: r }, "closed", undefined, closeTime(s.id)), revealedAt: s.revealedAt })}>Close the Raid</Button>
+        <Button onClick={() => onSave({ ...goTo({ ...s, review: r }, "closed", undefined, closeTime(s.id)), revealedAt: s.revealedAt })}>Close the {w("raid")}</Button>
       </div>
     </section>
   );
@@ -618,7 +619,7 @@ export function BossSessionPage() {
         <h1 className="text-xl font-bold">Session not found</h1>
         <p className="text-sm text-muted-foreground">It may have been deleted.</p>
         <Button asChild variant="outline">
-          <Link to="/encounters?tab=boss">Back to Boss Rooms</Link>
+          <Link to="/encounters?tab=boss">Back to {w("bossRoom", true)}</Link>
         </Button>
       </div>
     );

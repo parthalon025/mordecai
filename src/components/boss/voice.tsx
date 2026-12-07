@@ -3,12 +3,13 @@ import { pickLine, type BossMoment } from "@/lib/boss-voice";
 import type { Reveal } from "@/lib/boss-engine";
 import type { Session, SessionStatus } from "@/lib/boss-types";
 import { todayIso } from "@/lib/development";
+import { W } from "@/lib/boss-words";
 
 /** The System's voice for sessions while Dungeon extras are on; quiet otherwise. */
 export function useSystemVoice() {
   const say = (m: BossMoment, seed: string) => {
     const fun = useFun.getState();
-    if (fun.enabled) fun.quip(pickLine(m, `${seed}|${todayIso()}`), "The System");
+    if (fun.enabled) fun.quip(pickLine(m, `${seed}|${todayIso()}`), W("theSystem"));
   };
   return {
     step: (status: SessionStatus, s: Session) => {

@@ -134,6 +134,7 @@ export function voteSource(settings: VoteSource | null, port: VoteConnectors = c
     const src = settings;
     return {
       kind: "forms",
+      // wording-ok: an untitled form goes by the Forms template's own name, the same under every Skin
       label: `Microsoft Form "${src.title || "Boss Rooms"}"`,
       link: safeUrl(src.link) ?? "",
       ready: !!src.map,

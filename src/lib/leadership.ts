@@ -1,4 +1,4 @@
-import { fill, fillAll, fromSkin } from "@/lib/skin";
+import { fill, fillAll, fromSkin, glossed } from "@/lib/skin";
 import { DOMAIN_NEEDS, PRESSURE_SIGNS, STYLE_HOW, THEME_COACHING, type Style } from "@/lib/coaching";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { weight } from "@/lib/playbook";
@@ -723,7 +723,7 @@ export function teamMcc(x: TeamMccInput): Record<Pillar, string[]> {
   if (x.needRecognition) care.push(`${x.needRecognition} ${x.needRecognition === 1 ? fill("{crawler} hasn't") : fill("{crawler:many} haven't")} been recognized in 30+ days.`);
   if (x.needPath) {
     const who = x.needPathNames?.length ? whoList(x.needPathNames) : x.needPath === 1 ? fill("1 {crawler}") : fill`${x.needPath} {crawler:many}`;
-    care.push(`Ask ${who} what they want next: Specialist (deeper expertise), Leader (informal leadership) or Guide (people management).`);
+    care.push(`Ask ${who} what they want next: Specialist (deeper expertise), ${glossed("leader", fill("{Leader}"), "informal leadership")} or ${glossed("guide", fill("{Guide}"), "people management")}.`);
   }
   const r = referral();
   care.push(

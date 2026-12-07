@@ -90,7 +90,7 @@ const FEATURE_TEXT: Feature[] = [
       "Room library: starter packs for seven roles, your own rooms with an authoring check, archive and duplicate, pressure coverage, and Gestalt's {lootBox:many} for rooms.",
       "Sessions: silent read, {vote1}, round robin (why lines without names), discussion (you speak last), {vote2}, then the reveal: #3, #2, #1, domain split, shift, agreement, Contested and the {approachRound}. Presenting mode is on while it runs.",
       "References: a panel's votes or Gestalt's approved draft (Judgment), or other {party:many}' pooled {vote2} (Consensus).",
-      "{Raid:many}: the boss reacts to the approach the {party} chose; the {party} counters; adaptation and gap cover; merge; after-action review.",
+      "{Raid:many}: the scenario reacts to the approach the {party} chose; the {party} counters; adaptation and gap cover; merge; after-action review.",
       "{Bestiary}, gap map (Covered, Critical gap, Untapped, Low priority), growth plan with one-click {quest:many} and {alliance:many}, and Share and Private exports.",
       "{Matchup} (private, never while presenting): evidence for Lead, Support and Stretch, a watch-out and a checklist, plus an Outcome log.",
     ],
