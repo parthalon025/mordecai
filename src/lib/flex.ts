@@ -4,7 +4,7 @@ import { frictionBetween, recognitionStyle } from "@/lib/playbook";
 import { otherPrinciplesCount } from "@/lib/practices";
 import { countWord } from "@/lib/text";
 import { firstName, type Domain, type Person } from "@/lib/roster";
-import { fromSkin, type Skin } from "@/lib/skin";
+import { fill, fromSkin, type Skin } from "@/lib/skin";
 
 // Flex: how you, the manager, adjust for one crawler, from both of your
 // strengths. Theme pairs that pull apart come first, then how to talk with them,
@@ -68,7 +68,7 @@ export function flexFor(me: Person, them: Person, readiness: Readiness | null = 
   const principles =
     myP && theirP
       ? myP.id === theirP.id
-        ? `You share a strongest principle: ${lower(myP.label)}.${others ? ` Lean on others in the party for the other ${others}.` : ""}`
+        ? `You share a strongest principle: ${lower(myP.label)}.${others ? fill` Lean on others in the {party} for the other ${others}.` : ""}`
         : `Your strongest principle is ${lower(myP.label)}; ${first}'s is ${lower(theirP.label)}. Let them lead when that's what's needed.`
       : "";
   return {
@@ -92,7 +92,7 @@ export function pairPrinciples(a: Person, b: Person): string {
   if (pa && pb && pa.id === pb.id)
     return `Both have the same strongest principle, ${lower(pa.label)}.${others ? ` Bring in someone who covers the other ${others}.` : ""}`;
   if (pa && pb) {
-    const covered = PRINCIPLES.length === 2 ? "Both principles in one alliance." : `Two of the ${countWord(PRINCIPLES.length)} in one alliance.`;
+    const covered = PRINCIPLES.length === 2 ? fill("Both principles in one {alliance}.") : fill`Two of the ${countWord(PRINCIPLES.length)} in one {alliance}.`;
     return `${firstName(a.name)}'s strongest principle is ${lower(pa.label)}; ${firstName(b.name)}'s is ${lower(pb.label)}. ${covered}`;
   }
   const one = pa ? { p: a, pr: pa } : pb ? { p: b, pr: pb } : null;

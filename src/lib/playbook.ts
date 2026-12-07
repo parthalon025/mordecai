@@ -1,3 +1,4 @@
+import { fill, fillAll, fromSkin } from "@/lib/skin";
 import { AXES } from "@/lib/partners";
 import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, type Domain, type Pairing, type Person } from "@/lib/roster";
 import type { TeamStage, TeamingPhase } from "@/lib/coaching";
@@ -143,14 +144,14 @@ export function staffing(people: Person[], needIds: string[]): Staffing {
 
 /* ---------- Kickoff brief: before the work starts ---------- */
 
-export const KICKOFF: { label: string; text: string }[] = [
-  { label: "Outcome", text: "Which customer, business or party outcome should change?" },
+export const KICKOFF: { label: string; text: string }[] = fromSkin(() => fillAll([
+  { label: "Outcome", text: "Which customer, business or {party} outcome should change?" },
   { label: "Done", text: "What does job complete look like, and how will you see it?" },
   { label: "Owner", text: "One owner, who makes the final call, and by when." },
   { label: "Checkpoints", text: "Delegate the method; agree the outcome, the constraints and when you'll check in." },
   { label: "Dependencies", text: "Which groups, constraints, or security and quality requirements could change the plan?" },
   { label: "Escalate", text: "When decision rights or risk require it, not just because persuasion is hard." },
-];
+]));
 
 const KICKOFF_READINESS: Record<ReadinessLevel, string> = {
   new: "is new to their current goal: agree the first step together, and check in within a week.",
@@ -235,12 +236,12 @@ export const DOMAIN_OPENING: Record<Domain, string> = {
   "Strategic Thinking": "Start with the reasoning and invite their analysis.",
 };
 
-export const FEEDBACK_STEPS = [
+export const FEEDBACK_STEPS = fromSkin(() => fillAll([
   "Describe the situation and what you saw — facts, not labels.",
-  "Say the impact it had on the work, the party or customers.",
+  "Say the impact it had on the work, the {party} or customers.",
   "Ask how they see it, and listen before responding.",
   "Agree one next step, using one of their strengths to get there.",
-];
+]));
 
 /* ---------- Friction between two people ---------- */
 
@@ -383,7 +384,7 @@ export interface ChangeKind {
   tips: Record<ChangeGroup["id"], string>;
 }
 
-export const CHANGE_KINDS: ChangeKind[] = [
+export const CHANGE_KINDS: ChangeKind[] = fromSkin(() => fillAll([
   {
     id: "tool",
     label: "New tool or system",
@@ -397,14 +398,14 @@ export const CHANGE_KINDS: ChangeKind[] = [
   },
   {
     id: "team",
-    label: "Party or reporting change",
+    label: "{Party} or reporting change",
     // wording-ok: keywords matched against free text, never shown
     words: ["reorg", "re-org", "restructur", "new manager", "reporting", "report to", "merge", "split", "new team", "realign", "headcount", "role change", "new role"],
     tips: {
-      champions: "Involve them in shaping how the new party will work together.",
+      champions: "Involve them in shaping how the new {party} will work together.",
       why: "Explain the business reasons, and be clear about what isn't changing.",
       stability: "Spell out who they report to, what's expected of them, and when.",
-      people: "Hold duels (1:1s) quickly; people will want to know how it affects them personally.",
+      people: "Hold {duel:many,plain} quickly; people will want to know how it affects them personally.",
     },
   },
   {
@@ -440,7 +441,7 @@ export const CHANGE_KINDS: ChangeKind[] = [
       people: "Ask about personal constraints (caregiving, commute) and where you can flex.",
     },
   },
-];
+]));
 
 /** The kind of change a description points to, if any. */
 /** Optimism with realism: how to say a change straight. */
@@ -563,12 +564,12 @@ export function newcomerFit(newcomer: Person, team: Person[]): NewcomerFit {
   return { adds, unique, common, buddies };
 }
 
-const ONBOARD_ALIGN: Record<Domain, string> = {
+const ONBOARD_ALIGN: Record<Domain, string> = fromSkin(() => fillAll({
   Executing: "Agree a concrete first deliverable for week two.",
   Influencing: "Introduce them to key stakeholders in week one.",
-  "Relationship Building": "Set up short coffee chats with each crawler in their first two weeks.",
+  "Relationship Building": "Set up short coffee chats with each {crawler} in their first two weeks.",
   "Strategic Thinking": "Share background reading, and the why before the what.",
-};
+}));
 
 /** A first 90 days in three teaming phases, tailored to what's known about them. */
 export function onboardingPlan(p: Person, party: string, buddy?: string): { phase: TeamingPhase; when: string; steps: string[] }[] {
@@ -607,13 +608,13 @@ export interface RecognitionStyle {
   how: string;
 }
 
-const RECOGNITION_STYLES: { themes: string[]; style: RecognitionStyle }[] = [
-  { themes: ["Significance", "Woo", "Competition", "Communication", "Command"], style: { label: "Out loud, in front of others", how: "Name the impact publicly, in a battle (meeting) or to their stakeholders." } },
+const RECOGNITION_STYLES: { themes: string[]; style: RecognitionStyle }[] = fromSkin(() => fillAll([
+  { themes: ["Significance", "Woo", "Competition", "Communication", "Command"], style: { label: "Out loud, in front of others", how: "Name the impact publicly, in {battle:plain,a} or to their stakeholders." } },
   { themes: ["Achiever", "Focus", "Discipline", "Responsibility", "Arranger"], style: { label: "Specific and about the work", how: "Point to exactly what they delivered and what it made possible." } },
   { themes: ["Empathy", "Harmony", "Relator", "Intellection", "Deliberative", "Consistency"], style: { label: "Private and personal", how: "Say it one-on-one or in a short written note, specific and sincere." } },
   { themes: ["Belief", "Connectedness", "Includer", "Developer"], style: { label: "Tied to purpose and people", how: "Connect what they did to the mission and the people it helped." } },
   { themes: ["Learner", "Maximizer", "Strategic", "Futuristic", "Ideation", "Input", "Analytical"], style: { label: "Through growth and trust", how: "Give them a bigger problem, a learning opportunity or more say in direction." } },
-];
+]));
 
 export function recognitionStyle(p: Person): RecognitionStyle {
   let best = RECOGNITION_STYLES[1]!.style;
@@ -664,7 +665,7 @@ function circlesRound(): Exercise | null {
     title: `${circles.map((c) => c.game).join(", ")} round`,
     why: `Makes all ${countWord(circles.length)} circles of impact visible, not only individual output.`,
     steps: [
-      `Each crawler names ${ROUND_ASK[first!.focus](first!.game)}.`,
+      fill`Each {crawler} names ${ROUND_ASK[first!.focus](first!.game)}.`,
       ...(asks.length ? [`Then ${asks.length < 2 ? asks[0] : `${asks.slice(0, -1).join(", ")} and ${asks[asks.length - 1]}`}.`] : []),
       perf ? `Thank the people named, and note the examples for ${perf.name}s.` : "Thank the people named.",
     ],
@@ -713,7 +714,7 @@ export interface Exercise {
 }
 
 /** The exercises as written; read them through exercises(), which fills in the circles round. */
-const EXERCISES: Exercise[] = [
+const EXERCISES: Exercise[] = fromSkin(() => fillAll([
   {
     id: "spotting",
     phase: "act",
@@ -737,7 +738,7 @@ const EXERCISES: Exercise[] = [
     steps: [
       "Each person writes: how I like to get information, how I make decisions, what drains me.",
       "Pairs swap cards and ask one clarifying question.",
-      "Save the cards somewhere the party can find them.",
+      "Save the cards somewhere the {party} can find them.",
     ],
   },
   {
@@ -749,7 +750,7 @@ const EXERCISES: Exercise[] = [
     why: "Turns conflict into a process instead of a personal clash.",
     steps: [
       "Ask: what does healthy disagreement look like here? Capture examples.",
-      "Pair up opposite styles (fast/careful, direct/diplomatic) to draft two party norms.",
+      "Pair up opposite styles (fast/careful, direct/diplomatic) to draft two {party} norms.",
       "Agree the norms and who will call it out when they slip.",
     ],
   },
@@ -760,7 +761,7 @@ const EXERCISES: Exercise[] = [
     minutes: 20,
     stages: ["norming", "performing"],
     gap: "Strategic Thinking",
-    why: "Brings analysis and foresight into a party light on Strategic Thinking.",
+    why: "Brings analysis and foresight into {party:a} light on Strategic Thinking.",
     steps: [
       "Imagine it's six months from now and the project failed. Write why, silently.",
       "Share and cluster the causes.",
@@ -774,11 +775,11 @@ const EXERCISES: Exercise[] = [
     minutes: 15,
     stages: ["forming", "norming"],
     gap: "Executing",
-    why: "Adds follow-through to a party light on Executing.",
+    why: "Adds follow-through to {party:a} light on Executing.",
     steps: [
       "List every open action from the last two weeks.",
       "Give each one a single owner and a date.",
-      "Review the list at the start of the next battle (meeting).",
+      "Review the list at the start of the next {battle:plain}.",
     ],
   },
   {
@@ -788,7 +789,7 @@ const EXERCISES: Exercise[] = [
     minutes: 15,
     stages: ["forming", "storming", "norming"],
     gap: "Relationship Building",
-    why: "Builds inclusion and trust in a party light on Relationship Building.",
+    why: "Builds inclusion and trust in {party:a} light on Relationship Building.",
     steps: [
       "Before a decision, go round the room; everyone gives a view in one minute.",
       "No debate until everyone has spoken.",
@@ -802,9 +803,9 @@ const EXERCISES: Exercise[] = [
     minutes: 20,
     stages: ["norming", "performing"],
     gap: "Influencing",
-    why: "Builds the party's voice and reach when it's light on Influencing.",
+    why: "Builds the {party}'s voice and reach when it's light on Influencing.",
     steps: [
-      "Each person picks a piece of party work worth showing off.",
+      "Each person picks a piece of {party} work worth showing off.",
       "They pitch it in two minutes to an imagined senior stakeholder.",
       "The group picks one to take to a real audience this month.",
     ],
@@ -815,7 +816,7 @@ const EXERCISES: Exercise[] = [
     title: "Strengths retro",
     minutes: 30,
     stages: ["norming", "performing"],
-    why: "Keeps a high-performing party learning instead of coasting.",
+    why: "Keeps a high-performing {party} learning instead of coasting.",
     steps: [
       "What went well, and which strengths made it happen?",
       "What was hard, and which strength was missing or overused?",
@@ -828,9 +829,9 @@ const EXERCISES: Exercise[] = [
     title: "Celebrate and stretch",
     minutes: 20,
     stages: ["performing"],
-    why: "Recognizes the party and keeps it growing.",
+    why: "Recognizes the {party} and keeps it growing.",
     steps: [
-      "Each person recognizes one crawler for a specific contribution.",
+      "Each person recognizes one {crawler} for a specific contribution.",
       "Each person names one stretch they want next quarter.",
       "Pair people whose stretches match someone else's strengths.",
     ],
@@ -843,7 +844,7 @@ const EXERCISES: Exercise[] = [
     stages: ["forming", "storming"],
     why: "Shows whether everyone is aiming at the same thing before the work starts.",
     steps: [
-      "Each crawler writes the party's purpose and top three priorities, silently.",
+      "Each {crawler} writes the {party}'s purpose and top three priorities, silently.",
       "Compare answers and spot where they differ.",
       "Agree one version everyone can repeat, and who owns each priority.",
     ],
@@ -856,14 +857,14 @@ const EXERCISES: Exercise[] = [
     title: "Cross-boundary map",
     minutes: 20,
     stages: ["norming", "performing"],
-    why: "Connects the party with the groups it depends on, and the groups that depend on it.",
+    why: "Connects the {party} with the groups it depends on, and the groups that depend on it.",
     steps: [
-      "List the groups the party depends on, and the groups that depend on it.",
+      "List the groups the {party} depends on, and the groups that depend on it.",
       "Mark each relationship strong, okay or strained.",
       "Pick one to strengthen this month, and name an owner.",
     ],
   },
-];
+]));
 
 export function recommendExercises(people: Person[], stage: TeamStage | ""): Exercise[] {
   const share = Object.fromEntries(DOMAINS.map((d) => [d, people.reduce((s, p) => s + domainCounts(p.themes, 5)[d], 0)])) as Record<Domain, number>;
@@ -891,7 +892,7 @@ export function firstOneOnOneQuestions(p: Person): string[] {
     `What does a great week at work look like for you, ${first}?`,
     lead ? `Where has your ${lead} helped you most in past roles?` : "Which strength have you leaned on most in past roles?",
     "How do you like to get feedback, and how often?",
-    domain === "Relationship Building" ? "Who in the party would you most like to get to know first?" : "What do you need from me in your first month?",
+    domain === "Relationship Building" ? fill("Who in the {party} would you most like to get to know first?") : "What do you need from me in your first month?",
     "What drains your energy at work, so we can keep it to a minimum?",
   ];
 }

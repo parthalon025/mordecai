@@ -13,6 +13,10 @@ import { CIRCLE_IDS, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal, wi
 import { flexFor, pairPrinciples } from "@/lib/flex";
 import { glossary, loop, ruleStack, welcome } from "@/lib/handbook-content";
 import { rulebookMarkdown } from "@/lib/rulebook";
+import { bySkin, dungeonWords, onCompanySkin } from "./lib/skin";
+
+// The company file's default Skin: Dungeon under Microsoft's file, Plain under the test company's.
+onCompanySkin();
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -27,17 +31,19 @@ function mk(i: number): Person {
   return { name: `${FIRST[i % FIRST.length]} Test${i}`, themes, dominantDomains: dominantDomains(themes), consentDate: "2026-01-01" };
 }
 const rank = (p: Person, t: string) => p.themes.find((x) => x.theme === t)?.rank ?? 99;
-// Grammar rules for any generated sentence
-const grammar = (s: string, where: string) => {
+// Grammar rules for any generated sentence. Leadership and coaching prose (this area) also has no
+// dungeon word under Plain; `otherArea` marks prose another area writes, still to move to the Skin's words.
+const grammar = (s: string, where: string, otherArea = false) => {
   ok(!/\b1 (crawlers|people|follow-ups|themes|days|quests|guilds)\b/.test(s), `plural "1 Xs" in ${where}: ${s}`);
   ok(!/\b([02-9]|\d{2,}) (crawler|follow-up|theme|day|quest|guild)\b(?![-\w])(?! check-ins)/.test(s), `missing plural in ${where}: ${s}`);
   ok(!/ {2,}| ,| \.|\.\.(?!\.)|\(\s*\)|undefined|NaN|\[object/.test(s), `punctuation/undefined in ${where}: ${s}`);
   ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: ${s}`);
+  if (!otherArea) ok(!dungeonWords(s), `dungeon word under Plain (${dungeonWords(s)}) in ${where}: ${s}`);
 };
-const walk = (o: unknown, where: string) => {
-  if (typeof o === "string") return grammar(o, where);
-  if (Array.isArray(o)) o.forEach((x) => walk(x, where));
-  else if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "fit", "a", "b"].includes(k)) walk(v, where);
+const walk = (o: unknown, where: string, otherArea = false) => {
+  if (typeof o === "string") return grammar(o, where, otherArea);
+  if (Array.isArray(o)) o.forEach((x) => walk(x, where, otherArea));
+  else if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "fit", "a", "b"].includes(k)) walk(v, where, otherArea);
 };
 
 for (let trial = 0; trial < 250; trial++) {
@@ -114,7 +120,7 @@ for (let trial = 0; trial < 250; trial++) {
   if (people[0]) notes[people[0].name.toLowerCase()] = { notes: [{ id: "a", date: "2026-10-01", talked: "", quest: "", followUps: [{ id: "f", text: "Do X", done: false }] }], recognitions: [], readiness: null };
   const wk = thisWeek(people, pairings, plans, notes, "2026-10-22");
   for (const it of wk) {
-    grammar(it.title + " " + it.detail, "thisWeek");
+    grammar(it.title + " " + it.detail, "thisWeek", true);
     if (it.person) ok(it.title.includes(firstName(it.person)), `this-week title names ${it.person}`);
   }
   if (size >= 3) {
@@ -136,7 +142,7 @@ for (let trial = 0; trial < 250; trial++) {
   ok(cols.map((c) => c.label).join("|") === literal({ microsoft: "Model|Coach|Care", "test-company": "This week" }), `Lead this week: a column per Manager expectation, or one neutral column (${cols.map((c) => c.label)})`);
   ok(cols.flatMap((c) => c.lines).length === team.model.length + team.coach.length + team.care.length, "Lead this week keeps every move");
   const program = literal({ microsoft: "Microsoft CARES", "test-company": "Employee assistance program" });
-  ok(cols.some((c) => c.lines.includes(`Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${program}.`)), "Lead this week points to the company's program");
+  ok(cols.some((c) => c.lines.includes(`Ask each ${bySkin({ dungeon: "crawler", plain: "person" })} "How are you doing, really?", and point anyone who's struggling to ${program}.`)), "Lead this week points to the company's program");
   ok(expectationsFrame() === literal({ microsoft: "Model · Coach · Care", "test-company": "" }), "the frame's name");
   const person = leadColumns<{ text: string }>(mccForPerson(people[0]!, "capable", "Quietly"));
   ok(person.map((c) => c.label).join("|") === literal({ microsoft: "Model|Coach|Care", "test-company": "This week" }), "Lead on a crawler: the same columns");
@@ -187,7 +193,7 @@ for (let trial = 0; trial < 250; trial++) {
 /* ---------- The welcome screen names the company's own Principles ---------- */
 {
   const w = welcome();
-  walk(w, "welcome");
+  walk(w, "welcome", true);
   ok(!foreignParts(JSON.stringify(w)), `the welcome screen names no other company's parts (${foreignParts(JSON.stringify(w))})`);
   const intro = literal({
     microsoft: "Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: create clarity, generate energy and deliver success, plus Model · Coach · Care. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.",
@@ -224,7 +230,7 @@ for (let trial = 0; trial < 250; trial++) {
   const r = connectReadiness(priya, pn, undefined, "2026-05-01", pairings);
   ok(r.gaps.join("; ") === literal({ microsoft: "No Solo or Combo logged; No quest", "test-company": "No quest" }), `readiness gaps (${r.gaps.join("; ")})`);
   const adventures = campaignLog(priya, pn, pairings);
-  walk(adventures.map((i) => [i.title, i.detail]), "adventure log");
+  walk(adventures.map((i) => [i.title, i.detail]), "adventure log", true);
   ok(!foreignParts(JSON.stringify(adventures)), `the adventure log names no other company's circles (${foreignParts(JSON.stringify(adventures))})`);
 }
 await without(["performanceConversation"], () => {
@@ -235,7 +241,7 @@ await without(["performanceConversation"], () => {
 });
 await without(["supportReferral"], () => {
   const team = teamMcc({ people: [mk(9201)], stage: "", overdueQuests: 0, noQuest: 0, needOneOnOne: 0, needRecognition: 0, openFollowUps: 0 });
-  ok(team.care.includes(`Ask each crawler "How are you doing, really?", and listen before you fix.`), "no Support referral: Lead this week names no program");
+  ok(team.care.includes(`Ask each ${bySkin({ dungeon: "crawler", plain: "person" })} "How are you doing, really?", and listen before you fix.`), "no Support referral: Lead this week names no program");
 });
 
 /* ---------- The handbook and rulebook name only the parts the Company model has, under its names ---------- */
@@ -269,7 +275,7 @@ await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Cultu
   const same = flexFor(ana, cara).principles;
   ok(same === literal({
     microsoft: "You share a strongest principle: deliver success. Lean on others in the party for the other two.",
-    "test-company": "You share a strongest principle: get results. Lean on others in the party for the other four.",
+    "test-company": "You share a strongest principle: get results. Lean on others in the org for the other four.",
   }), `flex: a shared strongest principle counts the others (${same})`);
   const differ = flexFor(ana, ben).principles;
   ok(differ === literal({
@@ -284,7 +290,7 @@ await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Cultu
   const pairDiffer = pairPrinciples(ana, ben);
   ok(pairDiffer === literal({
     microsoft: "Ana's strongest principle is deliver success; Ben's is create clarity. Two of the three in one alliance.",
-    "test-company": "Ana's strongest principle is get results; Ben's is set direction. Two of the five in one alliance.",
+    "test-company": "Ana's strongest principle is get results; Ben's is set direction. Two of the five in one partnership.",
   }), `alliance: two strongest principles out of the model's count (${pairDiffer})`);
   const floor1 = campaign(ana, "lead")[0]!.steps[0]!;
   ok(floor1 === literal({
@@ -301,7 +307,8 @@ await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Cultu
     microsoft: "Leadership proficiencies: which of the nine leadership practices each crawler's strengths carry, no title needed.",
     "test-company": "Leadership proficiencies: which of the ten leadership practices each crawler's strengths carry, no title needed.",
   }), `handbook: the count of practices (${lead})`);
-  walk([same, differ, pairSame, pairDiffer, floor1, strongest, lead], "worked examples");
+  walk([same, differ, pairSame, pairDiffer], "worked examples");
+  walk([floor1, strongest, lead], "worked examples", true);
 }
 
 console.log(`prose checks: ${checks}; failures: ${fails}`);

@@ -28,6 +28,48 @@
     {
       "word": "thinks",
       "use": "reads situations"
+    },
+    {
+      "word": "part(y|ies)|guilds?|crawlers?|synerg(y|ies)|buffs?|debuffs?|combos?|combo moves?|co-op|quests?|alliances?|campaigns?|duels?|battles?|adventure logs?|character sheets?|loot box(es)?|rarit(y|ies)|the system|dungeon extras|encounters|boss rooms?|loadouts?|raids?|bestiar(y|ies)|matchups?",
+      "use": "the Skin's word (word() in src/lib/skin.ts)",
+      "files": [
+        "src/lib/coaching.ts",
+        "src/lib/leadership.ts",
+        "src/lib/practices.ts",
+        "src/lib/playbook.ts",
+        "src/lib/synergy.ts",
+        "src/lib/flex.ts",
+        "src/lib/tactics-plan.ts",
+        "src/lib/leadership-tools.ts",
+        "src/components/strengths/leadership.tsx",
+        "src/components/strengths/leadership-tools.tsx",
+        "src/components/strengths/synergy-cards.tsx",
+        "src/components/strengths/tactic-parts.tsx",
+        "src/pages/tactics.tsx",
+        "src/lib/theme-guide.ts",
+        "src/lib/knowledge.ts"
+      ]
+    },
+    {
+      "word": "Microsoft|Model · Coach · Care|Connect (season|prep)|create clarity|generate energy|deliver success|Solo|Assist",
+      "use": "the Company model (src/lib/company-model)",
+      "files": [
+        "src/lib/coaching.ts",
+        "src/lib/leadership.ts",
+        "src/lib/practices.ts",
+        "src/lib/playbook.ts",
+        "src/lib/synergy.ts",
+        "src/lib/flex.ts",
+        "src/lib/tactics-plan.ts",
+        "src/lib/leadership-tools.ts",
+        "src/components/strengths/leadership.tsx",
+        "src/components/strengths/leadership-tools.tsx",
+        "src/components/strengths/synergy-cards.tsx",
+        "src/components/strengths/tactic-parts.tsx",
+        "src/pages/tactics.tsx",
+        "src/lib/theme-guide.ts",
+        "src/lib/knowledge.ts"
+      ]
     }
   ],
   "allow": [
@@ -38,7 +80,8 @@
     "[\\w/-]*team[\\w-]*\\.(json|csv|xlsx|md)",
     "^[\\w./-]+$",
     "teams\\.microsoft\\.com",
-    "\\bin Teams\\b"
+    "\\bin Teams\\b",
+    "\\{[A-Za-z0-9]+(:[a-z,]+)?\\}"
   ],
   "skipFiles": [
     "src/generated/",

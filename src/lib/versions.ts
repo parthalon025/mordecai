@@ -48,6 +48,11 @@ export const RELEASES: Release[] = [
         text: "Your company file decides which Skins you can pick, and which one you start on. If your company stops allowing the Skin you picked, you're moved to its default, and your choice comes back if it's allowed again.",
         to: "/",
       },
+      {
+        title: "Leadership and Tactics in Plain",
+        text: "Leadership practices, coaching tips, the leadership tools and every Tactics plan now speak your Skin's words: in Plain, 1:1s, partnerships, theme pairings and the org, with no game words left. Your company's own habits and Proficiencies still come from its company file.",
+        to: "/tactics",
+      },
     ],
   },
   {
