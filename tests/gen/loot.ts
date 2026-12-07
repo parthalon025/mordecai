@@ -10,10 +10,10 @@ import { rulebookMarkdown, rulebookVersion, savedRulebookVersion } from "@/lib/r
 import { FEATURES, DATA_FILES, ENCOUNTER_TABS, TACTICS_TABS } from "@/lib/features";
 import { glossary, loop, welcome } from "@/lib/handbook-content";
 import { PRINCIPLES, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal } from "./lib/company";
-import { dungeonWords, inSkin, plainUnderTestCompany } from "./lib/plain";
+import { dungeonWords, bySkin, onCompanySkin } from "./lib/skin";
 
 // Loot boxes, features, release notes and the handbook speak through the Skin: under the test company, Plain.
-plainUnderTestCompany();
+onCompanySkin();
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -359,16 +359,16 @@ for (const [what, text] of shown)
   }
 // The words themselves, as each Skin writes them (GLOSSARY.md's terms and "Plain:" words).
 const pages = FEATURES.map((f) => f.page).join(", ");
-ok(pages === inSkin({ dungeon: "Party, Encounters, Guilds, Crawlers, Alliances, Tactics, Handoff guide, Footer, Company file, Player's handbook, Ask Gestalt", plain: "Org, Group exercises, Groups, People, Partnerships, Tactics, Handoff guide, Footer, Company file, Player's handbook, Ask Gestalt" }), `feature pages in the Skin's words: ${pages}`);
+ok(pages === bySkin({ dungeon: "Party, Encounters, Guilds, Crawlers, Alliances, Tactics, Handoff guide, Footer, Company file, Player's handbook, Ask Gestalt", plain: "Org, Group exercises, Groups, People, Partnerships, Tactics, Handoff guide, Footer, Company file, Player's handbook, Ask Gestalt" }), `feature pages in the Skin's words: ${pages}`);
 const guilds = FEATURES.find((f) => f.path === "/guilds")!;
-ok(guilds.what === inSkin({ dungeon: "Groups inside the party.", plain: "Groups inside the org." }), `a feature in the Skin's words: "${guilds.what}"`);
+ok(guilds.what === bySkin({ dungeon: "Groups inside the party.", plain: "Groups inside the org." }), `a feature in the Skin's words: "${guilds.what}"`);
 const allianceKind = KIND.alliance;
-ok(`${allianceKind.means} ${allianceKind.claim}: ${allianceKind.claimDoes}` === inSkin({ dungeon: "Two crawlers who could partner, and why. Form alliance: Records the alliance in the roster.", plain: "Two people who could partner, and why. Form partnership: Records the partnership in the roster." }), `a Loot kind in the Skin's words: "${allianceKind.means} ${allianceKind.claim}: ${allianceKind.claimDoes}"`);
+ok(`${allianceKind.means} ${allianceKind.claim}: ${allianceKind.claimDoes}` === bySkin({ dungeon: "Two crawlers who could partner, and why. Form alliance: Records the alliance in the roster.", plain: "Two people who could partner, and why. Form partnership: Records the partnership in the roster." }), `a Loot kind in the Skin's words: "${allianceKind.means} ${allianceKind.claim}: ${allianceKind.claimDoes}"`);
 const guildsRelease = RELEASES.flatMap((r) => r.items).find((i) => i.to === "/guilds")!;
-ok(guildsRelease.title === inSkin({ dungeon: "Guilds", plain: "Groups" }), `a release note in the Skin's words: "${guildsRelease.title}"`);
-const crawlerTerm = glossary().find((g) => g.means === inSkin({ dungeon: "A person in your party.", plain: "A person in your org." }));
-ok(crawlerTerm?.term === inSkin({ dungeon: "Crawler", plain: "Person" }), `the glossary in the Skin's words: ${JSON.stringify(crawlerTerm)}`);
-ok(glossary().some((g) => g.means.startsWith("The dungeon's smug announcer")) === inSkin({ dungeon: true, plain: false }), "the System is in the glossary only in a Skin with flourishes");
+ok(guildsRelease.title === bySkin({ dungeon: "Guilds", plain: "Groups" }), `a release note in the Skin's words: "${guildsRelease.title}"`);
+const crawlerTerm = glossary().find((g) => g.means === bySkin({ dungeon: "A person in your party.", plain: "A person in your org." }));
+ok(crawlerTerm?.term === bySkin({ dungeon: "Crawler", plain: "Person" }), `the glossary in the Skin's words: ${JSON.stringify(crawlerTerm)}`);
+ok(glossary().some((g) => g.means.startsWith("The dungeon's smug announcer")) === bySkin({ dungeon: true, plain: false }), "the System is in the glossary only in a Skin with flourishes");
 
 console.log(`people generated: many; checks: ${checks}; failures: ${fails}`);
 if (fails) process.exitCode = 1;

@@ -1,5 +1,5 @@
 import type { Domain } from "@/lib/roster";
-import { fromSkin, sayAll } from "@/lib/skin";
+import { fillAll, fromSkin } from "@/lib/skin";
 
 // Coaching reference for the 34 CliftonStrengths themes, paraphrased from
 // Gallup's public theme definitions and its "balcony / basement" descriptors.
@@ -12,8 +12,7 @@ export interface ThemeGuide {
   ask: string;
 }
 
-// Written once with term placeholders ({party}); THEME_GUIDE fills them in the Skin's words.
-const THEME_GUIDE_TEXT: Record<string, ThemeGuide> = {
+export const THEME_GUIDE: Record<string, ThemeGuide> = fromSkin(() => fillAll({
   // Strategic Thinking
   Analytical: {
     summary: "Searches for reasons and causes and weighs every factor that could affect a situation.",
@@ -157,7 +156,7 @@ const THEME_GUIDE_TEXT: Record<string, ThemeGuide> = {
   },
   Individualization: {
     summary: "Intrigued by each person's unique qualities and how different people can work together.",
-    best: "Tailors their approach to each person; builds well-matched {parties}.",
+    best: "Tailors their approach to each person; builds well-matched {party:many}.",
     watch: "Can find one-size-fits-all decisions hard to make or accept.",
     ask: "What does each person on this project need to do their best work?",
   },
@@ -195,7 +194,7 @@ const THEME_GUIDE_TEXT: Record<string, ThemeGuide> = {
   Competition: {
     summary: "Measures progress against the performance of others and strives to win.",
     best: "Driven and motivated by a clear scoreboard.",
-    watch: "Can turn {crawlers} into rivals or take losses hard.",
+    watch: "Can turn {crawler:many} into rivals or take losses hard.",
     ask: "What scoreboard would motivate you here?",
   },
   Maximizer: {
@@ -222,18 +221,12 @@ const THEME_GUIDE_TEXT: Record<string, ThemeGuide> = {
     watch: "Can keep relationships at the surface.",
     ask: "Who could you connect us with to move this forward?",
   },
-};
+}));
 
 // What each domain contributes to a team (paraphrasing Gallup).
-const DOMAIN_CONTRIBUTION_TEXT: Record<Domain, string> = {
+export const DOMAIN_CONTRIBUTION: Record<Domain, string> = fromSkin(() => fillAll({
   "Strategic Thinking": "Absorbs and analyzes information to inform better decisions.",
   Executing: "Makes things happen and gets work across the line.",
-  "Relationship Building": "Builds the relationships that hold {a party} together.",
+  "Relationship Building": "Builds the relationships that hold {party:a} together.",
   Influencing: "Takes charge, speaks up and makes sure the {party} is heard.",
-};
-
-/** The 34 themes' coaching reference, in the words of the Skin in use. */
-export const THEME_GUIDE: Record<string, ThemeGuide> = fromSkin(() => sayAll(THEME_GUIDE_TEXT));
-
-/** What each domain contributes, in the words of the Skin in use. */
-export const DOMAIN_CONTRIBUTION: Record<Domain, string> = fromSkin(() => sayAll(DOMAIN_CONTRIBUTION_TEXT));
+}));

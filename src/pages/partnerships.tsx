@@ -24,7 +24,7 @@ import { pairEmailHtml } from "@/lib/email";
 import { pairInsights, type PairInsight } from "@/lib/partners";
 import { DOMAIN_CONTRIBUTION } from "@/lib/theme-guide";
 import { DOMAIN_HEX, firstName, initials, personHref, type Domain, type Pairing, type Person, type Roster } from "@/lib/roster";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 const EVERYONE = "__all";
 
@@ -61,7 +61,7 @@ function DomainCompass({ people, pairs }: { people: Person[]; pairs: PairInsight
     <figure className="overflow-hidden rounded-xl bg-zinc-950 p-4 text-zinc-50 ring-1 ring-zinc-800">
       <figcaption className="mb-2 text-base font-semibold text-white">Dominant domains</figcaption>
       <svg viewBox="0 0 480 280" role="img" aria-labelledby="compass-svg-title compass-svg-desc" className="h-auto w-full" fontFamily={FONT}>
-        <title id="compass-svg-title">{say("{Crawlers} placed by dominant domain, with complementary pairs linked")}</title>
+        <title id="compass-svg-title">{fill("{Crawler:many} placed by dominant domain, with complementary pairs linked")}</title>
         <desc id="compass-svg-desc">{desc}</desc>
         <line x1="130" y1="140" x2="350" y2="140" stroke="#3f3f46" strokeWidth="1.5" strokeDasharray="4 5" />
         <line x1="240" y1="84" x2="240" y2="196" stroke="#3f3f46" strokeWidth="1.5" strokeDasharray="4 5" />
@@ -108,7 +108,7 @@ function DomainCompass({ people, pairs }: { people: Person[]; pairs: PairInsight
       <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-300">
         <li className="flex items-center gap-1.5">
           <span aria-hidden="true" className="inline-block h-0.5 w-5 bg-zinc-50" />
-          {say("New {alliance}")}
+          {fill("New {alliance}")}
         </li>
         <li className="flex items-center gap-1.5">
           <span aria-hidden="true" className="inline-block w-5 border-t-2 border-dashed border-zinc-500" />
@@ -168,7 +168,7 @@ function PairCard({ pair }: { pair: PairInsight }) {
               className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-100"
               title={`Be boundary-less: connects ${inA[0]!.name} and ${inB[0]!.name}`}
             >
-              {say("Crosses {guilds}")}
+              {fill("Crosses {guild:many}")}
             </span>
           )}
           {pair.timesPaired > 0 ? (
@@ -178,7 +178,7 @@ function PairCard({ pair }: { pair: PairInsight }) {
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-900 dark:bg-blue-950 dark:text-blue-100">
-              {say("New {alliance}")}
+              {fill("New {alliance}")}
             </span>
           )}
           <Button
@@ -189,7 +189,7 @@ function PairCard({ pair }: { pair: PairInsight }) {
               record.mutate(
                 { a: a.name, b: b.name, date: todayIso() },
                 {
-                  onSuccess: () => toast.success(say("{Alliance} formed"), { description: `${firstName(a.name)} + ${firstName(b.name)} is in the pairing history.` }),
+                  onSuccess: () => toast.success(fill("{Alliance} formed"), { description: `${firstName(a.name)} + ${firstName(b.name)} is in the pairing history.` }),
                   onError: (err) => {
                     console.error("record pairing failed", err);
                     toast.error("Couldn't update the roster in OneDrive. Try again.");
@@ -199,7 +199,7 @@ function PairCard({ pair }: { pair: PairInsight }) {
             }
           >
             <CheckCheck aria-hidden="true" className="size-4" />
-            {say("Form {alliance}")}
+            {fill("Form {alliance}")}
           </Button>
           <EmailButton
             size="sm"
@@ -287,7 +287,7 @@ function AllianceRow({ h }: { h: Pairing }) {
       {
         onSuccess: () => toast.success(done, { description: h.names.join(" + ") }),
         onError: (err) => {
-          console.error(say("{alliance} update failed"), err);
+          console.error(fill("{alliance} update failed"), err);
           toast.error("Couldn't update the roster in OneDrive. Try again.");
         },
       },
@@ -354,8 +354,8 @@ function AllianceRow({ h }: { h: Pairing }) {
               size="sm"
               variant="ghost"
               disabled={alliance.isPending}
-              aria-label={say(`End the {alliance} between ${h.names.join(" and ")}`)}
-              onClick={() => change({ status: "ended", endedOn: todayIso() }, say("{Alliance} ended"))}
+              aria-label={fill`End the {alliance} between ${h.names.join(" and ")}`}
+              onClick={() => change({ status: "ended", endedOn: todayIso() }, fill("{Alliance} ended"))}
             >
               <Unlink aria-hidden="true" className="size-4" />
               End
@@ -366,8 +366,8 @@ function AllianceRow({ h }: { h: Pairing }) {
             size="sm"
             variant="ghost"
             disabled={alliance.isPending}
-            aria-label={say(`Reactivate the {alliance} between ${h.names.join(" and ")}`)}
-            onClick={() => change({ status: "active" }, say("{Alliance} reactivated"))}
+            aria-label={fill`Reactivate the {alliance} between ${h.names.join(" and ")}`}
+            onClick={() => change({ status: "active" }, fill("{Alliance} reactivated"))}
           >
             <RotateCcw aria-hidden="true" className="size-4" />
             Reactivate
@@ -387,7 +387,7 @@ function AllianceLog({ history }: { history: Pairing[] }) {
   return (
     <section aria-labelledby="history-heading" className="rounded-lg border bg-card p-4">
       <h2 id="history-heading" className="mb-1 text-base font-semibold">
-        {say("{Alliance} log")}
+        {fill("{Alliance} log")}
       </h2>
       {history.length > 0 && (
         <p className="mb-2 text-xs text-muted-foreground">
@@ -395,7 +395,7 @@ function AllianceLog({ history }: { history: Pairing[] }) {
         </p>
       )}
       {history.length === 0 ? (
-        <p className="text-sm">{say("No {alliances} formed yet.")}</p>
+        <p className="text-sm">{fill("No {alliance:many} formed yet.")}</p>
       ) : (
         <>
           <ol className="divide-y text-sm">
@@ -432,19 +432,19 @@ function PartnershipsView({ roster }: { roster: Roster }) {
   return (
     <div className="space-y-4 p-4 lg:p-6">
       <div className={STICKY_TITLE}>
-        <h1 className="text-xl font-black tracking-[0.12em] uppercase">{say("{Alliances}")}</h1>
+        <h1 className="text-xl font-black tracking-[0.12em] uppercase">{fill("{Alliance:many}")}</h1>
         {guild && <p className="text-sm text-muted-foreground">Within {guild.name}</p>}
       </div>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <section aria-labelledby="pairs-heading" className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 id="pairs-heading" className="text-base font-semibold">
-              {say("Suggested {alliances}")}{" "}<span className="font-normal text-muted-foreground">· {visible.length}</span>
+              {fill("Suggested {alliance:many}")}{" "}<span className="font-normal text-muted-foreground">· {visible.length}</span>
             </h2>
             <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={() => openAgent(say("Suggest new strength pairings for the {party}"))}>
+            <Button variant="outline" onClick={() => openAgent(fill("Suggest new strength pairings for the {party}"))}>
               <Bot aria-hidden="true" className="size-4" />
-              {say("Ask Gestalt to pair {crawlers}")}
+              {fill("Ask Gestalt to pair {crawler:many}")}
             </Button>
             {roster.people.length > 1 && (
               <Select
@@ -477,12 +477,12 @@ function PartnershipsView({ roster }: { roster: Roster }) {
               <EmptyState
                 icon={Handshake}
                 title="Not enough profiles yet"
-                description={say(`{Alliances} need at least two {crawlers}; the ${party} has ${roster.people.length}.`)}
+                description={fill`{Alliance:many} need at least two {crawler:many}; the ${party} has ${roster.people.length}.`}
               />
             </div>
           ) : visible.length === 0 ? (
             <div className="rounded-lg border bg-card">
-              <EmptyState icon={Handshake} title={say(`No suggested {alliances} in the current ${party}`)} />
+              <EmptyState icon={Handshake} title={fill`No suggested {alliance:many} in the current ${party}`} />
             </div>
           ) : (
             <>

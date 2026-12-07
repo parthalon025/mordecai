@@ -14,7 +14,7 @@ import { SHOWN_FIRST } from "@/lib/company-model";
 import { APP_VERSION, RELEASES, formatVersion } from "@/lib/versions";
 import { formatDate } from "@/lib/development";
 import { Disclosure, DisclosureControls } from "@/components/strengths/disclosure";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 import { useSkin } from "@/components/strengths/skin-frame";
 
 // The player's handbook: one picture of how CliftonStrengths, Microsoft's
@@ -145,7 +145,7 @@ export function HandbookPage() {
       <section aria-labelledby="loop-heading" className="rounded-xl border bg-card p-4">
         <h2 id="loop-heading" className="flex items-center gap-2 text-base font-semibold">
           <Repeat aria-hidden="true" className="size-4 text-primary" />
-          {say("The {campaign} loop")}
+          {fill("The {campaign} loop")}
         </h2>
         <ol className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {loop().map((s, i) => (
@@ -165,7 +165,7 @@ export function HandbookPage() {
           ))}
         </ol>
         <p className="mt-3 text-sm">
-          Then start again: <span className="font-semibold">This week</span>{say(", on the {Party} page, shows what needs you next.")}
+          Then start again: <span className="font-semibold">This week</span>{fill(", on the {Party} page, shows what needs you next.")}
         </p>
       </section>
 
@@ -176,8 +176,8 @@ export function HandbookPage() {
         summary={`${stack.length ? "Culture, values, the" : "The"} three leadership principles${frame ? `, then ${frame}` : ""}, all read through CliftonStrengths.`}
       >
         <p className="mt-1 text-sm text-muted-foreground">
-          {stack.length ? "The first three layers apply" : "The leadership principles apply"} {say("to every {crawler}, at every level")}
-          {frame ? `; ${frame} is what you add as their manager` : ""}{say(". CliftonStrengths is the {characterSheet} that reads all of it: it shows where each {crawler} already leads, so you build from strengths instead of gaps.")}
+          {stack.length ? "The first three layers apply" : "The leadership principles apply"} {fill("to every {crawler}, at every level")}
+          {frame ? `; ${frame} is what you add as their manager` : ""}{fill(". CliftonStrengths is the {characterSheet} that reads all of it: it shows where each {crawler} already leads, so you build from strengths instead of gaps.")}
         </p>
         <ol className="mt-3 space-y-2">
           {stack.map((l) => (
@@ -193,7 +193,7 @@ export function HandbookPage() {
           ))}
           <li className="grid gap-1 rounded-lg border p-3 md:grid-cols-[14rem_1fr]">
             <p className="font-semibold">
-              {say("Every {crawler}'s moves")}{" "}<span className="font-normal text-muted-foreground">(leadership principles)</span>
+              {fill("Every {crawler}'s moves")}{" "}<span className="font-normal text-muted-foreground">(leadership principles)</span>
             </p>
             <div>
               <ul className={cn("grid gap-2 text-sm", MD_COLS[Math.min(PRINCIPLES.length, SHOWN_FIRST)])} aria-label="Principles and what carries them">
@@ -214,7 +214,7 @@ export function HandbookPage() {
                 ))}
               </ul>
               <p className="mt-1 text-xs text-muted-foreground">
-                {say("In Mordecai: each practice is matched to the CliftonStrengths themes that tend to carry it, so it shows up as proficiencies, {party} composition, {alliances} and the handoff guide.")}
+                {fill("In Mordecai: each practice is matched to the CliftonStrengths themes that tend to carry it, so it shows up as proficiencies, {party} composition, {alliance:many} and the handoff guide.")}
               </p>
             </div>
           </li>
@@ -236,7 +236,7 @@ export function HandbookPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="mt-1 text-xs text-muted-foreground">{say("In Mordecai: Lead this week, Lead on each {crawler}, and Your leadership.")}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{fill("In Mordecai: Lead this week, Lead on each {crawler}, and Your leadership.")}</p>
               </div>
             </li>
           )}

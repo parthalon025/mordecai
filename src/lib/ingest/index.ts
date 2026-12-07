@@ -5,7 +5,7 @@ import { APP_VERSION } from "@/lib/versions";
 import { normalizeText } from "@/lib/ingest/normalize";
 import { MAX_REPORT_BYTES, ReadError, isImageFile, readPdf, type ReadErrorClass } from "@/lib/ingest/read";
 import { runStrategies, typedCandidate, type Candidate, type Ranks } from "@/lib/ingest/strategies";
-import { fromSkin, say } from "@/lib/skin";
+import { fromSkin, fill } from "@/lib/skin";
 
 // Report ingest: read → normalize → extract several ways → validate.
 // Unknown layouts end as "partial" (the ranks we are sure of) or "failed",
@@ -65,7 +65,7 @@ export const ISSUE_MESSAGES: Record<IssueClass, string> = fromSkin(() => ({
   "no-text": "This PDF has no readable text (it may be a scan or photo). Paste the ranked list or enter the order by hand.",
   "no-themes": "No CliftonStrengths themes found in this PDF. Use the Gallup report itself (Top 5 or All 34), paste the ranked list, or enter the order by hand.",
   image:
-    say("Mordecai can't read pictures of a report. Ask Gestalt: attach the image in a Gestalt chat and ask it to add this {crawler}'s strengths. Gestalt adds them to the roster; then refresh."),
+    fill("Mordecai can't read pictures of a report. Ask Gestalt: attach the image in a Gestalt chat and ask it to add this {crawler}'s strengths. Gestalt adds them to the roster; then refresh."),
   partial: "Some ranks couldn't be read for certain. Check the order below and place the rest.",
   conflict: "The report lists some themes in more than one place with different ranks; those are left for you to place.",
 }));

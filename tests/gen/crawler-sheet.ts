@@ -7,10 +7,10 @@ import type { PersonInsights } from "@/lib/insights-store";
 import type { Resolution } from "@/lib/directory";
 import { LENGTHS, SIZES, done, mk, ok, plan, roster, scan, scanDraft } from "./lib/shapes";
 import { literal } from "./lib/company";
-import { dungeonWords, inSkin, plainUnderTestCompany } from "./lib/plain";
+import { dungeonWords, bySkin, onCompanySkin } from "./lib/skin";
 
 // The test company runs on Plain: no dungeon word in anything shown.
-plainUnderTestCompany();
+onCompanySkin();
 
 const dir = (i: number): Resolution | undefined =>
   [
@@ -99,7 +99,7 @@ for (let trial = 0; trial < 30; trial++)
   ok(ask.note.includes("so I can match partners and growth goals more precisely."), `ask email: plain words (${ask.note})`);
   ok(!dungeonWords(ask.note, true), "ask email: no dungeon word");
   const sum = C.summaryEmail(ana, "Thanks,");
-  ok(sum.title === inSkin({ dungeon: "Email Ana their summary (character sheet)", plain: "Email Ana their summary (strengths summary)" }), `summary email: on-screen title in the Skin's words (${sum.title})`);
+  ok(sum.title === bySkin({ dungeon: "Email Ana their summary (character sheet)", plain: "Email Ana their summary (strengths summary)" }), `summary email: on-screen title in the Skin's words (${sum.title})`);
   const ex = C.sheetExtras(ana, roster([ana], 0), null);
   ok(!dungeonWords(JSON.stringify(ex.synergies), true), `sheet download: theme pairings in plain words (${JSON.stringify(ex.synergies)})`);
 }

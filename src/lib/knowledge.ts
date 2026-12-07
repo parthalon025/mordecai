@@ -1,3 +1,4 @@
+import { fill, word } from "@/lib/skin";
 import { THEME_COACHING, lensTip, PRESSURE_SIGNS } from "@/lib/coaching";
 import { isOverdue, type DevelopmentPlan } from "@/lib/development";
 import type { PersonInsights } from "@/lib/insights-store";
@@ -6,7 +7,6 @@ import { firstSentence } from "@/lib/report-sections";
 import { pathById, pathName, type PathId } from "@/lib/paths";
 import { DOMAINS, firstName, THEME_DOMAIN, type Domain, type Pairing, type Person } from "@/lib/roster";
 import { GROWTH_TO, isNatural } from "@/lib/ranks";
-import { say } from "@/lib/skin";
 
 // What the app actually knows about a person, so every tactic can reason from
 // it: how much of their ranking is on file (an All 34 ranks every theme; a Top
@@ -197,7 +197,7 @@ export function briefing(k: Knowledge, me: Person | undefined): Briefing {
   if (k.followUps.length) lines.push({ label: "Close the loop", text: k.followUps.slice(0, 3).join("; ") });
   if (k.plan) {
     lines.push({
-      label: say("Their {quest}"),
+      label: fill("Their {quest}"),
       text: `${k.plan.goal}${k.questOverdue ? " (check-in overdue: start here)" : k.plan.status === "not-started" ? " (not started yet)" : ""}`,
     });
   }
@@ -211,8 +211,8 @@ export function briefing(k: Knowledge, me: Person | undefined): Briefing {
   }
   const ld = lesserDomain(p);
   if (ld) lines.push({ label: "Lower on their list", text: LESSER_DOMAIN_TIP[ld] });
-  if (k.allies.length) lines.push({ label: say("{Alliance}"), text: `Working with ${k.allies.join(", ")}; ask how it's going.` });
-  if (!k.lastDuel) lines.push({ label: "History", text: say("No {duel+} notes yet; log this one so the next is easier.") });
+  if (k.allies.length) lines.push({ label: word("alliance"), text: `Working with ${k.allies.join(", ")}; ask how it's going.` });
+  if (!k.lastDuel) lines.push({ label: "History", text: fill("No {duel:plain} notes yet; log this one so the next is easier.") });
   lines.push({ label: "What's on file", text: depthNote(p) });
   return { lines };
 }

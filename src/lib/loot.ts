@@ -1,7 +1,7 @@
 import { fromModel } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
-import { fromSkin, say } from "@/lib/skin";
+import { fromSkin, fill } from "@/lib/skin";
 
 // Loot boxes (Gestalt's suggestions). Gestalt, the Copilot Studio agent, drops
 // suggestions into gestalt-loot.json in the manager's OneDrive. Mordecai shows
@@ -36,11 +36,11 @@ export interface LootKindInfo {
 /** Each kind of Loot box, labelled in the Skin in use. */
 export const LOOT_KINDS: LootKindInfo[] = fromSkin(({ labels: { lootKinds: KIND_WORDS } }) => [
   { id: "insight", label: KIND_WORDS.insight, means: "Something worth knowing about how they tend to work.", place: "lead", claim: "Keep", claimDoes: "Keeps it on their sheet." },
-  { id: "synergy", label: KIND_WORDS.synergy, means: say("How two strengths work together, in one {crawler} or between {crawlers}."), place: "lead", claim: "Keep", claimDoes: "Keeps it on their sheet." },
+  { id: "synergy", label: KIND_WORDS.synergy, means: fill("How two strengths work together, in one {crawler} or between {crawler:many}."), place: "lead", claim: "Keep", claimDoes: "Keeps it on their sheet." },
   { id: "tactic", label: KIND_WORDS.tactic, means: "A specific way to lead them in a situation.", place: "lead", claim: "Keep", claimDoes: "Keeps it on their sheet." },
-  { id: "quest", label: KIND_WORDS.quest, means: "A growth goal they could lead with one of their top themes.", place: "grow", claim: say("Start as {quest}"), claimDoes: say("Opens their {quest} with the idea filled in; it's claimed when you save.") },
-  { id: "alliance", label: KIND_WORDS.alliance, means: say("Two {crawlers} who could partner, and why."), place: "grow", claim: say("Form {alliance}"), claimDoes: say("Records the {alliance} in the roster.") },
-  { id: "duel", label: KIND_WORDS.duel, means: say("A question to ask in your next {duel+}."), place: "duel", claim: say("Add to next {duel}"), claimDoes: say("Lists it for your next {duel} until you log one.") },
+  { id: "quest", label: KIND_WORDS.quest, means: "A growth goal they could lead with one of their top themes.", place: "grow", claim: fill("Start as {quest}"), claimDoes: fill("Opens their {quest} with the idea filled in; it's claimed when you save.") },
+  { id: "alliance", label: KIND_WORDS.alliance, means: fill("Two {crawler:many} who could partner, and why."), place: "grow", claim: fill("Form {alliance}"), claimDoes: fill("Records the {alliance} in the roster.") },
+  { id: "duel", label: KIND_WORDS.duel, means: fill("A question to ask in your next {duel:plain}."), place: "duel", claim: fill("Add to next {duel}"), claimDoes: fill("Lists it for your next {duel} until you log one.") },
   { id: "recognition", label: KIND_WORDS.recognition, means: "A way to recognize them that fits their strengths.", place: "duel", claim: "Plan it", claimDoes: "Lists it until you log a recognition." },
 ]);
 
@@ -54,10 +54,10 @@ export interface RarityInfo {
 
 /** Rarity comes from what a box is, never from what Gestalt says it is. */
 export const RARITIES: RarityInfo[] = fromSkin(({ labels: { rarities } }) => [
-  { id: "legendary", label: rarities.legendary, rule: say("About two or more {crawlers}, or the whole {party}.") },
-  { id: "gold", label: rarities.gold, rule: say("{A quest} idea for one {crawler}.") },
-  { id: "silver", label: rarities.silver, rule: say("Something to do with one {crawler} this week: {a duel+} question, a recognition idea or a tactic.") },
-  { id: "bronze", label: rarities.bronze, rule: say("Something to know about one {crawler}: an insight or {a synergy}.") },
+  { id: "legendary", label: rarities.legendary, rule: fill("About two or more {crawler:many}, or the whole {party}.") },
+  { id: "gold", label: rarities.gold, rule: fill("{Quest:a} idea for one {crawler}.") },
+  { id: "silver", label: rarities.silver, rule: fill("Something to do with one {crawler} this week: {duel:a,plain} question, a recognition idea or a tactic.") },
+  { id: "bronze", label: rarities.bronze, rule: fill("Something to know about one {crawler}: an insight or {synergy:a}.") },
 ]);
 
 export function rarityOf(kind: LootKind, about: string[]): Rarity {

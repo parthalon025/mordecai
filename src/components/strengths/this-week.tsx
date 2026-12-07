@@ -39,7 +39,7 @@ import { Disclosure } from "@/components/strengths/disclosure";
 import { revealSection } from "@/lib/disclosure";
 import { useBossSignals } from "@/hooks/use-boss-insights";
 import { bossWeekItems } from "@/lib/boss-integrations";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 const KIND_ICON: Record<WeekKind, LucideIcon> = {
   "quest-overdue": AlarmClock,
@@ -159,7 +159,7 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
       }
       summary={loading ? "Checking what needs you…" : items.length === 0 ? "All clear. Nothing needs you this week." : `Next: ${items[0]!.title}`}
     >
-      <p className="mt-0.5 text-sm text-muted-foreground">{say("What needs you, from your {quests}, {alliances}, {duel+} notes and recognition.")}</p>
+      <p className="mt-0.5 text-sm text-muted-foreground">{fill("What needs you, from your {quest:many}, {alliance:many}, {duel:plain} notes and recognition.")}</p>
       {loading ? (
         <div className="mt-3 space-y-2">
           <Skeleton className="h-10 w-full" />

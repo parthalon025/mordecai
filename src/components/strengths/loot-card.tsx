@@ -14,7 +14,7 @@ import { useFun } from "@/lib/fun";
 import { announceBox, checkLine, emptyLine } from "@/lib/loot-announcer";
 import { toast } from "sonner";
 import { Disclosure } from "@/components/strengths/disclosure";
-import { fromSkin, say } from "@/lib/skin";
+import { fromSkin, fill } from "@/lib/skin";
 
 // Loot boxes (Gestalt's suggestions), shown where they belong. Private to the
 // manager: never in PDFs, emails or the handoff guide.
@@ -50,7 +50,7 @@ function useLootContext(): LootContext {
 }
 
 function Names({ names }: { names: string[] }) {
-  if (!names.length) return <span>{say("Whole {party}")}</span>;
+  if (!names.length) return <span>{fill("Whole {party}")}</span>;
   return (
     <>
       {names.map((n, i) => (
@@ -101,7 +101,7 @@ function FreshBox({ box, showNames }: { box: LootBox; showNames: boolean }) {
     <li className={cn("rounded-lg border border-l-4 bg-card p-3", RARITY_STYLE[box.rarity].edge)}>
       {voice && (
         <p className="mb-2 border-b border-dashed pb-2 font-mono text-xs leading-relaxed text-primary">
-          <span className="sr-only">{say("{TheSystem} announces:")}{" "}</span>
+          <span className="sr-only">{fill("{TheSystem} announces:")}{" "}</span>
           {announceBox(box)}
         </p>
       )}
@@ -121,7 +121,7 @@ function FreshBox({ box, showNames }: { box: LootBox; showNames: boolean }) {
 }
 
 const KEPT_LABEL: Record<string, string> = fromSkin(() => ({
-  duel: say("Ask in your next {duel+}"),
+  duel: fill("Ask in your next {duel:plain}"),
   recognition: "Recognize when you can",
 }));
 
@@ -159,7 +159,7 @@ export function CrawlerLoot({ person, place }: { person: Person; place: SheetPla
       icon={<Gift aria-hidden="true" className="size-4 text-primary" />}
       title={
         <>
-          {say("{LootBoxes}")}{" "}<span className="font-normal text-muted-foreground">· Gestalt's suggestions for {first}</span>
+          {fill("{LootBox:many}")}{" "}<span className="font-normal text-muted-foreground">· Gestalt's suggestions for {first}</span>
           {view.fresh.length > 0 && <span className="ml-2 rounded-full bg-primary px-2 text-xs text-primary-foreground">{view.fresh.length} new</span>}
         </>
       }
@@ -173,7 +173,7 @@ export function CrawlerLoot({ person, place }: { person: Person; place: SheetPla
         </ul>
       )}
       {view.kept.length > 0 && (
-        <ul className="mt-3 grid gap-3 md:grid-cols-2" aria-label={say("Claimed {lootBoxes}")}>
+        <ul className="mt-3 grid gap-3 md:grid-cols-2" aria-label={fill("Claimed {lootBox:many}")}>
           {view.kept.map((b) => (
             <KeptBox key={b.id} box={b} showNames={b.about.length > 1} />
           ))}
@@ -208,7 +208,7 @@ export function PartyLoot({ people }: { people: Person[] }) {
       icon={<Gift aria-hidden="true" className="size-4 text-primary" />}
       title={
         <>
-          {say("{LootBoxes}")}{" "}<span className="font-normal text-muted-foreground">· Gestalt's suggestions</span>
+          {fill("{LootBox:many}")}{" "}<span className="font-normal text-muted-foreground">· Gestalt's suggestions</span>
           {fresh.length > 0 && <span className="ml-2 rounded-full bg-primary px-2 text-xs text-primary-foreground">{fresh.length} new</span>}
         </>
       }
@@ -228,7 +228,7 @@ export function PartyLoot({ people }: { people: Person[] }) {
           disabled={isFetching}
         >
           <RefreshCw aria-hidden="true" className={cn("size-4", isFetching && "animate-spin")} />
-          {say("Check for {lootBoxes}")}
+          {fill("Check for {lootBox:many}")}
         </Button>
       }
     >
@@ -238,8 +238,8 @@ export function PartyLoot({ people }: { people: Person[] }) {
         <p className="mt-2 text-sm text-muted-foreground">
           {voice
             ? // wording-ok: the System's voice, with Dungeon extras on
-              say(`${emptyLine(people.map((p) => p.name).join("|"))} Loot drops here and on each {characterSheet}.`)
-            : say("Nothing from Gestalt yet. Ask it for insights or suggestions about {a crawler} or the {party}, and they'll drop here and on each {characterSheet}.")}
+              fill`${emptyLine(people.map((p) => p.name).join("|"))} Loot drops here and on each {characterSheet}.`
+            : fill("Nothing from Gestalt yet. Ask it for insights or suggestions about {crawler:a} or the {party}, and they'll drop here and on each {characterSheet}.")}
         </p>
       ) : (
         <>
@@ -251,9 +251,9 @@ export function PartyLoot({ people }: { people: Person[] }) {
               ))}
             </ul>
           )}
-          {fresh.length > 12 && <p className="mt-2 text-xs text-muted-foreground">{fresh.length - 12} {say("more on each {crawler}'s {characterSheet}.")}</p>}
+          {fresh.length > 12 && <p className="mt-2 text-xs text-muted-foreground">{fresh.length - 12} {fill("more on each {crawler}'s {characterSheet}.")}</p>}
           {kept.length > 0 && (
-            <ul className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label={say("Kept {lootBoxes} for the whole {party}")}>
+            <ul className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3" aria-label={fill("Kept {lootBox:many} for the whole {party}")}>
               {kept.map((b) => (
                 <KeptBox key={b.id} box={b} showNames />
               ))}
@@ -263,7 +263,7 @@ export function PartyLoot({ people }: { people: Person[] }) {
       )}
       {loot && loot.skipped > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
-          {loot.skipped === 1 ? "1 box was" : `${loot.skipped} boxes were`} {say("left out: about {crawlers} who aren't in your {party}, or unreadable.")}
+          {loot.skipped === 1 ? "1 box was" : `${loot.skipped} boxes were`} {fill("left out: about {crawler:many} who aren't in your {party}, or unreadable.")}
         </p>
       )}
       <p className="mt-3 flex items-center gap-1 text-xs text-muted-foreground">

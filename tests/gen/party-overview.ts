@@ -8,9 +8,9 @@ import type { Guild } from "@/lib/guilds";
 import type { DirectoryTeam } from "@/lib/directory-team";
 import type { DirectoryPerson, OrgMember, Resolution } from "@/lib/directory";
 import { SIZES, done, ok, party, plan, scan, scanDraft } from "./lib/shapes";
-import { inSkin, plainUnderTestCompany } from "./lib/plain";
+import { bySkin, onCompanySkin } from "./lib/skin";
 
-plainUnderTestCompany();
+onCompanySkin();
 
 const dp = (i: number, name: string): DirectoryPerson => ({ id: `id${i}`, displayName: name, givenName: name, mail: i % 3 ? `p${i}@contoso.com` : "", jobTitle: i % 2 ? "Engineer" : "", department: "", office: "" });
 
@@ -40,7 +40,7 @@ for (let trial = 0; trial < 30; trial++)
       const mg = O.memberGuilds(guilds.slice(0, n));
       scan(mg, `memberGuilds${tag}`, { skip: ["shown"] });
       ok(mg.shown.length === Math.min(n, O.BADGES_SHOWN) && mg.more === Math.max(0, n - O.BADGES_SHOWN), `badges: up to three then +N (${n})`);
-      ok(mg.srText.startsWith(n === 1 ? inSkin({ dungeon: "(guild:", plain: "(group:" }) : inSkin({ dungeon: "(guilds:", plain: "(groups:" })), `badge label agrees (${n})`);
+      ok(mg.srText.startsWith(n === 1 ? bySkin({ dungeon: "(guild:", plain: "(group:" }) : bySkin({ dungeon: "(guilds:", plain: "(groups:" })), `badge label agrees (${n})`);
     }
 
     const rows = O.commonStrengths(people);

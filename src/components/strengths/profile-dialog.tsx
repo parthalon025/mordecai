@@ -38,7 +38,7 @@ import {
   startImport,
   type IntakeDraft,
 } from "@/lib/crawler-intake";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 function useDebounced(value: string, ms: number) {
   const [v, setV] = useState(value);
@@ -355,7 +355,7 @@ export function ProfileForm({
 /** Add (or update) a strengths profile in the roster file, like the agent's extract skill. */
 export function AddProfileButton({
   defaultName = "",
-  label = say("Add {crawler}"),
+  label = fill("Add {crawler}"),
   variant = "outline",
   size,
   ariaLabel,
@@ -386,8 +386,8 @@ export function AddProfileButton({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>{say("Add {a crawler}")}</DialogTitle>
-            <DialogDescription>{say("Saved to the {party} roster in your OneDrive")}</DialogDescription>
+            <DialogTitle>{fill("Add {crawler:a}")}</DialogTitle>
+            <DialogDescription>{fill("Saved to the {party} roster in your OneDrive")}</DialogDescription>
           </DialogHeader>
           <ProfileForm key={session} defaultName={defaultName} onDone={() => setOpen(false)} />
         </DialogContent>

@@ -3,7 +3,7 @@ import { STATUS_LABEL, formatDate, type DevelopmentPlan } from "@/lib/developmen
 import { DOMAINS, DOMAIN_HEX, domainCounts, type Person } from "@/lib/roster";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { isNatural } from "@/lib/ranks";
-import { PLAIN, onSkin, say } from "@/lib/skin";
+import { PLAIN, onSkin, fill } from "@/lib/skin";
 
 /* ---------- Recipients ---------- */
 
@@ -266,7 +266,7 @@ export interface PrepSection {
 
 export function prepEmailHtml(person: string, subtitle: string, sections: PrepSection[], note: string): string {
   // Leaves the app, so always in plain words.
-  return sheetEmailHtml(`${say("{Duel+ prep}", PLAIN)} · ${person}`, subtitle, sections, note);
+  return sheetEmailHtml(`${fill("{Duel prep:plain}", PLAIN)} · ${person}`, subtitle, sections, note);
 }
 
 /** A plain message from the manager, nothing else. */

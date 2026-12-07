@@ -6,13 +6,13 @@ import { useDirectoryPerson } from "@/hooks/use-directory";
 import { useNotes, useNotesChanges, usePlans, useSavePlan } from "@/hooks/use-team-data";
 import { emptyPlan, formatDate, todayIso } from "@/lib/development";
 import { notesFor } from "@/lib/manager-notes";
-import { PATHS, PATH_NOTE, PATH_REFRESH_DAYS, campaign, campaignQuest, isCampaignQuest, pathById, pathMoves, pathName, type PathId } from "@/lib/paths";
+import { PATHS, PATH_NOTE, PATH_REFRESH_DAYS, campaign, campaignName, campaignQuest, isCampaignQuest, pathById, pathMoves, pathName, type PathId } from "@/lib/paths";
 import { daysSince } from "@/lib/playbook";
 import { firstName, type Person } from "@/lib/roster";
 import { addDays } from "@/lib/this-week";
 import { achieve } from "@/lib/fun";
 import { pathHints } from "@/lib/note-signals";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 /** Scroll to a section on this page (the quest and the path point at each other). */
 function jump(id: string) {
@@ -58,8 +58,8 @@ export function PathCard({ person }: { person: Person }) {
       {
         onSuccess: () => {
           achieve("first-campaign");
-          logQuest.mutate({ name: person.name, date: today, text: say(`{Campaign} started: ${q.goal}`) });
-          toast.success(say("{Campaign} saved as their {quest}"), { description: `${person.name} · first check-in in 30 days` });
+          logQuest.mutate({ name: person.name, date: today, text: fill`{Campaign} started: ${q.goal}` });
+          toast.success(fill("{Campaign} saved as their {quest}"), { description: `${person.name} · first check-in in 30 days` });
         },
         onError: () => toast.error(SAVE_ERROR),
       },
@@ -114,7 +114,7 @@ export function PathCard({ person }: { person: Person }) {
         <div className="mt-3 space-y-2">
           {pathHints(pn).slice(0, 1).map((h) => (
             <p key={h.path} className="rounded-lg border border-dashed p-2.5 text-sm">
-              <span className="font-semibold">{say("From your {duel} notes:")}{" "}</span>
+              <span className="font-semibold">{fill("From your {duel} notes:")}{" "}</span>
               {h.cues.map((c) => `"${c.cue}" (${formatDate(c.date, "MMM d")})`).join(", ")}. That may point to {pathName(pathById(h.path)!)}. A hint to ask
               about, not a conclusion.
             </p>
@@ -158,17 +158,17 @@ export function PathCard({ person }: { person: Person }) {
           </div>
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">{say("90-day {campaign} · three floors")}</h3>
+              <h3 className="font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">{`${campaignName()} · three floors`}</h3>
               {active ? (
                 <span className="text-xs text-muted-foreground">
-                  {isCampaignQuest(active.goal) ? say(`This {campaign} is ${first}'s {quest}. `) : say(`${first} already has {a quest}. Finish it first, or fold this into it. `)}
+                  {isCampaignQuest(active.goal) ? fill`This {campaign} is ${first}'s {quest}. ` : fill`${first} already has {quest:a}. Finish it first, or fold this into it. `}
                   <button type="button" className="text-primary underline-offset-4 hover:underline" onClick={() => jump("aim-heading")}>
-                    {say("Open their {quest}")}
+                    {fill("Open their {quest}")}
                   </button>
                 </span>
               ) : (
                 <Button size="sm" variant="outline" disabled={save.isPending || plans.isPending || plans.isError} onClick={startCampaign}>
-                  Use as {first}{say("'s {quest}")}
+                  Use as {first}{fill("'s {quest}")}
                 </Button>
               )}
             </div>
@@ -187,7 +187,7 @@ export function PathCard({ person }: { person: Person }) {
                 </li>
               ))}
             </ol>
-            {!active && <p className="mt-1 text-xs text-muted-foreground">Agree it with {first} {say("first: once saved, it's {a quest} like any other, with a check-in in 30 days.")}</p>}
+            {!active && <p className="mt-1 text-xs text-muted-foreground">Agree it with {first} {fill("first: once saved, it's {quest:a} like any other, with a check-in in 30 days.")}</p>}
           </div>
         </div>
       )}

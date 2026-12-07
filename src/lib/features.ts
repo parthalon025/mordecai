@@ -1,17 +1,18 @@
 import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { follow } from "@/lib/follow";
 import { expectationsFrame, lenses } from "@/lib/leadership";
-import { activeSkin, sayAll } from "@/lib/skin";
+import { campaignName } from "@/lib/paths";
+import { activeSkin, fillAll } from "@/lib/skin";
 import { countWord } from "@/lib/text";
 
 // What Mordecai can do and what it keeps where, in one list. The Tactics and
 // Encounters pages build their tabs from TACTICS_TABS and ENCOUNTER_TABS, and Gestalt's rulebook prints all of it,
 // so adding a feature here is what tells Gestalt about it. Text that names one of the company's optional
 // parts is a getter, so it follows the Company model the app runs on and says nothing of a part it lacks. Text is
-// written once with term placeholders ({crawler}, {duel+}) that the Skin in use fills in (say, src/lib/skin.ts).
+// written once with term placeholders ({crawler}, {duel:plain}) that the Skin in use fills in (fill, src/lib/skin.ts).
 
 /** Text written with placeholders, in the Skin's words, following both the Skin and the Company model. */
-const inWords = <T extends object>(text: T): T => follow(() => [activeSkin(), COMPANY_MODEL], () => sayAll(text));
+const inWords = <T extends object>(text: T): T => follow(() => [activeSkin(), COMPANY_MODEL], () => fillAll(text));
 
 /** The Performance conversation's name for a parenthesis or list ("Connect"), or "" when the company has none. */
 const perfName = () => performanceConversation()?.name ?? "";
@@ -20,20 +21,20 @@ const frame = () => expectationsFrame();
 
 const TACTICS_TAB_TEXT = [
   { id: "staffing", label: "Who should take this?", what: "Who fits a piece of work: natural fit, who to pair them with, a stretch, who'd likely find it draining, fit with their path, and a kickoff brief." },
-  { id: "coaching", label: "Coaching", what: "A coaching conversation for one {crawler}: the stance their readiness calls for, {synergies}, your flex, and questions about their path." },
+  { id: "coaching", label: "Coaching", what: "A coaching conversation for one {crawler}: the stance their readiness calls for, {synergy:many}, your flex, and questions about their path." },
   { id: "feedback", label: "Feedback", what: "Feedback that lands for their strengths, how to say it straight, and your flex for them." },
-  { id: "friction", label: "Friction", what: "Where two {crawlers} pull apart, their common ground, talking points, and when to step in." },
+  { id: "friction", label: "Friction", what: "Where two {crawler:many} pull apart, their common ground, talking points, and when to step in." },
   {
     id: "decision",
     label: "Decision check",
     get what() {
-      return `Questions to ask before a decision (or a shorter set under pressure), checked against ${lenses().length ? "the company's culture lenses and " : ""}the strengths of the {crawlers} involved.`;
+      return `Questions to ask before a decision (or a shorter set under pressure), checked against ${lenses().length ? "the company's culture lenses and " : ""}the strengths of the {crawler:many} involved.`;
     },
   },
   { id: "change", label: "Change", what: "How to roll out a change: who will likely welcome it, who needs the reasons, who needs time, and what each group hears." },
-  { id: "care", label: "Care check", what: "Who may need care: strain cues from your private notes, time since your last {duel+} or recognition, overdue {quest} check-ins, and finding their goal hard." },
-  { id: "newcomer", label: "New {crawler}", what: "Welcoming a new {crawler}: what they add, first {duel+} questions, an onboarding buddy and their first 90 days." },
-  { id: "you", label: "Your leadership", what: "Your own strengths as a leader: your flex map for the {party}, your {synergies}, tensions, your own load, staying a player-coach, a weekly self-check and keep/rethink." },
+  { id: "care", label: "Care check", what: "Who may need care: strain cues from your private notes, time since your last {duel:plain} or recognition, overdue {quest} check-ins, and finding their goal hard." },
+  { id: "newcomer", label: "New {crawler}", what: "Welcoming a new {crawler}: what they add, first {duel:plain} questions, an onboarding buddy and their first 90 days." },
+  { id: "you", label: "Your leadership", what: "Your own strengths as a leader: your flex map for the {party}, your {synergy:many}, tensions, your own load, staying a player-coach, a weekly self-check and keep/rethink." },
 ] as const;
 
 export const TACTICS_TABS = inWords(TACTICS_TAB_TEXT);
@@ -42,8 +43,8 @@ export type TacticsTabId = (typeof TACTICS_TABS)[number]["id"];
 
 // Encounters (Party exercises): what the whole Party does together.
 const ENCOUNTER_TAB_TEXT = [
-  { id: "boss", label: "{BossRooms} (scenario voting)", what: "Run a common situation with the {party} or {a guild}: everyone votes privately on the three strengths it calls on, talks it through and votes again. Builds the {Bestiary} (what the work calls on), a gap map, a growth plan and private {Matchup} evidence. {Raids} are trees of decision points and branches ({Normal} and {Heroic}), with a thinking map for each {crawler} and {a PartyRead} that drafts the {nextVignette}. Focus mode fades the rest of the page when a section opens." },
-  { id: "meeting", label: "{Battle} kit (meetings)", what: "{Battle+} exercises by {coop} phase, each with a facilitator and suggested pairs." },
+  { id: "boss", label: "{BossRoom:many} (scenario voting)", what: "Run a common situation with the {party} or {guild:a}: everyone votes privately on the three strengths it calls on, talks it through and votes again. Builds the {Bestiary} (what the work calls on), a gap map, a growth plan and private {Matchup} evidence. {Raid:many} are trees of decision points and branches ({Normal} and {Heroic}), with a thinking map for each {crawler} and {partyRead:a} that drafts the {nextVignette}. Focus mode fades the rest of the page when a section opens." },
+  { id: "meeting", label: "{Battle} kit (meetings)", what: "{Battle:plain} exercises by {coop} phase, each with a facilitator and suggested pairs." },
 ] as const;
 
 export const ENCOUNTER_TABS = inWords(ENCOUNTER_TAB_TEXT);
@@ -67,13 +68,13 @@ const FEATURE_TEXT: Feature[] = [
     get parts() {
       const perf = performanceConversation();
       return [
-      `This week: what needs you now (upcoming {duels} from your Outlook calendar, {duel} notes due, {quest} check-ins${perf ? `, ${perf.name}` : ""}).`,
+      `This week: what needs you now (upcoming {duel:many} from your Outlook calendar, {duel} notes due, {quest} check-ins${perf ? `, ${perf.name}` : ""}).`,
       ...(perf ? [`${perf.season}: a countdown and readiness for each {crawler} in the ${countWord(perf.seasonWeeks)} weeks before your next ${perf.name}.`] : []),
-      "{LootBoxes+}: every unopened box for the {crawlers} on screen, by {rarity}, to claim or toss, plus the kept ones for the whole {party}. With {DungeonExtras} on, {theSystem} announces each box and comments on every claim and toss.",
+      "{LootBox:many,plain}: every unopened box for the {crawler:many} on screen, by {rarity}, to claim or toss, plus the kept ones for the whole {party}. With {DungeonExtras} on, {theSystem} announces each box and comments on every claim and toss.",
       `Lead this week${frame() ? ` · ${frame()}` : ""}: a short plan for the week.`,
       "{Party} strengths, top-5 themes by domain, {party} members and their classes.",
       "{Party} insights: overused strengths, blind spots, psychological safety, under pressure, {party} stage and {coop}.",
-      "{Party} {allianceSynergies}: the {crawlers} whose strengths combine best, with {buff}, {debuff} and {comboMove}, and any {synergy} several {crawlers} share.",
+      "{Party} {allianceSynergy:many}: the {crawler:many} whose strengths combine best, with {buff}, {debuff} and {comboMove}, and any {synergy} several {crawler:many} share.",
       "Most common strengths, level (how much of the {party} has a profile), {quest} log and stat sheet.",
       "Download or email a PDF of the {party} overview.",
       ];
@@ -82,57 +83,57 @@ const FEATURE_TEXT: Feature[] = [
   {
     page: "{Encounters}",
     path: "/encounters",
-    what: "{Party} exercises: {BossRooms} (scenario voting) and the {Battle} kit (meetings). {BossRooms} show what the work calls on, where the gaps are and who could lead, mentor or grow.",
+    what: "{Party} exercises: {BossRoom:many} (scenario voting) and the {Battle} kit (meetings). {BossRoom:many} show what the work calls on, where the gaps are and who could lead, mentor or grow.",
     parts: [
       `${ENCOUNTER_TAB_TEXT[1].label}: ${ENCOUNTER_TAB_TEXT[1].what}`,
-      "Set up once: pick the {party}'s kind of work for a starter pack, then duplicate the {BossRooms} template form (or build it from the steps), link it, and send one test vote. A SharePoint {Loadouts} list or the form's Excel workbook also work.",
-      "Room library: starter packs for seven roles, your own rooms with an authoring check, archive and duplicate, pressure coverage, and Gestalt's {lootBoxes} for rooms.",
+      "Set up once: pick the {party}'s kind of work for a starter pack, then duplicate the {BossRoom:many} template form (or build it from the steps), link it, and send one test vote. A SharePoint {Loadout:many} list or the form's Excel workbook also work.",
+      "Room library: starter packs for seven roles, your own rooms with an authoring check, archive and duplicate, pressure coverage, and Gestalt's {lootBox:many} for rooms.",
       "Sessions: silent read, {vote1}, round robin (why lines without names), discussion (you speak last), {vote2}, then the reveal: #3, #2, #1, domain split, shift, agreement, Contested and the {approachRound}. Presenting mode is on while it runs.",
-      "References: a panel's votes or Gestalt's approved draft (Judgment), or other {parties}' pooled {vote2} (Consensus).",
-      "{Raids}: the boss reacts to the approach the {party} chose; the {party} counters; adaptation and gap cover; merge; after-action review.",
-      "{Bestiary}, gap map (Covered, Critical gap, Untapped, Low priority), growth plan with one-click {quests} and {alliances}, and Share and Private exports.",
+      "References: a panel's votes or Gestalt's approved draft (Judgment), or other {party:many}' pooled {vote2} (Consensus).",
+      "{Raid:many}: the boss reacts to the approach the {party} chose; the {party} counters; adaptation and gap cover; merge; after-action review.",
+      "{Bestiary}, gap map (Covered, Critical gap, Untapped, Low priority), growth plan with one-click {quest:many} and {alliance:many}, and Share and Private exports.",
       "{Matchup} (private, never while presenting): evidence for Lead, Support and Stretch, a watch-out and a checklist, plus an Outcome log.",
     ],
   },
   {
-    page: "{Guilds}",
+    page: "{Guild:many}",
     path: "/guilds",
     what: "Groups inside the {party}.",
     parts: [
       "Who your {party} covers, from your org chart in Entra ID.",
-      "Form your own {guilds} for an account, pod or project, and add or remove {crawlers}.",
-      "Choose {a guild} in the Viewing bar to focus the app on just that group.",
+      "Form your own {guild:many} for an account, pod or project, and add or remove {crawler:many}.",
+      "Choose {guild:a} in the Viewing bar to focus the app on just that group.",
     ],
   },
   {
-    page: "{Crawlers}",
+    page: "{Crawler:many}",
     path: "/people",
-    what: "Every {crawler}, and {a characterSheet} for each one.",
+    what: "Every {crawler}, and {characterSheet:a} for each one.",
     get parts() {
       const perf = performanceConversation();
       const circles = circlesOfImpact().length;
       return [
-      "Add {a crawler} by importing their Gallup report PDF or typing their themes; names and emails come from the directory.",
-      "Sheet: class, signature themes, all ranked themes, their report in their own words, {synergies} among their top five themes ({buff}, {debuff} and {comboMove} for each pair) and {allianceSynergies} with other {crawlers}.",
+      "Add {crawler:a} by importing their Gallup report PDF or typing their themes; names and emails come from the directory.",
+      "Sheet: class, signature themes, all ranked themes, their report in their own words, {synergy:many} among their top five themes ({buff}, {debuff} and {comboMove} for each pair) and {allianceSynergy:many} with other {crawler:many}.",
       `Lead: ${frame() ? `${frame()} for them, ` : ""}leadership proficiencies, strongest principle, readiness, your flex (You and them) and tactics for them.`,
-      "Grow: their path, a 90-day {campaign} in three floors, their {quest} with check-ins on your calendar, and possible allies.",
-      `{Duel}: {duel+} prep with the next {duel} from your calendar and questions from their {BossRooms}, private {duel} notes, follow-ups, recognition${circles ? " by circle of impact" : ""}, and their private {BossRooms} record.`,
+      `Grow: their path, a ${campaignName()} in three floors, their {quest} with check-ins on your calendar, and possible allies.`,
+      `{Duel}: {duel:plain} prep with the next {duel} from your calendar and questions from their {BossRoom:many}, private {duel} notes, follow-ups, recognition${circles ? " by circle of impact" : ""}, and their private {BossRoom:many} record.`,
       perf
         ? `${perf.name}: ${perf.name} prep${circles ? ` across the ${countWord(circles)} circles of impact` : ""}, ${perf.name} dates, and the private {adventureLog}.`
         : "{AdventureLog}: the private history of each {crawler}.",
-      "{LootBoxes} from Gestalt show in Lead (insights, {synergies}, tactics), Grow ({quest} and {alliance} ideas) and {Duel} ({duel} questions and recognition ideas).",
+      "{LootBox:many} from Gestalt show in Lead (insights, {synergy:many}, tactics), Grow ({quest} and {alliance} ideas) and {Duel} ({duel} questions and recognition ideas).",
       "Email them their {characterSheet} in plain words, with a PDF; their path only if you include it.",
       ];
     },
   },
   {
-    page: "{Alliances}",
+    page: "{Alliance:many}",
     path: "/partnerships",
-    what: "Partnerships between {crawlers} whose strengths complement each other.",
+    what: "Partnerships between {crawler:many} whose strengths complement each other.",
     parts: [
-      "Suggested {alliances} with the principle they share and whether they cross {guilds}.",
+      "Suggested {alliance:many} with the principle they share and whether they cross {guild:many}.",
       "Introduce a pair by email.",
-      "{Alliance} log: check in, end or reactivate {a alliance}.",
+      "{Alliance} log: check in, end or reactivate {alliance:a}.",
     ],
   },
   {
@@ -147,7 +148,7 @@ const FEATURE_TEXT: Feature[] = [
     page: "Handoff guide",
     path: "/handoff",
     what: "A guide to the {party} for someone else, such as a new manager or a partner.",
-    parts: ["Includes only {crawlers} who agreed to share their results.", "Never includes private notes, paths, readiness or recognition."],
+    parts: ["Includes only {crawler:many} who agreed to share their results.", "Never includes private notes, paths, readiness or recognition."],
   },
   {
     page: "Footer",
@@ -175,8 +176,8 @@ const FEATURE_TEXT: Feature[] = [
   {
     page: "Ask Gestalt",
     path: "(button in the top bar)",
-    what: "A chat with Gestalt inside the app, for questions, adding profiles and pairing {crawlers}.",
-    parts: ["Pages can open it with a question already filled in, such as asking for {alliances}.", "After each reply, Mordecai checks for new {lootBoxes} from Gestalt."],
+    what: "A chat with Gestalt inside the app, for questions, adding profiles and pairing {crawler:many}.",
+    parts: ["Pages can open it with a question already filled in, such as asking for {alliance:many}.", "After each reply, Mordecai checks for new {lootBox:many} from Gestalt."],
   },
 ];
 
@@ -203,9 +204,9 @@ const DATA_FILE_TEXT: DataFile[] = [
   },
   {
     name: "roster.json",
-    holds: "The {party}: each {crawler}'s ranked themes, dominant domains and consent, plus {alliances}.",
+    holds: "The {party}: each {crawler}'s ranked themes, dominant domains and consent, plus {alliance:many}.",
     gestalt: "read and write",
-    rule: "Write only to add or update a profile from a Gallup report, or to record {a alliance}. Re-read it right before writing and keep everything you weren't asked to change.",
+    rule: "Write only to add or update a profile from a Gallup report, or to record {alliance:a}. Re-read it right before writing and keep everything you weren't asked to change.",
   },
   { name: "boss-rooms.json", holds: "The {BossRoom} library: the manager's own rooms, starter-room settings, references and {Raid} inject lists. No names.", gestalt: "read" },
   {
@@ -215,8 +216,8 @@ const DATA_FILE_TEXT: DataFile[] = [
     rule: "Never open, read, summarize or mention what's in it. Individual answers stay between each {crawler} and their manager.",
   },
   { name: "boss-rooms-totals.json", holds: "Totals for each {BossRoom} session: points for all 34 strengths, domain split, agreement and shift. No names, answers or why lines.", gestalt: "read", rule: "Coach on totals only. Never try to work out who voted what." },
-  { name: "guilds.json", holds: "The {guilds} the manager formed and who is in each.", gestalt: "read" },
-  { name: "development-plans.json", holds: "{Quests}: goal, lead theme, partner, key result, check-in date and status.", gestalt: "read" },
+  { name: "guilds.json", holds: "The {guild:many} the manager formed and who is in each.", gestalt: "read" },
+  { name: "development-plans.json", holds: "{Quest:many}: goal, lead theme, partner, key result, check-in date and status.", gestalt: "read" },
   { name: "report-insights.json", holds: "Text from each {crawler}'s own Gallup report.", gestalt: "read" },
   {
     name: "team-settings.json",
@@ -236,7 +237,7 @@ const DATA_FILE_TEXT: DataFile[] = [
   },
   {
     name: "gestalt-loot.json",
-    holds: "{LootBoxes}: Gestalt's suggestions for {crawlers} or the whole {party}.",
+    holds: "{LootBox:many}: Gestalt's suggestions for {crawler:many} or the whole {party}.",
     gestalt: "read and write",
     rule: "Only Gestalt writes it. Re-read it right before writing, keep existing boxes and add new ones at the end.",
   },

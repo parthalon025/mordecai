@@ -11,12 +11,12 @@ import { useScope } from "@/hooks/use-guilds";
 import { scopeRoster } from "@/lib/guilds";
 import { useAppStore } from "@/lib/store";
 import type { Roster } from "@/lib/roster";
-import { fromSkin, say } from "@/lib/skin";
+import { fromSkin, fill } from "@/lib/skin";
 
 const STEPS = fromSkin(() => [
-  { icon: FileUp, title: "Add yourself first", text: say("Import your own Gallup CliftonStrengths PDF. It unlocks the 'You and them' view for every {crawler}.") },
-  { icon: Users, title: say("Add your {party}"), text: "Import each person's Top 5 or All 34 report, with their OK to share it." },
-  { icon: Target, title: say("Start {quests} and {alliances}"), text: say("Set a development {quest} for each person and pair people whose strengths complement each other.") },
+  { icon: FileUp, title: "Add yourself first", text: fill("Import your own Gallup CliftonStrengths PDF. It unlocks the 'You and them' view for every {crawler}.") },
+  { icon: Users, title: fill("Add your {party}"), text: "Import each person's Top 5 or All 34 report, with their OK to share it." },
+  { icon: Target, title: fill("Start {quest:many} and {alliance:many}"), text: fill("Set a development {quest} for each person and pair people whose strengths complement each other.") },
 ]);
 
 function Onboarding() {
@@ -24,9 +24,9 @@ function Onboarding() {
   return (
     <div className="mx-auto max-w-3xl space-y-6 p-6 lg:py-12">
       <div className="space-y-2">
-        <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{say("New {party}")}</p>
-        <h1 className="text-3xl font-black tracking-wide uppercase">{say("The {party} is empty")}</h1>
-        <p className="text-muted-foreground">{say("Build a strengths picture of your {party} in three steps.")}</p>
+        <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{fill("New {party}")}</p>
+        <h1 className="text-3xl font-black tracking-wide uppercase">{fill("The {party} is empty")}</h1>
+        <p className="text-muted-foreground">{fill("Build a strengths picture of your {party} in three steps.")}</p>
       </div>
       <ol className="grid gap-3 sm:grid-cols-3">
         {STEPS.map((s, i) => (
@@ -44,7 +44,7 @@ function Onboarding() {
           <Swords aria-hidden="true" className="size-4" />
           Start the walkthrough
         </Button>
-        <AddProfileButton label={say("Add your first {crawler}")} />
+        <AddProfileButton label={fill("Add your first {crawler}")} />
         <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
           <Swords aria-hidden="true" className="size-4" />
           Gallup Top 5 or All 34 PDF, or type the themes
@@ -58,15 +58,15 @@ function EmptyGuild({ name }: { name: string }) {
   const setScopeKey = useAppStore((s) => s.setScopeKey);
   return (
     <div className="mx-auto max-w-xl space-y-3 p-6 text-center lg:py-12">
-      <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{say("{Guild}")}</p>
-      <h1 className="text-2xl font-black tracking-wide">{name} {say("has no {crawlers} yet")}</h1>
-      <p className="text-muted-foreground">{say("Add members on the {Guilds} page, or add {a crawler} with a profile who belongs here.")}</p>
+      <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{fill("{Guild}")}</p>
+      <h1 className="text-2xl font-black tracking-wide">{name} {fill("has no {crawler:many} yet")}</h1>
+      <p className="text-muted-foreground">{fill("Add members on the {Guild:many} page, or add {crawler:a} with a profile who belongs here.")}</p>
       <div className="flex flex-wrap justify-center gap-2">
         <Button asChild>
-          <Link to="/guilds">{say("Manage {guilds}")}</Link>
+          <Link to="/guilds">{fill("Manage {guild:many}")}</Link>
         </Button>
         <Button variant="outline" onClick={() => setScopeKey("")}>
-          {say("View the whole {party}")}
+          {fill("View the whole {party}")}
         </Button>
       </div>
     </div>
@@ -124,7 +124,7 @@ export function WithRoster({
       </div>
     );
   return (
-    <div role="status" aria-label={say("Loading {party} strengths")} className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:p-6">
+    <div role="status" aria-label={fill("Loading {party} strengths")} className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:p-6">
       <div className="space-y-2">
         <FunLine>Rolling for initiative…</FunLine>
         <Skeleton className="h-[28rem] rounded-xl" />

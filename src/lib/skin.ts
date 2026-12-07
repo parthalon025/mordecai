@@ -214,6 +214,59 @@ export function pairName(game: string, plain: string): string {
   return plain.toLowerCase() === game.toLowerCase() ? game : `${game} (${plain.charAt(0).toLowerCase()}${plain.slice(1)})`;
 }
 
+const PLACEHOLDER = /\{([A-Za-z0-9]+)((?: [a-z][a-z-]*)*)(?::([a-z,]+))?\}/g;
+
+/**
+ * Prose written once, in the Skin's words: each {term} placeholder becomes the Skin's word for that
+ * glossary term. {crawler} is the word mid-sentence and {Crawler} starts a sentence; after a colon,
+ * "many" gives the plural, "plain" adds the plain word in parentheses (Dungeon's "duel (1:1)"), "a"
+ * puts "a" or "an" ahead of it ({Crawler:a} starts a sentence: "A crawler"), and "own" makes it
+ * possessive ({crawler:many,own}: "crawlers'", "people's"). Words after the term, inside the braces, come
+ * before the plain word ({Duel prep:plain}: "Duel prep (1:1)", or "1:1 prep" in Plain). An unknown term throws: a placeholder is
+ * never shown. As a tag (fill`Ask each {crawler} about ${goal}.`) it fills
+ * only the text written here, never a value put into it: names and notes are never read as placeholders.
+ */
+export function fill(text: string, skin?: Skin): string;
+export function fill(text: TemplateStringsArray, ...values: unknown[]): string;
+export function fill(text: string | TemplateStringsArray, ...rest: unknown[]): string {
+  if (typeof text !== "string") return text.reduce((out, s, i) => out + fillText(s, activeSkin()) + (i < rest.length ? String(rest[i]) : ""), "");
+  return fillText(text, (rest[0] as Skin | undefined) ?? activeSkin());
+}
+
+function fillText(text: string, skin: Skin): string {
+  return text.replace(PLACEHOLDER, (_, name: string, after: string, mods = "") => {
+    const term = (name.charAt(0).toLowerCase() + name.slice(1)) as TermId;
+    if (!(term in skin.words)) throw new Error(`No glossary term "${name}" to fill in: ${text}`);
+    const opts = mods.split(",");
+    const a = opts.includes("a");
+    const how = { many: opts.includes("many"), lower: a || name === term };
+    const shown = word(term, how, skin);
+    const both = word(term, { ...how, plain: opts.includes("plain") }, skin);
+    // "Duel (1:1)" with "prep" after it reads "Duel prep (1:1)".
+    const w = both === shown ? shown + after : `${shown}${after}${both.slice(shown.length)}`;
+    const own = opts.includes("own") ? `${w}${w.endsWith("s") ? "'" : "'s"}` : w;
+    if (!a) return own;
+    const article = /^[aeiou]/i.test(w) ? "an" : "a";
+    return `${name === term ? article : article.charAt(0).toUpperCase() + article.slice(1)} ${own}`;
+  });
+}
+
+/** Every string in a list or record of prose, filled in (see fill). */
+export function fillAll<T>(o: T, skin: Skin = activeSkin()): T {
+  if (typeof o === "string") return fill(o, skin) as T;
+  if (Array.isArray(o)) return o.map((x) => fillAll(x, skin)) as T;
+  if (o && typeof o === "object") return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fillAll(v, skin)])) as T;
+  return o;
+}
+
+/**
+ * A label that says what a game word means, where the Skin's word needs it: "Buff (at their best)"
+ * in Dungeon, "At its best" in Plain, whose word already says it.
+ */
+export function glossed(term: TermId, text: string, gloss: string, skin: Skin = activeSkin()): string {
+  return skin.words[term].one === PLAIN_WORDS[term].one ? text : `${text} (${gloss})`;
+}
+
 /** "Duel", "Duels", "duel (1:1)", "Battles (meetings)". */
 export function word(term: TermId, opts: WordOptions = {}, skin: Skin = activeSkin()): string {
   const w = skin.words[term];
@@ -223,48 +276,4 @@ export function word(term: TermId, opts: WordOptions = {}, skin: Skin = activeSk
   if (!opts.plain) return shown;
   const plain = lowerFirst(p, pick(p));
   return plain.toLowerCase() === shown.toLowerCase() ? shown : `${shown} (${plain})`;
-}
-
-const PLACEHOLDER = /\{(?:([Aa]) )?([A-Za-z][A-Za-z0-9]*)(\+?)((?: [a-z][a-z-]*)*)\}/g;
-const isTerm = (k: string): k is TermId => Object.hasOwn(PLAIN_WORDS, k);
-
-/** Which term a placeholder names, and whether it asks for the plural ("crawlers", "parties", "lootBoxes"). */
-function placeholderTerm(key: string): { term: TermId; many: boolean } | null {
-  const k = key.charAt(0).toLowerCase() + key.slice(1);
-  if (isTerm(k)) return { term: k, many: false };
-  for (const [end, one] of [["ies", "y"], ["es", ""], ["s", ""]] as const) {
-    const base = k.endsWith(end) ? k.slice(0, -end.length) + one : "";
-    if (base && isTerm(base)) return { term: base, many: true };
-  }
-  return null;
-}
-
-/**
- * Text written once, in the Skin's words: "{Crawlers} in your {party}" reads "Crawlers in your party" in Dungeon
- * and "People in your org" in Plain. {term} is mid-sentence, {Term} starts a sentence, a plural placeholder
- * ({crawlers}, {parties}, {lootBoxes}) gives the plural, {a term} or {A term} adds "a" or "an" to suit the word,
- * {term+} adds the plain word in parentheses ("duel (1:1)"), and {term+ words} puts it after the words that follow
- * ("{Duel+ prep}": "Duel prep (1:1)", or "1:1 prep" in Plain). A placeholder that names no term stays as written.
- */
-export function say(template: string, skin: Skin = activeSkin()): string {
-  return template.replace(PLACEHOLDER, (whole, article: string | undefined, key: string, plain: string, after: string) => {
-    const t = placeholderTerm(key);
-    if (!t) return whole;
-    const start = key.charAt(0) !== key.charAt(0).toLowerCase();
-    const shown = word(t.term, { many: t.many, lower: !start }, skin);
-    const both = word(t.term, { many: t.many, lower: !start, plain: !!plain }, skin);
-    // "Duel (1:1)" with "prep" after it reads "Duel prep (1:1)".
-    const w = both === shown ? shown + after : `${shown}${after}${both.slice(shown.length)}`;
-    if (!article) return w;
-    const an = /^[aeiou]/i.test(w) ? "an" : "a";
-    return `${article === "A" ? an.charAt(0).toUpperCase() + an.slice(1) : an} ${w}`;
-  });
-}
-
-/** Every string in a list or record of text (features, release notes, the handbook) filled in with say(); getters are read once. */
-export function sayAll<T>(value: T, skin: Skin = activeSkin()): T {
-  if (typeof value === "string") return say(value, skin) as T;
-  if (Array.isArray(value)) return value.map((v) => sayAll(v, skin)) as T;
-  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).map((k) => [k, sayAll((value as Record<string, unknown>)[k], skin)])) as T;
-  return value;
 }

@@ -1,5 +1,6 @@
 import { THEME_DOMAIN, firstName, type Domain, type Person } from "@/lib/roster";
 import { weight } from "@/lib/playbook";
+import { fillAll, fromSkin } from "@/lib/skin";
 
 // Synergies: how strengths work together. Themes rarely act alone, so a pair
 // says more than either theme on its own. Every one of the 561 possible pairs
@@ -75,7 +76,7 @@ export const THEME_FRAGMENTS: Record<string, Fragment> = {
   Woo: { brings: "an easy way of winning people over", risk: "can favor meeting people over going deep", use: "send {who} to open doors" },
 };
 
-const CURATED: Record<string, { best: string; watch: string }> = {
+const CURATED: Record<string, { best: string; watch: string }> = fromSkin(() => fillAll({
   [key("Achiever", "Responsibility")]: { best: "Does what they say, and then some: the person everyone can count on.", watch: "Quietly takes on too much; check their load before adding more." },
   [key("Achiever", "Focus")]: { best: "Picks the goal and drives to it, day after day.", watch: "Can tune out anything off the list; explain why a side request matters." },
   [key("Achiever", "Discipline")]: { best: "Turns big goals into steady, structured progress.", watch: "Thrown by chaos and late changes; give notice when plans shift." },
@@ -107,10 +108,10 @@ const CURATED: Record<string, { best: string; watch: string }> = {
   [key("Intellection", "Learner")]: { best: "Reflects deeply and keeps getting sharper.", watch: "Can stay in their head; set a date to share their thinking." },
   [key("Positivity", "Woo")]: { best: "Brings energy into every room and lifts the mood.", watch: "Can gloss over bad news; ask them for the honest read, too." },
   [key("Relator", "Responsibility")]: { best: "Deep, trusted relationships built on keeping their word.", watch: "Feels let down when others miss commitments; talk about it openly." },
-  [key("Competition", "Significance")]: { best: "Driven to win and to make a visible mark.", watch: "Can make it about themselves; recognize the party's part in the win." },
+  [key("Competition", "Significance")]: { best: "Driven to win and to make a visible mark.", watch: "Can make it about themselves; recognize the {party}'s part in the win." },
   [key("Adaptability", "Positivity")]: { best: "Rolls with change and keeps everyone's spirits up.", watch: "Can skip planning ahead; agree the few things that need a plan." },
   [key("Maximizer", "Strategic")]: { best: "Finds the best path and makes the most of it.", watch: "Can lose interest in average work; explain why it still matters." },
-};
+}));
 
 const DOMAIN_PAIR: Record<string, { best: string; watch: string }> = {
   "Executing+Executing": { best: "Finishes twice over: steady, reliable delivery.", watch: "Can overcommit; agree what comes off the list before anything goes on." },
@@ -144,7 +145,7 @@ const FLOW: Domain[] = ["Strategic Thinking", "Relationship Building", "Influenc
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const domainKey = (a: Domain, b: Domain) => [a, b].sort().join("+");
-const fill = (use: string, who: string) => use.replace("{who}", who);
+const withWho = (use: string, who: string) => use.replace("{who}", who);
 const dropCan = (risk: string) => (/^can't\b/.test(risk) ? risk : risk.replace(/^can /, ""));
 
 /** The two themes in a natural working order: by domain flow, then name. */
@@ -166,7 +167,7 @@ export function synergyOf(a: string, b: string): { best: string; watch: string; 
   const [x, y] = ordered(a, b);
   const fx = THEME_FRAGMENTS[x]!;
   const fy = THEME_FRAGMENTS[y]!;
-  const use = `${cap(fill(fx.use, "them"))}, then ${fill(fy.use, "them")}.`;
+  const use = `${cap(withWho(fx.use, "them"))}, then ${withWho(fy.use, "them")}.`;
   const c = CURATED[key(a, b)];
   if (c) return { ...c, use, curated: true };
   const dp = DOMAIN_PAIR[domainKey(da, db)]!;
@@ -240,7 +241,7 @@ export function comboOf(p: Person, q: Person): Combo | null {
         partners: { theme: y.theme, rank: y.rank },
         best: `${n1} brings ${f1.brings}; ${n2} brings ${f2.brings}. ${TOGETHER[domainKey(dx, dy)]!}`,
         watch: `${n1} ${f1.risk}, and ${n2} ${f2.risk}.`,
-        use: `${cap(fill(f1.use, n1))}, then ${fill(f2.use, n2)}.`,
+        use: `${cap(withWho(f1.use, n1))}, then ${withWho(f2.use, n2)}.`,
         score,
       };
     }

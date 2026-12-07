@@ -12,7 +12,7 @@ import { pairInsights } from "@/lib/partners";
 import type { Resolution } from "@/lib/directory";
 import type { QuestDraft } from "@/lib/store";
 import { domainCounts, firstName, isPartialProfile, type Domain, type Person, type RankedTheme, type Roster } from "@/lib/roster";
-import { PLAIN, onSkin, say } from "@/lib/skin";
+import { PLAIN, onSkin, fill } from "@/lib/skin";
 
 /** Signature themes: the natural Top 5. */
 export const SIGNATURE = 5;
@@ -65,7 +65,7 @@ export function askAll34Email(person: Person, signOff: string): DraftEmail {
     title: `Ask ${first} for their full 34`,
     description: `${person.name} has ${person.themes.length} of 34 themes · sent from your Outlook`,
     subject: "Could you share your full CliftonStrengths 34?",
-    note: `Hi ${first},\n\nThanks for sharing your Top ${person.themes.length}. If you have your full CliftonStrengths 34 report (or can take it), I'd love to add it so I can match partners and ${say("{quests}", PLAIN)} more precisely.\n\n${signOff}`,
+    note: `Hi ${first},\n\nThanks for sharing your Top ${person.themes.length}. If you have your full CliftonStrengths 34 report (or can take it), I'd love to add it so I can match partners and ${fill("{quest:many}", PLAIN)} more precisely.\n\n${signOff}`,
   };
 }
 
@@ -74,7 +74,7 @@ export function summaryEmail(person: Person, signOff: string): DraftEmail & { la
   const first = firstName(person.name);
   return {
     label: `Email ${first}`,
-    title: say(`Email ${first} their summary ({characterSheet})`),
+    title: fill`Email ${first} their summary ({characterSheet})`,
     description: `${person.name} · sent from your Outlook`,
     subject: `${first}, your CliftonStrengths development summary`,
     // wording-ok: email to other people
@@ -157,7 +157,7 @@ export function leadershipView(person: Person): LeadershipView {
 
 export function removeConfirm(person: Person) {
   return {
-    title: say(`Remove ${person.name} from the {party}?`),
+    title: fill`Remove ${person.name} from the {party}?`,
     description: "Their profile leaves the roster and future pairing suggestions. Past pairings stay in the history.",
   };
 }

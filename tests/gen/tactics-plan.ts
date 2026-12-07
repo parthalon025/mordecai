@@ -6,7 +6,10 @@ import { MAX_NEEDS, changePlan, feedbackPlan, frictionPlan, meetingKit, newcomer
 import { firstName, type Person } from "@/lib/roster";
 import type { PrepSection } from "@/lib/email";
 import { SIZES, done, knowledge, ok, party, roster, scan } from "./lib/shapes";
+import { bySkin, onCompanySkin } from "./lib/skin";
+import { word } from "@/lib/skin";
 
+onCompanySkin();
 const WORKS = ["", "Lead the Q3 customer onboarding revamp", "x", "Plan the offsite. Build the budget and analyze the data, then present it to execs!", "Moving to a new ticketing tool in March"];
 const CHANGES = ["", "Moving to a new ticketing tool in March", "new priorities next quarter.", "Reorg", "we change the process by 3/14", "Office move on Friday!!"];
 const needSets = [[], ...WORK_NEEDS.map((n) => [n.id]), WORK_NEEDS.slice(0, 2).map((n) => n.id), WORK_NEEDS.slice(-MAX_NEEDS).map((n) => n.id)];
@@ -78,14 +81,14 @@ for (let trial = 0; trial < 24; trial++) {
       sectionsOk(v.sections, `change${tag}`);
       scan({ ...v, sections: undefined, plans: v.plans.map((g) => ({ say: g.say, timing: g.timing, tip: g.tip ?? "" })), askFirst: undefined }, `change${tag}`, { skip: ["sections", "askFirst"] });
       ok(v.plans.reduce((n, g) => n + g.people.length, 0) + v.askFirst.length === size, `change: everyone placed once${tag}`);
-      ok(v.emailSubtitle === `${size} crawler${size === 1 ? "" : "s"}`, `change subtitle${tag}`);
+      ok(v.emailSubtitle === `${size} ${size === 1 ? bySkin({ dungeon: "crawler", plain: "person" }) : bySkin({ dungeon: "crawlers", plain: "people" })}`, `change subtitle${tag}`);
       ok(v.askFirstText.includes(v.askFirst.length === 1 ? "Ask them " : "Ask each of them "), `change ask-first agrees${tag}`);
     }
 
     ok(newcomerView(r, "Nobody", "party") === null, `newcomer: unknown${tag}`);
     for (const p of people.slice(0, 6))
-      for (const term of ["party", "guild"]) {
-        const v = newcomerView(r, p.name, term)!; views++;
+      for (const term of ["party", "guild"] as const) {
+        const v = newcomerView(r, p.name, word(term, { lower: true }))!; views++; // the page passes the Skin's word
         scan({ ...v, fit: undefined, buddies: v.buddies.map((b) => b.why), allied: undefined, plan90: v.plan90.map((x) => [x.when, ...x.steps]) }, `newcomer${tag}`, { skip: ["fit", "allied"] });
         ok(v.questions.length > 0 && v.plan90.length > 0, `newcomer has questions and a plan${tag}`);
         ok(v.depthTop === p.themes.length < 10 && v.depthPlan === p.themes.length < 5, `newcomer depth notes${tag}`);

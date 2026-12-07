@@ -8,7 +8,7 @@ import { circleOf, type CircleId } from "@/lib/paths";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PersonNotes } from "@/lib/manager-notes";
 import { firstName, type Pairing, type Person } from "@/lib/roster";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 // The campaign log: everything that happened with one crawler, newest first,
 // from your private notes and the shared alliance history. It's the evidence
@@ -34,7 +34,7 @@ export function campaignLog(person: Person, pn: PersonNotes, pairings: Pairing[]
   for (const n of pn.notes) {
     if (!n.date) continue;
     const fu = n.followUps.length ? ` · ${n.followUps.length} follow-up${n.followUps.length === 1 ? "" : "s"}` : "";
-    items.push({ date: n.date, kind: "duel", title: say("{Duel+}"), detail: `${clip(n.talked || n.quest || "No notes written")}${fu}` });
+    items.push({ date: n.date, kind: "duel", title: fill("{Duel:plain}"), detail: `${clip(n.talked || n.quest || "No notes written")}${fu}` });
   }
   for (const r of pn.recognitions) {
     if (!r.date) continue;
@@ -42,14 +42,14 @@ export function campaignLog(person: Person, pn: PersonNotes, pairings: Pairing[]
     items.push({ date: r.date, kind: "recognition", title: c ? `Recognized · ${c.game}` : "Recognized", detail: clip(r.how), ...(c ? { circle: c.id } : {}) });
   }
   for (const e of pn.log) {
-    const title = e.kind === "path" ? "Path" : e.kind === "readiness" ? "Readiness" : "Quest";
+    const title = e.kind === "path" ? "Path" : e.kind === "readiness" ? "Readiness" : fill("{Quest}");
     items.push({ date: e.date, kind: e.kind, title, detail: clip(e.text) });
   }
   for (const h of pairings) {
     if (!h.names.includes(person.name)) continue;
     const others = h.names.filter((x) => x !== person.name).map(firstName).join(" and ");
-    if (h.date) items.push({ date: h.date, kind: "alliance", title: say("{Alliance} formed"), detail: `With ${others}` });
-    if (h.status === "ended" && h.endedOn) items.push({ date: h.endedOn, kind: "alliance", title: say("{Alliance} ended"), detail: `With ${others}` });
+    if (h.date) items.push({ date: h.date, kind: "alliance", title: fill("{Alliance} formed"), detail: `With ${others}` });
+    if (h.status === "ended" && h.endedOn) items.push({ date: h.endedOn, kind: "alliance", title: fill("{Alliance} ended"), detail: `With ${others}` });
   }
   return items.sort((a, b) => b.date.localeCompare(a.date) || a.kind.localeCompare(b.kind));
 }
@@ -113,7 +113,7 @@ export function connectReadiness(person: Person, pn: PersonNotes, plan: Developm
   const pathDiscussed = !!pn.path && pn.path.date >= periodStart;
   const hasQuest = !!plan && !!plan.goal.trim();
   const gaps: string[] = [];
-  if (!s.duels) gaps.push(say("No {duel+} notes this period"));
+  if (!s.duels) gaps.push(fill("No {duel:plain} notes this period"));
   if (!s.recognitions) gaps.push("No recognition logged this period");
   else {
     const tagged = circlesOfImpact().reduce((sum, c) => sum + (s.circles[c.id] ?? 0), 0);
@@ -121,7 +121,7 @@ export function connectReadiness(person: Person, pn: PersonNotes, plan: Developm
     if (tagged && missing.length) gaps.push(`No ${missing.join(" or ")} logged`);
   }
   if (!pathDiscussed) gaps.push("Path not discussed this period");
-  if (!hasQuest) gaps.push(say("No {quest}"));
+  if (!hasQuest) gaps.push(fill("No {quest}"));
   return { person, duels: s.duels, circles: s.circles, recognitions: s.recognitions, pathDiscussed, hasQuest, gaps };
 }
 

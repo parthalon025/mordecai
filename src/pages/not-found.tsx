@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Map } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { achieve } from "@/lib/fun";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 export function NotFoundPage() {
   useEffect(() => achieve("off-the-map"), []);
@@ -14,7 +14,7 @@ export function NotFoundPage() {
       <h1 className="text-2xl font-black tracking-wide uppercase">You've wandered off the map</h1>
       <p className="max-w-md text-muted-foreground">This page doesn't exist. Head back to the safe room before something with too many teeth notices you.</p>
       <Button asChild>
-        <Link to="/">{say("Back to the {party}")}</Link>
+        <Link to="/">{fill("Back to the {party}")}</Link>
       </Button>
     </div>
   );

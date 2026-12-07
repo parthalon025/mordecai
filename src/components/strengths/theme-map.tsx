@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { Avatar } from "@/components/strengths/primitives";
 import { cn } from "@/lib/utils";
 import { BAND_LABEL, DOMAINS, DOMAIN_STYLE, DOMAIN_THEMES, bandOf, cellClass, personHref, type Band, type Person } from "@/lib/roster";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 // Gallup-style team grid: one row per person, all 34 themes grouped by domain,
 // each cell showing that person's rank and shaded by rank band.
@@ -36,11 +36,11 @@ export function ThemeMap({ people }: { people: Person[] }) {
         className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring"
       >
         <table className="w-max border-separate border-spacing-[3px] p-3 text-xs">
-          <caption className="sr-only">{say("CliftonStrengths rank of every theme for each {crawler}, grouped by domain")}</caption>
+          <caption className="sr-only">{fill("CliftonStrengths rank of every theme for each {crawler}, grouped by domain")}</caption>
           <thead>
             <tr>
               <th scope="col" rowSpan={2} className="sticky left-0 z-10 min-w-40 bg-card text-left align-bottom text-sm font-medium">
-                {say("{Crawler}")}
+                {fill("{Crawler}")}
               </th>
               {DOMAINS.map((d) => (
                 <th

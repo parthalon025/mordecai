@@ -28,7 +28,7 @@ import { THEME_GUIDE } from "@/lib/theme-guide";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/components/strengths/disclosure";
 import { isNatural } from "@/lib/ranks";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 /* ---------- Their report (personal text from an All 34 import) ---------- */
 
@@ -161,7 +161,7 @@ export function ManagerLens({ person, roster }: { person: Person; roster: Roster
           <AddProfileButton defaultName={me.data.displayName} label="Add my profile" size="sm" />
         </div>
       ) : mine.name === person.name ? (
-        <p className="text-sm">{say("This is your profile. Open {a crawler} to see how you work together.")}</p>
+        <p className="text-sm">{fill("This is your profile. Open {crawler:a} to see how you work together.")}</p>
       ) : (
         view && (
           <div className="space-y-3 text-sm">
@@ -260,14 +260,14 @@ function buildPrep(
 
   const focus: PrepSection["lines"] = [{ label: `Style: ${style}`, text: `${why} ${STYLE_HOW[style]}` }];
   if (plan?.goal) {
-    focus.push({ label: say("{Quest}"), text: `${plan.goal} (${STATUS_LABEL[plan.status]}${plan.checkIn ? `, check-in ${formatDate(plan.checkIn, "MMM d")}` : ""}${overdue ? ", overdue" : ""})` });
+    focus.push({ label: fill("{Quest}"), text: `${plan.goal} (${STATUS_LABEL[plan.status]}${plan.checkIn ? `, check-in ${formatDate(plan.checkIn, "MMM d")}` : ""}${overdue ? ", overdue" : ""})` });
     if (plan.keyResult) focus.push({ label: "Key result", text: plan.keyResult });
   } else {
-    focus.push({ label: say("{Quest}"), text: "None yet. Agree one goal they'll lead with a top theme." });
+    focus.push({ label: fill("{Quest}"), text: "None yet. Agree one goal they'll lead with a top theme." });
   }
   const alliances = roster.pairingHistory.filter((h) => h.status === "active" && h.names.includes(person.name));
   if (alliances.length) {
-    focus.push({ label: say("{Alliances}"), text: alliances.map((a) => a.names.filter((n) => n !== person.name).join(", ")).join("; ") });
+    focus.push({ label: fill("{Alliance:many}"), text: alliances.map((a) => a.names.filter((n) => n !== person.name).join(", ")).join("; ") });
   }
   if (extra?.flex) focus.push({ label: "Flex", text: extra.flex });
 
@@ -338,7 +338,7 @@ function PrepFollowUps({ name }: { name: string }) {
         ))}
         {last?.quest && (
           <li>
-            <span className="font-semibold">{say("{Quest} last time (")}{formatDate(last.date, "MMM d")}): </span>
+            <span className="font-semibold">{fill("{Quest} last time (")}{formatDate(last.date, "MMM d")}): </span>
             {last.quest}
           </li>
         )}
@@ -357,7 +357,7 @@ function PrepFollowUps({ name }: { name: string }) {
         {topics.length > 0 && (
           <li>
             <span className="font-semibold">Comes up often: </span>
-            {topics.map((t) => say(`${t.word} (${t.notes} {duels})`)).join(", ")}. Ask what's changed.
+            {topics.map((t) => fill`${t.word} (${t.notes} {duel:many})`).join(", ")}. Ask what's changed.
           </li>
         )}
         {strain.length > 0 && (
@@ -369,7 +369,7 @@ function PrepFollowUps({ name }: { name: string }) {
         {cal && (
           <li>
             <span className="font-semibold">From your calendar: </span>
-            {cal.next ? say(`next {duel} ${formatDate(cal.next, "EEE, MMM d · h:mm a")}`) : say("no {duel} booked in the next two weeks")}
+            {cal.next ? fill`next {duel} ${formatDate(cal.next, "EEE, MMM d · h:mm a")}` : fill("no {duel} booked in the next two weeks")}
             {cal.count60 ? `; ${cal.count60} in the last 60 days${cadencePhrase(cal.cadenceDays) ? `, ${cadencePhrase(cal.cadenceDays)}` : ""}` : ""}.
           </li>
         )}
@@ -419,7 +419,7 @@ export function OneOnOnePrep({
     lines: lead.map((l) => ({ ...(under(l.line) ? { label: under(l.line) } : {}), text: l.text })),
   });
   const when = nextDuel
-    ? say(`Next {duel} ${formatDate(nextDuel, "EEE, MMM d · h:mm a")}`)
+    ? fill`Next {duel} ${formatDate(nextDuel, "EEE, MMM d · h:mm a")}`
     : plan?.checkIn && plan.status !== "done"
       ? `${checkInPhrase(plan)} ${formatDate(plan.checkIn, "EEE, MMM d")}`
       : `Prepared ${formatDate(todayIso(), "EEE, MMM d")}`;
@@ -430,20 +430,20 @@ export function OneOnOnePrep({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
         <h2 id="prep-heading" className="flex items-center gap-2 text-base font-semibold">
           <Lightbulb aria-hidden="true" className="size-4 text-primary" />
-          {say("{Duel+ prep}")}{" "}<span className="font-normal text-muted-foreground">· {when}</span>
+          {fill("{Duel prep:plain}")}{" "}<span className="font-normal text-muted-foreground">· {when}</span>
         </h2>
         <div className="flex flex-wrap items-start gap-2" data-pdf-exclude>
-          <PdfExportButton targetRef={ref} fileName={say(`{Duel} prep (1-1) ${person.name}`)}>
+          <PdfExportButton targetRef={ref} fileName={fill`{Duel} prep (1-1) ${person.name}`}>
             Download prep
           </PdfExportButton>
           {me.data?.mail && (
             <EmailButton
               label="Email to me"
               draft={{
-                title: say(`Email yourself the {duel+ prep} for ${first}`),
+                title: fill`Email yourself the {duel prep:plain} for ${first}`,
                 description: "Goes to your own inbox",
                 defaultTo: me.data.mail,
-                defaultSubject: say(`{Duel+ prep}: ${person.name}`),
+                defaultSubject: fill`{Duel prep:plain}: ${person.name}`,
                 defaultNote: "",
                 buildHtml: (note) => prepEmailHtml(person.name, when, sections, note),
               }}
@@ -452,7 +452,7 @@ export function OneOnOnePrep({
         </div>
       </div>
       <div ref={ref} className="grid gap-x-8 gap-y-5 bg-card p-4 md:grid-cols-2">
-        <p className="sr-only">{say("{Duel+ prep} for")}{" "}{person.name}</p>
+        <p className="sr-only">{fill("{Duel prep:plain} for")}{" "}{person.name}</p>
         {sections.map((s) => (
           <div key={s.title}>
             <h3 className="mb-1.5 font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">{s.title}</h3>

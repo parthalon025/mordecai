@@ -3,7 +3,7 @@ import { questLeadTheme, type Claim, type Claims, type ClaimStatus, type LootBox
 import { todayIso } from "@/lib/development";
 import { personHref, type Roster } from "@/lib/roster";
 import type { QuestDraft } from "@/lib/store";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 // What claiming or tossing a Loot box does, and the note shown with it: the
 // System's voice while Dungeon extras are on, plain words otherwise. The
@@ -39,30 +39,30 @@ export function claimStep(box: LootBox, roster: Roster | undefined, voice: boole
   if (box.kind === "alliance" && box.about.length === 2) {
     const [a, b] = box.about as [string, string];
     const already = (roster?.pairingHistory ?? []).some((h) => h.status === "active" && pairKey(h.names) === pairKey([a, b]));
-    if (already) return { kind: "already-allies", note: { title: "Already allies", description: voice ? alreadyAlliesLine(box.id) : say(`${a} and ${b} have an active {alliance}.`) } };
+    if (already) return { kind: "already-allies", note: { title: "Already allies", description: voice ? alreadyAlliesLine(box.id) : fill`${a} and ${b} have an active {alliance}.` } };
     return {
       kind: "ally",
       a,
       b,
-      formed: { title: say("{Alliance} formed"), description: voice ? claimLine(box) : `${a} and ${b}` },
-      failed: say("Couldn't save the {alliance} to OneDrive. Try again."),
+      formed: { title: fill("{Alliance} formed"), description: voice ? claimLine(box) : `${a} and ${b}` },
+      failed: fill("Couldn't save the {alliance} to OneDrive. Try again."),
     };
   }
-  return { kind: "claim", note: { title: say("{LootBox} claimed"), description: voice ? claimLine(box) : box.title } };
+  return { kind: "claim", note: { title: fill("{LootBox} claimed"), description: voice ? claimLine(box) : box.title } };
 }
 
 export function tossNote(box: LootBox, voice: boolean): LootNote {
-  return { title: say("{LootBox} tossed"), description: voice ? tossLine(box) : box.title };
+  return { title: fill("{LootBox} tossed"), description: voice ? tossLine(box) : box.title };
 }
 
 /** Shown when a toss is undone; only the System says anything. */
 export function restoreNote(box: LootBox, voice: boolean): LootNote | null {
-  return voice ? { title: say("{LootBox} restored"), description: undoLine(box) } : null;
+  return voice ? { title: fill("{LootBox} restored"), description: undoLine(box) } : null;
 }
 
 /** Shown when a Quest started from a box is saved; only the System says anything. */
 export function questNote(box: LootBox, voice: boolean): LootNote | null {
-  return voice ? { title: say("{Quest} accepted"), description: claimLine(box) } : null;
+  return voice ? { title: fill("{Quest} accepted"), description: claimLine(box) } : null;
 }
 
 /** A claim or toss, dated today. */

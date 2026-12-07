@@ -11,7 +11,7 @@ import { DOMAINS, DOMAIN_STYLE, DOMAIN_THEMES, domainCounts, firstName, personHr
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { coopRoles } from "@/lib/roles";
 import { cn } from "@/lib/utils";
-import { say } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 const NO_STAGE = "__none";
 
@@ -119,7 +119,7 @@ export function TeamInsights({ people }: { people: Person[] }) {
   return (
     <section aria-labelledby="insights-heading" className="rounded-xl border bg-card p-4">
       <h2 id="insights-heading" className="mb-3 text-base font-semibold">
-        {say("{Party} insights")}
+        {fill("{Party} insights")}
       </h2>
       <TeamStagePanel people={people} />
       <div className="mt-4 grid gap-6 md:grid-cols-2">
@@ -151,9 +151,9 @@ export function TeamInsights({ people }: { people: Person[] }) {
 
         <Block icon={Layers} title="Overused strengths">
           {data.n < 2 ? (
-            <p className="text-sm">{say("Needs at least two {crawlers}.")}</p>
+            <p className="text-sm">{fill("Needs at least two {crawler:many}.")}</p>
           ) : data.overlaps.length === 0 ? (
-            <p className="text-sm">{say("No theme is shared by half the {party} or more; there's good variety.")}</p>
+            <p className="text-sm">{fill("No theme is shared by half the {party} or more; there's good variety.")}</p>
           ) : (
             <ul className="space-y-2 text-sm">
               {data.overlaps.map((o) => (
@@ -179,7 +179,7 @@ export function TeamInsights({ people }: { people: Person[] }) {
 
         <Block icon={Flame} title="Under pressure">
           {data.pressured.length === 0 ? (
-            <p className="text-sm">{say("No single domain dominates; watch each person's own signs in their {duel+ prep}.")}</p>
+            <p className="text-sm">{fill("No single domain dominates; watch each person's own signs in their {duel prep:plain}.")}</p>
           ) : (
             <ul className="space-y-2 text-sm">
               {data.pressured.map((d) => (
@@ -208,8 +208,8 @@ function Teaming({ share, stage, n, people }: { share: Record<Domain, number>; s
   const stageLabel = STAGES.find((s) => s.id === stage)?.label.toLowerCase();
   return (
     <div className="mt-5 border-t pt-4">
-      <Block icon={Repeat} title={say("{Coop} · Align · Act · Adapt")}>
-        <p className="mb-2 text-xs text-muted-foreground">{say("How the {party} works together, from its strengths mix and stage.")}</p>
+      <Block icon={Repeat} title={fill("{Coop} · Align · Act · Adapt")}>
+        <p className="mb-2 text-xs text-muted-foreground">{fill("How the {party} works together, from its strengths mix and stage.")}</p>
         <ol className="grid gap-3 md:grid-cols-3">
           {TEAMING.map((t) => (
             <li key={t.id} className={cn("rounded-lg border p-3", focus === t.id && "border-primary/60 bg-primary/5")}>
