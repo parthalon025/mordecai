@@ -10,6 +10,7 @@ import { Avatar } from "@/components/strengths/primitives";
 import { EmailButton } from "@/components/strengths/share-actions";
 import { useMe } from "@/hooks/use-directory";
 import { useScopeStage, useTerms } from "@/hooks/use-guilds";
+import { fill } from "@/lib/skin";
 import { useKnowledge } from "@/hooks/use-knowledge";
 import { useDuels } from "@/hooks/use-duels";
 import { localDay } from "@/lib/this-week";
@@ -173,7 +174,7 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
 
       <div className="mt-4 border-t pt-3">
         <h3 className="text-sm font-semibold">Leadership principles in this {party}</h3>
-        <p className="text-xs text-muted-foreground">{Party} composition: each practice, and the crawlers whose strengths tend to carry it.</p>
+        <p className="text-xs text-muted-foreground">{Party} composition: each practice, and the {fill("{crawler:many}")} whose strengths tend to carry it.</p>
         <div
           className="mt-2 flex h-2.5 overflow-hidden rounded-full bg-muted"
           role="img"
@@ -207,7 +208,7 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
             ))}
           </ul>
         )}
-        {partial && <p className="mt-1 text-xs text-muted-foreground">Based on the top themes on file; crawlers with partial reports may carry more of these.</p>}
+        {partial && <p className="mt-1 text-xs text-muted-foreground">{fill("Based on the top themes on file; {crawler:many} with partial reports may carry more of these.")}</p>}
       </div>
     </Disclosure>
   );

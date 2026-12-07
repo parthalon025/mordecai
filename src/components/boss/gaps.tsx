@@ -19,8 +19,8 @@ import { personHref, type Person } from "@/lib/roster";
 import { todayIso } from "@/lib/development";
 import { CATEGORY_LABEL } from "@/lib/boss-content";
 import { GROWTH_RANGE, NATURAL_LABEL } from "@/lib/ranks";
-import { fromSkin } from "@/lib/skin";
-import { W, glossed, w } from "@/lib/boss-words";
+import { fromSkin, glossed } from "@/lib/skin";
+import { W, w } from "@/lib/boss-words";
 
 const ZONE_NOTE: Record<GapRow["zone"], string> = fromSkin(() => ({
   "Critical gap": `The work calls on it often and few ${w("crawler", true)} have it in their Top 5.`,
@@ -82,7 +82,7 @@ function PlanCard({ g, people }: { g: GapPlan; people: Person[] }) {
       </div>
       {g.needFullReport.length > 0 && <p className="text-xs text-muted-foreground">All 34 report needed: {g.needFullReport.join(", ")}.</p>}
       <p>
-        <span className="font-medium">{glossed("battle", "meeting")} exercise: </span>
+        <span className="font-medium">{glossed("battle", W("battle"), "meeting")} exercise: </span>
         {g.battle}
       </p>
     </li>

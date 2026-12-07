@@ -8,7 +8,8 @@ import { DOMAINS, THEME_DOMAIN, type Domain } from "@/lib/roster";
 import { MERGE, legacyPlan, walk, type RaidTree } from "@/lib/raid-tree";
 import { APPROACH_IDS, type ApproachId } from "@/lib/boss-types";
 import type { RawResponse, ReactionSet, Room, Session, SessionStatus, VoteWindow } from "@/lib/boss-types";
-import { W, count as countOf, isPlainWord, lw, w } from "@/lib/boss-words";
+import { W, count as countOf, lw, w } from "@/lib/boss-words";
+import { isPlainWord } from "@/lib/skin";
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 

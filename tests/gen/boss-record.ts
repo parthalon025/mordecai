@@ -5,7 +5,7 @@ import { dominantDomains } from "@/lib/theme-parse";
 import * as E from "@/lib/boss-engine";
 import * as R from "@/lib/boss-record";
 import type { CountedLoadout, Room, Session } from "@/lib/boss-types";
-import { skinLiteral, dungeonTexts } from "./lib/skins";
+import { bySkin, dungeonTexts } from "./lib/skin";
 
 const THEMES = E.ALL_THEMES;
 let fails = 0, checks = 0;
@@ -45,7 +45,7 @@ ok(rec0.matchedRoom.count === 1, "worked example: #1 matched the room");
 ok(rec0.brings.includes("Restorative"), `worked example: brings Restorative (${rec0.brings})`);
 ok(rec0.approaches.Executing === 1, "approach domain from the hidden domain");
 ok(rec0.want.length === 1 && rec0.want[0].want === 5, "want series");
-ok(skinLiteral({ dungeon: /changed your loadout/, plain: /changed your top-3 vote/ }).test(R.duelQuestions(rec0)[0] ?? ""), "question for a change");
+ok(bySkin({ dungeon: /changed your loadout/, plain: /changed your top-3 vote/ }).test(R.duelQuestions(rec0)[0] ?? ""), "question for a change");
 ok(/The room picked Restorative for "Room g"; you picked Command/.test(R.duelQuestions(R.crawlerRecord("v4@x", [g], undefined))[0] ?? ""), "question when #1 differs");
 ok(R.recordSummary(rec0).startsWith("1 Session (early read)."), `summary (${R.recordSummary(rec0)})`);
 
@@ -82,7 +82,7 @@ for (let iter = 0; iter < 1500; iter++) {
   }
   if (n > 2) {
     ok(R.bossLogItems(group[2].name, sessions).some((l) => l.title.startsWith("Mentoring ")), "mentor sees Mentoring");
-    ok(R.bossLogItems(group[1].name, sessions).some((l) => l.title === skinLiteral({ dungeon: "Stretch", plain: "Stretch assignment" }) && /Mentor:/.test(l.detail)), "learner sees Stretch with Mentor");
+    ok(R.bossLogItems(group[1].name, sessions).some((l) => l.title === bySkin({ dungeon: "Stretch", plain: "Stretch assignment" }) && /Mentor:/.test(l.detail)), "learner sees Stretch with Mentor");
   }
   ok(R.bossLogItems(group[0].name, sessions).some((l) => l.title === "Chosen as Lead") && R.bossLogItems(group[0].name, sessions).some((l) => l.title.startsWith("Outcome:")), "lead and outcome entries");
   ok(R.crawlerRecord("guest@x", sessions, undefined).sessions.length === 0, "guests have no record");
@@ -105,9 +105,9 @@ for (let iter = 0; iter < 1500; iter++) {
 }
 for (const p of ["specialist", "lead", "guide", "crossroads"] as const) for (const role of ["lead", "support", "stretch"] as const) {
   const t = R.pathFit(p, role, true);
-  ok(!t || (skinLiteral({ dungeon: /^(Fits their path|At a crossroads)/, plain: /^(Fits their career direction|At a crossroads)/ }).test(t) && t.endsWith(".")), `path fit copy ${p}/${role}`);
+  ok(!t || (bySkin({ dungeon: /^(Fits their path|At a crossroads)/, plain: /^(Fits their career direction|At a crossroads)/ }).test(t) && t.endsWith(".")), `path fit copy ${p}/${role}`);
 }
-const PATH_NAME = skinLiteral({ dungeon: { lead: "(Leader)", guide: "(Guide)" }, plain: { lead: "(Informal leader)", guide: "(People manager)" } });
+const PATH_NAME = bySkin({ dungeon: { lead: "(Leader)", guide: "(Guide)" }, plain: { lead: "(Informal leader)", guide: "(People manager)" } });
 ok(R.pathFit("lead", "lead", false).includes(PATH_NAME.lead) && R.pathFit("guide", "mentor", false).includes(PATH_NAME.guide) && R.pathFit("guide", "support", true).includes(PATH_NAME.guide), "path names");
 ok(R.pathFit("guide", "stretch", false) === "" && R.pathFit("lead", "support", true) === "", "path notes land on the right role");
 // A tie for the room's #1 counts as a match and asks no "differed" question.

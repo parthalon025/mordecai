@@ -199,6 +199,59 @@ export function pairName(game: string, plain: string): string {
   return plain.toLowerCase() === game.toLowerCase() ? game : `${game} (${plain.charAt(0).toLowerCase()}${plain.slice(1)})`;
 }
 
+const PLACEHOLDER = /\{([A-Za-z0-9]+)(?::([a-z,]+))?\}/g;
+
+/**
+ * Prose written once, in the Skin's words: each {term} placeholder becomes the Skin's word for that
+ * glossary term. {crawler} is the word mid-sentence and {Crawler} starts a sentence; after a colon,
+ * "many" gives the plural, "plain" adds the plain word in parentheses (Dungeon's "duel (1:1)"), "a"
+ * puts "a" or "an" ahead of it ({Crawler:a} starts a sentence: "A crawler"), and "own" makes it
+ * possessive ({crawler:many,own}: "crawlers'", "people's"). An unknown term throws: a placeholder is
+ * never shown. As a tag (fill`Ask each {crawler} about ${goal}.`) it fills
+ * only the text written here, never a value put into it: names and notes are never read as placeholders.
+ */
+export function fill(text: string, skin?: Skin): string;
+export function fill(text: TemplateStringsArray, ...values: unknown[]): string;
+export function fill(text: string | TemplateStringsArray, ...rest: unknown[]): string {
+  if (typeof text !== "string") return text.reduce((out, s, i) => out + fillText(s, activeSkin()) + (i < rest.length ? String(rest[i]) : ""), "");
+  return fillText(text, (rest[0] as Skin | undefined) ?? activeSkin());
+}
+
+function fillText(text: string, skin: Skin): string {
+  return text.replace(PLACEHOLDER, (_, name: string, mods = "") => {
+    const term = (name.charAt(0).toLowerCase() + name.slice(1)) as TermId;
+    if (!(term in skin.words)) throw new Error(`No glossary term "${name}" to fill in: ${text}`);
+    const opts = mods.split(",");
+    const a = opts.includes("a");
+    const w = word(term, { many: opts.includes("many"), plain: opts.includes("plain"), lower: a || name === term }, skin);
+    const own = opts.includes("own") ? `${w}${w.endsWith("s") ? "'" : "'s"}` : w;
+    if (!a) return own;
+    const article = /^[aeiou]/i.test(w) ? "an" : "a";
+    return `${name === term ? article : article.charAt(0).toUpperCase() + article.slice(1)} ${own}`;
+  });
+}
+
+/** Every string in a list or record of prose, filled in (see fill). */
+export function fillAll<T>(o: T, skin: Skin = activeSkin()): T {
+  if (typeof o === "string") return fill(o, skin) as T;
+  if (Array.isArray(o)) return o.map((x) => fillAll(x, skin)) as T;
+  if (o && typeof o === "object") return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fillAll(v, skin)])) as T;
+  return o;
+}
+
+/**
+ * A label that says what a game word means, where the Skin's word needs it: "Buff (at their best)"
+ * in Dungeon, "At its best" in Plain, whose word already says it.
+ */
+export function glossed(term: TermId, text: string, gloss: string, skin: Skin = activeSkin()): string {
+  return isPlainWord(term, skin) ? text : `${text} (${gloss})`;
+}
+
+/** True when the Skin's word for this term is Plain's own, so a gloss that explains it would repeat it. */
+export function isPlainWord(term: TermId, skin: Skin = activeSkin()): boolean {
+  return skin.words[term].one === PLAIN_WORDS[term].one;
+}
+
 /** "Duel", "Duels", "duel (1:1)", "Battles (meetings)". */
 export function word(term: TermId, opts: WordOptions = {}, skin: Skin = activeSkin()): string {
   const w = skin.words[term];

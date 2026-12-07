@@ -9,6 +9,7 @@ import { useMe } from "@/hooks/use-directory";
 import { sheetEmailHtml, type PrepSection } from "@/lib/email";
 import { personHref, type Person } from "@/lib/roster";
 import { depthLabel } from "@/lib/knowledge";
+import { fill } from "@/lib/skin";
 
 // Building blocks shared by the Tactics tools.
 
@@ -32,7 +33,7 @@ export function PersonPicker({
       <Label htmlFor={id}>{label}</Label>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger id={id} className="w-60">
-          <SelectValue placeholder="Choose a crawler" />
+          <SelectValue placeholder={fill("Choose {crawler:a}")} />
         </SelectTrigger>
         <SelectContent>
           {people

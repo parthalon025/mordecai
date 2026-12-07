@@ -10,7 +10,8 @@ import { Switch } from "@/components/ui/switch";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import type { Room } from "@/lib/boss-types";
-import { W, glossed, w } from "@/lib/boss-words";
+import { W, w } from "@/lib/boss-words";
+import { glossed } from "@/lib/skin";
 import { focusCard, useFocusProps } from "@/lib/focus-mode";
 import { fetchRaidTrees, saveLockedRaid, saveRaidTree } from "@/lib/raid-store";
 import {
@@ -227,7 +228,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
       </>
     ),
     merge: (
-      <Card id="raid-card-merge" title={glossed("merge", "the shared sequel")} meta="Every path meets here" issues={cardIssues("raid-card-merge")} onIssue={goTo}>
+      <Card id="raid-card-merge" title={glossed("merge", W("merge"), "the shared sequel")} meta="Every path meets here" issues={cardIssues("raid-card-merge")} onIssue={goTo}>
         <SourcePicker label={`${W("merge")} arrives as`} value={tree.merge.source} onChange={(source) => setDraft({ ...draft, merge: { ...draft.merge, source } })} disabled={locked} />
         <Field label={`${W("merge")} text`} value={tree.merge.text} rows={3} onChange={(text) => setDraft({ ...draft, merge: { ...draft.merge, text } })} disabled={locked} />
       </Card>

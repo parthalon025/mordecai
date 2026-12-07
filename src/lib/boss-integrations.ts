@@ -7,7 +7,8 @@ import { CATEGORY_LABEL } from "@/lib/boss-content";
 import { readinessNudges } from "@/lib/boss-record";
 import { rerunDue, top5, type Bestiary, type GapPlan, type GapRow } from "@/lib/boss-engine";
 import type { Room, RoomCategory, Session } from "@/lib/boss-types";
-import { W, count, glossed, lw, w } from "@/lib/boss-words";
+import { W, count, lw, w } from "@/lib/boss-words";
+import { glossed } from "@/lib/skin";
 
 // How Boss Rooms shows up across Mordecai: This week, Lead this week, the
 // character sheet and Connect prep. Pure functions over plain data.
@@ -44,7 +45,7 @@ export function bossMoves(sessions: Session[], plan: GapPlan[], inScope: (name: 
   const care: string[] = [];
   const recent = [...sessions].filter((s) => s.decisions.some((d) => d.role === "lead" && inScope(d.name))).sort((a, b) => b.date.localeCompare(a.date))[0];
   const lead = recent?.decisions.find((d) => d.role === "lead");
-  if (recent && lead) model.push(`Ask ${firstName(lead.name)} to narrate how they'd lead "${recent.room.title}" in your next ${glossed("battle", "meeting")}, so others can learn the approach.`);
+  if (recent && lead) model.push(`Ask ${firstName(lead.name)} to narrate how they'd lead "${recent.room.title}" in your next ${glossed("battle", W("battle"), "meeting")}, so others can learn the approach.`);
   const g = plan.find((x) => x.mentors.length && x.learners.some((l) => inScope(l.name)));
   if (g) coach.push(`Pair ${firstName(g.mentors[0])} with ${firstName(g.learners.find((l) => inScope(l.name))!.name)} on real work that calls on ${g.theme}, a critical gap.`);
   else if (plan[0]) model.push(`Model ${plan[0].theme} yourself this week: it's a critical gap with no natural mentor in view.`);

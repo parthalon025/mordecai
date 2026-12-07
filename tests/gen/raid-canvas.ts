@@ -3,7 +3,7 @@
 import OWNER from "./lib/fixtures/example-raid-escalation-x1.0.json";
 import { importRaid, validate, walk, MERGE, type RaidTree } from "@/lib/raid-tree";
 import { canvasColumns, canvasLayout, lineTargets, connect, stackTree, playedIds, type StackNode } from "@/lib/raid-canvas";
-import { dungeonTexts } from "./lib/skins";
+import { dungeonTexts } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };

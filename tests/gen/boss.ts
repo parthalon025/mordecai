@@ -4,7 +4,7 @@ import { DOMAINS, THEME_DOMAIN, type Domain, type Person, type RankedTheme } fro
 import { dominantDomains } from "@/lib/theme-parse";
 import * as E from "@/lib/boss-engine";
 import type { CountedLoadout, RawResponse, Session, VoteWindow, Room, ApproachId } from "@/lib/boss-types";
-import { dungeonTexts } from "./lib/skins";
+import { dungeonTexts } from "./lib/skin";
 
 const THEMES = E.ALL_THEMES;
 let fails = 0, checks = 0;

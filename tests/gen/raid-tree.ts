@@ -11,7 +11,7 @@ import { blankRoom } from "@/lib/boss-room";
 import { newSession } from "@/lib/boss-session";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { APPROACH_IDS, type RaidPlan, type Room } from "@/lib/boss-types";
-import { skinLiteral, dungeonTexts } from "./lib/skins";
+import { bySkin, dungeonTexts } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -70,7 +70,7 @@ for (const [rule, mut, sev, names] of MUTATIONS) {
   const o = owner(); o.reactions[0].normal = ""; o.counteractions[0].goesTo = "";
   const msgs = importRaid(JSON.stringify(o)).errors.issues.map((i) => i.message);
   ok(dungeonTexts(msgs, "import messages").length === 0, `no dungeon word in Plain: ${dungeonTexts(msgs, "import messages").slice(0, 2)}`);
-  ok(msgs.includes(skinLiteral({ dungeon: "Reaction R1: Normal is empty. Fill it in.", plain: "Reaction R1: Standard is empty. Fill it in." })) && msgs.includes("Option C1E: Goes to is empty. Fill it in."), `messages name the card, not the path: ${msgs}`);
+  ok(msgs.includes(bySkin({ dungeon: "Reaction R1: Normal is empty. Fill it in.", plain: "Reaction R1: Standard is empty. Fill it in." })) && msgs.includes("Option C1E: Goes to is empty. Fill it in."), `messages name the card, not the path: ${msgs}`);
 }
 ok(rulesOf(OWNER_TEXT, "warning") === "", "the owner's Raid has no warnings");
 {

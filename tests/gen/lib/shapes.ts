@@ -7,7 +7,7 @@ import type { Knowledge } from "@/lib/knowledge";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PathId } from "@/lib/paths";
 import { foreignWords } from "./company";
-import { dungeonWord } from "./skins";
+import { dungeonWords } from "./skin";
 
 export const THEMES = Object.keys(THEME_DOMAIN);
 export const SIZES = [0, 1, 2, 3, 5, 8, 16, 40];
@@ -77,16 +77,15 @@ export function plan(person: string, i: number, extra: Partial<DevelopmentPlan> 
 const agreement = /\b1 (crawlers|people|themes|profiles|loadouts|responses|votes|panel votes|others)\b|\b(0|[2-9]|\d\d+) (crawler|person|profile|panel vote) (has|is|was)\b/;
 const bad = /undefined|NaN|null|\[object|\s{2,}| ,| \.(?!\.)|\(\s*\)|#99\b|#0\b|\bthemes? 6–[1-5]\b|^\s+$/;
 const TEAMWORD = /\b(team|teams|teammates?|team's)\b|\bTeam(?!s\b)/;
-/** Every string in a view ("" means hidden, so it passes): no undefined/NaN/[object, no stray spaces, no "team", plurals agree. */
-export function scan(o: unknown, where: string, opts: { email?: boolean; skip?: string[] } = {}): void {
+/** Every string in a view ("" means hidden, so it passes): no undefined/NaN/[object, no stray spaces, no "team", plurals agree, no dungeon word under Plain (ids hold none; unless `otherArea`: text another area writes, still to move to the Skin's words). */
+export function scan(o: unknown, where: string, opts: { email?: boolean; skip?: string[]; otherArea?: boolean } = {}): void {
   if (typeof o === "string") {
     const s = opts.email ? o.replace(/\n+/g, " ") : o;
     if (!opts.email) ok(!TEAMWORD.test(s), `team wording ${where}: "${s}"`);
     ok(!agreement.test(s), `agreement ${where}: "${s}"`);
     ok(!bad.test(s), `${where}: "${s}"`);
     ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: "${s}"`);
-    // An id ("raid", "counter-1") is no word on screen.
-    if (!/^[a-z0-9:_-]+$/.test(s)) ok(!dungeonWord(s), `a dungeon word (${dungeonWord(s)}) in Plain, in ${where}: "${s}"`);
+    if (!opts.otherArea) ok(!dungeonWords(s), `dungeon word under Plain (${dungeonWords(s)}) in ${where}: "${s}"`);
     return;
   }
   if (typeof o === "number") return ok(Number.isFinite(o), `${where}: number ${o}`);

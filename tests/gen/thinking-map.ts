@@ -7,7 +7,7 @@ import * as T from "@/lib/thinking-map";
 import { withoutWhyText } from "@/lib/boss-why";
 import type { CountedLoadout, Pressure, Room, RoomCategory, Session } from "@/lib/boss-types";
 import { CATEGORY_IDS, formIntro } from "@/lib/boss-content";
-import { skinLiteral, dungeonTexts } from "./lib/skins";
+import { bySkin, dungeonTexts } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const seen = new Set<string>();
@@ -47,7 +47,7 @@ ex[0].reasons = { [`a-2:ben@x`]: { tags: ["customer", "speed"], matches: true } 
   const all = m[0];
   ok(dungeonTexts([m, T.partyMap(ex), T.duelPrep(m)], "thinking maps").length === 0, `no dungeon word in Plain: ${dungeonTexts([m, T.partyMap(ex), T.duelPrep(m)], "thinking maps").slice(0, 2)}`);
   ok(!all.earlyRead && all.sessions === 3, "3 Sessions: not an early read");
-  ok(all.statements.some((s) => s.startsWith(skinLiteral({ dungeon: "In the last 3 rooms (Aug to Oct 2026), Ben kept their first read in 3 of 3", plain: "In the last 3 rooms (Aug to Oct 2026), Ben kept their first take in 3 of 3" }))), `kept first read: ${all.statements.join(" / ")}`);
+  ok(all.statements.some((s) => s.startsWith(bySkin({ dungeon: "In the last 3 rooms (Aug to Oct 2026), Ben kept their first read in 3 of 3", plain: "In the last 3 rooms (Aug to Oct 2026), Ben kept their first take in 3 of 3" }))), `kept first read: ${all.statements.join(" / ")}`);
   ok(all.statements.some((s) => /expected the situation to test Influencing next in 3 of 3/.test(s)), "expectations");
   ok(all.statements.some((s) => /median 4 of 5/.test(s)), "certainty");
   ok(all.statements.some((s) => /Strategic Thinking approach as most like them in 3 of 3/.test(s)), "instinct to act");
@@ -66,7 +66,7 @@ ex[0].reasons = { [`a-2:ben@x`]: { tags: ["customer", "speed"], matches: true } 
   ok(!party.statements.some((s) => /blind spot|no one picked/i.test(s)), "blind spots hidden under 5 voters");
   const deb = ex.map((s) => ({ ...s, debrief: [{ voter: "ben@x", useful: "Empathy", change: "", ref: "d1", submitted: "" }, { voter: "kim@x", useful: "Empathy", change: "", ref: "d2", submitted: "" }] }));
   const cred = T.partyMap(deb)[0].statements.join(" / ");
-  ok(skinLiteral({ dungeon: /the debrief credited Empathy most \(6 answers\); vote 2 picked Restorative most \(3 with a debrief\)/, plain: /the debrief credited Empathy most \(6 answers\); second vote picked Restorative most \(3 with a debrief\)/ }).test(cred), `credited vs picked from the debrief: ${cred}`);
+  ok(bySkin({ dungeon: /the debrief credited Empathy most \(6 answers\); vote 2 picked Restorative most \(3 with a debrief\)/, plain: /the debrief credited Empathy most \(6 answers\); second vote picked Restorative most \(3 with a debrief\)/ }).test(cred), `credited vs picked from the debrief: ${cred}`);
   ok(/reasons spread across customer \(1\) and speed \(1\)/.test(party.statements.join(" ")), `reason spread from vote 2 tags: ${party.statements.join(" / ")}`);
 }
 

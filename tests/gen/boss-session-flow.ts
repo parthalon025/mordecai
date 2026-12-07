@@ -10,7 +10,7 @@ import { blankRoom } from "@/lib/boss-room";
 import type { ApproachResult } from "@/lib/boss-engine";
 import type { ApproachId, Room, Session, SessionStatus } from "@/lib/boss-types";
 import { done, ok } from "./lib/shapes";
-import { skinLiteral, dungeonTexts } from "./lib/skins";
+import { bySkin, dungeonTexts } from "./lib/skin";
 
 const locked: RaidTree = lockTree(importRaid(JSON.stringify(OWNER)).tree!, []).tree!;
 const settings = { wantToLead: true, approachRound: true, managerVotes: false, excludeManager: true };
@@ -46,7 +46,7 @@ const ALL: SessionStatus[] = ["draft", "panel", ...LIVE, "merge", "review", "clo
 
 
 /** The words these checks expect, per Skin: literal, from the Skin word lists. */
-const T = skinLiteral({
+const T = bySkin({
   dungeon: { vote1: "Vote 1", vote2: "Vote 2", room: "Boss Room", raid: "Raid", earlyEnd: "End the Raid early: go to the Merge", toMerge: "Go to the merge phase" },
   plain: { vote1: "First vote", vote2: "Second vote", room: "Work scenario", raid: "Wargame", earlyEnd: "End the wargame early: go to the shared sequel", toMerge: "Go to the shared sequel phase" },
 });

@@ -19,7 +19,8 @@ import { useNotes } from "@/hooks/use-team-data";
 import { useAppStore } from "@/lib/store";
 import { CATEGORY_LABEL } from "@/lib/boss-content";
 import { groupName } from "@/lib/boss-session-view";
-import { W, glossed, w } from "@/lib/boss-words";
+import { W, w } from "@/lib/boss-words";
+import { glossed } from "@/lib/skin";
 import { notForReview } from "@/components/boss/hub";
 import type { Decision, Outcome, Session } from "@/lib/boss-types";
 import { achieve } from "@/lib/fun";
@@ -80,7 +81,7 @@ function OutcomeLog({ s, onSave }: { s: Session; onSave: (s: Session) => void })
                 <p role="status" className="text-xs text-amber-300">
                   {done[done.length - 1].result === "poor"
                     ? `Check ${firstName(d.name)}'s readiness and coach before the next stretch. `
-                    : `Mixed: in your next ${glossed("duel", "1:1", { lower: true })}, ask ${firstName(d.name)} what they'd change next time. `}
+                    : `Mixed: in your next ${glossed("duel", w("duel"), "1:1")}, ask ${firstName(d.name)} what they'd change next time. `}
                   <Link to={`${personHref(d.name)}#crawler-lead`} className="underline underline-offset-2">
                     Open {firstName(d.name)}'s sheet
                   </Link>

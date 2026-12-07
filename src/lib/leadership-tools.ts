@@ -1,3 +1,4 @@
+import { fill, word } from "@/lib/skin";
 // What the Tactics leadership tools show: Coaching, Decision check, Care check, Your leadership
 // and the weekly self-check. Views only render these; the rules and text live here.
 import { lastWeeks, selfCheckStreak } from "@/lib/campaign-log";
@@ -61,8 +62,8 @@ export function coachingPlan(people: Person[], name: string, purpose: CoachingPu
   const fx = me && me.name !== person.name ? flexFor(me, person, k.readiness ?? null) : null;
   const known = [
     ...briefing(k, me).lines.filter((l) => purpose !== "career" || l.label !== "Their path"),
-    ...(syn ? [{ label: "Synergy", text: `${syn.a} + ${syn.b}: ${syn.best}` }] : []),
-    ...(fx?.pulls[0] ? [{ label: "Flex", text: `Your ${fx.pulls[0].mine} and their ${fx.pulls[0].theirs}: ${fx.pulls[0].flex}` }] : []),
+    ...(syn ? [{ label: word("synergy"), text: `${syn.a} + ${syn.b}: ${syn.best}` }] : []),
+    ...(fx?.pulls[0] ? [{ label: word("flex"), text: `Your ${fx.pulls[0].mine} and their ${fx.pulls[0].theirs}: ${fx.pulls[0].flex}` }] : []),
   ];
   const ideas = reportActions(k, 3);
   const stance = STANCE[k.readiness ?? "unset"];
@@ -124,7 +125,7 @@ export function decisionPlan(people: Person[], fast: boolean) {
     steps,
     lenses: lenses(),
     sections,
-    subtitle: plural(people.length, "crawler"),
+    subtitle: plural(people.length, fill("{crawler}"), fill("{crawler:many}")),
   };
 }
 
@@ -150,13 +151,13 @@ export function careCheck(people: Person[], ctx: CareContext) {
       const duel = ctx.duels[p.name]?.last;
       const met = duel ? localDay(duel) : "";
       const l1 = met > noted ? met : noted;
-      if (!l1) cues.push("no duel (1:1) notes yet");
-      else if (daysSince(l1, today) >= 21) cues.push(`last duel (1:1) ${formatDate(l1, "MMM d")}`);
+      if (!l1) cues.push(fill("no {duel:plain} notes yet"));
+      else if (daysSince(l1, today) >= 21) cues.push(fill`last {duel:plain} ${formatDate(l1, "MMM d")}`);
       for (const s of strainCues(pn, today)) cues.push(`you wrote "${s.cue}" on ${formatDate(s.date, "MMM d")}`);
       const lr = lastDate(pn.recognitions);
       if (!lr || daysSince(lr, today) >= 30) cues.push(lr ? `last recognized ${formatDate(lr, "MMM d")}` : "not recognized yet");
       const plan = (ctx.plans ?? []).find((x) => x.person === p.name && x.status !== "done" && x.goal.trim());
-      if (plan && isOverdue(plan)) cues.push("quest check-in overdue");
+      if (plan && isOverdue(plan)) cues.push(fill("{quest} check-in overdue"));
       if (pn.readiness?.level === "struggling") cues.push("finding their goal hard");
       return { person: p, cues };
     })

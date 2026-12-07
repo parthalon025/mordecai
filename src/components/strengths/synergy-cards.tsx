@@ -5,9 +5,9 @@ import { Button } from "@/components/ui/button";
 import { allSynergies, combosFor, partyCombos, sharedSynergy, type Combo, type Synergy } from "@/lib/synergy";
 import { firstName, personHref, type Person } from "@/lib/roster";
 import { Disclosure } from "@/components/strengths/disclosure";
+import { fill, glossed, word } from "@/lib/skin";
 
-// Synergy effects in the dungeon's words: a buff (at their best), a debuff
-// (watch for) and a combo move (how to use it).
+// Synergy effects in the Skin's words: at their best, what to watch for, and how to use it.
 
 function Effects({ best, watch, use }: { best: string; watch: string; use: string }) {
   return (
@@ -15,21 +15,21 @@ function Effects({ best, watch, use }: { best: string; watch: string; use: strin
       <div>
         <dt className="inline font-medium text-emerald-700 dark:text-emerald-400">
           <Sparkles aria-hidden="true" className="mr-1 inline size-3.5" />
-          Buff (at their best):{" "}
+          {glossed("buff", word("buff"), "at their best")}:{" "}
         </dt>
         <dd className="inline">{best}</dd>
       </div>
       <div>
         <dt className="inline font-medium text-amber-700 dark:text-amber-400">
           <TriangleAlert aria-hidden="true" className="mr-1 inline size-3.5" />
-          Debuff (watch for):{" "}
+          {glossed("debuff", word("debuff"), "watch for")}:{" "}
         </dt>
         <dd className="inline text-muted-foreground">{watch}</dd>
       </div>
       <div>
         <dt className="inline font-medium text-primary">
           <Swords aria-hidden="true" className="mr-1 inline size-3.5" />
-          Combo move (how to use it):{" "}
+          {glossed("comboMove", word("comboMove"), "how to use it")}:{" "}
         </dt>
         <dd className="inline">{use}</dd>
       </div>
@@ -85,10 +85,10 @@ export function SynergiesCard({ person, party }: { person: Person; party: Person
     <section aria-labelledby="synergy-heading" className="rounded-xl border bg-card p-4">
       <h2 id="synergy-heading" className="flex items-center gap-2 text-base font-semibold">
         <Combine aria-hidden="true" className="size-4 text-primary" />
-        Synergies <span className="font-normal text-muted-foreground">· how {first}'s top themes work together</span>
+        {word("synergy", { many: true })} <span className="font-normal text-muted-foreground">· how {first}'s top themes work together</span>
       </h2>
       {all.length === 0 ? (
-        <p className="mt-2 text-sm">Synergies need at least two themes on file. Ask {first} for their report.</p>
+        <p className="mt-2 text-sm">{fill("{Synergy:many} need at least two themes on file. Ask ")}{first} for their report.</p>
       ) : (
         <>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -114,7 +114,7 @@ export function SynergiesCard({ person, party }: { person: Person; party: Person
           id="combos"
           headingLevel={3}
           className="mt-4 rounded-none border-0 border-t bg-transparent p-0 pt-3"
-          title="Alliance synergies"
+          title={word("allianceSynergy", { many: true })}
           summary={`Best with ${combos.map((c) => firstName(c.partner)).join(", ")}.`}
         >
           <p className="text-xs text-muted-foreground">Whose strengths combine best with {first}'s, one top theme each.</p>
@@ -138,7 +138,7 @@ export function PartyCombosCard({ people }: { people: Person[] }) {
     <section aria-labelledby="party-combos-heading" className="rounded-xl border bg-card p-4">
       <h2 id="party-combos-heading" className="flex items-center gap-2 text-base font-semibold">
         <Swords aria-hidden="true" className="size-4 text-primary" />
-        Party alliance synergies <span className="font-normal text-muted-foreground">· where crawlers' strengths combine best</span>
+        {fill("{Party} {allianceSynergy:many}")} <span className="font-normal text-muted-foreground">{fill("· where {crawler:many,own} strengths combine best")}</span>
       </h2>
       {combos.length > 0 && (
         <ul className="mt-3 grid gap-3 md:grid-cols-3">
@@ -149,9 +149,9 @@ export function PartyCombosCard({ people }: { people: Person[] }) {
       )}
       {shared && (
         <p className="mt-3 text-sm">
-          <span className="font-semibold">Shared synergy: </span>
-          {shared.a} + {shared.b} is the strongest pair for {shared.names.length} crawlers ({shared.names.map(firstName).join(", ")}). Expect it to shape how the
-          party works, and watch for its debuff showing up together.
+          <span className="font-semibold">{fill("Shared {synergy}: ")}</span>
+          {shared.a} + {shared.b} is the strongest pair for {shared.names.length} {fill("{crawler:many}")} ({shared.names.map(firstName).join(", ")}).{" "}
+          {fill("Expect it to shape how the {party} works, and watch for its {debuff} showing up together.")}
         </p>
       )}
     </section>

@@ -8,11 +8,12 @@ import { useScope } from "@/hooks/use-guilds";
 import { ENCOUNTER_TABS, type EncounterTabId } from "@/lib/features";
 import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
-import { W, battleKitName, glossed, isPlainWord, w } from "@/lib/boss-words";
+import { W, battleKitName, w } from "@/lib/boss-words";
+import { glossed, isPlainWord } from "@/lib/skin";
 import type { Roster } from "@/lib/roster";
 
 /** The tab names in the Skin's words: "Boss Rooms (scenario voting)" and "Battle kit (meetings)" in Dungeon. */
-const tabLabel = (id: EncounterTabId) => (id === "boss" ? glossed("bossRoom", "scenario voting", { many: true }) : battleKitName());
+const tabLabel = (id: EncounterTabId) => (id === "boss" ? glossed("bossRoom", W("bossRoom", true), "scenario voting") : battleKitName());
 
 function EncountersView({ roster }: { roster: Roster }) {
   const { guild } = useScope();

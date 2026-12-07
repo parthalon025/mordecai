@@ -1,6 +1,7 @@
 import { MERGE, walk, type RaidTree } from "@/lib/raid-tree";
 import type { ApproachId } from "@/lib/boss-types";
-import { W, glossed } from "@/lib/boss-words";
+import { W } from "@/lib/boss-words";
+import { glossed } from "@/lib/skin";
 
 // The Raid canvas: where every card, decision point (diamond) and line sits,
 // left to right (Room → Approach vote → Approaches → Turn 1 reactions →
@@ -203,6 +204,6 @@ export function stackTree(tree: RaidTree): StackNode[] {
   const approaches = tree.approaches.map((a): StackNode => ({ id: a.id, kind: "approach", label: `Approach ${a.id}`, text: a.text, children: target(a.goesTo) }));
   const roots: StackNode[] = [{ id: "room", kind: "room", label: "Room", text: tree.room.title, children: [{ id: APPROACH_VOTE, kind: "vote", label: "Decision point: Approach vote", text: "", children: approaches }] }];
   for (const r of tree.reactions) if (!shown.has(r.id)) roots.push({ ...reaction(r.id)!, label: `${r.id} (not reached)` });
-  roots.push({ id: MERGE, kind: "merge", label: glossed("merge", "shared sequel"), text: tree.merge.text, children: [] });
+  roots.push({ id: MERGE, kind: "merge", label: glossed("merge", W("merge"), "shared sequel"), text: tree.merge.text, children: [] });
   return roots;
 }

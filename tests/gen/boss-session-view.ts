@@ -8,7 +8,7 @@ import { assignResponses } from "@/lib/boss-engine";
 import { legacyPlan } from "@/lib/raid-tree";
 import type { CountedLoadout, RawResponse, Session } from "@/lib/boss-types";
 import { THEMES, done, ok, scan, shuffle } from "./lib/shapes";
-import { skinLiteral } from "./lib/skins";
+import { bySkin } from "./lib/skin";
 
 const flags = (o: Partial<CountedLoadout["flags"]> = {}) => ({ guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false, ...o });
 const raw = (i: number, why: string): RawResponse => ({ source: (["forms", "excel", "list"] as const)[i % 3]!, ref: String(100 + i), voter: `v${i}@x.com`, submitted: "2026-10-27T10:00:00Z", picks: shuffle(THEMES).slice(0, 3), why, want: null, most: null, least: null });
@@ -51,7 +51,7 @@ for (const [ri, room] of rooms.entries())
         const d = V.draftView(s, votes % 2 ? "https://forms.office.com/x" : "");
         // Known: a one-member group reads "1 crawlers in …" (kept as-is in the move to the view model; fix separately).
         scan(d, `draft${tag}`);
-        ok(d.canStart === !!(votes % 2) && d.checklist[1]!.startsWith(skinLiteral({ dungeon: `${n} crawler`, plain: n === 1 ? "1 person" : `${n} people` })), `draft checklist${tag}`);
+        ok(d.canStart === !!(votes % 2) && d.checklist[1]!.startsWith(bySkin({ dungeon: `${n} crawler`, plain: n === 1 ? "1 person" : `${n} people` })), `draft checklist${tag}`);
         ok(d.judgment === (judged.referenceType === "judgment"), `judgment flag${tag}`);
         scan(V.panelVotesText(V.panelVotes(s)), `panel${tag}`);
         scan(V.scenarioRows(s.room), `scenario${tag}`);
