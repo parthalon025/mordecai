@@ -10,7 +10,7 @@ import { todayIso } from "@/lib/development";
 import { useAppStore } from "@/lib/store";
 import { useSkin } from "@/components/strengths/skin-frame";
 import { useExtraLines } from "@/lib/fun";
-import { productName } from "@/lib/skin";
+import { fill, productName } from "@/lib/skin";
 
 /**
  * "What's new" for returning managers. Opens once per version (after the
@@ -103,7 +103,7 @@ export function WhatsNew() {
               navigate("/handbook#versions");
             }}
           >
-            Player's handbook
+            {fill("{handbook}")}
           </button>
           .
         </p>

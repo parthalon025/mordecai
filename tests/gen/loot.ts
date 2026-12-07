@@ -362,7 +362,7 @@ for (const [what, text] of shown)
   }
 // The words themselves, as each Skin writes them (GLOSSARY.md's terms and "Plain:" words).
 const pages = FEATURES.map((f) => f.page).join(", ");
-ok(pages === bySkin({ dungeon: "Party, Encounters, Guilds, Adventurers, Alliances, Tactics, Handoff guide, Footer, Company file, Player's handbook, Ask Gestalt", plain: "Org, Group exercises, Groups, People, Partnerships, Tactics, Handoff guide, Footer, Company file, Player's handbook, Ask Gestalt" }), `feature pages in the Skin's words: ${pages}`);
+ok(pages === bySkin({ dungeon: "Party, Encounters, Guilds, Adventurers, Alliances, Tactics, Handoff guide, Footer, Company file, Player's handbook, Ask Gestalt", plain: "Org, Group exercises, Groups, People, Partnerships, Tactics, Handoff guide, Footer, Company file, Handbook, Ask Gestalt" }), `feature pages in the Skin's words: ${pages}`);
 const guilds = FEATURES.find((f) => f.path === "/guilds")!;
 ok(guilds.what === bySkin({ dungeon: "Groups inside the party.", plain: "Groups inside the org." }), `a feature in the Skin's words: "${guilds.what}"`);
 const allianceKind = KIND.alliance;

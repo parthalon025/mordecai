@@ -18,7 +18,7 @@ import { fill, productName } from "@/lib/skin";
 import { useSkin } from "@/components/strengths/skin-frame";
 import { useExtraLines } from "@/lib/fun";
 
-// The player's handbook: one picture of how CliftonStrengths, Microsoft's
+// The handbook: one picture of how CliftonStrengths, Microsoft's
 // leadership principles and the dungeon fit together. Everything here is
 // generated from the same lists the rest of the app uses, so it can't drift.
 
@@ -135,7 +135,7 @@ export function HandbookPage() {
     <div className="space-y-4 p-4 lg:p-6">
       <div className={cn("flex flex-wrap items-center justify-between gap-3", STICKY_TITLE)}>
         <div>
-          <h1 className="text-xl font-black tracking-[0.12em] uppercase">Player's handbook</h1>
+          <h1 className="text-xl font-black tracking-[0.12em] uppercase">{fill("{Handbook}")}</h1>
           <p className="text-sm text-muted-foreground">
             How CliftonStrengths, your company's leadership principles and {lines?.world ?? skin.product} fit together, in one picture.
           </p>

@@ -63,6 +63,7 @@ for (const [rel, text, word] of [
   ["src/components/strengths/person-insights.tsx", "export const X = () => <dt>Flex:</dt>;\n", "Flex"],
   ["src/hooks/use-anything.ts", 'export const t = "a synergy between two themes";\n', "synergy"],
   ["src/lib/anything.ts", 'export const label = "Heroic";\n', "Heroic"],
+  ["src/pages/handbook.tsx", "export const X = () => <h1>Player's handbook</h1>;\n", "Player's handbook"],
 ]) {
   r = run({ [rel]: text });
   ok(r.code === 1 && r.out.includes(`"${word}"`), `a literal "${word}" in ${rel} is flagged (${r.out.trim()})`);

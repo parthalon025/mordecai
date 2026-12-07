@@ -8,7 +8,7 @@ import { DOMAINS } from "@/lib/roster";
 import { activeSkin, fillAll, skinFlourishes } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
-// The Player's handbook content, shared by the handbook page and Gestalt's
+// The handbook's content, shared by the handbook page and Gestalt's
 // rulebook so the two can never say different things. The company's optional
 // parts (Manager expectations, Performance conversation, Circles of impact,
 // Culture and values) appear only when its Company model has them, under its names. Text is written once
@@ -167,7 +167,7 @@ const terms = (): Term[] => [
         : `How far {lootBox:a} reaches: ${r.bronze}, ${r.silver}, ${r.gold} or ${r.legendary}, from something to know about one {crawler} to an idea for two or more {crawler:many} or the whole {party}.`)(activeSkin().labels.rarities),
     where: "On each {lootBox}",
   },
-  { term: "Version", means: "{product:own} version number. A higher number means new features; What's new catches you up on every version you missed.", where: "Footer and Player's handbook" },
+  { term: "Version", means: "{product:own} version number. A higher number means new features; What's new catches you up on every version you missed.", where: "Footer and {handbook}" },
   { term: "{Flex}", means: "How you adjust for one {crawler}, from both of your strengths: where your themes pull apart, how to talk with them, hand them work and recognize them.", where: "You and them, on each {crawler}; Your leadership" },
   {
     term: "Strongest principle",

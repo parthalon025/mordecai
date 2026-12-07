@@ -63,6 +63,7 @@ export const PLAIN_WORDS = {
   rarity: { one: "Reach", many: "Reach" },
   theSystem: { one: "The announcer", many: "The announcers" },
   dungeonExtras: { one: "Fun extras", many: "Fun extras" },
+  handbook: { one: "Handbook", many: "Handbooks" },
   private: { one: "Private", many: "Private" },
   presentingMode: { one: "Presenting mode", many: "Presenting mode" },
   focusMode: { one: "Focus mode", many: "Focus mode" },

@@ -62,6 +62,7 @@ export const DUNGEON_WORDS: Record<TermId, Word> = {
   rarity: { one: "Rarity", many: "Rarities" },
   theSystem: { one: "The Herald", many: "The Herald" },
   dungeonExtras: { one: "Dungeon extras", many: "Dungeon extras" },
+  handbook: { one: "Player's handbook", many: "Player's handbooks", proper: true },
   private: { one: "Private", many: "Private" },
   presentingMode: { one: "Presenting mode", many: "Presenting mode" },
   focusMode: { one: "Focus mode", many: "Focus mode" },

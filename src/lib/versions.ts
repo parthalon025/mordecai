@@ -371,7 +371,7 @@ const RELEASE_TEXT: Release[] = [
         to: "/tactics",
       },
       {
-        title: "Player's handbook",
+        title: "{Handbook}",
         text: "The {campaign} loop, how the rules stack and a glossary of every term, in one place.",
         to: "/handbook",
       },

@@ -78,6 +78,8 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   check(/People/.test(stats) && /Active growth goals/.test(stats) && !/Adventurers|quests/i.test(stats), `its counts use Plain words (${stats.replace(/\s+/g, " ")})`);
   check(await app.getByRole("heading", { name: "Growth goal log" }).isVisible(), "the Quest log is the Growth goal log");
   check(!(await app.getByRole("heading", { name: "Party overview" }).count()), "no Party overview heading left");
+  const footer = app.getByRole("contentinfo");
+  check(await footer.getByRole("link", { name: "Handbook", exact: true }).isVisible() && !/Player's handbook/.test(await footer.innerText()), "the footer's handbook link is Plain's Handbook");
 
   // Look: light, with Plain's primary.
   l = await look(page);

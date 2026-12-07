@@ -25,9 +25,9 @@ const DEBRIEF = "SECRET-DEBRIEF-TEXT";
 const ID = "bs-e2e-read";
 
 /** Seeds a closed Raid Session (played 120 days ago) before the app reads Boss Rooms, then routes inside the app. */
-async function openSession(open, route, viewport) {
+async function openSession(open, route, viewport, S) {
   const r = await open("?bossRaid=1&route=handbook", viewport ? { viewport } : {});
-  await r.app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: 45000 });
+  await r.app.getByRole("heading", { name: S.handbook, level: 1 }).waitFor({ timeout: 45000 });
   await r.page.evaluate(([R, S, id, voters, v1, v2, mosts, why, debrief, names, playedOn]) => {
     const rooms = JSON.parse(window.__e2e.files.get(R).content);
     const room = rooms.rooms[0];
@@ -79,8 +79,8 @@ const ex = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/examples/exampl
 let r;
 
 await step("Party read: Export Party read saves a totals-only packet with no names, Adventurer IDs or why text", async () => {
-  r = await openSession(open, `boss/${ID}`);
-  if (!r) r = await openSession(open, `boss/${ID}`);
+  r = await openSession(open, `boss/${ID}`, undefined, S);
+  if (!r) r = await openSession(open, `boss/${ID}`, undefined, S);
   const { app, page } = r;
   const panel = app.getByRole("region", { name: S.partyRead });
   await panel.waitFor({ timeout: 45000 });
@@ -97,7 +97,7 @@ await step("Party read: Export Party read saves a totals-only packet with no nam
 });
 
 await step("Party read: Draft next vignette copies the x1.1 brief with the packet, the Raid rules and the schema", async () => {
-  if (!r) r = await openSession(open, `boss/${ID}`);
+  if (!r) r = await openSession(open, `boss/${ID}`, undefined, S);
   const { app, page } = r;
   const panel = app.getByRole("region", { name: S.partyRead });
   await catchClipboard(page);
@@ -110,7 +110,7 @@ await step("Party read: Draft next vignette copies the x1.1 brief with the packe
 });
 
 await step("Party read: marking the anchor room stops Draft next vignette while it is due", async () => {
-  if (!r) r = await openSession(open, `boss/${ID}`);
+  if (!r) r = await openSession(open, `boss/${ID}`, undefined, S);
   const { app, page } = r;
   const panel = app.getByRole("region", { name: S.partyRead });
   await panel.getByRole("checkbox", { name: S.anchor }).click();
@@ -123,7 +123,7 @@ await step("Party read: marking the anchor room stops Draft next vignette while 
 });
 
 await step("Party read: a pasted next vignette arrives as an unlocked draft Raid in the Library", async () => {
-  if (!r) r = await openSession(open, `boss/${ID}`);
+  if (!r) r = await openSession(open, `boss/${ID}`, undefined, S);
   const { app, page } = r;
   const panel = app.getByRole("region", { name: S.partyRead });
   const next = { ...ex, room: { ...ex.room, title: "Next vignette from the Party read" } };
@@ -139,7 +139,7 @@ await step("Party read: a pasted next vignette arrives as an unlocked draft Raid
 
 await step("Party read: the panel works at 390 and 900 px with keyboard labels", async () => {
   // One page, resized.
-  const s = await openSession(open, `boss/${ID}`, { width: 390, height: 900 });
+  const s = await openSession(open, `boss/${ID}`, { width: 390, height: 900 }, S);
   const panel = s.app.getByRole("region", { name: S.partyRead });
   await panel.waitFor({ timeout: 45000 });
   for (const w of [390, 900]) {
@@ -155,7 +155,7 @@ await step("Party read: the panel works at 390 and 900 px with keyboard labels",
 
 await step("Duel prep: suggests an Adventurer's next vignette from the library by a local rule", async () => {
   if (r) await r.ctx.close();
-  const s = await openSession(open, "people/Avery%20Brooks");
+  const s = await openSession(open, "people/Avery%20Brooks", undefined, S);
   const { app, page } = s;
   const next = app.getByTestId("duel-next-vignette");
   await next.waitFor({ timeout: 45000 });

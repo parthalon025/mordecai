@@ -236,6 +236,10 @@ _Avoid_: The System (a book's name)
 The switch for the game layer's flourishes: the Herald, achievements and quips.
 Plain: fun extras
 
+**Player's handbook**:
+The in-app reference, from the footer: the leadership loop, how the rules stack, a glossary of every term and the version history.
+Plain: handbook
+
 **Private**:
 Seen only by the Manager: never on a shared screen, in a download, an email, the handoff guide or Gestalt's files.
 Plain: private

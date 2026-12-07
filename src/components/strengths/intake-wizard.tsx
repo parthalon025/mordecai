@@ -219,7 +219,7 @@ function Ready({ stage }: { stage: TeamStage | "" }) {
     { icon: Users, text: fill("{Party}: this week, leadership practices, insights with Align · Act · Adapt, and the stat sheet.") },
     { icon: UserRound, text: fill("Open any {crawler} for how they lead, their path, {duel prep:plain}, report insights and {quest:a}.") },
     { icon: HeartHandshake, text: fill("{Alliance:many}: form complementary pairs and track them.") },
-    { icon: Compass, text: "Use How it works in the header to see this tour again, and the Player's handbook in the footer for every term." },
+    { icon: Compass, text: fill("Use How it works in the header to see this tour again, and the {handbook} in the footer for every term.") },
   ];
   return (
     <div className="space-y-4">

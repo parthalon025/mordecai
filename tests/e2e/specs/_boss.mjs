@@ -15,7 +15,7 @@ export const skins = ["dungeon", "plain"];
  */
 const SAYS = {
   dungeon: {
-    bossRooms: "Boss Rooms", bossRoomsTab: "Boss Rooms (scenario voting)", partyNav: "Party",
+    bossRooms: "Boss Rooms", bossRoomsTab: "Boss Rooms (scenario voting)", partyNav: "Party", handbook: "Player's handbook",
     openVote1: "Open vote 1", closeVote1: /Close vote 1/, openVote2: "Open vote 2",
     locked: (n, of) => `${n} of ${of} loadouts locked in`, oneDuplicate: /One loadout picked a strength twice/,
     presentingRoom: /Presenting mode is on for this Boss Room/, partyLoadout: "The party's loadout",
@@ -37,7 +37,7 @@ const SAYS = {
     pasteNext: "Paste the next vignette", arrivedDraft: "arrived as a draft Raid", duelNext: /Next vignette for Avery:/,
   },
   plain: {
-    bossRooms: "Work scenarios", bossRoomsTab: "Work scenarios", partyNav: "Org",
+    bossRooms: "Work scenarios", bossRoomsTab: "Work scenarios", partyNav: "Org", handbook: "Handbook",
     openVote1: "Open first vote", closeVote1: /Close first vote/, openVote2: "Open second vote",
     locked: (n, of) => `${n} of ${of} top-3 votes locked in`, oneDuplicate: /One top-3 vote picked a strength twice/,
     presentingRoom: /Presenting mode is on for this work scenario/, partyLoadout: "The org's top-3 vote",

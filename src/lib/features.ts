@@ -153,7 +153,7 @@ const FEATURE_TEXT: Feature[] = [
   {
     page: "Footer",
     path: "(bottom of every page)",
-    what: "The app's version number, What's new, the Player's handbook, the company file and the creator.",
+    what: "The app's version number, What's new, the {handbook}, the company file and the creator.",
     parts: ["What's new opens by itself after an update and lists every release since the version you last used.", "Pages with new features carry a New tag in the navigation for two weeks after an update."],
   },
   {
@@ -168,7 +168,7 @@ const FEATURE_TEXT: Feature[] = [
     ],
   },
   {
-    page: "Player's handbook",
+    page: "{Handbook}",
     path: "/handbook",
     what: "How CliftonStrengths and the company's leadership principles fit together.",
     parts: ["The {campaign} loop, how the rules stack, the glossary, the version history, and this rulebook."],

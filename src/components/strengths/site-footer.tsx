@@ -114,7 +114,7 @@ export function SiteFooter() {
           <Button asChild size="sm" variant="ghost">
             <Link to="/handbook">
               <BookOpen aria-hidden="true" className="size-4" />
-              Player's handbook
+              {fill("{Handbook}")}
             </Link>
           </Button>
           <Button asChild size="sm" variant="ghost">
