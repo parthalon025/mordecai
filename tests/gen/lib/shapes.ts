@@ -77,7 +77,7 @@ export function plan(person: string, i: number, extra: Partial<DevelopmentPlan> 
 const agreement = /\b1 (crawlers|people|themes|profiles|loadouts|responses|votes|panel votes|others)\b|\b(0|[2-9]|\d\d+) (crawler|person|profile|panel vote) (has|is|was)\b/;
 const bad = /undefined|NaN|null|\[object|\s{2,}| ,| \.(?!\.)|\(\s*\)|#99\b|#0\b|\bthemes? 6–[1-5]\b|^\s+$/;
 const TEAMWORD = /\b(team|teams|teammates?|team's)\b|\bTeam(?!s\b)/;
-/** Every string in a view ("" means hidden, so it passes): no undefined/NaN/[object, no stray spaces, no "team", plurals agree, no dungeon word under Plain (unless `otherArea`: text another area writes, still to move to the Skin's words). */
+/** Every string in a view ("" means hidden, so it passes): no undefined/NaN/[object, no stray spaces, no "team", plurals agree, no dungeon word under Plain (ids hold none; unless `otherArea`: text another area writes, still to move to the Skin's words). */
 export function scan(o: unknown, where: string, opts: { email?: boolean; skip?: string[]; otherArea?: boolean } = {}): void {
   if (typeof o === "string") {
     const s = opts.email ? o.replace(/\n+/g, " ") : o;

@@ -254,7 +254,12 @@ export function fillAll<T>(o: T, skin: Skin = activeSkin()): T {
  * in Dungeon, "At its best" in Plain, whose word already says it.
  */
 export function glossed(term: TermId, text: string, gloss: string, skin: Skin = activeSkin()): string {
-  return skin.words[term].one === PLAIN_WORDS[term].one ? text : `${text} (${gloss})`;
+  return isPlainWord(term, skin) ? text : `${text} (${gloss})`;
+}
+
+/** True when the Skin's word for this term is Plain's own, so a gloss that explains it would repeat it. */
+export function isPlainWord(term: TermId, skin: Skin = activeSkin()): boolean {
+  return skin.words[term].one === PLAIN_WORDS[term].one;
 }
 
 /** "Duel", "Duels", "duel (1:1)", "Battles (meetings)". */

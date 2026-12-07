@@ -10,6 +10,7 @@ import { DOMAINS } from "@/lib/roster";
 import type { RoomCategory } from "@/lib/boss-types";
 import { SharedBestiary } from "@/components/boss/shared";
 import { DemandTable } from "@/components/boss/bestiary-table";
+import { W, w } from "@/lib/boss-words";
 
 export function BestiaryPanel() {
   const [category, setCategory] = useState<RoomCategory | "">("");
@@ -20,9 +21,9 @@ export function BestiaryPanel() {
   return (
     <Disclosure
       id="boss-bestiary"
-      title="Bestiary · what the work calls on"
+      title={`${W("bestiary")} · what the work calls on`}
       headingLevel={3}
-      summary={b && b.sessions ? `Top: ${top.join(", ")} · ${b.sessions} sessions, ${b.votes} votes · confidence ${b.confidence}` : "Run a session to start the Bestiary."}
+      summary={b && b.sessions ? `Top: ${top.join(", ")} · ${b.sessions} sessions, ${b.votes} votes · confidence ${b.confidence}` : `Run a session to start the ${w("bestiary")}.`}
     >
       <div className="mt-3 space-y-4">
         <div className="flex flex-wrap items-end gap-3">
@@ -75,8 +76,8 @@ export function BestiaryPanel() {
                   </ul>
                 </div>
                 <div>
-                  <h4 className="mb-1 text-sm font-semibold">Under pressure (Raid counteractions)</h4>
-                  <DemandTable rows={b.underPressure} caption="What the Party reaches for when the situation pushes back" limit={6} />
+                  <h4 className="mb-1 text-sm font-semibold">{W("underPressure")} ({w("raid")} counteractions)</h4>
+                  <DemandTable rows={b.underPressure} caption={`What the ${w("party")} reaches for when the situation pushes back`} limit={6} />
                 </div>
                 {b.trends.length > 0 && (
                   <div>

@@ -154,7 +154,7 @@ for (let trial = 0; trial < 250; trial++) {
     "test-company": ["Growth review prep", "", `Growth review prep: ${people[0]!.name}`, "Prompts and questions", "Use alongside their own Growth review. These prompts help you find evidence and ask good questions; they don't rate anyone."],
   })), `prep words (${JSON.stringify(w)})`);
   const plans = [{ person: people[1]!.name, partner: people[0]!.name, leadTheme: "Woo", goal: "Grow Woo" }] as DevelopmentPlan[];
-  ok(guidingImpact(people[0]!.name, plans, ["Woo"])?.text === literal({ microsoft: `Mentoring ${firstName(people[1]!.name)} in Woo, a critical gap for the Party (Assist).`, "test-company": undefined }), "mentoring falls in the company's mentoring circle, or nowhere");
+  ok(guidingImpact(people[0]!.name, plans, ["Woo"])?.text === literal({ microsoft: `Mentoring ${firstName(people[1]!.name)} in Woo, a critical gap for the party (Assist).`, "test-company": undefined }), "mentoring falls in the company's mentoring circle, or nowhere");
   const prose = JSON.stringify([team, person, cp, w, leaderProfile(people[0]!)]);
   ok(!foreignParts(prose), `no other company's optional part in leadership prose (${foreignParts(prose)})`);
   walk([team, person, cp, w], "optional parts prose");

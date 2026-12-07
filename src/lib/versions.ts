@@ -58,6 +58,11 @@ export const RELEASES: Release[] = [
         text: "Gestalt's rulebook in your OneDrive is written in the Skin you use, and written again when you switch, so in Plain Gestalt uses the same everyday words you see. File names and the ids inside its file formats stay as they are.",
         to: "/handbook",
       },
+      {
+        title: "Work scenarios in Plain",
+        text: "In Plain, scenario voting speaks everyday words from setup to review: top-3 votes, the first and second vote, wargames with a shared sequel, the org's role evidence, strengths demand and the scenario record. Saved Sessions, your forms and lists, and exported files keep their names, so nothing needs setting up again when you switch Skins.",
+        to: "/encounters?tab=boss",
+      },
     ],
   },
   {

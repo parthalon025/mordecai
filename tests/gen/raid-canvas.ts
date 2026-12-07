@@ -1,7 +1,9 @@
 // Raid canvas: the pure layout (nodes, decision diamonds, edges from the tree), drag targets, the stacked layout and the played path.
+// Runs under every Skin.
 import OWNER from "./lib/fixtures/example-raid-escalation-x1.0.json";
 import { importRaid, validate, walk, MERGE, type RaidTree } from "@/lib/raid-tree";
-import { canvasLayout, lineTargets, connect, stackTree, playedIds, type StackNode } from "@/lib/raid-canvas";
+import { canvasColumns, canvasLayout, lineTargets, connect, stackTree, playedIds, type StackNode } from "@/lib/raid-canvas";
+import { dungeonTexts } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -28,6 +30,8 @@ function variant(): RaidTree {
 {
   const t = base();
   const L = canvasLayout(t);
+  const labels = (n: StackNode): string[] => [n.label, ...n.children.flatMap(labels)];
+  ok(dungeonTexts([L.nodes.map((n) => n.label), stackTree(t).flatMap(labels), canvasColumns()], "canvas labels").length === 0, `no dungeon word in Plain: ${dungeonTexts([L.nodes.map((n) => n.label), stackTree(t).flatMap(labels), canvasColumns()], "canvas labels").slice(0, 2)}`);
   const kinds = (k: string) => L.nodes.filter((n) => n.kind === k).length;
   ok(kinds("room") === 1 && kinds("approach") === 4 && kinds("reaction") === 6 && kinds("counteraction") === 24 && kinds("merge") === 1, "one node per card plus the room and the Merge");
   ok(kinds("vote") === 7, `a decision diamond after the approach vote and after each reaction: ${kinds("vote")}`);

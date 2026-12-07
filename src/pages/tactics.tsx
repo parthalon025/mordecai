@@ -27,6 +27,7 @@ import { FEEDBACK_TOPICS, FRICTION_STEPS, KICKOFF, SAY_IT_STRAIGHT, STEP_IN, WOR
 import type { Person, Roster } from "@/lib/roster";
 import { pairsText, type ExerciseRoles } from "@/lib/roles";
 import { TACTICS_TABS } from "@/lib/features";
+import { battleKitName } from "@/lib/boss-words";
 import {
   MAX_NEEDS,
   changePlan,
@@ -39,7 +40,7 @@ import {
   themeList,
   type FitView,
 } from "@/lib/tactics-plan";
-import { fill, glossed } from "@/lib/skin";
+import { fill } from "@/lib/skin";
 
 const TABS = TACTICS_TABS;
 type TabId = (typeof TABS)[number]["id"];
@@ -570,6 +571,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
 /* ---------- Party meeting kit ---------- */
 
 function ExerciseCard({ e, recommended, roles }: { e: Exercise; recommended?: boolean; roles?: ExerciseRoles }) {
+  const { party } = useTerms();
   return (
     <li className="space-y-2 rounded-xl border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -613,10 +615,16 @@ function ExerciseCard({ e, recommended, roles }: { e: Exercise; recommended?: bo
           )}
         </dl>
       )}
-      {recommended && <p className="text-xs text-primary">{fill("Recommended for your {party}")}</p>}
+      {recommended && <p className="text-xs text-primary">Recommended for your {party}</p>}
     </li>
   );
 }
+
+/** "session zero (Align), spotlight (Act), and stars and wishes (Adapt)", in the Skin's words. */
+const phaseList = () => {
+  const names = TEAMING.map((t) => phaseName(t.id)).map((s) => s.charAt(0).toLowerCase() + s.slice(1));
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+};
 
 export function MeetingTab({ people }: { people: Person[] }) {
   const { party } = useTerms();
@@ -626,7 +634,7 @@ export function MeetingTab({ people }: { people: Person[] }) {
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         {fill("Short exercises for {battle:many,plain}, picked for your ")}{party}'s strengths mix
-        {stageLabel ? ` and its ${stageLabel.toLowerCase()} stage` : ""}, with a mix of session zero (Align), spotlight (Act), and stars and wishes (Adapt).
+        {stageLabel ? ` and its ${stageLabel.toLowerCase()} stage` : ""}, with a mix of {phaseList()}.
         {!stageLabel && fill(" Set the stage under {Party} insights on the overview page for better picks.")} {coverageNote}
       </p>
       <ul className="grid gap-3 lg:grid-cols-3">
@@ -634,7 +642,7 @@ export function MeetingTab({ people }: { people: Person[] }) {
           <ExerciseCard key={e.id} e={e} recommended roles={roleFor.get(e.id)} />
         ))}
       </ul>
-      <EmailMe label="Email these to me" heading={glossed("battle", fill("{Battle} kit"), "meetings")} subtitle={emailSubtitle} sections={sections} />
+      <EmailMe label="Email these to me" heading={battleKitName()} subtitle={emailSubtitle} sections={sections} />
       <details className="rounded-xl border p-4">
         <summary className="cursor-pointer text-sm font-semibold">More exercises · {rest.length}</summary>
         <ul className="mt-3 grid gap-3 lg:grid-cols-2">

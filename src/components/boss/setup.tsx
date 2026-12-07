@@ -5,12 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useBossSettings } from "@/hooks/use-boss";
-import { CALIBRATION, FORM_INTRO, FORM_QUESTIONS } from "@/lib/boss-content";
+import { CALIBRATION, formIntro, FORM_QUESTIONS } from "@/lib/boss-content";
 import { ALL_THEMES, themeLabel } from "@/lib/boss-engine";
 import { formDetails, FormsError, isShortFormsLink, learnMap, needsNewTestVote, parseFormLink, readResponse } from "@/lib/boss-forms";
 import { safeUrl } from "@/lib/safe-url";
 import { DOMAINS } from "@/lib/roster";
 import { ExcelSetup, ListSetup } from "@/components/boss/list-setup";
+import { w } from "@/lib/boss-words";
 
 const OPTIONS_TEXT = [...ALL_THEMES].sort((a, b) => a.localeCompare(b)).map(themeLabel).join("\n");
 
@@ -28,9 +29,10 @@ export function BuildSteps() {
   return (
     <ol className="list-decimal space-y-2 pl-5 text-sm">
       <li>
+        {/* wording-ok: the form's name, which Mordecai looks for under every Skin */}
         In Microsoft Forms, create a new form named "Boss Rooms votes". Paste this as its description:
-        <blockquote className="mt-1 rounded-md border-l-4 bg-muted/50 px-3 py-2 text-xs">{FORM_INTRO}</blockquote>
-        <Button size="sm" variant="ghost" className="mt-1" onClick={() => void copy(FORM_INTRO, "Description")}>
+        <blockquote className="mt-1 rounded-md border-l-4 bg-muted/50 px-3 py-2 text-xs">{formIntro()}</blockquote>
+        <Button size="sm" variant="ghost" className="mt-1" onClick={() => void copy(formIntro(), "Description")}>
           <ClipboardCopy aria-hidden="true" className="size-4" /> Copy description
         </Button>
       </li>
@@ -51,7 +53,7 @@ export function BuildSteps() {
         Add an optional <strong>Choice</strong> question titled exactly "{FORM_QUESTIONS.next}" with the options {DOMAINS.join(", ")}, and an optional <strong>Rating</strong> question (1 to 5) titled exactly "{FORM_QUESTIONS.sure}".
       </li>
       <li>
-        For the short vote after the Merge, add an optional <strong>Dropdown</strong> question titled exactly "{FORM_QUESTIONS.useful}" with the 34 options, and an optional <strong>Text</strong> question titled exactly "{FORM_QUESTIONS.change}". Make the three strength questions optional too, so the after-Merge vote takes seconds.
+        For the short vote after the {w("merge")}, add an optional <strong>Dropdown</strong> question titled exactly "{FORM_QUESTIONS.useful}" with the 34 options, and an optional <strong>Text</strong> question titled exactly "{FORM_QUESTIONS.change}". Make the three strength questions optional too, so the vote after the {w("merge")} takes seconds.
       </li>
       <li>In Settings: only people in your organization can respond, record name, allow more than one response, and don't share results with responders.</li>
     </ol>
@@ -127,7 +129,7 @@ export function VoteSourceSetup() {
         return;
       }
       await save({ source: { kind: "forms", formId: found.id, link: found.link, title: found.title, map, calibratedRef: last, sequential: gaps === 0 ? "yes" : "no" } });
-      toast.success("Your form is ready for Boss Rooms.");
+      toast.success(`Your form is ready for ${w("bossRoom", true)}.`);
     } catch (e) {
       setProblem(e instanceof FormsError ? e.message : "Microsoft Forms didn't respond. Try again in a moment.");
     } finally {
@@ -139,7 +141,7 @@ export function VoteSourceSetup() {
   return (
     <div className="space-y-4">
       <fieldset className="flex flex-wrap gap-4 text-sm">
-        <legend className="mb-1 text-sm font-medium">Where crawlers vote</legend>
+        <legend className="mb-1 text-sm font-medium">Where {w("crawler", true)} vote</legend>
         <label className="flex items-center gap-2">
           <input type="radio" name="vote-source" checked={kind === "forms"} onChange={() => setKind("forms")} />
           Microsoft Form (recommended)
@@ -158,7 +160,7 @@ export function VoteSourceSetup() {
             {templateUrl ? (
               <p className="text-sm">
                 <a href={templateUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2">
-                  Duplicate the Boss Rooms template <ExternalLink aria-hidden="true" className="size-3.5" />
+                  Duplicate the {w("bossRoom", true)} template <ExternalLink aria-hidden="true" className="size-3.5" />
                 </a>{" "}
                 and keep the question titles as they are. Can't open it? Build it with the steps below.
               </p>

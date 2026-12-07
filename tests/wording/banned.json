@@ -1,5 +1,5 @@
 {
-  "_doc": "Words the app UI never shows. Source of truth for the wording check (tests/wording/check.mjs). Add a rule when GLOSSARY.md bans a word; add an allow pattern for an agreed exception. Matching is case-insensitive on whole words.",
+  "_doc": "Words the app UI never shows. Source of truth for the wording check (tests/wording/check.mjs). Add a rule when GLOSSARY.md bans a word; add an allow pattern for an agreed exception. Matching is case-insensitive on whole words, unless a rule says \"case\": true. A rule with \"in\" applies only to files whose path starts with one of those paths; \"labels\": true also checks one-word capitalized strings (see check.mjs).",
   "rules": [
     {
       "word": "team|teams|teammate|teammates|team member|team members",
@@ -30,9 +30,22 @@
       "use": "reads situations"
     },
     {
+      "word": "boss|bosses|raids?|loadouts?|bestiary|bestiaries|matchups?|party|parties|crawlers?|guilds?|quests?|alliances?|duels?|battles?|battle kit|loot|the system|encounters|campaigns?|adventure log|character sheets?|first reads?|settled views?|paths not taken|path fit|anchor rooms?|vignettes?|tree pictures?|approach rounds?|vote [12]|heroic|dungeon|load risks?",
+      "use": "the Skin's word, word(term) from src/lib/skin.ts (Boss Rooms area: game words come from the Skin)",
+      "labels": true,
+      "in": ["src/components/boss/", "src/pages/boss-", "src/pages/encounters.tsx", "src/lib/boss-", "src/lib/raid-", "src/lib/thinking-map.ts", "src/lib/party-read.ts", "src/lib/party-stats.ts", "src/lib/vote-source.ts"]
+    },
+    {
+      "word": "Merges?|Normal|Stretch",
+      "case": true,
+      "labels": true,
+      "use": "the Skin's word, word(\"merge\"), word(\"normal\") or word(\"stretch\") (Boss Rooms area: game words come from the Skin)",
+      "in": ["src/components/boss/", "src/pages/boss-", "src/pages/encounters.tsx", "src/lib/boss-", "src/lib/raid-", "src/lib/thinking-map.ts", "src/lib/party-read.ts", "src/lib/party-stats.ts", "src/lib/vote-source.ts"]
+    },
+    {
       "word": "part(y|ies)|guilds?|crawlers?|synerg(y|ies)|buffs?|debuffs?|combos?|combo moves?|co-op|quests?|alliances?|campaigns?|duels?|battles?|adventure logs?|character sheets?|loot box(es)?|rarit(y|ies)|the system|dungeon extras|encounters|boss rooms?|loadouts?|raids?|bestiar(y|ies)|matchups?",
       "use": "the Skin's word (word() in src/lib/skin.ts)",
-      "files": [
+      "in": [
         "src/lib/coaching.ts",
         "src/lib/leadership.ts",
         "src/lib/practices.ts",
@@ -53,7 +66,7 @@
     {
       "word": "Microsoft|Model · Coach · Care|Connect (season|prep)|create clarity|generate energy|deliver success|Solo|Assist",
       "use": "the Company model (src/lib/company-model)",
-      "files": [
+      "in": [
         "src/lib/coaching.ts",
         "src/lib/leadership.ts",
         "src/lib/practices.ts",
@@ -78,6 +91,11 @@
     "Team Strengths Tracker",
     "Team Strengths Explorer",
     "[\\w/-]*team[\\w-]*\\.(json|csv|xlsx|md)",
+    "[\\w/-]*(boss|raid|party)[\\w-]*\\.(json|csv|xlsx|md)",
+    "/Boss Rooms votes\\.xlsx",
+    "^/[\\w./?=&#-]*$",
+    "^#[\\w-]+$",
+    "^\\]\\.[\\w.]+$",
     "^[\\w./-]+$",
     "teams\\.microsoft\\.com",
     "\\bin Teams\\b",

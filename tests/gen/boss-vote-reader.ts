@@ -2,6 +2,7 @@
 // gaps, what this tab already holds reaching the source), what is saved, and the polling loop with its back-off,
 // on a fake clock. The vote source is real, on a fake of the connector calls; how each kind of source reads
 // (scanning, gaps, look-ahead, batches) is checked in vote-source.
+// Runs under every Skin.
 import { closeTime, pollMode, pollStep, readVotes, recount, revealVotes, startPolling, type Clock } from "@/lib/boss-vote-reader";
 import { goTo } from "@/lib/boss-session";
 import { useLive } from "@/lib/boss-live";
