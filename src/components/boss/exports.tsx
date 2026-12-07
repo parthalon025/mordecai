@@ -14,6 +14,7 @@ import { downloadWorkbook, privateWorkbook, shareWorkbook } from "@/lib/boss-exp
 import { useLive } from "@/lib/boss-live";
 import { todayIso } from "@/lib/development";
 import { W } from "@/lib/boss-words";
+import { productName } from "@/lib/skin";
 
 export function ExportsPanel() {
   const data = useGapData(false);
@@ -58,7 +59,7 @@ export function ExportsPanel() {
                 const wb = privateWorkbook({ today: todayIso(), sessions: sessions.data ?? [], nameOf: group.nameOf, live: useLive.getState().responses, includeWhy: withWhy }, share());
                 // wording-ok: the downloaded file keeps its name under every Skin
                 downloadWorkbook(wb, `Confidential Boss Rooms ${todayIso()}.xlsx`);
-                if (withWhy) toast.message("Private workbook downloaded with why text. Deleting why text in Mordecai does not delete this file.");
+                if (withWhy) toast.message(`Private workbook downloaded with why text. Deleting why text in ${productName()} does not delete this file.`);
                 setWithWhy(false);
               }}
             >

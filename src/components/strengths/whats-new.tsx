@@ -9,6 +9,7 @@ import { APP_VERSION, RELEASES, formatVersion, lastSeenVersion, releasesSince, t
 import { todayIso } from "@/lib/development";
 import { useAppStore } from "@/lib/store";
 import { useSkin } from "@/components/strengths/skin-frame";
+import { productName } from "@/lib/skin";
 
 /**
  * "What's new" for returning managers. Opens once per version (after the
@@ -54,7 +55,7 @@ export function WhatsNew() {
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">New floor unlocked · {formatVersion(APP_VERSION)}</p>
-          <DialogTitle className="text-2xl font-black tracking-wide uppercase">What's new in Mordecai</DialogTitle>
+          <DialogTitle className="text-2xl font-black tracking-wide uppercase">What's new in {productName()}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <div className="space-y-5">
@@ -116,7 +117,7 @@ export function WhatsNew() {
           </Button>
           <Button onClick={close}>
             {/* wording-ok: the Dungeon Skin's flourish; other Skins say it plainly */}
-            {skin.flourishes ? "Back to the dungeon" : "Back to Mordecai"}
+            {skin.flourishes ? "Back to the dungeon" : `Back to ${skin.product}`}
             <ArrowRight aria-hidden="true" className="size-4" />
           </Button>
         </DialogFooter>

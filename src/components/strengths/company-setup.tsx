@@ -11,6 +11,7 @@ import { PageSection } from "@/components/page-section";
 import { CompanyFileEditor } from "@/components/strengths/company-file-editor";
 import { useCompany, useRecordCompanyLocation } from "@/hooks/use-company";
 import type { CompanyLocation } from "@/lib/company-store";
+import { productName } from "@/lib/skin";
 
 // The company file gate: no screen renders until a company file has loaded (from SharePoint, or the
 // last good copy). A Manager whose app has never loaded one sees the setup screen instead.
@@ -30,7 +31,7 @@ function CompanySetup({ location, missing, problems }: { location: CompanyLocati
   const record = useRecordCompanyLocation();
   const [site, setSite] = useState(location?.site ?? "");
   const [path, setPath] = useState(location?.path ?? "");
-  const problem = record.isError ? "Mordecai couldn't save the location to your OneDrive. Try again." : (record.data ?? "");
+  const problem = record.isError ? `${productName()} couldn't save the location to your OneDrive. Try again.` : (record.data ?? "");
   const busy = record.isPending;
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -51,7 +52,7 @@ function CompanySetup({ location, missing, problems }: { location: CompanyLocati
           Set up your company file
         </h1>
         <p className="text-sm text-muted-foreground">
-          Mordecai leads with your company's leadership model, read from one company file your Company admin keeps in SharePoint. Your app hasn't loaded it yet.
+          {productName()} leads with your company's leadership model, read from one company file your Company admin keeps in SharePoint. Your app hasn't loaded it yet.
         </p>
       </div>
       <div role="alert" className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
@@ -67,7 +68,7 @@ function CompanySetup({ location, missing, problems }: { location: CompanyLocati
           </ul>
         )}
       </div>
-      <PageSection title="Where your company file is" description="Your Company admin gives you these. Mordecai remembers them in your own OneDrive.">
+      <PageSection title="Where your company file is" description={`Your Company admin gives you these. ${productName()} remembers them in your own OneDrive.`}>
         <form onSubmit={(e) => void submit(e)} className="space-y-3">
           <div className="space-y-1">
             <Label htmlFor="company-site">Site link</Label>
@@ -131,7 +132,7 @@ export function CompanyGate({ children }: { children: ReactNode }) {
   if (company.isError)
     return (
       <ErrorState
-        title="Mordecai couldn't open your OneDrive"
+        title={`${productName()} couldn't open your OneDrive`}
         description="Your company file's location and last good copy live there. Try again in a moment."
         action={
           <Button variant="outline" onClick={() => void company.refetch()}>

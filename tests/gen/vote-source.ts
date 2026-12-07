@@ -120,7 +120,7 @@ const known = (have: string[] = [], absent: string[] = []) => ({ have: new Set(h
 {
   let threw: unknown = null;
   try { await voteSource({ ...FORMS, map: null }, port())!.read(session(), nothingKnown); } catch (e) { threw = e; }
-  ok(threw instanceof FormsError && threw.message === "Finish setup: send the test vote so Mordecai can read your form.", "a form not set up yet: the setup message");
+  ok(threw instanceof FormsError && threw.message === "Finish setup: send the test vote so Lanternkeep can read your form.", "a form not set up yet: the setup message");
 }
 {
   const r = await form([11, 12, 13]).read(session(), nothingKnown);

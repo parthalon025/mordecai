@@ -1,6 +1,6 @@
 import { THEME_DOMAIN, type Domain } from "@/lib/roster";
 import type { RawResponse, ReasonEntry, Session } from "@/lib/boss-types";
-import { fromSkin } from "@/lib/skin";
+import { fromSkin, productName } from "@/lib/skin";
 import { w } from "@/lib/boss-words";
 
 // The one owner of why text and its privacy rules (ADR 0006, 0010). Why lines are
@@ -156,7 +156,8 @@ export function whyView(s: Session, responses: RawResponse[], refs?: string[]): 
   return { quotes: quotes.sort((a, b) => hash(a) - hash(b)), tags: tags.sort((a, b) => a.tags.join().localeCompare(b.tags.join())) };
 }
 
-export const WHY_EXPORT_NOTE = "Confidential: contains why text. Deleting why text in Mordecai does not delete this export.";
+/** The Confidential line of an export that holds why text, naming the product as the Skin does. */
+export const whyExportNote = () => `Confidential: contains why text. Deleting why text in ${productName()} does not delete this export.`;
 export const PRIVATE_NOTE = "Confidential: private to the manager.";
 const PRIVATE_NO_WHY_NOTE = "Confidential: private to the manager. Why text left out.";
 
@@ -172,8 +173,8 @@ export interface PrivateWhyHead {
 
 export function privateWhyHead(optIn: boolean): PrivateWhyHead {
   return {
-    note: optIn ? WHY_EXPORT_NOTE : PRIVATE_NOTE,
-    loadoutsNote: optIn ? WHY_EXPORT_NOTE : PRIVATE_NO_WHY_NOTE,
+    note: optIn ? whyExportNote() : PRIVATE_NOTE,
+    loadoutsNote: optIn ? whyExportNote() : PRIVATE_NO_WHY_NOTE,
     columns: [...(optIn ? ["Why"] : []), "Reason tags", "Matches picks"],
   };
 }

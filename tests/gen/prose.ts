@@ -141,10 +141,10 @@ for (let trial = 0; trial < 250; trial++) {
   ok(cols.map((c) => c.label).join("|") === literal({ microsoft: "Model|Coach|Care", "test-company": "This week" }), `Lead this week: a column per Manager expectation, or one neutral column (${cols.map((c) => c.label)})`);
   ok(cols.flatMap((c) => c.lines).length === team.model.length + team.coach.length + team.care.length, "Lead this week keeps every move");
   const program = literal({ microsoft: "Microsoft CARES", "test-company": "Employee assistance program" });
-  ok(cols.some((c) => c.lines.includes(`Ask each ${bySkin({ dungeon: "crawler", plain: "person" })} "How are you doing, really?", and point anyone who's struggling to ${program}.`)), "Lead this week points to the company's program");
+  ok(cols.some((c) => c.lines.includes(`Ask each ${bySkin({ dungeon: "adventurer", plain: "person" })} "How are you doing, really?", and point anyone who's struggling to ${program}.`)), "Lead this week points to the company's program");
   ok(expectationsFrame() === literal({ microsoft: "Model · Coach · Care", "test-company": "" }), "the frame's name");
   const person = leadColumns<{ text: string }>(mccForPerson(people[0]!, "capable", "Quietly"));
-  ok(person.map((c) => c.label).join("|") === literal({ microsoft: "Model|Coach|Care", "test-company": "This week" }), "Lead on a crawler: the same columns");
+  ok(person.map((c) => c.label).join("|") === literal({ microsoft: "Model|Coach|Care", "test-company": "This week" }), "Lead on an adventurer: the same columns");
   const cp = connectPrep(people[0]!, []);
   ok(cp.circles.length === CIRCLE_IDS.length && cp.questions.length === 6, "prep has the company's circles, then its questions");
   const w = prepWords(people[0]!)!;
@@ -168,7 +168,7 @@ for (let trial = 0; trial < 250; trial++) {
     microsoft: [
       "Solo, Assist, Combo round",
       "Makes all three circles of impact visible, not only individual output.",
-      "Each crawler names one Solo result (individual impact).",
+      "Each adventurer names one Solo result (individual impact).",
       "Then one Assist (how they helped someone else succeed) and one Combo (work they built on).",
       "Thank the people named, and note the examples for Connects.",
     ],
@@ -195,8 +195,8 @@ for (let trial = 0; trial < 250; trial++) {
   walk(w, "welcome");
   ok(!foreignParts(JSON.stringify(w)), `the welcome screen names no other company's parts (${foreignParts(JSON.stringify(w))})`);
   const intro = literal({
-    microsoft: "Mordecai reads your party's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: create clarity, generate energy and deliver success, plus Model · Coach · Care. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.",
-    "test-company": "Mordecai reads your org's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: set direction, grow people, get results, speak plainly and serve customers. You get concrete moves for 1:1s, meetings, pairings and growth.",
+    microsoft: "Lanternkeep reads your party's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: create clarity, generate energy and deliver success, plus Model · Coach · Care. You get concrete moves for duels (1:1s), battles (meetings), pairings and growth.",
+    "test-company": "Lanternkeep reads your org's Gallup CliftonStrengths reports and fuses them with your company's leadership principles: set direction, grow people, get results, speak plainly and serve customers. You get concrete moves for 1:1s, meetings, pairings and growth.",
   });
   ok(w.intro === intro, `the welcome names the company's Principles (got ${w.intro})`);
   ok(w.coach === literal({
@@ -218,7 +218,7 @@ for (let trial = 0; trial < 250; trial++) {
   const P = (n: string): Person => ({ name: n, themes: [{ rank: 1, theme: "Woo", domain: "Influencing" }], dominantDomains: ["Influencing"], consentDate: "" });
   const w = thisWeek([P("Priya Shah"), P("Sam Lee")], [], [], {}, "2026-10-23", { connect: { daysLeft: 20, needPrep: ["Priya Shah", "Sam Lee"] } });
   const item = w.find((i) => i.kind === "connect");
-  ok(item?.title === `${literal({ microsoft: "Connect", "test-company": "Growth review" })} in 20 days: prep 2 ${bySkin({ dungeon: "crawlers", plain: "people" })}`, `This week names the Performance conversation (${item?.title})`);
+  ok(item?.title === `${literal({ microsoft: "Connect", "test-company": "Growth review" })} in 20 days: prep 2 ${bySkin({ dungeon: "adventurers", plain: "people" })}`, `This week names the Performance conversation (${item?.title})`);
   const priya = mk(9400);
   const pairings: Pairing[] = [{ key: "a", names: [priya.name, "Ola 9"], date: "2026-08-01", status: "ended", checkIn: "", endedOn: "2026-10-01" }];
   const pn: PersonNotes = {
@@ -241,7 +241,7 @@ await without(["performanceConversation"], () => {
 });
 await without(["supportReferral"], () => {
   const team = teamMcc({ people: [mk(9201)], stage: "", overdueQuests: 0, noQuest: 0, needOneOnOne: 0, needRecognition: 0, openFollowUps: 0 });
-  ok(team.care.includes(`Ask each ${bySkin({ dungeon: "crawler", plain: "person" })} "How are you doing, really?", and listen before you fix.`), "no Support referral: Lead this week names no program");
+  ok(team.care.includes(`Ask each ${bySkin({ dungeon: "adventurer", plain: "person" })} "How are you doing, really?", and listen before you fix.`), "no Support referral: Lead this week names no program");
 });
 
 /* ---------- The handbook and rulebook name only the parts the Company model has, under its names ---------- */
@@ -304,7 +304,7 @@ await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Cultu
   }), `handbook: Strongest principle names every Principle (${strongest})`);
   const lead = loop().find((l) => l.title === "See how they lead")!.text;
   ok(lead === literal({
-    microsoft: "Leadership proficiencies: which of the nine leadership practices each crawler's strengths carry, no title needed.",
+    microsoft: "Leadership proficiencies: which of the nine leadership practices each adventurer's strengths carry, no title needed.",
     "test-company": "Leadership proficiencies: which of the ten leadership practices each person's strengths carry, no title needed.",
   }), `handbook: the count of practices (${lead})`);
   walk([same, differ, pairSame, pairDiffer], "worked examples");

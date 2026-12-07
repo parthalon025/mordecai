@@ -86,7 +86,7 @@ export function welcome(): { intro: string; lead: string; coach: string } {
   const principles = names ? `your company's leadership principles: ${names}` : `your company's ${countWord(COMPANY_MODEL.principles.length)} leadership principles`;
   const games = circlesOfImpact().map((c) => c.game);
   return fillAll({
-    intro: `Mordecai reads your {party}'s Gallup CliftonStrengths reports and fuses them with ${principles}${frame ? `, plus ${frame}` : ""}. You get concrete moves for {duel:many,plain}, {battle:many,plain}, pairings and growth.`,
+    intro: `{product} reads your {party}'s Gallup CliftonStrengths reports and fuses them with ${principles}${frame ? `, plus ${frame}` : ""}. You get concrete moves for {duel:many,plain}, {battle:many,plain}, pairings and growth.`,
     lead: `Your company's leadership principles${frame ? ` and ${frame}` : ""}, read through each {crawler}'s CliftonStrengths: who carries which practice, and what you add as their manager.`,
     coach: `{Duel prep:plain}, private notes, ${games.length ? `${listOf(games)} recognition (the ${countWord(games.length)} circles of impact)` : "recognition"}, and a path for what they want next, with a ${campaignName()}.`,
   });
@@ -165,7 +165,7 @@ const terms = (): Term[] => [
         : `How far {lootBox:a} reaches: ${r.bronze}, ${r.silver}, ${r.gold} or ${r.legendary}, from something to know about one {crawler} to an idea for two or more {crawler:many} or the whole {party}.`)(activeSkin().labels.rarities),
     where: "On each {lootBox}",
   },
-  { term: "Version", means: "Mordecai's version number. A higher number means new features; What's new catches you up on every version you missed.", where: "Footer and Player's handbook" },
+  { term: "Version", means: "{product:own} version number. A higher number means new features; What's new catches you up on every version you missed.", where: "Footer and Player's handbook" },
   { term: "{Flex}", means: "How you adjust for one {crawler}, from both of your strengths: where your themes pull apart, how to talk with them, hand them work and recognize them.", where: "You and them, on each {crawler}; Your leadership" },
   {
     term: "Strongest principle",

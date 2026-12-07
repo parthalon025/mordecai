@@ -43,7 +43,7 @@ export interface WeekExtras {
   duels?: Record<string, { last?: string; next?: string }>;
   /** Performance season (at Microsoft, Connect season): days left, and who still has gaps. */
   connect?: { daysLeft: number; needPrep: string[] };
-  /** Unopened loot boxes from Gestalt for the crawlers on screen, and how many are Legendary. */
+  /** Unopened loot boxes from Gestalt for the people on screen, and how many are the top grade. */
   loot?: { fresh: number; legendary: number };
 }
 
@@ -56,7 +56,7 @@ export function localDay(iso: string): string {
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const weekday = (day: string) => WEEKDAY[new Date(`${day}T12:00:00`).getDay()] ?? "";
 
-/** "2 Legendary." with Dungeon's rarity names, "2 for several people." with plain ones. */
+/** "2 Relic." with Dungeon's rarity names, "2 for several people." with plain ones. */
 function legendaryCount(n: number): string {
   const skin = activeSkin();
   const name = skin.labels.rarities.legendary;

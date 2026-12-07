@@ -16,13 +16,13 @@ await step("Loot boxes from Gestalt: rarity, toss and undo, keep, alliance, duel
   await LOOT.getByText("Ask who they'd like to win over next", { exact: true }).waitFor({ timeout: 25000 });
   let lt = await LOOT.innerText();
   check(/5 new/.test(lt), "five unopened boxes for the party");
-  check(/2 Legendary · 1 Gold · 2 Silver/.test(lt), "counted by rarity, which Mordecai decides");
+  check(/2 Relic · 1 Treasure · 2 Curio/.test(lt), "counted by rarity, which Lanternkeep decides");
   check(/2 boxes were left out/.test(lt) && !/Should never show/.test(lt), "boxes about someone not in the party, or unreadable, are left out and counted");
   check(lt.includes("<script>alert(1)</script>") && !lt.includes("**") && !/javascript:/i.test(await LOOT.innerHTML()) && !(await LOOT.locator("script").count()), "Gestalt's text shows as plain text: no markup, no links");
   check((await LOOT.getAttribute("data-pdf-exclude")) !== null, "loot stays out of PDFs");
   const shouts = await LOOT.locator("p.font-mono").allInnerTexts();
-  check(shouts.length === 5 && shouts.every((t) => /(BRONZE|SILVER|GOLD|LEGENDARY)/.test(t)), "the System announces every box");
-  check(shouts.some((t) => /LEGENDARY/.test(t) && /the whole party/.test(t)) && shouts.some((t) => /GOLD/.test(t) && /quest for Priya/.test(t)), "announcements match rarity, kind and who it's for");
+  check(shouts.length === 5 && shouts.every((t) => /(TRINKET|CURIO|TREASURE|RELIC)/.test(t)), "the Herald announces every box");
+  check(shouts.some((t) => /RELIC/.test(t) && /the whole party/.test(t)) && shouts.some((t) => /TREASURE/.test(t) && /quest for Priya/.test(t)), "announcements match rarity, kind and who it's for");
   check(!shouts.some((t) => /\b(team|teammates?)\b/i.test(t.replace(/Teams/g, ""))), "the announcer never says team");
   const wk = app.locator("section", { has: app.getByRole("heading", { name: "This week", exact: true }) });
   const more = wk.getByRole("button", { name: /^Show all/ });
@@ -33,7 +33,7 @@ await step("Loot boxes from Gestalt: rarity, toss and undo, keep, alliance, duel
   await LOOT.getByRole("button", { name: "Toss: Bold party insight" }).click();
   await waitFor(page, (x) => /"g-4":\s*\{\s*"status":\s*"tossed"/.test(x.files[CLAIMS] || ""), "toss saved");
   check(!(await LOOT.getByText("Bold party insight", { exact: true }).count()), "a tossed box disappears");
-  check(await app.getByText(/TOSSED|Tossed!|BOLD!|Into the bin!/).first().isVisible(), "tossing gets the System's commentary");
+  check(await app.getByText(/TOSSED|Tossed!|BOLD!|Into the bin!/).first().isVisible(), "tossing gets the Herald's commentary");
   await app.getByRole("button", { name: "Undo" }).click();
   await waitFor(page, (x) => !!x.files[CLAIMS] && !/"g-4"/.test(x.files[CLAIMS]), "undo clears the decision");
   await LOOT.getByText("Bold party insight", { exact: true }).waitFor();
@@ -51,7 +51,7 @@ await step("Loot boxes from Gestalt: rarity, toss and undo, keep, alliance, duel
   check(true, "claiming an alliance idea forms the alliance");
 
   // On Priya's sheet: a duel question, then a quest idea
-  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Crawlers/ }).click();
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Adventurers/ }).click();
   await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
   await app.getByRole("heading", { name: "Priya Shah", level: 1 }).waitFor({ timeout: LOAD_MS });
   const duelLoot = app.locator("section[aria-labelledby=loot-duel-heading]");
@@ -83,7 +83,7 @@ await step("Loot boxes from Gestalt: rarity, toss and undo, keep, alliance, duel
   check(true, "new loot appears after Gestalt replies");
   const claims = JSON.parse((await state(page)).files[CLAIMS]);
   check(claims.version === 1 && Object.keys(claims.claims).length >= 4, "decisions live in their own file");
-  check(!(await state(page)).calls.some((c) => (c.op === "UpdateFile" || c.op === "CreateFile") && /gestalt-loot/.test(JSON.stringify(c.q) + (c.url || ""))), "Mordecai never writes Gestalt's loot file");
+  check(!(await state(page)).calls.some((c) => (c.op === "UpdateFile" || c.op === "CreateFile") && /gestalt-loot/.test(JSON.stringify(c.q) + (c.url || ""))), "Lanternkeep never writes Gestalt's loot file");
   await app.getByRole("switch", { name: "Dungeon extras" }).click();
   await settled(page);
   check(!(await app.locator("section#loot p.font-mono").count()) && (await app.locator("section#loot").getByText("Give Elena the first draft of the strategy", { exact: true }).isVisible()), "Dungeon extras off: plain wording, same loot");

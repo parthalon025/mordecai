@@ -220,7 +220,7 @@ export function AgentPanel() {
                 This agent runs on the GitHub Copilot harness, which apps can't call. Chat with it in Microsoft 365 Copilot; its roster changes show up here after Refresh.
               </p>
               <p className="text-sm text-muted-foreground">
-                Don't have access to {AGENT_NAME}{fill("? You don't need it. Everything in Mordecai works on its own: add {crawler:many}, form {alliance:many}, plan {quest:many} and use Tactics.")}
+                Don't have access to {AGENT_NAME}{fill("? You don't need it. Everything in {product} works on its own: add {crawler:many}, form {alliance:many}, plan {quest:many} and use Tactics.")}
               </p>
               <div className="flex flex-wrap gap-2">
                 {safeUrl(AGENT_COPILOT_URL) && (

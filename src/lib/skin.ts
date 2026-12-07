@@ -124,10 +124,15 @@ export interface Look {
 export interface Skin {
   id: string;
   name: string;
+  /** The product's name as this Skin shows it: the top bar, the page title, What's new, and {product} in prose. */
+  product: string;
   words: Record<TermId, Word>;
   labels: Labels;
   look: Look;
-  /** Absent for a Skin with no game layer. */
+  /**
+   * Absent for a Skin with no game layer. Its text may name the Skin's words with {term} placeholders
+   * ({theSystem}, {crawler:many}), filled in when it's read (flourishesOf, skinFlourishes).
+   */
   flourishes?: Flourishes;
   /** The fiction's voice, as Gestalt's rulebook names it ("a D&D voice"). Absent for a Skin in plain words. */
   voice?: string;
@@ -145,7 +150,7 @@ export const DUNGEON: Skin = {
 export const BUILT_IN_SKINS: readonly Skin[] = [DUNGEON];
 
 /** Plain, the Skin with no game layer: always allowed, whatever the company file lists. */
-export const PLAIN: Skin = { id: "plain", name: "Plain", words: PLAIN_WORDS, labels: PLAIN_LABELS, look: PLAIN_LOOK };
+export const PLAIN: Skin = { id: "plain", name: "Plain", product: DUNGEON_ABOUT.product, words: PLAIN_WORDS, labels: PLAIN_LABELS, look: PLAIN_LOOK };
 
 /** Every built-in Skin, Plain included, by id. */
 export function builtInSkin(id: string): Skin | undefined {
@@ -202,12 +207,35 @@ const NO_FLOURISHES = { classes: {}, achievements: {}, quips: [], dice: [], anno
 
 /** The flourishes of the Skin in use, or empty ones when it has none. Only read while Dungeon extras are on, which a Skin without flourishes never is. */
 export function skinFlourishes(): Flourishes {
-  return activeSkin().flourishes ?? NO_FLOURISHES;
+  return filled(activeSkin()) ?? NO_FLOURISHES;
 }
 
 /** The Dungeon extras switch: a Skin's flourishes while it is on, none while it is off or when the Skin has none. */
 export function flourishesOf(skin: Skin, extrasOn: boolean): Flourishes | null {
-  return extrasOn ? (skin.flourishes ?? null) : null;
+  return extrasOn ? filled(skin) : null;
+}
+
+const FILLED = new WeakMap<Skin, Flourishes>();
+
+/**
+ * A Skin's flourishes with its words filled in, once per Skin, or null when it has none. Their own
+ * placeholders ({item}, {who}, {boxes}, {RARITY}) name no glossary term, so they're left for whoever says the line.
+ */
+function filled(skin: Skin): Flourishes | null {
+  if (!skin.flourishes) return null;
+  let f = FILLED.get(skin);
+  if (!f) {
+    const each = (o: unknown): unknown =>
+      typeof o === "string" ? fillText(o, skin, false) : Array.isArray(o) ? o.map(each) : o && typeof o === "object" ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, each(v)])) : o;
+    f = each(skin.flourishes) as Flourishes;
+    FILLED.set(skin, f);
+  }
+  return f;
+}
+
+/** The product's name in the Skin in use (see Skin.product). */
+export function productName(skin: Skin = activeSkin()): string {
+  return skin.product;
 }
 
 export interface WordOptions {
@@ -234,7 +262,8 @@ const PLACEHOLDER = /\{([A-Za-z0-9]+)((?: [a-z][a-z-]*)*)(?::([a-z,]+))?\}/g;
  * "many" gives the plural, "plain" adds the plain word in parentheses (Dungeon's "duel (1:1)"), "a"
  * puts "a" or "an" ahead of it ({Crawler:a} starts a sentence: "A crawler"), and "own" makes it
  * possessive ({crawler:many,own}: "crawlers'", "people's"). Words after the term, inside the braces, come
- * before the plain word ({Duel prep:plain}: "Duel prep (1:1)", or "1:1 prep" in Plain). An unknown term throws: a placeholder is
+ * before the plain word ({Duel prep:plain}: "Duel prep (1:1)", or "1:1 prep" in Plain). {product} (or {Product},
+ * {product:own}) is the product's name, which is the Skin's too (Skin.product). An unknown term throws: a placeholder is
  * never shown. As a tag (fill`Ask each {crawler} about ${goal}.`) it fills
  * only the text written here, never a value put into it: names and notes are never read as placeholders.
  */
@@ -245,18 +274,25 @@ export function fill(text: string | TemplateStringsArray, ...rest: unknown[]): s
   return fillText(text, (rest[0] as Skin | undefined) ?? activeSkin());
 }
 
-function fillText(text: string, skin: Skin): string {
-  return text.replace(PLACEHOLDER, (_, name: string, after: string, mods = "") => {
+const possessive = (w: string, own: boolean) => (own ? `${w}${w.endsWith("s") ? "'" : "'s"}` : w);
+
+/** Fills text in a Skin's words; `strict` throws on a placeholder that names no term, otherwise it's left as written. */
+function fillText(text: string, skin: Skin, strict = true): string {
+  return text.replace(PLACEHOLDER, (whole: string, name: string, after: string, mods = "") => {
     const term = (name.charAt(0).toLowerCase() + name.slice(1)) as TermId;
-    if (!(term in skin.words)) throw new Error(`No glossary term "${name}" to fill in: ${text}`);
     const opts = mods.split(",");
+    if ((term as string) === "product") return possessive(`${skin.product}${after}`, opts.includes("own"));
+    if (!(term in skin.words)) {
+      if (!strict) return whole;
+      throw new Error(`No glossary term "${name}" to fill in: ${text}`);
+    }
     const a = opts.includes("a");
     const how = { many: opts.includes("many"), lower: a || name === term };
     const shown = word(term, how, skin);
     const both = word(term, { ...how, plain: opts.includes("plain") }, skin);
     // "Duel (1:1)" with "prep" after it reads "Duel prep (1:1)".
     const w = both === shown ? shown + after : `${shown}${after}${both.slice(shown.length)}`;
-    const own = opts.includes("own") ? `${w}${w.endsWith("s") ? "'" : "'s"}` : w;
+    const own = possessive(w, opts.includes("own"));
     if (!a) return own;
     const article = /^[aeiou]/i.test(w) ? "an" : "a";
     return `${name === term ? article : article.charAt(0).toUpperCase() + article.slice(1)} ${own}`;

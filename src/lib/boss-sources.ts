@@ -6,6 +6,7 @@ import { optionalAnswers } from "@/lib/boss-forms";
 import type { ApproachId, RawResponse, TotalsRow } from "@/lib/boss-types";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { w } from "@/lib/boss-words";
+import { productName } from "@/lib/skin";
 
 // The connector side of the vote sources other than Microsoft Forms: the form's
 // live Excel workbook and a SharePoint Loadouts list (setup checks, the calls the
@@ -56,7 +57,7 @@ export async function findWorkbook(path: string, driveOverride = ""): Promise<{ 
   if (!meta.success || !meta.data?.Id) throw new SourceError("OneDrive couldn't find that workbook. Check the path, like /Boss Rooms votes.xlsx.", "OneDrive for Business");
   const file = meta.data.Id;
   const drive = driveOverride.trim() || (/b![A-Za-z0-9_-]{20,}/.exec(`${meta.data.FileLocator ?? ""} ${file}`)?.[0] ?? "");
-  if (!drive) throw new SourceError("Mordecai couldn't work out which OneDrive holds the workbook. Paste the drive ID under Advanced.", "OneDrive for Business");
+  if (!drive) throw new SourceError(`${productName()} couldn't work out which OneDrive holds the workbook. Paste the drive ID under Advanced.`, "OneDrive for Business");
   return { file, drive, table: await firstTable(drive, file) };
 }
 

@@ -12,7 +12,7 @@ import { follow } from "@/lib/follow";
 import { expectationsFrame } from "@/lib/leadership";
 import { PATHS, campaignName } from "@/lib/paths";
 import { principlesInWords } from "@/lib/practices";
-import { activeSkin, fillAll, word } from "@/lib/skin";
+import { activeSkin, fillAll, isPlainWord, word } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
@@ -40,7 +40,7 @@ const RELEASE_TEXT: Release[] = [
     version: "1.8.0",
     date: "2026-12-07",
     name: "Plain",
-    summary: "Pick the Skin you use Mordecai in, such as Plain, with everyday words, a light look and no game extras.",
+    summary: "Pick the Skin you use {product} in, such as Plain, with everyday words, a light look and no game extras.",
     items: [
       {
         title: "Skin picker",
@@ -72,13 +72,25 @@ const RELEASE_TEXT: Release[] = [
         text: "On Plain, the people pages, groups, partnerships, growth goals, career directions, 1:1 notes, the activity log, Gestalt's suggestions, this handbook and these release notes use everyday words too, down to the head counts, the career direction and adjustment labels and each branch of a wargame's review. Emails, strengths summary downloads and Copilot briefs stay in everyday words whatever Skin you pick, as before.",
         to: "/handbook",
       },
+      {
+        title: "A name of its own",
+        // Names the Skin's own words only in a Skin whose words aren't the plain ones.
+        get text() {
+          const r = activeSkin().labels.rarities;
+          const own = isPlainWord("crawler")
+            ? ""
+            : ` In this Skin, the people you lead are {crawler:many}, {theSystem} announces your {lootBox:many}, and each box is a ${r.bronze}, ${r.silver}, ${r.gold} or ${r.legendary}.`;
+          return `The app has a name of its own: {product}.${own} Your saved files, settings and ids are unchanged.`;
+        },
+        to: "/handbook",
+      },
     ],
   },
   {
     version: "1.7.0",
     date: "2026-12-01",
     name: "Your company's model",
-    summary: "Mordecai follows your company's own leadership model, read from one company file that your Company admin sets up, edits or drafts with Copilot.",
+    summary: "{product} follows your company's own leadership model, read from one company file that your Company admin sets up, edits or drafts with Copilot.",
     items: [
       {
         title: "Company file",
@@ -87,12 +99,12 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "Company setup",
-        text: "Mordecai reads your company's leadership model from its company file. Enter the file's SharePoint location once; nothing shows until the file loads, and the last good copy keeps Mordecai working when SharePoint can't be reached.",
+        text: "{product} reads your company's leadership model from its company file. Enter the file's SharePoint location once; nothing shows until the file loads, and the last good copy keeps {product} working when SharePoint can't be reached.",
         to: "/",
       },
       {
         title: "Draft with Copilot",
-        text: "Copy a brief holding your company's own leadership documents to Copilot, paste its draft back, and review it on the company file screen before saving. Mordecai calls no AI itself.",
+        text: "Copy a brief holding your company's own leadership documents to Copilot, paste its draft back, and review it on the company file screen before saving. {product} calls no AI itself.",
         to: "/company",
       },
     ],
@@ -231,7 +243,7 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "Gestalt stays in sync",
-        text: "Mordecai keeps Gestalt's rulebook in your OneDrive up to date by itself, with every feature, the version history and how to send {lootBox:many}.",
+        text: "{product} keeps Gestalt's rulebook in your OneDrive up to date by itself, with every feature, the version history and how to send {lootBox:many}.",
         to: "/handbook",
       },
       {
@@ -239,7 +251,7 @@ const RELEASE_TEXT: Release[] = [
         // Getters here and below follow the Company model, so a note never names another company's parts.
         get text() {
           const season = performanceConversation()?.season;
-          return `This week, {LootBox:many}, Lead this week${season ? `, ${season}` : ""} and the long tail of each {characterSheet} now start closed, with a one-line summary. Open what you need; Mordecai remembers. Open all and Close all are at the top.`;
+          return `This week, {LootBox:many}, Lead this week${season ? `, ${season}` : ""} and the long tail of each {characterSheet} now start closed, with a one-line summary. Open what you need; {product} remembers. Open all and Close all are at the top.`;
         },
         to: "/",
       },
@@ -396,7 +408,7 @@ const RELEASE_TEXT: Release[] = [
     version: "1.0.0",
     date: "2026-10-21",
     name: "The first release",
-    summary: "The first version of Mordecai: your {party}'s CliftonStrengths at a glance.",
+    summary: "The first version of {product}: your {party}'s CliftonStrengths at a glance.",
     items: [
       {
         title: "{Party} overview",

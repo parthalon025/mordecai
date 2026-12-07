@@ -51,7 +51,7 @@ for (const [ri, room] of rooms.entries())
         const d = V.draftView(s, votes % 2 ? "https://forms.office.com/x" : "");
         // Known: a one-member group reads "1 crawlers in …" (kept as-is in the move to the view model; fix separately).
         scan(d, `draft${tag}`);
-        ok(d.canStart === !!(votes % 2) && d.checklist[1]!.startsWith(bySkin({ dungeon: `${n} crawler`, plain: n === 1 ? "1 person" : `${n} people` })), `draft checklist${tag}`);
+        ok(d.canStart === !!(votes % 2) && d.checklist[1]!.startsWith(bySkin({ dungeon: `${n} adventurer`, plain: n === 1 ? "1 person" : `${n} people` })), `draft checklist${tag}`);
         ok(d.judgment === (judged.referenceType === "judgment"), `judgment flag${tag}`);
         scan(V.panelVotesText(V.panelVotes(s)), `panel${tag}`);
         scan(V.scenarioRows(s.room), `scenario${tag}`);

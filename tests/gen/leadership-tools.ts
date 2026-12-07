@@ -93,7 +93,7 @@ for (let trial = 0; trial < 18; trial++) {
       ok(v.stepsTitle === (fast ? "Under pressure" : "Before you decide") && v.steps.length === (fast ? 4 : 8), `decision: steps for the pace${tag}`);
       ok(v.steps[0]!.startsWith(fast ? "Observe:" : "What outcome"), `decision: first step${tag}`);
       ok(v.lenses.map((l) => l.label).join("|") === LENS_LABELS, `decision: the company's lenses${tag}`);
-      ok(v.subtitle === (size === 1 ? bySkin({ dungeon: "1 crawler", plain: "1 person" }) : `${size} ${bySkin({ dungeon: "crawlers", plain: "people" })}`), `decision: subtitle counts crawlers${tag}`);
+      ok(v.subtitle === (size === 1 ? bySkin({ dungeon: "1 adventurer", plain: "1 person" }) : `${size} ${bySkin({ dungeon: "adventurers", plain: "people" })}`), `decision: subtitle counts adventurers${tag}`);
     }
 
     // Care check, shape sweep
@@ -124,7 +124,7 @@ for (let trial = 0; trial < 18; trial++) {
         ok(v.flex.groups.reduce((n, g) => n + g.people.length, 0) === others.length, `you: everyone else in one group${tag}`);
         ok(!v.flex.groups.some((g) => g.people.some((x) => x.name === who.name)), `you: never yourself in the flex map${tag}`);
         ok(v.flex.summary === v.flex.groups.map((g) => `${g.title} ${g.people.length}`).join(" · "), `you: flex summary counts each group${tag}`);
-        ok(v.flex.groups.every((g) => g.people.every((x) => x.href.length > 0)), `you: each crawler links to their page${tag}`);
+        ok(v.flex.groups.every((g) => g.people.every((x) => x.href.length > 0)), `you: each adventurer links to their page${tag}`);
       }
       ok((v.synergies === null) === (v.synergies?.items.length ?? 0) < 1, `you: synergies only when there are some${tag}`);
       if (v.synergies) ok(v.synergies.summary === v.synergies.items.map((s) => s.pair).join(" · ") && unique(v.synergies.items.map((s) => s.pair)), `you: synergy summary${tag}`);

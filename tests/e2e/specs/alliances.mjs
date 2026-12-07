@@ -17,15 +17,15 @@ await step("Alliances: next move by alliance age", async () => {
   await ctx.close();
 });
 
-await step("Synergy effects for every pair, and combos between crawlers", async () => {
+await step("Synergy effects for every pair, and combos between adventurers", async () => {
   const { app, page, ctx } = await open("?variant=raw");
   await partyReady(app);
   const pc = app.locator("section[aria-labelledby=party-combos-heading]");
   await pc.waitFor({ timeout: 20000 });
   const pct = await pc.innerText();
   check(/Buff \(at their best\)/.test(pct) && /Debuff \(watch for\)/.test(pct) && /Combo move \(how to use it\)/.test(pct), "party combos show all three effects");
-  check((await pc.getByRole("listitem").count()) >= 1 && (await pc.getByRole("link").count()) >= 2, "combos link to both crawlers");
-  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Crawlers/ }).click();
+  check((await pc.getByRole("listitem").count()) >= 1 && (await pc.getByRole("link").count()) >= 2, "combos link to both adventurers");
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Adventurers/ }).click();
   await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
   await app.getByRole("heading", { name: "Priya Shah", level: 1 }).waitFor({ timeout: LOAD_MS });
   const syn = app.locator("section[aria-labelledby=synergy-heading]");
@@ -39,7 +39,7 @@ await step("Synergy effects for every pair, and combos between crawlers", async 
   await syn.getByRole("button", { name: "Show all 10 pairs" }).click();
   check((await pairsList.getByRole("listitem").count()) === 10, "show all ten");
   const combos = syn.locator("section#combos");
-  check((await combos.count()) === 1 && (await combos.getByRole("link", { name: /^With / }).count()) >= 1, "combos with other crawlers, kept out of their PDF");
+  check((await combos.count()) === 1 && (await combos.getByRole("link", { name: /^With / }).count()) >= 1, "combos with other adventurers, kept out of their PDF");
   const ct = await combos.innerText();
   check(/Priya/.test(ct) && /then/.test(ct), "combo moves name who does what");
   await ctx.close();

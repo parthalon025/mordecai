@@ -187,7 +187,7 @@ for (let trial = 0; trial < 120; trial++) {
     const tm = teamMcc({ people, stage: "norming", overdueQuests: k, noQuest: k, needOneOnOne: k, needRecognition: k, openFollowUps: k, needPath: k });
     scan(tm, `teamMcc(${k})`);
     ok(tm.care.length <= 4 && tm.care[tm.care.length - 1]!.includes("Microsoft CARES"), `care keeps the CARES line (${k})`);
-    ok(k !== 1 || tm.care.some((c) => c.startsWith("Ask 1 crawler what")), "singular path nudge");
+    ok(k !== 1 || tm.care.some((c) => c.startsWith("Ask 1 adventurer what")), "singular path nudge");
   }
   for (const h of pairings) scan(allianceNextMove(h, "2026-10-22") ?? "ended", "alliance");
 }

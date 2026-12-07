@@ -12,6 +12,7 @@ import { safeUrl } from "@/lib/safe-url";
 import { DOMAINS } from "@/lib/roster";
 import { ExcelSetup, ListSetup } from "@/components/boss/list-setup";
 import { w } from "@/lib/boss-words";
+import { productName } from "@/lib/skin";
 
 const OPTIONS_TEXT = [...ALL_THEMES].sort((a, b) => a.localeCompare(b)).map(themeLabel).join("\n");
 
@@ -207,7 +208,7 @@ export function VoteSourceSetup() {
               </Button>
             </div>
             <p id="boss-form-help" className="text-xs text-muted-foreground">
-              Mordecai reads this form through your Microsoft Forms connection. Only you can see the answers it reads.
+              {productName()} reads this form through your Microsoft Forms connection. Only you can see the answers it reads.
             </p>
             {found && (
               <p className="flex items-center gap-1.5 text-sm" role="status">
@@ -219,7 +220,7 @@ export function VoteSourceSetup() {
           <li className="space-y-2 rounded-lg border p-3">
             <h4 className="text-sm font-semibold">3. Send one test vote</h4>
             <p className="text-sm">
-              So Mordecai knows which question is which, open your form and answer: {CALIBRATION.first}, {CALIBRATION.second}, {CALIBRATION.third}; why "{CALIBRATION.why}"; want to lead {CALIBRATION.want}; most like me {CALIBRATION.most}; least like me {CALIBRATION.least}; test next {CALIBRATION.next}; how sure {CALIBRATION.sure}; most useful strength {CALIBRATION.useful}; one thing to change "{CALIBRATION.change}". Skip any question your form doesn't have. It never counts in a session.
+              So {productName()} knows which question is which, open your form and answer: {CALIBRATION.first}, {CALIBRATION.second}, {CALIBRATION.third}; why "{CALIBRATION.why}"; want to lead {CALIBRATION.want}; most like me {CALIBRATION.most}; least like me {CALIBRATION.least}; test next {CALIBRATION.next}; how sure {CALIBRATION.sure}; most useful strength {CALIBRATION.useful}; one thing to change "{CALIBRATION.change}". Skip any question your form doesn't have. It never counts in a session.
             </p>
             {source?.map && needsNewTestVote(source.map) && (
               <p role="status" className="rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-sm">

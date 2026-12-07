@@ -81,7 +81,7 @@ for (let trial = 0; trial < 24; trial++) {
       sectionsOk(v.sections, `change${tag}`);
       scan({ ...v, sections: undefined, plans: v.plans.map((g) => ({ say: g.say, timing: g.timing, tip: g.tip ?? "" })), askFirst: undefined }, `change${tag}`, { skip: ["sections", "askFirst"] });
       ok(v.plans.reduce((n, g) => n + g.people.length, 0) + v.askFirst.length === size, `change: everyone placed once${tag}`);
-      ok(v.emailSubtitle === `${size} ${size === 1 ? bySkin({ dungeon: "crawler", plain: "person" }) : bySkin({ dungeon: "crawlers", plain: "people" })}`, `change subtitle${tag}`);
+      ok(v.emailSubtitle === `${size} ${size === 1 ? bySkin({ dungeon: "adventurer", plain: "person" }) : bySkin({ dungeon: "adventurers", plain: "people" })}`, `change subtitle${tag}`);
       ok(v.askFirstText.includes(v.askFirst.length === 1 ? "Ask them " : "Ask each of them "), `change ask-first agrees${tag}`);
     }
 
