@@ -1,4 +1,5 @@
 import type { Domain } from "@/lib/roster";
+import { fillAll, fromSkin } from "@/lib/skin";
 
 // Coaching reference for the 34 CliftonStrengths themes, paraphrased from
 // Gallup's public theme definitions and its "balcony / basement" descriptors.
@@ -11,7 +12,7 @@ export interface ThemeGuide {
   ask: string;
 }
 
-export const THEME_GUIDE: Record<string, ThemeGuide> = {
+export const THEME_GUIDE: Record<string, ThemeGuide> = fromSkin(() => fillAll({
   // Strategic Thinking
   Analytical: {
     summary: "Searches for reasons and causes and weighs every factor that could affect a situation.",
@@ -41,7 +42,7 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
     summary: "Craves to know more; collects and archives information, ideas and resources.",
     best: "Resourceful and knowledgeable; the person others go to for information.",
     watch: "Can gather without acting, or overwhelm others with detail.",
-    ask: "Who in the party would benefit most from what you have gathered?",
+    ask: "Who in the {party} would benefit most from what you have gathered?",
   },
   Intellection: {
     summary: "Characterized by intellectual activity; introspective and values thoughtful discussion.",
@@ -53,7 +54,7 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
     summary: "Driven to learn and improve continuously; the process of learning energizes them.",
     best: "Catches on quickly and stays curious about new subjects.",
     watch: "Can chase learning for its own sake instead of toward a needed outcome.",
-    ask: "What do you want to learn next that would also move the party's work forward?",
+    ask: "What do you want to learn next that would also move the {party}'s work forward?",
   },
   Strategic: {
     summary: "Creates alternative ways to proceed and quickly spots relevant patterns and issues.",
@@ -84,7 +85,7 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
     summary: "Keenly aware of treating people the same; sets clear rules and follows them.",
     best: "Fair and even-handed; builds clear, reliable processes.",
     watch: "Can resist exceptions that a situation genuinely needs.",
-    ask: "Where would a clearer shared standard help the party?",
+    ask: "Where would a clearer shared standard help the {party}?",
   },
   Deliberative: {
     summary: "Takes serious care in making decisions and anticipates obstacles.",
@@ -100,7 +101,7 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
   },
   Focus: {
     summary: "Sets a direction, follows through and corrects course to stay on track.",
-    best: "Prioritizes well and keeps the party pointed at the goal.",
+    best: "Prioritizes well and keeps the {party} pointed at the goal.",
     watch: "Can tune out input or people that seem off-topic.",
     ask: "What is the one priority that matters most right now?",
   },
@@ -121,7 +122,7 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
     summary: "Prefers to go with the flow; takes things as they come.",
     best: "Flexible, calm through change and easy to work with.",
     watch: "Can seem to lack direction or avoid committing to a long-range plan.",
-    ask: "Where does the party need you to be the steady one when plans change?",
+    ask: "Where does the {party} need you to be the steady one when plans change?",
   },
   Connectedness: {
     summary: "Believes things happen for a reason and sees links between people and events.",
@@ -137,9 +138,9 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
   },
   Empathy: {
     summary: "Senses others' feelings by imagining themselves in others' situations.",
-    best: "Attuned to the party's mood; builds trust and understanding.",
+    best: "Attuned to the {party}'s mood; builds trust and understanding.",
     watch: "Can absorb others' emotions or avoid hard decisions that affect people.",
-    ask: "What are you picking up about how the party is feeling?",
+    ask: "What are you picking up about how the {party} is feeling?",
   },
   Harmony: {
     summary: "Looks for consensus and areas of agreement rather than conflict.",
@@ -155,13 +156,13 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
   },
   Individualization: {
     summary: "Intrigued by each person's unique qualities and how different people can work together.",
-    best: "Tailors their approach to each person; builds well-matched parties.",
+    best: "Tailors their approach to each person; builds well-matched {party:many}.",
     watch: "Can find one-size-fits-all decisions hard to make or accept.",
     ask: "What does each person on this project need to do their best work?",
   },
   Positivity: {
     summary: "Brings contagious enthusiasm and gets others excited about what they are doing.",
-    best: "Energizing and optimistic; lifts the party.",
+    best: "Energizing and optimistic; lifts the {party}.",
     watch: "Can be seen as glossing over real problems.",
     ask: "What is going well that we should celebrate?",
   },
@@ -182,7 +183,7 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
     summary: "Has presence; takes control of a situation and makes decisions.",
     best: "Direct, decisive and clear; steps up when it matters.",
     watch: "Can come across as forceful or domineering.",
-    ask: "Where does the party need someone to make the call?",
+    ask: "Where does the {party} need someone to make the call?",
   },
   Communication: {
     summary: "Finds it easy to put thoughts into words; a strong conversationalist and presenter.",
@@ -193,7 +194,7 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
   Competition: {
     summary: "Measures progress against the performance of others and strives to win.",
     best: "Driven and motivated by a clear scoreboard.",
-    watch: "Can turn crawlers into rivals or take losses hard.",
+    watch: "Can turn {crawler:many} into rivals or take losses hard.",
     ask: "What scoreboard would motivate you here?",
   },
   Maximizer: {
@@ -210,7 +211,7 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
   },
   Significance: {
     summary: "Wants to make a big impact and be recognized as credible and important.",
-    best: "Ambitious for impact; raises the party's profile.",
+    best: "Ambitious for impact; raises the {party}'s profile.",
     watch: "Can chase visible work over essential work.",
     ask: "What impact do you want this work to have, and how should we recognize it?",
   },
@@ -220,12 +221,12 @@ export const THEME_GUIDE: Record<string, ThemeGuide> = {
     watch: "Can keep relationships at the surface.",
     ask: "Who could you connect us with to move this forward?",
   },
-};
+}));
 
 // What each domain contributes to a team (paraphrasing Gallup).
-export const DOMAIN_CONTRIBUTION: Record<Domain, string> = {
+export const DOMAIN_CONTRIBUTION: Record<Domain, string> = fromSkin(() => fillAll({
   "Strategic Thinking": "Absorbs and analyzes information to inform better decisions.",
   Executing: "Makes things happen and gets work across the line.",
-  "Relationship Building": "Builds the relationships that hold a party together.",
-  Influencing: "Takes charge, speaks up and makes sure the party is heard.",
-};
+  "Relationship Building": "Builds the relationships that hold {party:a} together.",
+  Influencing: "Takes charge, speaks up and makes sure the {party} is heard.",
+}));

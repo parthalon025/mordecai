@@ -14,7 +14,7 @@ import { CLAIMS_PATH, KIND, LOOT_KINDS, LOOT_LIMITS, LOOT_PATH, PRINCIPLE_IDS, R
 /** "a, b or c". */
 const orList = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`);
 import { GROWTH_RANGE, NATURAL_LABEL } from "@/lib/ranks";
-import { PLAIN, activeSkin, word, type TermId } from "@/lib/skin";
+import { PLAIN, activeSkin, glossed, word, type TermId } from "@/lib/skin";
 
 // Mordecai's rulebook as plain text, for Gestalt (the Copilot Studio agent) and
 // anyone else who needs the whole model in one place. Built from the same lists
@@ -34,8 +34,6 @@ const isPlainWord = (t: TermId) => word(t).toLowerCase() === word(t, {}, PLAIN).
 const defined = (t: TermId, means: string) => (means.replace(/^(a|an|the) /, "") === w(t) ? W(t) : `${W(t)} (${means})`);
 /** A heading for a term: "Co-op (how the party works together)", or just what it means where the Skin's word is the plain one. */
 const headed = (t: TermId, means: string, many = false) => (isPlainWord(t) ? `${means.charAt(0).toUpperCase()}${means.slice(1)}` : `${W(t, many)} (${means})`);
-/** A label for a term with what it means: "Buff (at their best)", or the plain word alone ("At its best"), which says it. */
-const glossed = (t: TermId, means: string) => (isPlainWord(t) ? W(t) : `${W(t)} (${means})`);
 /** "a crawler", "an org". */
 const a = (s: string) => `${/^[aeiou]/i.test(s) ? "an" : "a"} ${s}`;
 /** "A crawler", "An org". */
@@ -156,7 +154,7 @@ function rulebookBody(): string {
 
   h(`${W("synergy")} effects`);
   lines.push(
-    `- Every pair of strengths has three effects. ${glossed("buff", "at their best")}: what the pair does well. ${glossed("debuff", "watch for")}: what happens when both run hot. ${glossed("comboMove", "how to use it")}: one move for each theme, in a natural order.`,
+    `- Every pair of strengths has three effects. ${glossed("buff", W("buff"), "at their best")}: what the pair does well. ${glossed("debuff", W("debuff"), "watch for")}: what happens when both run hot. ${glossed("comboMove", W("comboMove"), "how to use it")}: one move for each theme, in a natural order.`,
     `- ${A(w("crawler"))}'s ${w("synergy", true)} are the pairs among their top five themes on file, strongest first: the #1 theme and well-known pairs count most.`,
     `- ${A(w("allianceSynergy"))} is the same idea between two ${w("crawler", true)}: one top theme from each, different themes.${combo && !isPlainWord("comboMove") ? ` (${combo.game} means only the circle of impact.)` : ""} The ${W("party")} page shows the ${w("party")}'s strongest ${w("allianceSynergy", true)} and any ${w("synergy")} several ${w("crawler", true)} share.`,
     isPlainWord("buff")

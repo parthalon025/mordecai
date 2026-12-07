@@ -1,6 +1,7 @@
 // Wording check: scans every user-facing string in src/ (string literals, template text, JSX text)
 // for words in banned.json. Comments, imports and identifiers are ignored. Exit 1 on any hit.
 // Exceptions: an allow pattern in banned.json, or `// wording-ok: <reason>` on the line above.
+// A rule with "files" applies only to those files (a path, or a folder ending in "/"); others apply everywhere.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +35,7 @@ for (const f of files) {
         let s = n.text ?? n.getText();
         for (const a of allow) s = s.replace(a, " ");
         for (const r of rules) {
+          if (r.files && !r.files.some((f) => (f.endsWith("/") ? rel.startsWith(f) : rel === f))) continue;
           const m = s.match(r.re);
           if (!m) continue;
           const line = sf.getLineAndCharacterOfPosition(n.getStart()).line;

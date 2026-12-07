@@ -1,8 +1,13 @@
 // The Manager's Skin journey: open the Skin picker, switch to Plain, and the top bar, the navigation and
 // the Party overview change words and look; the choice is written to the settings file and a reload keeps
 // it; Dungeon extras is offered only in a Skin with flourishes; keyboard and screen-reader names work in
-// both Skins. Rule edges (which words, which Skins, the settings file round trip) live in tests/gen/skin.ts
-// and tests/gen/company-store.ts; this proves they reach the screen and the file.
+// both Skins. The company file decides what the picker offers (its allowed Skins, plus Plain) and where a
+// Skin it stops allowing falls back to (its default). Rule edges (which words, which Skins, the fallback,
+// the settings file round trip) live in tests/gen/skin.ts and tests/gen/company-store.ts; this proves they
+// reach the screen and the file.
+import fs from "node:fs";
+import path from "node:path";
+
 export const covers = [
   "src/lib/skin.ts",
   "src/lib/skins/**",
@@ -20,6 +25,10 @@ export const covers = [
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
 const RULEBOOK = "/Team Strengths Tracker/mordecai-rulebook.md";
+// Where the harness's mocked SharePoint serves the Manager's company file (tests/e2e/harness.mjs COMPANY_LOCATIONS),
+// which the default settings record.
+const MICROSOFT = { site: "https://microsoft.sharepoint.com/sites/mordecai", path: "/Shared Documents/microsoft.company.json" };
+const KEY = `${MICROSOFT.site}|${MICROSOFT.path}`;
 // The words each Skin gives the navigation (src/lib/skins/dungeon.ts and plain-words.ts; Tactics is no glossary term).
 const DUNGEON_NAV = ["Party", "Guilds", "Crawlers", "Alliances", "Tactics", "Encounters"];
 const PLAIN_NAV = ["Org", "Groups", "People", "Partnerships", "Tactics", "Group exercises"];
@@ -31,7 +40,12 @@ const look = (page) =>
     body: getComputedStyle(document.body).backgroundColor,
   }));
 
-export async function steps({ step, check, open, partyReady, navLabels, state, waitFor, settled, shot, LOAD_MS }) {
+export async function steps({ step, check, open, partyReady, navLabels, state, waitFor, settled, shot, APP, LOAD_MS }) {
+// Microsoft's company file with other allowed Skins and default, as the Company admin would save it.
+const allowing = (allowedSkins, defaultSkin) => {
+  const file = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/companies/microsoft.company.json"), "utf8"));
+  return JSON.stringify({ ...file, allowedSkins, defaultSkin }, null, 2);
+};
 let saved = "";
 await step("Skins: switch to Plain from the picker, words and look change, the choice is saved", async () => {
   const { app, page, ctx } = await open("?variant=raw");
@@ -126,6 +140,32 @@ await step("Skins: a company that allows only Plain offers no picker and no Dung
   check(!(await look(page)).dark, "the test company's Managers start on Plain, its default");
   check(!(await app.getByRole("combobox", { name: "Skin" }).count()), "with one Skin, there is nothing to pick");
   check(!(await app.getByRole("switch", { name: "Dungeon extras" }).count()), "and no Dungeon extras");
+  await ctx.close();
+});
+
+await step("Skins: the picker lists only the company's allowed Skins, plus Plain", async () => {
+  // The company file lists only Dungeon; Plain is always allowed.
+  const { app, ctx } = await open("?variant=raw", { sharePoint: { [KEY]: allowing(["dungeon"], "dungeon") } });
+  await partyReady(app);
+  const picker = app.getByRole("combobox", { name: "Skin" });
+  await picker.waitFor({ timeout: LOAD_MS });
+  const options = (await picker.locator("option").allInnerTexts()).join(", ");
+  check(options === "Dungeon, Plain", `the picker lists Dungeon, the one Skin the file allows, and Plain (${options})`);
+  check((await picker.inputValue()) === "dungeon", "and starts on the company's default, Dungeon");
+  await ctx.close();
+});
+
+await step("Skins: a Skin the company stops allowing falls back to the company default", async () => {
+  // The Manager picked Dungeon earlier; the company file now allows only Plain, its default.
+  const settings = JSON.stringify({ introCompleted: "2026-10-01", company: MICROSOFT, seenVersion: "1.8.0", skin: "dungeon" });
+  const { app, page, ctx } = await open("?variant=raw", { files: { [SETTINGS]: settings }, sharePoint: { [KEY]: allowing(["plain"], "plain") } });
+  await app.getByRole("heading", { name: "Org overview", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await settled(page);
+  check(!(await look(page)).dark, "the Manager starts on the company's default, Plain, light");
+  check(JSON.stringify(await navLabels(app)) === JSON.stringify(PLAIN_NAV), `with Plain's navigation names (${(await navLabels(app)).join(", ")})`);
+  check(!(await app.getByRole("combobox", { name: "Skin" }).count()), "Dungeon isn't on offer, so there is nothing to pick");
+  check(!(await app.getByRole("switch", { name: "Dungeon extras" }).count()), "and no Dungeon extras");
+  check(JSON.parse((await state(page)).files[SETTINGS]).skin === "dungeon", "the Manager's saved choice is kept in the settings file");
   await ctx.close();
 });
 }

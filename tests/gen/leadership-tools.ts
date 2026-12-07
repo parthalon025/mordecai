@@ -6,8 +6,10 @@ import { careCheck, coachingPlan, decisionPlan, selfCheck, tickSelfCheck, yourLe
 import type { PersonNotes } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { SIZES, done, knowledge, ok, party, plan, roster, scan } from "./lib/shapes";
+import { bySkin, onCompanySkin } from "./lib/skin";
 import { foreignParts, literal, without } from "./lib/company";
 
+onCompanySkin();
 const unique = (xs: string[]) => new Set(xs).size === xs.length;
 const STEP_TITLES = ["Open", "Explore", "Use their strengths", "Commit", "Follow up"];
 const ROLES = ["Devil's advocate", "People impact", "Long view", "Facts", "Closer"];
@@ -44,8 +46,10 @@ for (let trial = 0; trial < 18; trial++) {
     for (const p of people.slice(0, 5))
       for (const { id } of COACHING_PURPOSES) {
         const v = coachingPlan(people, p.name, id, of, me)!; views++;
-        scan(v.sections, `coaching.sections${tag}`);
-        scan({ setup: v.setup, known: v.known, stance: v.stance, careerLines: v.careerLines, ideas: v.ideas, steps: v.steps }, `coaching${tag}`);
+        // Path moves are the growth area's text (src/lib/paths.ts), which moves to the Skin's words on its own.
+        scan(v.sections.filter((s) => s.title !== "Paths to explore"), `coaching.sections${tag}`);
+        scan({ setup: v.setup, known: v.known, stance: v.stance, ideas: v.ideas, steps: v.steps }, `coaching${tag}`);
+        scan({ paths: v.sections.filter((s) => s.title === "Paths to explore"), careerLines: v.careerLines }, `coaching${tag}`, { otherArea: true });
         const titles = v.sections.map((s) => s.title);
         ok(unique(titles), `coaching: section titles unique${tag}`);
         ok(titles.slice(0, 3).join("|") === "Before you start|What you know going in|Your answer or their learning?", `coaching: opening sections in order${tag}`);
@@ -87,7 +91,7 @@ for (let trial = 0; trial < 18; trial++) {
       ok(v.stepsTitle === (fast ? "Under pressure" : "Before you decide") && v.steps.length === (fast ? 4 : 8), `decision: steps for the pace${tag}`);
       ok(v.steps[0]!.startsWith(fast ? "Observe:" : "What outcome"), `decision: first step${tag}`);
       ok(v.lenses.map((l) => l.label).join("|") === LENS_LABELS, `decision: the company's lenses${tag}`);
-      ok(v.subtitle === (size === 1 ? "1 crawler" : `${size} crawlers`), `decision: subtitle counts crawlers${tag}`);
+      ok(v.subtitle === (size === 1 ? bySkin({ dungeon: "1 crawler", plain: "1 person" }) : `${size} ${bySkin({ dungeon: "crawlers", plain: "people" })}`), `decision: subtitle counts crawlers${tag}`);
     }
 
     // Care check, shape sweep
@@ -114,7 +118,7 @@ for (let trial = 0; trial < 18; trial++) {
       const others = people.filter((p) => p.name !== who.name);
       ok((v.flex !== null) === (others.length > 0), `you: flex map only with others${tag}`);
       if (v.flex) {
-        ok(v.flex.groups.map((g) => g.title).join("|") === "Flex needed|Complements|Natural allies", `you: flex groups in order${tag}`);
+        ok(v.flex.groups.map((g) => g.title).join("|") === bySkin({ dungeon: "Flex needed|Complements|Natural allies", plain: "Adjustment needed|Complements|Natural fit" }), `you: flex groups in order${tag}`);
         ok(v.flex.groups.reduce((n, g) => n + g.people.length, 0) === others.length, `you: everyone else in one group${tag}`);
         ok(!v.flex.groups.some((g) => g.people.some((x) => x.name === who.name)), `you: never yourself in the flex map${tag}`);
         ok(v.flex.summary === v.flex.groups.map((g) => `${g.title} ${g.people.length}`).join(" · "), `you: flex summary counts each group${tag}`);
@@ -145,9 +149,9 @@ for (let trial = 0; trial < 18; trial++) {
   const of = (p: Person) => knowledge(p, 0, []);
   const c = careCheck(people, { notes, plans, duels, today: TODAY, of, me: undefined });
   const by = Object.fromEntries(c.checkIns.map((x) => [x.person.name, x.cues]));
-  ok(JSON.stringify(by[d!.name]) === JSON.stringify(['you wrote "overwhelmed" on Oct 12', 'you wrote "working weekends" on Oct 12', "quest check-in overdue", "finding their goal hard"]), `care: strain, overdue quest, struggling (${by[d!.name]})`);
-  ok(JSON.stringify(by[a!.name]) === JSON.stringify(["no duel (1:1) notes yet", "not recognized yet"]), `care: nothing on file (${by[a!.name]})`);
-  ok(JSON.stringify(by[cc!.name]) === JSON.stringify(["last duel (1:1) Sep 1", "last recognized Aug 1"]), `care: stale duel and recognition (${by[cc!.name]})`);
+  ok(JSON.stringify(by[d!.name]) === JSON.stringify(['you wrote "overwhelmed" on Oct 12', 'you wrote "working weekends" on Oct 12', bySkin({ dungeon: "quest check-in overdue", plain: "growth goal check-in overdue" }), "finding their goal hard"]), `care: strain, overdue quest, struggling (${by[d!.name]})`);
+  ok(JSON.stringify(by[a!.name]) === JSON.stringify([bySkin({ dungeon: "no duel (1:1) notes yet", plain: "no 1:1 notes yet" }), "not recognized yet"]), `care: nothing on file (${by[a!.name]})`);
+  ok(JSON.stringify(by[cc!.name]) === JSON.stringify([bySkin({ dungeon: "last duel (1:1) Sep 1", plain: "last 1:1 Sep 1" }), "last recognized Aug 1"]), `care: stale duel and recognition (${by[cc!.name]})`);
   ok(!(b!.name in by), "care: recent duel and recognition, nothing to check (a done quest is never overdue)");
   ok(!(e!.name in by), "care: a calendar duel counts as a recent duel (1:1); a quest with no goal is never overdue");
   ok(c.checkIns.map((x) => x.person.name).join("|") === [d!.name, a!.name, cc!.name].join("|"), "care: most to check first, ties keep party order");
@@ -157,7 +161,7 @@ for (let trial = 0; trial < 18; trial++) {
   // Edges: a duel (1:1) 21 days ago and a recognition 30 days ago are due; a day later isn't.
   const edge = (duel: string, recognized: string) =>
     careCheck([a!], { notes: { [a!.name.toLowerCase()]: emptyNotes({ notes: [note(duel)], recognitions: [rec(recognized)] }) }, plans: [], duels: {}, today: TODAY, of, me: undefined }).checkIns[0]?.cues ?? [];
-  ok(JSON.stringify(edge("2026-09-24", "2026-09-15")) === JSON.stringify(["last duel (1:1) Sep 24", "last recognized Sep 15"]), `care: due at 21 and 30 days (${edge("2026-09-24", "2026-09-15")})`);
+  ok(JSON.stringify(edge("2026-09-24", "2026-09-15")) === JSON.stringify([bySkin({ dungeon: "last duel (1:1) Sep 24", plain: "last 1:1 Sep 24" }), "last recognized Sep 15"]), `care: due at 21 and 30 days (${edge("2026-09-24", "2026-09-15")})`);
   ok(edge("2026-09-25", "2026-09-16").length === 0, `care: not yet due at 20 and 29 days (${edge("2026-09-25", "2026-09-16")})`);
 }
 

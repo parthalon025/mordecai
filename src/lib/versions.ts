@@ -44,6 +44,16 @@ export const RELEASES: Release[] = [
         to: "/",
       },
       {
+        title: "Your company's Skins",
+        text: "Your company file decides which Skins you can pick, and which one you start on. If your company stops allowing the Skin you picked, you're moved to its default, and your choice comes back if it's allowed again.",
+        to: "/",
+      },
+      {
+        title: "Leadership and Tactics in Plain",
+        text: "Leadership practices, coaching tips, the leadership tools and every Tactics plan now speak your Skin's words: in Plain, 1:1s, partnerships, theme pairings and the org, with no game words left. Your company's own habits and Proficiencies still come from its company file.",
+        to: "/tactics",
+      },
+      {
         title: "Gestalt speaks your Skin",
         text: "Gestalt's rulebook in your OneDrive is written in the Skin you use, and written again when you switch, so in Plain Gestalt uses the same everyday words you see. File names and the ids inside its file formats stay as they are.",
         to: "/handbook",
