@@ -5,10 +5,12 @@ import { CATEGORY_LABEL, ROLE_LABEL } from "@/lib/boss-content";
 import { DOMAINS } from "@/lib/roster";
 import { PRIVATE_NOTE, privateWhyHead, safeCopy } from "@/lib/boss-why";
 import { W, w } from "@/lib/boss-words";
+import { onSkin, PLAIN } from "@/lib/skin";
 
-// Two exports. Share: totals, demand, gap map and plan, with no names,
-// answers or Matchups. Private: everything, marked confidential; why text
-// only when the manager opts in for that export (ADR 0010).
+// Two exports, both downloads, so both in plain words whatever the Manager's
+// Skin. Share: totals, demand, gap map and plan, with no names, answers or
+// Matchups. Private: everything, marked confidential; why text only when the
+// manager opts in for that export (ADR 0010).
 
 type Row = (string | number | null)[];
 
@@ -17,7 +19,8 @@ function sheet(wb: XLSX.WorkBook, name: string, rows: Row[]) {
 }
 
 export interface ShareInput {
-  partyLabel: string;
+  /** Whose totals: the whole Party, or one Guild. */
+  scope: "party" | "guild";
   today: string;
   bestiary: Bestiary;
   gaps: GapRow[];
@@ -27,10 +30,14 @@ export interface ShareInput {
 }
 
 export function shareWorkbook(i: ShareInput): XLSX.WorkBook {
+  return onSkin(PLAIN, () => shareSheets(i));
+}
+
+function shareSheets(i: ShareInput): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
   const b = i.bestiary;
   sheet(wb, "Summary", [
-    [`${W("bossRoom", true)} summary`, i.partyLabel],
+    [`${W("bossRoom", true)} summary`, W(i.scope)],
     ["Date", i.today],
     ["Sessions", b.sessions],
     ["Votes", b.votes],
@@ -70,6 +77,10 @@ export interface PrivateInput {
 export { whyExportNote } from "@/lib/boss-why";
 
 export function privateWorkbook(i: PrivateInput, share: XLSX.WorkBook): XLSX.WorkBook {
+  return onSkin(PLAIN, () => privateSheets(i, share));
+}
+
+function privateSheets(i: PrivateInput, share: XLSX.WorkBook): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
   const head = privateWhyHead(!!i.includeWhy);
   for (const n of share.SheetNames) {
@@ -82,10 +93,10 @@ export function privateWorkbook(i: PrivateInput, share: XLSX.WorkBook): XLSX.Wor
     [head.loadoutsNote],
     ["Session date", "Room", "Window", "Move", W("crawler"), "#1", "#2", "#3", ...head.columns, "Want to lead", "Most like me", "Least like me", "Guest", "Manager", "Panel"],
     ...i.sessions.flatMap((s) => {
-      const w = why(s);
+      const saved = why(s);
       return s.loadouts.map((l): Row => {
         const win = s.windows.find((x) => x.id === l.window);
-        return [s.date, s.room.title, win?.kind ?? "", win?.move ?? "", who(l.voter), ...l.picks, ...w.cells(l.ref), l.want, l.most, l.least, l.flags.guest ? "yes" : "", l.flags.manager ? "yes" : "", l.flags.panel ? "yes" : ""];
+        return [s.date, s.room.title, win?.kind ?? "", win?.move ?? "", who(l.voter), ...l.picks, ...saved.cells(l.ref), l.want, l.most, l.least, l.flags.guest ? "yes" : "", l.flags.manager ? "yes" : "", l.flags.panel ? "yes" : ""];
       });
     }),
   ]);
@@ -120,3 +131,9 @@ export function downloadWorkbook(wb: XLSX.WorkBook, fileName: string) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 40_000);
 }
+
+/** The Share workbook's file name, in plain words whatever Skin the Manager is on: "Work scenarios summary 2026-10-29.xlsx". */
+export const shareFileName = (today: string): string => onSkin(PLAIN, () => `${W("bossRoom", true)} summary ${today}.xlsx`);
+
+/** The Private workbook's file name, in plain words like the workbook: "Confidential Work scenarios 2026-10-29.xlsx". */
+export const privateFileName = (today: string): string => onSkin(PLAIN, () => `Confidential ${W("bossRoom", true)} ${today}.xlsx`);

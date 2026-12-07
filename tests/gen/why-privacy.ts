@@ -90,7 +90,7 @@ const DESTINATIONS: Destination[] = [
     name: "Share export",
     text: "never",
     names: "never",
-    out: async (s) => cellsOf(shareWorkbook({ partyLabel: "Party", today: "2026-10-29", bestiary: bestiary({ sessions: [s], today: "2026-10-29", profileOf }), gaps: [], domains: [], plan: [], totals: totals(s) })),
+    out: async (s) => cellsOf(shareWorkbook({ scope: "party", today: "2026-10-29", bestiary: bestiary({ sessions: [s], today: "2026-10-29", profileOf }), gaps: [], domains: [], plan: [], totals: totals(s) })),
   },
   { name: "shared Bestiary list", text: "never", names: "never", out: async (s) => flat(totals(s).map((r) => sharedItem(r, "Party"))) },
   { name: "totals (boss-rooms-totals.json)", text: "never", names: "never", out: async (s) => flat(totals(s)) },
