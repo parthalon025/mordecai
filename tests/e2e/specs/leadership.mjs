@@ -124,7 +124,8 @@ await step("Leadership under the test company: its Principles and Proficiencies 
   await mine.getByRole("button", { name: "Show 2 more principles" }).click();
   check((await rows.count()) === 5, "the other two on expand");
 
-  await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
+  // The test company's default Skin is Plain, which names the handbook "Handbook".
+  await app.getByRole("contentinfo").getByRole("link", { name: "Handbook", exact: true }).click();
   const book = app.getByRole("list", { name: "Principles and what carries them" });
   await book.waitFor({ timeout: LOAD_MS });
   const bt = await book.innerText();

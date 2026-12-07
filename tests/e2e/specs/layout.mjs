@@ -170,9 +170,9 @@ await step("Top bar: open page named, others icons with a floating label", async
 await step("Leadership principles follow the company file at 390, 900 and 1280: no overflow, no empty columns, strongest three first", async () => {
   // Microsoft's three Principles, the test company's five (one flat) and sixteen flat Principles.
   const companies = [
-    { name: "microsoft", query: "", count: 3 },
-    { name: "test-company", query: "&company=test-company", count: 5 },
-    { name: "sixteen-principles", query: "&company=sixteen-principles", count: 16 },
+    { name: "microsoft", query: "", count: 3, handbook: "Player's handbook" },
+    { name: "test-company", query: "&company=test-company", count: 5, handbook: "Handbook" },
+    { name: "sixteen-principles", query: "&company=sixteen-principles", count: 16, handbook: "Handbook" },
   ];
   // A Principle item reads "<label> · <pct>%" on the Party; the share is the strength the order follows.
   const pctOf = (t) => Number(/· (\d+)%/.exec(t)?.[1] ?? NaN);
@@ -245,8 +245,9 @@ await step("Leadership principles follow the company file at 390, 900 and 1280: 
     await tall();
     await lead.screenshot({ path: `${OUT}/principles-person-${c.name}.png` });
     // The handbook lists every Principle, each with its Proficiencies or, when flat, its Themes.
-    await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
-    await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
+    // The handbook's name is the company's default Skin's: Dungeon's under Microsoft's file, Plain's under the others.
+    await app.getByRole("contentinfo").getByRole("link", { name: c.handbook, exact: true }).click();
+    await app.getByRole("heading", { name: c.handbook, level: 1 }).waitFor({ timeout: LOAD_MS });
     const book = app.getByRole("list", { name: "Principles and what carries them" });
     check((await book.locator(":scope > li").count()) === c.count, `${c.name}: the handbook lists all ${c.count} Principles`);
     await atWidths(page, ["Principles and what carries them"], `${c.name} handbook`);
