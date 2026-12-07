@@ -43,6 +43,11 @@ export const RELEASES: Release[] = [
         text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and Dungeon extras step aside. Your choice is saved with your settings, so it follows you to every device.",
         to: "/",
       },
+      {
+        title: "Leadership and Tactics in Plain",
+        text: "Leadership practices, coaching tips, the leadership tools and every Tactics plan now speak your Skin's words: in Plain, 1:1s, partnerships, theme pairings and the org, with no game words left. Your company's own habits and Proficiencies still come from its company file.",
+        to: "/tactics",
+      },
     ],
   },
   {

@@ -5,7 +5,7 @@
 // src/index.css, never rebuilt the way the module builds them.
 import fs from "node:fs";
 import path from "node:path";
-import { DUNGEON, ICONS, PLAIN, activeSkin, flourishesOf, runOnSkin, subscribeSkin, word, type TermId } from "@/lib/skin";
+import { DUNGEON, ICONS, PLAIN, activeSkin, fill, flourishesOf, glossed, runOnSkin, subscribeSkin, word, type TermId } from "@/lib/skin";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, useFun } from "@/lib/fun";
 import { ALL_LINES } from "@/lib/loot-announcer";
 import { BOSS_LINES } from "@/lib/boss-voice";
@@ -82,6 +82,36 @@ for (const entry of entries) {
     eq(got, want, `the Skin's plain word for ${t}`);
   });
 }
+
+/* ---------- Prose written once: {term} placeholders the Skin fills in ---------- */
+
+eq(fill("Learn one new skill and teach it back to the {party}.", DUNGEON), "Learn one new skill and teach it back to the party.", "a placeholder mid-sentence");
+eq(fill("Learn one new skill and teach it back to the {party}.", PLAIN), "Learn one new skill and teach it back to the org.", "the same sentence in Plain");
+eq(fill("{Crawler:many} with partial reports may carry more.", DUNGEON), "Crawlers with partial reports may carry more.", "a plural starting a sentence");
+eq(fill("{Crawler:many} with partial reports may carry more.", PLAIN), "People with partial reports may carry more.", "a plural starting a sentence in Plain");
+eq(fill("Protect time for {duel:many,plain} and {party} rituals.", DUNGEON), "Protect time for duels (1:1s) and party rituals.", "the plain word in parentheses");
+eq(fill("Protect time for {duel:many,plain} and {party} rituals.", PLAIN), "Protect time for 1:1s and org rituals.", "Plain says its word once");
+eq(fill("Form {alliance:a} with {crawler:a}.", DUNGEON), "Form an alliance with a crawler.", "an article that fits the Dungeon word");
+eq(fill("Form {alliance:a} with {crawler:a}.", PLAIN), "Form a partnership with a person.", "an article that fits the Plain word");
+eq(fill("Room for {flex:a}.", PLAIN), "Room for an adjustment.", "an before a vowel in Plain");
+eq(fill("{Alliance:a} ends; {Party:a} goes on.", DUNGEON), "An alliance ends; A party goes on.", "a capitalised article starts a sentence");
+eq(fill("{Alliance:a} ends; {Party:a} goes on.", PLAIN), "A partnership ends; An org goes on.", "a capitalised article in Plain");
+eq(fill("Where {crawler:many,own} strengths combine; {party:own} rituals.", DUNGEON), "Where crawlers' strengths combine; party's rituals.", "own: the possessive of the Dungeon word");
+eq(fill("Where {crawler:many,own} strengths combine; {party:own} rituals.", PLAIN), "Where people's strengths combine; org's rituals.", "own: the possessive of the Plain word");
+eq(glossed("buff", word("buff", {}, DUNGEON), "at their best", DUNGEON), "Buff (at their best)", "a game word carries its gloss");
+eq(glossed("buff", word("buff", {}, PLAIN), "at their best", PLAIN), "At its best", "a plain word needs no gloss");
+eq(glossed("battle", fill("{Battle} kit", PLAIN), "meetings", PLAIN), "Meeting kit", "a plain label needs no gloss");
+eq(fill("{BossRoom:many} and {lootBox:many}", DUNGEON), "Boss Rooms and loot boxes", "a capitalised id names the same term");
+eq(fill("No placeholders here.", PLAIN), "No placeholders here.", "text without placeholders is unchanged");
+const who = "Ana {party}";
+eq(fill`Ask each {crawler} about ${who}.`, "Ask each crawler about Ana {party}.", "as a tag, a value put in is never filled");
+let unknown = "";
+try {
+  fill("{dragon}", DUNGEON);
+} catch (e) {
+  unknown = String(e);
+}
+ok(/dragon/.test(unknown), `an unknown term is an error, never shown (${unknown})`);
 
 /* ---------- Plain: the plain word for every term, never in parentheses ---------- */
 
