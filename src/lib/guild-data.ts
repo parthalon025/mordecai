@@ -19,6 +19,7 @@ import {
 } from "@/lib/guilds";
 import type { TeamSettings } from "@/lib/insights-store";
 import type { Person } from "@/lib/roster";
+import { word } from "@/lib/skin";
 
 // Guilds behind the guild hooks: the list over the roster, when it is still
 // loading, the wording and stage for what is in view, and every Guild write
@@ -59,9 +60,10 @@ export function guildsStatus(s: {
   };
 }
 
-/** "party" or "guild" wording, depending on whether a Guild is open. */
+/** "party" or "guild" wording (in the Skin's words), depending on whether a Guild is open. */
 export function scopeTerms(guild: Guild | undefined) {
-  return guild ? { party: "guild", Party: "Guild", inGuild: true } : { party: "party", Party: "Party", inGuild: false };
+  const term = guild ? "guild" : "party";
+  return { party: word(term, { lower: true }), Party: word(term), inGuild: !!guild };
 }
 
 /** The stage for what is in view: the Guild's own, or the Party's from settings. */

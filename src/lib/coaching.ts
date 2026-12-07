@@ -1,5 +1,5 @@
 import type { Domain } from "@/lib/roster";
-import { activeSkin } from "@/lib/skin";
+import { fromSkin, type Skin } from "@/lib/skin";
 
 // Built-in manager guidance. Grounded in established practice: motivation
 // needs (autonomy, competence, belonging), adapting leadership style to the
@@ -196,53 +196,53 @@ export function safetyPrompts(domainShare: Record<Domain, number>): string[] {
 
 export type TeamStage = "forming" | "storming" | "norming" | "performing";
 
-export const STAGES: { id: TeamStage; label: string; leader: string; lean: string[] }[] = [
+export const STAGES: { id: TeamStage; label: string; leader: string; lean: string[] }[] = fromSkin(({ labels: { stages } }) => [
   {
     id: "forming",
-    label: activeSkin().labels.stages.forming,
+    label: stages.forming,
     leader: "Set direction, roles and norms clearly; help people get to know each other.",
     lean: ["Includer", "Woo", "Relator", "Communication", "Focus", "Arranger"],
   },
   {
     id: "storming",
-    label: activeSkin().labels.stages.storming,
+    label: stages.storming,
     leader: "Treat conflict as normal. Surface it, keep it about the work, and coach people through it.",
     lean: ["Harmony", "Empathy", "Command", "Consistency", "Individualization", "Deliberative"],
   },
   {
     id: "norming",
-    label: activeSkin().labels.stages.norming,
+    label: stages.norming,
     leader: "Shift from directing to supporting; let the party set and own its ways of working.",
     lean: ["Discipline", "Responsibility", "Developer", "Arranger", "Consistency", "Connectedness"],
   },
   {
     id: "performing",
-    label: activeSkin().labels.stages.performing,
+    label: stages.performing,
     leader: "Delegate, stretch people with bigger goals, and protect the party from distraction.",
     lean: ["Maximizer", "Strategic", "Futuristic", "Achiever", "Activator", "Learner"],
   },
-];
+]);
 
 /* ---------- Teaming: Align · Act · Adapt ---------- */
 
 export type TeamingPhase = "align" | "act" | "adapt";
 
 /** Align · Act · Adapt, each named for the tabletop habit that does the same job. */
-const phase = (id: TeamingPhase) => {
-  const p = activeSkin().labels.teaming[id];
+const phase = (skin: Skin, id: TeamingPhase) => {
+  const p = skin.labels.teaming[id];
   return { id, game: p.game, label: p.plain };
 };
 
-export const TEAMING: { id: TeamingPhase; game: string; label: string; what: string }[] = [
-  { ...phase("align"), what: "Clarify purpose and priorities, confirm roles and strengths, and agree how you'll work." },
-  { ...phase("act"), what: "Make it easy to speak up, trade perspectives, and coach and help one another." },
-  { ...phase("adapt"), what: "Stay aware, debrief early and often, and change what isn't working." },
-];
+export const TEAMING: { id: TeamingPhase; game: string; label: string; what: string }[] = fromSkin((skin) => [
+  { ...phase(skin, "align"), what: "Clarify purpose and priorities, confirm roles and strengths, and agree how you'll work." },
+  { ...phase(skin, "act"), what: "Make it easy to speak up, trade perspectives, and coach and help one another." },
+  { ...phase(skin, "adapt"), what: "Stay aware, debrief early and often, and change what isn't working." },
+]);
 
-/** "Session zero (Align)". */
+/** "Session zero (Align)", or "Align" in a Skin whose word is the phase's own. */
 export function phaseName(id: TeamingPhase): string {
   const t = TEAMING.find((x) => x.id === id)!;
-  return `${t.game} (${t.label})`;
+  return t.game === t.label ? t.game : `${t.game} (${t.label})`;
 }
 
 /** The phase that needs the most attention at each stage. */

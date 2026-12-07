@@ -1,11 +1,25 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { loadCompany, openCompanyFile, recordCompanyLocation, recordedCompanyLocation, saveCompanyFile, type CompanyLocation } from "@/lib/company-store";
+import { chooseSkin, loadCompany, openCompanyFile, recordCompanyLocation, recordedCompanyLocation, saveCompanyFile, type CompanyLoad, type CompanyLocation } from "@/lib/company-store";
 
 export const COMPANY_KEY = ["company-file"] as const;
 
 /** The company file, loaded once per app start (a change on SharePoint arrives on the next start). */
 export function useCompany() {
   return useQuery({ queryKey: COMPANY_KEY, queryFn: loadCompany, staleTime: Infinity, refetchOnWindowFocus: false, retry: false });
+}
+
+/** The Manager picks a Skin from the ones the company file offers: saved to their settings file, shown at once. */
+export function useChooseSkin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const company = qc.getQueryData<CompanyLoad>(COMPANY_KEY);
+      return company?.status === "ready" ? chooseSkin(company.file, id) : null;
+    },
+    onSuccess: (skin) => {
+      if (skin) qc.setQueryData<CompanyLoad>(COMPANY_KEY, (c) => (c?.status === "ready" ? { ...c, skin } : c));
+    },
+  });
 }
 
 /** The company file's location as the settings file records it (null when none is), for the Company admin's editor. */

@@ -14,19 +14,17 @@ import { useFun } from "@/lib/fun";
 import { announceBox, checkLine, emptyLine } from "@/lib/loot-announcer";
 import { toast } from "sonner";
 import { Disclosure } from "@/components/strengths/disclosure";
-import { activeSkin } from "@/lib/skin";
+import { fromSkin } from "@/lib/skin";
 
 // Loot boxes (Gestalt's suggestions), shown where they belong. Private to the
 // manager: never in PDFs, emails or the handoff guide.
 
-const RARITY_WORDS = activeSkin().labels.rarities;
-
-const RARITY_STYLE: Record<Rarity, { label: string; chip: string; edge: string }> = {
+const RARITY_STYLE: Record<Rarity, { label: string; chip: string; edge: string }> = fromSkin(({ labels: { rarities: RARITY_WORDS } }) => ({
   legendary: { label: RARITY_WORDS.legendary, chip: "bg-fuchsia-600 text-white", edge: "border-l-fuchsia-500" },
   gold: { label: RARITY_WORDS.gold, chip: "bg-yellow-400 text-zinc-950", edge: "border-l-yellow-400" },
   silver: { label: RARITY_WORDS.silver, chip: "bg-zinc-300 text-zinc-950", edge: "border-l-zinc-300" },
   bronze: { label: RARITY_WORDS.bronze, chip: "bg-amber-700 text-white", edge: "border-l-amber-700" },
-};
+}));
 
 /** "5 new: 2 Legendary · 1 Gold · 2 Silver", or "Nothing new". */
 function rarityLine(fresh: LootBox[]): string {

@@ -69,8 +69,11 @@ function rulebookBody(): string {
     `- Then the company's ${countWord(principles.length)} leadership ${one ? "principle and its" : "principles and their"} practices, below${expectationNames ? `, and ${expectationNames} for the manager` : ""}.`,
   );
 
-  h("Classes (the domain someone leads with)");
-  for (const d of DOMAINS) lines.push(`- ${DOMAIN_CLASS[d]!.cls}: ${d}`);
+  // Classes are a flourish: a Skin without them names the domain itself.
+  if (DOMAINS.every((d) => DOMAIN_CLASS[d])) {
+    h("Classes (the domain someone leads with)");
+    for (const d of DOMAINS) lines.push(`- ${DOMAIN_CLASS[d]!.cls}: ${d}`);
+  } else h("The domain someone leads with");
   lines.push(
     "- Dominant domain: the domain with the most themes in their top 5. On a tie, every tied domain counts and the one holding their #1 theme leads.",
   );

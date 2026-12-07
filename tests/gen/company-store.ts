@@ -8,11 +8,12 @@ import { PRACTICES, PRINCIPLE_DOT } from "@/lib/practices";
 import { PRINCIPLE_IDS, fetchClaims, fetchLootRaw, parseLoot, setClaim, LOOT_PATH } from "@/lib/loot";
 import { seasonDays } from "@/lib/campaign-log";
 import { THEME_DOMAIN } from "@/lib/roster";
-import { loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
+import { chooseSkin, loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
 import { ROSTER_PATH } from "@/lib/roster";
 import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-notes";
 import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
+import { DUNGEON, activeSkin, runOnSkin, word } from "@/lib/skin";
 import { done, ok } from "./lib/shapes";
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
@@ -227,6 +228,42 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   manager({ [`${SITE}|${PATH}`]: sp.files.get(`${SITE}|${PATH}`)! });
   const r = await loadCompany();
   ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === "Make it clear | Generate energy | Deliver success", "a Manager's app runs on the saved file");
+}
+
+/* ---------- The Manager's Skin: chosen once, kept in their settings file ---------- */
+{
+  // A Microsoft Manager who never chose starts on Microsoft's default Skin, Dungeon.
+  const { drive } = manager({ [`${SITE}|${PATH}`]: text(MICROSOFT_FILE) });
+  const r = await loadCompany();
+  ok(r.status === "ready" && r.skin.name === "Dungeon" && activeSkin().name === "Dungeon", `no choice yet: the company's default Skin (got ${r.status === "ready" ? r.skin.name : r.status})`);
+  ok(r.status === "ready" && r.skins.map((s) => s.name).join(", ") === "Dungeon, Plain", `the Skins on offer are Microsoft's allowed ones (got ${r.status === "ready" ? r.skins.map((s) => s.name).join(", ") : r.status})`);
+  if (r.status !== "ready") throw new Error("not ready");
+
+  // Switching to Plain writes the choice into the settings file, and the app runs on Plain at once.
+  ok((await chooseSkin(r.file, "plain"))?.name === "Plain", "the Manager picks Plain");
+  const settings = JSON.parse(drive.files.get(SETTINGS)!);
+  ok(settings.skin === "plain", `the choice is in the settings file (got ${settings.skin})`);
+  ok(settings.introCompleted === "2026-10-01" && settings.company?.site === SITE, "and the rest of the settings are kept");
+  ok(activeSkin().name === "Plain" && word("party") === "Org", `every word is now Plain's (got ${word("party")})`);
+
+  // The next start (a reload, or another device reading the same folder) keeps it.
+  runOnSkin(DUNGEON);
+  const again = await loadCompany();
+  ok(again.status === "ready" && again.skin.name === "Plain" && activeSkin().name === "Plain", "a reload starts on the Manager's choice");
+
+  // And back.
+  ok((await chooseSkin(r.file, "dungeon"))?.name === "Dungeon", "the Manager picks Dungeon again");
+  ok(JSON.parse(drive.files.get(SETTINGS)!).skin === "dungeon" && word("party") === "Party", "the choice round-trips through the settings file");
+
+  // A Skin the company file doesn't offer can't be picked; nothing is written.
+  ok((await chooseSkin(r.file, "castle")) === null, "a Skin that isn't on offer is refused");
+  ok(JSON.parse(drive.files.get(SETTINGS)!).skin === "dungeon" && activeSkin().name === "Dungeon", "and nothing changes");
+
+  // The test company allows only Plain, its default.
+  manager({ [`${SITE}|${PATH}`]: text(TEST_COMPANY_FILE) });
+  const t = await loadCompany();
+  ok(t.status === "ready" && t.skins.map((s) => s.name).join(", ") === "Plain" && activeSkin().name === "Plain", "a company that allows only Plain starts its Managers on Plain");
+  runOnSkin(DUNGEON);
 }
 
 done("company-store");

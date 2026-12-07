@@ -1,3 +1,4 @@
+import { follow } from "@/lib/follow";
 import { companyModel, type Circle, type CompanyModel, type PerformanceConversation } from "@/lib/company-model/model";
 
 // The Company model module: one employer's leadership model, read from its company file, answering
@@ -52,24 +53,5 @@ export function runOnCompanyModel(model: CompanyModel): void {
  * with. Read-only: writing to it throws.
  */
 export function fromModel<T extends object>(read: (model: CompanyModel) => T): T {
-  const cache = new WeakMap<CompanyModel, T>();
-  const now = (): T => {
-    let v = cache.get(COMPANY_MODEL);
-    if (!v) cache.set(COMPANY_MODEL, (v = read(COMPANY_MODEL)));
-    return v;
-  };
-  const target = (Array.isArray(now()) ? [] : {}) as T;
-  return new Proxy(target, {
-    get: (_, key) => {
-      const v = now();
-      const x: unknown = Reflect.get(v, key, v);
-      return typeof x === "function" ? x.bind(v) : x;
-    },
-    has: (_, key) => Reflect.has(now(), key),
-    ownKeys: () => Reflect.ownKeys(now()),
-    getOwnPropertyDescriptor: (_, key) => Reflect.getOwnPropertyDescriptor(now(), key),
-    set: () => false,
-    defineProperty: () => false,
-    deleteProperty: () => false,
-  });
+  return follow(() => [COMPANY_MODEL], () => read(COMPANY_MODEL));
 }

@@ -55,6 +55,7 @@ import {
   type Roster,
 } from "@/lib/roster";
 import { cn } from "@/lib/utils";
+import { word } from "@/lib/skin";
 import { fittedPdfOptions } from "@/lib/pdf-fit";
 import { PartyCombosCard } from "@/components/strengths/synergy-cards";
 import { PartyLoot } from "@/components/strengths/loot-card";
@@ -75,6 +76,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "al
 
 function DomainBalance({ people }: { people: Person[] }) {
   const rows = domainBalance(people);
+  const { party } = useTerms();
 
   return (
     <section aria-labelledby="balance-heading">
@@ -102,7 +104,7 @@ function DomainBalance({ people }: { people: Person[] }) {
               ) : (
                 <span className="inline-flex items-center gap-1 font-medium text-amber-300">
                   <AlertTriangle aria-hidden="true" className="size-3.5" />
-                  No top-5 themes in the party
+                  No top-5 themes in the {party}
                 </span>
               )}
             </p>
@@ -168,14 +170,14 @@ function Hero({ people, plans, plansLoaded }: { people: Person[]; plans: Develop
 
         <div className="flex min-w-0 flex-col gap-6">
           <div>
-            <p className="font-mono text-xs tracking-[0.25em] text-amber-300 uppercase">{Party} status</p>
-            <h2 id="hero-heading" className="text-2xl font-black tracking-[0.08em] text-white uppercase sm:text-3xl">
+            <p className="text-xs text-amber-300 announce:font-mono announce:tracking-[0.25em] announce:uppercase">{Party} status</p>
+            <h2 id="hero-heading" className="text-2xl font-black text-white announce:tracking-[0.08em] announce:uppercase sm:text-3xl">
               {Party} strengths
             </h2>
             <dl className="mt-4 grid grid-cols-3 gap-4 border-y border-zinc-800 py-4">
-              <Stat label="Crawlers" value={String(people.length)} />
-              <Stat label="Active quests" value={plansLoaded ? String(active) : "–"} />
-              <Stat label="Overdue quests" value={plansLoaded ? String(overdue) : "–"} tone={overdue > 0 ? "alert" : undefined} />
+              <Stat label={word("crawler", { many: true })} value={String(people.length)} />
+              <Stat label={`Active ${word("quest", { many: true, lower: true })}`} value={plansLoaded ? String(active) : "–"} />
+              <Stat label={`Overdue ${word("quest", { many: true, lower: true })}`} value={plansLoaded ? String(overdue) : "–"} tone={overdue > 0 ? "alert" : undefined} />
             </dl>
           </div>
 
@@ -198,7 +200,7 @@ function Hero({ people, plans, plansLoaded }: { people: Person[]; plans: Develop
                     All
                   </ToggleGroupItem>
                   <ToggleGroupItem value="guild" className="px-2.5 text-xs text-zinc-300 data-[state=on]:bg-zinc-800 data-[state=on]:text-white">
-                    By guild
+                    By {word("guild", { lower: true })}
                   </ToggleGroupItem>
                 </ToggleGroup>
               )}
@@ -235,7 +237,7 @@ function Hero({ people, plans, plansLoaded }: { people: Person[]; plans: Develop
               onClick={() => openAgent("Suggest strength pairings for the party")}
             >
               <Bot aria-hidden="true" className="size-4" />
-              Ask Gestalt for alliances
+              Ask Gestalt for {word("alliance", { many: true, lower: true })}
             </Button>
           </div>
         </div>
@@ -318,10 +320,10 @@ function CheckIns({ people }: { people: Person[] }) {
   return (
     <section aria-labelledby="checkins-heading" className="rounded-xl border bg-card p-4">
       <h2 id="checkins-heading" className="mb-3 text-base font-semibold">
-        Quest log
+        {word("quest")} log
       </h2>
       {query.isPending ? (
-        <div role="status" aria-label="Loading quests" className="space-y-2">
+        <div role="status" aria-label={`Loading ${word("quest", { many: true, lower: true })}`} className="space-y-2">
           <Skeleton className="h-10 w-full" />
           <Skeleton className="h-10 w-full" />
         </div>
@@ -339,10 +341,10 @@ function CheckIns({ people }: { people: Person[] }) {
       ) : groups.length === 0 ? (
         <EmptyState
           icon={CalendarCheck}
-          title="No quests yet"
+          title={`No ${word("quest", { many: true, lower: true })} yet`}
           action={
             <Button asChild size="sm" data-pdf-exclude>
-              <Link to="/people">Start a quest</Link>
+              <Link to="/people">Start a {word("quest", { lower: true })}</Link>
             </Button>
           }
           className="py-8"
@@ -432,6 +434,7 @@ function OrgMissing({ missing, org, leads }: { missing: DirectoryPerson[]; org: 
 function Coverage({ people }: { people: Person[] }) {
   const { team, isPending, error, noTeam } = useDirectoryTeam();
   const { guild } = useScope();
+  const { party } = useTerms();
   const resolved = useDirectoryPeople(people.map((p) => p.name));
   const signOff = useSignOff();
 
@@ -442,7 +445,7 @@ function Coverage({ people }: { people: Person[] }) {
     <section aria-labelledby="coverage-heading" className="rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 id="coverage-heading" className="text-base font-semibold">
-          Level
+          {word("level")}
           {team && (
             <span className="font-normal text-muted-foreground">
               {" "}
@@ -470,7 +473,7 @@ function Coverage({ people }: { people: Person[] }) {
       </div>
 
       {isPending ? (
-        <div role="status" aria-label="Loading your party from Entra ID" className="mt-3 space-y-2">
+        <div role="status" aria-label={`Loading your ${party} from Entra ID`} className="mt-3 space-y-2">
           <Skeleton className="h-10 w-full" />
           <Skeleton className="h-8 w-2/3" />
         </div>
@@ -485,19 +488,19 @@ function Coverage({ people }: { people: Person[] }) {
               {covered.length}
               <span className="text-lg font-semibold text-muted-foreground"> of {members.length}</span>
             </p>
-            <p className="pb-1 text-sm">crawlers have a profile</p>
+            <p className="pb-1 text-sm">{word("crawler", { many: true, lower: true })} have a profile</p>
           </div>
           <div
             className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
             role="img"
-            aria-label={`${pct}% of the party has a strengths profile`}
+            aria-label={`${pct}% of the ${party} has a strengths profile`}
           >
             <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
           </div>
           {missing.length === 0 ? (
             <p className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-green-800 dark:text-green-300">
               <CheckCircle2 aria-hidden="true" className="size-4" />
-              Everyone in the party has a profile
+              Everyone in the {party} has a profile
             </p>
           ) : (
             <>
@@ -610,12 +613,12 @@ function TeamOverview({ people, pairings, roster }: { people: Person[]; pairings
           <div className="flex items-center gap-3">
             <GuildBadge badge={guild.badge} size="lg" />
             <div>
-            <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">Guild overview</p>
-            <h1 className="text-xl font-black tracking-[0.12em] uppercase">{guild.name}</h1>
+            <p className="text-xs text-primary announce:font-mono announce:tracking-[0.25em] announce:uppercase">{word("guild")} overview</p>
+            <h1 className="text-xl font-black announce:tracking-[0.12em] announce:uppercase">{guild.name}</h1>
             </div>
           </div>
         ) : (
-          <h1 className="text-xl font-black tracking-[0.12em] uppercase">Party overview</h1>
+          <h1 className="text-xl font-black announce:tracking-[0.12em] announce:uppercase">{word("party")} overview</h1>
         )}
         <div className="flex flex-wrap items-start gap-2" data-pdf-exclude>
         <AddProfileButton />

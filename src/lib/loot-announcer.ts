@@ -1,6 +1,6 @@
 import { firstName } from "@/lib/roster";
 import type { LootBox } from "@/lib/loot";
-import { skinFlourishes, type AnnouncerLines } from "@/lib/skin";
+import { fromSkin, skinFlourishes, type AnnouncerLines } from "@/lib/skin";
 
 // The System, announcing your loot: a smug, theatrical dungeon host who finds
 // modern office life (meetings, Teams, AI, inboxes, remote work) hilarious.
@@ -16,10 +16,27 @@ import { skinFlourishes, type AnnouncerLines } from "@/lib/skin";
 // dangerously inconvenient. No sentence starts with {who}, which can be
 // "the whole party".
 
-// The System's lines come from the Skin. They are only read while Dungeon
-// extras are on, which a Skin without flourishes never is.
-const L: AnnouncerLines = skinFlourishes().announcer;
-const { hook: HOOK, reveal: REVEAL, quip: QUIP, kicker: KICKER, sincere: SINCERE, applause: APPLAUSE, countdown: COUNTDOWN, breaking: BREAKING, letdown: LETDOWN, letdownEnd: LETDOWN_END, signoff: SIGNOFF, claim: CLAIM, toss: TOSS, undo: UNDO, alreadyAllies: ALREADY_ALLIES, empty: EMPTY, checkNone: CHECK_NONE, checkSome: CHECK_SOME } = L;
+// The System's lines come from the Skin in use. They are only read while
+// Dungeon extras are on, which a Skin without flourishes never is.
+const lines = <K extends keyof AnnouncerLines>(k: K): AnnouncerLines[K] => fromSkin(() => skinFlourishes().announcer[k] ?? ([] as unknown as AnnouncerLines[K]));
+const HOOK = lines("hook");
+const REVEAL = lines("reveal");
+const QUIP = lines("quip");
+const KICKER = lines("kicker");
+const SINCERE = lines("sincere");
+const APPLAUSE = lines("applause");
+const COUNTDOWN = lines("countdown");
+const BREAKING = lines("breaking");
+const LETDOWN = lines("letdown");
+const LETDOWN_END = lines("letdownEnd");
+const SIGNOFF = lines("signoff");
+const CLAIM = lines("claim");
+const TOSS = lines("toss");
+const UNDO = lines("undo");
+const ALREADY_ALLIES = lines("alreadyAllies");
+const EMPTY = lines("empty");
+const CHECK_NONE = lines("checkNone");
+const CHECK_SOME = lines("checkSome");
 
 /* ---------- Helpers ---------- */
 

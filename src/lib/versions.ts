@@ -33,6 +33,19 @@ export interface Release {
 /** Newest first. */
 export const RELEASES: Release[] = [
   {
+    version: "1.8.0",
+    date: "2026-12-07",
+    name: "Plain",
+    summary: "Pick the Skin you use Mordecai in: the dungeon, or Plain, with everyday words, a light look and no game extras.",
+    items: [
+      {
+        title: "Skin picker",
+        text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and Dungeon extras step aside. Your choice is saved with your settings, so it follows you to every device.",
+        to: "/",
+      },
+    ],
+  },
+  {
     version: "1.7.0",
     date: "2026-12-01",
     name: "Your company's model",

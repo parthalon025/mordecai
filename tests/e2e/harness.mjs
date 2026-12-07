@@ -230,7 +230,9 @@ const spKeyIn = (url) => [...spFiles.keys()].find((k) => { const [site, file] = 
 if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
 // Returning manager by default, already pointed to Microsoft's company file; ?firstRun=1 starts with no
 // settings file, ?beforeCompany=1 with settings from before company files (no location).
-if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.7.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.8.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+// open(query, { files: { path: text } }) replaces OneDrive files before the app loads (a settings file from an earlier session).
+for (const [k, v] of Object.entries(window.__e2eFiles || {})) put(k, v);
 if (params.get("deep")) {
   put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "priya shah": {
     notes: [
@@ -445,9 +447,9 @@ export const DISCLOSURE_IDS = ["this-week", "loot", "lead-this-week", "connect-s
 /** Console errors that come from simulated failures, not bugs. */
 export const EXPECTED_ERRORS = /simulated|forms outage|status of 500|status of 404|Failed to load resource|roster read failed|agent request failed|agent call failed|share email failed|send email failed|connector error|development plans read failed/;
 
-/** The party overview, including sections that render just after first paint. */
+/** The party overview (in Dungeon or Plain words), including sections that render just after first paint. */
 export async function partyReady(app, opts = {}) {
-  await app.getByRole("heading", { name: "Party overview" }).waitFor({ timeout: LOAD_MS, ...opts });
+  await app.getByRole("heading", { name: /^(Party|Org) overview$/ }).waitFor({ timeout: LOAD_MS, ...opts });
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).waitFor({ timeout: 15000 }).catch(() => {});
 }
 export async function go(app, label) {
@@ -544,6 +546,8 @@ export function createRun(h, spec, only = "") {
     }
     // SharePoint files seeded before the app loads ({ "site|path": text }), read by the host page's mock library.
     if (opts.sharePoint) await ctx.addInitScript((files) => { window.__e2eSharePoint = files; }, opts.sharePoint);
+    // OneDrive files seeded before the app loads ({ path: text }), replacing the default seed (a settings file saved earlier).
+    if (opts.files) await ctx.addInitScript((files) => { window.__e2eFiles = files; }, opts.files);
     const page = await ctx.newPage();
     page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`[${current}] ${m.text().slice(0, 300)}`); });
     page.on("pageerror", (e) => consoleErrors.push(`[${current}] pageerror ${String(e).slice(0, 300)}`));
