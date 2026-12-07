@@ -51,6 +51,8 @@ export interface Labels {
   rarities: Record<Rarity, string>;
   /** One branch of a Raid walked in its after-action review, as Paths not taken name them. */
   branch: string;
+  /** How This week counts fresh boxes of the top rarity: {n} the count, {name} the rarity's label as it is, {lower} in lower case. */
+  rarityCount: string;
 }
 
 /**
@@ -81,6 +83,33 @@ export interface AnnouncerLines {
   checkSome: string[];
 }
 
+/** One-off lines screens show in the Skin's voice, only while Dungeon extras are on; each has a plain stand-in on the screen. */
+export interface FlourishLines {
+  /** The intake wizard's last button ("Get started" without). */
+  start: string;
+  /** What's new's close button ("Back to {product}" without). */
+  back: string;
+  /** What the handbook's subtitle calls the game layer (the product's name without). */
+  world: string;
+  /** This week with nothing to do. */
+  quietWeek: string;
+  /** The footer's note on where the Skin's theme comes from. */
+  story: string;
+  /** The footer, late at night. */
+  lateNight: string;
+  /** While the Party's strengths load. */
+  loading: string;
+  /** The top bar logo's title (the product's name without). */
+  logoTitle: string;
+  /** The toast after checking Gestalt's file, with new boxes and without (no toast title without). */
+  newLoot: string;
+  noNewLoot: string;
+  /** After the System's line on an empty Loot card: where boxes drop. */
+  lootDrops: string;
+  /** The handbook glossary's entry for the System, in a Skin that has one. */
+  announcer: string;
+}
+
 /** The game layer's extras, heard only while Dungeon extras are on. */
 export interface Flourishes {
   /** A light-hearted class for the Domain someone leads with. */
@@ -93,6 +122,7 @@ export interface Flourishes {
   announcer: AnnouncerLines;
   /** The System hosting a Boss Room. */
   boss: Record<BossMoment, string[]>;
+  lines: FlourishLines;
 }
 
 /** The colour tokens src/index.css defines; a Skin sets a value for each. */
@@ -203,7 +233,7 @@ export function fromSkin<T extends object>(read: (skin: Skin) => T): T {
 }
 
 /** A Skin without flourishes has these: every list and record empty. */
-const NO_FLOURISHES = { classes: {}, achievements: {}, quips: [], dice: [], announcer: {}, boss: {} } as unknown as Flourishes;
+const NO_FLOURISHES = { classes: {}, achievements: {}, quips: [], dice: [], announcer: {}, boss: {}, lines: {} } as unknown as Flourishes;
 
 /** The flourishes of the Skin in use, or empty ones when it has none. Only read while Dungeon extras are on, which a Skin without flourishes never is. */
 export function skinFlourishes(): Flourishes {

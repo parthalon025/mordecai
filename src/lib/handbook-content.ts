@@ -5,7 +5,7 @@ import { PATHS, campaignName, circleName, pathName } from "@/lib/paths";
 import { PRACTICES, principleNames } from "@/lib/practices";
 import { expectationsFrame } from "@/lib/leadership";
 import { DOMAINS } from "@/lib/roster";
-import { activeSkin, fillAll } from "@/lib/skin";
+import { activeSkin, fillAll, skinFlourishes } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
 // The Player's handbook content, shared by the handbook page and Gestalt's
@@ -153,8 +153,7 @@ const terms = (): Term[] => [
     ? [
         {
           term: "{TheSystem}",
-          // wording-ok: a flourish, shown only in a Skin that has them
-          means: "The dungeon's smug announcer. It introduces each {lootBox} and comments on what you claim or toss. Turn off {DungeonExtras} for plain wording.",
+          means: skinFlourishes().lines.announcer,
           where: "{LootBox:many} and their messages",
         },
       ]

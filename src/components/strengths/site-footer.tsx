@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { Avatar } from "@/components/strengths/primitives";
 import { D20 } from "@/components/strengths/easter-eggs";
 import { SkinPicker, useSkin } from "@/components/strengths/skin-frame";
-import { useFun } from "@/lib/fun";
+import { useExtraLines, useFun } from "@/lib/fun";
 import { useAppStore } from "@/lib/store";
 import { safeUrl } from "@/lib/safe-url";
 import { APP_VERSION, formatVersion } from "@/lib/versions";
@@ -53,7 +53,7 @@ function ContactLink({ href, icon: Icon, label, detail }: { href: string; icon: 
 }
 
 function CreatorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const skin = useSkin();
+  const lines = useExtraLines();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -72,13 +72,8 @@ function CreatorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
           <p>
             {fill("Justin built {product} to help managers turn strengths reports into everyday leadership: better {duel:many,plain} and {battle:many,plain}, stronger partnerships and {party:many} where people do more of what they do best.")}
           </p>
-          {/* The games behind the Dungeon Skin; a Skin without flourishes doesn't mention them. */}
-          {skin.flourishes && (
-            <p className="text-muted-foreground">
-              {/* wording-ok: the Dungeon Skin's own story, shown only with its flourishes */}
-              The dungeon theme is a nod to tabletop RPGs and old dungeon crawls: every crew at work is a party, and every party needs a good game guide.
-            </p>
-          )}
+          {/* The games behind the Skin, from its flourishes: only with Dungeon extras on. */}
+          {lines && <p className="text-muted-foreground">{lines.story}</p>}
         </div>
         <div className="grid gap-2">
           <ContactLink href={CREATOR.linkedin} icon={UserRound} label="Connect on LinkedIn" detail="linkedin.com/in/justin-mcfarland-profile" />
@@ -94,6 +89,7 @@ export function SiteFooter() {
   const [creatorOpen, setCreatorOpen] = useState(false);
   const setWhatsNewOpen = useAppStore((s) => s.setWhatsNewOpen);
   const fun = useFun((s) => s.enabled);
+  const lines = useExtraLines();
   const skin = useSkin();
   const setFun = useFun((s) => s.setEnabled);
   const late = (() => {
@@ -132,7 +128,7 @@ export function SiteFooter() {
           </a>
         </div>
         <div className="flex items-center gap-3">
-          {fun && late && <span className="hidden text-xs text-muted-foreground md:inline">{fill("The campfire is lit. Log off soon, {crawler}.")}</span>}
+          {lines && late && <span className="hidden text-xs text-muted-foreground md:inline">{lines.lateNight}</span>}
           <D20 />
           <SkinPicker />
           {/* Dungeon extras switches a Skin's flourishes, so a Skin without them doesn't offer it. */}

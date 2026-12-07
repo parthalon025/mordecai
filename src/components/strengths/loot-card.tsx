@@ -10,7 +10,7 @@ import { formatDate } from "@/lib/development";
 import { firstName, personHref, type Person } from "@/lib/roster";
 import { PRINCIPLES } from "@/lib/leadership";
 import { cn } from "@/lib/utils";
-import { useFun } from "@/lib/fun";
+import { extraLines, useExtraLines, useFun } from "@/lib/fun";
 import { announceBox, checkLine, emptyLine } from "@/lib/loot-announcer";
 import { toast } from "sonner";
 import { Disclosure } from "@/components/strengths/disclosure";
@@ -191,6 +191,7 @@ export function CrawlerLoot({ person, place }: { person: Person; place: SheetPla
 export function PartyLoot({ people }: { people: Person[] }) {
   const { loot, isError, refetch, isFetching } = useLoot();
   const voice = useFun((s) => s.enabled);
+  const lines = useExtraLines();
   const claims = useClaims();
   const ctx = useLootContext();
   const names = useMemo(() => new Set(people.map((p) => p.name)), [people]);
@@ -221,8 +222,8 @@ export function PartyLoot({ people }: { people: Person[] }) {
             void refetch().then((r) => {
               if (!voice || r.isError) return;
               const n = claims.data && r.data !== undefined ? lootView(parseLoot(r.data, people).boxes, claims.data, ctx, { inScope: (x) => names.has(x) }).fresh.length : fresh.length;
-              // wording-ok: only the System says this, with Dungeon extras on
-              toast(n ? "New loot" : "No new loot", { description: checkLine(n, `${Date.now()}`) });
+              const lines = extraLines();
+              if (lines) toast(n ? lines.newLoot : lines.noNewLoot, { description: checkLine(n, `${Date.now()}`) });
             })
           }
           disabled={isFetching}
@@ -236,9 +237,8 @@ export function PartyLoot({ people }: { people: Person[] }) {
         <p className="mt-2 text-sm">Couldn't read Gestalt's file in your OneDrive. Ask Gestalt to rewrite it, then check again.</p>
       ) : fresh.length === 0 && kept.length === 0 ? (
         <p className="mt-2 text-sm text-muted-foreground">
-          {voice
-            ? // wording-ok: the System's voice, with Dungeon extras on
-              fill`${emptyLine(people.map((p) => p.name).join("|"))} Loot drops here and on each {characterSheet}.`
+          {lines
+            ? `${emptyLine(people.map((p) => p.name).join("|"))} ${lines.lootDrops}`
             : fill("Nothing from Gestalt yet. Ask it for insights or suggestions about {crawler:a} or the {party}, and they'll drop here and on each {characterSheet}.")}
         </p>
       ) : (

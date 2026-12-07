@@ -103,14 +103,6 @@ export function ClassChip({ domain }: { domain: string | undefined }) {
   );
 }
 
-/** A small flavor line, shown only with dungeon extras on. */
-export function FunLine({ children, className, inline }: { children: string; className?: string; inline?: boolean }) {
-  const enabled = useFun((s) => s.enabled);
-  if (!enabled) return null;
-  const cls = className ?? "font-mono text-xs text-muted-foreground";
-  return inline ? <span className={cls}>{children}</span> : <p className={cls}>{children}</p>;
-}
-
 const CLASS_ICON: Record<string, typeof Wand2> = { Wizard: Wand2, Fighter: Sword, Bard: Music, Cleric: HeartPulse };
 
 /**

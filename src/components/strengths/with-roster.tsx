@@ -5,7 +5,7 @@ import { ConnectorErrorState } from "@/components/states";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { AddProfileButton } from "@/components/strengths/profile-dialog";
-import { FunLine } from "@/components/strengths/easter-eggs";
+import { useExtraLines } from "@/lib/fun";
 import { useRoster } from "@/hooks/use-team-data";
 import { useScope } from "@/hooks/use-guilds";
 import { scopeRoster } from "@/lib/guilds";
@@ -89,6 +89,7 @@ export function WithRoster({
 }) {
   const query = useRoster();
   const { guild } = useScope();
+  const lines = useExtraLines();
   // Memoized so pages get stable arrays and their own memos aren't busted every render.
   const scoped = useMemo(
     () => (query.data && !unscoped ? scopeRoster(query.data, guild, keepName) : query.data),
@@ -126,7 +127,7 @@ export function WithRoster({
   return (
     <div role="status" aria-label={fill("Loading {party} strengths")} className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:p-6">
       <div className="space-y-2">
-        <FunLine>Rolling for initiative…</FunLine>
+        {lines && <p className="font-mono text-xs text-muted-foreground">{lines.loading}</p>}
         <Skeleton className="h-[28rem] rounded-xl" />
       </div>
       <div className="space-y-4">

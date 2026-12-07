@@ -29,6 +29,7 @@ import { newPagePaths } from "@/lib/versions";
 import { PresentingBanner, PresentingToggle } from "@/components/strengths/private";
 import { FocusModeLayer, FocusModeToggle, useFocusModeScope } from "@/components/strengths/focus-mode";
 import { SKIN_ICONS, SkinFrame, useSkin } from "@/components/strengths/skin-frame";
+import { useExtraLines } from "@/lib/fun";
 import { productName, word } from "@/lib/skin";
 
 function Shell() {
@@ -66,6 +67,7 @@ function Shell() {
   }, [pathname]);
   const focusScope = useFocusModeScope();
   const skin = useSkin();
+  const lines = useExtraLines();
   const caps = skin.look.announcer.caps;
   return (
     <div className="flex min-h-screen flex-col bg-background" {...focusScope}>
@@ -80,7 +82,7 @@ function Shell() {
         <button
           type="button"
           onClick={onLogo}
-          title={skin.flourishes ? `${skin.product}, your game guide` : skin.product}
+          title={lines?.logoTitle ?? skin.product}
           className="flex items-center gap-2.5 rounded-md focus-visible:outline-2 focus-visible:outline-ring"
         >
           <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">

@@ -56,11 +56,10 @@ export function localDay(iso: string): string {
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const weekday = (day: string) => WEEKDAY[new Date(`${day}T12:00:00`).getDay()] ?? "";
 
-/** "2 Relic." with Dungeon's rarity names, "2 for several people." with plain ones. */
+/** "2 Relic." with Dungeon's rarity names, "2 for several people." with plain ones (the Skin's rarityCount). */
 function legendaryCount(n: number): string {
-  const skin = activeSkin();
-  const name = skin.labels.rarities.legendary;
-  return skin.flourishes ? `${n} ${name}.` : `${n} for ${name.toLowerCase()}.`;
+  const { rarities, rarityCount } = activeSkin().labels;
+  return rarityCount.replace("{n}", String(n)).replace("{name}", rarities.legendary).replace("{lower}", rarities.legendary.toLowerCase());
 }
 
 const ONE_ON_ONE_DAYS = 21;

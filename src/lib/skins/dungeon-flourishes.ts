@@ -403,4 +403,18 @@ export const DUNGEON_FLOURISHES: Flourishes = {
       "Plans changed mid-fight. That's what fights are for. The boss is rereading its notes.",
     ],
   },
+  lines: {
+    start: "Enter the dungeon",
+    back: "Back to the dungeon",
+    world: "the dungeon",
+    quietWeek: "The dungeon is quiet… too quiet.",
+    story: "The dungeon theme is a nod to tabletop RPGs and old dungeon crawls: every crew at work is a party, and every party needs a good game guide.",
+    lateNight: "The campfire is lit. Log off soon, {crawler}.",
+    loading: "Rolling for initiative…",
+    logoTitle: "{product}, your game guide",
+    newLoot: "New loot",
+    noNewLoot: "No new loot",
+    lootDrops: "Loot drops here and on each {characterSheet}.",
+    announcer: "The dungeon's smug announcer. It introduces each {lootBox} and comments on what you claim or toss. Turn off {DungeonExtras} for plain wording.",
+  },
 };

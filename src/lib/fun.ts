@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { activeSkin, flourishesOf, fromSkin, skinFlourishes, subscribeSkin } from "@/lib/skin";
+import { activeSkin, flourishesOf, fromSkin, skinFlourishes, subscribeSkin, type FlourishLines } from "@/lib/skin";
 
 // Dungeon-crawl easter eggs: one-time achievements and game-guide quips, from
 // the Skin's flourishes. Purely for fun; managers can switch it off in the
@@ -130,6 +130,17 @@ subscribeSkin(() => {
   const enabled = extras(read(FUN_KEY) !== "off");
   useFun.setState((s) => ({ enabled, banners: enabled ? s.banners : [] }));
 });
+
+/** The Skin's one-off flourish lines while Dungeon extras are on; null while they're off, or in a Skin without flourishes. */
+export function extraLines(): FlourishLines | null {
+  return useFun.getState().enabled ? skinFlourishes().lines : null;
+}
+
+/** extraLines for a screen, which draws again when Dungeon extras or the Skin switch. */
+export function useExtraLines(): FlourishLines | null {
+  const on = useFun((s) => s.enabled);
+  return on ? skinFlourishes().lines : null;
+}
 
 /** Achievement for a real action, plus the late-night nudge. Safe to call from anywhere. */
 export function achieve(id: AchievementId) {

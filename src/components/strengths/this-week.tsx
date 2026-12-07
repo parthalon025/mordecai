@@ -23,7 +23,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FunLine } from "@/components/strengths/easter-eggs";
+import { useExtraLines } from "@/lib/fun";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNotes, usePlans, useTeamSettings } from "@/hooks/use-team-data";
 import { useDuels } from "@/hooks/use-duels";
@@ -114,6 +114,7 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
   const claims = useClaims();
   const [showAll, setShowAll] = useState(false);
   const boss = useBossSignals();
+  const lines = useExtraLines();
   const today = todayIso();
   const items = useMemo(() => {
     const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
@@ -170,8 +171,7 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
         <p className="mt-3 flex items-center gap-2 text-sm">
           <PartyPopper aria-hidden="true" className="size-4 text-primary" />
           All clear. Nothing needs you this week.
-          {/* wording-ok: a FunLine shows only with Dungeon extras on */}
-          <FunLine inline className="font-mono text-xs text-muted-foreground">The dungeon is quiet… too quiet.</FunLine>
+          {lines && <span className="font-mono text-xs text-muted-foreground">{lines.quietWeek}</span>}
         </p>
       ) : (
         <div className="mt-2 grid gap-x-6 md:grid-cols-3">

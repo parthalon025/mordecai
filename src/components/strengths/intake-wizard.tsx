@@ -20,7 +20,7 @@ import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { welcome } from "@/lib/handbook-content";
 import { fill, fromSkin, productName } from "@/lib/skin";
-import { useSkin } from "@/components/strengths/skin-frame";
+import { useExtraLines } from "@/lib/fun";
 
 const STEPS = fromSkin(() => ["Welcome", "You", fill("Your {party}"), fill("{Party} stage"), "Ready"] as const);
 const EMPTY_ROSTER = { people: [], pairingHistory: [] };
@@ -249,7 +249,7 @@ function Ready({ stage }: { stage: TeamStage | "" }) {
 /* ---------- Wizard ---------- */
 
 export function IntakeWizard() {
-  const skin = useSkin();
+  const lines = useExtraLines();
   const open = useAppStore((s) => s.introOpen);
   const seen = useAppStore((s) => s.introSeen);
   const setOpen = useAppStore((s) => s.setIntroOpen);
@@ -330,8 +330,7 @@ export function IntakeWizard() {
             )}
             {last ? (
               <Button type="button" onClick={() => close(true)}>
-                {/* wording-ok: the Dungeon Skin's flourish; other Skins just start */}
-                {skin.flourishes ? "Enter the dungeon" : "Get started"}
+                {lines?.start ?? "Get started"}
                 <Swords aria-hidden="true" className="size-4" />
               </Button>
             ) : (

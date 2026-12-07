@@ -147,6 +147,7 @@ export const DUNGEON_LABELS: Labels = {
   },
   rarities: { legendary: "Relic", gold: "Treasure", silver: "Curio", bronze: "Trinket" },
   branch: "Path",
+  rarityCount: "{n} {name}.",
 };
 
 /** Dark, with an amber primary; the Herald speaks in monospace capitals. */

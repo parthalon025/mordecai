@@ -37,6 +37,7 @@ export const PLAIN_LABELS: Labels = {
   },
   rarities: { legendary: "Several people", gold: "Growth", silver: "This week", bronze: "Good to know" },
   branch: "Branch",
+  rarityCount: "{n} for {lower}.",
 };
 
 /** Light, the app's own light palette; banners in ordinary type. */

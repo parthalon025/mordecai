@@ -9,6 +9,7 @@ import { APP_VERSION, RELEASES, formatVersion, lastSeenVersion, releasesSince, t
 import { todayIso } from "@/lib/development";
 import { useAppStore } from "@/lib/store";
 import { useSkin } from "@/components/strengths/skin-frame";
+import { useExtraLines } from "@/lib/fun";
 import { productName } from "@/lib/skin";
 
 /**
@@ -19,6 +20,7 @@ import { productName } from "@/lib/skin";
  */
 export function WhatsNew() {
   const skin = useSkin();
+  const lines = useExtraLines();
   const open = useAppStore((s) => s.whatsNewOpen);
   const setOpen = useAppStore((s) => s.setWhatsNewOpen);
   const introOpen = useAppStore((s) => s.introOpen);
@@ -116,8 +118,7 @@ export function WhatsNew() {
             Replay How it works
           </Button>
           <Button onClick={close}>
-            {/* wording-ok: the Dungeon Skin's flourish; other Skins say it plainly */}
-            {skin.flourishes ? "Back to the dungeon" : `Back to ${skin.product}`}
+            {lines?.back ?? `Back to ${skin.product}`}
             <ArrowRight aria-hidden="true" className="size-4" />
           </Button>
         </DialogFooter>

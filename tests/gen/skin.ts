@@ -6,7 +6,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DUNGEON, ICONS, PLAIN, activeSkin, fill, flourishesOf, glossed, onSkin, runOnSkin, subscribeSkin, word, type TermId } from "@/lib/skin";
-import { ACHIEVEMENTS, DICE_LINES, QUIPS, useFun } from "@/lib/fun";
+import { ACHIEVEMENTS, DICE_LINES, QUIPS, extraLines, useFun } from "@/lib/fun";
+import { thisWeek } from "@/lib/this-week";
 import { ALL_LINES } from "@/lib/loot-announcer";
 import { BOSS_LINES } from "@/lib/boss-voice";
 import { PATHS, campaignName, isCampaignQuest, pathName } from "@/lib/paths";
@@ -176,6 +177,9 @@ eq(DOMAINS.map((d) => `${DOMAIN_CLASS[d]!.cls} (${d})`).join(", "), "Wizard (Str
 eq(LOOT_KINDS.map((k) => k.label).join(" | "), "Insight | Synergy | Tactic | Quest idea | Alliance idea | Duel (1:1) question | Recognition idea", "Loot kind labels");
 eq(RARITIES.map((r) => r.label).join(", "), "Relic, Treasure, Curio, Trinket", "rarity labels: the Dungeon's own grades, not the book's");
 
+/** This week's line about fresh Loot boxes, two of them the most important. */
+const lootWeekLine = () => thisWeek([], [], [], {}, "2026-10-23", { loot: { fresh: 3, legendary: 2 } }).find((i) => i.kind === "loot")?.detail ?? "";
+
 /* ---------- Flourishes and the Dungeon extras switch ---------- */
 
 const F = flourishesOf(DUNGEON, true);
@@ -187,6 +191,13 @@ eq(F?.quips[1] ?? "", "Pro tip from your game guide: recognition is a free buff.
 eq(F?.dice[19] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the d20's top face");
 eq(F?.announcer.hook.bronze[0] ?? "", "HOLD YOUR CALLS!", "an announcer line");
 eq(F?.boss.contested[2] ?? "", "A photo finish! This is a real tradeoff, not a typo. Debate responsibly.", "a Boss Room line");
+// The one-off lines screens show only with Dungeon extras on, filled in with the Skin's words and the product's name.
+eq(F?.lines.start ?? "", "Enter the dungeon", "the intake's last button");
+eq(F?.lines.back ?? "", "Back to the dungeon", "What's new's close button");
+eq(F?.lines.world ?? "", "the dungeon", "what the handbook calls the game layer");
+eq(F?.lines.logoTitle ?? "", "Lanternkeep, your game guide", "the logo's title names the product");
+eq(F?.lines.lootDrops ?? "", "Loot drops here and on each character sheet.", "where Loot boxes drop, in the Skin's words");
+eq(F?.lines.announcer ?? "", "The dungeon's smug announcer. It introduces each loot box and comments on what you claim or toss. Turn off Dungeon extras for plain wording.", "the handbook's announcer entry");
 // The extras switch and the System read them from the Skin.
 eq(ACHIEVEMENTS["first-crawler"].title, "Party Starter", "the extras switch's achievement");
 eq(QUIPS[1] ?? "", "Pro tip from your game guide: recognition is a free buff. Use it often.", "the extras switch's quip");
@@ -196,6 +207,10 @@ eq(BOSS_LINES.contested[2] ?? "", "A photo finish! This is a real tradeoff, not 
 ok(useFun.getState().enabled, "Dungeon extras are on by default for a Skin with flourishes");
 useFun.getState().achieve("first-crawler");
 eq(useFun.getState().banners.map((b) => b.title).join(", "), "Party Starter", "an achievement shows its banner");
+eq(extraLines()?.quietWeek ?? "", "The dungeon is quiet… too quiet.", "the extras switch's one-off line");
+useFun.getState().setEnabled(false);
+ok(extraLines() === null, "no one-off lines while Dungeon extras are off");
+useFun.getState().setEnabled(true);
 
 /* ---------- Look: colours, dark, the announcer's type style, icons ---------- */
 
@@ -248,6 +263,7 @@ ok(heard === 1, `whoever shows the Skin hears the switch (heard ${heard})`);
 eq(word("duel", { plain: true }), "1:1", "words with no Skin named are Plain's");
 eq(word("party", { many: true, lower: true }), "orgs", "Plain's Parties mid-sentence");
 eq(RARITIES.map((r) => r.label).join(", "), "Several people, Growth, This week, Good to know", "rarity labels follow the Skin");
+eq(lootWeekLine(), "2 for several people. Claim what helps and toss the rest.", "This week counts the most important boxes in Plain's words");
 eq(LOOT_KINDS.map((k) => k.label).join(" | "), "Insight | Theme pairing | Tactic | Growth goal idea | Partnership idea | 1:1 question | Recognition idea", "Loot kind labels follow the Skin");
 eq(KIND.duel.label, "1:1 question", "one Loot kind's label follows the Skin");
 eq(phaseName("adapt"), "Adapt", "a Co-op phase in Plain is one word, no parentheses");
@@ -257,6 +273,7 @@ eq(RAPPORT_LABEL.natural.game, "Natural fit", "rapport follows the Skin");
 eq(ruleStack().map((r) => r.game).join(", "), "Culture, Values", "the rule stack follows the Skin");
 eq(String(Object.keys(ACHIEVEMENTS).length + QUIPS.length + DICE_LINES.length + Object.keys(DOMAIN_CLASS).length), "0", "Plain has no achievements, quips, dice lines or classes");
 ok(!useFun.getState().enabled, "Dungeon extras are off in a Skin without flourishes");
+ok(extraLines() === null, "no one-off lines in a Skin without flourishes");
 // Gestalt's rulebook in Plain is checked in tests/gen/rulebook.ts.
 useFun.getState().achieve("first-guild");
 useFun.getState().quip();
@@ -266,6 +283,7 @@ runOnSkin(DUNGEON);
 ok(heard === 2, "switching back is heard too");
 eq(word("duel", { plain: true }), "Duel (1:1)", "back on Dungeon, the words are Dungeon's");
 eq(RARITIES.map((r) => r.label).join(", "), "Relic, Treasure, Curio, Trinket", "and so are the labels");
+eq(lootWeekLine(), "2 Relic. Claim what helps and toss the rest.", "This week counts the most important boxes in Dungeon's words");
 ok(useFun.getState().enabled, "Dungeon extras come back on, as the switch was left");
 eq(ACHIEVEMENTS["first-guild"]?.title ?? "", "Guild Master", "and the flourishes are Dungeon's");
 stop();

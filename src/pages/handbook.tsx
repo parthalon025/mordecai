@@ -16,6 +16,7 @@ import { formatDate } from "@/lib/development";
 import { Disclosure, DisclosureControls } from "@/components/strengths/disclosure";
 import { fill, productName } from "@/lib/skin";
 import { useSkin } from "@/components/strengths/skin-frame";
+import { useExtraLines } from "@/lib/fun";
 
 // The player's handbook: one picture of how CliftonStrengths, Microsoft's
 // leadership principles and the dungeon fit together. Everything here is
@@ -119,6 +120,7 @@ function VersionHistory() {
 
 export function HandbookPage() {
   const skin = useSkin();
+  const lines = useExtraLines();
   const { hash } = useLocation();
   // Links like /handbook#versions land on that section once the page has drawn.
   useEffect(() => {
@@ -135,8 +137,7 @@ export function HandbookPage() {
         <div>
           <h1 className="text-xl font-black tracking-[0.12em] uppercase">Player's handbook</h1>
           <p className="text-sm text-muted-foreground">
-            {/* wording-ok: the Dungeon Skin names its game layer; other Skins name the product */}
-            How CliftonStrengths, your company's leadership principles and {skin.flourishes ? "the dungeon" : skin.product} fit together, in one picture.
+            How CliftonStrengths, your company's leadership principles and {lines?.world ?? skin.product} fit together, in one picture.
           </p>
         </div>
       </div>
