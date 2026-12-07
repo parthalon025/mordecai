@@ -19,8 +19,7 @@ import { useNotes } from "@/hooks/use-team-data";
 import { useAppStore } from "@/lib/store";
 import { CATEGORY_LABEL } from "@/lib/boss-content";
 import { groupName } from "@/lib/boss-session-view";
-import { W, w } from "@/lib/boss-words";
-import { glossed } from "@/lib/skin";
+import { glossed, labelWord, midWord } from "@/lib/skin";
 import { notForReview } from "@/components/boss/hub";
 import type { Decision, Outcome, Session } from "@/lib/boss-types";
 import { achieve } from "@/lib/fun";
@@ -62,14 +61,14 @@ function OutcomeLog({ s, onSave }: { s: Session; onSave: (s: Session) => void })
       <h2 id="outcomes" className="font-semibold">
         Outcome log
       </h2>
-      <p className="text-xs text-muted-foreground">Once the work is done, log how it went. Over time you'll see how often your {w("matchup", true)} work.</p>
+      <p className="text-xs text-muted-foreground">Once the work is done, log how it went. Over time you'll see how often your {midWord("matchup", true)} work.</p>
       <ul className="space-y-2">
         {s.decisions.map((d) => {
           const done = s.outcomes.filter((o) => o.name === d.name && o.role === d.role);
           return (
             <li key={d.name + d.role} className="space-y-1">
               <p>
-                <span className="font-medium">{d.name}</span> · {d.role === "lead" ? W("lead") : d.role === "support" ? W("support") : `${W("stretch")} with ${d.guide} mentoring`} · decided {formatDate(d.date, "MMM d")}
+                <span className="font-medium">{d.name}</span> · {d.role === "lead" ? labelWord("lead") : d.role === "support" ? labelWord("support") : `${labelWord("stretch")} with ${d.guide} mentoring`} · decided {formatDate(d.date, "MMM d")}
               </p>
               {done.map((o) => (
                 <p key={o.id} className="text-xs text-muted-foreground">
@@ -81,7 +80,7 @@ function OutcomeLog({ s, onSave }: { s: Session; onSave: (s: Session) => void })
                 <p role="status" className="text-xs text-amber-300">
                   {done[done.length - 1].result === "poor"
                     ? `Check ${firstName(d.name)}'s readiness and coach before the next stretch. `
-                    : `Mixed: in your next ${glossed("duel", w("duel"), "1:1")}, ask ${firstName(d.name)} what they'd change next time. `}
+                    : `Mixed: in your next ${glossed("duel", midWord("duel"), "1:1")}, ask ${firstName(d.name)} what they'd change next time. `}
                   <Link to={`${personHref(d.name)}#crawler-lead`} className="underline underline-offset-2">
                     Open {firstName(d.name)}'s sheet
                   </Link>
@@ -163,7 +162,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
     <div className="space-y-4 p-4 lg:p-6">
       <div className={cn("flex flex-wrap items-start justify-between gap-3", STICKY_TITLE)}>
         <div>
-          <p className="font-mono text-xs tracking-[0.2em] text-primary uppercase">{W("matchup")} · private to you</p>
+          <p className="font-mono text-xs tracking-[0.2em] text-primary uppercase">{labelWord("matchup")} · private to you</p>
           <h1 className="text-xl font-black">{s.room.title}</h1>
           <p className="text-sm text-muted-foreground">
             {CATEGORY_LABEL[s.room.category]} · {formatDate(s.date, "MMM d")} · {groupName(s.group)}
@@ -193,7 +192,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
             <Eye aria-hidden="true" className="mr-1 inline size-4" />
             <span className="font-medium">Watch-out: </span>
             {mu.watchOut}
-            {pressed ? `, which the ${w("raid")}'s reaction pressed.` : ", which the room weighted least. Plan for who covers it."}
+            {pressed ? `, which the ${midWord("raid")}'s reaction pressed.` : ", which the room weighted least. Plan for who covers it."}
           </p>
         )}
       </section>
@@ -205,7 +204,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
         <>
           <section aria-labelledby="mu-lead" className="space-y-2">
             <h2 id="mu-lead" className="flex items-center gap-2 font-semibold">
-              <Crown aria-hidden="true" className="size-4 text-primary" /> {W("lead")} candidates
+              <Crown aria-hidden="true" className="size-4 text-primary" /> {labelWord("lead")} candidates
             </h2>
             {mu.lead.length ? (
               <ul className="grid gap-3 md:grid-cols-2">
@@ -221,7 +220,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
                         </Button>
                       ) : (
                         <Button size="sm" variant="outline" onClick={() => decide({ name: c.name, role: "lead" })}>
-                          Choose as {W("lead")}
+                          Choose as {labelWord("lead")}
                         </Button>
                       )
                     }
@@ -229,7 +228,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">No {w("crawler")} in this group has the room's top strengths in their Top 5 or growth zone. Consider a mentor from outside the group.</p>
+              <p className="text-sm text-muted-foreground">No {midWord("crawler")} in this group has the room's top strengths in their Top 5 or growth zone. Consider a mentor from outside the group.</p>
             )}
           </section>
           {lead && (
@@ -261,7 +260,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
           )}
           <section aria-labelledby="mu-stretch" className="space-y-2">
             <h2 id="mu-stretch" className="flex items-center gap-2 font-semibold">
-              <Swords aria-hidden="true" className="size-4 text-primary" /> {W("stretch")} (always with a mentor)
+              <Swords aria-hidden="true" className="size-4 text-primary" /> {labelWord("stretch")} (always with a mentor)
             </h2>
             {mu.stretch.length ? (
               <ul className="space-y-2 text-sm">
@@ -286,18 +285,18 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
                     </span>
                     {!isChosen(st.name, "stretch") && (
                       <Button size="sm" variant="outline" onClick={() => decide({ name: st.name, role: "stretch", guide: st.guide })}>
-                        Choose as {W("stretch")}
+                        Choose as {labelWord("stretch")}
                       </Button>
                     )}
                     <Button
                       size="sm"
                       variant="ghost"
                       onClick={() => {
-                        setQuestDraft({ person: st.name, goal: `${W("stretch")}: help lead "${s.room.title}"-type work with ${st.guide} as mentor`, approach: `Use ${st.theme} on the next piece of ${CATEGORY_LABEL[s.room.category].toLowerCase()} work. ${st.guide} mentors; agree what you'll lead and when you'll check in.`, leadTheme: st.theme });
+                        setQuestDraft({ person: st.name, goal: `${labelWord("stretch")}: help lead "${s.room.title}"-type work with ${st.guide} as mentor`, approach: `Use ${st.theme} on the next piece of ${CATEGORY_LABEL[s.room.category].toLowerCase()} work. ${st.guide} mentors; agree what you'll lead and when you'll check in.`, leadTheme: st.theme });
                         navigate(`${personHref(st.name)}#crawler-grow`);
                       }}
                     >
-                      Start the {w("quest")}
+                      Start the {midWord("quest")}
                     </Button>
                   </li>
                 ))}
@@ -327,7 +326,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
       {risk.length > 0 && (
         <p className="flex items-start gap-1.5 rounded-xl border border-amber-500/50 p-3 text-sm text-amber-300">
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          {W("loadRisk")}: {risk.map((r) => `${r.name} (${r.categories.length} categories)`).join(", ")} lead or support across many kinds of work.
+          {labelWord("loadRisk")}: {risk.map((r) => `${r.name} (${r.categories.length} categories)`).join(", ")} lead or support across many kinds of work.
         </p>
       )}
       <OutcomeLog s={s} onSave={(n) => changes.session.mutate(n)} />
@@ -343,19 +342,19 @@ export function BossMatchupPage() {
   if (presenting)
     return (
       <div className="space-y-3 p-6">
-        <h1 className="text-xl font-bold">{W("matchup")}</h1>
-        <HiddenPlaceholder label={W("matchup")} />
-        <p className="text-sm text-muted-foreground">{W("matchup")} never opens while presenting. Stop sharing your screen, then turn off Presenting in the top bar.</p>
+        <h1 className="text-xl font-bold">{labelWord("matchup")}</h1>
+        <HiddenPlaceholder label={labelWord("matchup")} />
+        <p className="text-sm text-muted-foreground">{labelWord("matchup")} never opens while presenting. Stop sharing your screen, then turn off Presenting in the top bar.</p>
       </div>
     );
   if (sessions.isPending) return <p className="p-6 text-sm text-muted-foreground">Loading…</p>;
   if (!s || (!s.revealedAt && s.status !== "closed"))
     return (
       <div className="space-y-2 p-6">
-        <h1 className="text-xl font-bold">{W("matchup")} isn't ready</h1>
-        <p className="text-sm text-muted-foreground">{W("matchup")} opens after the {w("reveal")}.</p>
+        <h1 className="text-xl font-bold">{labelWord("matchup")} isn't ready</h1>
+        <p className="text-sm text-muted-foreground">{labelWord("matchup")} opens after the {midWord("reveal")}.</p>
         <Button asChild variant="outline">
-          <Link to="/encounters?tab=boss">Back to {w("bossRoom", true)}</Link>
+          <Link to="/encounters?tab=boss">Back to {midWord("bossRoom", true)}</Link>
         </Button>
       </div>
     );

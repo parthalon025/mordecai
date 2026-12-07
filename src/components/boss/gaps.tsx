@@ -19,13 +19,12 @@ import { personHref, type Person } from "@/lib/roster";
 import { todayIso } from "@/lib/development";
 import { CATEGORY_LABEL } from "@/lib/boss-content";
 import { GROWTH_RANGE, NATURAL_LABEL } from "@/lib/ranks";
-import { fromSkin, glossed } from "@/lib/skin";
-import { W, w } from "@/lib/boss-words";
+import { fromSkin, glossed, labelWord, midWord } from "@/lib/skin";
 
 const ZONE_NOTE: Record<GapRow["zone"], string> = fromSkin(() => ({
-  "Critical gap": `The work calls on it often and few ${w("crawler", true)} have it in their Top 5.`,
-  Covered: `Called on often, and several ${w("crawler", true)} bring it naturally.`,
-  Untapped: `Plenty of ${w("crawler", true)} have it; the work rarely calls on it so far.`,
+  "Critical gap": `The work calls on it often and few ${midWord("crawler", true)} have it in their Top 5.`,
+  Covered: `Called on often, and several ${midWord("crawler", true)} bring it naturally.`,
+  Untapped: `Plenty of ${midWord("crawler", true)} have it; the work rarely calls on it so far.`,
   "Low priority": "Rarely called on, and few have it.",
 }));
 
@@ -41,7 +40,7 @@ function PlanCard({ g, people }: { g: GapPlan; people: Person[] }) {
     try {
       await recordPairing(a, b, todayIso());
       await qc.invalidateQueries({ queryKey: ROSTER_KEY });
-      toast.success(`${W("alliance")} formed: ${a} and ${b}.`);
+      toast.success(`${labelWord("alliance")} formed: ${a} and ${b}.`);
     } catch {
       toast.error("Couldn't save to OneDrive. Try again.");
     }
@@ -54,7 +53,7 @@ function PlanCard({ g, people }: { g: GapPlan; people: Person[] }) {
       </p>
       <p>
         <span className="font-medium">Mentors ({NATURAL_LABEL}): </span>
-        {g.mentors.length ? g.mentors.join(", ") : `nobody in this group yet; look across the ${w("party")} or wider`}
+        {g.mentors.length ? g.mentors.join(", ") : `nobody in this group yet; look across the ${midWord("party")} or wider`}
       </p>
       <div>
         <p className="font-medium">Learners (ranks {GROWTH_RANGE})</p>
@@ -66,11 +65,11 @@ function PlanCard({ g, people }: { g: GapPlan; people: Person[] }) {
                   {l.name} <span className="text-muted-foreground">(#{l.rank})</span>
                 </span>
                 <Button size="sm" variant="outline" onClick={() => startQuest(l.name, guide)}>
-                  <Swords aria-hidden="true" className="size-4" /> Start {w("quest")}
+                  <Swords aria-hidden="true" className="size-4" /> Start {midWord("quest")}
                 </Button>
                 {guide && guide !== l.name && people.some((p) => p.name === guide) && (
                   <Button size="sm" variant="ghost" onClick={() => void ally(guide, l.name)}>
-                    <Handshake aria-hidden="true" className="size-4" /> {W("alliance")} with {guide}
+                    <Handshake aria-hidden="true" className="size-4" /> {labelWord("alliance")} with {guide}
                   </Button>
                 )}
               </li>
@@ -82,7 +81,7 @@ function PlanCard({ g, people }: { g: GapPlan; people: Person[] }) {
       </div>
       {g.needFullReport.length > 0 && <p className="text-xs text-muted-foreground">All 34 report needed: {g.needFullReport.join(", ")}.</p>}
       <p>
-        <span className="font-medium">{glossed("battle", W("battle"), "meeting")} exercise: </span>
+        <span className="font-medium">{glossed("battle", labelWord("battle"), "meeting")} exercise: </span>
         {g.battle}
       </p>
     </li>
@@ -111,10 +110,10 @@ export function GapPanel() {
       <div className="mt-3 space-y-4">
         {guild && (
           <label className="flex items-center gap-2 text-sm">
-            <Switch checked={whole} onCheckedChange={setWhole} /> Compare against the whole {w("party")} instead of {guild.name}
+            <Switch checked={whole} onCheckedChange={setWhole} /> Compare against the whole {midWord("party")} instead of {guild.name}
           </label>
         )}
-        <p className="text-xs text-muted-foreground">Supply counts Top 5 for everyone, so Top 5 and All 34 reports compare fairly. Developed cover (completed {w("quest", true)} leading with the theme) shows beside supply and never changes a zone.</p>
+        <p className="text-xs text-muted-foreground">Supply counts Top 5 for everyone, so Top 5 and All 34 reports compare fairly. Developed cover (completed {midWord("quest", true)} leading with the theme) shows beside supply and never changes a zone.</p>
         <div className="grid gap-3 md:grid-cols-2">
           {ZONES.map((z) => {
             const rows = data.rows.filter((r) => r.zone === z && (r.points > 0 || r.highSupply));
@@ -162,8 +161,8 @@ export function GapPanel() {
             <p className="text-sm text-muted-foreground">No critical gaps to plan for yet.</p>
           )}
           {stretch.length > 0 && (
-            <Private label={`${W("stretch")} picks`}>
-              <p className="mt-3 text-sm font-medium">{W("stretch")} picks from {w("matchup", true)}</p>
+            <Private label={`${labelWord("stretch")} picks`}>
+              <p className="mt-3 text-sm font-medium">{labelWord("stretch")} picks from {midWord("matchup", true)}</p>
               <ul className="list-disc pl-5 text-sm">
                 {stretch.map((s, i) => (
                   <li key={i}>
@@ -175,10 +174,10 @@ export function GapPanel() {
           )}
         </section>
         {risk.length > 0 && (
-          <Private label={W("loadRisk")}>
+          <Private label={labelWord("loadRisk")}>
             <p className="flex items-start gap-1.5 text-sm text-amber-300">
               <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-              {W("loadRisk")}: {risk.map((r) => `${r.name} leads or supports in ${r.categories.length} categories (${r.categories.map((c) => CATEGORY_LABEL[c]).join(", ")})`).join("; ")}. Spread the work so nobody becomes a single point of failure.
+              {labelWord("loadRisk")}: {risk.map((r) => `${r.name} leads or supports in ${r.categories.length} categories (${r.categories.map((c) => CATEGORY_LABEL[c]).join(", ")})`).join("; ")}. Spread the work so nobody becomes a single point of failure.
             </p>
           </Private>
         )}

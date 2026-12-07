@@ -11,8 +11,7 @@ import { formDetails, FormsError, isShortFormsLink, learnMap, needsNewTestVote, 
 import { safeUrl } from "@/lib/safe-url";
 import { DOMAINS } from "@/lib/roster";
 import { ExcelSetup, ListSetup } from "@/components/boss/list-setup";
-import { w } from "@/lib/boss-words";
-import { productName } from "@/lib/skin";
+import { midWord, productName } from "@/lib/skin";
 
 const OPTIONS_TEXT = [...ALL_THEMES].sort((a, b) => a.localeCompare(b)).map(themeLabel).join("\n");
 
@@ -54,7 +53,7 @@ export function BuildSteps() {
         Add an optional <strong>Choice</strong> question titled exactly "{FORM_QUESTIONS.next}" with the options {DOMAINS.join(", ")}, and an optional <strong>Rating</strong> question (1 to 5) titled exactly "{FORM_QUESTIONS.sure}".
       </li>
       <li>
-        For the short vote after the {w("merge")}, add an optional <strong>Dropdown</strong> question titled exactly "{FORM_QUESTIONS.useful}" with the 34 options, and an optional <strong>Text</strong> question titled exactly "{FORM_QUESTIONS.change}". Make the three strength questions optional too, so the vote after the {w("merge")} takes seconds.
+        For the short vote after the {midWord("merge")}, add an optional <strong>Dropdown</strong> question titled exactly "{FORM_QUESTIONS.useful}" with the 34 options, and an optional <strong>Text</strong> question titled exactly "{FORM_QUESTIONS.change}". Make the three strength questions optional too, so the vote after the {midWord("merge")} takes seconds.
       </li>
       <li>In Settings: only people in your organization can respond, record name, allow more than one response, and don't share results with responders.</li>
     </ol>
@@ -130,7 +129,7 @@ export function VoteSourceSetup() {
         return;
       }
       await save({ source: { kind: "forms", formId: found.id, link: found.link, title: found.title, map, calibratedRef: last, sequential: gaps === 0 ? "yes" : "no" } });
-      toast.success(`Your form is ready for ${w("bossRoom", true)}.`);
+      toast.success(`Your form is ready for ${midWord("bossRoom", true)}.`);
     } catch (e) {
       setProblem(e instanceof FormsError ? e.message : "Microsoft Forms didn't respond. Try again in a moment.");
     } finally {
@@ -142,7 +141,7 @@ export function VoteSourceSetup() {
   return (
     <div className="space-y-4">
       <fieldset className="flex flex-wrap gap-4 text-sm">
-        <legend className="mb-1 text-sm font-medium">Where {w("crawler", true)} vote</legend>
+        <legend className="mb-1 text-sm font-medium">Where {midWord("crawler", true)} vote</legend>
         <label className="flex items-center gap-2">
           <input type="radio" name="vote-source" checked={kind === "forms"} onChange={() => setKind("forms")} />
           Microsoft Form (recommended)
@@ -161,7 +160,7 @@ export function VoteSourceSetup() {
             {templateUrl ? (
               <p className="text-sm">
                 <a href={templateUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2">
-                  Duplicate the {w("bossRoom", true)} template <ExternalLink aria-hidden="true" className="size-3.5" />
+                  Duplicate the {midWord("bossRoom", true)} template <ExternalLink aria-hidden="true" className="size-3.5" />
                 </a>{" "}
                 and keep the question titles as they are. Can't open it? Build it with the steps below.
               </p>

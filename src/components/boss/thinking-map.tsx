@@ -6,7 +6,7 @@ import { useBossSessions, useGroupContext } from "@/hooks/use-boss";
 import { crawlerMap, partyMap, type ProblemSetMap } from "@/lib/thinking-map";
 import { firstName, type Person } from "@/lib/roster";
 import { cn } from "@/lib/utils";
-import { W, w } from "@/lib/boss-words";
+import { labelWord, midWord } from "@/lib/skin";
 
 const LEVEL_LABEL: Record<ProblemSetMap["level"], string> = { all: "All rooms", pressure: "By pressure", category: "By category" };
 
@@ -85,7 +85,7 @@ export function PartyThinkingMap() {
         headingLevel={3}
         title={
           <>
-            {W("thinkingMap")} <span className="font-normal text-muted-foreground">· how the {w("party")} reads situations</span>
+            {labelWord("thinkingMap")} <span className="font-normal text-muted-foreground">· how the {midWord("party")} reads situations</span>
           </>
         }
         icon={<MapIcon aria-hidden="true" className="size-4 text-primary" />}

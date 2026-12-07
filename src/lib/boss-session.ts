@@ -3,19 +3,18 @@ import { points, reactionFor, referenceLabel, reveal, roomLoadouts, rotatedDomai
 import { newId } from "@/lib/boss-store";
 import { derive } from "@/lib/boss-capture";
 import { MERGE, validate, type RaidTree, type TreeCounteraction } from "@/lib/raid-tree";
-import { fromSkin } from "@/lib/skin";
-import { W, w } from "@/lib/boss-words";
+import { fromSkin, labelWord, midWord } from "@/lib/skin";
 
 // The session state machine: pure steps from one status to the next.
 
 /** The steps of a Session, named in the Skin's words (a switch of Skin reaches them). */
 export const STEPS: { id: SessionStatus; label: string; hint: string }[] = fromSkin(() => [
   { id: "read", label: "Read", hint: "Everyone reads the room in silence." },
-  { id: "vote1", label: W("vote1"), hint: `Each ${w("crawler")} locks in a private ${w("loadout")}.` },
-  { id: "roundrobin", label: "Round robin", hint: `Each ${w("crawler")} speaks once, from their own why line.` },
+  { id: "vote1", label: labelWord("vote1"), hint: `Each ${midWord("crawler")} locks in a private ${midWord("loadout")}.` },
+  { id: "roundrobin", label: "Round robin", hint: `Each ${midWord("crawler")} speaks once, from their own why line.` },
   { id: "discussion", label: "Discussion", hint: "Talk it through. You speak last." },
-  { id: "vote2", label: W("vote2"), hint: "Everyone votes again, privately." },
-  { id: "revealed", label: W("reveal"), hint: `The ${w("party")}'s ${w("loadout")}: #3, #2, #1.` },
+  { id: "vote2", label: labelWord("vote2"), hint: "Everyone votes again, privately." },
+  { id: "revealed", label: labelWord("reveal"), hint: `The ${midWord("party")}'s ${midWord("loadout")}: #3, #2, #1.` },
 ]);
 
 export const SINGLE_CLOCK: Partial<Record<SessionStatus, number>> = { read: 120, vote1: 60, roundrobin: 300, discussion: 300, vote2: 60 };
@@ -195,10 +194,10 @@ export function revealFor(
 /** The tree a Raid Session plays, or the problems that stop it starting: the latest version must be locked and valid. A v1.5.0 plan is already its first version (converted on load). */
 export function raidStartCheck(history: RaidTree[]): { tree: RaidTree | null; problems: string[] } {
   const latest = history.at(-1);
-  if (!latest) return { tree: null, problems: [`Build this ${w("raid")}'s tree in the room editor before you run it.`] };
+  if (!latest) return { tree: null, problems: [`Build this ${midWord("raid")}'s tree in the room editor before you run it.`] };
   const errors = validate(latest).issues.filter((i) => i.severity === "error");
   if (errors.length) return { tree: null, problems: [...new Set(errors.map((i) => i.message))].slice(0, 5) };
-  if (!latest.locked) return { tree: null, problems: [`Lock version ${latest.version} of this ${w("raid")}'s tree in the room editor before you run it.`] };
+  if (!latest.locked) return { tree: null, problems: [`Lock version ${latest.version} of this ${midWord("raid")}'s tree in the room editor before you run it.`] };
   return { tree: latest, problems: [] };
 }
 

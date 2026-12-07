@@ -1,4 +1,4 @@
-import { fill, word } from "@/lib/skin";
+import { fill, termCount, word } from "@/lib/skin";
 // Tactics plan: what each Tactics tab shows, worked out from the people and what's on file.
 // Pure: the page passes in its inputs (and the knowledge lookup) and renders the result.
 import { careAndClarity, keepRethink } from "@/lib/leadership";
@@ -38,7 +38,6 @@ import { firstName, type Person, type Roster } from "@/lib/roster";
 import { pathById, pathName } from "@/lib/paths";
 import { exerciseRoles, pairsText, type ExerciseRoles } from "@/lib/roles";
 import { flexFor } from "@/lib/flex";
-import { plural } from "@/lib/text";
 import { GROWTH_RANGE, GROWTH_TO, NATURAL_LABEL, isNatural } from "@/lib/ranks";
 
 type Of = (p: Person) => Knowledge;
@@ -162,7 +161,7 @@ export function staffingPlan(people: Person[], work: string, picked: string[] | 
     stretch: result ? result.stretch.map((f) => fitView(f, "stretch", needs, of(f.person))) : [],
     naturalEmpty: fill`Nobody has these in their ${NATURAL_LABEL}. Look at the stretch options, or bring in help from outside the {party}.`,
     unknownFitNote: unknownFit.length
-      ? `${unknownFit.length === 1 ? `${unknownFit[0]!.name} has` : `${plural(unknownFit.length, fill("{crawler}"), fill("{crawler:many}"))} have`} only part of their ranking on file, so they may fit better than this shows. Ask for their All 34.`
+      ? `${unknownFit.length === 1 ? `${unknownFit[0]!.name} has` : `${termCount(unknownFit.length, "crawler")} have`} only part of their ranking on file, so they may fit better than this shows. Ask for their All 34.`
       : "",
     partnerText:
       result?.partner && result.natural[0]
@@ -341,7 +340,7 @@ export function changePlan(people: Person[], what: string) {
         : fill("The plan below uses your words. Mention the kind of change (a tool, {party:a} change, a process, a priority, a location) or when it lands for more tailored steps."),
     sections,
     emailHeading: desc ? `Change plan: ${desc}` : "Change plan",
-    emailSubtitle: plural(people.length, fill("{crawler}"), fill("{crawler:many}")),
+    emailSubtitle: termCount(people.length, "crawler"),
   };
 }
 

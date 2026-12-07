@@ -1,7 +1,7 @@
 import type { Pressure, RoleId, RoomCategory } from "@/lib/boss-types";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { STARTER_ROOMS } from "@/lib/boss-content-rooms";
-import { w } from "@/lib/boss-words";
+import { midWord } from "@/lib/skin";
 
 export { STARTER_ROOMS };
 
@@ -68,7 +68,7 @@ export const OLD_FORM_QUESTIONS = { most: "Most likely to do (optional)", least:
 
 /** The form's description, which voters read: in the Skin's words, worked out when it's shown. */
 export const formIntro = () =>
-  `Pick the three strengths this situation calls on most, in order. The room sees totals and why lines without names. Your manager sees your answers and may use them to help match people to work; the manager keeps these answers until they delete them, including the original form responses. Your manager also has a private view of patterns in how the ${w("party")} reads situations. Results are not used for performance reviews, hiring, promotion or pay.`;
+  `Pick the three strengths this situation calls on most, in order. The room sees totals and why lines without names. Your manager sees your answers and may use them to help match people to work; the manager keeps these answers until they delete them, including the original form responses. Your manager also has a private view of patterns in how the ${midWord("party")} reads situations. Results are not used for performance reviews, hiring, promotion or pay.`;
 
 /** The test vote the manager sends once, so Mordecai can learn which question is which. */
 export const CALIBRATION = {

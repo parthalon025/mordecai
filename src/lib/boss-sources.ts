@@ -5,8 +5,7 @@ import { FORM_QUESTIONS, OLD_FORM_QUESTIONS } from "@/lib/boss-content";
 import { optionalAnswers } from "@/lib/boss-forms";
 import type { ApproachId, RawResponse, TotalsRow } from "@/lib/boss-types";
 import { DOMAINS, type Domain } from "@/lib/roster";
-import { w } from "@/lib/boss-words";
-import { productName } from "@/lib/skin";
+import { midWord, productName } from "@/lib/skin";
 
 // The connector side of the vote sources other than Microsoft Forms: the form's
 // live Excel workbook and a SharePoint Loadouts list (setup checks, the calls the
@@ -231,7 +230,7 @@ export function fromSharedItem(item: Record<string, unknown>): SharedRow | null 
 
 export async function readShared(site: string, list: string): Promise<SharedRow[]> {
   const r = await SharePointService.GetItems(site, list, undefined, "ID asc", 5000);
-  if (!r.success) throw new SourceError(`SharePoint couldn't read the shared ${w("bestiary")} list.`, "SharePoint");
+  if (!r.success) throw new SourceError(`SharePoint couldn't read the shared ${midWord("bestiary")} list.`, "SharePoint");
   return rowsOf(r.data)
     .map(fromSharedItem)
     .filter((x): x is SharedRow => !!x && !!x.roomKey);

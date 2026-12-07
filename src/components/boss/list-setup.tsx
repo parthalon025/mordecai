@@ -8,8 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useBossSettings } from "@/hooks/use-boss";
 import { checkList, findWorkbook, checkWorkbook, LIST_COLUMNS, LIST_OPTIONAL, siteUrl, SourceError } from "@/lib/boss-sources";
 import { ALL_THEMES, themeLabel } from "@/lib/boss-engine";
-import { w } from "@/lib/boss-words";
-import { productName } from "@/lib/skin";
+import { midWord, productName } from "@/lib/skin";
 
 const CONFIRMS = [
   { id: "read-own", text: 'In List settings → Advanced settings, "Read access" is set to "Read items that were created by the user".' },
@@ -44,7 +43,7 @@ export function ListSetup() {
       if (r.empty) setNote(`The list is empty, so ${productName()} can't check its columns yet. Add one test vote, then check again (you can delete it after).`);
       if (confirmed.length < CONFIRMS.length) return setProblem(`Confirm each setting ${productName()} can't read.`);
       await save({ source: { kind: "list", site: url, list: list.trim(), confirmed } });
-      toast.success(`Your "${list.trim()}" list is ready for ${w("bossRoom", true)}.`);
+      toast.success(`Your "${list.trim()}" list is ready for ${midWord("bossRoom", true)}.`);
     } catch (e) {
       setProblem(e instanceof SourceError ? `${e.connection}: ${e.message}` : "SharePoint didn't respond. Try again.");
     } finally {

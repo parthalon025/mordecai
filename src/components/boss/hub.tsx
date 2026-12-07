@@ -26,26 +26,25 @@ import { FormsError } from "@/lib/boss-forms";
 import { SourceError } from "@/lib/boss-sources";
 import { todayIso, formatDate } from "@/lib/development";
 import type { RoleId, Session } from "@/lib/boss-types";
-import { fromSkin, productName } from "@/lib/skin";
-import { W, w } from "@/lib/boss-words";
+import { fromSkin, labelWord, midWord, productName } from "@/lib/skin";
 
 const STATUS_LABEL: Record<Session["status"], string> = fromSkin(() => ({
   draft: "Not started",
   panel: "Panel voting",
   read: "Reading",
-  vote1: `${W("vote1")} open`,
+  vote1: `${labelWord("vote1")} open`,
   roundrobin: "Round robin",
   discussion: "Discussion",
-  vote2: `${W("vote2")} open`,
+  vote2: `${labelWord("vote2")} open`,
   revealed: "Revealed",
-  raid: W("raid"),
-  merge: W("merge"),
+  raid: labelWord("raid"),
+  merge: labelWord("merge"),
   review: "Review",
   closed: "Closed",
 }));
 
 /** The development-only note, naming Boss Rooms in the Skin's words. */
-export const notForReview = () => `${W("bossRoom", true)} is a development tool. Its data is not for performance reviews, hiring, promotion or pay.`;
+export const notForReview = () => `${labelWord("bossRoom", true)} is a development tool. Its data is not for performance reviews, hiring, promotion or pay.`;
 
 function StartSession() {
   const navigate = useNavigate();
@@ -80,7 +79,7 @@ function StartSession() {
       const cursor = await source.startCursor(sessions.data ?? []);
       const s = newSession({
         room,
-        group: { key: useGuild ? guild!.key : "", name: useGuild ? guild!.name : W("party"), members },
+        group: { key: useGuild ? guild!.key : "", name: useGuild ? guild!.name : labelWord("party"), members },
         settings: { wantToLead: want, approachRound: approach, managerVotes, excludeManager: true },
         cursor,
         sessionCount: (sessions.data ?? []).length,
@@ -102,14 +101,14 @@ function StartSession() {
     <div className="space-y-3">
       <div className="grid gap-3 md:grid-cols-2">
         <div className="space-y-1">
-          <Label htmlFor="boss-room">{W("bossRoom")}</Label>
+          <Label htmlFor="boss-room">{labelWord("bossRoom")}</Label>
           <NativeSelect id="boss-room" value={room?.key ?? ""} onChange={(e) => setRoomKey(e.target.value)} className="w-full">
             {byCategory.map((g) => (
               <NativeSelectOptGroup key={g.c} label={CATEGORY_LABEL[g.c]}>
                 {g.rooms.map((r) => (
                   <NativeSelectOption key={r.key} value={r.key}>
                     {r.title}
-                    {r.type === "raid" ? ` (${W("raid")})` : ""}
+                    {r.type === "raid" ? ` (${labelWord("raid")})` : ""}
                     {r.source !== "starter" ? " (yours)" : ""}
                   </NativeSelectOption>
                 ))}
@@ -121,12 +120,12 @@ function StartSession() {
         <div className="space-y-2 text-sm">
           <p>
             <span className="font-medium">Who plays: </span>
-            {useGuild ? `${guild!.name} (${members.length})` : `the whole ${w("party")} (${members.length})`}
+            {useGuild ? `${guild!.name} (${members.length})` : `the whole ${midWord("party")} (${members.length})`}
           </p>
           {guild && (
             <label className="flex items-center gap-2">
-              <Switch checked={wholeParty} onCheckedChange={setWholeParty} aria-label={`Run it for the whole ${w("party")} instead`} />
-              Run it for the whole {w("party")} instead
+              <Switch checked={wholeParty} onCheckedChange={setWholeParty} aria-label={`Run it for the whole ${midWord("party")} instead`} />
+              Run it for the whole {midWord("party")} instead
             </label>
           )}
         </div>
@@ -136,16 +135,16 @@ function StartSession() {
           <Switch checked={want} onCheckedChange={setWant} /> Ask "Want to lead this?"
         </label>
         <label className="flex items-center gap-2">
-          <Switch checked={approach} onCheckedChange={setApproach} /> {W("approachRound")}
+          <Switch checked={approach} onCheckedChange={setApproach} /> {labelWord("approachRound")}
         </label>
         <label className="flex items-center gap-2">
           <Switch checked={managerVotes} onCheckedChange={setManagerVotes} /> I'll vote too (flagged and left out of the numbers)
         </label>
       </div>
-      {isRaid && trees.isPending && <p className="text-sm text-muted-foreground">Checking the {w("raid")} tree…</p>}
-      {isRaid && trees.isError && <p className="text-sm text-amber-300">The {w("raid")} tree could not be read. Try again in a moment.</p>}
+      {isRaid && trees.isPending && <p className="text-sm text-muted-foreground">Checking the {midWord("raid")} tree…</p>}
+      {isRaid && trees.isError && <p className="text-sm text-amber-300">The {midWord("raid")} tree could not be read. Try again in a moment.</p>}
       {raidProblems.length > 0 && (
-        <ul aria-label={`Before this ${w("raid")} can run`} className="list-disc pl-5 text-sm text-amber-300">
+        <ul aria-label={`Before this ${midWord("raid")} can run`} className="list-disc pl-5 text-sm text-amber-300">
           {raidProblems.map((p) => (
             <li key={p}>{p}</li>
           ))}
@@ -202,10 +201,10 @@ function RolePicker() {
   return (
     <section aria-labelledby="role-pick" className="rounded-xl border border-primary/50 bg-primary/5 p-4">
       <h3 id="role-pick" className="font-semibold">
-        What kind of work does your {w("party")} do?
+        What kind of work does your {midWord("party")} do?
       </h3>
       <p className="mb-3 text-sm text-muted-foreground">You'll get a starter pack of rooms that fit it. You can change it any time in the Room library.</p>
-      <div className="flex flex-wrap gap-2" role="group" aria-label={`Your ${w("party")}'s role`}>
+      <div className="flex flex-wrap gap-2" role="group" aria-label={`Your ${midWord("party")}'s role`}>
         {ROLE_IDS.map((r) => (
           <Button key={r} variant="outline" size="sm" disabled={busy} onClick={() => void pick(r)}>
             {ROLE_LABEL[r]}
@@ -231,7 +230,7 @@ export function BossRoomsTab() {
         <DoorOpen aria-hidden="true" className="mt-0.5 size-5 text-primary" />
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm">
-            Run a common situation with your {w("party")}, vote privately on the three strengths it calls on, then talk it through. Over time, {productName()} shows what your work calls on, where the gaps are and who could mentor others.
+            Run a common situation with your {midWord("party")}, vote privately on the three strengths it calls on, then talk it through. Over time, {productName()} shows what your work calls on, where the gaps are and who could mentor others.
           </p>
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <ShieldAlert aria-hidden="true" className="size-3.5" />
@@ -243,7 +242,7 @@ export function BossRoomsTab() {
       {!ready2 && (
         <div className="rounded-xl border border-primary/50 bg-primary/5 p-4">
           <h3 className="mb-1 font-semibold">Set up voting (once)</h3>
-          <p className="mb-3 text-sm text-muted-foreground">{W("crawler", true)} vote on a Microsoft Form you own (or a SharePoint list). {productName()} reads it while a vote is open.</p>
+          <p className="mb-3 text-sm text-muted-foreground">{labelWord("crawler", true)} vote on a Microsoft Form you own (or a SharePoint list). {productName()} reads it while a vote is open.</p>
           <VoteSourceSetup />
         </div>
       )}

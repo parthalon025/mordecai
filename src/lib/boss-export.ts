@@ -4,8 +4,7 @@ import type { RawResponse, Session, TotalsRow } from "@/lib/boss-types";
 import { CATEGORY_LABEL, ROLE_LABEL } from "@/lib/boss-content";
 import { DOMAINS } from "@/lib/roster";
 import { PRIVATE_NOTE, privateWhyHead, safeCopy } from "@/lib/boss-why";
-import { W, w } from "@/lib/boss-words";
-import { onSkin, PLAIN } from "@/lib/skin";
+import { labelWord, midWord, onSkin, PLAIN } from "@/lib/skin";
 
 // Two exports, both downloads, so both in plain words whatever the Manager's
 // Skin. Share: totals, demand, gap map and plan, with no names, answers or
@@ -37,7 +36,7 @@ function shareSheets(i: ShareInput): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();
   const b = i.bestiary;
   sheet(wb, "Summary", [
-    [`${W("bossRoom", true)} summary`, W(i.scope)],
+    [`${labelWord("bossRoom", true)} summary`, labelWord(i.scope)],
     ["Date", i.today],
     ["Sessions", b.sessions],
     ["Votes", b.votes],
@@ -46,17 +45,17 @@ function shareSheets(i: ShareInput): XLSX.WorkBook {
     ["Critical gaps", i.gaps.filter((g) => g.zone === "Critical gap").map((g) => g.theme).join(", ")],
     ...DOMAINS.map((d): Row => [`${d} share of demand (%)`, b.split[d]]),
     [],
-    [`Totals only: no names, individual answers or ${w("matchup", true)}. Not for performance reviews, hiring, promotion or pay.`],
+    [`Totals only: no names, individual answers or ${midWord("matchup", true)}. Not for performance reviews, hiring, promotion or pay.`],
   ]);
   sheet(wb, "Demand", [["Strength", "Domain", "Weighted points", "Picked in (% of rooms)"], ...b.rows.map((r): Row => [r.theme, r.domain, Math.round(r.points * 10) / 10, Math.round(r.pickRate * 100)])]);
   sheet(wb, "Gap map", [
-    ["Strength", "Domain", "Zone", "High demand", "High supply", `${W("crawler", true)} with it in Top 5`, "Developed cover"],
+    ["Strength", "Domain", "Zone", "High demand", "High supply", `${labelWord("crawler", true)} with it in Top 5`, "Developed cover"],
     ...i.gaps.map((g): Row => [g.theme, g.domain, g.zone, g.highDemand ? "yes" : "no", g.highSupply ? "yes" : "no", g.supply.length, g.developed.length]),
     [],
-    ["Domain", "Zone", "Share of demand (%)", `${W("crawler", true)} leading with it`],
+    ["Domain", "Zone", "Share of demand (%)", `${labelWord("crawler", true)} leading with it`],
     ...i.domains.map((d): Row => [d.domain, d.zone, d.share, d.supply.length]),
   ]);
-  sheet(wb, "Plan", [["Critical gap", "Domain", "Mentors (count)", "Learners (count)", `${W("battle")} exercise`], ...i.plan.map((p): Row => [p.theme, p.domain, p.mentors.length, p.learners.length, p.battle])]);
+  sheet(wb, "Plan", [["Critical gap", "Domain", "Mentors (count)", "Learners (count)", `${labelWord("battle")} exercise`], ...i.plan.map((p): Row => [p.theme, p.domain, p.mentors.length, p.learners.length, p.battle])]);
   sheet(wb, "Sessions", [
     ["Room", "Category", "Role", "Date", "Voters", "Move", "Agreement (W)", "Shift", "Contested", ...DOMAINS.map((d) => `${d} (%)`)],
     ...i.totals.map((t): Row => [t.title, CATEGORY_LABEL[t.category], ROLE_LABEL[t.role], t.date, t.voters, t.move, t.agreement, t.shift, t.contested ? "yes" : "no", ...DOMAINS.map((d) => t.split[d])]),
@@ -89,9 +88,9 @@ function privateSheets(i: PrivateInput, share: XLSX.WorkBook): XLSX.WorkBook {
   }
   const who = (v: string) => i.nameOf(v) ?? v;
   const why = (s: Session) => safeCopy("private-export", s, { optIn: !!i.includeWhy, live: i.live[s.id] });
-  sheet(wb, W("loadout", true), [
+  sheet(wb, labelWord("loadout", true), [
     [head.loadoutsNote],
-    ["Session date", "Room", "Window", "Move", W("crawler"), "#1", "#2", "#3", ...head.columns, "Want to lead", "Most like me", "Least like me", "Guest", "Manager", "Panel"],
+    ["Session date", "Room", "Window", "Move", labelWord("crawler"), "#1", "#2", "#3", ...head.columns, "Want to lead", "Most like me", "Least like me", "Guest", "Manager", "Panel"],
     ...i.sessions.flatMap((s) => {
       const saved = why(s);
       return s.loadouts.map((l): Row => {
@@ -100,14 +99,14 @@ function privateSheets(i: PrivateInput, share: XLSX.WorkBook): XLSX.WorkBook {
       });
     }),
   ]);
-  sheet(wb, W("matchup", true), [
+  sheet(wb, labelWord("matchup", true), [
     [PRIVATE_NOTE],
-    ["Session date", "Room", "Category", W("crawler"), "Role", "Mentor", "Decided"],
+    ["Session date", "Room", "Category", labelWord("crawler"), "Role", "Mentor", "Decided"],
     ...i.sessions.flatMap((s) => s.decisions.map((d): Row => [s.date, s.room.title, CATEGORY_LABEL[s.room.category], d.name, d.role, d.guide ?? "", d.date])),
   ]);
   sheet(wb, "Outcome log", [
     [PRIVATE_NOTE],
-    ["Session date", "Room", W("crawler"), "Role", "How it went", "Logged", "Note"],
+    ["Session date", "Room", labelWord("crawler"), "Role", "How it went", "Logged", "Note"],
     ...i.sessions.flatMap((s) => s.outcomes.map((o): Row => [s.date, s.room.title, o.name, o.role, o.result, o.date, o.note ?? ""])),
   ]);
   sheet(wb, "Reviews", [
@@ -133,7 +132,7 @@ export function downloadWorkbook(wb: XLSX.WorkBook, fileName: string) {
 }
 
 /** The Share workbook's file name, in plain words whatever Skin the Manager is on: "Work scenarios summary 2026-10-29.xlsx". */
-export const shareFileName = (today: string): string => onSkin(PLAIN, () => `${W("bossRoom", true)} summary ${today}.xlsx`);
+export const shareFileName = (today: string): string => onSkin(PLAIN, () => `${labelWord("bossRoom", true)} summary ${today}.xlsx`);
 
 /** The Private workbook's file name, in plain words like the workbook: "Confidential Work scenarios 2026-10-29.xlsx". */
-export const privateFileName = (today: string): string => onSkin(PLAIN, () => `Confidential ${W("bossRoom", true)} ${today}.xlsx`);
+export const privateFileName = (today: string): string => onSkin(PLAIN, () => `Confidential ${labelWord("bossRoom", true)} ${today}.xlsx`);

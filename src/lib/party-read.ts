@@ -6,7 +6,7 @@ import { APPROACH_IDS, type ApproachId, type CountedLoadout, type Pressure, type
 import { removeNames } from "@/lib/copilot-briefs";
 import { DOMAINS, THEME_DOMAIN, type Domain } from "@/lib/roster";
 import { legacyPlan, pressedBy, treePresses, type RaidTree } from "@/lib/raid-tree";
-import { lw } from "@/lib/boss-words";
+import { lowerWord } from "@/lib/skin";
 
 // The Party read (ADR 0008): a totals-only packet for one played Session, the
 // anchor and pressure-variety history, and the local Duel prep pick. Pure.
@@ -244,5 +244,5 @@ export function duelNextVignette(voter: string, sessions: Session[], rooms: Room
   const best = options[0];
   if (!best) return null;
   const fresh = done.has(best.r.key) ? "They have played it before." : "They haven't played it yet.";
-  return { roomKey: best.r.key, title: best.r.title, domain: best.d, reason: `It presses ${best.d}, the domain their ${lw("vote1")} picks use least across ${mine.length} Session${mine.length === 1 ? "" : "s"}. ${fresh}` };
+  return { roomKey: best.r.key, title: best.r.title, domain: best.d, reason: `It presses ${best.d}, the domain their ${lowerWord("vote1")} picks use least across ${mine.length} Session${mine.length === 1 ? "" : "s"}. ${fresh}` };
 }

@@ -1,7 +1,6 @@
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { CATEGORY_IDS, CATEGORY_LABEL } from "@/lib/boss-content";
-import { fromSkin, productName } from "@/lib/skin";
-import { W, w } from "@/lib/boss-words";
+import { fromSkin, labelWord, midWord, productName } from "@/lib/skin";
 import { APPROACH_IDS, type ApproachId, type Pressure, type RaidMove, type RaidPlan, type Reaction, type ReactionSet, type RoleId, type Room, type RoomCategory, type Session } from "@/lib/boss-types";
 
 // The Raid tree: model, validator, tolerant import, export, v1.5.0 migration,
@@ -90,7 +89,7 @@ const SHAPE: Field = {
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const issue = (path: string, rule: RuleId, message: string, severity: Issue["severity"] = "error"): Issue => ({ path: clip(path || "(root)", 120), rule, severity, message: clip(message, 300) });
 
-const FIELD_NAME: Record<string, string> = fromSkin(() => ({ goesTo: "Goes to", normal: W("normal"), heroic: W("heroic"), scenario: "What's happening", afterReaction: "After", contingencyInjects: "Contingency injects", counteractions: "Counteraction options" }));
+const FIELD_NAME: Record<string, string> = fromSkin(() => ({ goesTo: "Goes to", normal: labelWord("normal"), heroic: labelWord("heroic"), scenario: "What's happening", afterReaction: "After", contingencyInjects: "Contingency injects", counteractions: "Counteraction options" }));
 const CARD_NAME: Record<string, string> = { approaches: "Approach", reactions: "Reaction", counteractions: "Option", contingencyInjects: "Inject" };
 
 /** A path as the manager reads it: "reactions[0].normal" → "Reaction R1: Normal". */
@@ -130,7 +129,7 @@ function checkShape(v: unknown, f: Field, path: string, out: Issue[], root: unkn
   }
   if (!v || typeof v !== "object" || Array.isArray(v)) return out.push(issue(path, "schema-shape", `${where} must be an object.`));
   const o = v as Record<string, unknown>;
-  for (const k of Object.keys(o)) if (!(k in f.f)) out.push(issue(path ? `${path}.${k}` : k, "unknown-field", `"${clip(k, 40)}" is not part of the ${w("raid")} format. Remove it.`));
+  for (const k of Object.keys(o)) if (!(k in f.f)) out.push(issue(path ? `${path}.${k}` : k, "unknown-field", `"${clip(k, 40)}" is not part of the ${midWord("raid")} format. Remove it.`));
   for (const [k, sub] of Object.entries(f.f)) {
     const p = path ? `${path}.${k}` : k;
     if (!(k in o)) out.push(issue(p, "schema-shape", `${readablePath(root, p)} is missing.`));
@@ -260,13 +259,13 @@ function treeRules(f: RaidFile, opts: ValidateOptions): Issue[] {
   const line = (p: string, goesTo: string, allowMerge: boolean, wantTurn: 1 | 2 | null, fromApproach: boolean) => {
     if (MULTI.test(goesTo.trim())) { out.push(issue(p, "one-line-out", "Each card has one line out. Choose a single target.")); return; }
     if (goesTo === MERGE) {
-      if (fromApproach) out.push(issue(p, "end-early-turn1", `An approach cannot go straight to the ${w("merge")}. Send it to a Turn 1 reaction.`));
-      else if (!allowMerge) out.push(issue(p, "forward-only", `This line must go to the ${w("merge")}.`));
+      if (fromApproach) out.push(issue(p, "end-early-turn1", `An approach cannot go straight to the ${midWord("merge")}. Send it to a Turn 1 reaction.`));
+      else if (!allowMerge) out.push(issue(p, "forward-only", `This line must go to the ${midWord("merge")}.`));
       return;
     }
     const target = reactions.get(goesTo);
     if (!target) { out.push(issue(p, "missing-ref", `No reaction has the ID "${goesTo}". Pick an existing card.`)); return; }
-    if (wantTurn === null || target.turn !== wantTurn) out.push(issue(p, "forward-only", wantTurn === null ? `Turn 2 counteractions go to the ${w("merge")} only.` : `This line must go forward to a Turn ${wantTurn} reaction.`));
+    if (wantTurn === null || target.turn !== wantTurn) out.push(issue(p, "forward-only", wantTurn === null ? `Turn 2 counteractions go to the ${midWord("merge")} only.` : `This line must go forward to a Turn ${wantTurn} reaction.`));
   };
   f.approaches.forEach((a, i) => line(`approaches[${i}].goesTo`, a.goesTo, false, 1, true));
   f.counteractions.forEach((c, i) => {
@@ -287,8 +286,8 @@ function treeRules(f: RaidFile, opts: ValidateOptions): Issue[] {
 
   // Versions.
   f.reactions.forEach((r, i) => {
-    if (r.turn === 1 && r.heroic.trim().length < 40) out.push(issue(`reactions[${i}].heroic`, "heroic-missing", `Turn 1 reactions need a ${w("heroic")} version (at least 40 characters) for reruns.`));
-    if (r.turn === 2 && r.heroic !== "") out.push(issue(`reactions[${i}].heroic`, "turn2-version", `Turn 2 reactions have one version. Leave ${w("heroic")} empty.`));
+    if (r.turn === 1 && r.heroic.trim().length < 40) out.push(issue(`reactions[${i}].heroic`, "heroic-missing", `Turn 1 reactions need a ${midWord("heroic")} version (at least 40 characters) for reruns.`));
+    if (r.turn === 2 && r.heroic !== "") out.push(issue(`reactions[${i}].heroic`, "turn2-version", `Turn 2 reactions have one version. Leave ${midWord("heroic")} empty.`));
   });
 
   // Reachable cards.
@@ -355,7 +354,7 @@ export interface ImportResult {
 /** Reads pasted or file text as a Raid. All text is data; nothing runs. */
 export function importRaid(text: string, opts: ValidateOptions = {}): ImportResult {
   const parsed = tolerantParse(text);
-  if (parsed.error !== undefined) return { tree: null, notes: [], errors: report([issue("(root)", "parse", `This is not readable JSON. Paste only the ${w("raid")}, from { to }.`)]) };
+  if (parsed.error !== undefined) return { tree: null, notes: [], errors: report([issue("(root)", "parse", `This is not readable JSON. Paste only the ${midWord("raid")}, from { to }.`)]) };
   const notes: string[] = [];
   const raw = parsed.value;
   const room = raw && typeof raw === "object" ? (raw as { room?: unknown }).room : undefined;
@@ -493,7 +492,7 @@ export function migrate(room: Room, plan: RaidPlan): { tree: RaidTree; notes: st
     merge: { source: "Meeting", text: plan.merge },
     injects: plan.contingency.slice(0, MAX_INJECTS).map((c, i) => ({ id: c.id || `X${i + 1}`, purpose: c.kind.replace("-", " ") as InjectPurpose, source: "Message", text: c.text })),
   };
-  if (plan.merge.trim()) notes.push(`${W("merge")}: source read as Meeting. Check it.`);
+  if (plan.merge.trim()) notes.push(`${labelWord("merge")}: source read as Meeting. Check it.`);
   if (tree.injects.length) notes.push("Contingency injects: source read as Message. Check them.");
   if (plan.contingency.length > MAX_INJECTS) notes.push(`Only the first ${MAX_INJECTS} contingency injects were kept.`);
   tree.locked = plan.locked && validate(tree).ok;
@@ -630,7 +629,7 @@ export const STAGES = fromSkin(() => [
   { id: "counter1", label: "Turn 1 counteraction options" },
   { id: "turn2", label: "Turn 2 reactions or end early" },
   { id: "counter2", label: "Turn 2 counteraction options" },
-  { id: "merge", label: W("merge") },
+  { id: "merge", label: labelWord("merge") },
   { id: "injects", label: "Contingency injects" },
   { id: "lock", label: "Preview and lock" },
 ] as const);

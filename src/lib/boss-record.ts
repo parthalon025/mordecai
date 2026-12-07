@@ -4,7 +4,7 @@ import { demandWindow, pathFit, points, roomLoadouts, shares, top5, topThree, vo
 export { pathFit };
 import { EARLY_READ_SESSIONS, earlyRead } from "@/lib/party-stats";
 import type { CountedLoadout, Outcome, Session } from "@/lib/boss-types";
-import { W, w } from "@/lib/boss-words";
+import { labelWord, midWord } from "@/lib/skin";
 
 // One Crawler's picture from Boss Rooms: how they read situations across
 // Sessions. Pure functions over plain data; private to the Manager.
@@ -100,7 +100,7 @@ export function pct(r: { count: number; of: number }): string {
 
 /** One line for the record's closed summary. */
 export function recordSummary(rec: CrawlerRecord): string {
-  if (!rec.sessions.length) return `No ${w("bossRoom")} votes yet.`;
+  if (!rec.sessions.length) return `No ${midWord("bossRoom")} votes yet.`;
   const n = rec.sessions.length;
   const lens = rec.brings.length ? `Brings ${rec.brings.slice(0, 2).join(" and ")}` : `Picks ${rec.picks[0]?.theme ?? "a mix"} most`;
   return `${n} ${n === 1 ? "Session" : "Sessions"}${rec.earlyRead ? " (early read)" : ""}. ${lens}. Changed after discussion ${pct(rec.changed)}.`;
@@ -115,7 +115,7 @@ export function duelQuestions(rec: CrawlerRecord): string[] {
     const my1 = r.vote2.picks[0];
     let q = "";
     if (r.roomFirst.length && !r.roomFirst.includes(my1)) q = `The room picked ${r.roomFirst.join(" and ")} for "${title}"; you picked ${my1}. What did you see?`;
-    else if (r.vote1 && r.vote1.picks.join("|") !== r.vote2.picks.join("|")) q = `You changed your ${w("loadout")} after the discussion on "${title}". What moved you?`;
+    else if (r.vote1 && r.vote1.picks.join("|") !== r.vote2.picks.join("|")) q = `You changed your ${midWord("loadout")} after the discussion on "${title}". What moved you?`;
     else if (r.session.settings.wantToLead && (r.vote2.want ?? 0) >= 4) q = `You said you'd like to lead work like "${title}". What would you want to own first?`;
     if (q && !out.includes(q)) out.push(q);
   }
@@ -138,9 +138,9 @@ export function bossLogItems(name: string, sessions: Session[]): BossLogItem[] {
     const room = s.room.title;
     for (const d of s.decisions) {
       if (d.name === name) {
-        if (d.role === "lead") out.push({ date: d.date, title: `Chosen as ${W("lead")}`, detail: room });
-        else if (d.role === "support") out.push({ date: d.date, title: W("support"), detail: room });
-        else out.push({ date: d.date, title: W("stretch"), detail: `${room}${d.guide ? ` (Mentor: ${d.guide})` : ""}` });
+        if (d.role === "lead") out.push({ date: d.date, title: `Chosen as ${labelWord("lead")}`, detail: room });
+        else if (d.role === "support") out.push({ date: d.date, title: labelWord("support"), detail: room });
+        else out.push({ date: d.date, title: labelWord("stretch"), detail: `${room}${d.guide ? ` (Mentor: ${d.guide})` : ""}` });
       } else if (d.role === "stretch" && d.guide === name) {
         out.push({ date: d.date, title: `Mentoring ${firstName(d.name)}`, detail: room });
       }

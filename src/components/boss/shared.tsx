@@ -10,7 +10,7 @@ import { readShared, siteUrl, SourceError, SHARED_COLUMNS } from "@/lib/boss-sou
 import { newId } from "@/lib/boss-store";
 import { combineShared } from "@/lib/boss-engine";
 import type { RoomCategory } from "@/lib/boss-types";
-import { w } from "@/lib/boss-words";
+import { midWord } from "@/lib/skin";
 
 /** Opt in to a shared Bestiary list (totals only), and see demand across every Party that shares it. */
 export function SharedBestiary({ category, role }: { category: RoomCategory | ""; role: string }) {
@@ -38,12 +38,12 @@ export function SharedBestiary({ category, role }: { category: RoomCategory | ""
   return (
     <section aria-labelledby="shared-best" className="space-y-2 rounded-lg border p-3 text-sm">
       <h4 id="shared-best" className="flex items-center gap-2 font-semibold">
-        <Users aria-hidden="true" className="size-4" /> Combined {w("bestiary")} (other {w("party", true)})
+        <Users aria-hidden="true" className="size-4" /> Combined {midWord("bestiary")} (other {midWord("party", true)})
       </h4>
       {!boss.shared ? (
         <>
           <p className="text-muted-foreground">
-            Optional. Add your session totals to a SharePoint list shared with other managers, to see what the work calls on across {w("party", true)} and to use the Consensus reference. Only totals go there: no names, answers or why lines. Someone creates the list once, with these columns: {SHARED_COLUMNS.join(", ")}.
+            Optional. Add your session totals to a SharePoint list shared with other managers, to see what the work calls on across {midWord("party", true)} and to use the Consensus reference. Only totals go there: no names, answers or why lines. Someone creates the list once, with these columns: {SHARED_COLUMNS.join(", ")}.
           </p>
           <div className="grid gap-2 md:grid-cols-[1fr_14rem_auto] md:items-end">
             <div className="space-y-1">
@@ -69,9 +69,9 @@ export function SharedBestiary({ category, role }: { category: RoomCategory | ""
       ) : (
         <>
           <p>
-            {view.sessions} sessions from {view.parties} {w("party", view.parties !== 1)}.
+            {view.sessions} sessions from {view.parties} {midWord("party", view.parties !== 1)}.
           </p>
-          <DemandTable rows={view.rows} caption={`Demand across every ${w("party")} sharing this list`} limit={10} />
+          <DemandTable rows={view.rows} caption={`Demand across every ${midWord("party")} sharing this list`} limit={10} />
           <Button size="sm" variant="ghost" onClick={() => void save({ shared: null })}>
             Stop adding my totals
           </Button>

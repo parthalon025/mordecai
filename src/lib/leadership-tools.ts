@@ -1,4 +1,4 @@
-import { fill, word } from "@/lib/skin";
+import { fill, termCount, word } from "@/lib/skin";
 // What the Tactics leadership tools show: Coaching, Decision check, Care check, Your leadership
 // and the weekly self-check. Views only render these; the rules and text live here.
 import { lastWeeks, selfCheckStreak } from "@/lib/campaign-log";
@@ -32,7 +32,6 @@ import { daysSince } from "@/lib/playbook";
 import { otherPrinciplesCount, practiceWithThemes } from "@/lib/practices";
 import { personHref, type Person } from "@/lib/roster";
 import { synergies } from "@/lib/synergy";
-import { plural } from "@/lib/text";
 import { localDay } from "@/lib/this-week";
 
 type Line = { label?: string; text: string };
@@ -125,7 +124,7 @@ export function decisionPlan(people: Person[], fast: boolean) {
     steps,
     lenses: lenses(),
     sections,
-    subtitle: plural(people.length, fill("{crawler}"), fill("{crawler:many}")),
+    subtitle: termCount(people.length, "crawler"),
   };
 }
 

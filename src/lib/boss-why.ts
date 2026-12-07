@@ -1,7 +1,6 @@
 import { THEME_DOMAIN, type Domain } from "@/lib/roster";
 import type { RawResponse, ReasonEntry, Session } from "@/lib/boss-types";
-import { fromSkin, productName } from "@/lib/skin";
-import { w } from "@/lib/boss-words";
+import { fromSkin, midWord, productName } from "@/lib/skin";
 
 // The one owner of why text and its privacy rules (ADR 0006, 0010). Why lines are
 // coded into reason tags by fixed word rules (no AI); tags are shown as tags and
@@ -238,7 +237,7 @@ export function reasonSummary(s: Session): { counts: Record<ReasonTag, number>; 
 
 /** The guided steps that delete the original answers in Microsoft Forms (Mordecai can't). */
 export const CLEAR_FORM_STEPS: string[] = fromSkin(() => [
-  `Open your ${w("bossRoom", true)} form in Microsoft Forms and choose Responses.`,
+  `Open your ${midWord("bossRoom", true)} form in Microsoft Forms and choose Responses.`,
   "Choose More options (…), then Delete all responses, and confirm.",
   "If the form saves to an Excel workbook, open it and delete the answer rows too (or delete the workbook).",
   "On the SharePoint list option, the list items for deleted Sessions are deleted for you.",

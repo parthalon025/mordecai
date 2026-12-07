@@ -8,7 +8,7 @@ import type { Room } from "@/lib/boss-types";
 import { fillDraftBrief, fillFixBrief } from "@/lib/copilot-briefs";
 import { importRaid, type ImportErrors, type RaidTree } from "@/lib/raid-tree";
 import { saveImportedRaid } from "@/lib/raid-store";
-import { W, w } from "@/lib/boss-words";
+import { labelWord, midWord } from "@/lib/skin";
 
 // The Copilot round trip (ADR 0007): copy a filled brief, paste the reply,
 // copy the errors back. Pasted text is data only: it is parsed, never run or rendered as markup.
@@ -71,7 +71,7 @@ export function CopilotRoundTrip({ room, names, onImported }: { room: Room; name
       const w = res.errors.issues.length - e;
       setStatus(`Imported as draft version ${h.at(-1)!.version}, not locked. ${e} error${e === 1 ? "" : "s"}, ${w} warning${w === 1 ? "" : "s"}, shown on the cards.`);
     } catch {
-      setStatus(`The ${w("raid")} could not be saved. Try again in a moment.`);
+      setStatus(`The ${midWord("raid")} could not be saved. Try again in a moment.`);
     } finally {
       setBusy(false);
     }
@@ -85,14 +85,14 @@ export function CopilotRoundTrip({ room, names, onImported }: { room: Room; name
           <Label htmlFor={`${ids}-notes`}>My notes for Copilot</Label>
           <Textarea id={`${ids}-notes`} value={notes} maxLength={2000} rows={3} onChange={(e) => setNotes(e.target.value)} aria-describedby={`${ids}-notes-help`} />
           <p id={`${ids}-notes-help`} className="text-xs text-muted-foreground">
-            The brief carries the category, pressures, these notes and the {w("raid")} format. {W("party")} names are removed; no votes or why text go in.
+            The brief carries the category, pressures, these notes and the {midWord("raid")} format. {labelWord("party")} names are removed; no votes or why text go in.
           </p>
           <Button type="button" size="sm" onClick={() => void copyBrief()}>
             <ClipboardCopy aria-hidden="true" className="size-4" /> Copy for Copilot
           </Button>
         </div>
         <div className="min-w-0 space-y-2">
-          <Label htmlFor={`${ids}-paste`}>Paste {w("raid")}</Label>
+          <Label htmlFor={`${ids}-paste`}>Paste {midWord("raid")}</Label>
           <Textarea
             id={`${ids}-paste`}
             value={paste}
@@ -104,7 +104,7 @@ export function CopilotRoundTrip({ room, names, onImported }: { room: Room; name
             aria-invalid={tooLong || undefined}
           />
           <p id={`${ids}-paste-help`} className={tooLong ? "text-xs text-amber-300" : "text-xs text-muted-foreground"}>
-            {tooLong ? `This is longer than ${MAX_PASTE.toLocaleString()} characters. Paste only the ${w("raid")}.` : "Paste Copilot's reply. Code fences and smart quotes are fine. An import is always an unlocked draft."}
+            {tooLong ? `This is longer than ${MAX_PASTE.toLocaleString()} characters. Paste only the ${midWord("raid")}.` : "Paste Copilot's reply. Code fences and smart quotes are fine. An import is always an unlocked draft."}
           </p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="outline" onClick={() => void read()} disabled={!paste.trim() || tooLong || busy}>

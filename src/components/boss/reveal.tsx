@@ -9,11 +9,11 @@ import { DOMAINS, THEME_DOMAIN, type Domain } from "@/lib/roster";
 import { APPROACH_IDS, type ApproachId, type ApproachOption } from "@/lib/boss-types";
 import type { Reveal } from "@/lib/boss-engine";
 import { cn } from "@/lib/utils";
-import { W, lw, w } from "@/lib/boss-words";
+import { labelWord, lowerWord, midWord } from "@/lib/skin";
 
 /** C8: a reference comparison is a second view, never the answer. */
 export function differentlyLabel(type: "judgment" | "consensus"): string {
-  return type === "consensus" ? `Where the ${w("party")} and other ${w("party", true)} read it differently` : `Where the ${w("party")} and the panel read it differently`;
+  return type === "consensus" ? `Where the ${midWord("party")} and other ${midWord("party", true)} read it differently` : `Where the ${midWord("party")} and the panel read it differently`;
 }
 
 /** Plain discussion prompts that follow from this reveal. */
@@ -22,12 +22,12 @@ export function discussionPrompts(rv: Reveal): string[] {
   const first = rv.top[0]?.theme;
   if (first) out.push(`What would ${first} look like in the first hour of this situation?`);
   if (rv.contested) out.push(`${rv.contested[0]} and ${rv.contested[1]} were close. What's the tradeoff between them here?`);
-  if (rv.shift !== null && rv.shift >= 0.1) out.push(`${W("vote2")} moved. What changed your mind during the discussion?`);
+  if (rv.shift !== null && rv.shift >= 0.1) out.push(`${labelWord("vote2")} moved. What changed your mind during the discussion?`);
   const least = [...DOMAINS].sort((a, b) => rv.split[a] - rv.split[b])[0];
   if (least && rv.total) out.push(`${least} got the least weight. What would we miss if nobody brought it?`);
   if (rv.alsoPicked.length) out.push(`Who picked ${rv.alsoPicked[0].theme}? What did you see that the rest of us didn't?`);
-  if (rv.reference?.gaps[0]) out.push(`${rv.reference.type === "consensus" ? `Other ${w("party", true)}` : "The panel"} weighed ${rv.reference.gaps[0].theme} differently. What might each view see?`);
-  out.push(`Who in the ${w("party")} could narrate how they'd handle this, so others can learn it?`);
+  if (rv.reference?.gaps[0]) out.push(`${rv.reference.type === "consensus" ? `Other ${midWord("party", true)}` : "The panel"} weighed ${rv.reference.gaps[0].theme} differently. What might each view see?`);
+  out.push(`Who in the ${midWord("party")} could narrate how they'd handle this, so others can learn it?`);
   return out.slice(0, 5);
 }
 
@@ -91,7 +91,7 @@ export function Countdown({ rv, onDone, shown, setShown }: { rv: Reveal; onDone:
           Show the full result
         </Button>
       )}
-      {rv.top.length === 0 && <p className="text-sm text-muted-foreground">No counted {w("loadout", true)} in {lw("vote2")}.</p>}
+      {rv.top.length === 0 && <p className="text-sm text-muted-foreground">No counted {midWord("loadout", true)} in {lowerWord("vote2")}.</p>}
     </div>
   );
 }
@@ -120,7 +120,7 @@ export function RevealView({
     <div className="space-y-4">
       <section aria-labelledby="rv-top" className="rounded-xl border p-4">
         <h3 id="rv-top" className="mb-2 flex items-center gap-2 font-semibold">
-          <Crown aria-hidden="true" className="size-4 text-primary" /> The {w("party")}'s {w("loadout")}
+          <Crown aria-hidden="true" className="size-4 text-primary" /> The {midWord("party")}'s {midWord("loadout")}
         </h3>
         <ol className="space-y-1.5">
           {rv.top.map((r) => (
@@ -132,7 +132,7 @@ export function RevealView({
           ))}
         </ol>
         <p className="mt-2 text-xs text-muted-foreground">
-          {rv.votes} counted {w("loadout", rv.votes !== 1)} in {lw("vote2")} ({rv.total} points; #1 = 3, #2 = 2, #3 = 1)
+          {rv.votes} counted {midWord("loadout", rv.votes !== 1)} in {lowerWord("vote2")} ({rv.total} points; #1 = 3, #2 = 2, #3 = 1)
           {rv.guests ? `, including ${rv.guests} from outside the group (they count toward demand only)` : ""}.
         </p>
         {rv.contested && (
@@ -151,8 +151,8 @@ export function RevealView({
       <div className="grid gap-4 lg:grid-cols-2">
         <section aria-labelledby="rv-split" className="space-y-3 rounded-xl border p-4">
           <h3 id="rv-split" className="font-semibold">Domain split</h3>
-          <SplitBars split={rv.split} label={`Share of ${lw("vote2")} points by domain (adds to 100)`} />
-          {ref && <SplitBars split={ref.split} label={`${ref.type === "consensus" ? `Other ${w("party", true)}` : "Panel"}: ${ref.label}`} />}
+          <SplitBars split={rv.split} label={`Share of ${lowerWord("vote2")} points by domain (adds to 100)`} />
+          {ref && <SplitBars split={ref.split} label={`${ref.type === "consensus" ? `Other ${midWord("party", true)}` : "Panel"}: ${ref.label}`} />}
         </section>
         <section aria-labelledby="rv-agree" className="space-y-2 rounded-xl border p-4 text-sm">
           <h3 id="rv-agree" className="font-semibold">Agreement and shift</h3>
@@ -173,8 +173,8 @@ export function RevealView({
           )}
           {rv.agreement === "Scattered" && <p className="text-amber-300">Scattered: this room looks ambiguous. Rerun or rewrite it before acting on it.</p>}
           <p>
-            <span className="font-medium">Shift from {lw("vote1")}: </span>
-            {rv.shift === null ? `no ${lw("vote1")} to compare` : pct(rv.shift)}
+            <span className="font-medium">Shift from {lowerWord("vote1")}: </span>
+            {rv.shift === null ? `no ${lowerWord("vote1")} to compare` : pct(rv.shift)}
           </p>
           {rv.shift !== null && (rv.movers.gained.length > 0 || rv.movers.lost.length > 0) && (
             <ul className="space-y-0.5">
@@ -212,12 +212,12 @@ export function RevealView({
           </h3>
           <p className="text-xs text-muted-foreground">A second view to discuss, not the answer. R = {ref.r.toFixed(3)} (0 means the same split).</p>
           <table className="mt-2 w-full text-left text-sm">
-            <caption className="sr-only">Largest differences between the {w("party")} and the second view, largest first</caption>
+            <caption className="sr-only">Largest differences between the {midWord("party")} and the second view, largest first</caption>
             <thead>
               <tr className="text-xs text-muted-foreground">
                 <th scope="col" className="py-1 font-medium">Strength</th>
-                <th scope="col" className="py-1 font-medium">{W("party")}</th>
-                <th scope="col" className="py-1 font-medium">{ref.type === "consensus" ? `Other ${w("party", true)}` : "Panel"}</th>
+                <th scope="col" className="py-1 font-medium">{labelWord("party")}</th>
+                <th scope="col" className="py-1 font-medium">{ref.type === "consensus" ? `Other ${midWord("party", true)}` : "Panel"}</th>
               </tr>
             </thead>
             <tbody>
@@ -237,7 +237,7 @@ export function RevealView({
 
       {approachRound && rv.approaches.votes > 0 && (
         <section aria-labelledby="rv-appr" className="rounded-xl border p-4 text-sm">
-          <h3 id="rv-appr" className="font-semibold">{W("approachRound")} · most like me</h3>
+          <h3 id="rv-appr" className="font-semibold">{labelWord("approachRound")} · most like me</h3>
           <ul className="mt-2 grid gap-2 sm:grid-cols-2">
             {order.map((id) => {
               const o = options.find((x) => x.id === id);

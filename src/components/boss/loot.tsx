@@ -12,8 +12,7 @@ import { todayIso } from "@/lib/development";
 import { saveImportedRaid } from "@/lib/raid-store";
 import { treeFromLoot } from "@/lib/raid-tree";
 import type { Room } from "@/lib/boss-types";
-import { W } from "@/lib/boss-words";
-import { activeSkin } from "@/lib/skin";
+import { activeSkin, labelWord } from "@/lib/skin";
 
 /** Gestalt's Boss Rooms loot: room drafts, reference drafts, inject lists and reviews to claim or toss. */
 export function BossLoot({ onDraft }: { onDraft: (r: Room) => void }) {
@@ -54,7 +53,7 @@ export function BossLoot({ onDraft }: { onDraft: (r: Room) => void }) {
   return (
     <section aria-labelledby="boss-loot" className="rounded-lg border border-primary/40 p-3">
       <h4 id="boss-loot" className="mb-2 flex items-center gap-2 text-sm font-semibold">
-        <Gift aria-hidden="true" className="size-4 text-primary" /> {W("lootBox", true)} for your rooms <span className="rounded bg-amber-500/20 px-1 text-xs">{activeSkin().labels.rarities.legendary}</span>
+        <Gift aria-hidden="true" className="size-4 text-primary" /> {labelWord("lootBox", true)} for your rooms <span className="rounded bg-amber-500/20 px-1 text-xs">{activeSkin().labels.rarities.legendary}</span>
       </h4>
       <ul className="space-y-2">
         {fresh.map((b) => {

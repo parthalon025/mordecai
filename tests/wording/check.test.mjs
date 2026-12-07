@@ -88,12 +88,12 @@ for (const [text, word] of [
 }
 r = run({
   "src/lib/anything.ts": [
-    'import { count } from "@/lib/boss-words";',
+    'import { termCount } from "@/lib/skin";',
     'export const kind = (x: boolean) => (x ? "raid" : "room");',
     'export const ids = ["quest", "duel"];',
     "export const W = (t: string) => t;",
     'export const l = W("crawler");',
-    "export const t = (n: number) => `${count(n, \"raid\")} left`;",
+    "export const t = (n: number) => `${termCount(n, \"raid\")} left`;",
     "",
   ].join("\n"),
 });

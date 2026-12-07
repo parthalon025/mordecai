@@ -8,9 +8,9 @@ import { pathColumns, pathMap, walkPreview, type NotTakenStep, type Vote1Spread 
 import { APPROACH_IDS, type ApproachId, type Session } from "@/lib/boss-types";
 import type { RaidTree } from "@/lib/raid-tree";
 import { cn } from "@/lib/utils";
-import { W, lw, w } from "@/lib/boss-words";
 import { withDecisions } from "@/lib/raid-canvas";
 import { RaidCanvas } from "@/components/boss/raid-canvas";
+import { labelWord, lowerWord, midWord } from "@/lib/skin";
 
 /** The shared-screen line at a tied decision point, and the leader's pick. Neither shows names or counts. */
 export function TiePick({ line, leaders, order, value, onPick }: { line: string; leaders: ApproachId[]; order: ApproachId[]; value: ApproachId | null; onPick: (id: ApproachId) => void }) {
@@ -97,7 +97,7 @@ export function PlayedPath({ s }: { s: Session }) {
       <h2 id="played-path" className="flex items-center gap-2 font-semibold">
         <Route aria-hidden="true" className="size-4" /> {map.label}
       </h2>
-      <p className="text-xs text-muted-foreground">Lit cards are the path played; faint cards are {w("pathsNotTaken")}.</p>
+      <p className="text-xs text-muted-foreground">Lit cards are the path played; faint cards are {midWord("pathsNotTaken")}.</p>
       <div className="grid gap-3 lg:grid-cols-6">
         {pathColumns().map((col, i) => (
           <div key={col} className="min-w-0 space-y-1.5">
@@ -111,7 +111,7 @@ export function PlayedPath({ s }: { s: Session }) {
                     data-lit={n.lit ? "true" : "false"}
                     className={cn("rounded-md border p-2 text-xs break-words", n.lit ? "border-primary bg-primary/15 font-medium" : "opacity-45")}
                   >
-                    <span className="font-mono">{n.id === "MERGE" ? W("merge") : n.id}</span>
+                    <span className="font-mono">{n.id === "MERGE" ? labelWord("merge") : n.id}</span>
                     <span className="sr-only">{n.lit ? " (played)" : " (not taken)"}</span>
                     <span className="line-clamp-3 block">{n.text}</span>
                   </li>
@@ -130,7 +130,7 @@ export function SpreadView({ spread }: { spread: Vote1Spread }) {
   return (
     <section aria-labelledby="spread" className="space-y-2 rounded-xl border bg-card p-4">
       <h2 id="spread" className="font-semibold">
-        {W("vote1Spread")}: every {w("firstRead")}, no names
+        {labelWord("vote1Spread")}: every {midWord("firstRead")}, no names
       </h2>
       {spread.votes ? (
         <>
@@ -145,7 +145,7 @@ export function SpreadView({ spread }: { spread: Vote1Spread }) {
           <p className="text-sm text-muted-foreground">Most picked: {spread.themes.map((t) => t.label).join(", ")}</p>
         </>
       ) : (
-        <p className="text-sm">No {lw("vote1")} {w("loadout", true)} to show yet.</p>
+        <p className="text-sm">No {lowerWord("vote1")} {midWord("loadout", true)} to show yet.</p>
       )}
     </section>
   );
@@ -195,7 +195,7 @@ export function NotTakenWalk({ steps }: { steps: NotTakenStep[] }) {
   return (
     <section aria-labelledby="not-taken" className="space-y-2 rounded-xl border bg-card p-4 text-sm">
       <h3 id="not-taken" className="font-semibold">
-        {W("pathsNotTaken")}
+        {labelWord("pathsNotTaken")}
       </h3>
       <div aria-live="polite" className="space-y-1">
         <p className="text-xs text-muted-foreground">
@@ -203,7 +203,7 @@ export function NotTakenWalk({ steps }: { steps: NotTakenStep[] }) {
         </p>
         <p className="text-base">{x.text}</p>
         {x.options.length > 0 && (
-          <ol aria-label={`The options the ${w("party")} would have had`} className="list-[upper-alpha] space-y-0.5 pl-5">
+          <ol aria-label={`The options the ${midWord("party")} would have had`} className="list-[upper-alpha] space-y-0.5 pl-5">
             {x.options.map((o) => (
               <li key={o}>{o}</li>
             ))}

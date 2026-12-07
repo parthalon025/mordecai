@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { GitBranch } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { W, w } from "@/lib/boss-words";
-import { glossed } from "@/lib/skin";
+import { glossed, labelWord, midWord } from "@/lib/skin";
 import { MERGE, type RaidTree } from "@/lib/raid-tree";
 import { canvasLayout, lineTargets, stackTree, STACK_BELOW_PX, type CanvasNode, type NodeState, type StackNode } from "@/lib/raid-canvas";
 
@@ -10,7 +9,7 @@ import { canvasLayout, lineTargets, stackTree, STACK_BELOW_PX, type CanvasNode, 
 // line from a card's dot), nested collapsible branches below about 900 px.
 // Lines are the tree's "Goes to" values; the pickers stay the keyboard way.
 
-const nameOf = (id: string) => (id === MERGE ? `the ${w("merge")}` : id === "room" ? "the room" : id);
+const nameOf = (id: string) => (id === MERGE ? `the ${midWord("merge")}` : id === "room" ? "the room" : id);
 
 function useWide() {
   const q = `(min-width: ${STACK_BELOW_PX}px)`;
@@ -38,8 +37,8 @@ export function RaidCanvas({ tree, lit, onLine, idPrefix = "raid-canvas" }: { tr
         {wide
           ? draw
             ? "Drag from a card's dot to the card it goes to. With a keyboard or screen reader, use the Goes to pickers: they set the same lines."
-            : `Each diamond is a decision point; lines show where each choice goes. Every branch ends at the ${glossed("merge", w("merge"), "shared sequel")}.`
-          : `Open a branch to see where it goes. Diamonds are decision points; the ${w("merge")} is the shared sequel every branch reaches. Set lines with the Goes to pickers.`}
+            : `Each diamond is a decision point; lines show where each choice goes. Every branch ends at the ${glossed("merge", midWord("merge"), "shared sequel")}.`
+          : `Open a branch to see where it goes. Diamonds are decision points; the ${midWord("merge")} is the shared sequel every branch reaches. Set lines with the Goes to pickers.`}
       </p>
       {wide ? <Wide tree={tree} lit={lit} draw={draw} idPrefix={idPrefix} /> : <Stacked tree={tree} lit={lit} idPrefix={idPrefix} />}
       <p className="sr-only" role="status" aria-live="polite">
@@ -77,7 +76,7 @@ function Wide({ tree, lit, draw, idPrefix }: { tree: RaidTree; lit?: Set<string>
     if (to && drag.targets.includes(to)) draw!(drag.from, to);
   };
   return (
-    <div className="max-w-full overflow-x-auto rounded-md border bg-muted/20" role="group" aria-label={`${W("raid")} ${w("treePicture")}`} aria-describedby={`${idPrefix}-help`}>
+    <div className="max-w-full overflow-x-auto rounded-md border bg-muted/20" role="group" aria-label={`${labelWord("raid")} ${midWord("treePicture")}`} aria-describedby={`${idPrefix}-help`}>
       <div ref={box} className="relative" style={{ width: L.width, height: L.height + 20 }} onPointerMove={move} onPointerUp={end} onPointerCancel={() => setDrag(null)}>
         <svg width={L.width} height={L.height + 20} className="absolute inset-0" aria-hidden="true">
           {L.edges.map((e) => (
@@ -103,7 +102,7 @@ function Wide({ tree, lit, draw, idPrefix }: { tree: RaidTree; lit?: Set<string>
                 className={cn("absolute overflow-hidden rounded-md border bg-card px-2 py-1 text-xs", look[n.state], target && "ring-2 ring-primary", drag?.over === n.id && target && "bg-primary/20")}
                 style={{ left: n.x, top: n.y, width: n.w, height: n.h }}
               >
-                <span className="font-mono font-semibold">{n.kind === "approach" ? `Approach ${n.label}` : n.kind === "merge" ? glossed("merge", W("merge"), "shared sequel") : n.label}</span>
+                <span className="font-mono font-semibold">{n.kind === "approach" ? `Approach ${n.label}` : n.kind === "merge" ? glossed("merge", labelWord("merge"), "shared sequel") : n.label}</span>
                 <span className="sr-only">{sr[n.state]}</span>
                 <span className="line-clamp-2 block text-muted-foreground">{n.text || "Not written yet"}</span>
                 {dot && (
@@ -128,7 +127,7 @@ function Stacked({ tree, lit, idPrefix }: { tree: RaidTree; lit?: Set<string>; i
   const roots = useMemo(() => stackTree(tree), [tree]);
   const state = (id: string): NodeState => (!lit || lit.size === 0 ? "plain" : lit.has(id) ? "lit" : "faint");
   return (
-    <ul className="space-y-1.5 text-xs" aria-label={`${W("raid")} tree branches`} aria-describedby={`${idPrefix}-help`}>
+    <ul className="space-y-1.5 text-xs" aria-label={`${labelWord("raid")} tree branches`} aria-describedby={`${idPrefix}-help`}>
       {roots.map((n) => (
         <Branch key={n.id} n={n} state={state} depth={0} />
       ))}
@@ -141,7 +140,7 @@ function Branch({ n, state, depth }: { n: StackNode; state: (id: string) => Node
   const head = (
     <>
       {n.kind === "vote" && <span aria-hidden="true" className="mr-1.5 inline-block size-2.5 rotate-45 border border-current align-middle" />}
-      <span className="font-mono font-semibold">{n.sharedWith ? `→ ${n.sharedWith === MERGE ? glossed("merge", W("merge"), "shared sequel") : `${n.label} (shared, shown above)`}` : n.label}</span>
+      <span className="font-mono font-semibold">{n.sharedWith ? `→ ${n.sharedWith === MERGE ? glossed("merge", labelWord("merge"), "shared sequel") : `${n.label} (shared, shown above)`}` : n.label}</span>
       <span className="sr-only">{sr[s]}</span>
       {n.text && !n.sharedWith && <span className="line-clamp-2 block font-normal text-muted-foreground">{n.text}</span>}
     </>

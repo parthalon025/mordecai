@@ -18,8 +18,7 @@ import { legacyPlan } from "@/lib/raid-tree";
 import type { PathId } from "@/lib/paths";
 import { agreementLabel, confidence, DEFAULT_THRESHOLDS, fewVoters, kendallW, matchupReady, type AgreementLabel, type Confidence, type Thresholds } from "@/lib/party-stats";
 import { GROWTH_RANGE, NATURAL_LABEL, isGrowth, isNatural } from "@/lib/ranks";
-import { activeSkin } from "@/lib/skin";
-import { W, lw, w } from "@/lib/boss-words";
+import { activeSkin, labelWord, lowerWord, midWord } from "@/lib/skin";
 
 // The Boss Rooms engine: pure functions over plain data. No connector or UI
 // code lives here, so every number the app shows can be checked by hand.
@@ -706,7 +705,7 @@ export function matchup(input: MatchupInput): Matchup {
   const topDomains = [...new Set(topThemes.map((t) => THEME_DOMAIN[t]))];
   const watchOut = input.pressed ?? (DOMAINS.slice().sort((a, b) => rv.split[a] - rv.split[b] || DOMAINS.indexOf(a) - DOMAINS.indexOf(b))[0] ?? null);
   let blockedBecause = "";
-  if (!matchupReady(rv.votes, th)) blockedBecause = `${W("matchup")} needs at least ${th.matchupMin} votes; this room has ${rv.votes}.`;
+  if (!matchupReady(rv.votes, th)) blockedBecause = `${labelWord("matchup")} needs at least ${th.matchupMin} votes; this room has ${rv.votes}.`;
   else if (rv.agreement === "Scattered") blockedBecause = "Agreement was Scattered. Rerun or rewrite the room before acting on it.";
   const base = { allowed: !blockedBecause, blockedBecause, topThemes, topDomains: topDomains.length ? topDomains : doms.slice(0, 2), watchOut, checklist };
   if (blockedBecause) return { ...base, lead: [], support: [], stretch: [] };
@@ -777,7 +776,7 @@ export function matchup(input: MatchupInput): Matchup {
             partial: p.themes.length < 34,
             ...(pn ? { pathNote: pn } : {}),
             ...(pathNote(input, guide.name, "mentor", true) ? { mentorPathNote: pathNote(input, guide.name, "mentor", true) } : {}),
-            ...(lastPoor || hard ? { readinessNote: lastPoor ? `Their last logged outcome was poor. Check their readiness before adding a ${lw("stretch")}.` : "They're finding their current goal hard. Check their readiness first." } : {}),
+            ...(lastPoor || hard ? { readinessNote: lastPoor ? `Their last logged outcome was poor. Check their readiness before adding a ${lowerWord("stretch")}.` : "They're finding their current goal hard. Check their readiness first." } : {}),
           });
         }
       }
@@ -789,7 +788,7 @@ export function matchup(input: MatchupInput): Matchup {
 
 export function pathFit(path: PathId | null | undefined, role: "lead" | "support" | "stretch" | "mentor", natural: boolean): string {
   if (!path) return "";
-  const named = (id: PathId) => `Fits their ${lw("path")} (${activeSkin().labels.paths[id].game})`;
+  const named = (id: PathId) => `Fits their ${lowerWord("path")} (${activeSkin().labels.paths[id].game})`;
   if (path === "lead") return role === "lead" || role === "stretch" ? `${named("lead")}: they want to lead without managing people.` : "";
   if (path === "guide") return role === "support" || role === "mentor" ? `${named("guide")}: helping others grow is what they want next.` : "";
   if (path === "specialist") return natural ? `${named("specialist")}: it deepens expertise they already have.` : "";
@@ -981,7 +980,7 @@ export function rotatedDomains(sessionCount: number): Domain[] {
 }
 
 export function reachLabel(votes: number, expected: number): string {
-  return `${votes} of ${expected} ${w("loadout", true)} locked in`;
+  return `${votes} of ${expected} ${midWord("loadout", true)} locked in`;
 }
 
 /** m in "n of m": the group plus anyone else who voted. */
@@ -996,7 +995,7 @@ export function decisionsFor(sessions: Session[], name: string): (Decision & { c
 }
 
 export function referenceLabel(ref: ReferenceSummary | undefined, type: Room["referenceType"]): string {
-  if (type === "consensus") return `Consensus (other ${w("party", true)}' ${lw("vote2")})`;
+  if (type === "consensus") return `Consensus (other ${midWord("party", true)}' ${lowerWord("vote2")})`;
   if (!ref) return "";
   return ref.label === "gestalt" ? "Judgment (Gestalt draft, approved by you)" : "Judgment (panel)";
 }

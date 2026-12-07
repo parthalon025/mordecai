@@ -334,10 +334,14 @@ function fillText(text: string, skin: Skin, strict = true): string {
     // "Duel (1:1)" with "prep" after it reads "Duel prep (1:1)".
     const w = both === shown ? shown + after : `${shown}${after}${both.slice(shown.length)}`;
     const own = possessive(w, opts.includes("own"));
-    if (!a) return own;
-    const article = /^[aeiou]/i.test(w) ? "an" : "a";
-    return `${name === term ? article : article.charAt(0).toUpperCase() + article.slice(1)} ${own}`;
+    return a ? withArticle(own, name !== term) : own;
   });
+}
+
+/** "a crawler", "an org"; with `capital`, "A crawler", "An org" to start a sentence. */
+export function withArticle(text: string, capital = false): string {
+  const article = /^[aeiou]/i.test(text) ? "an" : "a";
+  return `${capital ? article.charAt(0).toUpperCase() + article.slice(1) : article} ${text}`;
 }
 
 /** Every string in a list or record of prose, filled in (see fill). */
@@ -375,6 +379,19 @@ export function glossed(term: TermId, text: string, gloss: string, skin: Skin = 
 export function isPlainWord(term: TermId, skin: Skin = activeSkin()): boolean {
   return skin.words[term].one === PLAIN_WORDS[term].one;
 }
+
+/**
+ * Short forms of word() for text built from parts. Read them when the text is built, never when a
+ * module loads: the Skin can switch while the app runs.
+ */
+/** The Skin's word mid-sentence: "loadout", "Boss Room" (proper words keep their capitals), "work scenarios". */
+export const midWord = (term: TermId, many = false) => word(term, { lower: true, many });
+/** The Skin's word starting a sentence or a label: "Loadout", "Boss Rooms", "Top-3 votes". */
+export const labelWord = (term: TermId, many = false) => word(term, { many });
+/** The Skin's word all in lower case, even where it keeps its capitals: "vote 1", "first vote". */
+export const lowerWord = (term: TermId, many = false) => word(term, { many }).toLowerCase();
+/** A number of a term, mid-sentence: "1 crawler", "3 crawlers", "3 people". */
+export const termCount = (n: number, term: TermId) => `${n} ${midWord(term, n !== 1)}`;
 
 /** "Duel", "Duels", "duel (1:1)", "Battles (meetings)". */
 export function word(term: TermId, opts: WordOptions = {}, skin: Skin = activeSkin()): string {

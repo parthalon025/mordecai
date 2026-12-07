@@ -4,8 +4,7 @@ import { CATEGORY_IDS } from "@/lib/boss-content";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { APPROACH_IDS, type ApproachId, type ApproachOption, type Pressure, type RaidPlan, type ReferenceSummary, type Room, type RoomCategory } from "@/lib/boss-types";
 import { PRESSURES } from "@/lib/boss-engine";
-import { fromSkin } from "@/lib/skin";
-import { W, w } from "@/lib/boss-words";
+import { fromSkin, labelWord, midWord } from "@/lib/skin";
 
 // Gestalt's Boss Rooms loot: four kinds, each tied to a room key, in the same
 // gestalt-loot.json as other loot. Everything here is untrusted input: text
@@ -15,9 +14,9 @@ export type BossLootKind = "room-draft" | "reference-draft" | "inject-list" | "r
 
 /** Gestalt's kinds of loot for rooms, described in the Skin's words. */
 export const BOSS_LOOT_KINDS: { id: BossLootKind; label: string; means: string; claim: string }[] = fromSkin(() => [
-  { id: "room-draft", label: "Room draft", means: `A new ${w("bossRoom")} in the template's fields.`, claim: "Open in the editor" },
+  { id: "room-draft", label: "Room draft", means: `A new ${midWord("bossRoom")} in the template's fields.`, claim: "Open in the editor" },
   { id: "reference-draft", label: "Reference draft", means: "Top 3 strengths with one-line reasons and a phase note, for a Judgment reference.", claim: "Attach as reference" },
-  { id: "inject-list", label: "Inject list", means: `${W("reaction", true)} for a ${w("raid")}, each in a ${w("normal")} and a ${w("heroic")} version, per approach.`, claim: `Attach to the ${w("raid")}` },
+  { id: "inject-list", label: "Inject list", means: `${labelWord("reaction", true)} for a ${midWord("raid")}, each in a ${midWord("normal")} and a ${midWord("heroic")} version, per approach.`, claim: `Attach to the ${midWord("raid")}` },
   { id: "room-review", label: "Room review", means: "Pass or fail on the judgment rules (no right answer; doesn't point to one strength), with notes.", claim: "Show on the room" },
 ]);
 
