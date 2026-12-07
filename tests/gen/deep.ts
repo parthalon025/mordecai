@@ -14,6 +14,7 @@ import { personEmailHtml } from "@/lib/email";
 import { thisWeek, addDays } from "@/lib/this-week";
 import { RELEASES } from "@/lib/versions";
 import type { PersonNotes } from "@/lib/manager-notes";
+import { eachString } from "./lib/walk";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -32,14 +33,11 @@ const TEAMWORD = /\b(team|teams|teammates?|team's)\b|\bTeam(?!s\b)/;
 const bad = /undefined|NaN|null|\[object|\s{2,}| ,| \.(?!\.)|\(\s*\)|#99\b|#0\b|\b1 (crawlers|people|themes|days|quests|follow-ups|duels)\b|^\s*$|\.\.(?!\.)|\?\./;
 const doubled = /\b(\w+) \1\b/i;
 function scan(o: unknown, where: string): void {
-  if (typeof o === "string") {
-    ok(!bad.test(o), `${where}: "${o}"`);
-    ok(!TEAMWORD.test(o), `team wording ${where}: "${o}"`);
-    ok(!doubled.test(o.replace(/\b(that|had) \1\b/gi, "")), `doubled word ${where}: "${o}"`);
-    return;
-  }
-  if (Array.isArray(o)) return o.forEach((x) => scan(x, where));
-  if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "a", "b", "mine", "theirs", "common", "themes"].includes(k)) scan(v, `${where}.${k}`);
+  eachString(o, (s, at) => {
+    ok(!bad.test(s), `${at}: "${s}"`);
+    ok(!TEAMWORD.test(s), `team wording ${at}: "${s}"`);
+    ok(!doubled.test(s.replace(/\b(that|had) \1\b/gi, "")), `doubled word ${at}: "${s}"`);
+  }, where, ["person", "a", "b", "mine", "theirs", "common", "themes"]);
 }
 
 /* ---------- Signature weight ---------- */

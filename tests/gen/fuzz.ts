@@ -7,6 +7,7 @@ import { dominantDomains } from "@/lib/theme-parse";
 import { pairInsights } from "@/lib/partners";
 import { thisWeek } from "@/lib/this-week";
 import { DOMAIN_CLASS } from "@/lib/fun";
+import { eachString } from "./lib/walk";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0;
@@ -38,9 +39,7 @@ function person(i: number, forceDomain?: string): Person {
 }
 const isText = (v: unknown) => typeof v === "string" && v.trim().length > 0 && !/undefined|NaN|\[object/.test(v);
 function deepText(o: unknown, path: string) {
-  if (typeof o === "string") { if (!isText(o)) bad(`empty/undefined text at ${path}: "${o}"`); return; }
-  if (Array.isArray(o)) o.forEach((x, i) => deepText(x, `${path}[${i}]`));
-  else if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (k !== "person" && k !== "fit" && k !== "a" && k !== "b") deepText(v, `${path}.${k}`);
+  eachString(o, (s, at) => { if (!isText(s)) bad(`empty/undefined text at ${at}: "${s}"`); }, path, ["person", "fit", "a", "b"]);
 }
 
 let teams = 0;

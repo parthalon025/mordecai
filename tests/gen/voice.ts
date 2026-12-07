@@ -2,21 +2,27 @@
 // tuned to Microsoft, AI, office and remote-work banter? Rules from the voice prompt.
 import { ALL_LINES, announceBox, claimLine, tossLine, shapeOf, whoOf } from "@/lib/loot-announcer";
 import { rarityOf, LOOT_KINDS, type LootBox, type LootKind, type Rarity } from "@/lib/loot";
+import { DUNGEON as DUNGEON_SKIN } from "@/lib/skin";
+import { anyDungeonWord, bookName } from "./lib/skin";
 const { HOOK, REVEAL, QUIP, KICKER, SINCERE, APPLAUSE, COUNTDOWN, BREAKING, LETDOWN, LETDOWN_END, SIGNOFF, CLAIM, TOSS, UNDO, ALREADY_ALLIES, EMPTY, CHECK_NONE, CHECK_SOME } = ALL_LINES;
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
 
 // What the voice is made of
 const OFFICE = /\b(Teams|Copilot|SharePoint|Excel|Outlook|OneDrive|Ctrl\+Z|Save button|Recycle Bin|version history|meeting|meetings|invite|calendar|calendars|inbox|email|emails|Reply All|reply|chat|thread|stand-up|all-hands|org chart|reorg|slide|slides|pre-read|doc|spreadsheet|backlog|tracker|ticket|IT|status updates?|out-of-office|conference room|whiteboard|budget code|quarter|leadership|channel|shared channel|cursor|cursors|intranet|tab|screen share|share your screen|mute|muted|unmute|on mute|camera|microphone|Wi-Fi|VPN|dongle|supply closet|call|calls|virtual hand|emoji|thumbs-up|AI|algorithm|cloud|buffering|summary|FINAL_v7|macro|recap|feature|offline|circle back|quick question|HIGH importance|follow-up emails|HDMI|3 o'clock|Friday|Tuesday|7 a\.m\.)\b/i;
-const DUNGEON = /\b(dungeon|adventurers?|Herald|loot|sponsors|audience|RELIC|TREASURE|CURIO|TRINKET|quest|inventory|skill tree|combo|alliance|ALLIES|duel)\b/i;
-// The Dungeon Skin's grades as the Herald shouts them (src/lib/skins/dungeon.ts), by saved rarity id.
-const GRADE: Record<Rarity, string> = { bronze: "TRINKET", silver: "CURIO", gold: "TREASURE", legendary: "RELIC" };
+// The dungeon words (GLOSSARY.md, through tests/wording/game-words.mjs), plus the show's own words no glossary term names.
+const SHOW = /\b(sponsors|audience|inventory|skill tree|ALLIES)\b/i;
+const dungeonFlavour = (l: string) => !!anyDungeonWord(l) || SHOW.test(l);
+// The Dungeon Skin's grades as the Herald shouts them, by saved rarity id.
+const GRADE = (r: Rarity) => DUNGEON_SKIN.labels.rarities[r].toUpperCase();
 const CAPS = /\b[A-Z]{3,}\b/; // emphatic capitals (3+ letters)
 const ACRONYM = /^(VPN|FINAL_v7)$/;
 const emphatic = (t: string) => (t.match(/\b[A-Z][A-Z'-]{2,}\b/g) || []).some((w) => !ACRONYM.test(w)) || /!/.test(t);
 const NEUTRAL = /\b(thank you for|please note|we apologi[sz]e|your request|has been successfully|kindly|click here|dear|for assistance|sorry for the inconvenience)\b/i;
 const INSULT = /\b(lazy|incompetent|stupid|idiot|useless|failure|worthless|slacker|loser|dumb|weak|pathetic|underperform\w*|performance|rating|potential)\b/i;
-const BOOK = /\b(Carl|Donut|Borant|Syndicate|Odette|Katia|Mongo|Zev|Mordecai|[Cc]rawlers?|CRAWLER|System|SYSTEM|Legendary|LEGENDARY|Gold|GOLD|Silver|SILVER|Bronze|BRONZE|[Ss]afe rooms?)\b/;
+// The book's names (tests/wording/game-words.mjs), plus its characters, which no check in src needs.
+const BOOK_CAST = /\b(Carl|Donut|Borant|Syndicate|Odette|Katia|Mongo|Zev|System|SYSTEM)\b/;
+const fromTheBook = (l: string) => bookName(l) || BOOK_CAST.exec(l)?.[0] || "";
 const STAGE = /\(laughs|\(pause|\*[^*]+\*|\[[^\]]+\]|stage direction/i;
 const IMPORTANT = /(HIGH importance|CONFIDENTIAL|reverence|Guard it|Breaking news|HOLD YOUR CALLS|STOP SCROLLING|Don't close that tab|Big energy|twice as useful|look how much|Attention)/i;
 const INCONVENIENT = /(calendars?|alignment|meeting|thread|whiteboard|cursors|facilitator|inconvenient|snacks|slot)/i;
@@ -31,7 +37,7 @@ for (const l of every) {
   ok(!AWKWARD.test(l), `says ask or question: ${l}`);
   ok(!NEUTRAL.test(l), `sounds like customer service: ${l}`);
   ok(!INSULT.test(l), `judges or insults a person: ${l}`);
-  ok(!BOOK.test(l), `borrows from the books: ${l}`);
+  ok(!fromTheBook(l), `borrows from the books (${fromTheBook(l)}): ${l}`);
   ok(!STAGE.test(l), `has stage directions: ${l}`);
   ok(!PROFANE.test(l), `profanity: ${l}`);
 }
@@ -59,7 +65,7 @@ for (const [k, list] of Object.entries(QUIP)) {
 for (const k of KICKER.bronze) ok(IMPORTANT.test(k) || OFFICE.test(k), `bronze kicker isn't mock-important: ${k}`);
 ok(KICKER.bronze.filter((k) => IMPORTANT.test(k)).length >= 3, "bronze loot is oversold often enough");
 for (const k of KICKER.legendary) ok(INCONVENIENT.test(k), `legendary kicker isn't inconvenient: ${k}`);
-for (const k of allLines(KICKER)) ok(OFFICE.test(k) || DUNGEON.test(k) || /!/.test(k), `kicker has no bite: ${k}`);
+for (const k of allLines(KICKER)) ok(OFFICE.test(k) || dungeonFlavour(k) || /!/.test(k), `kicker has no bite: ${k}`);
 // 6. Emotional range across the pools: fake sincerity, unearned excitement, condescension, delighted malice, mock applause, rhetorical questions
 const range: [string, RegExp, number][] = [
   ["unearned excitement (CAPS + !)", /\b[A-Z]{4,}\b.*!|!.*\b[A-Z]{4,}\b/, 25],
@@ -97,8 +103,8 @@ for (const k of LOOT_KINDS.map((x) => x.id as LootKind))
       ok(sentences.length <= 16 && body.length <= 520, `runs on past a single announcement (${sentences.length} sentences, ${body.length} chars): ${a}`);
       ok(/[!?.…]$/.test(sentences[0]!) && (sentences[0]!.length <= 90 || /^Loot discovered/.test(sentences[0]!)), `doesn't open with a dramatic setup: ${a}`);
       ok(!AWKWARD.test(body), `says ask or question: ${a}`);
-      ok(a.includes(GRADE[box.rarity]) && !a.includes("{RARITY}"), `rarity not announced as ${GRADE[box.rarity]}: ${a}`);
-      for (const l of [claimLine(box, day), tossLine(box, day)]) ok(emphatic(l) && (OFFICE.test(l) || DUNGEON.test(l)), `action line lacks voice: ${l}`);
+      ok(a.includes(GRADE(box.rarity)) && !a.includes("{RARITY}"), `rarity not announced as ${GRADE(box.rarity)}: ${a}`);
+      for (const l of [claimLine(box, day), tossLine(box, day)]) ok(emphatic(l) && (OFFICE.test(l) || dungeonFlavour(l)), `action line lacks voice: ${l}`);
     }
   }
 const SHAPE_NAMES = ["classic", "discovered", "reveal-first", "sincere", "applause", "countdown", "breaking", "letdown"];

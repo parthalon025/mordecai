@@ -7,6 +7,7 @@ import { pairInsights } from "@/lib/partners";
 import { thisWeek } from "@/lib/this-week";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PersonNotes } from "@/lib/manager-notes";
+import { eachString } from "./lib/walk";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -34,9 +35,7 @@ const agreement = /(^|\. )[A-Z][\w-]+ (often show up|tend to )|\b(\w+) and (\w+)
 const bad = /undefined|NaN|null|\[object|\s{2,}| ,| \.(?!\.)|\(\s*\)|#99\b|#0\b|\b1 (crawlers|people|themes|days|quests|follow-ups)\b|\bthemes? 6–[1-5]\b|^\s*$/;
 const TEAMWORD = /\b(team|teams|teammates?|team's)\b|\bTeam(?!s\b)/;
 function scan(o: unknown, where: string) {
-  if (typeof o === "string") { ok(!TEAMWORD.test(o), `team wording ${where}: "${o}"`); ok(!agreement.test(o), `agreement ${where}: "${o}"`); return ok(!bad.test(o), `${where}: "${o}"`); }
-  if (Array.isArray(o)) return o.forEach((x) => scan(x, where));
-  if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "fit", "a", "b", "group"].includes(k)) scan(v, `${where}.${k}`);
+  eachString(o, (s, at) => { ok(!TEAMWORD.test(s), `team wording ${at}: "${s}"`); ok(!agreement.test(s), `agreement ${at}: "${s}"`); ok(!bad.test(s), `${at}: "${s}"`); }, where, ["person", "fit", "a", "b", "group"]);
 }
 
 const LENGTHS = Array.from({ length: 34 }, (_, i) => i + 1);

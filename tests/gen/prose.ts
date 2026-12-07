@@ -15,6 +15,7 @@ import { flexFor, pairPrinciples } from "@/lib/flex";
 import { glossary, loop, ruleStack, welcome } from "@/lib/handbook-content";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { bySkin, dungeonWords, onCompanySkin } from "./lib/skin";
+import { eachString } from "./lib/walk";
 
 // The company file's default Skin: Dungeon under Microsoft's file, Plain under the test company's.
 onCompanySkin();
@@ -40,11 +41,7 @@ const grammar = (s: string, where: string) => {
   ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: ${s}`);
   ok(!dungeonWords(s), `dungeon word under Plain (${dungeonWords(s)}) in ${where}: ${s}`);
 };
-const walk = (o: unknown, where: string) => {
-  if (typeof o === "string") return grammar(o, where);
-  if (Array.isArray(o)) o.forEach((x) => walk(x, where));
-  else if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "fit", "a", "b"].includes(k)) walk(v, where);
-};
+const walk = (o: unknown, where: string) => eachString(o, grammar, where, ["person", "fit", "a", "b"]);
 
 for (let trial = 0; trial < 250; trial++) {
   const size = 1 + Math.floor(rnd() * 25);

@@ -18,6 +18,7 @@ import { PLAIN_LABELS } from "@/lib/skins/plain";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 import IN_EFFECT from "company-file-in-effect";
 import { bookNameFinder, dungeonWordFinder } from "../../wording/game-words.mjs";
+import { eachString } from "./walk";
 
 /** Puts the app on the default Skin of the company file in effect; for "<suite>@plain", on Plain whatever the file's default. */
 export function onCompanySkin(): void {
@@ -87,8 +88,7 @@ export function dungeonWords(s: string, leavesTheApp = false): string {
  * Dungeon). For outputs that scan()'s other rules don't fit.
  */
 export function dungeonTexts(o: unknown, where = ""): string[] {
-  if (typeof o === "string") return dungeonWords(o) ? [`${where}: "${o}"`] : [];
-  if (Array.isArray(o)) return o.flatMap((x, i) => dungeonTexts(x, `${where}[${i}]`));
-  if (o && typeof o === "object" && !(o instanceof Map) && !(o instanceof Set)) return Object.entries(o).flatMap(([k, v]) => dungeonTexts(v, `${where}.${k}`));
-  return [];
+  const found: string[] = [];
+  eachString(o, (s, at) => { if (dungeonWords(s)) found.push(`${at}: "${s}"`); }, where);
+  return found;
 }
