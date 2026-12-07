@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { activeSkin, flourishesOf, skinFlourishes } from "@/lib/skin";
+import { activeSkin, flourishesOf, fromSkin, skinFlourishes, subscribeSkin } from "@/lib/skin";
 
 // Dungeon-crawl easter eggs: one-time achievements and game-guide quips, from
 // the Skin's flourishes. Purely for fun; managers can switch it off in the
@@ -61,18 +61,16 @@ export type AchievementId =
   | "counterpunch"
   | "night-shift";
 
-// The Skin's flourishes. A Skin without them leaves these empty.
-const F = skinFlourishes();
+// The flourishes of the Skin in use. A Skin without them leaves these empty.
+export const ACHIEVEMENTS: Record<AchievementId, Achievement> = fromSkin(() => skinFlourishes().achievements);
 
-export const ACHIEVEMENTS: Record<AchievementId, Achievement> = F.achievements;
-
-export const QUIPS: string[] = F.quips;
+export const QUIPS: string[] = fromSkin(() => skinFlourishes().quips);
 
 /** A light-hearted tabletop class for the domain someone leads with. */
-export const DOMAIN_CLASS: Record<string, { cls: string; why: string }> = F.classes;
+export const DOMAIN_CLASS: Record<string, { cls: string; why: string }> = fromSkin(() => skinFlourishes().classes);
 
 /** A comment for every face of the d20 (index 0 = a roll of 1). */
-export const DICE_LINES: string[] = F.dice;
+export const DICE_LINES: string[] = fromSkin(() => skinFlourishes().dice);
 
 let nextId = 1;
 
@@ -125,6 +123,13 @@ export const useFun = create<FunState>((set, get) => ({
     push(set, { kind: "quip", title: title ?? "Your game guide", text: text ?? QUIPS[Math.floor(Math.random() * QUIPS.length)]! });
   },
 }));
+
+// A switch of Skin turns Dungeon extras off when the new Skin has no flourishes, and back on (as the
+// switch was left) when it has.
+subscribeSkin(() => {
+  const enabled = extras(read(FUN_KEY) !== "off");
+  useFun.setState((s) => ({ enabled, banners: enabled ? s.banners : [] }));
+});
 
 /** Achievement for a real action, plus the late-night nudge. Safe to call from anywhere. */
 export function achieve(id: AchievementId) {

@@ -1,8 +1,9 @@
-import { COMPANY_MODEL, circlesOfImpact, fromModel, type Circle } from "@/lib/company-model";
+import { COMPANY_MODEL, circlesOfImpact, type Circle } from "@/lib/company-model";
 import { naturalPractices, practiceFits, principlesInWords } from "@/lib/practices";
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
-import { activeSkin } from "@/lib/skin";
+import { follow } from "@/lib/follow";
+import { activeSkin, pairName } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
 // Leadership at every level, in dungeon terms. A crawler's path is what they
@@ -59,7 +60,8 @@ const linked = (p: PathDef): LeadPath => ({
   }),
 });
 
-const PATH_DEFS: PathDef[] = [
+/** Read when PATHS is worked out, so the words follow the Skin in use. */
+const pathDefs = (): PathDef[] => [
   {
     id: "specialist",
     ...pair("specialist"),
@@ -132,7 +134,7 @@ const PATH_DEFS: PathDef[] = [
 ];
 
 /** Each Path, its moves linked to the Proficiencies of the model the app runs on. */
-export const PATHS: LeadPath[] = fromModel(() => PATH_DEFS.map(linked));
+export const PATHS: LeadPath[] = follow(() => [COMPANY_MODEL, activeSkin()], () => pathDefs().map(linked));
 
 export const PATH_NOTE = "A development conversation, not a rating. Every path is valued equally, and exploring one doesn't promise a role.";
 
@@ -141,9 +143,9 @@ export const PATH_REFRESH_DAYS = 180;
 
 export const pathById = (id: string | undefined | null) => PATHS.find((p) => p.id === id);
 
-/** "Guide (explore people management)". */
+/** "Guide (explore people management)"; a Path whose two words are the same says it once. */
 export function pathName(p: LeadPath): string {
-  return `${p.game} (${p.label.charAt(0).toLowerCase()}${p.label.slice(1)})`;
+  return pairName(p.game, p.label);
 }
 
 export interface MoveFit {

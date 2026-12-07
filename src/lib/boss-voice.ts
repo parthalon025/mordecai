@@ -1,4 +1,4 @@
-import { skinFlourishes } from "@/lib/skin";
+import { fromSkin, skinFlourishes } from "@/lib/skin";
 
 // The System, hosting a Boss Room: the same smug dungeon host who finds office
 // life hilarious. It needles the room, the boss and the workday, never a
@@ -8,7 +8,7 @@ import { skinFlourishes } from "@/lib/skin";
 export type BossMoment = "open" | "vote" | "countdown" | "reveal" | "close" | "contested" | "scattered" | "reaction" | "moved";
 
 // Only read while Dungeon extras are on, which a Skin without flourishes never is.
-export const BOSS_LINES: Record<BossMoment, string[]> = skinFlourishes().boss;
+export const BOSS_LINES: Record<BossMoment, string[]> = fromSkin(() => skinFlourishes().boss);
 
 export function pickLine(moment: BossMoment, seed: string): string {
   const pool = BOSS_LINES[moment];

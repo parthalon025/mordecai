@@ -43,6 +43,8 @@
 }
 
 @custom-variant dark (&:is(.dark *));
+/* Text the Skin sets in its announcer type style (Dungeon: monospace capitals); see SkinFrame. */
+@custom-variant announce (&:is([data-announcer="mono-caps"] *));
 
 :root {
   --background: oklch(1 0 0);

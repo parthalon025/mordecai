@@ -7,6 +7,8 @@ import type { PathId } from "@/lib/paths";
 import type { Domain } from "@/lib/roster";
 import { DUNGEON_LABELS, DUNGEON_LOOK, DUNGEON_WORDS } from "@/lib/skins/dungeon";
 import { DUNGEON_FLOURISHES } from "@/lib/skins/dungeon-flourishes";
+import { follow } from "@/lib/follow";
+import { PLAIN_LABELS, PLAIN_LOOK } from "@/lib/skins/plain";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 
 // The Skin: the fiction a Manager sees, as data. A Skin gives its word for
@@ -14,7 +16,9 @@ import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 // stages, Co-op phases, the rule stack, Loot labels), its look, and
 // optionally its flourishes (classes, achievements, quips, the System's lines).
 // Callers ask here and never write a game word themselves. The plain words
-// live in skins/plain-words.ts; the Dungeon Skin in skins/dungeon*.ts.
+// live in skins/plain-words.ts, the Plain Skin's labels and look in
+// skins/plain.ts, the Dungeon Skin in skins/dungeon*.ts. The Skin in use can
+// switch while the app runs (runOnSkin), so read it when it's needed.
 
 /** A Skin's word for one term, as it starts a sentence. */
 export interface Word {
@@ -129,11 +133,41 @@ export const DUNGEON: Skin = { id: "dungeon", name: "Dungeon", words: DUNGEON_WO
 export const BUILT_IN_SKINS: readonly Skin[] = [DUNGEON];
 
 /** Plain, the Skin with no game layer: always allowed, whatever the company file lists. */
-export const PLAIN = { id: "plain", name: "Plain" } as const;
+export const PLAIN: Skin = { id: "plain", name: "Plain", words: PLAIN_WORDS, labels: PLAIN_LABELS, look: PLAIN_LOOK };
 
-/** The Skin the Manager sees. */
+/** Every built-in Skin, Plain included, by id. */
+export function builtInSkin(id: string): Skin | undefined {
+  return [...BUILT_IN_SKINS, PLAIN].find((s) => s.id === id);
+}
+
+let SKIN: Skin = DUNGEON;
+const listeners = new Set<() => void>();
+
+/**
+ * The Skin the Manager sees: Dungeon until their choice is read with the company file (company-store),
+ * then whatever runOnSkin last set. Read it when it's needed; a value kept from when a module first
+ * loaded wouldn't follow a switch (use fromSkin).
+ */
 export function activeSkin(): Skin {
-  return DUNGEON;
+  return SKIN;
+}
+
+/** Makes this the Skin the Manager sees, and tells everyone who subscribed. */
+export function runOnSkin(skin: Skin): void {
+  if (skin === SKIN) return;
+  SKIN = skin;
+  for (const l of [...listeners]) l();
+}
+
+/** Hears every switch of Skin (for React, with useSyncExternalStore). Returns how to stop. */
+export function subscribeSkin(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+/** A module-level list or record worked out from the Skin in use, which follows runOnSkin (see follow). */
+export function fromSkin<T extends object>(read: (skin: Skin) => T): T {
+  return follow(() => [SKIN], () => read(SKIN));
 }
 
 /** A Skin without flourishes has these: every list and record empty. */
@@ -159,6 +193,11 @@ export interface WordOptions {
 }
 
 const lowerFirst = (w: Word, s: string) => (w.proper ? s : s.charAt(0).toLowerCase() + s.slice(1));
+
+/** A label pair as screens name it: "Guide (explore people management)", or the word once when both say the same. */
+export function pairName(game: string, plain: string): string {
+  return plain.toLowerCase() === game.toLowerCase() ? game : `${game} (${plain.charAt(0).toLowerCase()}${plain.slice(1)})`;
+}
 
 /** "Duel", "Duels", "duel (1:1)", "Battles (meetings)". */
 export function word(term: TermId, opts: WordOptions = {}, skin: Skin = activeSkin()): string {

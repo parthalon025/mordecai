@@ -5,7 +5,7 @@
 // src/index.css, never rebuilt the way the module builds them.
 import fs from "node:fs";
 import path from "node:path";
-import { DUNGEON, ICONS, flourishesOf, word, type TermId } from "@/lib/skin";
+import { DUNGEON, ICONS, PLAIN, activeSkin, flourishesOf, runOnSkin, subscribeSkin, word, type TermId } from "@/lib/skin";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, useFun } from "@/lib/fun";
 import { ALL_LINES } from "@/lib/loot-announcer";
 import { BOSS_LINES } from "@/lib/boss-voice";
@@ -14,8 +14,9 @@ import { RAPPORT_LABEL } from "@/lib/flex";
 import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { ruleStack } from "@/lib/handbook-content";
 import { DOMAIN_CLASS } from "@/lib/fun";
-import { LOOT_KINDS, RARITIES } from "@/lib/loot";
+import { KIND, LOOT_KINDS, RARITIES } from "@/lib/loot";
 import { DOMAINS } from "@/lib/roster";
+import { rulebookMarkdown } from "@/lib/rulebook";
 import { done, ok } from "./lib/shapes";
 
 const eq = (got: string, want: string, what: string) => ok(got === want, `${what}: got "${got}", want "${want}"`);
@@ -82,6 +83,24 @@ for (const entry of entries) {
   });
 }
 
+/* ---------- Plain: the plain word for every term, never in parentheses ---------- */
+
+eq(PLAIN.name, "Plain", "Plain's name");
+eq(word("party", {}, PLAIN), "Org", "Plain's Party");
+eq(word("crawler", { many: true }, PLAIN), "People", "Plain's Crawlers");
+eq(word("crawler", { many: true, plain: true, lower: true }, PLAIN), "people", "Plain never adds its own word in parentheses");
+eq(word("duel", { plain: true }, PLAIN), "1:1", "Plain's Duel");
+eq(word("quest", { many: true, lower: true }, PLAIN), "growth goals", "Plain's Quests mid-sentence");
+eq(word("alliance", { many: true }, PLAIN), "Partnerships", "Plain's Alliances");
+eq(word("encounters", {}, PLAIN), "Group exercises", "Plain's Encounters");
+eq(word("lootBox", { many: true }, PLAIN), "Gestalt's suggestions", "Plain's Loot boxes");
+eq(word("gestalt", {}, PLAIN), "Gestalt", "Gestalt keeps its name in Plain");
+// Every term's Plain word is its GLOSSARY.md "Plain:" line (checked against the Dungeon Skin's parentheses below).
+for (const [id, w] of Object.entries(DUNGEON.words)) ok(word(id as TermId, {}, PLAIN) !== "" && word(id as TermId, {}, PLAIN) !== undefined, `Plain has a word for ${w.one}`);
+// Plain has no game layer: no flourishes, so Dungeon extras has nothing to switch.
+ok(PLAIN.flourishes === undefined, "Plain has no flourishes");
+ok(flourishesOf(PLAIN, true) === null, "Dungeon extras give nothing in Plain, switch or not");
+
 /* ---------- Label pairs: game word and plain word, read from the Skin ---------- */
 
 // With no Skin named, words come from the Skin in use: Dungeon.
@@ -142,7 +161,62 @@ eq(look.tokens.primary, "oklch(.76 .15 70)", "the Dungeon's amber primary");
 eq(`${look.announcer.font} ${look.announcer.caps}`, "mono true", "the System's type style: monospace capitals");
 eq(Object.entries(look.icons).map(([k, v]) => `${k}=${v}`).join(" "), "party=Castle guilds=Flag crawlers=Shield alliances=Swords tactics=Crosshair encounters=Dices", "navigation icons");
 ok(Object.values(look.icons).every((i) => (ICONS as readonly string[]).includes(i)), "every icon is from the allow-list");
+// Plain is light: the app's light colour tokens, as src/index.css sets them under :root.
+const plain = PLAIN.look;
+eq(plain.scheme, "light", "Plain is light");
+const rootBlock = css.match(/\n:root \{([^}]*)\}/)?.[1] ?? "";
+const lightTokens = Object.fromEntries([...rootBlock.matchAll(/--([\w-]+):\s*([^;]+);/g)].filter((m) => m[1] !== "radius").map((m) => [m[1]!, m[2]!.trim()]));
+eq(Object.keys(plain.tokens).sort().join(" "), Object.keys(lightTokens).sort().join(" "), "the Plain look sets every colour token");
+for (const [k, v] of Object.entries(lightTokens)) eq(plain.tokens[k as keyof typeof plain.tokens] ?? "", v, `Plain token --${k}`);
+eq(`${plain.announcer.font} ${plain.announcer.caps}`, "sans false", "Plain's type style: ordinary type");
+eq(Object.entries(plain.icons).map(([k, v]) => `${k}=${v}`).join(" "), "party=House guilds=Users crawlers=User alliances=Handshake tactics=Target encounters=Puzzle", "Plain's navigation icons");
+ok(Object.values(plain.icons).every((i) => (ICONS as readonly string[]).includes(i)), "every Plain icon is from the allow-list");
 const lucide = fs.readFileSync(path.resolve(process.cwd(), "../../node_modules/lucide-react/dist/lucide-react.d.ts"), "utf8");
 for (const i of ICONS) ok(lucide.includes(`declare const ${i}:`), `allow-listed icon ${i} is a lucide-react icon`);
+
+/* ---------- The Skin in use is read when it's needed, so a switch reaches every screen ---------- */
+
+// The app starts on Dungeon; the Manager's choice is made the Skin in use with runOnSkin
+// (company-store, from the settings file). Names other modules took from the Skin when they first
+// loaded follow it, the same way names taken from the Company model follow the loaded company file.
+let heard = 0;
+const stop = subscribeSkin(() => heard++);
+runOnSkin(PLAIN);
+eq(activeSkin().name, "Plain", "the Skin in use is now Plain");
+ok(heard === 1, `whoever shows the Skin hears the switch (heard ${heard})`);
+eq(word("duel", { plain: true }), "1:1", "words with no Skin named are Plain's");
+eq(word("party", { many: true, lower: true }), "orgs", "Plain's Parties mid-sentence");
+eq(RARITIES.map((r) => r.label).join(", "), "Several people, Growth, This week, Good to know", "rarity labels follow the Skin");
+eq(LOOT_KINDS.map((k) => k.label).join(" | "), "Insight | Theme pairing | Tactic | Growth goal idea | Partnership idea | 1:1 question | Recognition idea", "Loot kind labels follow the Skin");
+eq(KIND.duel.label, "1:1 question", "one Loot kind's label follows the Skin");
+eq(phaseName("adapt"), "Adapt", "a Co-op phase in Plain is one word, no parentheses");
+eq(pathName(PATHS.find((p) => p.id === "guide")!), "People manager (explore people management)", "a Path's name follows the Skin");
+eq(pathName(PATHS.find((p) => p.id === "crossroads")!), "Still deciding", "a Path whose two words are the same says it once");
+eq(RAPPORT_LABEL.natural.game, "Natural fit", "rapport follows the Skin");
+eq(ruleStack().map((r) => r.game).join(", "), "Culture, Values", "the rule stack follows the Skin");
+eq(String(Object.keys(ACHIEVEMENTS).length + QUIPS.length + DICE_LINES.length + Object.keys(DOMAIN_CLASS).length), "0", "Plain has no achievements, quips, dice lines or classes");
+ok(!useFun.getState().enabled, "Dungeon extras are off in a Skin without flourishes");
+// Gestalt's rulebook is written in Plain by #20; until then it must still be written, with no class names.
+let book = "";
+try {
+  book = rulebookMarkdown();
+} catch (e) {
+  ok(false, `the rulebook can be written in Plain (threw ${String(e)})`);
+}
+ok(book.includes("## The domain someone leads with") && !book.includes("## Classes"), "the rulebook in Plain explains the lead domain with no section of Dungeon's classes");
+useFun.getState().achieve("first-guild");
+useFun.getState().quip();
+eq(useFun.getState().banners.map((b) => b.title).join(", "), "", "no banners in Plain, the old one included");
+
+runOnSkin(DUNGEON);
+ok(heard === 2, "switching back is heard too");
+eq(word("duel", { plain: true }), "Duel (1:1)", "back on Dungeon, the words are Dungeon's");
+eq(RARITIES.map((r) => r.label).join(", "), "Legendary, Gold, Silver, Bronze", "and so are the labels");
+ok(useFun.getState().enabled, "Dungeon extras come back on, as the switch was left");
+eq(ACHIEVEMENTS["first-guild"]?.title ?? "", "Guild Master", "and the flourishes are Dungeon's");
+stop();
+runOnSkin(PLAIN);
+ok(heard === 2, "once unsubscribed, a switch isn't heard");
+runOnSkin(DUNGEON);
 
 done("skin");
