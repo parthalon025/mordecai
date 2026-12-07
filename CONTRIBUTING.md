@@ -3,6 +3,18 @@
 Mordecai is a React 19 + TypeScript + Vite 7 app built on the Aether App Builder template. It runs on
 Microsoft 365 connectors (OneDrive, Excel, Forms, SharePoint, Outlook, Office 365 Users, Copilot Studio).
 
+## Getting access
+
+The repository is private and belongs to a GitHub organization. Contributors are members of its
+**Contributors** team, which can push branches and open pull requests.
+
+1. Ask the repository owner for access, with your GitHub username and what you'd like to work on.
+2. Accept the invitation GitHub emails you. It expires after 7 days; ask again if it lapses.
+3. Clone the repository and follow "Set up and check" below.
+
+You don't need Microsoft 365 access to contribute: the logic suites and the e2e run on mocked
+connectors. Publishing the app stays with the owner.
+
 ## Set up and check
 
 Needs [bun](https://bun.sh) and Node 24.
