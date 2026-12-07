@@ -34,7 +34,7 @@ await step("Progressive disclosure: secondary sections start closed, summarize, 
   check(/Do now \d/.test(await app.locator("#this-week").innerText()) && (await app.locator("#this-week").getByText(/^Next: /).isVisible()), "This week summary shows counts and what's next");
   check(/moves for the week\. Lightest principle/.test(await app.locator("#lead-this-week").innerText()), "Lead this week summary");
   check(/Still to prep|Everyone's ready/.test(await app.locator("#connect-season").innerText()), "Connect season summary");
-  check(await app.locator("#loot").getByRole("button", { name: "Check for loot" }).isVisible(), "actions stay available while closed");
+  check(await app.locator("#loot").getByRole("button", { name: "Check for loot boxes" }).isVisible(), "actions stay available while closed");
   // The report stays open, so PDFs stay complete
   check(await app.getByRole("heading", { name: "Party insights" }).isVisible() && (await app.getByRole("heading", { name: /Party alliance synergies/ }).isVisible()), "the strengths report stays open");
   // Keyboard: Enter on the heading button opens it

@@ -5,7 +5,7 @@
 // src/index.css, never rebuilt the way the module builds them.
 import fs from "node:fs";
 import path from "node:path";
-import { DUNGEON, ICONS, PLAIN, activeSkin, flourishesOf, runOnSkin, subscribeSkin, word, type TermId } from "@/lib/skin";
+import { DUNGEON, ICONS, PLAIN, activeSkin, flourishesOf, onSkin, runOnSkin, say, subscribeSkin, word, type TermId } from "@/lib/skin";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, useFun } from "@/lib/fun";
 import { ALL_LINES } from "@/lib/loot-announcer";
 import { BOSS_LINES } from "@/lib/boss-voice";
@@ -45,6 +45,25 @@ eq(word("quest", { plain: true }, DUNGEON), "Quest (growth goal)", "quest with p
 eq(word("campaign", { many: true, plain: true }, DUNGEON), "Campaigns (90-day plans)", "campaigns with plain");
 eq(word("bossRoom", { plain: true, lower: true }, DUNGEON), "Boss Room (work scenario)", "Boss Room with plain, mid-sentence");
 eq(word("gestalt", { plain: true }, DUNGEON), "Gestalt", "Gestalt keeps its name in every Skin");
+
+/* ---------- Text written once, with term placeholders the Skin fills in ---------- */
+
+// {term} mid-sentence, {Term} to start a sentence, {terms} the plural, {a term} with its article,
+// {term+} with the plain word in parentheses, {term+ words} with it after the words that follow the term.
+// Expected sentences are literals in each Skin's words.
+const both = (template: string, dungeon: string, plainText: string) => {
+  eq(say(template, DUNGEON), dungeon, `"${template}" in Dungeon`);
+  eq(say(template, PLAIN), plainText, `"${template}" in Plain`);
+};
+both("Open the {party} and add {a crawler}.", "Open the party and add a crawler.", "Open the org and add a person.");
+both("{Quests} for {a alliance}", "Quests for an alliance", "Growth goals for a partnership");
+both("{A alliance} starts with {a duel+}.", "An alliance starts with a duel (1:1).", "A partnership starts with a 1:1.");
+both("{duel+} notes and {battles+}", "duel (1:1) notes and battles (meetings)", "1:1 notes and meetings");
+both("{Duel+ prep} and {duel+ notes}", "Duel prep (1:1) and duel notes (1:1)", "1:1 prep and 1:1 notes");
+both("Two {parties}, three {guilds}, {lootBoxes} and {synergies}", "Two parties, three guilds, loot boxes and synergies", "Two orgs, three groups, Gestalt's suggestions and theme pairings");
+both("The {Party} overview, the {AdventureLog} and {BossRooms}", "The Party overview, the Adventure log and Boss Rooms", "The Org overview, the Activity log and Work scenarios");
+both("Your {characterSheet}, {A adventureLog} and {a quest}", "Your character sheet, An adventure log and a quest", "Your strengths summary, An activity log and a growth goal");
+eq(say("A {nope} and {Crawlerz} stay as written", DUNGEON), "A {nope} and {Crawlerz} stay as written", "a placeholder that names no term is left as written");
 
 /* ---------- Every glossary term has a Dungeon word ---------- */
 
@@ -181,6 +200,13 @@ for (const i of ICONS) ok(lucide.includes(`declare const ${i}:`), `allow-listed 
 // loaded follow it, the same way names taken from the Company model follow the loaded company file.
 let heard = 0;
 const stop = subscribeSkin(() => heard++);
+
+// Text that leaves the app (emails, Character sheet downloads, Copilot briefs) is read on Plain
+// while the Manager stays on their Skin: nothing switches and nobody hears a switch.
+eq(onSkin(PLAIN, () => `${say("{Party}")}: ${PATHS.find((p) => p.id === "guide")!.game}`), "Org: People manager", "read on Plain, names that follow the Skin are Plain's");
+eq(activeSkin().name, "Dungeon", "after reading on Plain, the Skin in use is still Dungeon");
+eq(say("{Party}"), "Party", "and Dungeon's words are back");
+ok(heard === 0, `reading on another Skin isn't a switch (heard ${heard})`);
 runOnSkin(PLAIN);
 eq(activeSkin().name, "Plain", "the Skin in use is now Plain");
 ok(heard === 1, `whoever shows the Skin hears the switch (heard ${heard})`);

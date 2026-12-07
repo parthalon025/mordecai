@@ -80,6 +80,7 @@ import { CrawlerLoot } from "@/components/strengths/loot-card";
 import { useLootActions } from "@/hooks/use-loot";
 import type { QuestDraft } from "@/lib/store";
 import { DisclosureControls } from "@/components/strengths/disclosure";
+import { say } from "@/lib/skin";
 
 const NO_PARTNER = "__none";
 
@@ -100,7 +101,7 @@ function Hero({ person }: { person: Person }) {
 
         <div className="flex min-w-0 flex-col gap-5">
           <h2 id="name-heading" className="font-mono text-sm font-semibold tracking-[0.2em] text-amber-300 uppercase">
-            Crawler stats · signature themes
+            {say("{Crawler} stats · signature themes")}
           </h2>
           <ol className="space-y-4">
             {top5.map((t) => (
@@ -248,13 +249,13 @@ function PlanForm({
       onSuccess: () => {
         // A private line in their campaign log; a failed log write doesn't undo the quest.
         if (logLine) log.mutate({ name: person.name, date: todayIso(), text: logLine });
-        toast.success("Quest log updated", { description: `${person.name}'s quest is saved.` });
+        toast.success(say("{Quest} log updated"), { description: say(`${person.name}'s {quest} is saved.`) });
         onSaved?.();
         onDone();
       },
       onError: (err) => {
         console.error("save plan failed", err);
-        toast.error("Couldn't save the quest to OneDrive. Try again.");
+        toast.error(say("Couldn't save the {quest} to OneDrive. Try again."));
       },
     });
   }
@@ -405,7 +406,7 @@ function PlanForm({
         </Button>
         <Button type="submit" disabled={!canSave}>
           <Save aria-hidden="true" className="size-4" />
-          {save.isPending ? "Saving…" : "Save quest"}
+          {save.isPending ? "Saving…" : say("Save {quest}")}
         </Button>
       </DialogFooter>
     </form>
@@ -454,18 +455,18 @@ function AimIt({
     <section ref={sectionRef} aria-labelledby="aim-heading" className="rounded-xl border bg-card lg:self-start">
       <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
         <h2 id="aim-heading" className="text-base font-semibold">
-          Aim it <span className="font-normal text-muted-foreground">· quest</span>
+          Aim it <span className="font-normal text-muted-foreground">{say("· {quest}")}</span>
         </h2>
         {state.isSuccess && plan && (
           <Button variant="outline" size="sm" onClick={edit} data-pdf-exclude>
             <Pencil aria-hidden="true" className="size-4" />
-            Edit quest
+            {say("Edit {quest}")}
           </Button>
         )}
       </div>
       <div className="p-4">
         {state.isPending ? (
-          <div role="status" aria-label="Loading quest" className="space-y-3">
+          <div role="status" aria-label={say("Loading {quest}")} className="space-y-3">
             <Skeleton className="h-7 w-2/3" />
             <Skeleton className="h-16 w-full" />
           </div>
@@ -483,9 +484,9 @@ function AimIt({
         ) : !plan ? (
           <div className="flex flex-col items-center gap-3 py-8 text-center">
             <ClipboardList aria-hidden="true" className="size-10 text-muted-foreground" />
-            <p className="font-medium">No quest yet</p>
+            <p className="font-medium">{say("No {quest} yet")}</p>
             <Button onClick={edit} data-pdf-exclude>
-              Start quest
+              {say("Start {quest}")}
             </Button>
           </div>
         ) : (
@@ -566,12 +567,12 @@ function AimIt({
       >
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>{plan ? "Edit quest" : "Start a quest"}</DialogTitle>
+            <DialogTitle>{plan ? say("Edit {quest}") : say("Start {a quest}")}</DialogTitle>
             <DialogDescription>{person.name} · saved to your OneDrive</DialogDescription>
           </DialogHeader>
           {prefill && (
             <p className="rounded-md border border-primary/40 bg-primary/5 p-2 text-xs">
-              From a loot box: Gestalt's quest idea is filled in. Adjust it, then save to claim the box.
+              {say("From {a lootBox}: Gestalt's {quest} idea is filled in. Adjust it, then save to claim the box.")}
             </p>
           )}
           <PlanForm
@@ -601,7 +602,7 @@ function PartnerSuggestions({ person, roster }: { person: Person; roster: Roster
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 id="partners-heading" className="text-base font-semibold">Possible allies</h2>
         <Link to="/partnerships" className="text-sm text-primary underline-offset-4 hover:underline" data-pdf-exclude>
-          All alliances
+          {say("All {alliances}")}
         </Link>
       </div>
       {allies.empty ? (
@@ -652,7 +653,7 @@ function TacticsFor({ person, roster }: { person: Person; roster: Roster }) {
             }}
             className="text-sm text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
           >
-            {first}'s path and 90-day campaign
+            {first}{say("'s path and 90-day {campaign}")}
           </a>
         </li>
       </ul>
@@ -692,7 +693,7 @@ function PersonView({ roster }: { roster: Roster }) {
     if (!ok) return;
     remove.mutate(person.name, {
       onSuccess: () => {
-        toast.success("Crawler removed", { description: `${person.name} left the party.` });
+        toast.success(say("{Crawler} removed"), { description: say(`${person.name} left the {party}.`) });
         navigate("/");
       },
       onError: (err) => {
@@ -708,7 +709,7 @@ function PersonView({ roster }: { roster: Roster }) {
         <header className="flex flex-wrap items-center gap-4">
           <Avatar name={person.name} size="lg" domain={person.dominantDomains[0]} className="ring-4 ring-background shadow-md" />
           <div className="min-w-0 flex-1">
-            <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">Crawler</p>
+            <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{say("{Crawler}")}</p>
             <h1 className="truncate text-2xl font-black tracking-wide">{person.name}</h1>
             {header.directoryLine && <p className="truncate text-sm text-muted-foreground">{header.directoryLine}</p>}
             {header.resolutionNote && (
@@ -733,7 +734,7 @@ function PersonView({ roster }: { roster: Roster }) {
           <div className="flex flex-wrap items-start gap-2" data-pdf-exclude>
             {header.canSwitch && (
               <Select value={person.name} onValueChange={(v) => navigate(personHref(v))}>
-                <SelectTrigger aria-label="Crawler" className="w-52">
+                <SelectTrigger aria-label={say("{Crawler}")} className="w-52">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -809,7 +810,7 @@ function PersonView({ roster }: { roster: Roster }) {
           <CrawlerLoot person={person} place="lead" />
           <CalledUponCard person={person} />
           <Deferred minHeight={360} order={1}>
-            <Private label={`Readiness and ${expectationsFrame() || "how to lead them"} for this crawler`}>
+            <Private label={say(`Readiness and ${expectationsFrame() || "how to lead them"} for this {crawler}`)}>
               <PersonLeadership person={person} />
             </Private>
           </Deferred>

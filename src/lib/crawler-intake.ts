@@ -5,6 +5,7 @@ import { compactName } from "@/lib/report-import";
 import { THEME_DOMAIN, personHref, type Domain, type RankedTheme } from "@/lib/roster";
 import { checkTypedThemes, dominantDomains, type TypedCheck } from "@/lib/theme-parse";
 import { plural } from "@/lib/text";
+import { say } from "@/lib/skin";
 
 // Rules of the Add/Edit crawler form: what an import, a pasted list or hand-placed
 // ranks become, when the form can save, and what a save writes. The form keeps the
@@ -166,8 +167,8 @@ export function intakeView(d: IntakeDraft, ctx: IntakeContext): IntakeView {
     existing,
     canSave:
       name.length > 1 && themes.length > 0 && (!slots || fixed !== null) && (!pasted || pasted.status === "complete") && d.consent && !ctx.busy,
-    saveLabel: existing ? "Update crawler" : ctx.guild?.kind === "tag" ? "Add to guild" : "Add to party",
-    consentLabel: `${name ? name.split(/\s+/)[0] : "This person"} agreed to share these results with the party`,
+    saveLabel: existing ? say("Update {crawler}") : ctx.guild?.kind === "tag" ? say("Add to {guild}") : say("Add to {party}"),
+    consentLabel: say(`${name ? name.split(/\s+/)[0] : "This person"} agreed to share these results with the {party}`),
     empty: slots ? "Place a different theme at every rank to save." : "No CliftonStrengths themes found yet.",
     reportSummary: report
       ? `${report.status === "partial" ? `${report.themes.length} of ${report.expected ?? ALL} ranks read` : `${report.themes.length} themes`} · ${report.pages} ${report.pages === 1 ? "page" : "pages"}${sections > 0 ? ` · personal insights for ${plural(sections, "theme")}` : ""}`
@@ -183,7 +184,7 @@ export function intakeView(d: IntakeDraft, ctx: IntakeContext): IntakeView {
 }
 
 /** What the manager asks Gestalt when the report is a picture. */
-export const IMAGE_ASK = "Add this crawler's strengths from the image I'm attaching";
+export const imageAsk = (): string => say("Add this {crawler}'s strengths from the image I'm attaching");
 
 /** File facts to share when asking for help: no names, themes or report text. */
 export const importDetails = (issue: IngestResult): string => diagnosticsText(issue);
@@ -214,9 +215,9 @@ export function crawlerSave(d: IntakeDraft, ctx: IntakeContext, today: string): 
     profile: { name, themes: v.themes, dominant: v.dominant, consentDate: today },
     insights: report && Object.keys(report.sections).length > 0 ? { name, source: report.fileName, importedOn: today, themes: report.sections } : null,
     joinGuild: guild ? { id: guild.key.slice(4), name, member: true } : null,
-    joinGuildError: guild ? `Couldn't add ${name} to ${guild.name}. Add them on the Guilds page.` : "",
+    joinGuildError: guild ? say(`Couldn't add ${name} to ${guild.name}. Add them on the {Guilds} page.`) : "",
     saved: {
-      title: v.existing ? "Crawler updated" : guild ? "New crawler joined the guild" : "New crawler joined the party",
+      title: v.existing ? say("{Crawler} updated") : guild ? say("New {crawler} joined the {guild}") : say("New {crawler} joined the {party}"),
       description: guild ? `${name} · also added to ${guild.name}` : name,
     },
     href: personHref(name),

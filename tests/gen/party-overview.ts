@@ -7,7 +7,10 @@ import { LG_COLS, MD_COLS, gridCols } from "@/lib/layout";
 import type { Guild } from "@/lib/guilds";
 import type { DirectoryTeam } from "@/lib/directory-team";
 import type { DirectoryPerson, OrgMember, Resolution } from "@/lib/directory";
-import { SIZES, done, ok, party, plan, scan } from "./lib/shapes";
+import { SIZES, done, ok, party, plan, scan, scanDraft } from "./lib/shapes";
+import { inSkin, plainUnderTestCompany } from "./lib/plain";
+
+plainUnderTestCompany();
 
 const dp = (i: number, name: string): DirectoryPerson => ({ id: `id${i}`, displayName: name, givenName: name, mail: i % 3 ? `p${i}@contoso.com` : "", jobTitle: i % 2 ? "Engineer" : "", department: "", office: "" });
 
@@ -18,7 +21,7 @@ for (let trial = 0; trial < 30; trial++)
     const people = party(trial, size, mix);
     const tag = `[${mix} ${size}]`;
     views++;
-    const guilds: Guild[] = Array.from({ length: trial % 5 }, (_, g) => ({ key: g % 2 ? `org:id${g}` : `tag:${g}`, kind: g % 2 ? "org" : "tag", name: `Guild ${g}`, members: people.filter((_, i) => i % (g + 2) === 0).map((p) => p.name), stage: "", badge: "", lead: `Lead ${g}` }));
+    const guilds: Guild[] = Array.from({ length: trial % 5 }, (_, g) => ({ key: g % 2 ? `org:id${g}` : `tag:${g}`, kind: g % 2 ? "org" : "tag", name: `Northwind ${g}`, members: people.filter((_, i) => i % (g + 2) === 0).map((p) => p.name), stage: "", badge: "", lead: `Lead ${g}` }));
 
     const bal = O.domainBalance(people);
     scan(bal, `balance${tag}`, { skip: ["d"] });
@@ -37,7 +40,7 @@ for (let trial = 0; trial < 30; trial++)
       const mg = O.memberGuilds(guilds.slice(0, n));
       scan(mg, `memberGuilds${tag}`, { skip: ["shown"] });
       ok(mg.shown.length === Math.min(n, O.BADGES_SHOWN) && mg.more === Math.max(0, n - O.BADGES_SHOWN), `badges: up to three then +N (${n})`);
-      ok(mg.srText.startsWith(n === 1 ? "(guild:" : "(guilds:"), `badge label agrees (${n})`);
+      ok(mg.srText.startsWith(n === 1 ? inSkin({ dungeon: "(guild:", plain: "(group:" }) : inSkin({ dungeon: "(guilds:", plain: "(groups:" })), `badge label agrees (${n})`);
     }
 
     const rows = O.commonStrengths(people);
@@ -69,7 +72,7 @@ for (let trial = 0; trial < 30; trial++)
         ok((c.scope === "") === !team, `coverage scope only with a party${tag}`);
         if (guild?.kind === "org" && team?.org) ok(c.scope === `${guild.lead}'s organization`, `org guild scope${tag}`);
         if (c.missing.length) {
-          scan(O.recruitEmail(c.missing.length, "Thanks,"), `recruit${tag}`, { email: true });
+          scanDraft(O.recruitEmail(c.missing.length, "Thanks,"), `recruit${tag}`);
           const og = O.orgMissing(c.missing, org, members.slice(0, 2));
           scan(og.map((g) => g.label), `org groups${tag}`);
           ok(og.reduce((n, g) => n + g.people.length, 0) === c.missing.length, `org groups cover the missing${tag}`);
@@ -79,12 +82,12 @@ for (let trial = 0; trial < 30; trial++)
 
     const partial = O.partialProfiles(people);
     ok(partial.every(isPartialProfile) && (mix !== "all34" || partial.length === 0), `partial profiles${tag}`);
-    for (const m of [0, 1, 3]) scan(O.askAll34Email(partial.length, m, "Thanks,\nAda"), `ask34${tag}`, { email: true });
+    for (const m of [0, 1, 3]) scanDraft(O.askAll34Email(partial.length, m, "Thanks,\nAda"), `ask34${tag}`);
     const mail = O.partyMail(people, (n) => resolved[people.findIndex((p) => p.name === n)], plans);
     ok(mail.every(Boolean) && mail.length <= size, `party mail${tag}`);
     for (const g of [undefined, ...guilds]) {
       const e = O.overviewEmail(people, g, "Thanks,");
-      scan(e, `overview${tag}`, { email: true });
+      scanDraft(e, `overview${tag}`);
       ok(e.description.startsWith(`${size} ${size === 1 ? "profile " : "profiles "}`), `overview count agrees${tag}`);
     }
   }

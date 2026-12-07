@@ -29,6 +29,7 @@ import {
   recognitionSaved,
   recognitionView,
 } from "@/lib/manager-notes-view";
+import { say } from "@/lib/skin";
 
 /* ---------- Recognition ---------- */
 
@@ -179,7 +180,7 @@ function NoteForm({ person, onDone }: { person: Person; onDone: () => void }) {
       { name: person.name, note },
       {
         onSuccess: () => {
-          toast.success("Duel (1:1) note saved", { description: person.name });
+          toast.success(say("{Duel+} note saved"), { description: person.name });
           onDone();
         },
         onError: () => toast.error(SAVE_ERROR),
@@ -194,7 +195,7 @@ function NoteForm({ person, onDone }: { person: Person; onDone: () => void }) {
         <Input id="note-date" type="date" value={date} max={todayIso()} onChange={(e) => setDate(e.target.value)} className="w-44" />
       </div>
       <div className="space-y-1.5">
-        <Label htmlFor="note-quest">How their quest is going</Label>
+        <Label htmlFor="note-quest">{say("How their {quest} is going")}</Label>
         <Input id="note-quest" value={quest} onChange={(e) => setQuest(e.target.value)} placeholder="Halfway; first draft shared" />
       </div>
       <div className="space-y-1.5">
@@ -208,7 +209,7 @@ function NoteForm({ person, onDone }: { person: Person; onDone: () => void }) {
           value={followUps}
           onChange={(e) => setFollowUps(e.target.value)}
           rows={3}
-          placeholder={"Intro to the platform guild\nShare the Q3 roadmap"}
+          placeholder={say("Intro to the platform {guild}\nShare the Q3 roadmap")}
         />
       </div>
       <div className="flex gap-2 md:col-span-2">
@@ -246,7 +247,7 @@ export function OneOnOneNotes({ person }: { person: Person }) {
       id="notes"
       private
       icon={<NotebookPen aria-hidden="true" className="size-4 text-primary" />}
-      title="Duel log (1:1 notes)"
+      title={say("{Duel} log (1:1 notes)")}
       actions={
         !adding && (
           <Button
@@ -258,7 +259,7 @@ export function OneOnOneNotes({ person }: { person: Person }) {
             disabled={notes.isPending || notes.isError}
           >
             <Plus aria-hidden="true" className="size-4" />
-            Log a duel (1:1)
+            {say("Log {a duel+}")}
           </Button>
         )
       }
@@ -309,7 +310,7 @@ export function OneOnOneNotes({ person }: { person: Person }) {
               </h3>
               {view.total === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  No notes yet. Log your next duel (1:1) with {first} to track follow-ups and progress over time.
+                  {say("No notes yet. Log your next {duel+} with")}{" "}{first} to track follow-ups and progress over time.
                 </p>
               ) : (
                 <ol className="space-y-3 border-l pl-4">
@@ -331,7 +332,7 @@ export function OneOnOneNotes({ person }: { person: Person }) {
                       {n.talked && <p className="text-sm whitespace-pre-line">{n.talked}</p>}
                       {n.quest && (
                         <p className="text-sm">
-                          <span className="font-semibold">Quest: </span>
+                          <span className="font-semibold">{say("{Quest}:")}{" "}</span>
                           {n.quest}
                         </p>
                       )}

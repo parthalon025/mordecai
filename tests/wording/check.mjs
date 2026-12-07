@@ -1,6 +1,7 @@
 // Wording check: scans every user-facing string in src/ (string literals, template text, JSX text)
 // for words in banned.json. Comments, imports and identifiers are ignored. Exit 1 on any hit.
 // Exceptions: an allow pattern in banned.json, or `// wording-ok: <reason>` on the line above.
+// A rule with "files" (path prefixes) applies only there: a migrated area of src/.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,11 +15,10 @@ const allow = cfg.allow.map((a) => new RegExp(a, "gi"));
 const files = [];
 const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.(ts|tsx)$/.test(e.name)) files.push(p); } };
 walk(path.join(APP, "src"));
-const hits = [];
-for (const f of files) {
-  const rel = path.relative(APP, f).replaceAll("\\", "/");
-  if (cfg.skipFiles.some((s) => rel.includes(s))) continue;
-  const text = fs.readFileSync(f, "utf8");
+/** The banned words in one file's UI strings, as report lines. */
+function scan(rel, text) {
+  const hits = [];
+  const f = rel;
   const lines = text.split("\n");
   const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const visit = (n) => {
@@ -34,6 +34,7 @@ for (const f of files) {
         let s = n.text ?? n.getText();
         for (const a of allow) s = s.replace(a, " ");
         for (const r of rules) {
+          if (r.files && !r.files.some((p) => rel.startsWith(p))) continue;
           const m = s.match(r.re);
           if (!m) continue;
           const line = sf.getLineAndCharacterOfPosition(n.getStart()).line;
@@ -45,6 +46,31 @@ for (const f of files) {
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  return hits;
+}
+
+// The check checks itself first: a literal game word in a migrated area is caught, the Skin's
+// placeholder text is not, and an area not yet migrated is left alone.
+const SELF = [
+  ["src/pages/guilds.tsx", 'const t = "Form a guild";', 1],
+  ["src/components/strengths/loot-card.tsx", "const x = <p>No loot yet</p>;", 1],
+  ["src/lib/versions.ts", "const t = `Duel prep for ${n}`;", 1],
+  ["src/pages/guilds.tsx", 'const t = say("Form {a guild}");', 0],
+  ["src/lib/boss-content.ts", 'const t = "Form a guild";', 0],
+];
+for (const [rel, text, want] of SELF) {
+  const got = scan(rel, text).length;
+  if (got !== want) {
+    console.log(`Wording check: self-test failed on ${rel} (${text}): ${got} hit(s), expected ${want}`);
+    process.exit(1);
+  }
+}
+
+const hits = [];
+for (const f of files) {
+  const rel = path.relative(APP, f).replaceAll("\\", "/");
+  if (cfg.skipFiles.some((s) => rel.includes(s))) continue;
+  hits.push(...scan(rel, fs.readFileSync(f, "utf8")));
 }
 if (hits.length) { console.log(`Wording check: ${hits.length} banned word(s) in UI strings\n` + hits.join("\n")); process.exit(1); }
 console.log(`Wording check: ok (${files.length} files)`);

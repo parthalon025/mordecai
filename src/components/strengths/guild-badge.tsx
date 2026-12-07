@@ -48,6 +48,7 @@ import { cn } from "@/lib/utils";
 import { BADGE_ACCEPT, BadgeImageError, readPhoto } from "@/lib/badge-image";
 import { useBadgePhoto } from "@/hooks/use-guilds";
 import { parseBadge, type Guild } from "@/lib/guilds";
+import { say } from "@/lib/skin";
 
 // Badge icons a manager can pick for a guild. Keys are stored in guilds.json.
 const BADGE_ICONS: { key: string; label: string; icon: LucideIcon }[] = [
@@ -247,7 +248,7 @@ export function BadgePicker({ value, onChange, idPrefix = "badge" }: { value: st
         </span>
       </div>
       <p className="text-xs text-muted-foreground" role={error ? "alert" : undefined}>
-        {error ?? "PNG, JPEG, WebP or GIF up to 2 MB. Shown in a circle and saved to your OneDrive when you save the guild."}
+        {error ?? say("PNG, JPEG, WebP or GIF up to 2 MB. Shown in a circle and saved to your OneDrive when you save the {guild}.")}
       </p>
     </fieldset>
   );

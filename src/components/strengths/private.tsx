@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/hooks/use-confirm";
 import { HIDDEN_WHILE_PRESENTING, usePresenting } from "@/lib/presenting";
 import { cn } from "@/lib/utils";
+import { say } from "@/lib/skin";
 
 /**
  * The one shared way to mark something private. While Presenting mode is on,
@@ -51,8 +52,8 @@ export function PresentingToggle() {
       title: "Turn off Presenting mode?",
       description:
         reason === "session"
-          ? "A Boss Room is live. Private sections, like names next to answers and Matchup, will show on your screen."
-          : "Private sections, like duel (1:1) notes and loot, will show on your screen.",
+          ? say("{A BossRoom} is live. Private sections, like names next to answers and {Matchup}, will show on your screen.")
+          : say("Private sections, like {duel+} notes and {lootBoxes}, will show on your screen."),
       confirmLabel: "Show private sections",
       cancelLabel: "Keep presenting",
     });
@@ -82,7 +83,7 @@ export function PresentingBanner() {
         <p className="flex items-center justify-center gap-2 border-b border-primary/40 bg-primary/15 px-4 py-1.5 text-center text-xs font-medium">
           <MonitorUp aria-hidden="true" className="size-3.5 text-primary" />
           {reason === "session"
-            ? "Presenting mode is on for this Boss Room. Private sections are hidden."
+            ? say("Presenting mode is on for this {BossRoom}. Private sections are hidden.")
             : "Presenting mode is on. Private sections are hidden while you share your screen."}
         </p>
       )}

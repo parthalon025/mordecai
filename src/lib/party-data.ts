@@ -20,6 +20,7 @@ import { removeInsights } from "@/lib/insights-store";
 import { pathById, pathName, type PathId } from "@/lib/paths";
 import { READINESS } from "@/lib/leadership";
 import { syncRulebook, type RulebookSyncResult } from "@/lib/rulebook-sync";
+import { say } from "@/lib/skin";
 
 // The Party-file writes the data hooks make, each with the achievement it
 // earns once it has landed. Every write goes through the Drive module, so the
@@ -64,7 +65,7 @@ export const partyWrites = {
     await removeProfile(name);
     await removeInsights(name).catch((err) => console.error("remove report text failed", err));
     await removePersonNotes(name).catch((err) => console.error("remove notes failed", err));
-    await removeFromAllGuilds(name).catch((err) => console.error("remove from guilds failed", err));
+    await removeFromAllGuilds(name).catch((err) => console.error(say("remove from {guilds} failed"), err));
   },
   async pair(v: { a: string; b: string; date: string }) {
     await recordPairing(v.a, v.b, v.date);

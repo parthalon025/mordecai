@@ -4,11 +4,14 @@
 //   PATCH: fixes and polish, with no new features to announce.
 // To ship something new: add a release at the top of RELEASES with the next
 // version. APP_VERSION, What's new, the nav "New" tags, the handbook's version
-// history and Gestalt's rulebook all follow from that one entry.
+// history and Gestalt's rulebook all follow from that one entry. Release text is
+// written once with term placeholders ({crawler}, {duel+}) that the Skin in use fills in.
 
 import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/company-model";
+import { follow } from "@/lib/follow";
 import { expectationsFrame } from "@/lib/leadership";
 import { principlesInWords } from "@/lib/practices";
+import { activeSkin, sayAll } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
@@ -30,18 +33,23 @@ export interface Release {
   items: ReleaseItem[];
 }
 
-/** Newest first. */
-export const RELEASES: Release[] = [
+/** Newest first, as written, with placeholders. */
+const RELEASE_TEXT: Release[] = [
   {
     version: "1.8.0",
     date: "2026-12-07",
     name: "Plain",
-    summary: "Pick the Skin you use Mordecai in: the dungeon, or Plain, with everyday words, a light look and no game extras.",
+    summary: "Pick the Skin you use Mordecai in, such as Plain, with everyday words, a light look and no game extras.",
     items: [
       {
         title: "Skin picker",
-        text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and Dungeon extras step aside. Your choice is saved with your settings, so it follows you to every device.",
+        text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and {DungeonExtras} step aside. Your choice is saved with your settings, so it follows you to every device.",
         to: "/",
+      },
+      {
+        title: "Plain words on every page",
+        text: "On Plain, the people pages, groups, partnerships, growth goals, career directions, 1:1 notes, the activity log, Gestalt's suggestions, this handbook and these release notes use everyday words too. Emails, strengths summary downloads and Copilot briefs stay in everyday words whatever Skin you pick, as before.",
+        to: "/handbook",
       },
     ],
   },
@@ -71,12 +79,12 @@ export const RELEASES: Release[] = [
   {
     version: "1.6.0",
     date: "2026-10-29",
-    name: "Raid trees",
-    summary: "Raids become trees with decision points, Boss Rooms learn how each crawler reads situations, and what the party read feeds the next vignette.",
+    name: "{Raid} trees",
+    summary: "{Raids} become trees with decision points, {BossRooms} learn how each {crawler} reads situations, and what the {party} read feeds the {nextVignette}.",
     items: [
       {
-        title: "Raid tree builder",
-        text: "Build a Raid as a tree with decision points and branches, check every issue in one panel, lock it, and import or export it. Each edit after a lock makes a new version.",
+        title: "{Raid} tree builder",
+        text: "Build {a Raid} as a tree with decision points and branches, check every issue in one panel, lock it, and import or export it. Each edit after a lock makes a new version.",
         to: "/encounters?tab=boss",
       },
       {
@@ -85,13 +93,13 @@ export const RELEASES: Release[] = [
         to: "/encounters?tab=boss",
       },
       {
-        title: "Live Raid with Normal and Heroic",
-        text: "Run Turn 1, Turn 2 and the sequel (Merge) from a locked tree. Ties are handled, Normal is the first run, Heroic is for reruns, and the played path lights up. Walk a path privately, and review Paths not taken.",
+        title: "Live {Raid} with {Normal} and {Heroic}",
+        text: "Run Turn 1, Turn 2 and the sequel (Merge) from a locked tree. Ties are handled, {Normal} is the first run, {Heroic} is for reruns, and the played path lights up. Walk a path privately, and review {PathsNotTaken}.",
         to: "/encounters?tab=boss",
       },
       {
         title: "More form questions",
-        text: "The Boss Rooms form can ask what a crawler expects next, how sure they are, the most useful strength and one thing to change. All are optional, and older forms still work.",
+        text: "The {BossRooms} form can ask what {a crawler} expects next, how sure they are, the most useful strength and one thing to change. All are optional, and older forms still work.",
         to: "/encounters?tab=boss",
       },
       {
@@ -101,27 +109,27 @@ export const RELEASES: Release[] = [
       },
       {
         title: "Report pictures point to Gestalt",
-        text: "Add a crawler accepts PNG and JPEG pictures of a report only to point you to Gestalt, which can read the image and add the strengths to the roster.",
+        text: "Add {a crawler} accepts PNG and JPEG pictures of a report only to point you to Gestalt, which can read the image and add the strengths to the roster.",
         to: "/",
       },
       {
         title: "Thinking map",
-        text: "A private thinking map for each crawler and for the party, per Problem set, feeding Duel prep. Never a score.",
+        text: "A private thinking map for each {crawler} and for the {party}, per Problem set, feeding {Duel} prep. Never a score.",
         to: "/people",
       },
       {
-        title: "Party read and next vignette",
-        text: "Export a totals-only Party read and draft the next vignette from it. The anchor room comes back each quarter, and Duel prep picks a vignette locally.",
+        title: "{PartyRead} and {nextVignette}",
+        text: "Export a totals-only {PartyRead} and draft the {nextVignette} from it. The {anchorRoom} comes back each quarter, and {Duel} prep picks a vignette locally.",
         to: "/encounters?tab=boss",
       },
       {
-        title: "Tree picture",
-        text: "Drag lines between cards on a Tree picture; below 900 px it stacks into branches you open and close.",
+        title: "{TreePicture}",
+        text: "Drag lines between cards on {a treePicture}; below 900 px it stacks into branches you open and close.",
         to: "/encounters?tab=boss",
       },
       {
         title: "Group moments on the shared screen",
-        text: "Vote 1 spread, Speaking order and Paths not taken show the group without names.",
+        text: "{Vote1Spread}, Speaking order and {PathsNotTaken} show the group without names.",
         to: "/encounters?tab=boss",
       },
       {
@@ -134,42 +142,42 @@ export const RELEASES: Release[] = [
   {
     version: "1.5.0",
     date: "2026-10-29",
-    name: "Boss Rooms",
-    summary: "Run a common situation with your party or a guild, vote privately on the three strengths it calls on, and turn the votes into a Bestiary, a gap map and a growth plan.",
+    name: "{BossRooms}",
+    summary: "Run a common situation with your {party} or {a guild}, vote privately on the three strengths it calls on, and turn the votes into {a Bestiary}, a gap map and a growth plan.",
     items: [
       {
-        title: "Encounters: Boss Rooms (scenario voting)",
-        text: "Boss Rooms and the Battle kit now live together under Encounters in the top bar. Pick a room from your role's starter pack or write your own. Crawlers vote on a Microsoft Form you own (or a SharePoint list), talk it through, vote again, and the reveal counts down #3, #2, #1 with the domain split, shift and agreement.",
+        title: "{Encounters}: {BossRooms} (scenario voting)",
+        text: "{BossRooms} and the {Battle} kit now live together under {Encounters} in the top bar. Pick a room from your role's starter pack or write your own. {Crawlers} vote on a Microsoft Form you own (or a SharePoint list), talk it through, vote again, and the reveal counts down #3, #2, #1 with the domain split, shift and agreement.",
         to: "/encounters?tab=boss",
       },
       {
         title: "Presenting mode",
-        text: "Share your screen safely: one switch in the top bar hides every private section, and a live Boss Room turns it on for you.",
+        text: "Share your screen safely: one switch in the top bar hides every private section, and a live {BossRoom} turns it on for you.",
         to: "/",
       },
       {
-        title: "Bestiary, gap map and growth plan",
-        text: "See what the work calls on across sessions, where demand outruns natural supply, and who could mentor and who could grow, with one-click quests and alliances.",
+        title: "{Bestiary}, gap map and growth plan",
+        text: "See what the work calls on across sessions, where demand outruns natural supply, and who could mentor and who could grow, with one-click {quests} and {alliances}.",
         to: "/encounters?tab=boss#boss-gaps",
       },
       {
-        title: "Each crawler's Boss Rooms record",
-        text: "On each character sheet, privately: what they pick compared with the party, whether discussion changes their mind, the approaches they lean toward and their wish to lead over time. Duel prep suggests questions from their votes, and the adventure log records Leads, stretches, mentoring and outcomes.",
+        title: "Each {crawler}'s {BossRooms} record",
+        text: "On each {characterSheet}, privately: what they pick compared with the {party}, whether discussion changes their mind, the approaches they lean toward and their wish to lead over time. {Duel} prep suggests questions from their votes, and the {adventureLog} records Leads, stretches, mentoring and outcomes.",
         to: "/people",
       },
       {
-        title: "Matchup and Raids",
-        text: "Private, evidence-only help choosing a Lead, Support and Stretch for each kind of work, an Outcome log, and Raids where the boss reacts and the party counters.",
+        title: "{Matchup} and {Raids}",
+        text: "Private, evidence-only help choosing a Lead, Support and Stretch for each kind of work, an Outcome log, and {Raids} where the boss reacts and the {party} counters.",
         to: "/encounters?tab=boss",
       },
       {
         title: "Gestalt drafts rooms",
-        text: "Room drafts, reference drafts, Raid inject lists and room reviews arrive as loot boxes you claim into the editor.",
+        text: "Room drafts, reference drafts, {Raid} inject lists and room reviews arrive as {lootBoxes} you claim into the editor.",
         to: "/encounters?tab=boss#boss-library",
       },
       {
         title: "Report import that never dead-ends",
-        text: "Add crawler reads more Gallup report layouts and keeps only the ranks it is sure of. When some ranks are missing, place them by dragging or picking each rank; when a PDF can't be read (for example a copy with a Microsoft sensitivity label), paste the ranked list or enter the order by hand. Copy details shares file facts only, never names or results.",
+        text: "Add {crawler} reads more Gallup report layouts and keeps only the ranks it is sure of. When some ranks are missing, place them by dragging or picking each rank; when a PDF can't be read (for example a copy with a Microsoft sensitivity label), paste the ranked list or enter the order by hand. Copy details shares file facts only, never names or results.",
         to: "/people",
       },
     ],
@@ -177,32 +185,32 @@ export const RELEASES: Release[] = [
   {
     version: "1.4.0",
     date: "2026-10-24",
-    name: "Loot and synergy",
-    summary: "Gestalt drops loot boxes (suggestions) into the app, every pair of strengths has its own effects, and version numbers show what's new for you.",
+    name: "{LootBoxes} and {synergies}",
+    summary: "Gestalt drops {lootBoxes} (suggestions) into the app, every pair of strengths has its own effects, and version numbers show what's new for you.",
     items: [
       {
-        title: "Loot boxes from Gestalt",
-        text: "Gestalt can leave suggestions for any crawler or the whole party: insights, synergies, quest ideas, alliances, duel (1:1) questions, recognition ideas and tactics. Open them where they belong, then claim or toss each one.",
+        title: "{LootBoxes} from Gestalt",
+        text: "Gestalt can leave suggestions for any {crawler} or the whole {party}: insights, {synergies}, {quest} ideas, {alliances}, {duel+} questions, recognition ideas and tactics. Open them where they belong, then claim or toss each one.",
         to: "/",
       },
       {
-        title: "The System announces your loot",
-        text: "Every loot box arrives with a smug, theatrical announcement about meetings, inboxes, AI and life on mute, mixed fresh each day. Claims and tosses get their own commentary. Turn off Dungeon extras for plain wording.",
+        title: "{TheSystem} announces your {lootBoxes}",
+        text: "Every {lootBox} arrives with a smug, theatrical announcement about meetings, inboxes, AI and life on mute, mixed fresh each day. Claims and tosses get their own commentary. Turn off {DungeonExtras} for plain wording.",
         to: "/#loot",
       },
       {
-        title: "Synergy effects for every pair",
-        text: "All 561 pairs of strengths now have their own buff (at their best), debuff (watch for) and combo move (how to use it), across each crawler's top five.",
+        title: "{Synergy} effects for every pair",
+        text: "All 561 pairs of strengths now have their own {buff} (at their best), {debuff} (watch for) and {comboMove} (how to use it), across each {crawler}'s top five.",
         to: "/people",
       },
       {
-        title: "Alliance synergies between crawlers",
-        text: "Each character sheet shows the crawlers whose strengths combine best with theirs, and the Party page shows the party's strongest alliance synergies.",
+        title: "{AllianceSynergies} between {crawlers}",
+        text: "Each {characterSheet} shows the {crawlers} whose strengths combine best with theirs, and the {Party} page shows the {party}'s strongest {allianceSynergies}.",
         to: "/people",
       },
       {
         title: "Gestalt stays in sync",
-        text: "Mordecai keeps Gestalt's rulebook in your OneDrive up to date by itself, with every feature, the version history and how to send loot.",
+        text: "Mordecai keeps Gestalt's rulebook in your OneDrive up to date by itself, with every feature, the version history and how to send {lootBoxes}.",
         to: "/handbook",
       },
       {
@@ -210,7 +218,7 @@ export const RELEASES: Release[] = [
         // Getters here and below follow the Company model, so a note never names another company's parts.
         get text() {
           const season = performanceConversation()?.season;
-          return `This week, Loot, Lead this week${season ? `, ${season}` : ""} and the long tail of each character sheet now start closed, with a one-line summary. Open what you need; Mordecai remembers. Open all and Close all are at the top.`;
+          return `This week, {LootBoxes}, Lead this week${season ? `, ${season}` : ""} and the long tail of each {characterSheet} now start closed, with a one-line summary. Open what you need; Mordecai remembers. Open all and Close all are at the top.`;
         },
         to: "/",
       },
@@ -225,44 +233,44 @@ export const RELEASES: Release[] = [
     version: "1.3.0",
     date: "2026-10-23",
     name: "Deeper and more personal",
-    summary: "Every crawler read through your strengths, your calendar and your notes.",
+    summary: "Every {crawler} read through your strengths, your calendar and your notes.",
     items: [
       {
-        title: "Flex for every crawler",
-        text: "How you adjust for each crawler from both of your strengths: where your themes pull apart, how to talk with them, hand them work and recognize them. Your leadership maps the whole party.",
+        title: "Flex for every {crawler}",
+        text: "How you adjust for each {crawler} from both of your strengths: where your themes pull apart, how to talk with them, hand them work and recognize them. Your leadership maps the whole {party}.",
         to: "/people",
       },
       {
-        title: "Synergies and their full report",
-        text: "How each crawler's top themes work together, and how they can thrive in their own report's words, now in Lead, duel prep and coaching.",
+        title: "{Synergies} and their full report",
+        text: "How each {crawler}'s top themes work together, and how they can thrive in their own report's words, now in Lead, {duel} prep and coaching.",
         to: "/people",
       },
       {
-        title: "Calendar-aware duels",
-        text: "This week shows duels (1:1s) from your Outlook calendar and asks for notes after they happen. Duel prep says when the next one is, and reads your last notes back to you.",
+        title: "Calendar-aware {duels}",
+        text: "This week shows {duels+} from your Outlook calendar and asks for notes after they happen. {Duel} prep says when the next one is, and reads your last notes back to you.",
         to: "/",
       },
       {
         get title() {
           const perf = performanceConversation();
-          return perf ? `Adventure log and ${perf.season}` : "Adventure log";
+          return perf ? `{AdventureLog} and ${perf.season}` : "{AdventureLog}";
         },
         get text() {
           const perf = performanceConversation();
           return perf
-            ? `A private history for each crawler, ${perf.name} dates, and prep that shows up across the app in the ${countWord(perf.seasonWeeks)} weeks before your ${perf.name}.`
-            : "A private history for each crawler.";
+            ? `A private history for each {crawler}, ${perf.name} dates, and prep that shows up across the app in the ${countWord(perf.seasonWeeks)} weeks before your ${perf.name}.`
+            : "A private history for each {crawler}.";
         },
         to: "/people",
       },
       {
         title: "Roles and a sharper sheet",
-        text: "Who could lead each co-op phase and battle (meeting) exercise, a crawler page grouped like a character sheet, and your signature theme counting for more.",
+        text: "Who could lead each {coop} phase and {battle+} exercise, {a crawler} page grouped like {a characterSheet}, and your signature theme counting for more.",
         to: "/encounters?tab=meeting",
       },
       {
-        title: "Character sheets and Gestalt's rulebook",
-        text: "Send each crawler their own summary in plain words, and copy or save the rulebook so Gestalt speaks the same language.",
+        title: "{CharacterSheets} and Gestalt's rulebook",
+        text: "Send each {crawler} their own summary in plain words, and copy or save the rulebook so Gestalt speaks the same language.",
         to: "/handbook",
       },
     ],
@@ -271,20 +279,20 @@ export const RELEASES: Release[] = [
     version: "1.2.0",
     date: "2026-10-23",
     name: "Strengths meet leadership",
-    summary: "CliftonStrengths fused with the company's leadership principles, in the dungeon's voice.",
+    summary: "CliftonStrengths fused with the company's leadership principles, in a game's voice.",
     items: [
       {
         title: "Leadership proficiencies",
         // A getter, so it names the Principles of the model the app runs on.
         get text() {
           const n = COMPANY_MODEL.proficiencies.length;
-          return `Which of the ${n ? `${countWord(n)} leadership practices` : `${countWord(COMPANY_MODEL.principles.length)} leadership principles`} each crawler's strengths tend to carry, and their strongest principle: ${everyPrinciple()}.`;
+          return `Which of the ${n ? `${countWord(n)} leadership practices` : `${countWord(COMPANY_MODEL.principles.length)} leadership principles`} each {crawler}'s strengths tend to carry, and their strongest principle: ${everyPrinciple()}.`;
         },
         to: "/people",
       },
       {
-        title: "Paths and 90-day campaigns",
-        text: "Record what each crawler wants next (Specialist, Leader, Guide or Crossroads) and turn it into a 90-day campaign in three floors.",
+        title: "Paths and 90-day {campaigns}",
+        text: "Record what each {crawler} wants next (Specialist, Leader, Guide or Crossroads) and turn it into a 90-day {campaign} in three floors.",
         to: "/people",
       },
       {
@@ -295,14 +303,14 @@ export const RELEASES: Release[] = [
         get text() {
           const games = circlesOfImpact().map((c) => c.game);
           const perf = performanceConversation();
-          if (!games.length) return perf ? `Recognize each crawler's impact, and bring it to ${perf.name} prep.` : "Recognize each crawler's impact.";
+          if (!games.length) return perf ? `Recognize each {crawler}'s impact, and bring it to ${perf.name} prep.` : "Recognize each {crawler}'s impact.";
           return `Recognize ${listOf(games)} impact${perf ? `, and bring all ${countWord(games.length)} to ${perf.name} prep` : ""}.`;
         },
         to: "/people",
       },
       {
-        title: "Co-op",
-        text: "How the party works together: Session zero, Spotlight, and Stars and wishes, with battle (meeting) exercises for each.",
+        title: "{Coop}",
+        text: "How the {party} works together: Session zero, Spotlight, and Stars and wishes, with {battle+} exercises for each.",
         to: "/encounters?tab=meeting",
       },
       {
@@ -315,7 +323,7 @@ export const RELEASES: Release[] = [
       },
       {
         title: "Player's handbook",
-        text: "The campaign loop, how the rules stack and a glossary of every term, in one place.",
+        text: "The {campaign} loop, how the rules stack and a glossary of every term, in one place.",
         to: "/handbook",
       },
     ],
@@ -324,36 +332,36 @@ export const RELEASES: Release[] = [
     version: "1.1.0",
     date: "2026-10-22",
     name: "The full playbook",
-    summary: "From a party overview to a leadership playbook for every crawler.",
+    summary: "From {a party} overview to a leadership playbook for every {crawler}.",
     items: [
       {
-        title: "A page for every crawler",
-        text: "Their ranked themes and class, their report in their own words, duel (1:1) prep and private duel notes.",
+        title: "A page for every {crawler}",
+        text: "Their ranked themes and class, their report in their own words, {duel+} prep and private {duel} notes.",
         to: "/people",
       },
       {
-        title: "Quests with check-ins",
-        text: "Growth goals they lead with a top theme, with check-ins on your calendar and a quest log for the party.",
+        title: "{Quests} with check-ins",
+        text: "Growth goals they lead with a top theme, with check-ins on your calendar and {a quest} log for the {party}.",
         to: "/people",
       },
       {
-        title: "Alliances",
-        text: "Suggested partnerships between crawlers whose strengths complement each other, introductions by email and an alliance log.",
+        title: "{Alliances}",
+        text: "Suggested partnerships between {crawlers} whose strengths complement each other, introductions by email and {a alliance} log.",
         to: "/partnerships",
       },
       {
-        title: "Guilds",
-        text: "Groups from your org chart or ones you form yourself, and a view of the app for any one guild.",
+        title: "{Guilds}",
+        text: "Groups from your org chart or ones you form yourself, and a view of the app for any one {guild}.",
         to: "/guilds",
       },
       {
         title: "Tactics",
-        text: "Help for staffing, coaching, feedback, friction, decisions, change, care, new crawlers, battles (meetings) and your own leadership.",
+        text: "Help for staffing, coaching, feedback, friction, decisions, change, care, new {crawlers}, {battles+} and your own leadership.",
         to: "/tactics",
       },
       {
         title: "Share it, or ask Gestalt",
-        text: "Download or email PDFs, hand off a guide to the party, and chat with Gestalt without leaving the app.",
+        text: "Download or email PDFs, hand off a guide to the {party}, and chat with Gestalt without leaving the app.",
         to: "/",
       },
     ],
@@ -361,19 +369,22 @@ export const RELEASES: Release[] = [
   {
     version: "1.0.0",
     date: "2026-10-21",
-    name: "Into the dungeon",
-    summary: "The first version of Mordecai: your party's CliftonStrengths at a glance.",
+    name: "The first release",
+    summary: "The first version of Mordecai: your {party}'s CliftonStrengths at a glance.",
     items: [
       {
-        title: "Party overview",
-        text: "Everyone's top themes and domains from the roster Gestalt keeps, and how the party's strengths add up.",
+        title: "{Party} overview",
+        text: "Everyone's top themes and domains from the roster Gestalt keeps, and how the {party}'s strengths add up.",
         to: "/",
       },
     ],
   },
 ];
 
-export const APP_VERSION = RELEASES[0]!.version;
+/** Newest first, in the Skin's words. */
+export const RELEASES: Release[] = follow(() => [activeSkin(), COMPANY_MODEL], () => sayAll(RELEASE_TEXT));
+
+export const APP_VERSION = RELEASE_TEXT[0]!.version;
 
 const parse = (v: string): [number, number, number] | null => {
   const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v.trim());

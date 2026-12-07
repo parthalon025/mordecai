@@ -1,6 +1,7 @@
 import { format, isValid, parseISO } from "date-fns";
 import { isNotFound, mutateFile, readFile } from "@/lib/drive";
 import { parseJsonPayload } from "@/lib/roster";
+import { say } from "@/lib/skin";
 
 // Quests (development plans) live in the same OneDrive folder as Gestalt's
 // roster, in their own file, so the agent's roster rewrites never touch them.
@@ -86,11 +87,11 @@ function parseFile(raw: unknown): DevelopmentPlan[] {
     obj = parseJsonPayload(raw) as Record<string, unknown> | null;
   } catch (err) {
     console.error("development plans parse failed", (err as Error).message);
-    throw new Error("The Quests file could not be read.");
+    throw new Error(say("The {Quests} file could not be read."));
   }
   if (!obj || typeof obj !== "object" || !Array.isArray(obj.plans)) {
     console.error("development plans file has no plans array", typeof raw);
-    throw new Error("The Quests file is not in the expected format.");
+    throw new Error(say("The {Quests} file is not in the expected format."));
   }
   return obj.plans.map(normalizePlan).filter((p): p is DevelopmentPlan => p !== null);
 }

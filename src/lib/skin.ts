@@ -159,6 +159,21 @@ export function runOnSkin(skin: Skin): void {
   for (const l of [...listeners]) l();
 }
 
+/**
+ * What `read` gives with `skin` in use, without switching: for text that leaves the app (emails,
+ * Character sheet downloads, Copilot briefs), read on Plain whatever Skin the Manager is on.
+ * Nobody hears a switch, and the Skin in use is back when it returns.
+ */
+export function onSkin<T>(skin: Skin, read: () => T): T {
+  const was = SKIN;
+  SKIN = skin;
+  try {
+    return read();
+  } finally {
+    SKIN = was;
+  }
+}
+
 /** Hears every switch of Skin (for React, with useSyncExternalStore). Returns how to stop. */
 export function subscribeSkin(listener: () => void): () => void {
   listeners.add(listener);
@@ -208,4 +223,48 @@ export function word(term: TermId, opts: WordOptions = {}, skin: Skin = activeSk
   if (!opts.plain) return shown;
   const plain = lowerFirst(p, pick(p));
   return plain.toLowerCase() === shown.toLowerCase() ? shown : `${shown} (${plain})`;
+}
+
+const PLACEHOLDER = /\{(?:([Aa]) )?([A-Za-z][A-Za-z0-9]*)(\+?)((?: [a-z][a-z-]*)*)\}/g;
+const isTerm = (k: string): k is TermId => Object.hasOwn(PLAIN_WORDS, k);
+
+/** Which term a placeholder names, and whether it asks for the plural ("crawlers", "parties", "lootBoxes"). */
+function placeholderTerm(key: string): { term: TermId; many: boolean } | null {
+  const k = key.charAt(0).toLowerCase() + key.slice(1);
+  if (isTerm(k)) return { term: k, many: false };
+  for (const [end, one] of [["ies", "y"], ["es", ""], ["s", ""]] as const) {
+    const base = k.endsWith(end) ? k.slice(0, -end.length) + one : "";
+    if (base && isTerm(base)) return { term: base, many: true };
+  }
+  return null;
+}
+
+/**
+ * Text written once, in the Skin's words: "{Crawlers} in your {party}" reads "Crawlers in your party" in Dungeon
+ * and "People in your org" in Plain. {term} is mid-sentence, {Term} starts a sentence, a plural placeholder
+ * ({crawlers}, {parties}, {lootBoxes}) gives the plural, {a term} or {A term} adds "a" or "an" to suit the word,
+ * {term+} adds the plain word in parentheses ("duel (1:1)"), and {term+ words} puts it after the words that follow
+ * ("{Duel+ prep}": "Duel prep (1:1)", or "1:1 prep" in Plain). A placeholder that names no term stays as written.
+ */
+export function say(template: string, skin: Skin = activeSkin()): string {
+  return template.replace(PLACEHOLDER, (whole, article: string | undefined, key: string, plain: string, after: string) => {
+    const t = placeholderTerm(key);
+    if (!t) return whole;
+    const start = key.charAt(0) !== key.charAt(0).toLowerCase();
+    const shown = word(t.term, { many: t.many, lower: !start }, skin);
+    const both = word(t.term, { many: t.many, lower: !start, plain: !!plain }, skin);
+    // "Duel (1:1)" with "prep" after it reads "Duel prep (1:1)".
+    const w = both === shown ? shown + after : `${shown}${after}${both.slice(shown.length)}`;
+    if (!article) return w;
+    const an = /^[aeiou]/i.test(w) ? "an" : "a";
+    return `${article === "A" ? an.charAt(0).toUpperCase() + an.slice(1) : an} ${w}`;
+  });
+}
+
+/** Every string in a list or record of text (features, release notes, the handbook) filled in with say(); getters are read once. */
+export function sayAll<T>(value: T, skin: Skin = activeSkin()): T {
+  if (typeof value === "string") return say(value, skin) as T;
+  if (Array.isArray(value)) return value.map((v) => sayAll(v, skin)) as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).map((k) => [k, sayAll((value as Record<string, unknown>)[k], skin)])) as T;
+  return value;
 }

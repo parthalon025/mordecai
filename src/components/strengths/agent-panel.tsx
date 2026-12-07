@@ -15,6 +15,7 @@ import { firstName } from "@/lib/roster";
 import { PLANS_KEY, ROSTER_KEY, useRoster } from "@/hooks/use-team-data";
 import { cn } from "@/lib/utils";
 import { LOOT_KEY } from "@/hooks/use-loot";
+import { say } from "@/lib/skin";
 
 /* ---------- Minimal, safe rendering of the agent's markdown ---------- */
 
@@ -110,13 +111,13 @@ function useSuggestions(): string[] {
     ];
   }
   if (pathname.startsWith("/partnerships")) {
-    return ["Suggest new strength pairings for the party", "Show the pairing history", "Show the party roster"];
+    return [say("Suggest new strength pairings for the {party}"), "Show the pairing history", say("Show the {party} roster")];
   }
   return [
-    "Show the party roster",
-    "What are our party's blind spots?",
-    "Suggest strength pairings for the party",
-    "How do I add a crawler's profile?",
+    say("Show the {party} roster"),
+    say("What are our {party}'s blind spots?"),
+    say("Suggest strength pairings for the {party}"),
+    say("How do I add {a crawler}'s profile?"),
   ];
 }
 
@@ -219,7 +220,7 @@ export function AgentPanel() {
                 This agent runs on the GitHub Copilot harness, which apps can't call. Chat with it in Microsoft 365 Copilot; its roster changes show up here after Refresh.
               </p>
               <p className="text-sm text-muted-foreground">
-                Don't have access to {AGENT_NAME}? You don't need it. Everything in Mordecai works on its own: add crawlers, form alliances, plan quests and use Tactics.
+                Don't have access to {AGENT_NAME}{say("? You don't need it. Everything in Mordecai works on its own: add {crawlers}, form {alliances}, plan {quests} and use Tactics.")}
               </p>
               <div className="flex flex-wrap gap-2">
                 {safeUrl(AGENT_COPILOT_URL) && (
@@ -231,9 +232,9 @@ export function AgentPanel() {
                     </a>
                   </Button>
                 )}
-                <AddProfileButton size="sm" label="Add a crawler here" />
+                <AddProfileButton size="sm" label={say("Add {a crawler} here")} />
                 <Button asChild size="sm" variant="outline" onClick={() => setOpenState(false)}>
-                  <Link to="/partnerships">Alliances here</Link>
+                  <Link to="/partnerships">{say("{Alliances} here")}</Link>
                 </Button>
               </div>
             </section>

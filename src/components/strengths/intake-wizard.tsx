@@ -19,8 +19,10 @@ import { inviteEmailHtml } from "@/lib/email";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { welcome } from "@/lib/handbook-content";
+import { fromSkin, say } from "@/lib/skin";
+import { useSkin } from "@/components/strengths/skin-frame";
 
-const STEPS = ["Welcome", "You", "Your party", "Party stage", "Ready"] as const;
+const STEPS = fromSkin(() => ["Welcome", "You", say("Your {party}"), say("{Party} stage"), "Ready"] as const);
 const EMPTY_ROSTER = { people: [], pairingHistory: [] };
 
 /* ---------- Step 1: intro ---------- */
@@ -28,12 +30,12 @@ const EMPTY_ROSTER = { people: [], pairingHistory: [] };
 function Welcome() {
   const words = welcome();
   const items = [
-    { icon: Castle, title: "See your party", text: "Every crawler's 34 themes on one screen, plus This week: what needs you now." },
+    { icon: Castle, title: say("See your {party}"), text: say("Every {crawler}'s 34 themes on one screen, plus This week: what needs you now.") },
     { icon: Compass, title: "Lead at every level", text: words.lead },
-    { icon: Lightbulb, title: "Coach each crawler", text: words.coach },
-    { icon: Flag, title: "Form guilds", text: "Group crawlers by account, pod, project or org chart. Each guild gets every view the party has." },
-    { icon: HeartHandshake, title: "Form alliances", text: "Pair people whose strengths complement each other, and track how those partnerships go." },
-    { icon: Swords, title: "Use tactics and quests", text: "Coaching, feedback, decisions, change, care checks and growth goals with calendar check-ins." },
+    { icon: Lightbulb, title: say("Coach each {crawler}"), text: words.coach },
+    { icon: Flag, title: say("Form {guilds}"), text: say("Group {crawlers} by account, pod, project or org chart. Each {guild} gets every view the {party} has.") },
+    { icon: HeartHandshake, title: say("Form {alliances}"), text: "Pair people whose strengths complement each other, and track how those partnerships go." },
+    { icon: Swords, title: say("Use tactics and {quests}"), text: "Coaching, feedback, decisions, change, care checks and growth goals with calendar check-ins." },
   ];
   return (
     <div className="space-y-5">
@@ -79,9 +81,9 @@ function You({ onAdded }: { onAdded: () => void }) {
       <div className="flex items-center gap-3 rounded-lg border bg-card p-4">
         <Avatar name={mine.name} size="lg" domain={mine.dominantDomains[0]} />
         <div>
-          <p className="font-semibold">You're in the party, {me.data.givenName || mine.name.split(" ")[0]}.</p>
+          <p className="font-semibold">{say("You're in the {party},")}{" "}{me.data.givenName || mine.name.split(" ")[0]}.</p>
           <p className="text-sm text-muted-foreground">
-            Leading with {mine.themes.slice(0, 3).map((t) => t.theme).join(", ")}. Every crawler page now shows how you and they work together.
+            Leading with {mine.themes.slice(0, 3).map((t) => t.theme).join(", ")}{say(". Every {crawler} page now shows how you and they work together.")}
           </p>
         </div>
       </div>
@@ -89,7 +91,7 @@ function You({ onAdded }: { onAdded: () => void }) {
   return (
     <div className="space-y-3">
       <p className="text-sm">
-        Start with yourself. Your profile powers the "You and them" view on every crawler, showing where you'll click and where you might clash.
+        {say("Start with yourself. Your profile powers the \"You and them\" view on every {crawler}, showing where you'll click and where you might clash.")}
       </p>
       <ProfileForm defaultName={me.data.displayName} stay submitLabel="Add me" onDone={onAdded} />
     </div>
@@ -121,15 +123,15 @@ function YourParty() {
         <Skeleton className="h-40 w-full" />
       ) : error || noTeam || members.length === 0 ? (
         <p className="rounded-lg border bg-card p-3 text-sm">
-          No direct reports or crawlers were found for you in Entra ID. Add people by name below.
+          {say("No direct reports or {crawlers} were found for you in Entra ID. Add people by name below.")}
         </p>
       ) : (
         <div className="rounded-lg border bg-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
             <p className="text-sm font-semibold">
-              {team?.source === "reports" ? "Your direct reports" : `${team?.ownerName}'s party`}{" "}
+              {team?.source === "reports" ? "Your direct reports" : say(`${team?.ownerName}'s {party}`)}{" "}
               <span className="font-normal text-muted-foreground">
-                · {members.length - missing.length} of {members.length} in the party
+                · {members.length - missing.length} of {members.length} {say("in the {party}")}
               </span>
             </p>
             {missingMail.length > 0 && (
@@ -137,7 +139,7 @@ function YourParty() {
                 size="sm"
                 label={`Ask ${missingMail.length} to share`}
                 draft={{
-                  title: "Ask your party to share their strengths",
+                  title: say("Ask your {party} to share their strengths"),
                   description: `${missingMail.length} ${missingMail.length === 1 ? "person" : "people"} · sent from your Outlook`,
                   defaultTo: missingMail.join("; "),
                   defaultSubject: "Please share your CliftonStrengths results",
@@ -161,7 +163,7 @@ function YourParty() {
                   {inParty ? (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-green-800 dark:text-green-300">
                       <Check aria-hidden="true" className="size-3.5" />
-                      In the party
+                      {say("In the {party}")}
                     </span>
                   ) : (
                     <AddProfileButton defaultName={m.displayName} label="Add" size="sm" variant="ghost" ariaLabel={`Add ${m.displayName}`} />
@@ -174,7 +176,7 @@ function YourParty() {
       )}
       <div className="flex flex-wrap items-center gap-2">
         <AddProfileButton label="Add someone else" size="sm" />
-        <span className="text-xs text-muted-foreground">{roster.data?.people.length ?? 0} in the party so far</span>
+        <span className="text-xs text-muted-foreground">{roster.data?.people.length ?? 0} {say("in the {party} so far")}</span>
       </div>
     </div>
   );
@@ -185,8 +187,8 @@ function YourParty() {
 function StagePicker({ value, onChange }: { value: TeamStage | ""; onChange: (v: TeamStage) => void }) {
   return (
     <div className="space-y-3">
-      <p className="text-sm">Where is your party right now? Insights and duel (1:1) prompts adjust to the stage. You can change this any time.</p>
-      <RadioGroup value={value} onValueChange={(v) => onChange(v as TeamStage)} className="grid gap-2 sm:grid-cols-2" aria-label="Party stage">
+      <p className="text-sm">{say("Where is your {party} right now? Insights and {duel+} prompts adjust to the stage. You can change this any time.")}</p>
+      <RadioGroup value={value} onValueChange={(v) => onChange(v as TeamStage)} className="grid gap-2 sm:grid-cols-2" aria-label={say("{Party} stage")}>
         {STAGES.map((s) => (
           <Label
             key={s.id}
@@ -214,21 +216,21 @@ function Ready({ stage }: { stage: TeamStage | "" }) {
   const roster = useRoster();
   const n = roster.data?.people.length ?? 0;
   const next = [
-    { icon: Users, text: "Party: this week, leadership practices, insights with Align · Act · Adapt, and the stat sheet." },
-    { icon: UserRound, text: "Open any crawler for how they lead, their path, duel prep (1:1), report insights and a quest." },
-    { icon: HeartHandshake, text: "Alliances: form complementary pairs and track them." },
+    { icon: Users, text: say("{Party}: this week, leadership practices, insights with Align · Act · Adapt, and the stat sheet.") },
+    { icon: UserRound, text: say("Open any {crawler} for how they lead, their path, {duel+ prep}, report insights and {a quest}.") },
+    { icon: HeartHandshake, text: say("{Alliances}: form complementary pairs and track them.") },
     { icon: Compass, text: "Use How it works in the header to see this tour again, and the Player's handbook in the footer for every term." },
   ];
   return (
     <div className="space-y-4">
-      <p className="text-2xl font-black tracking-wide uppercase">Your party is ready</p>
+      <p className="text-2xl font-black tracking-wide uppercase">{say("Your {party} is ready")}</p>
       <dl className="grid grid-cols-2 gap-3">
         <div className="rounded-lg border bg-card p-3">
-          <dt className="text-xs text-muted-foreground">Crawlers</dt>
+          <dt className="text-xs text-muted-foreground">{say("{Crawlers}")}</dt>
           <dd className="text-3xl font-black tabular-nums">{n}</dd>
         </div>
         <div className="rounded-lg border bg-card p-3">
-          <dt className="text-xs text-muted-foreground">Party stage</dt>
+          <dt className="text-xs text-muted-foreground">{say("{Party} stage")}</dt>
           <dd className="text-xl font-bold">{STAGES.find((s) => s.id === stage)?.label ?? "Not set"}</dd>
         </div>
       </dl>
@@ -247,6 +249,7 @@ function Ready({ stage }: { stage: TeamStage | "" }) {
 /* ---------- Wizard ---------- */
 
 export function IntakeWizard() {
+  const skin = useSkin();
   const open = useAppStore((s) => s.introOpen);
   const seen = useAppStore((s) => s.introSeen);
   const setOpen = useAppStore((s) => s.setIntroOpen);
@@ -278,7 +281,7 @@ export function IntakeWizard() {
     const patch = { introCompleted: settings.data?.introCompleted || todayIso(), seenVersion: APP_VERSION, ...(stage ? { stage } : {}) };
     save.mutate(patch, { onError: () => toast.error("Couldn't save your setup to OneDrive.") });
     if (finished) {
-      toast.success("Party assembled", { description: "Your strengths playbook is ready." });
+      toast.success(say("{Party} assembled"), { description: "Your strengths playbook is ready." });
       navigate("/");
     }
   }
@@ -327,12 +330,13 @@ export function IntakeWizard() {
             )}
             {last ? (
               <Button type="button" onClick={() => close(true)}>
-                Enter the dungeon
+                {/* wording-ok: the Dungeon Skin's flourish; other Skins just start */}
+                {skin.flourishes ? "Enter the dungeon" : "Get started"}
                 <Swords aria-hidden="true" className="size-4" />
               </Button>
             ) : (
               <Button type="button" onClick={() => setStep((s) => s + 1)}>
-                {step === 0 ? "Get started" : step === 1 ? "Next: your party" : "Next"}
+                {step === 0 ? "Get started" : step === 1 ? say("Next: your {party}") : "Next"}
                 <ArrowRight aria-hidden="true" className="size-4" />
               </Button>
             )}

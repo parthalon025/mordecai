@@ -4,6 +4,7 @@ import { newId } from "@/lib/manager-notes";
 import type { TeamStage } from "@/lib/coaching";
 import type { DirectoryPerson, OrgMember } from "@/lib/directory";
 import type { Pairing, Person, Roster } from "@/lib/roster";
+import { say } from "@/lib/skin";
 
 // Guilds: groups of crawlers inside the party. Two kinds:
 //  - org guilds come from the organization chart: everyone under one of your
@@ -112,14 +113,14 @@ export function guildNameTaken(guilds: TagGuild[], name: string, exceptId?: stri
 export function createGuild(name: string, members: string[], today: string, badge = DEFAULT_TAG_BADGE): Promise<string> {
   const id = newId();
   return change((f) => {
-    if (guildNameTaken(f.guilds, name)) throw new Error("A guild with that name already exists.");
+    if (guildNameTaken(f.guilds, name)) throw new Error(say("{A guild} with that name already exists."));
     return { ...f, guilds: [...f.guilds, { id, name: name.trim(), members, stage: "", badge, createdOn: today }] };
   }).then(() => id);
 }
 
 export function updateGuild(id: string, patch: Partial<Pick<TagGuild, "name" | "members" | "stage" | "badge">>): Promise<void> {
   return change((f) => {
-    if (patch.name !== undefined && guildNameTaken(f.guilds, patch.name, id)) throw new Error("A guild with that name already exists.");
+    if (patch.name !== undefined && guildNameTaken(f.guilds, patch.name, id)) throw new Error(say("{A guild} with that name already exists."));
     return { ...f, guilds: f.guilds.map((g) => (g.id === id ? { ...g, ...patch, name: (patch.name ?? g.name).trim() } : g)) };
   });
 }
@@ -204,7 +205,7 @@ export function orgGuilds(
     out.push({
       key: `org:${lead.id}`,
       kind: "org",
-      name: `${lead.displayName}'s guild`,
+      name: say(`${lead.displayName}'s {guild}`),
       members,
       stage: orgStages[lead.id] ?? "",
       badge: orgBadges[lead.id] ?? DEFAULT_ORG_BADGE,

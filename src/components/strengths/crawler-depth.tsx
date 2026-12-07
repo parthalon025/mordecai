@@ -17,23 +17,25 @@ import { addDays } from "@/lib/this-week";
 import { firstName, personHref, type Pairing, type Person } from "@/lib/roster";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/components/strengths/disclosure";
+import { fromSkin, say } from "@/lib/skin";
 
 /* ---------- The crawler page as a character sheet ---------- */
 
-export const SHEET_GROUPS = [
-  { id: "sheet", label: "Sheet", hint: "Strengths, report and synergies" },
+/** Worded when read, so the hints follow the Skin. */
+export const SHEET_GROUPS = fromSkin(() => [
+  { id: "sheet", label: "Sheet", hint: say("Strengths, report and {synergies}") },
   { id: "lead", label: "Lead", hint: "How to lead and flex" },
-  { id: "grow", label: "Grow", hint: "Path, campaign and quest" },
-  { id: "duel", label: "Duel", hint: "Prep, notes and recognition" },
-  { id: "connect", label: "Connect", hint: "Three circles and the adventure log" },
-] as const;
+  { id: "grow", label: "Grow", hint: say("Path, {campaign} and {quest}") },
+  { id: "duel", label: say("{Duel}"), hint: "Prep, notes and recognition" },
+  { id: "connect", label: "Connect", hint: say("Three circles and the {adventureLog}") },
+] as const);
 
 /** The sheet's groups, the last named for the company's Performance conversation and circles of impact (at Microsoft, Connect). */
 function sheetGroups(): { id: (typeof SHEET_GROUPS)[number]["id"]; label: string; hint: string }[] {
   const perf = performanceConversation();
   const n = circlesOfImpact().length;
-  const hint = n ? `${countWord(n).replace(/^./, (c) => c.toUpperCase())} circles and the adventure log` : perf ? "Prep and the adventure log" : "Everything with them, newest first";
-  return SHEET_GROUPS.map((g) => (g.id === "connect" ? { ...g, label: perf?.name ?? "Adventure log", hint } : g));
+  const hint = n ? say(`${countWord(n).replace(/^./, (c) => c.toUpperCase())} circles and the {adventureLog}`) : perf ? say("Prep and the {adventureLog}") : "Everything with them, newest first";
+  return SHEET_GROUPS.map((g) => (g.id === "connect" ? { ...g, label: perf?.name ?? say("{AdventureLog}"), hint } : g));
 }
 
 /** Sticky chips that jump between the sheet's sections. */
@@ -88,15 +90,15 @@ export function SheetGroup({ id, pdf = true, children }: { id: (typeof SHEET_GRO
 
 type Period = "connect" | "30" | "90" | "all";
 
-const KIND_LABEL: Record<LogKind, string> = {
-  duel: "Duel",
+const KIND_LABEL: Record<LogKind, string> = fromSkin(() => ({
+  duel: say("{Duel}"),
   recognition: "Recognition",
   path: "Path",
   readiness: "Readiness",
-  quest: "Quest",
-  alliance: "Alliance",
-  boss: "Boss Rooms",
-};
+  quest: say("{Quest}"),
+  alliance: say("{Alliance}"),
+  boss: say("{BossRooms}"),
+}));
 
 export function CampaignLogCard({ person }: { person: Person }) {
   const first = firstName(person.name);
@@ -125,13 +127,13 @@ export function CampaignLogCard({ person }: { person: Person }) {
       icon={<History aria-hidden="true" className="size-4 text-primary" />}
       title={
         <>
-          Adventure log <span className="font-normal text-muted-foreground">· {first}'s history</span>
+          {say("{AdventureLog}")}{" "}<span className="font-normal text-muted-foreground">· {first}'s history</span>
         </>
       }
       summary={
         all.length === 0
           ? "Nothing logged yet."
-          : `${perf ? `This ${perf.name} period` : "Last 90 days"}: ${rs.duels === 1 ? "1 duel" : `${rs.duels} duels`}, ${rs.recognitions === 1 ? "1 recognition" : `${rs.recognitions} recognitions`}. ${all.length === 1 ? "1 entry" : `${all.length} entries`} in all.`
+          : `${perf ? `This ${perf.name} period` : "Last 90 days"}: ${say(rs.duels === 1 ? "1 {duel}" : `${rs.duels} {duels}`)}, ${rs.recognitions === 1 ? "1 recognition" : `${rs.recognitions} recognitions`}. ${all.length === 1 ? "1 entry" : `${all.length} entries`} in all.`
       }
     >
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
@@ -160,7 +162,7 @@ export function CampaignLogCard({ person }: { person: Person }) {
       )}
       <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4" aria-label="In this period">
         <div className="rounded-lg border p-2">
-          <dt className="text-xs text-muted-foreground">Duels (1:1s) logged</dt>
+          <dt className="text-xs text-muted-foreground">{say("{Duels+} logged")}</dt>
           <dd className="text-lg font-bold tabular-nums">{sum.duels}</dd>
         </div>
         {circlesOfImpact().map((c) => (
@@ -173,9 +175,9 @@ export function CampaignLogCard({ person }: { person: Person }) {
         ))}
       </dl>
       {items.length === 0 ? (
-        <p className="mt-3 text-sm">Nothing logged for {first} in this period yet. Duel notes, recognition, and path, readiness and quest changes show up here.</p>
+        <p className="mt-3 text-sm">Nothing logged for {first} {say("in this period yet. {Duel} notes, recognition, and path, readiness and {quest} changes show up here.")}</p>
       ) : (
-        <ol className="mt-3 space-y-1.5 text-sm" aria-label="Adventure log entries">
+        <ol className="mt-3 space-y-1.5 text-sm" aria-label={say("{AdventureLog} entries")}>
           {items.slice(0, 40).map((i, n) => (
             <li key={`${i.date}-${i.kind}-${n}`} className="grid grid-cols-[6rem_9rem_1fr] gap-2">
               <span className="text-muted-foreground tabular-nums">{formatDate(i.date, "MMM d, yyyy")}</span>
@@ -330,11 +332,11 @@ export function ConnectSeasonCard({ people, pairings }: { people: Person[]; pair
       </div>
       <div className="mt-3 overflow-x-auto">
         <table className="w-full text-sm">
-          <caption className="sr-only">{perf.name} prep for each crawler this period</caption>
+          <caption className="sr-only">{perf.name} {say("prep for each {crawler} this period")}</caption>
           <thead>
             <tr className="border-b text-left text-xs text-muted-foreground">
-              <th scope="col" className="py-1.5 pr-3 font-medium">Crawler</th>
-              <th scope="col" className="py-1.5 pr-3 font-medium">Duels</th>
+              <th scope="col" className="py-1.5 pr-3 font-medium">{say("{Crawler}")}</th>
+              <th scope="col" className="py-1.5 pr-3 font-medium">{say("{Duels}")}</th>
               {circlesOfImpact().map((c) => (
                 <th key={c.id} scope="col" className="py-1.5 pr-3 font-medium" title={c.label}>
                   {c.game}

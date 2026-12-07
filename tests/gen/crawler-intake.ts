@@ -9,6 +9,8 @@ import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { ROSTER_PATH, THEME_DOMAIN } from "@/lib/roster";
 import { upsertProfile } from "@/lib/roster-write";
 import { LENGTHS, THEMES, done, ok, shuffle } from "./lib/shapes";
+import { DUNGEON, PLAIN, runOnSkin } from "@/lib/skin";
+import { ISSUE_MESSAGES } from "@/lib/ingest";
 
 // run.sh runs suites from tests/gen; the e2e fixtures are invented reports.
 const FX = path.resolve(process.cwd(), "../e2e/fixtures");
@@ -142,7 +144,7 @@ const names = (v: { themes: { theme: string }[] }) => v.themes.map((t) => t.them
   ok(iv.tone === "failed" && iv.askGestalt && iv.alternatives, "image: Ask Gestalt plus paste or by hand");
   ok(iv.messages.length > 0 && iv.messages.every((m) => !/team/i.test(m.text)), "image: message never says team");
   ok(/"errorClass": "image"/.test(I.importDetails(png)) && !/PNG|Kim/.test(I.importDetails(png)), "image: details name the class, nothing else");
-  ok(I.IMAGE_ASK === "Add this crawler's strengths from the image I'm attaching", "image: what Gestalt is asked");
+  ok(I.imageAsk() === "Add this crawler's strengths from the image I'm attaching", "image: what Gestalt is asked");
 
   const prot = await pdf("protected-label.pdf");
   const pr = I.intakeView(I.afterImport(draft({}), prot, ""), CTX).issue!;
@@ -190,5 +192,18 @@ const names = (v: { themes: { theme: string }[] }) => v.themes.map((t) => t.them
 /* ---------- Save errors ---------- */
 ok(I.saveError(new Error("boom")) === "Couldn't save to OneDrive for Business. Try again.", "generic save error");
 ok(/blocked by your organization's data policy/.test(I.saveError({ status: 442 })), "policy block named");
+
+// On Plain, what the intake says uses Plain's words.
+runOnSkin(PLAIN);
+{
+  const d = draft({ name: "Avery Brooks", text: TOP5.join(", ") });
+  ok(I.intakeView(d, CTX).consentLabel === "Avery agreed to share these results with the org", "Plain: consent");
+  ok(I.intakeView({ ...d, consent: true }, CTX).saveLabel === "Add to org", "Plain: Add to org");
+  ok(I.intakeView({ ...d, consent: true }, { ...CTX, guild: TAG }).saveLabel === "Add to group", "Plain: Add to group");
+  ok(I.imageAsk() === "Add this person's strengths from the image I'm attaching", "Plain: what Gestalt is asked");
+  ok(ISSUE_MESSAGES.image.includes("ask it to add this person's strengths"), "Plain: the image message");
+}
+runOnSkin(DUNGEON);
+ok(ISSUE_MESSAGES.image.includes("ask it to add this crawler's strengths"), "back on Dungeon: the image message");
 
 done("crawler-intake");

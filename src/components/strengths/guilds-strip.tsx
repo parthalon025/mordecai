@@ -6,6 +6,7 @@ import { DomainDot } from "@/components/strengths/primitives";
 import { useSharedGuilds } from "@/hooks/use-guilds";
 import { DOMAINS, domainCounts, type Domain, type Roster } from "@/lib/roster";
 import { useAppStore } from "@/lib/store";
+import { say } from "@/lib/skin";
 
 function leadDomain(roster: Roster, members: string[]): Domain | null {
   const people = roster.people.filter((p) => members.includes(p.name));
@@ -25,18 +26,18 @@ export function GuildsStrip({ roster }: { roster: Roster }) {
     <section aria-labelledby="guilds-strip-heading" className="rounded-xl border bg-card p-4" data-pdf-exclude>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="guilds-strip-heading" className="text-base font-semibold">
-          Guilds <span className="font-normal text-muted-foreground">· {guilds.length}</span>
+          {say("{Guilds}")}{" "}<span className="font-normal text-muted-foreground">· {guilds.length}</span>
         </h2>
         <Button asChild size="sm" variant="ghost">
           <Link to="/guilds">
-            {guilds.length ? "Manage guilds" : "Form a guild"}
+            {guilds.length ? say("Manage {guilds}") : say("Form {a guild}")}
             <ArrowRight aria-hidden="true" className="size-4" />
           </Link>
         </Button>
       </div>
       {guilds.length === 0 ? (
         <p className="mt-1 text-sm text-muted-foreground">
-          Group crawlers by account, pod or project, or switch on your whole organization to get a guild for each of your leads.
+          {say("Group {crawlers} by account, pod or project, or switch on your whole organization to get {a guild} for each of your leads.")}
           <Link to="/guilds" className="ml-1 inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline">
             <Plus aria-hidden="true" className="size-3.5" />
             Form one

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useScope } from "@/hooks/use-guilds";
 import { useRoster } from "@/hooks/use-team-data";
+import { say } from "@/lib/skin";
 
 const WHOLE = "__party";
 
@@ -33,7 +34,7 @@ export function GuildScopeBar() {
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value={WHOLE}>Whole party · {roster.data.people.length}</SelectItem>
+          <SelectItem value={WHOLE}>{say("Whole {party} ·")}{" "}{roster.data.people.length}</SelectItem>
           {org.length > 0 && (
             <SelectGroup>
               <SelectLabel>From your org chart</SelectLabel>
@@ -49,7 +50,7 @@ export function GuildScopeBar() {
           )}
           {tags.length > 0 && (
             <SelectGroup>
-              <SelectLabel>Your guilds</SelectLabel>
+              <SelectLabel>{say("Your {guilds}")}</SelectLabel>
               {tags.map((g) => (
                 <SelectItem key={g.key} value={g.key}>
                   <span className="flex items-center gap-2">
@@ -70,12 +71,12 @@ export function GuildScopeBar() {
           </span>
           <Button size="sm" variant="ghost" onClick={() => setScopeKey("")}>
             <X aria-hidden="true" className="size-4" />
-            Back to whole party
+            {say("Back to whole {party}")}
           </Button>
         </>
       ) : (
         <Link to="/guilds" className="text-sm text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-          Manage guilds
+          {say("Manage {guilds}")}
         </Link>
       )}
     </div>

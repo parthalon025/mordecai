@@ -8,6 +8,7 @@ import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, isPartialProfile, type 
 import { COMPANY_MODEL, SHOWN_FIRST, type Principle } from "@/lib/company-model";
 import { principleShares } from "@/lib/leadership";
 import { PRINCIPLE_DOT, partyPractices } from "@/lib/practices";
+import { PLAIN, say } from "@/lib/skin";
 
 /** Natural themes (Top 5) and the "top 10" window the common-strengths table counts. */
 export const TOP_FIVE = 5;
@@ -57,7 +58,7 @@ export interface MemberGroup {
 export function guildGroups(people: Person[], guilds: Guild[]): MemberGroup[] {
   return [
     ...guilds.map((g) => ({ key: g.key, guild: g as Guild | null, label: g.name, members: people.filter((p) => g.members.includes(p.name)) })),
-    { key: "none", guild: null, label: "Not in a guild", members: people.filter((p) => !guilds.some((g) => g.members.includes(p.name))) },
+    { key: "none", guild: null, label: say("Not in {a guild}"), members: people.filter((p) => !guilds.some((g) => g.members.includes(p.name))) },
   ].filter((grp) => grp.members.length > 0);
 }
 
@@ -67,8 +68,8 @@ export function memberGuilds(guilds: Guild[]) {
   return {
     shown: guilds.slice(0, BADGES_SHOWN),
     more: Math.max(0, guilds.length - BADGES_SHOWN),
-    title: `Guilds: ${names}`,
-    srText: `(${guilds.length === 1 ? "guild" : "guilds"}: ${names})`,
+    title: `${say("{Guilds}")}: ${names}`,
+    srText: `(${say(guilds.length === 1 ? "{guild}" : "{guilds}")}: ${names})`,
   };
 }
 
@@ -127,7 +128,7 @@ export function questLog(plans: DevelopmentPlan[], people: Person[]): QuestGroup
     .sort((a, b) => (a[0] === "" ? 1 : b[0] === "" ? -1 : a[0].localeCompare(b[0])))
     .map(([keyResult, ps]) => {
       const done = ps.filter((x) => x.status === "done").length;
-      return { keyResult, plans: ps, done, doneLabel: `${done} of ${ps.length} quests done` };
+      return { keyResult, plans: ps, done, doneLabel: `${done} of ${ps.length} ${say("{quests}")} done` };
     });
 }
 
@@ -170,7 +171,7 @@ export function partyCoverage(people: Person[], team: DirectoryTeam | null, guil
           ? "your whole organization"
           : team.source === "reports"
             ? "your direct reports"
-            : `${team.ownerName}'s party`,
+            : `${team.ownerName}'s ${say("{party}")}`,
     members,
     covered,
     missing,
@@ -190,7 +191,7 @@ export interface DraftEmail {
 export function recruitEmail(missing: number, signOff: string): DraftEmail {
   return {
     label: `Recruit ${missing}`,
-    title: "Recruit crawlers to share their strengths",
+    title: say("Recruit {crawlers} to share their strengths"),
     description: `${count(missing, "person", "people")} without a profile · sent from your Outlook`,
     subject: "Please share your CliftonStrengths results",
     // wording-ok: email to other people
@@ -223,9 +224,9 @@ export function askAll34Email(partial: number, mail: number, signOff: string): D
   return {
     label: `Ask ${mail} for All 34`,
     title: "Ask for the full CliftonStrengths 34",
-    description: `${partial} ${partial === 1 ? "crawler has" : "crawlers have"} only part of their ranking · sent from your Outlook`,
+    description: `${partial} ${say(partial === 1 ? "{crawler} has" : "{crawlers} have")} only part of their ranking · sent from your Outlook`,
     subject: "Could you share your full CliftonStrengths 34?",
-    note: `Hi all,\n\nThanks for sharing your top themes. If you have your full CliftonStrengths 34 report (or can take it), I'd love to add it so I can match partners and quests more precisely.\n\n${signOff}`,
+    note: `Hi all,\n\nThanks for sharing your top themes. If you have your full CliftonStrengths 34 report (or can take it), I'd love to add it so I can match partners and ${say("{quests}", PLAIN)} more precisely.\n\n${signOff}`,
   };
 }
 
@@ -243,14 +244,15 @@ export function partyMail(people: Person[], resolvedOf: (name: string) => Resolu
 
 export function overviewEmail(people: Person[], guild: Guild | undefined, signOff: string): DraftEmail & { fileName: string } {
   return {
-    label: guild ? "Email guild" : "Email party",
-    title: guild ? `Email the ${guild.name} overview` : "Email the party overview",
+    label: say(guild ? "Email {guild}" : "Email {party}"),
+    title: guild ? `Email the ${guild.name} overview` : say("Email the {party} overview"),
     description: `${count(people.length, "profile", "profiles")} · sent from your Outlook`,
     // wording-ok: email to other people
     subject: guild ? `${guild.name}: our CliftonStrengths overview` : "Our team's CliftonStrengths overview",
     // wording-ok: email to other people
     note: `Hi team,\n\nHere's a snapshot of our strengths as a team: where we're strongest, where we complement each other, and where we can lean on partners.\n\n${signOff}`,
-    fileName: guild ? `Mordecai ${guild.name} overview` : "Mordecai party overview",
+    // A download leaves the app, so it is named in plain words.
+    fileName: guild ? `Mordecai ${guild.name} overview` : say("Mordecai {party} overview", PLAIN),
   };
 }
 

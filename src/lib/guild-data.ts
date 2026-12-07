@@ -19,7 +19,7 @@ import {
 } from "@/lib/guilds";
 import type { TeamSettings } from "@/lib/insights-store";
 import type { Person } from "@/lib/roster";
-import { word } from "@/lib/skin";
+import { word, say } from "@/lib/skin";
 
 // Guilds behind the guild hooks: the list over the roster, when it is still
 // loading, the wording and stage for what is in view, and every Guild write
@@ -70,7 +70,7 @@ export function scopeTerms(guild: Guild | undefined) {
 export function scopeStage(guild: Guild | undefined, settings: Lookup<TeamSettings>): { stage: TeamStage | ""; label: string; loaded: boolean } {
   return {
     stage: guild ? guild.stage : (settings.data?.stage ?? ""),
-    label: guild ? "Guild stage" : "Party stage",
+    label: guild ? say("{Guild} stage") : say("{Party} stage"),
     loaded: guild ? true : settings.isSuccess,
   };
 }

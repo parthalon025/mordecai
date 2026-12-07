@@ -1,5 +1,6 @@
 import { isStatus404, mutateFile } from "@/lib/drive";
 import { ROSTER_PATH, parseJsonPayload, type Domain, type RankedTheme } from "@/lib/roster";
+import { say } from "@/lib/skin";
 
 // Writes the roster file the same way Gestalt (the agent) does:
 // a single JSON object with "people" and "pairingHistory". Every change
@@ -97,7 +98,7 @@ export function updateAlliance(
       if (patch.checkIn === "") delete next.checkIn;
       return next;
     });
-    if (!found) throw new Error("That alliance is no longer in the roster. Refresh and try again.");
+    if (!found) throw new Error(say("That {alliance} is no longer in the roster. Refresh and try again."));
     return { ...r, pairingHistory };
   });
 }

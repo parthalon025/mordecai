@@ -39,6 +39,7 @@ import { Disclosure } from "@/components/strengths/disclosure";
 import { revealSection } from "@/lib/disclosure";
 import { useBossSignals } from "@/hooks/use-boss-insights";
 import { bossWeekItems } from "@/lib/boss-integrations";
+import { say } from "@/lib/skin";
 
 const KIND_ICON: Record<WeekKind, LucideIcon> = {
   "quest-overdue": AlarmClock,
@@ -158,7 +159,7 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
       }
       summary={loading ? "Checking what needs you…" : items.length === 0 ? "All clear. Nothing needs you this week." : `Next: ${items[0]!.title}`}
     >
-      <p className="mt-0.5 text-sm text-muted-foreground">What needs you, from your quests, alliances, duel (1:1) notes and recognition.</p>
+      <p className="mt-0.5 text-sm text-muted-foreground">{say("What needs you, from your {quests}, {alliances}, {duel+} notes and recognition.")}</p>
       {loading ? (
         <div className="mt-3 space-y-2">
           <Skeleton className="h-10 w-full" />
@@ -169,6 +170,7 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
         <p className="mt-3 flex items-center gap-2 text-sm">
           <PartyPopper aria-hidden="true" className="size-4 text-primary" />
           All clear. Nothing needs you this week.
+          {/* wording-ok: a FunLine shows only with Dungeon extras on */}
           <FunLine inline className="font-mono text-xs text-muted-foreground">The dungeon is quiet… too quiet.</FunLine>
         </p>
       ) : (

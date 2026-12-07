@@ -12,6 +12,7 @@ import { pairInsights } from "@/lib/partners";
 import type { Resolution } from "@/lib/directory";
 import type { QuestDraft } from "@/lib/store";
 import { domainCounts, firstName, isPartialProfile, type Domain, type Person, type RankedTheme, type Roster } from "@/lib/roster";
+import { PLAIN, onSkin, say } from "@/lib/skin";
 
 /** Signature themes: the natural Top 5. */
 export const SIGNATURE = 5;
@@ -64,7 +65,7 @@ export function askAll34Email(person: Person, signOff: string): DraftEmail {
     title: `Ask ${first} for their full 34`,
     description: `${person.name} has ${person.themes.length} of 34 themes · sent from your Outlook`,
     subject: "Could you share your full CliftonStrengths 34?",
-    note: `Hi ${first},\n\nThanks for sharing your Top ${person.themes.length}. If you have your full CliftonStrengths 34 report (or can take it), I'd love to add it so I can match partners and quests more precisely.\n\n${signOff}`,
+    note: `Hi ${first},\n\nThanks for sharing your Top ${person.themes.length}. If you have your full CliftonStrengths 34 report (or can take it), I'd love to add it so I can match partners and ${say("{quests}", PLAIN)} more precisely.\n\n${signOff}`,
   };
 }
 
@@ -73,7 +74,7 @@ export function summaryEmail(person: Person, signOff: string): DraftEmail & { la
   const first = firstName(person.name);
   return {
     label: `Email ${first}`,
-    title: `Email ${first} their summary (character sheet)`,
+    title: say(`Email ${first} their summary ({characterSheet})`),
     description: `${person.name} · sent from your Outlook`,
     subject: `${first}, your CliftonStrengths development summary`,
     // wording-ok: email to other people
@@ -81,16 +82,16 @@ export function summaryEmail(person: Person, signOff: string): DraftEmail & { la
   };
 }
 
-/** Their own character sheet, in plain words: how they lead, how their top themes work together, partnerships. */
+/** Their own character sheet, in plain words whatever the Skin (it leaves the app): how they lead, how their top themes work together, partnerships. */
 export function sheetExtras(person: Person, roster: Roster, path: { label: string; detail: string } | null): SheetExtras {
-  return {
+  return onSkin(PLAIN, () => ({
     practices: naturalLeadership(person, 3).map((f) => leadWithThemes(f)),
     synergies: synergies(person).map((x) => ({ pair: `${x.a} + ${x.b}`, text: x.best })),
     alliances: roster.pairingHistory
       .filter((h) => h.status === "active" && h.names.includes(person.name))
       .map((h) => `${h.names.filter((n) => n !== person.name).join(" and ")}${h.date ? `, since ${formatDate(h.date, "MMMM yyyy")}` : ""}`),
     ...(path ? { path: { label: path.label, detail: path.detail } } : {}),
-  };
+  }));
 }
 
 /* ---------- Lead them ---------- */
@@ -156,7 +157,7 @@ export function leadershipView(person: Person): LeadershipView {
 
 export function removeConfirm(person: Person) {
   return {
-    title: `Remove ${person.name} from the party?`,
+    title: say(`Remove ${person.name} from the {party}?`),
     description: "Their profile leaves the roster and future pairing suggestions. Past pairings stay in the history.",
   };
 }

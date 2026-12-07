@@ -28,6 +28,28 @@
     {
       "word": "thinks",
       "use": "reads situations"
+    },
+    {
+      "word": "party|parties|guild|guilds|crawler|crawlers|quest|quests|alliance|alliances|campaign|campaigns|duel|duels|battle|battles|adventure log|character sheet|character sheets|loot|loot box|loot boxes|synergy|synergies|buff|buffs|debuff|debuffs|combo move|combo moves|co-op|rarity|rarities|the system|dungeon|dungeon extras|boss room|boss rooms|raid|raids|bestiary|matchup|matchups|loadout|loadouts|encounters",
+      "use": "the Skin's word: say(\"{party}\") or word(\"party\") (src/lib/skin.ts)",
+      "files": [
+        "src/lib/party-overview.ts", "src/lib/loot.ts", "src/lib/loot-claim.ts", "src/lib/crawler-sheet.ts", "src/lib/manager-notes-view.ts",
+        "src/lib/guild-data.ts", "src/lib/guilds.ts", "src/lib/party-data.ts", "src/lib/crawler-intake.ts", "src/lib/campaign-log.ts",
+        "src/lib/paths.ts", "src/lib/knowledge.ts", "src/lib/development.ts", "src/lib/features.ts", "src/lib/versions.ts",
+        "src/lib/handbook-content.ts", "src/lib/this-week.ts", "src/lib/roster-write.ts", "src/lib/ingest/", "src/lib/directory-team.ts", "src/lib/theme-guide.ts",
+        "src/pages/guilds.tsx", "src/pages/partnerships.tsx", "src/pages/person.tsx", "src/pages/handbook.tsx", "src/pages/home.tsx",
+        "src/pages/handoff.tsx", "src/pages/not-found.tsx",
+        "src/components/app-shell.tsx", "src/components/states.tsx",
+        "src/components/strengths/intake-wizard.tsx", "src/components/strengths/person-insights.tsx", "src/components/strengths/loot-card.tsx",
+        "src/components/strengths/crawler-depth.tsx", "src/components/strengths/with-roster.tsx", "src/components/strengths/path-card.tsx",
+        "src/components/strengths/agent-panel.tsx", "src/components/strengths/person-guilds.tsx", "src/components/strengths/person-notes.tsx",
+        "src/components/strengths/site-footer.tsx", "src/components/strengths/guild-scope.tsx", "src/components/strengths/team-insights.tsx",
+        "src/components/strengths/guilds-strip.tsx", "src/components/strengths/primitives.tsx", "src/components/strengths/private.tsx",
+        "src/components/strengths/guild-badge.tsx", "src/components/strengths/profile-dialog.tsx", "src/components/strengths/checkin-calendar.tsx",
+        "src/components/strengths/whats-new.tsx", "src/components/strengths/this-week.tsx", "src/components/strengths/theme-map.tsx",
+        "src/components/strengths/rank-fixer.tsx", "src/components/strengths/disclosure.tsx", "src/components/strengths/share-actions.tsx",
+        "src/components/strengths/strength-wheel.tsx", "src/components/strengths/guilds-provider.tsx", "src/components/strengths/deferred.tsx"
+      ]
     }
   ],
   "allow": [
@@ -38,7 +60,11 @@
     "[\\w/-]*team[\\w-]*\\.(json|csv|xlsx|md)",
     "^[\\w./-]+$",
     "teams\\.microsoft\\.com",
-    "\\bin Teams\\b"
+    "\\bin Teams\\b",
+    "\\{(?:[Aa] )?[A-Za-z][A-Za-z0-9]*\\+?(?: [a-z][a-z-]*)*\\}",
+    "^/[\\w/?=#&.-]*$",
+    "^#[\\w-]+$",
+    "[\\w-]+\\.(json|md|csv|xlsx|pdf)\\b"
   ],
   "skipFiles": [
     "src/generated/",
