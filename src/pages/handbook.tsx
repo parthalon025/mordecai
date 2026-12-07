@@ -14,7 +14,7 @@ import { SHOWN_FIRST } from "@/lib/company-model";
 import { APP_VERSION, RELEASES, formatVersion } from "@/lib/versions";
 import { formatDate } from "@/lib/development";
 import { Disclosure, DisclosureControls } from "@/components/strengths/disclosure";
-import { fill } from "@/lib/skin";
+import { fill, productName } from "@/lib/skin";
 import { useSkin } from "@/components/strengths/skin-frame";
 
 // The player's handbook: one picture of how CliftonStrengths, Microsoft's
@@ -53,7 +53,7 @@ function GestaltRulebook() {
         Rulebook for Gestalt
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Gestalt, your Copilot Studio agent, reads this rulebook from your OneDrive so it speaks the same rules and knows every feature. Mordecai saves it
+        Gestalt, your Copilot Studio agent, reads this rulebook from your OneDrive so it speaks the same rules and knows every feature. {productName()} saves it
         next to the roster automatically whenever its rules or features change. Save it yourself any time, or copy it to paste somewhere else.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
@@ -88,7 +88,7 @@ function VersionHistory() {
       summary={`${RELEASES.length} versions. Latest: ${formatVersion(RELEASES[0]!.version)} · ${RELEASES[0]!.name}.`}
     >
       <p className="mt-1 text-sm text-muted-foreground">
-        A new version number means new features. When you open Mordecai after an update, What's new shows everything since the version you last used.
+        A new version number means new features. When you open {productName()} after an update, What's new shows everything since the version you last used.
       </p>
       <ol className="mt-3 space-y-2">
         {RELEASES.map((r, i) => (
@@ -135,8 +135,8 @@ export function HandbookPage() {
         <div>
           <h1 className="text-xl font-black tracking-[0.12em] uppercase">Player's handbook</h1>
           <p className="text-sm text-muted-foreground">
-            {/* wording-ok: the Dungeon Skin names its game layer; other Skins name Mordecai */}
-            How CliftonStrengths, your company's leadership principles and {skin.flourishes ? "the dungeon" : "Mordecai"} fit together, in one picture.
+            {/* wording-ok: the Dungeon Skin names its game layer; other Skins name the product */}
+            How CliftonStrengths, your company's leadership principles and {skin.flourishes ? "the dungeon" : skin.product} fit together, in one picture.
           </p>
         </div>
       </div>
@@ -187,7 +187,7 @@ export function HandbookPage() {
               </p>
               <div>
                 <p className="text-sm">{l.items.join(" · ")}</p>
-                <p className="text-xs text-muted-foreground">In Mordecai: {l.where}</p>
+                <p className="text-xs text-muted-foreground">In {productName()}: {l.where}</p>
               </div>
             </li>
           ))}
@@ -214,7 +214,7 @@ export function HandbookPage() {
                 ))}
               </ul>
               <p className="mt-1 text-xs text-muted-foreground">
-                {fill("In Mordecai: each practice is matched to the CliftonStrengths themes that tend to carry it, so it shows up as proficiencies, {party} composition, {alliance:many} and the handoff guide.")}
+                {fill("In {product}: each practice is matched to the CliftonStrengths themes that tend to carry it, so it shows up as proficiencies, {party} composition, {alliance:many} and the handoff guide.")}
               </p>
             </div>
           </li>
@@ -236,7 +236,7 @@ export function HandbookPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="mt-1 text-xs text-muted-foreground">{fill("In Mordecai: Lead this week, Lead on each {crawler}, and Your leadership.")}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{fill("In {product}: Lead this week, Lead on each {crawler}, and Your leadership.")}</p>
               </div>
             </li>
           )}

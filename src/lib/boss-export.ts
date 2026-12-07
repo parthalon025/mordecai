@@ -67,7 +67,7 @@ export interface PrivateInput {
   includeWhy?: boolean;
 }
 
-export { WHY_EXPORT_NOTE } from "@/lib/boss-why";
+export { whyExportNote } from "@/lib/boss-why";
 
 export function privateWorkbook(i: PrivateInput, share: XLSX.WorkBook): XLSX.WorkBook {
   const wb = XLSX.utils.book_new();

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useChooseSkin, useCompany } from "@/hooks/use-company";
-import { activeSkin, subscribeSkin, type IconName, type Look, type Skin } from "@/lib/skin";
+import { activeSkin, productName, subscribeSkin, type IconName, type Look, type Skin } from "@/lib/skin";
 
 // The Skin on screen: its look on the page, its words in every screen below, and the picker.
 
@@ -58,7 +58,7 @@ export function SkinPicker() {
         disabled={choose.isPending}
         onChange={(e) =>
           choose.mutate(e.target.value, {
-            onError: () => toast.error("Mordecai couldn't save your Skin to OneDrive. Try again in a moment."),
+            onError: () => toast.error(`${productName()} couldn't save your Skin to OneDrive. Try again in a moment.`),
           })
         }
       >

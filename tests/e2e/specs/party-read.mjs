@@ -78,7 +78,7 @@ const S = says(skin);
 const ex = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/examples/example-raid-escalation-x1.0.json"), "utf8"));
 let r;
 
-await step("Party read: Export Party read saves a totals-only packet with no names, Crawler IDs or why text", async () => {
+await step("Party read: Export Party read saves a totals-only packet with no names, Adventurer IDs or why text", async () => {
   r = await openSession(open, `boss/${ID}`);
   if (!r) r = await openSession(open, `boss/${ID}`);
   const { app, page } = r;
@@ -90,7 +90,7 @@ await step("Party read: Export Party read saves a totals-only packet with no nam
   const text = fs.readFileSync(f, "utf8");
   const p = JSON.parse(text);
   check(p.format === "mordecai.partyread/1" && /^party-read-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename()), `a mordecai.partyread/1 file (${dl.suggestedFilename()})`);
-  check(leaks(text).length === 0, `no names, Crawler IDs, why or debrief text: ${leaks(text)}`);
+  check(leaks(text).length === 0, `no names, Adventurer IDs, why or debrief text: ${leaks(text)}`);
   check(p.session.voterCount === 8 && p.moves.length === 2, "the packet is built from the Session on screen (8 voters, 2 moves)");
   check(await panel.getByRole("status").filter({ hasText: "Totals only" }).count() > 0, "the export is announced politely");
   await shot(page, "party-read-1280");
@@ -153,7 +153,7 @@ await step("Party read: the panel works at 390 and 900 px with keyboard labels",
   await s.ctx.close();
 });
 
-await step("Duel prep: suggests a Crawler's next vignette from the library by a local rule", async () => {
+await step("Duel prep: suggests an Adventurer's next vignette from the library by a local rule", async () => {
   if (r) await r.ctx.close();
   const s = await openSession(open, "people/Avery%20Brooks");
   const { app, page } = s;

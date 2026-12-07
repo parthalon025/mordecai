@@ -118,6 +118,47 @@ for (const [text, word] of [
   r = run({ "src/components/strengths/anything.tsx": `export const X = () => <p>${text}</p>;\n` });
   ok(r.code === 1 && r.out.includes(`"${word}"`), `"${word}" is flagged (${r.out.trim()})`);
 }
+// The book's names (the product's old name, the System, Crawler, the Bronze to Legendary grades) are flagged in
+// every file, the Skin word lists included: no Skin uses them. Their saved ids and file names pass.
+for (const [rel, text, word] of [
+  ["src/components/app-shell.tsx", "export const X = () => <span>Mordecai</span>;\n", "Mordecai"],
+  ["src/lib/anything.ts", 'export const t = "Mordecai couldn\'t reach SharePoint.";\n', "Mordecai"],
+  ["src/lib/skins/dungeon.ts", 'export const W = { crawler: { one: "Crawler", many: "Crawlers" } };\n', "Crawler"],
+  ["src/lib/skins/dungeon-flourishes.ts", 'export const l = ["The System is TREMBLING!"];\n', "The System"],
+  ["src/lib/skins/dungeon.ts", 'export const r = { legendary: "Legendary", bronze: "Bronze" };\n', "Legendary"],
+  ["src/lib/skins/dungeon-flourishes.ts", 'export const l = ["A GOLD BOX! {item}."];\n', "GOLD"],
+  ["src/components/strengths/site-footer.tsx", "export const X = () => <p>A nod to Dungeon Crawler Carl</p>;\n", "Dungeon Crawler Carl"],
+]) {
+  r = run({ [rel]: text });
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `the book's "${word}" in ${rel} is flagged (${r.out.trim()})`);
+}
+r = run({
+  "src/lib/anything.ts": [
+    'export const ids = ["crawler", "legendary", "gold", "first-crawler"];',
+    'export const file = "/Team Strengths Tracker/mordecai-rulebook.md";',
+    'export const format = "mordecai.raid/1";',
+    'export const key = "mordecai.fun";',
+    'export const site = "https://contoso.sharepoint.com/sites/mordecai";',
+    'export const agent = "Default_Gestalt_for_Mordecail_62f4d9";',
+    'export const t = "the customer\'s billing system";',
+    "",
+  ].join("\n"),
+});
+ok(r.code === 0, `the book's names as saved ids, file names and format ids pass (${r.out.trim()})`);
+// A wording-ok comment doesn't let a book name onto the screen: no Skin's story names the book.
+r = run({
+  "src/components/strengths/site-footer.tsx": [
+    "export const X = () => (",
+    "  <p>",
+    "    {/* wording-ok: the Dungeon Skin's own story */}",
+    "    The dungeon theme is a nod to <span>Dungeon Crawler Carl</span>.",
+    "  </p>",
+    ");",
+    "",
+  ].join("\n"),
+});
+ok(r.code === 1 && r.out.includes('"Dungeon Crawler Carl"'), `wording-ok doesn't waive a book name (${r.out.trim()})`);
+
 // The Microsoft 365 platform every company runs on is not Microsoft's Company model.
 r = run({
   "src/components/boss/forms.tsx": [

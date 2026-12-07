@@ -23,13 +23,13 @@ export const covers = [
 ];
 
 export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, OUT, HERE, LOAD_MS }) {
-await step("Add crawler: import a Gallup report PDF", async () => {
+await step("Add adventurer: import a Gallup report PDF", async () => {
   const r = await open("?variant=raw");
   const { app, page } = r;
   const FX = path.join(HERE, "fixtures") + "/";
   await partyReady(app);
-  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
-  let dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await app.getByRole("button", { name: "Add adventurer", exact: true }).click();
+  let dlg = app.getByRole("dialog", { name: /Add an adventurer/ });
   await dlg.waitFor();
   // not a report
   await dlg.locator('input[type="file"]').setInputFiles(FX + "budget.pdf");
@@ -50,7 +50,7 @@ await step("Add crawler: import a Gallup report PDF", async () => {
   check(j && j.themes.map((t) => t.theme).join(",") === "Achiever,Relator,Focus,Learner,Arranger", `Top 5 order saved (${j && j.themes.map((t) => t.theme).join(",")})`);
   check(j && j.dominantDomain === "Executing", "dominant domain from the report");
   check(j && /^\d{4}-\d{2}-\d{2}$/.test(j.sharedWithConsent || ""), "consent date saved");
-  check(await app.getByText(/Shared with consent/).isVisible(), "consent shown on the crawler page");
+  check(await app.getByText(/Shared with consent/).isVisible(), "consent shown on the adventurer page");
   check(await app.getByText("Top 5 only").isVisible(), "Top 5 only badge");
   await app.getByRole("button", { name: "Ask for All 34" }).click();
   const a34 = app.getByRole("dialog", { name: /Ask Jordan for their full 34/ });
@@ -62,8 +62,8 @@ await step("Add crawler: import a Gallup report PDF", async () => {
   check(await cov.getByRole("button", { name: "Ask 1 for All 34" }).isVisible(), "Top 5-only group with bulk request");
   // All 34 report; typed name is kept, removing the file brings the manual box back
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
-  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
-  dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await app.getByRole("button", { name: "Add adventurer", exact: true }).click();
+  dlg = app.getByRole("dialog", { name: /Add an adventurer/ });
   await dlg.getByLabel("Name").fill("Samuel Okafor");
   await dlg.locator('input[type="file"]').setInputFiles(FX + "Okafor-Sam-ALL_34.pdf");
   await dlg.getByText(/34 themes found/).waitFor({ timeout: 20000 });
@@ -104,8 +104,8 @@ await step("Insights: report text, 1:1 prep, team insights, team stage", async (
   let st = await state(page);
   check(true, "team stage saved");
   // Import All 34 with personal sections
-  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
-  const dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await app.getByRole("button", { name: "Add adventurer", exact: true }).click();
+  const dlg = app.getByRole("dialog", { name: /Add an adventurer/ });
   await dlg.locator('input[type="file"]').setInputFiles(FX + "Okafor-Sam-ALL_34.pdf");
   await dlg.getByText(/personal insights for 2 themes/).waitFor({ timeout: 20000 });
   await dlg.getByLabel(/agreed to share these results/).click();
@@ -164,14 +164,14 @@ await step("You and them: manager in the roster", async () => {
   await r.ctx.close();
 });
 
-await step("Add crawler: an image upload points to Gestalt", async () => {
+await step("Add adventurer: an image upload points to Gestalt", async () => {
   const { app, page } = await open("?variant=raw");
   await partyReady(app);
   // 1x1 transparent PNG written outside the app folder
   const png = path.join(OUT, "report-picture.png");
   fs.writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"));
-  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
-  const dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await app.getByRole("button", { name: "Add adventurer", exact: true }).click();
+  const dlg = app.getByRole("dialog", { name: /Add an adventurer/ });
   await dlg.waitFor();
   await dlg.locator('input[type="file"]').setInputFiles(png);
   const alert = dlg.getByRole("alert");
@@ -183,12 +183,12 @@ await step("Add crawler: an image upload points to Gestalt", async () => {
   check(/"errorClass": "image"/.test(copied), "image: details name the class");
   check(!/iVBOR|PNG/.test(copied), "image: details hold no image content");
 });
-await step("Add crawler: import issues never dead-end", async () => {
+await step("Add adventurer: import issues never dead-end", async () => {
   const { app, page, ctx } = await open("?variant=raw");
   const FX = path.join(HERE, "fixtures") + "/";
   await partyReady(app);
-  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
-  const dlg = app.getByRole("dialog", { name: /Add a crawler/ });
+  await app.getByRole("button", { name: "Add adventurer", exact: true }).click();
+  const dlg = app.getByRole("dialog", { name: /Add an adventurer/ });
   await dlg.waitFor();
   // Sensitivity-labeled copy: plain message, the ways forward, never a hint to touch the label.
   await dlg.locator('input[type="file"]').setInputFiles(FX + "protected-label.pdf");
@@ -219,8 +219,8 @@ await step("Add crawler: import issues never dead-end", async () => {
   check(lee && lee.themes.map((t) => t.theme).join(",") === top5.join(","), "manual order saved");
   // Partial All 34: found ranks are kept, the manager places the missing ones.
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
-  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
-  const d2 = app.getByRole("dialog", { name: /Add a crawler/ });
+  await app.getByRole("button", { name: "Add adventurer", exact: true }).click();
+  const d2 = app.getByRole("dialog", { name: /Add an adventurer/ });
   await d2.locator('input[type="file"]').setInputFiles(FX + "Reyes-Ana-ALL_34.pdf");
   await d2.getByText(/32 of 34 ranks read/).waitFor({ timeout: 20000 });
   const f2 = d2.getByRole("group", { name: "Rank order" });
@@ -238,10 +238,10 @@ await step("Add crawler: import issues never dead-end", async () => {
   await ctx.close();
 });
 
-await step("Add crawler: typed themes are checked, not silently dropped", async () => {
+await step("Add adventurer: typed themes are checked, not silently dropped", async () => {
   const { app, page, ctx } = await open("?variant=raw");
   await partyReady(app);
-  await app.getByRole("button", { name: "Add crawler" }).click();
+  await app.getByRole("button", { name: "Add adventurer" }).click();
   const dlg = app.getByRole("dialog");
   await dlg.getByLabel("Name").fill("Robin Typo");
   await dlg.getByLabel(/Or type or paste themes/).fill("Achiever, Strategy, Focuss, Woo, banana, woo");

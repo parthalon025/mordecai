@@ -162,7 +162,7 @@ const FEATURE_TEXT: Feature[] = [
     what: "For the Company admin: the company file, which holds the company's leadership model and the Skins its Managers may use.",
     parts: [
       "Open it from its SharePoint location; edit Principles, Proficiencies, Themes, the optional parts and the allowed Skins.",
-      "Draft with Copilot: copy a brief holding your company's own leadership documents, paste Copilot's draft back, and review it here before saving. Mordecai calls no AI itself.",
+      "Draft with Copilot: copy a brief holding your company's own leadership documents, paste Copilot's draft back, and review it here before saving. {product} calls no AI itself.",
       "Every problem is listed in plain words as you edit, the same way every Manager's app checks the file when it loads. A file with problems is never saved.",
       "Save it back to SharePoint: Managers' apps use it from their next start.",
     ],
@@ -177,7 +177,7 @@ const FEATURE_TEXT: Feature[] = [
     page: "Ask Gestalt",
     path: "(button in the top bar)",
     what: "A chat with Gestalt inside the app, for questions, adding profiles and pairing {crawler:many}.",
-    parts: ["Pages can open it with a question already filled in, such as asking for {alliance:many}.", "After each reply, Mordecai checks for new {lootBox:many} from Gestalt."],
+    parts: ["Pages can open it with a question already filled in, such as asking for {alliance:many}.", "After each reply, {product} checks for new {lootBox:many} from Gestalt."],
   },
 ];
 
@@ -198,7 +198,7 @@ export interface DataFile {
 const DATA_FILE_TEXT: DataFile[] = [
   {
     name: "mordecai-rulebook.md",
-    holds: "This rulebook. Mordecai rewrites it whenever its rules or features change.",
+    holds: "This rulebook. {product} rewrites it whenever its rules or features change.",
     gestalt: "read",
     rule: "Read it at the start of every conversation. Never edit it.",
   },
@@ -233,7 +233,7 @@ const DATA_FILE_TEXT: DataFile[] = [
     name: "company-file.json",
     holds: "The last good copy of the company file: the company's leadership model, kept so the app starts when SharePoint can't be reached.",
     gestalt: "read",
-    rule: "Only Mordecai writes it. Never edit it.",
+    rule: "Only {product} writes it. Never edit it.",
   },
   {
     name: "gestalt-loot.json",
@@ -245,7 +245,7 @@ const DATA_FILE_TEXT: DataFile[] = [
     name: "loot-claims.json",
     holds: "The manager's decision on each {lootBox}: claimed or tossed, and when.",
     gestalt: "read",
-    rule: "Only Mordecai writes it. Use it to avoid repeating tossed suggestions.",
+    rule: "Only {product} writes it. Use it to avoid repeating tossed suggestions.",
   },
   {
     name: "manager-notes.json",

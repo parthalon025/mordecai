@@ -12,10 +12,21 @@ const alternatives = (list) => [...new Set(list)].sort(byLength).map(escape).joi
 // "lead the way", "support", "reference"), or whole inside a Plain word ("Stretch assignment"). Plain keeps them.
 const ORDINARY = new Set(["leader", "lead", "support", "reference", "stretch"]);
 // Ordinary English that is a dungeon word only with its capital, as a name: "the Merge", "Normal",
-// "The System", "the Guide path". "a merge", "the next level", "can flex" are plain English.
-const CAPITAL_ONLY = new Set(["the system", "flex", "normal", "merge", "level", "class", "path", "guide"]);
-/** The fiction's own words, which no glossary term names: the boss a Boss Room is named for, loot, the dungeon, a Legendary box. */
-const FICTION = ["boss", "dungeon", "loot", "vignette", "Legendary"];
+// "the Guide path". "a merge", "the next level", "can flex" are plain English.
+const CAPITAL_ONLY = new Set(["flex", "normal", "merge", "level", "class", "path", "guide"]);
+/** The fiction's own words, which no glossary term names: the boss a Boss Room is named for, loot, the dungeon, a box's grade (the Dungeon Skin's rarity labels but Treasure, which is ordinary English). */
+const FICTION = ["boss", "dungeon", "loot", "vignette", "Relic", "Curio", "Trinket"];
+
+// Names from the book the dungeon theme once nodded to, which no Skin uses: the product's old name, the
+// announcer, the people you lead, the box grades, the book itself. Grades and the announcer only as names
+// (with their capitals); the rest in any case. Saved ids ("crawler", "legendary") are lower-case ids, not names.
+const BOOK_ANY_CASE = /\b(Mordecai|Crawlers?|Dungeon Crawler Carl|Safe rooms?)\b/i;
+const BOOK_NAMED = /\b(the System|The System|THE SYSTEM|Legendary|LEGENDARY|Gold|GOLD|Silver|SILVER|Bronze|BRONZE|Platinum|PLATINUM|Celestial|CELESTIAL)\b/;
+
+/** A finder for the book's names: the first one in a text, or "" when there is none. */
+export function bookNameFinder() {
+  return (s) => BOOK_ANY_CASE.exec(s)?.[0] ?? BOOK_NAMED.exec(s)?.[0] ?? "";
+}
 
 /**
  * The dungeon words in GLOSSARY.md (its text, passed in): each term whose "Plain:" word is a different
@@ -38,8 +49,7 @@ export function dungeonWordFinder(glossary) {
   const anyCase = [...dungeon.filter((w) => !CAPITAL_ONLY.has(w.toLowerCase())), ...FICTION].flatMap(forms);
   const named = dungeon.filter((w) => CAPITAL_ONLY.has(w.toLowerCase())).flatMap((w) => forms(capital(w)));
   const any = new RegExp(`\\b(${alternatives(anyCase)})\\b`, "i");
-  // "the System" mid-sentence is the name too; "the system" is ordinary English.
-  const asName = new RegExp(`\\b(${alternatives(named)}|the System)\\b`);
+  const asName = new RegExp(`\\b(${alternatives(named)})\\b`);
   return (s) => any.exec(s)?.[0] ?? asName.exec(s)?.[0] ?? "";
 }
 

@@ -30,7 +30,7 @@ await step("Guilds: whole organization and org-chart guilds", async () => {
   await app.getByText("Badge saved").waitFor({ timeout: 15000 });
   check(JSON.parse((await state(page)).files["/Team Strengths Tracker/guilds.json"]).orgBadges["u-avery"] === "icon:skull", "org guild badge saved by lead");
   const navText = (await navLabels(app)).join(" ");
-  check(/Party Guilds Crawlers/.test(navText), "Guilds sits next to Party in the top bar");
+  check(/Party Guilds Adventurers/.test(navText), "Guilds sits next to Party in the top bar");
   // Coverage across the organization, grouped by lead
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
   const cov = app.locator("section", { has: app.getByRole("heading", { name: /^Level/ }) });
@@ -45,10 +45,10 @@ await step("Guilds: whole organization and org-chart guilds", async () => {
   check(await app.getByText(/Every page shows Avery Brooks's guild only/).isVisible(), "scope is clearly shown");
   check(await app.getByTestId("guild-backdrop").locator("svg").count() === 1, "icon badge shown faded behind an open guild");
   { const bannerTxt = await app.getByRole("banner").innerText().catch((e) => "ERR " + e.message.slice(0, 80)); const bodyTxt = await app.locator("body").innerText();
-    const idx = bodyTxt.indexOf("Mordecail");
-    check(/MORDECAI|Mordecai/.test(bannerTxt) && idx < 0, `app is called Mordecai on screen (banner: ${bannerTxt.slice(0, 40)} | ${idx >= 0 ? bodyTxt.slice(Math.max(0, idx - 40), idx + 30) : "no old name"})`); }
+    const idx = bodyTxt.search(/Mordecai/i);
+    check(/LANTERNKEEP|Lanternkeep/.test(bannerTxt) && idx < 0, `app is called Lanternkeep on screen (banner: ${bannerTxt.slice(0, 40)} | ${idx >= 0 ? bodyTxt.slice(Math.max(0, idx - 40), idx + 30) : "no old name"})`); }
   const hero = await app.locator("section", { has: app.getByRole("heading", { name: "Guild strengths" }) }).innerText().catch(() => "");
-  check(/Crawlers\s*2/.test(hero), "overview counts only the guild");
+  check(/Adventurers\s*2/.test(hero), "overview counts only the guild");
   check(/Guild members/.test(hero) && !/Party members/.test(hero), "says guild instead of party inside a guild");
   const navNow = (await navLabels(app)).join(" ");
   check(/^Guild Guilds/.test(navNow), `top menu says Guild while a guild is open (${navNow.replace(/\s+/g, " ").slice(0, 30)})`);
@@ -85,7 +85,7 @@ await step("Guilds: whole organization and org-chart guilds", async () => {
   await ctx.close();
 });
 
-await step("Guilds: form, open, add crawler into it, edit, delete", async () => {
+await step("Guilds: form, open, add adventurer into it, edit, delete", async () => {
   const { app, page, ctx } = await open("?variant=raw");
   await go(app, "Guilds");
   await app.getByRole("button", { name: "Form a guild" }).first().click();
@@ -102,7 +102,7 @@ await step("Guilds: form, open, add crawler into it, edit, delete", async () => 
   check(g.guilds[0].badge === "icon:crown", "badge icon saved");
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
   const strip = app.locator("section", { has: app.getByRole("heading", { name: /^Guilds/ }) });
-  await strip.getByRole("button", { name: /Open Contoso account, 2 crawlers/ }).waitFor({ timeout: 15000 });
+  await strip.getByRole("button", { name: /Open Contoso account, 2 adventurers/ }).waitFor({ timeout: 15000 });
   check(true, "guild listed on the party overview");
   await page.screenshot({ path: `${OUT}/42-guild-strip.png` });
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Guilds" }).click();
@@ -124,9 +124,9 @@ await step("Guilds: form, open, add crawler into it, edit, delete", async () => 
   await app.getByRole("link", { name: /Handoff guide/ }).click();
   await app.getByRole("heading", { name: "How to lead Contoso account" }).waitFor({ timeout: 15000 });
   check(true, "handoff guide for the guild");
-  // Add a crawler while the guild is open
+  // Add an adventurer while the guild is open
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Guild", exact: true }).click();
-  await app.getByRole("button", { name: "Add crawler" }).click();
+  await app.getByRole("button", { name: "Add adventurer" }).click();
   const add = app.getByRole("dialog");
   await add.getByLabel("Name").fill("Jordan Park");
   await add.getByLabel(/Or type or paste themes/).fill("Achiever, Relator, Focus, Learner, Arranger");
@@ -134,7 +134,7 @@ await step("Guilds: form, open, add crawler into it, edit, delete", async () => 
   await add.getByRole("button", { name: "Add to guild" }).click();
   await app.getByText(/also added to Contoso account/).waitFor({ timeout: 20000 });
   await waitFor(page, (s) => /Jordan Park/.test(s.files["/Team Strengths Tracker/guilds.json"] || ""), "joined the open guild");
-  check(true, "new crawler joins the open guild");
+  check(true, "new adventurer joins the open guild");
   // Person page chips + new guild from the person
   await app.getByRole("heading", { name: "Jordan Park", level: 1 }).waitFor({ timeout: LOAD_MS });
   check(await app.getByText("Contoso account", { exact: true }).first().isVisible(), "guild chip on the person");

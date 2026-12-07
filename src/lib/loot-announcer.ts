@@ -1,8 +1,8 @@
 import { firstName } from "@/lib/roster";
 import type { LootBox } from "@/lib/loot";
-import { fill as inSkin, fromSkin, skinFlourishes, type AnnouncerLines } from "@/lib/skin";
+import { activeSkin, fill as inSkin, fromSkin, skinFlourishes, type AnnouncerLines } from "@/lib/skin";
 
-// The System, announcing your loot: a smug, theatrical dungeon host who finds
+// The Skin's announcer (the Herald, in Dungeon), announcing your loot: a smug, theatrical dungeon host who finds
 // modern office life (meetings, Teams, AI, inboxes, remote work) hilarious.
 // It needles the manager and the workday, never the crawler a box is about:
 // crawlers only ever appear as the lucky recipients. Every line is original.
@@ -11,8 +11,9 @@ import { fill as inSkin, fromSkin, skinFlourishes, type AnnouncerLines } from "@
 // An announcement is built from parts, so it stays lively: an opening hook,
 // the reveal, a quip about that kind of loot, and (most of the time) a closing
 // jab. Each box keeps the same line for the day and gets a new one tomorrow.
-// Placeholders: {item} the box title in quotes, {who} the crawlers it's about.
-// Common loot is announced as suspiciously important; Legendary loot as
+// Placeholders: {item} the box title in quotes, {who} the crawlers it's about,
+// {RARITY} its rarity as the Skin names it, in capitals.
+// Common loot is announced as suspiciously important; the top rarity as
 // dangerously inconvenient. No sentence starts with {who}, which can be
 // "the whole party".
 
@@ -63,8 +64,11 @@ export function whoOf(about: string[]): string {
 
 const quoted = (title: string) => `“${title.replace(/[“”"]/g, "").replace(/[.!?…]+$/, "")}”`;
 
-function fill(line: string, box: Pick<LootBox, "title" | "about">): string {
-  return line.replaceAll("{item}", quoted(box.title)).replaceAll("{who}", whoOf(box.about));
+function fill(line: string, box: Pick<LootBox, "title" | "about" | "rarity">): string {
+  return line
+    .replaceAll("{item}", quoted(box.title))
+    .replaceAll("{who}", whoOf(box.about))
+    .replaceAll("{RARITY}", activeSkin().labels.rarities[box.rarity].toUpperCase());
 }
 
 /* ---------- Lines ---------- */
@@ -103,7 +107,7 @@ export function announceBox(box: LootBox, day = today()): string {
   let parts: string[];
   switch (shapeOf(box, day)) {
     case "discovered":
-      parts = [pick(DISCOVERED, `${seed}:discovered`).replaceAll("{RARITY}", r.toUpperCase()), hook(), quip(), ...kicker()];
+      parts = [pick(DISCOVERED, `${seed}:discovered`), hook(), quip(), ...kicker()];
       break;
     case "reveal-first":
       parts = [reveal(), hook(), quip(), signoff()];

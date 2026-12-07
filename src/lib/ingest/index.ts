@@ -59,13 +59,13 @@ export const ISSUE_MESSAGES: Record<IssueClass, string> = fromSkin(() => ({
   "not-pdf": "That file isn't a PDF. Choose the Gallup report PDF, or paste the ranked list instead.",
   "too-large": "That PDF is larger than 15 MB. Choose the Gallup report itself, or paste the ranked list instead.",
   protected:
-    "This copy of the report has a Microsoft sensitivity label that locks its content, so Mordecai can't read it. Labels are often added automatically when a file is saved on a work device. To add the profile: download the report again from Gallup's site and import that download straight away, paste the ranked list, or enter the order by hand.",
-  encrypted: "This PDF needs a password, so Mordecai can't read it. Import a copy without a password, paste the ranked list, or enter the order by hand.",
+    "This copy of the report has a Microsoft sensitivity label that locks its content, so {product} can't read it. Labels are often added automatically when a file is saved on a work device. To add the profile: download the report again from Gallup's site and import that download straight away, paste the ranked list, or enter the order by hand.",
+  encrypted: "This PDF needs a password, so {product} can't read it. Import a copy without a password, paste the ranked list, or enter the order by hand.",
   unreadable: "Couldn't read that PDF. Try another copy of the report, paste the ranked list, or enter the order by hand.",
   "no-text": "This PDF has no readable text (it may be a scan or photo). Paste the ranked list or enter the order by hand.",
   "no-themes": "No CliftonStrengths themes found in this PDF. Use the Gallup report itself (Top 5 or All 34), paste the ranked list, or enter the order by hand.",
   image:
-    fill("Mordecai can't read pictures of a report. Ask Gestalt: attach the image in a Gestalt chat and ask it to add this {crawler}'s strengths. Gestalt adds them to the roster; then refresh."),
+    fill("{product} can't read pictures of a report. Ask Gestalt: attach the image in a Gestalt chat and ask it to add this {crawler}'s strengths. Gestalt adds them to the roster; then refresh."),
   partial: "Some ranks couldn't be read for certain. Check the order below and place the rest.",
   conflict: "The report lists some themes in more than one place with different ranks; those are left for you to place.",
 }));

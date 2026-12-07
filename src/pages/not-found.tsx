@@ -12,7 +12,7 @@ export function NotFoundPage() {
       <Map aria-hidden="true" className="size-10 text-primary" />
       <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">Floor not found</p>
       <h1 className="text-2xl font-black tracking-wide uppercase">You've wandered off the map</h1>
-      <p className="max-w-md text-muted-foreground">This page doesn't exist. Head back to the safe room before something with too many teeth notices you.</p>
+      <p className="max-w-md text-muted-foreground">This page doesn't exist. Head back to the campfire before something with too many teeth notices you.</p>
       <Button asChild>
         <Link to="/">{fill("Back to the {party}")}</Link>
       </Button>

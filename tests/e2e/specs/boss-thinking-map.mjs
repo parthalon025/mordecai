@@ -1,4 +1,4 @@
-// Thinking map (v1.6.0 ticket 06): the Party map on the Boss Rooms hub, a Crawler's map on their record and in
+// Thinking map (v1.6.0 ticket 06): the Party map on the Boss Rooms hub, an Adventurer's map on their record and in
 // Duel prep, hidden in Presenting mode, and the reference comparison behind a manager toggle (C8).
 import { frameText, says } from "./_boss.mjs";
 export { skins } from "./_boss.mjs";
@@ -42,7 +42,7 @@ await step("Thinking map: the Party map on the Boss Rooms hub shows situational 
   await ctx.close();
 });
 
-await step("Thinking map: Presenting mode hides the Party map and the Crawler map", async () => {
+await step("Thinking map: Presenting mode hides the Party map and the Adventurer map", async () => {
   const { app, page, ctx } = await open(at("tactics?tab=boss"));
   await presentingOff(app);
   await app.getByRole("button", { name: /Thinking map/ }).waitFor({ timeout: LOAD_MS });
@@ -63,7 +63,7 @@ await step("Thinking map: Presenting mode hides the Party map and the Crawler ma
   await p.ctx.close();
 });
 
-await step("Thinking map: a Crawler's map on their Boss Rooms record and in Duel prep", async () => {
+await step("Thinking map: an Adventurer's map on their Boss Rooms record and in Duel prep", async () => {
   const { app, page, ctx } = await open(at("people/Avery%20Brooks"));
   await app.getByRole("heading", { name: "Avery Brooks", level: 1 }).waitFor({ timeout: LOAD_MS });
   await presentingOff(app);
@@ -71,7 +71,7 @@ await step("Thinking map: a Crawler's map on their Boss Rooms record and in Duel
   const map = app.getByTestId("crawler-thinking-map");
   await map.waitFor({ timeout: 15000 });
   const t = await map.innerText();
-  check(/In the last 4 rooms .*Avery/.test(t), `the Crawler's own map is shown: ${t}`);
+  check(/In the last 4 rooms .*Avery/.test(t), `the Adventurer's own map is shown: ${t}`);
   check(/WHY-MAP-QUOTE/.test(t), "quotes while the why text is saved");
   check(/hidden in Presenting mode, never in PDFs, emails or Gestalt files/i.test(t), "privacy note");
   await app.getByRole("heading", { name: S.duelPrep }).scrollIntoViewIfNeeded({ timeout: 20000 }).catch(() => app.locator("#duel").scrollIntoViewIfNeeded());

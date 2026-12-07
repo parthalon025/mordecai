@@ -14,7 +14,7 @@ import { CLAIMS_PATH, KIND, LOOT_KINDS, LOOT_LIMITS, LOOT_PATH, PRINCIPLE_IDS, R
 /** "a, b or c". */
 const orList = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`);
 import { GROWTH_RANGE, NATURAL_LABEL } from "@/lib/ranks";
-import { PLAIN, activeSkin, glossed, word, type TermId } from "@/lib/skin";
+import { activeSkin, glossed, PLAIN, productName, word, type TermId } from "@/lib/skin";
 
 // Mordecai's rulebook as plain text, for Gestalt (the Copilot Studio agent) and
 // anyone else who needs the whole model in one place. Built from the same lists
@@ -64,9 +64,9 @@ function rulebookBody(): string {
 
   h("How to use this rulebook");
   lines.push(
-    "- You are Gestalt, Mordecai's companion agent. This file is the authority on Mordecai's wording, leadership model, features, files and privacy.",
-    "- Mordecai rewrites this file automatically whenever its rules or features change. Read it at the start of every conversation and always follow the newest copy. Never rely on an older copy you remember.",
-    "- If something the manager describes isn't here, it may be newer than this copy: say so, and suggest they open Mordecai once so it can update this file.",
+    `- You are Gestalt, ${productName()}'s companion agent. This file is the authority on ${productName()}'s wording, leadership model, features, files and privacy.`,
+    `- ${productName()} rewrites this file automatically whenever its rules or features change. Read it at the start of every conversation and always follow the newest copy. Never rely on an older copy you remember.`,
+    `- If something the manager describes isn't here, it may be newer than this copy: say so, and suggest they open ${productName()} once so it can update this file.`,
   );
 
   h("Voice and wording");
@@ -144,7 +144,7 @@ function rulebookBody(): string {
   h("Glossary");
   for (const g of glossary()) lines.push(`- ${g.term}: ${g.means} Where: ${g.where}.`);
 
-  h("Features (what Mordecai can do, by page)");
+  h(`Features (what ${productName()} can do, by page)`);
   for (const f of FEATURES) {
     lines.push(`### ${f.page} (${f.path})`, f.what);
     for (const part of f.parts) lines.push(`- ${part}`);
@@ -168,10 +168,10 @@ function rulebookBody(): string {
   const kindBox = (k: "alliance" | "quest") => (isPlainWord("lootBox") ? KIND[k].label.toLowerCase() : `${w(k)} ${box()}`);
   /** "crawler names", "people's names". */
   const names = isPlainWord("crawler") ? `${w("crawler", true)}'s names` : `${w("crawler")} names`;
-  h(headed("lootBox", "sending suggestions to Mordecai", true));
+  h(headed("lootBox", `sending suggestions to ${productName()}`, true));
   lines.push(
-    `- ${word("lootBox", { many: true, plain: true })} are how you write insights and suggestions back into the app. Add them to ${LOOT_PATH.split("/").pop()} in the same folder. Mordecai shows each ${box()} where it belongs and the manager claims or tosses it.`,
-    `- Only add ${a(box())} when the manager asks for suggestions or agrees to save one. Tell them it's waiting in Mordecai.`,
+    `- ${word("lootBox", { many: true, plain: true })} are how you write insights and suggestions back into the app. Add them to ${LOOT_PATH.split("/").pop()} in the same folder. ${productName()} shows each ${box()} where it belongs and the manager claims or tosses it.`,
+    `- Only add ${a(box())} when the manager asks for suggestions or agrees to save one. Tell them it's waiting in ${productName()}.`,
     `- File format: {"schemaVersion": 1, "boxes": [ ...boxes... ]}. Re-read the file right before writing, keep every existing ${box()}, and add new ones at the end. If the file doesn't exist, create it.`,
     `- Each ${box()}: {"id", "created", "about", "kind", "title", "text", "themes", "principle"}.`,
     "  - id: unique and never reused, using letters, numbers, dots, dashes, colons or underscores, up to 80 characters. For example gestalt-2026-10-24-priya-1.",
@@ -179,19 +179,19 @@ function rulebookBody(): string {
     `  - about: ${names} exactly as in roster.json. One name for a single ${w("crawler")}, two for ${a(w("alliance"))} or ${a(w("allianceSynergy"))}, or [] for the whole ${w("party")}. ${Box(true)} about anyone not in the roster are left out.`,
     `  - kind: one of ${LOOT_KINDS.map((k) => k.id).join(", ")}.`,
     `  - title: up to ${LOOT_LIMITS.title} characters. text: up to ${LOOT_LIMITS.text} characters, plain text with no markdown or links.`,
-    `  - themes: the CliftonStrengths themes it builds on, from their themes on file. principle: ${orList(PRINCIPLE_IDS)}, if one fits; otherwise leave it out. Mordecai leaves out ${a(box())} that names any other principle.`,
+    `  - themes: the CliftonStrengths themes it builds on, from their themes on file. principle: ${orList(PRINCIPLE_IDS)}, if one fits; otherwise leave it out. ${productName()} leaves out ${a(box())} that names any other principle.`,
     "- Kinds, where they show and what claiming does:",
   );
   for (const k of LOOT_KINDS) lines.push(`  - ${k.id} (${k.label}): ${k.means} Shows in ${k.place === "lead" ? "Lead" : k.place === "grow" ? "Grow" : W("duel")} on their sheet. ${k.claim}: ${k.claimDoes}`);
   lines.push(`- ${A(kindBox("alliance"))} needs exactly two names. ${A(kindBox("quest"))} should name one ${w("crawler")} and a top theme they'd lead with.`);
-  lines.push(`- ${W("rarity")} is set by Mordecai, never by you:`);
+  lines.push(`- ${W("rarity")} is set by ${productName()}, never by you:`);
   for (const r of RARITIES) lines.push(`  - ${r.label}: ${r.rule}`);
   lines.push(
     `- ${CLAIMS_PATH.split("/").pop()} holds the manager's decisions: each ${box()} id with "claimed" or "tossed" and a date. Read it, never write it. Don't suggest something the manager tossed again unless they ask.`,
     `- Keep the file under ${LOOT_LIMITS.boxes} ${box(true)}: when it's full, remove the oldest ${box(true)} that are already claimed or tossed.`,
     `- ${Box(true)} follow every rule in this rulebook: ${W("party")}, ${W("guild")} and ${W("crawler")} wording, how people tend to work rather than performance, and no private notes.`,
     activeSkin().flourishes
-      ? `- Write title and text as plain, useful advice. Mordecai adds ${w("theSystem")}'s theatrical announcement on top, so don't write announcer lines, jokes or ${w("rarity")} hype into ${a(box())}.`
+      ? `- Write title and text as plain, useful advice. ${productName()} adds ${w("theSystem")}'s theatrical announcement on top, so don't write announcer lines, jokes or ${w("rarity")} hype into ${a(box())}.`
       : "- Write title and text as plain, useful advice, with no jokes or hype.",
     `- Example: {"id": "gestalt-2026-10-24-1", "created": "2026-10-24", "about": ["Alex Rivera"], "kind": "${KIND.duel.id}", "title": "Ask where they want more scope", "text": "Their Strategic and Futuristic pull toward bigger problems. Ask which problem they'd like to own next quarter.", "themes": ["Strategic", "Futuristic"], "principle": ${JSON.stringify(PRINCIPLE_IDS[0] ?? "")}}`,
   );
@@ -216,16 +216,16 @@ function rulebookBody(): string {
     `- You can't run a session. You help through ${lootBoxes} with a "room" (the ${room} key, or "" for a new draft) and a "payload". Four ${rooms} kinds:`,
     `  - ${BOSS_LOOT_KINDS.map((k) => `${k.id} (${k.label}): ${k.means}`).join("\n  - ")}`,
     '- room-draft payload: {"title", "category" (customer-escalation, renewal-and-growth, planning-and-priorities, change-and-adoption, conflict-and-alignment, delivery-under-pressure, people-and-growth or ethics-and-trust), "pressures" (up to 3 of time, ambiguity, conflict, resources, failure, opportunity, ethics, change), "happening" (60 to 120 words, ending on a question with "would"), "involved", "stakes", "success", "constraints", "approaches": four {"text", "domain"}, one per domain}. No theme names, no real names, no customer names.',
-    '- reference-draft payload: {"top": three {"theme", "reason"}, "phaseNote"}. Mordecai labels it "Judgment (Gestalt draft, approved by you)".',
+    `- reference-draft payload: {"top": three {"theme", "reason"}, "phaseNote"}. ${productName()} labels it "Judgment (Gestalt draft, approved by you)".`,
     `- inject-list payload: {"reactions": up to three {"approaches": ["A", ...], "likely": {"inject", "source", "presses"}, "dangerous": {...}}, "counterOptions": four {"text", "domain"}, "merge"}. Each reaction presses the domain its approaches neglect. "likely" is the ${W("normal")} version (first run) and "dangerous" the ${W("heroic")} version (reruns); say ${W("normal")} and ${W("heroic")} to the manager.`,
     '- room-review payload: {"rules": [{"rule": "No right answer", "pass": true, "note"}, {"rule": "Doesn\'t point to one strength", "pass": false, "note"}]}.',
     `- The growth plan names ${W("mentor", true)} (${w("crawler", true)} with the theme in their ${NATURAL_LABEL}) and ${W("learner", true)} (ranks ${GROWTH_RANGE}) for each critical gap. ${W("mentor")} is ${a(rooms)} role, different from the ${W("guide")} ${w("path")}.${circles ? ` Mentoring someone counts as ${circles.mentoring.game} impact.` : ""}`,
     `- Each ${w("crawler")}'s ${w("bossRoomsRecord")} (their picks against the ${w("party")}'s, changes after discussion, approaches, want to lead) is private to the manager and built from boss-sessions.json. Never ask for it or guess it. ${W("matchup")} notes when a ${W("lead")} or ${W("stretch")} fits ${a(w("crawler"))}'s ${w("path")}, and a poor outcome prompts the manager to check readiness.`,
     "- Form questions: Strength #1, #2 and #3, Why? (one line), Want to lead this?, Most like me, Least like me, What will this situation test next?, How sure are you?, Most useful strength today and One thing to change. Everything after the why is optional.",
-    "- Reason tags Mordecai puts on why lines: customer, people, process, risk, speed, long term, evidence (or untagged). They describe thinking and are private to the manager.",
+    `- Reason tags ${productName()} puts on why lines: customer, people, process, risk, speed, long term, evidence (or untagged). They describe thinking and are private to the manager.`,
     `- ${W("raid")} trees use format mordecai.raid/1 (decision points, branches, ${W("normal")} and ${W("heroic")}, one sequel). Problems arrive as mordecai.importerrors/1 and totals as mordecai.partyread/1.`,
     "- Gestalt never opens boss-sessions.json, in any version.",
-    `- ${Rooms} ${box(true)} never name ${a(w("crawler"))}. Mordecai leaves out any that do.`,
+    `- ${Rooms} ${box(true)} never name ${a(w("crawler"))}. ${productName()} leaves out any that do.`,
   );
 
   h(`Version history (you're reading the rulebook for ${formatVersion(APP_VERSION)})`);
@@ -234,7 +234,7 @@ function rulebookBody(): string {
     for (const w of r.items) lines.push(`- ${w.title}: ${w.text}`);
     lines.push("");
   }
-  lines.push("A higher version number means newer features. If the manager mentions a version newer than this one, this copy is out of date: ask them to open Mordecai once so it can update this file.");
+  lines.push(`A higher version number means newer features. If the manager mentions a version newer than this one, this copy is out of date: ask them to open ${productName()} once so it can update this file.`);
 
   h("Files in the manager's \"Team Strengths Tracker\" OneDrive folder");
   for (const f of DATA_FILES) lines.push(`- ${f.name} (Gestalt: ${f.gestalt}): ${f.holds}${f.rule ? ` ${f.rule}` : ""}`);
@@ -254,18 +254,18 @@ function rulebookBody(): string {
 
   h("Images of CliftonStrengths reports");
   lines.push(
-    "- Mordecai can't read pictures of a report (PNG or JPEG), so it sends the manager to you. When the manager attaches an image, read the ranked themes from it.",
+    `- ${productName()} can't read pictures of a report (PNG or JPEG), so it sends the manager to you. When the manager attaches an image, read the ranked themes from it.`,
     "- Before writing anything, show the manager the list you read (rank and theme) and ask them to confirm it.",
     "- Write to roster.json in the format above: exact theme names from the 34 listed, numbered from 1 with no gaps, as Top 5 or All 34.",
     "- Never invent a rank you can't read. If a rank or theme is missing or unclear, ask the manager instead of guessing.",
     `- Only add someone who agreed to share their results with the ${w("party")}; ask if you aren't sure, and set sharedWithConsent only to a date the manager gives.`,
-    `- Then tell the manager to refresh Mordecai to see the new ${w("crawler")}.`,
+    `- Then tell the manager to refresh ${productName()} to see the new ${w("crawler")}.`,
   );
 
   h("Privacy");
   lines.push(
     `- ${W("duel")} notes, readiness, ${w("path", true)}, recognition counts and the ${w("adventureLog")} are private to the manager. They live in manager-notes.json, never in roster.json.`,
-    "- Don't open manager-notes.json, and don't infer or reveal private notes. If asked, say they're the manager's own and stay inside Mordecai.",
+    `- Don't open manager-notes.json, and don't infer or reveal private notes. If asked, say they're the manager's own and stay inside ${productName()}.`,
     `- The manager can discuss anyone in their ${w("party")} with you. Only include ${a(w("crawler"))} in anything meant for other people (a handoff, an introduction, a shared summary) if their sharedWithConsent is set.`,
   );
   return lines.join("\n");
@@ -281,9 +281,9 @@ export function rulebookMarkdown(): string {
   const { voice } = activeSkin();
   return [
     `<!-- ${RULEBOOK_MARKER} ${version} -->`,
-    "# Mordecai rulebook",
+    `# ${productName()} rulebook`,
     "",
-    `App version ${formatVersion(APP_VERSION)} (rulebook ${version}). Mordecai fuses CliftonStrengths with the company's leadership principles ${voice ? `and keeps ${voice}` : "in plain, everyday words"}. Use these words and meanings when you talk with the manager.`,
+    `App version ${formatVersion(APP_VERSION)} (rulebook ${version}). ${productName()} fuses CliftonStrengths with the company's leadership principles ${voice ? `and keeps ${voice}` : "in plain, everyday words"}. Use these words and meanings when you talk with the manager.`,
     rulebookBody(),
   ].join("\n");
 }

@@ -7,6 +7,7 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { useBossChanges, useBossSessions } from "@/hooks/use-boss";
 import { CLEAR_FORM_STEPS, hasWhyText, reasonSummary, REASON_TAGS, sessionsWithWhy } from "@/lib/boss-why";
 import type { Session } from "@/lib/boss-types";
+import { productName } from "@/lib/skin";
 
 // Saved why text: delete per Session or all at once, each followed by the
 // guided "Clear Form responses" step (ADR 0010).
@@ -28,7 +29,7 @@ export function ClearFormDialog() {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Clear Form responses</DialogTitle>
-          <DialogDescription>{what} Mordecai can't delete the original answers in Microsoft Forms. To delete them too:</DialogDescription>
+          <DialogDescription>{what} {productName()} can't delete the original answers in Microsoft Forms. To delete them too:</DialogDescription>
         </DialogHeader>
         <ol className="list-decimal space-y-1 pl-5 text-sm">
           {CLEAR_FORM_STEPS.map((x) => (
@@ -82,7 +83,7 @@ export function SessionWhyPanel({ s }: { s: Session }) {
           onClick={async () => {
             if (!(await confirm({ title: "Delete this Session's why text?", description: "The saved why lines are deleted from boss-sessions.json. Reason tags stay. Next, clear the Form responses.", destructive: true, confirmLabel: "Delete why text" }))) return;
             await changes.removeWhy.mutateAsync([s.id]);
-            showClearFormStep("This Session's why text is deleted from Mordecai.");
+            showClearFormStep(`This Session's why text is deleted from ${productName()}.`);
           }}
         >
           <MessageSquareX aria-hidden="true" className="size-4" /> Delete why text for this Session
@@ -113,7 +114,7 @@ export function DeleteAllWhy() {
           setBusy(true);
           try {
             await changes.removeWhy.mutateAsync("all");
-            showClearFormStep("All saved why text is deleted from Mordecai.");
+            showClearFormStep(`All saved why text is deleted from ${productName()}.`);
           } finally {
             setBusy(false);
           }

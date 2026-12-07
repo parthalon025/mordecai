@@ -1,11 +1,11 @@
 // Every top-bar page opens, under both company files: Microsoft's with Dungeon, and the test company's with
 // its default Skin, Plain. Under Plain no page shows a dungeon word, and under the test company no page shows
-// a Microsoft name or count. The words come from GLOSSARY.md and Microsoft's company file through
+// a Microsoft name or count. Under Dungeon no page shows a name from the book the theme once nodded to. The words come from GLOSSARY.md and Microsoft's company file through
 // tests/wording/game-words.mjs, as the wording check and the logic suites read them; this proves that what
 // the wording check can't see (words put together while the app runs) reaches no screen. `--changed` always runs this.
 import fs from "node:fs";
 import path from "node:path";
-import { dungeonWordFinder, microsoftNameFinder } from "../../wording/game-words.mjs";
+import { bookNameFinder, dungeonWordFinder, microsoftNameFinder } from "../../wording/game-words.mjs";
 
 export const covers = ["src/components/app-shell.tsx", "src/routes.tsx", "src/pages/**", "src/lib/skin.ts", "src/lib/skins/**"];
 
@@ -17,7 +17,7 @@ const around = (t, word) => {
 };
 
 // The words each Skin gives the navigation (src/lib/skins/dungeon.ts and plain-words.ts; Tactics is no glossary term).
-const DUNGEON_NAV = ["Party", "Guilds", "Crawlers", "Alliances", "Tactics", "Encounters"];
+const DUNGEON_NAV = ["Party", "Guilds", "Adventurers", "Alliances", "Tactics", "Encounters"];
 const PLAIN_NAV = ["Org", "Groups", "People", "Partnerships", "Tactics", "Group exercises"];
 
 export async function steps({ step, check, open, partyReady, navLabels, settled, APP }) {
@@ -46,8 +46,12 @@ const everyPage = async (query, names, look) => {
   await ctx.close();
 };
 
-await step("Smoke: every top-bar page opens", async () => {
-  await everyPage("?variant=raw", DUNGEON_NAV);
+await step("Smoke: every top-bar page opens, and under Dungeon none shows the book's names", async () => {
+  const book = bookNameFinder();
+  await everyPage("?variant=raw", DUNGEON_NAV, (label, text) => {
+    const name = book(text);
+    check(!name, `${label} shows none of the book's names (${around(text, name) || "none"})`);
+  });
 });
 
 await step("Smoke: under the test company and Plain, no page shows a dungeon word or a Microsoft name", async () => {

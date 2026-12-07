@@ -13,7 +13,7 @@ import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
 import type { CircleData, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model";
 import type { CompanyLocation } from "@/lib/company-store";
 import { CompanyDraftCopilot } from "@/components/strengths/company-draft-copilot";
-import { BUILT_IN_SKINS, PLAIN, word } from "@/lib/skin";
+import { BUILT_IN_SKINS, PLAIN, productName, word } from "@/lib/skin";
 
 // The Company admin's editor for the company file: open it from its SharePoint location, edit Principles,
 // Proficiencies, Themes, the optional parts and the allowed Skins, see every problem in plain words as
@@ -176,7 +176,7 @@ export function CompanyFileEditor() {
         setDirty(false);
         setGeneration((g) => g + 1);
       },
-      onError: () => setOpenProblem("Mordecai couldn't reach SharePoint to open the company file. Try again in a moment."),
+      onError: () => setOpenProblem(`${productName()} couldn't reach SharePoint to open the company file. Try again in a moment.`),
     });
   };
 
@@ -196,7 +196,7 @@ export function CompanyFileEditor() {
     if (!draft) return;
     // A file opened from SharePoint goes back where it came from; Copilot's draft goes to the location above.
     const target = opened ?? (siteValue.trim() && pathValue.trim() ? { site: siteValue.trim(), path: pathValue.trim() } : null);
-    if (!target) return setSaveNote({ ok: false, text: "Give the site link and file path above, so Mordecai knows where to save it. Nothing was saved." });
+    if (!target) return setSaveNote({ ok: false, text: `Give the site link and file path above, so ${productName()} knows where to save it. Nothing was saved.` });
     saving.mutate(
       { location: target, file: draft },
       {
@@ -207,7 +207,7 @@ export function CompanyFileEditor() {
             setSaveNote({ ok: true, text: "Saved. Managers' apps use it from their next start." });
           } else setSaveNote({ ok: false, text: problems.length ? "Fix the problems listed before saving. Nothing was saved." : res.problems.join(" ") });
         },
-        onError: () => setSaveNote({ ok: false, text: "Mordecai couldn't reach SharePoint to save the company file. Nothing was saved. Try again in a moment." }),
+        onError: () => setSaveNote({ ok: false, text: `${productName()} couldn't reach SharePoint to save the company file. Nothing was saved. Try again in a moment.` }),
       },
     );
   };

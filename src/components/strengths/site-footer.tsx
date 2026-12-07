@@ -12,7 +12,7 @@ import { useFun } from "@/lib/fun";
 import { useAppStore } from "@/lib/store";
 import { safeUrl } from "@/lib/safe-url";
 import { APP_VERSION, formatVersion } from "@/lib/versions";
-import { fill } from "@/lib/skin";
+import { fill, productName } from "@/lib/skin";
 
 const CREATOR = {
   name: "Justin McFarland",
@@ -24,7 +24,7 @@ const CREATOR = {
 };
 
 const teamsChat = `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(CREATOR.email)}`;
-const feedbackMail = `mailto:${CREATOR.email}?subject=${encodeURIComponent("Mordecai feedback")}`;
+const feedbackMail = `mailto:${CREATOR.email}?subject=${encodeURIComponent(`${productName()} feedback`)}`;
 
 function ContactLink({ href, icon: Icon, label, detail }: { href: string; icon: typeof Mail; label: string; detail: string }) {
   const url = safeUrl(href) ?? (href.startsWith("mailto:") ? href : undefined);
@@ -59,7 +59,7 @@ function CreatorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Get to know the creator</DialogTitle>
-          <DialogDescription>The person behind Mordecai</DialogDescription>
+          <DialogDescription>The person behind {productName()}</DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-4">
           <Avatar name={CREATOR.name} size="lg" active />
@@ -70,13 +70,13 @@ function CreatorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
         </div>
         <div className="space-y-2 text-sm">
           <p>
-            {fill("Justin built Mordecai to help managers turn strengths reports into everyday leadership: better {duel:many,plain} and {battle:many,plain}, stronger partnerships and {party:many} where people do more of what they do best.")}
+            {fill("Justin built {product} to help managers turn strengths reports into everyday leadership: better {duel:many,plain} and {battle:many,plain}, stronger partnerships and {party:many} where people do more of what they do best.")}
           </p>
-          {/* The book and the game behind the Dungeon Skin; a Skin without flourishes doesn't mention them. */}
+          {/* The games behind the Dungeon Skin; a Skin without flourishes doesn't mention them. */}
           {skin.flourishes && (
             <p className="text-muted-foreground">
               {/* wording-ok: the Dungeon Skin's own story, shown only with its flourishes */}
-              The dungeon theme is a nod to <span className="italic">Dungeon Crawler Carl</span> and tabletop RPGs: every crew at work is a party, and every party needs a good game guide.
+              The dungeon theme is a nod to tabletop RPGs and old dungeon crawls: every crew at work is a party, and every party needs a good game guide.
             </p>
           )}
         </div>
@@ -105,7 +105,7 @@ export function SiteFooter() {
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="font-mono text-xs tracking-[0.2em] text-muted-foreground uppercase">
-            Mordecai · strengths playbook · <span className="normal-case">{formatVersion(APP_VERSION)}</span>
+            {productName()} · strengths playbook · <span className="normal-case">{formatVersion(APP_VERSION)}</span>
           </span>
           <Button size="sm" variant="ghost" onClick={() => setCreatorOpen(true)}>
             <UserRound aria-hidden="true" className="size-4" />
@@ -132,7 +132,7 @@ export function SiteFooter() {
           </a>
         </div>
         <div className="flex items-center gap-3">
-          {fun && late && <span className="hidden text-xs text-muted-foreground md:inline">{fill("The safe room is open. Log off soon, {crawler}.")}</span>}
+          {fun && late && <span className="hidden text-xs text-muted-foreground md:inline">{fill("The campfire is lit. Log off soon, {crawler}.")}</span>}
           <D20 />
           <SkinPicker />
           {/* Dungeon extras switches a Skin's flourishes, so a Skin without them doesn't offer it. */}

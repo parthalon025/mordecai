@@ -22,7 +22,7 @@ import { naturalPractices, partyPractices, practiceWithThemes } from "@/lib/prac
 import { DOMAINS, domainCounts, type Domain, type Person, type Roster } from "@/lib/roster";
 import { fittedPdfOptions } from "@/lib/pdf-fit";
 import { isNatural } from "@/lib/ranks";
-import { fill, word } from "@/lib/skin";
+import { fill, productName, word } from "@/lib/skin";
 
 function PersonGuide({ person, quest }: { person: Person; quest: string }) {
   const domain = person.dominantDomains[0];
@@ -133,7 +133,7 @@ function HandoffView({ roster }: { roster: Roster }) {
             // wording-ok: email to other people
             defaultNote: `Hi,\n\nHere's a guide to the team's strengths: how each person works best, how they like to be recognized, and the partnerships in place.\n\n${signOff}`,
             buildHtml: (note) => noteEmailHtml(note),
-            pdf: { targetRef: ref, fileName: guild ? `Mordecai handoff guide - ${guild.name}` : "Mordecai handoff guide", options: fittedPdfOptions(ref) },
+            pdf: { targetRef: ref, fileName: guild ? `${productName()} handoff guide - ${guild.name}` : `${productName()} handoff guide`, options: fittedPdfOptions(ref) },
           }}
         />
       </div>
@@ -153,7 +153,7 @@ function HandoffView({ roster }: { roster: Roster }) {
 
       <div ref={ref} className="space-y-5 rounded-xl border bg-card p-5">
         <header className="space-y-1 border-b pb-4">
-          <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">Mordecai handoff guide</p>
+          <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{productName()} handoff guide</p>
           <h2 className="text-2xl font-black tracking-wide">{guild ? `How to lead ${guild.name}` : fill("How to lead this {party}")}</h2>
           <p className="text-sm text-muted-foreground">
             Prepared {formatDate(todayIso(), "MMMM d, yyyy")}

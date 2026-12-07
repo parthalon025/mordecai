@@ -23,7 +23,7 @@ const SAYS = {
     bestiary: "Bestiary · what the work calls on", calledUpon: /Called upon · Boss Rooms/, record: /Boss Rooms record/, duelPrep: /Duel prep \(1:1\)/,
     changedNone: /Changed their loadout after the discussion: 0 of 1/, changedAny: /Changed their loadout/,
     fromBossRooms: "From Boss Rooms", duelQuestion: /You changed your loadout after the discussion on "Down for three hours, renewal in four months"\. What moved you\?/,
-    // The Crawler sheet's history is the Crawlers page's, not Boss Rooms': its Plain name isn't this ticket's.
+    // The Adventurer sheet's history is the Adventurers page's, not Boss Rooms': its Plain name isn't this ticket's.
     log: /Adventure log/,
     endOrMerge: /End the Raid early: go to the Merge|Go to the merge phase/, noEndYet: /End the Raid early|Go to the merge phase/, toMerge: "Go to the merge phase",
     moved: /Where the Party moved under pressure: toward/, pathTaken: "The path the party took", merge: "Merge", mergeRe: /Merge/,

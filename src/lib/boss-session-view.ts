@@ -9,7 +9,7 @@ import { MERGE, legacyPlan, walk, type RaidTree } from "@/lib/raid-tree";
 import { APPROACH_IDS, type ApproachId } from "@/lib/boss-types";
 import type { RawResponse, ReactionSet, Room, Session, SessionStatus, VoteWindow } from "@/lib/boss-types";
 import { W, count as countOf, lw, w } from "@/lib/boss-words";
-import { activeSkin } from "@/lib/skin";
+import { activeSkin, productName } from "@/lib/skin";
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -214,7 +214,7 @@ export const CONTINGENCY_LABEL = { "speed-up": "Speed up", "slow-down": "Slow do
 export function deleteSessionText(s: Session, nums: (string | number)[]): string {
   return s.source === "list"
     ? `Its counted ${w("loadout", true)}, totals and shared ${w("bestiary")} row are deleted, and its votes are deleted from your SharePoint list.`
-    : `Its counted ${w("loadout", true)}, totals and shared ${w("bestiary")} row are deleted from Mordecai. Mordecai can't delete Forms responses, so delete ${nums.length ? `responses ${nums.join(", ")}` : "the matching responses"} in Forms yourself.`;
+    : `Its counted ${w("loadout", true)}, totals and shared ${w("bestiary")} row are deleted from ${productName()}. ${productName()} can't delete Forms responses, so delete ${nums.length ? `responses ${nums.join(", ")}` : "the matching responses"} in Forms yourself.`;
 }
 
 /* ---------- Votes (private) ---------- */

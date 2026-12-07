@@ -44,6 +44,7 @@ import { ClearFormDialog, SessionWhyPanel, showClearFormStep } from "@/component
 import { safeCopy } from "@/lib/boss-why";
 import { celebrateReveal } from "@/lib/boss-achievements";
 import { W, w } from "@/lib/boss-words";
+import { productName } from "@/lib/skin";
 
 function useVoteLink(): string {
   return useBossSettings().source?.link ?? "";
@@ -144,7 +145,7 @@ function VotePanel({ link, tally, live }: { link: string; tally: VoteTally; live
         )}
         {live?.state === "error" && (
           <p role="alert" className="text-sm text-amber-300">
-            Votes couldn't be read from your vote source: {live.message} Mordecai keeps trying.
+            Votes couldn't be read from your vote source: {live.message} {productName()} keeps trying.
           </p>
         )}
       </div>
@@ -487,7 +488,7 @@ function SessionView({ s }: { s: Session }) {
                 if (!(await confirm({ title: "Delete this session?", description: desc, destructive: true, confirmLabel: "Delete session" }))) return;
                 changes.removeSessions.mutate({ sessions: [s] });
                 if (s.source !== "list" && nums.length) toast.message("Delete these in Forms", { description: `Response numbers: ${nums.join(", ")}`, duration: 20000 });
-                showClearFormStep(`The Session and its why text are deleted from Mordecai.${s.source !== "list" && nums.length ? ` Its Forms response numbers: ${nums.join(", ")}.` : ""}`);
+                showClearFormStep(`The Session and its why text are deleted from ${productName()}.${s.source !== "list" && nums.length ? ` Its Forms response numbers: ${nums.join(", ")}.` : ""}`);
                 useLive.getState().forget(s.id);
                 navigate("/encounters?tab=boss");
               }}

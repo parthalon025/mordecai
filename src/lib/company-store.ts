@@ -4,7 +4,7 @@ import { isNotFound, lookupFile, mutateJson, readFile, readJson, readSharePointF
 import { SETTINGS_PATH } from "@/lib/insights-store";
 import { payloadText } from "@/lib/payload";
 import { ROSTER_PATH } from "@/lib/roster";
-import { PLAIN, builtInSkin, runOnSkin, type Skin } from "@/lib/skin";
+import { builtInSkin, PLAIN, productName, runOnSkin, type Skin } from "@/lib/skin";
 
 // Where a Manager's company file comes from. The Company admin keeps it in a SharePoint location they
 // own, read-only for Managers (set up by hand, ADR 0005). Each Manager's settings file records that
@@ -102,7 +102,7 @@ export async function loadCompany(): Promise<CompanyLoad> {
     location = MICROSOFT_LOCATION;
     await saveLocation(location);
   }
-  if (!location) return setup(null, "Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.");
+  if (!location) return setup(null, `${productName()} doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.`);
   const [res, saved] = await Promise.all([readSharePointFile(location.site, location.path), readFile(LAST_GOOD_PATH)]);
   const savedText = saved.success ? asText(saved.data) : "";
   let problems: string[] = [];
@@ -117,9 +117,9 @@ export async function loadCompany(): Promise<CompanyLoad> {
   }
   const copy = readCompanyFile(savedText);
   if (copy.ok) return ready(copy.file, copy.model, "last good copy", problems, settings?.skin);
-  if (problems.length) return setup(location, "Your company file has problems, so Mordecai can't start from it yet. Send these to your Company admin:", problems);
+  if (problems.length) return setup(location, `Your company file has problems, so ${productName()} can't start from it yet. Send these to your Company admin:`, problems);
   if (isNotFound(res.error)) return setup(location, `There's no company file at ${location.path} on ${location.site}. Check the site and path with your Company admin.`);
-  return setup(location, "Mordecai couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.");
+  return setup(location, `${productName()} couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.`);
 }
 
 /** The location recorded in the Manager's settings file, or null when none is recorded. */
@@ -142,7 +142,7 @@ export async function openCompanyFile(location: CompanyLocation): Promise<Compan
   const res = await readSharePointFile(location.site, location.path);
   if (!res.success) {
     if (isNotFound(res.error)) return { status: "unavailable", problem: `There's no company file at ${location.path} on ${location.site}. Check the site and path.` };
-    return { status: "unavailable", problem: "Mordecai couldn't reach SharePoint to open the company file. Try again in a moment." };
+    return { status: "unavailable", problem: `${productName()} couldn't reach SharePoint to open the company file. Try again in a moment.` };
   }
   const text = asText(res.data);
   const read = readCompanyFile(text);
@@ -170,7 +170,7 @@ export async function saveCompanyFile(location: CompanyLocation, draft: unknown)
   const res = await writeSharePointFile(location.site, location.path, `${JSON.stringify(draft, null, 2)}\n`);
   if (res.success) return { saved: true };
   console.error("company file save failed", res.error);
-  return { saved: false, problems: ["Mordecai couldn't save the company file to SharePoint. Check that you can edit the file there, then try again."] };
+  return { saved: false, problems: [`${productName()} couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.`] };
 }
 
 /** The Skins a company's Managers may pick from: its allowed Skins the app knows, in order, and Plain. */

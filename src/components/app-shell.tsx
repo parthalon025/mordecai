@@ -29,7 +29,7 @@ import { newPagePaths } from "@/lib/versions";
 import { PresentingBanner, PresentingToggle } from "@/components/strengths/private";
 import { FocusModeLayer, FocusModeToggle, useFocusModeScope } from "@/components/strengths/focus-mode";
 import { SKIN_ICONS, SkinFrame, useSkin } from "@/components/strengths/skin-frame";
-import { word } from "@/lib/skin";
+import { productName, word } from "@/lib/skin";
 
 function Shell() {
   useRulebookSync();
@@ -80,13 +80,13 @@ function Shell() {
         <button
           type="button"
           onClick={onLogo}
-          title={skin.flourishes ? "Mordecai, your game guide" : "Mordecai"}
+          title={skin.flourishes ? `${skin.product}, your game guide` : skin.product}
           className="flex items-center gap-2.5 rounded-md focus-visible:outline-2 focus-visible:outline-ring"
         >
           <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
             <Swords className="size-4" />
           </span>
-          <span className={cn("text-lg font-black", caps && "tracking-[0.18em] uppercase")}>Mordecai</span>
+          <span className={cn("text-lg font-black", caps && "tracking-[0.18em] uppercase")}>{skin.product}</span>
         </button>
         <nav aria-label="Main" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {nav.map((r, i) => {
@@ -207,7 +207,7 @@ function Shell() {
 export function AppShell() {
   useSettledSignal();
   useEffect(() => {
-    document.title = "Mordecai";
+    document.title = productName();
   }, []);
   return (
     <SkinFrame>

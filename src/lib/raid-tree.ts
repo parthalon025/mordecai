@@ -1,6 +1,6 @@
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { CATEGORY_IDS, CATEGORY_LABEL } from "@/lib/boss-content";
-import { fromSkin } from "@/lib/skin";
+import { fromSkin, productName } from "@/lib/skin";
 import { W, w } from "@/lib/boss-words";
 import { APPROACH_IDS, type ApproachId, type Pressure, type RaidMove, type RaidPlan, type Reaction, type ReactionSet, type RoleId, type Room, type RoomCategory, type Session } from "@/lib/boss-types";
 
@@ -321,7 +321,7 @@ function treeRules(f: RaidFile, opts: ValidateOptions): Issue[] {
   const nameRe = [...new Set(names)].map((n) => wordRe(n));
   for (const [p, text] of textFields(f)) {
     const hit = BANNED_RE.find(([, re]) => re.test(text));
-    if (hit) out.push(issue(p, "banned-word", `"${hit[0]}" is not used in Mordecai. Reword it.`));
+    if (hit) out.push(issue(p, "banned-word", `"${hit[0]}" is not used in ${productName()}. Reword it.`));
     if (nameRe.some((re) => re.test(text))) out.push(issue(p, "real-name", "This text names a person. Use a role instead."));
   }
   return out;

@@ -21,7 +21,7 @@ for (const variant of ["raw", "json", "envelope"]) {
   await step(`Roster loads from OneDrive (${variant} file payload)`, async () => {
     const { ctx, app } = await open(`?variant=${variant}`);
     await partyReady(app);
-    check(await app.getByText("Crawlers", { exact: true }).first().isVisible(), "Profiles stat visible");
+    check(await app.getByText("Adventurers", { exact: true }).first().isVisible(), "Profiles stat visible");
     const rows = await app.getByRole("table", { name: /CliftonStrengths rank of every theme/ }).getByRole("row").count();
     check(rows === 2 + 4, `team grid has 4 people (rows=${rows})`);
     await ctx.close();
@@ -33,7 +33,7 @@ await step("Reads a roster written by Gestalt (no ranks, single dominantDomain)"
   const { app } = g;
   await partyReady(app);
   const rows = await app.getByRole("table", { name: /CliftonStrengths rank of every theme/ }).getByRole("row").count();
-  check(rows === 2 + 4, `all 4 crawlers shown (rows=${rows})`);
+  check(rows === 2 + 4, `all 4 adventurers shown (rows=${rows})`);
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Priya Shah" }).click();
   await app.getByRole("heading", { name: "Priya Shah", level: 1 }).waitFor({ timeout: LOAD_MS });
   check(await app.getByText("Woo", { exact: true }).first().isVisible(), "rank taken from theme order");
@@ -48,7 +48,7 @@ await step("First-load failure and empty roster states", async () => {
   await a.ctx.close();
   const b = await open("?empty=1");
   await b.app.getByText("The party is empty").waitFor({ timeout: 20000 });
-  check(await b.app.getByRole("button", { name: "Add your first crawler" }).isVisible(), "empty roster offers a first step");
+  check(await b.app.getByRole("button", { name: "Add your first adventurer" }).isVisible(), "empty roster offers a first step");
   await b.ctx.close();
   const c = await open("?noRoster=1");
   await c.app.getByText("The party is empty").waitFor({ timeout: 20000 });
@@ -60,7 +60,7 @@ await step("First-load failure and empty roster states", async () => {
 await step("Entra ID: falls back to manager's team when you have no reports", async () => {
   const f = await open("?noReports=1");
   const cov = f.app.locator("section", { has: f.app.getByRole("heading", { name: /^Level/ }) });
-  await cov.getByText("crawlers have a profile").waitFor({ timeout: 30000 });
+  await cov.getByText("adventurers have a profile").waitFor({ timeout: 30000 });
   check(/Lee Chen's party/.test(await cov.getByRole("heading", { name: /^Level/ }).innerText()), "label names the manager's party");
   check(/4\s*of 7/.test((await cov.innerText()).replace(/\n/g, " ")), "peers plus me counted (4 of 7)");
   await f.ctx.close();

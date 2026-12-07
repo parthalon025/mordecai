@@ -19,7 +19,7 @@ import { inviteEmailHtml } from "@/lib/email";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { welcome } from "@/lib/handbook-content";
-import { fromSkin, fill } from "@/lib/skin";
+import { fill, fromSkin, productName } from "@/lib/skin";
 import { useSkin } from "@/components/strengths/skin-frame";
 
 const STEPS = fromSkin(() => ["Welcome", "You", fill("Your {party}"), fill("{Party} stage"), "Ready"] as const);
@@ -292,7 +292,7 @@ export function IntakeWizard() {
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
-            {step === 0 ? "Welcome to Mordecai" : STEPS[step]}
+            {step === 0 ? `Welcome to ${productName()}` : STEPS[step]}
           </DialogTitle>
           <DialogDescription>
             Step {step + 1} of {STEPS.length}

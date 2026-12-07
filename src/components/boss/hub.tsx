@@ -26,7 +26,7 @@ import { FormsError } from "@/lib/boss-forms";
 import { SourceError } from "@/lib/boss-sources";
 import { todayIso, formatDate } from "@/lib/development";
 import type { RoleId, Session } from "@/lib/boss-types";
-import { fromSkin } from "@/lib/skin";
+import { fromSkin, productName } from "@/lib/skin";
 import { W, w } from "@/lib/boss-words";
 
 const STATUS_LABEL: Record<Session["status"], string> = fromSkin(() => ({
@@ -231,7 +231,7 @@ export function BossRoomsTab() {
         <DoorOpen aria-hidden="true" className="mt-0.5 size-5 text-primary" />
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm">
-            Run a common situation with your {w("party")}, vote privately on the three strengths it calls on, then talk it through. Over time, Mordecai shows what your work calls on, where the gaps are and who could mentor others.
+            Run a common situation with your {w("party")}, vote privately on the three strengths it calls on, then talk it through. Over time, {productName()} shows what your work calls on, where the gaps are and who could mentor others.
           </p>
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <ShieldAlert aria-hidden="true" className="size-3.5" />
@@ -243,7 +243,7 @@ export function BossRoomsTab() {
       {!ready2 && (
         <div className="rounded-xl border border-primary/50 bg-primary/5 p-4">
           <h3 className="mb-1 font-semibold">Set up voting (once)</h3>
-          <p className="mb-3 text-sm text-muted-foreground">{W("crawler", true)} vote on a Microsoft Form you own (or a SharePoint list). Mordecai reads it while a vote is open.</p>
+          <p className="mb-3 text-sm text-muted-foreground">{W("crawler", true)} vote on a Microsoft Form you own (or a SharePoint list). {productName()} reads it while a vote is open.</p>
           <VoteSourceSetup />
         </div>
       )}

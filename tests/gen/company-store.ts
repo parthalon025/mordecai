@@ -84,12 +84,12 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   setSharePointAdapter(createMemorySharePoint());
   const r = await loadCompany();
   ok(r.status === "setup" && r.location === null, "a new Manager with no location gets the setup screen");
-  ok(r.status === "setup" && r.missing === "Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.", `it names what's missing (got ${r.status === "setup" ? r.missing : r.status})`);
+  ok(r.status === "setup" && r.missing === "Lanternkeep doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.", `it names what's missing (got ${r.status === "setup" ? r.missing : r.status})`);
 
   const down = manager({});
   down.sp.down = true;
   const d = await loadCompany();
-  ok(d.status === "setup" && d.location?.site === SITE && d.missing === "Mordecai couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.", `SharePoint down and no copy (got ${d.status === "setup" ? d.missing : d.status})`);
+  ok(d.status === "setup" && d.location?.site === SITE && d.missing === "Lanternkeep couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.", `SharePoint down and no copy (got ${d.status === "setup" ? d.missing : d.status})`);
 
   manager({});
   const gone = await loadCompany();
@@ -97,7 +97,7 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
 
   const { drive } = manager({ [`${SITE}|${PATH}`]: "{ not json" });
   const bad = await loadCompany();
-  ok(bad.status === "setup" && bad.missing === "Your company file has problems, so Mordecai can't start from it yet. Send these to your Company admin:", `a file with problems and no copy (got ${bad.status === "setup" ? bad.missing : bad.status})`);
+  ok(bad.status === "setup" && bad.missing === "Your company file has problems, so Lanternkeep can't start from it yet. Send these to your Company admin:", `a file with problems and no copy (got ${bad.status === "setup" ? bad.missing : bad.status})`);
   ok(bad.status === "setup" && bad.problems.join(" / ") === "The company file isn't valid JSON.", "with each problem in plain words");
   ok(!drive.files.has(LAST_GOOD_PATH), "nothing is kept as a last good copy");
 }
@@ -199,7 +199,7 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
 
   sp.down = true;
   const down = await openCompanyFile(LOCATION);
-  ok(down.status === "unavailable" && down.problem === "Mordecai couldn't reach SharePoint to open the company file. Try again in a moment.", "SharePoint can't be reached");
+  ok(down.status === "unavailable" && down.problem === "Lanternkeep couldn't reach SharePoint to open the company file. Try again in a moment.", "SharePoint can't be reached");
 }
 
 /* ---------- The Company admin saves the company file to its SharePoint location ---------- */
@@ -221,7 +221,7 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
 
   sp.down = true;
   const offline = await saveCompanyFile(LOCATION, { ...draft, defaultSkin: "plain" });
-  ok(!offline.saved && offline.problems.join(" / ") === "Mordecai couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.", "a save SharePoint refuses says so in plain words");
+  ok(!offline.saved && offline.problems.join(" / ") === "Lanternkeep couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.", "a save SharePoint refuses says so in plain words");
   sp.down = false;
 
   // A Manager's app picks the change up on its next start: no redeploy.

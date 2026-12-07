@@ -1,4 +1,4 @@
-// Announcer VOICE check: does every line sound like the smug dungeon System,
+// Announcer VOICE check: does every line sound like the smug dungeon announcer (the Herald),
 // tuned to Microsoft, AI, office and remote-work banter? Rules from the voice prompt.
 import { ALL_LINES, announceBox, claimLine, tossLine, shapeOf, whoOf } from "@/lib/loot-announcer";
 import { rarityOf, LOOT_KINDS, type LootBox, type LootKind, type Rarity } from "@/lib/loot";
@@ -8,13 +8,15 @@ const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.
 
 // What the voice is made of
 const OFFICE = /\b(Teams|Copilot|SharePoint|Excel|Outlook|OneDrive|Ctrl\+Z|Save button|Recycle Bin|version history|meeting|meetings|invite|calendar|calendars|inbox|email|emails|Reply All|reply|chat|thread|stand-up|all-hands|org chart|reorg|slide|slides|pre-read|doc|spreadsheet|backlog|tracker|ticket|IT|status updates?|out-of-office|conference room|whiteboard|budget code|quarter|leadership|channel|shared channel|cursor|cursors|intranet|tab|screen share|share your screen|mute|muted|unmute|on mute|camera|microphone|Wi-Fi|VPN|dongle|supply closet|call|calls|virtual hand|emoji|thumbs-up|AI|algorithm|cloud|buffering|summary|FINAL_v7|macro|recap|feature|offline|circle back|quick question|HIGH importance|follow-up emails|HDMI|3 o'clock|Friday|Tuesday|7 a\.m\.)\b/i;
-const DUNGEON = /\b(dungeon|crawler|System|loot|sponsors|audience|LEGENDARY|GOLD|SILVER|BRONZE|quest|inventory|skill tree|combo|alliance|ALLIES|duel)\b/i;
+const DUNGEON = /\b(dungeon|adventurers?|Herald|loot|sponsors|audience|RELIC|TREASURE|CURIO|TRINKET|quest|inventory|skill tree|combo|alliance|ALLIES|duel)\b/i;
+// The Dungeon Skin's grades as the Herald shouts them (src/lib/skins/dungeon.ts), by saved rarity id.
+const GRADE: Record<Rarity, string> = { bronze: "TRINKET", silver: "CURIO", gold: "TREASURE", legendary: "RELIC" };
 const CAPS = /\b[A-Z]{3,}\b/; // emphatic capitals (3+ letters)
 const ACRONYM = /^(VPN|FINAL_v7)$/;
 const emphatic = (t: string) => (t.match(/\b[A-Z][A-Z'-]{2,}\b/g) || []).some((w) => !ACRONYM.test(w)) || /!/.test(t);
 const NEUTRAL = /\b(thank you for|please note|we apologi[sz]e|your request|has been successfully|kindly|click here|dear|for assistance|sorry for the inconvenience)\b/i;
 const INSULT = /\b(lazy|incompetent|stupid|idiot|useless|failure|worthless|slacker|loser|dumb|weak|pathetic|underperform\w*|performance|rating|potential)\b/i;
-const BOOK = /\b(Carl|Donut|Borant|Syndicate|Odette|Katia|Mongo|Zev|Mordecai)\b/;
+const BOOK = /\b(Carl|Donut|Borant|Syndicate|Odette|Katia|Mongo|Zev|Mordecai|[Cc]rawlers?|CRAWLER|System|SYSTEM|Legendary|LEGENDARY|Gold|GOLD|Silver|SILVER|Bronze|BRONZE|[Ss]afe rooms?)\b/;
 const STAGE = /\(laughs|\(pause|\*[^*]+\*|\[[^\]]+\]|stage direction/i;
 const IMPORTANT = /(HIGH importance|CONFIDENTIAL|reverence|Guard it|Breaking news|HOLD YOUR CALLS|STOP SCROLLING|Don't close that tab|Big energy|twice as useful|look how much|Attention)/i;
 const INCONVENIENT = /(calendars?|alignment|meeting|thread|whiteboard|cursors|facilitator|inconvenient|snacks|slot)/i;
@@ -40,9 +42,10 @@ for (const [r, list] of Object.entries(HOOK)) for (const h of list) {
 }
 // 2b. Format frames are theatrical, and the Bronze letdown is condescending, not cruel
 for (const l of [...SINCERE, ...APPLAUSE, ...COUNTDOWN, ...BREAKING, ...LETDOWN, ...SIGNOFF]) ok(emphatic(l) || OFFICE.test(l), `frame line has no voice: ${l}`);
-for (const l of LETDOWN) ok(/bronze/i.test(l), `letdown doesn't name Bronze: ${l}`);
+// The grade is the box's, filled in when the line is said ({RARITY}).
+for (const l of LETDOWN) ok(l.includes("{RARITY}"), `letdown doesn't name the grade: ${l}`);
 // 3. Reveals name the rarity, loudly
-for (const [r, list] of Object.entries(REVEAL)) for (const l of list) ok(l.includes(r.toUpperCase()), `reveal doesn't shout ${r.toUpperCase()}: ${l}`);
+for (const [r, list] of Object.entries(REVEAL)) for (const l of list) ok(l.includes("{RARITY}"), `reveal doesn't shout the ${r} grade: ${l}`);
 // 4. Quips: a sarcastic observation grounded in office, AI or remote-work life
 for (const [k, list] of Object.entries(QUIP)) {
   for (const q of list) {
@@ -71,7 +74,7 @@ const range: [string, RegExp, number][] = [
 ];
 for (const [name, re, min] of range) { const n = every.filter((l) => re.test(l)).length; ok(n >= min, `emotional range: ${name} appears ${n} times (want ${min}+)`); console.log(`  ${name}: ${n}`); }
 
-// 7. Every built announcement: setup then announcement, emphatic, office-flavored, concise, in the System's voice
+// 7. Every built announcement: setup then announcement, emphatic, office-flavored, concise, in the Herald's voice
 let built = 0;
 const shapes = new Map<string, number>();
 const ABOUTS = [["Priya Shah"], [], ["Priya Shah", "Marcus Lee"]];
@@ -86,7 +89,7 @@ for (const k of LOOT_KINDS.map((x) => x.id as LootKind))
       shapes.set(shape, (shapes.get(shape) ?? 0) + 1);
       ok(shape !== "letdown" || box.rarity === "bronze", `letdown used on ${box.rarity}: ${a}`);
       ok(a.includes(whoOf(about)), `doesn't say who it's for: ${a}`);
-      // Score the System's words, not the box title Gestalt wrote.
+      // Score the Herald's words, not the box title Gestalt wrote.
       const body = a.replace(`“${box.title}”`, "");
       const sentences = body.split(/(?<=[.!?])\s+/).filter(Boolean);
       ok(emphatic(body) && CAPS.test(body), `not theatrical: ${a}`);
@@ -94,7 +97,7 @@ for (const k of LOOT_KINDS.map((x) => x.id as LootKind))
       ok(sentences.length <= 16 && body.length <= 520, `runs on past a single announcement (${sentences.length} sentences, ${body.length} chars): ${a}`);
       ok(/[!?.…]$/.test(sentences[0]!) && (sentences[0]!.length <= 90 || /^Loot discovered/.test(sentences[0]!)), `doesn't open with a dramatic setup: ${a}`);
       ok(!AWKWARD.test(body), `says ask or question: ${a}`);
-      ok(a.includes(box.rarity.toUpperCase()), `rarity not announced: ${a}`);
+      ok(a.includes(GRADE[box.rarity]) && !a.includes("{RARITY}"), `rarity not announced as ${GRADE[box.rarity]}: ${a}`);
       for (const l of [claimLine(box, day), tossLine(box, day)]) ok(emphatic(l) && (OFFICE.test(l) || DUNGEON.test(l)), `action line lacks voice: ${l}`);
     }
   }
