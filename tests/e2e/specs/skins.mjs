@@ -14,9 +14,12 @@ export const covers = [
   "src/components/app-shell.tsx",
   "src/pages/home.tsx",
   "src/routes.tsx",
+  "src/lib/rulebook*.ts",
+  "src/hooks/use-rulebook-sync.ts",
 ];
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
+const RULEBOOK = "/Team Strengths Tracker/mordecai-rulebook.md";
 // The words each Skin gives the navigation (src/lib/skins/dungeon.ts and plain-words.ts; Tactics is no glossary term).
 const DUNGEON_NAV = ["Party", "Guilds", "Crawlers", "Alliances", "Tactics", "Encounters"];
 const PLAIN_NAV = ["Org", "Groups", "People", "Partnerships", "Tactics", "Group exercises"];
@@ -39,6 +42,9 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   check(JSON.stringify(await navLabels(app)) === JSON.stringify(DUNGEON_NAV), `Dungeon's navigation names (${(await navLabels(app)).join(", ")})`);
   const extras = app.getByRole("switch", { name: "Dungeon extras" });
   check(await extras.isVisible(), "Dungeon extras is offered in Dungeon");
+
+  // Gestalt's rulebook is saved in Dungeon's words.
+  await waitFor(page, (s) => /Dungeon Crawler Carl/.test(s.files[RULEBOOK] || ""), "the rulebook in Dungeon's words", 15000);
 
   // The picker: a labelled control listing the company's Skins.
   const picker = app.getByRole("combobox", { name: "Skin" });
@@ -71,6 +77,11 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   saved = (await state(page)).files[SETTINGS];
   const settings = JSON.parse(saved);
   check(settings.skin === "plain" && settings.introCompleted === "2026-10-01" && !!settings.company?.site, "the choice is written to the settings file, the rest kept");
+
+  // Gestalt's rulebook is saved again, in Plain's words, so Gestalt speaks Plain too.
+  await waitFor(page, (s) => /in plain, everyday words/.test(s.files[RULEBOOK] || ""), "the rulebook rewritten in Plain's words", 15000);
+  const rulebook = (await state(page)).files[RULEBOOK];
+  check(/^## Work scenarios$/m.test(rulebook) && !/Dungeon Crawler Carl|^## Boss Rooms$/m.test(rulebook), "Gestalt's rulebook is rewritten in Plain's words");
 
   // Keyboard and screen-reader names in Plain: every tab has a name, and Enter on one opens it.
   const people = app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "People", exact: true });

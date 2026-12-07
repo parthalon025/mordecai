@@ -43,6 +43,11 @@ export const RELEASES: Release[] = [
         text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and Dungeon extras step aside. Your choice is saved with your settings, so it follows you to every device.",
         to: "/",
       },
+      {
+        title: "Gestalt speaks your Skin",
+        text: "Gestalt's rulebook in your OneDrive is written in the Skin you use, and written again when you switch, so in Plain Gestalt uses the same everyday words you see. File names and the ids inside its file formats stay as they are.",
+        to: "/handbook",
+      },
     ],
   },
   {

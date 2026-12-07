@@ -16,7 +16,6 @@ import { ruleStack } from "@/lib/handbook-content";
 import { DOMAIN_CLASS } from "@/lib/fun";
 import { KIND, LOOT_KINDS, RARITIES } from "@/lib/loot";
 import { DOMAINS } from "@/lib/roster";
-import { rulebookMarkdown } from "@/lib/rulebook";
 import { done, ok } from "./lib/shapes";
 
 const eq = (got: string, want: string, what: string) => ok(got === want, `${what}: got "${got}", want "${want}"`);
@@ -196,14 +195,7 @@ eq(RAPPORT_LABEL.natural.game, "Natural fit", "rapport follows the Skin");
 eq(ruleStack().map((r) => r.game).join(", "), "Culture, Values", "the rule stack follows the Skin");
 eq(String(Object.keys(ACHIEVEMENTS).length + QUIPS.length + DICE_LINES.length + Object.keys(DOMAIN_CLASS).length), "0", "Plain has no achievements, quips, dice lines or classes");
 ok(!useFun.getState().enabled, "Dungeon extras are off in a Skin without flourishes");
-// Gestalt's rulebook is written in Plain by #20; until then it must still be written, with no class names.
-let book = "";
-try {
-  book = rulebookMarkdown();
-} catch (e) {
-  ok(false, `the rulebook can be written in Plain (threw ${String(e)})`);
-}
-ok(book.includes("## The domain someone leads with") && !book.includes("## Classes"), "the rulebook in Plain explains the lead domain with no section of Dungeon's classes");
+// Gestalt's rulebook in Plain is checked in tests/gen/rulebook.ts.
 useFun.getState().achieve("first-guild");
 useFun.getState().quip();
 eq(useFun.getState().banners.map((b) => b.title).join(", "), "", "no banners in Plain, the old one included");

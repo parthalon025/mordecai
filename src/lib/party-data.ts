@@ -77,18 +77,25 @@ export interface RulebookReadiness {
   settingsLoaded: boolean;
   introCompleted: boolean;
   rosterLoaded: boolean;
+  /** The id of the Skin in use: the rulebook is written in its words. */
+  skin?: string;
 }
 
 /**
  * One rulebook check per app load, started the first time the manager has
  * finished setup and the roster has loaded, so a first visit never creates
- * files before they choose to. Returns whether this call started it.
+ * files before they choose to; and one more each time they switch Skin
+ * after that, so Gestalt reads the rulebook in their words. Returns whether
+ * this call started one.
  */
 export function createRulebookSync(sync: () => Promise<RulebookSyncResult> = syncRulebook): (s: RulebookReadiness) => boolean {
   let started = false;
+  let skin: string | undefined;
   return (s) => {
-    if (started || !s.settingsLoaded || !s.introCompleted || !s.rosterLoaded) return false;
+    if (!s.settingsLoaded || !s.introCompleted || !s.rosterLoaded) return false;
+    if (started && s.skin === skin) return false;
     started = true;
+    skin = s.skin;
     void sync();
     return true;
   };
