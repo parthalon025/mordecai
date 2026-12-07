@@ -228,7 +228,7 @@ export function campaign(p: Person, id: PathId): Floor[] {
         floor3()[path.id],
         "Reflect: what energized them, what drained them, and whether they preferred owning a hard problem, leading a group or growing people.",
         path.id === "crossroads"
-          ? "Decide the next step: the Specialist, Leader or Guide path."
+          ? `Decide the next step: the ${listOf((["specialist", "lead", "guide"] as const).map((id) => activeSkin().labels.paths[id].game), "or")} path.`
           : `Decide together: keep going on the ${path.game} path, or try another.`,
       ],
     },

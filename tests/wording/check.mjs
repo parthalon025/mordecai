@@ -1,30 +1,79 @@
 // Wording check: scans every user-facing string in src/ (string literals, template text, JSX text)
 // for words in banned.json. Comments, imports and identifiers are ignored. Exit 1 on any hit.
 // Exceptions: an allow pattern in banned.json, or `// wording-ok: <reason>` on the line above.
-// A rule with "in" applies only to files under those paths: an area whose game words come from the Skin
-// (word() in src/lib/skin.ts), so a literal one is flagged. "case": true matches the word's capitals exactly.
-// "labels": true also checks a one-word string that starts with a capital ("Raid"), which the id allow
-// pattern would otherwise pass: there it reads as a label, while ids stay lower case ("raid").
-// WORDING_ROOT scans another app folder instead of this one (tests/wording/check.test.mjs).
+// A rule names its words with "word" (a regex), "names" (a company file whose Principle and Proficiency
+// names it adds) or "finder": "dungeon" (every dungeon word in GLOSSARY.md, read by game-words.mjs, which
+// the logic suites and the e2e use too). "except" lists the paths a rule skips (the Skin word lists, where
+// game words live). "case": true matches the word's capitals exactly. "labels": true also checks a one-word
+// string that starts with a capital ("Raid"), which the id allow pattern would otherwise pass: there it
+// reads as a label, while ids stay lower case ("raid").
+// WORDING_ROOT scans another app folder instead of this one (tests/wording/check.test.mjs); the glossary and
+// company files always come from this repo.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { dungeonWordFinder, principleNames } from "./game-words.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const APP = path.resolve(process.env.WORDING_ROOT || path.resolve(HERE, "../.."));
-const ts = createRequire(path.resolve(HERE, "../../package.json"))("typescript");
+const REPO = path.resolve(HERE, "../..");
+const APP = path.resolve(process.env.WORDING_ROOT || REPO);
+const ts = createRequire(path.resolve(REPO, "package.json"))("typescript");
 const cfg = JSON.parse(fs.readFileSync(path.join(HERE, "banned.json"), "utf8"));
-const rules = cfg.rules.map((r) => ({ ...r, re: new RegExp(`\\b(${r.word})\\b`, r.case ? "" : "i") }));
+const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8");
+const rules = cfg.rules.map((r) => {
+  if (r.finder === "dungeon") return { ...r, find: dungeonWordFinder(read("GLOSSARY.md")) };
+  const word = [r.word, r.names && principleNames(read(r.names))].filter(Boolean).join("|");
+  const re = new RegExp(`\\b(${word})\\b`, r.case ? "" : "i");
+  return { ...r, find: (s) => s.match(re)?.[0] ?? "" };
+});
 const allow = cfg.allow.map((a) => new RegExp(a, "gi"));
 const files = [];
 const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.(ts|tsx)$/.test(e.name)) files.push(p); } };
 walk(path.join(APP, "src"));
+/** Text helpers whose string arguments are words on screen ("3 crawlers"), not ids: module → names. */
+const NOUN_HELPERS = { "@/lib/text": ["plural"] };
+const LABEL_ATTRS = /^(aria-label|title|label|placeholder|alt)$/;
+/**
+ * True when a string is put on screen as it stands: a JSX child, the text of a template, a label attribute,
+ * or the noun of a count; through any conditional, parentheses or "+" on the way. Elsewhere a one-word
+ * lower-case string reads as an id ("raid").
+ */
+function onScreen(n, nounHelpers) {
+  let c = n;
+  let p = c.parent;
+  while (p && (ts.isConditionalExpression(p) || ts.isParenthesizedExpression(p) || (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.PlusToken))) {
+    if (ts.isConditionalExpression(p) && p.condition === c) return false;
+    c = p;
+    p = c.parent;
+  }
+  if (!p) return false;
+  if (ts.isTemplateSpan(p)) return true;
+  if (ts.isJsxExpression(p)) {
+    const q = p.parent;
+    if (q && (ts.isJsxElement(q) || ts.isJsxFragment(q))) return true;
+    return !!q && ts.isJsxAttribute(q) && LABEL_ATTRS.test(q.name.getText());
+  }
+  return ts.isCallExpression(p) && p.arguments.includes(c) && nounHelpers.has(p.expression.getText());
+}
+
+/** The local names this file gives the noun helpers (`import { plural as p } from "@/lib/text"` gives "p"). */
+function nounHelpersIn(sf) {
+  const names = new Set();
+  for (const s of sf.statements) {
+    if (!ts.isImportDeclaration(s) || !s.importClause?.namedBindings || !ts.isNamedImports(s.importClause.namedBindings)) continue;
+    const helpers = NOUN_HELPERS[s.moduleSpecifier.text] ?? [];
+    for (const el of s.importClause.namedBindings.elements) if (helpers.includes((el.propertyName ?? el.name).text)) names.add(el.name.text);
+  }
+  return names;
+}
+
 /** The banned words in one file's UI strings, as report lines. */
 function scan(rel, text) {
   const hits = [];
   const f = rel;
   const lines = text.split("\n");
   const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const nouns = nounHelpersIn(sf);
   const visit = (n) => {
     if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) return;
     const k = n.kind, S = ts.SyntaxKind;
@@ -38,14 +87,16 @@ function scan(rel, text) {
         const raw = n.text ?? n.getText();
         let s = raw;
         for (const a of allow) s = s.replace(a, " ");
-        const label = /^[A-Z][\w-]*$/.test(raw.trim()) ? raw.trim() : "";
+        // One word: a label when capitalized or put on screen, otherwise an id.
+        const one = /^[\w-]+$/.test(raw.trim()) ? raw.trim() : "";
+        const label = one && (/^[A-Z]/.test(one) || onScreen(n, nouns)) ? one : "";
         for (const r of rules) {
-          if (r.in && !r.in.some((dir) => rel.startsWith(dir))) continue;
-          const m = s.match(r.re) ?? (r.labels && label ? label.match(r.re) : null);
+          if (r.except?.some((dir) => rel.startsWith(dir))) continue;
+          const m = r.find(s) || (r.labels && label ? r.find(label) : "");
           if (!m) continue;
           const line = sf.getLineAndCharacterOfPosition(n.getStart()).line;
           if (/wording-ok/.test(lines[line - 1] ?? "") || /wording-ok/.test(lines[line] ?? "")) continue;
-          hits.push(`${rel}:${line + 1}  "${m[0]}" -> use ${r.use}   | ${(n.text ?? "").trim().slice(0, 90)}`);
+          hits.push(`${rel}:${line + 1}  "${m}" -> use ${r.use}   | ${(n.text ?? "").trim().slice(0, 90)}`);
         }
       }
     }

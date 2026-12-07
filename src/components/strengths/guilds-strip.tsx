@@ -6,7 +6,7 @@ import { DomainDot } from "@/components/strengths/primitives";
 import { useSharedGuilds } from "@/hooks/use-guilds";
 import { DOMAINS, domainCounts, type Domain, type Roster } from "@/lib/roster";
 import { useAppStore } from "@/lib/store";
-import { fill } from "@/lib/skin";
+import { fill, word } from "@/lib/skin";
 
 function leadDomain(roster: Roster, members: string[]): Domain | null {
   const people = roster.people.filter((p) => members.includes(p.name));
@@ -56,14 +56,14 @@ export function GuildsStrip({ roster }: { roster: Roster }) {
                     setScopeKey(g.key);
                     navigate("/");
                   }}
-                  aria-label={`Open ${g.name}, ${g.members.length} ${g.members.length === 1 ? "crawler" : "crawlers"}`}
+                  aria-label={`Open ${g.name}, ${g.members.length} ${word("crawler", { many: g.members.length !== 1, lower: true })}`}
                   className="flex w-full items-center gap-3 rounded-lg border p-2.5 text-left hover:border-primary/60 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <GuildBadge badge={g.badge} size="md" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">{g.name}</span>
                     <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      {g.members.length} {g.members.length === 1 ? "crawler" : "crawlers"}
+                      {g.members.length} {word("crawler", { many: g.members.length !== 1, lower: true })}
                       {d && (
                         <>
                           <span aria-hidden="true">·</span>

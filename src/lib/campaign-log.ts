@@ -42,7 +42,7 @@ export function campaignLog(person: Person, pn: PersonNotes, pairings: Pairing[]
     items.push({ date: r.date, kind: "recognition", title: c ? `Recognized · ${c.game}` : "Recognized", detail: clip(r.how), ...(c ? { circle: c.id } : {}) });
   }
   for (const e of pn.log) {
-    const title = e.kind === "path" ? "Path" : e.kind === "readiness" ? "Readiness" : fill("{Quest}");
+    const title = e.kind === "path" ? fill("{Path}") : e.kind === "readiness" ? "Readiness" : fill("{Quest}");
     items.push({ date: e.date, kind: e.kind, title, detail: clip(e.text) });
   }
   for (const h of pairings) {
@@ -120,7 +120,7 @@ export function connectReadiness(person: Person, pn: PersonNotes, plan: Developm
     const missing = circlesOfImpact().filter((c) => !s.circles[c.id]).map((c) => c.game);
     if (tagged && missing.length) gaps.push(`No ${missing.join(" or ")} logged`);
   }
-  if (!pathDiscussed) gaps.push("Path not discussed this period");
+  if (!pathDiscussed) gaps.push(fill("{Path} not discussed this period"));
   if (!hasQuest) gaps.push(fill("No {quest}"));
   return { person, duels: s.duels, circles: s.circles, recognitions: s.recognitions, pathDiscussed, hasQuest, gaps };
 }

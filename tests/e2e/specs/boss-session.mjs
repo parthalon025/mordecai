@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { frameText, VOTERS, V2, V1, MOSTS, vote, says, DUNGEON_ON_SCREEN, dungeonAt } from "./_boss.mjs";
+import { frameText, VOTERS, V2, V1, MOSTS, vote, says } from "./_boss.mjs";
 export { skins } from "./_boss.mjs";
 
 export const covers = [
@@ -55,7 +55,6 @@ await step("Boss Rooms: a full session reveals the worked example", async () => 
   check(/Restorative\s*14 pts/.test(t2) && /Influencing\s*42%/.test(t2) && /W = 0\.56/.test(t2) && /Contested:/.test(t2) && /from outside the group/.test(t2), "the reveal shows points, split, agreement, contested and guests");
   check(!/Self-bias/.test(t2), "self-bias hidden while presenting");
   check(S.matchupHidden.test(t2), "Matchup hidden while presenting");
-  check(!DUNGEON_ON_SCREEN.test(skin === "plain" ? t2 : ""), `no dungeon word on the reveal in Plain (${dungeonAt(t2)})`);
   await shot(page, "42-boss-reveal");
   await waitFor(page, (s) => (s.files["/Team Strengths Tracker/boss-rooms-totals.json"] || "").includes('"Restorative": 14'), "totals row written", 15000).catch(() => {});
   const st = await state(page);

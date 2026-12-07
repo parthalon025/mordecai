@@ -22,7 +22,7 @@ import { naturalPractices, partyPractices, practiceWithThemes } from "@/lib/prac
 import { DOMAINS, domainCounts, type Domain, type Person, type Roster } from "@/lib/roster";
 import { fittedPdfOptions } from "@/lib/pdf-fit";
 import { isNatural } from "@/lib/ranks";
-import { fill } from "@/lib/skin";
+import { fill, word } from "@/lib/skin";
 
 function PersonGuide({ person, quest }: { person: Person; quest: string }) {
   const domain = person.dominantDomains[0];
@@ -158,8 +158,8 @@ function HandoffView({ roster }: { roster: Roster }) {
           <p className="text-sm text-muted-foreground">
             Prepared {formatDate(todayIso(), "MMMM d, yyyy")}
             {me.data?.displayName ? ` by ${me.data.displayName}` : ""} · {included.length}{" "}
-            {included.length === 1 ? "crawler" : "crawlers"}
-            {stage ? ` · ${guild ? "guild" : "party"} stage: ${stage.label}` : ""}
+            {word("crawler", { many: included.length !== 1, lower: true })}
+            {stage ? ` · ${word(guild ? "guild" : "party", { lower: true })} stage: ${stage.label}` : ""}
           </p>
         </header>
 

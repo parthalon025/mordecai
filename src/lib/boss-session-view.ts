@@ -9,7 +9,7 @@ import { MERGE, legacyPlan, walk, type RaidTree } from "@/lib/raid-tree";
 import { APPROACH_IDS, type ApproachId } from "@/lib/boss-types";
 import type { RawResponse, ReactionSet, Room, Session, SessionStatus, VoteWindow } from "@/lib/boss-types";
 import { W, count as countOf, lw, w } from "@/lib/boss-words";
-import { isPlainWord } from "@/lib/skin";
+import { activeSkin } from "@/lib/skin";
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -203,8 +203,7 @@ export function notTakenWalk(s: Session): NotTakenStep[] {
     heading: `Turn ${x.turn} · ${x.source}`,
     text: x.normal,
     options: t.counteractions.filter((c) => c.afterReaction === x.id).map((c) => c.text),
-    // A branch is a "Path" in Dungeon, where "Paths not taken" names them, and a "Branch" in Plain.
-    position: `${isPlainWord("pathsNotTaken") ? "Branch" : "Path"} ${i + 1} of ${rest.length}`,
+    position: `${activeSkin().labels.branch} ${i + 1} of ${rest.length}`,
     prompt: `What would the ${w("party")} have done here, and which strengths would it have called on?`,
   }));
 }

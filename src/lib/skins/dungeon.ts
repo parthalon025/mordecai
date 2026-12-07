@@ -3,6 +3,9 @@ import type { Labels, Look, TermId, Word } from "@/lib/skin";
 // The Dungeon Skin: the game word for every glossary term, as GLOSSARY.md
 // names it, the labels screens show, and its look.
 
+/** The Dungeon Skin's name, and its voice as Gestalt's rulebook names it. */
+export const DUNGEON_ABOUT = { id: "dungeon", name: "Dungeon", voice: "a Dungeon Crawler Carl / D&D voice" };
+
 export const DUNGEON_WORDS: Record<TermId, Word> = {
   // People and groups
   manager: { one: "Manager", many: "Managers" },
@@ -143,6 +146,7 @@ export const DUNGEON_LABELS: Labels = {
     recognition: "Recognition idea",
   },
   rarities: { legendary: "Legendary", gold: "Gold", silver: "Silver", bronze: "Bronze" },
+  branch: "Path",
 };
 
 /** Dark, with an amber primary; the System speaks in monospace capitals. */

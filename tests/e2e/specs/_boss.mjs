@@ -60,7 +60,3 @@ const SAYS = {
 };
 /** The table for the Skin this run is on (`skin` from the run's api). */
 export const says = (skin) => SAYS[skin];
-/** In a Plain run, a dungeon word on screen: the Dungeon names these screens use that Plain never shows. */
-export const DUNGEON_ON_SCREEN = /\b(Boss Rooms?|Raids?|raids?|[Ll]oadouts?|[Vv]ote [12]|Bestiary|Matchups?|[Pp]arty|[Cc]rawlers?|Merge|Heroic|[Ff]irst read|[Ss]ettled view|Paths not taken|[Vv]ignettes?|[Aa]nchor room)\b/;
-/** The first dungeon word in `t` with the text around it, for a failure message ("" when there is none). */
-export const dungeonAt = (t) => { const m = t.match(DUNGEON_ON_SCREEN); return m ? t.slice(Math.max(0, m.index - 60), m.index + 40).replace(/\n/g, " / ") : ""; };

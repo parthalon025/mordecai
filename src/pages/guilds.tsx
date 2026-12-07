@@ -26,7 +26,7 @@ import { useAppStore } from "@/lib/store";
 import { DOMAIN_CLASS } from "@/lib/fun";
 import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
-import { fill } from "@/lib/skin";
+import { fill, word } from "@/lib/skin";
 
 /* ---------- Reach: direct reports or whole organization ---------- */
 
@@ -140,7 +140,7 @@ function GuildCard({
           <p className="text-xs text-muted-foreground">
             {guild.kind === "org"
               ? `Org chart · ${members.length} of ${guild.orgSize ?? members.length} with a profile`
-              : fill`Your {guild} · ${members.length} ${members.length === 1 ? "crawler" : "crawlers"}`}
+              : fill`Your {guild} · ${members.length} ${word("crawler", { many: members.length !== 1, lower: true })}`}
             {stage ? ` · ${stage.label}` : ""}
           </p>
         </div>

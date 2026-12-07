@@ -5,7 +5,9 @@
 // optional parts left out, which no company file on disk is.
 import { COMPANY_MODEL, readCompanyFile, runOnCompanyModel } from "@/lib/company-model";
 import IN_EFFECT from "company-file-in-effect"; // run.sh points this at Microsoft's file or the test company's
-import MICROSOFT from "../../../docs/specs/companies/microsoft.company.json"; // a relative path, so always Microsoft's
+import fs from "node:fs";
+import path from "node:path";
+import { microsoftNameFinder } from "../../wording/game-words.mjs";
 
 type File = { model: { circlesOfImpact?: { circles: { id: string }[] }; principles: { id: string; label: string; check: string; proficiencies?: { id: string; label: string }[] }[] } };
 
@@ -19,25 +21,22 @@ export const PRINCIPLES = FILE.model.principles;
 /** The circle ids, in order; none when the file has no Circles of impact. */
 export const CIRCLE_IDS = (FILE.model.circlesOfImpact?.circles ?? []).map((c) => c.id);
 
-const ms = MICROSOFT as unknown as File;
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const msNames = [...ms.model.principles.map((p) => p.label), ...ms.model.principles.flatMap((p) => (p.proficiencies ?? []).map((x) => x.label))];
-/** Under the test company: a Microsoft Principle or Proficiency name, or Microsoft's counts ("nine", "three Principles"). */
-const FOREIGN = new RegExp(`\\b(${msNames.map(escape).join("|")}|nine|three principles)\\b`, "i");
+// Microsoft's names, read from Microsoft's company file by tests/wording/game-words.mjs, as the wording check and
+// the e2e smoke read them.
+const MICROSOFT: { model: (s: string) => string; parts: (s: string) => string } = microsoftNameFinder(
+  fs.readFileSync(path.resolve(process.cwd(), "../../docs/specs/companies/microsoft.company.json"), "utf8"),
+);
 
-/** What in this text belongs to another company's model, or "" when nothing does. */
+/** Under the test company, a Microsoft Principle or Proficiency name, or Microsoft's counts ("nine", "three Principles"), or "" when there is none. */
 export function foreignWords(s: string): string {
   if (!UNDER_TEST_COMPANY) return "";
-  return FOREIGN.exec(s)?.[0] ?? "";
+  return MICROSOFT.model(s);
 }
-
-/** A name from Microsoft's optional parts that the test company leaves out or names its own way ("Combo move" is a synergy's, not a circle). */
-const FOREIGN_PARTS = /One Microsoft|CARES|Model · Coach|\b(Connect (prep|season|period|dates)|(their|your|next|last|for|to|before) Connect)\b|\b(Solo|Assist|Combo(?! moves?\b))\b|circles of impact/;
 
 /** Under the test company, which of Microsoft's optional parts this view model or prose names, or "" when none. */
 export function foreignParts(s: string): string {
   if (!UNDER_TEST_COMPANY) return "";
-  return FOREIGN_PARTS.exec(s)?.[0] ?? "";
+  return MICROSOFT.parts(s);
 }
 
 /** A literal per company file: the expected value under Microsoft's file and under the test company's. */

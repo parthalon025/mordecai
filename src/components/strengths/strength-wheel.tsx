@@ -2,6 +2,7 @@ import { useTerms } from "@/hooks/use-guilds";
 import { useId, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { DOMAINS, DOMAIN_HEX, DOMAIN_THEMES, type Domain, type Person } from "@/lib/roster";
+import { word } from "@/lib/skin";
 
 // Radial view of all 34 themes, grouped into the four domain arcs. Colors are
 // literal attributes (not CSS classes) so the SVG renders the same inside an
@@ -199,7 +200,7 @@ export function TeamWheel({ people }: { people: Person[] }) {
             {people.length}
           </text>
           <text x={C} y={C + 26} textAnchor="middle" fill={INK_MUTED} fontSize={12}>
-            {people.length === 1 ? "crawler" : "crawlers"}
+            {word("crawler", { many: people.length !== 1, lower: true })}
           </text>
         </>
       }
