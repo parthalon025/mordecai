@@ -24,6 +24,7 @@ import { RaidBuilder } from "@/components/boss/raid-builder";
 import { roomFromTree } from "@/lib/raid-tree";
 import { blankRoom, forkIfNeeded } from "@/lib/boss-room";
 import { cn } from "@/lib/utils";
+import { labelWord, midWord } from "@/lib/skin";
 
 function Findings({ room }: { room: Room }) {
   const roster = useRoster();
@@ -90,7 +91,7 @@ export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => v
           <Label htmlFor="room-type">Type</Label>
           <NativeSelect id="room-type" value={room.type} onChange={(e) => set({ type: e.target.value as Room["type"] })}>
             <NativeSelectOption value="single">Single</NativeSelectOption>
-            <NativeSelectOption value="raid">Raid (action, reaction, counteraction)</NativeSelectOption>
+            <NativeSelectOption value="raid">{labelWord("raid")} (action, reaction, counteraction)</NativeSelectOption>
           </NativeSelect>
         </div>
         <div className="space-y-1">
@@ -98,7 +99,7 @@ export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => v
           <NativeSelect id="room-ref" value={room.referenceType} onChange={(e) => set({ referenceType: e.target.value as Room["referenceType"] })}>
             <NativeSelectOption value="none">None</NativeSelectOption>
             <NativeSelectOption value="judgment">Judgment (a panel, or Gestalt's draft)</NativeSelectOption>
-            <NativeSelectOption value="consensus">Consensus (other Parties)</NativeSelectOption>
+            <NativeSelectOption value="consensus">Consensus (other {midWord("party", true)})</NativeSelectOption>
           </NativeSelect>
         </div>
       </div>
@@ -160,7 +161,8 @@ export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => v
           variant="outline"
           onClick={() =>
             openAgent(
-              `Review my Boss Room "${room.title}" (room key ${room.key}) against the Boss Rooms judgment rules: no right answer, and it doesn't point to one strength. Drop the review as a room-review loot box.\n\n${room.happening}`,
+              // wording-ok: "room-review loot box" is the kind of loot Gestalt reads, under every Skin
+              `Review my ${labelWord("bossRoom")} "${room.title}" (room key ${room.key}) against the ${midWord("bossRoom", true)} judgment rules: no right answer, and it doesn't point to one strength. Drop the review as a room-review loot box.\n\n${room.happening}`,
             )
           }
         >
@@ -196,7 +198,7 @@ export function RoomLibrary() {
       <div className="mt-3 space-y-3">
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1">
-            <Label htmlFor="boss-role">Your Party's role (starter pack)</Label>
+            <Label htmlFor="boss-role">Your {midWord("party")}'s role (starter pack)</Label>
             <NativeSelect id="boss-role" value={boss.role} onChange={(e) => void save({ role: e.target.value as typeof boss.role, rolePicked: true })}>
               <NativeSelectOption value="">All packs</NativeSelectOption>
               {ROLE_IDS.map((r) => (
@@ -229,7 +231,7 @@ export function RoomLibrary() {
               <div className="min-w-0 flex-1">
                 <p className="font-medium">
                   {r.title}
-                  {r.type === "raid" && <span className="ml-1 rounded bg-red-500/20 px-1 text-xs">Raid</span>}
+                  {r.type === "raid" && <span className="ml-1 rounded bg-red-500/20 px-1 text-xs">{labelWord("raid")}</span>}
                   {r.source !== "starter" && <span className="ml-1 rounded bg-muted px-1 text-xs">Yours</span>}
                 </p>
                 <p className="text-xs text-muted-foreground">

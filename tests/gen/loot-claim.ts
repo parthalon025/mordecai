@@ -4,6 +4,7 @@ import { claimStep, tossNote, restoreNote, questNote, decided, withClaim } from 
 import { alreadyAlliesLine, claimLine, tossLine, undoLine } from "@/lib/loot-announcer";
 import type { LootBox } from "@/lib/loot";
 import type { Roster } from "@/lib/roster";
+import { DUNGEON, PLAIN, runOnSkin } from "@/lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -55,7 +56,7 @@ const roster: Roster = {
   for (const kind of ["insight", "synergy", "tactic", "duel", "recognition"] as const) {
     const b = box({ kind, about: ["Zoë Nguyễn"] });
     const plain = claimStep(b, roster, false);
-    ok(plain.kind === "claim" && plain.note.title === "Loot claimed" && plain.note.description === "Pair on demos", `${kind}: claimed with its title`);
+    ok(plain.kind === "claim" && plain.note.title === "Loot box claimed" && plain.note.description === "Pair on demos", `${kind}: claimed with its title`);
     const voiced = claimStep(b, roster, true);
     ok(voiced.kind === "claim" && voiced.note.description === claimLine(b), `${kind}: the System's line with extras on`);
   }
@@ -65,10 +66,10 @@ const roster: Roster = {
 /* ---------- Toss, restore, Quest saved ---------- */
 {
   const b = box({});
-  ok(JSON.stringify(tossNote(b, false)) === JSON.stringify({ title: "Loot tossed", description: "Pair on demos" }), "toss: plain note with the title");
+  ok(JSON.stringify(tossNote(b, false)) === JSON.stringify({ title: "Loot box tossed", description: "Pair on demos" }), "toss: plain note with the title");
   ok(tossNote(b, true).description === tossLine(b), "toss: the System's line");
   ok(restoreNote(b, false) === null, "undo with extras off: no second note");
-  ok(JSON.stringify(restoreNote(b, true)) === JSON.stringify({ title: "Loot restored", description: undoLine(b) }), "undo with extras on: the System notes it");
+  ok(JSON.stringify(restoreNote(b, true)) === JSON.stringify({ title: "Loot box restored", description: undoLine(b) }), "undo with extras on: the System notes it");
   ok(questNote(b, false) === null, "Quest saved, extras off: no note");
   ok(JSON.stringify(questNote(b, true)) === JSON.stringify({ title: "Quest accepted", description: claimLine(b) }), "Quest saved, extras on: the System accepts it");
 }
@@ -81,6 +82,21 @@ const roster: Roster = {
   ok(Object.keys(after).join() === "a,b" && Object.keys(before).join() === "a", "a decision is added without changing the old copy");
   ok(Object.keys(withClaim(after, "a", null)).join() === "b", "undo clears the decision");
   ok(Object.keys(withClaim(undefined, "a", null)).length === 0, "no claims yet: clearing is harmless");
+}
+
+/* ---------- On Plain, the notes use Plain's words ---------- */
+{
+  runOnSkin(PLAIN);
+  const b = box({ kind: "insight", about: ["Zoë Nguyễn"] });
+  const claimed = claimStep(b, roster, false);
+  ok(claimed.kind === "claim" && claimed.note.title === "Gestalt's suggestion claimed", "Plain: claimed");
+  ok(tossNote(b, false).title === "Gestalt's suggestion tossed", "Plain: tossed");
+  const a = box({ kind: "alliance", about: ["Zoë Nguyễn", "D'Angelo"] });
+  const already = claimStep(a, roster, false);
+  ok(already.kind === "already-allies" && already.note.description === "Zoë Nguyễn and D'Angelo have an active partnership.", "Plain: already partners");
+  const formed = claimStep({ ...a, about: ["Ola", "Zoë Nguyễn"] }, roster, false);
+  ok(formed.kind === "ally" && formed.formed.title === "Partnership formed" && formed.failed === "Couldn't save the partnership to OneDrive. Try again.", "Plain: a partnership formed, or not saved");
+  runOnSkin(DUNGEON);
 }
 
 console.log(`${checks - fails}/${checks} checks passed`);

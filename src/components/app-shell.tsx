@@ -28,13 +28,16 @@ import { useRulebookSync } from "@/hooks/use-rulebook-sync";
 import { newPagePaths } from "@/lib/versions";
 import { PresentingBanner, PresentingToggle } from "@/components/strengths/private";
 import { FocusModeLayer, FocusModeToggle, useFocusModeScope } from "@/components/strengths/focus-mode";
+import { SKIN_ICONS, SkinFrame, useSkin } from "@/components/strengths/skin-frame";
+import { useExtraLines } from "@/lib/fun";
+import { productName, word } from "@/lib/skin";
 
 function Shell() {
   useRulebookSync();
   const { pathname } = useLocation();
   const refresh = useRefreshTeamData();
   const fetching = useIsFetching() > 0;
-  const nav = routes.filter((r) => r.label);
+  const nav = routes.filter((r) => r.label || r.term);
   const settings = useTeamSettings();
   const fresh = settings.data ? newPagePaths(settings.data.updatedFrom, settings.data.updatedOn, todayIso()) : new Set<string>();
   const openAgent = useAppStore((s) => s.openAgent);
@@ -63,6 +66,9 @@ function Shell() {
     window.scrollTo({ top: 0 });
   }, [pathname]);
   const focusScope = useFocusModeScope();
+  const skin = useSkin();
+  const lines = useExtraLines();
+  const caps = skin.look.announcer.caps;
   return (
     <div className="flex min-h-screen flex-col bg-background" {...focusScope}>
       <a
@@ -76,18 +82,19 @@ function Shell() {
         <button
           type="button"
           onClick={onLogo}
-          title="Mordecai, your game guide"
+          title={lines?.logoTitle ?? skin.product}
           className="flex items-center gap-2.5 rounded-md focus-visible:outline-2 focus-visible:outline-ring"
         >
           <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
             <Swords className="size-4" />
           </span>
-          <span className="text-lg font-black tracking-[0.18em] uppercase">Mordecai</span>
+          <span className={cn("text-lg font-black", caps && "tracking-[0.18em] uppercase")}>{skin.product}</span>
         </button>
         <nav aria-label="Main" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {nav.map((r, i) => {
-            const Icon = r.icon;
-            const label = r.path === "/" ? terms.Party : r.label!;
+            // The Skin names each tab (Party, Crawlers or Org, People) and picks its icon.
+            const Icon = r.slot ? SKIN_ICONS[skin.look.icons[r.slot]] : r.icon;
+            const label = r.path === "/" ? terms.Party : r.term ? word(r.term, { many: true }) : r.label!;
             const isNew = fresh.has(r.path);
             const active = r.path === "/" ? pathname === "/" : pathname === r.path || pathname.startsWith(`${r.path}/`);
             const link = (
@@ -183,11 +190,11 @@ function Shell() {
       <FunBanners />
       <IntakeWizard />
       <Toaster
-        theme="dark"
+        theme={skin.look.scheme}
         toastOptions={{
           classNames: {
-            toast: "font-mono border-l-4 border-l-primary",
-            title: "uppercase tracking-wide",
+            toast: cn("border-l-4 border-l-primary", skin.look.announcer.font === "mono" && "font-mono"),
+            title: cn(caps && "uppercase tracking-wide"),
           },
         }}
       />
@@ -195,22 +202,23 @@ function Shell() {
   );
 }
 
-/** The app frame, once the company file has loaded. Guilds are worked out once here and shared with every page. */
+/**
+ * The app frame, once the company file has loaded, in the Manager's Skin (Dungeon until the company file
+ * says otherwise, so the setup screen is Dungeon's). Guilds are worked out once here and shared with every page.
+ */
 export function AppShell() {
   useSettledSignal();
-  // The dungeon is always dark, the setup screen included.
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.add("dark");
-    root.style.colorScheme = "dark";
-    document.title = "Mordecai";
+    document.title = productName();
   }, []);
   return (
-    <CompanyGate>
-      <GuildsProvider>
-        <Shell />
-      </GuildsProvider>
-    </CompanyGate>
+    <SkinFrame>
+      <CompanyGate>
+        <GuildsProvider>
+          <Shell />
+        </GuildsProvider>
+      </CompanyGate>
+    </SkinFrame>
   );
 }
 

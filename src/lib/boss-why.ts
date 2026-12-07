@@ -1,5 +1,6 @@
 import { THEME_DOMAIN, type Domain } from "@/lib/roster";
 import type { RawResponse, ReasonEntry, Session } from "@/lib/boss-types";
+import { fromSkin, midWord, productName } from "@/lib/skin";
 
 // The one owner of why text and its privacy rules (ADR 0006, 0010). Why lines are
 // coded into reason tags by fixed word rules (no AI); tags are shown as tags and
@@ -154,7 +155,8 @@ export function whyView(s: Session, responses: RawResponse[], refs?: string[]): 
   return { quotes: quotes.sort((a, b) => hash(a) - hash(b)), tags: tags.sort((a, b) => a.tags.join().localeCompare(b.tags.join())) };
 }
 
-export const WHY_EXPORT_NOTE = "Confidential: contains why text. Deleting why text in Mordecai does not delete this export.";
+/** The Confidential line of an export that holds why text, naming the product as the Skin does. */
+export const whyExportNote = () => `Confidential: contains why text. Deleting why text in ${productName()} does not delete this export.`;
 export const PRIVATE_NOTE = "Confidential: private to the manager.";
 const PRIVATE_NO_WHY_NOTE = "Confidential: private to the manager. Why text left out.";
 
@@ -170,8 +172,8 @@ export interface PrivateWhyHead {
 
 export function privateWhyHead(optIn: boolean): PrivateWhyHead {
   return {
-    note: optIn ? WHY_EXPORT_NOTE : PRIVATE_NOTE,
-    loadoutsNote: optIn ? WHY_EXPORT_NOTE : PRIVATE_NO_WHY_NOTE,
+    note: optIn ? whyExportNote() : PRIVATE_NOTE,
+    loadoutsNote: optIn ? whyExportNote() : PRIVATE_NO_WHY_NOTE,
     columns: [...(optIn ? ["Why"] : []), "Reason tags", "Matches picks"],
   };
 }
@@ -234,9 +236,9 @@ export function reasonSummary(s: Session): { counts: Record<ReasonTag, number>; 
 }
 
 /** The guided steps that delete the original answers in Microsoft Forms (Mordecai can't). */
-export const CLEAR_FORM_STEPS = [
-  "Open your Boss Rooms form in Microsoft Forms and choose Responses.",
+export const CLEAR_FORM_STEPS: string[] = fromSkin(() => [
+  `Open your ${midWord("bossRoom", true)} form in Microsoft Forms and choose Responses.`,
   "Choose More options (…), then Delete all responses, and confirm.",
   "If the form saves to an Excel workbook, open it and delete the answer rows too (or delete the workbook).",
   "On the SharePoint list option, the list items for deleted Sessions are deleted for you.",
-] as const;
+]);

@@ -8,6 +8,10 @@ import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { ROSTER_PATH, type Person } from "@/lib/roster";
 import { LENGTHS, done, mk, ok } from "./lib/shapes";
 import { literal, without } from "./lib/company";
+import { bySkin, onCompanySkin } from "./lib/skin";
+
+// The test company runs on Plain: no dungeon word in anything shown.
+onCompanySkin();
 
 const person = (name: string, themes: string[]): Person =>
   ({ name, themes: themes.map((theme, i) => ({ rank: i + 1, theme, domain: "Executing" })), dominantDomains: [], consentDate: "" }) as unknown as Person;
@@ -62,7 +66,7 @@ const rec = (date: string, how: string, circle?: Recognition["circle"]): Recogni
 {
   ok(N.duelLogView("Priya Shah", undefined, true, false).summary === "Loading your notes…", "loading");
   const none = N.duelLogView("Priya Shah", undefined, false, false);
-  ok(none.summary === "No duels logged with Priya yet." && none.total === 0 && none.toggle === "", "no notes");
+  ok(none.summary === bySkin({ dungeon: "No duels logged with Priya yet.", plain: "No 1:1s logged with Priya yet." }) && none.total === 0 && none.toggle === "", "no notes");
 
   const form = { date: "2026-10-01", talked: "  Client escalations  ", quest: " Kicked off ", followUps: "- Intro to the platform guild\n* Share the Q3 roadmap\n•   Book the demo\n\n   \n" };
   ok(!N.canSaveNote({ ...form, date: "" }) && N.noteDraft({ ...form, date: "" }) === null, "no date: can't save");
@@ -74,7 +78,7 @@ const rec = (date: string, how: string, circle?: Recognition["circle"]): Recogni
   ok(n.followUps.every((f) => !f.done && f.id) && new Set(n.followUps.map((f) => f.id)).size === 3, "follow-ups open, each with its own id");
 
   const one = N.duelLogView("Priya Shah", notesOf({ notes: [n] }), false, false);
-  ok(one.summary === "1 duel logged · last Oct 1 · 3 open follow-ups", `one note (${one.summary})`);
+  ok(one.summary === bySkin({ dungeon: "1 duel logged · last Oct 1 · 3 open follow-ups", plain: "1 1:1 logged · last Oct 1 · 3 open follow-ups" }), `one note (${one.summary})`);
   ok(one.open.map((o) => o.from).join() === "· from Oct 1,· from Oct 1,· from Oct 1", "follow-ups say which duel");
 
   const notes = ["2026-10-05", "2026-09-28", "2026-09-14", "2026-09-01", "2026-08-20"].map((date, i) => ({
@@ -85,7 +89,7 @@ const rec = (date: string, how: string, circle?: Recognition["circle"]): Recogni
     followUps: [{ id: `f${i}`, text: `Item ${i}`, done: i === 0 }, { id: `e${i}`, text: "  ", done: false }],
   }));
   const five = N.duelLogView("Priya Shah", notesOf({ notes }), false, false);
-  ok(five.summary === "5 duels logged · last Oct 5 · 4 open follow-ups", `five notes (${five.summary})`);
+  ok(five.summary === bySkin({ dungeon: "5 duels logged · last Oct 5 · 4 open follow-ups", plain: "5 1:1s logged · last Oct 5 · 4 open follow-ups" }), `five notes (${five.summary})`);
   ok(five.open.map((o) => o.item.text).join() === "Item 4,Item 3,Item 2,Item 1", "open follow-ups oldest first; done and blank left out");
   ok(five.shown.length === 3 && five.shown[0]!.date === "2026-10-05" && five.toggle === "Show all 5", "history shows the latest three");
   const all = N.duelLogView("Priya Shah", notesOf({ notes }), false, true);
@@ -97,7 +101,7 @@ const rec = (date: string, how: string, circle?: Recognition["circle"]): Recogni
   ok(N.noteDateLabel("2026-10-05") === "Mon, Oct 5, 2026", "history date");
   ok(N.deleteNoteLabel("2026-10-05") === "Delete the note from Oct 5, 2026", "delete button name");
   const p = N.deleteNotePrompt("2026-10-05");
-  ok(p.title === "Delete this duel (1:1) note?" && p.description === "The note from Oct 5, 2026 and its follow-ups will be removed." && p.confirmLabel === "Delete" && p.destructive, "delete confirm");
+  ok(p.title === bySkin({ dungeon: "Delete this duel (1:1) note?", plain: "Delete this 1:1 note?" }) && p.description === "The note from Oct 5, 2026 and its follow-ups will be removed." && p.confirmLabel === "Delete" && p.destructive, "delete confirm");
   ok(N.SAVE_ERROR === "Couldn't save to OneDrive. Try again.", "save error");
 }
 

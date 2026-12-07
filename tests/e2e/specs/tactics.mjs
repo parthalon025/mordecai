@@ -37,7 +37,7 @@ await step("Tactics: who should take this", async () => {
   await ctx.close();
 });
 
-await step("Tactics: feedback, friction, change, new crawler, meeting kit", async () => {
+await step("Tactics: feedback, friction, change, new adventurer, meeting kit", async () => {
   const { app, page, ctx } = await open("?variant=raw");
   await partyReady(app);
   await app.getByRole("link", { name: "Priya Shah" }).first().click();
@@ -48,9 +48,9 @@ await step("Tactics: feedback, friction, change, new crawler, meeting kit", asyn
   check(await app.getByText(/What made that work/).isVisible(), "question changes with the topic");
 
   await app.getByRole("tab", { name: "Friction" }).click();
-  await app.getByLabel("First crawler").click();
+  await app.getByLabel("First adventurer").click();
   await app.getByRole("option", { name: "Avery Brooks" }).click();
-  await app.getByLabel("Second crawler").click();
+  await app.getByLabel("Second adventurer").click();
   await app.getByRole("option", { name: "Marcus Lee" }).click();
   await app.getByRole("heading", { name: "Talking points" }).waitFor();
   check(await app.getByText(/Thinkers and doers|vs|common tension pairs/).first().isVisible(), "friction read for the pair");
@@ -59,7 +59,7 @@ await step("Tactics: feedback, friction, change, new crawler, meeting kit", asyn
   await app.getByText("Wave 1").waitFor();
   const waves = await app.getByText(/^Wave \d$/).count();
   const chips = await app.locator("ol li").filter({ hasText: /^Wave/ }).getByRole("link").count();
-  check(waves >= 2 && chips === 4, "every crawler placed in one change group");
+  check(waves >= 2 && chips === 4, "every adventurer placed in one change group");
   await app.getByLabel("What's changing?").fill("Moving to a new ticketing tool in March");
   await app.getByText(/Read as: New tool or system · lands in March/).waitFor({ timeout: 10000 });
   const cp = await app.locator("ol").filter({ hasText: "Wave 1" }).innerText();
@@ -67,7 +67,7 @@ await step("Tactics: feedback, friction, change, new crawler, meeting kit", asyn
   check(/For this change/i.test(cp) && /training plan|early access|old way costs|worried about learning/.test(cp), "steps tailored to a tool change");
   check(/It lands in March, so start with this group well before then/.test(cp), "timing taken from the description");
 
-  await app.getByRole("tab", { name: "New crawler" }).click();
+  await app.getByRole("tab", { name: "New adventurer" }).click();
   await app.getByRole("heading", { name: "Onboarding buddy" }).waitFor();
   check(await app.getByRole("heading", { name: "First duel (1:1) questions" }).isVisible(), "first 1:1 questions");
   const form = app.getByRole("button", { name: "Form alliance" }).first();
@@ -124,15 +124,15 @@ await step("Tactics reason from what's on file for each person", async () => {
   check(!/Lower on their list:/.test(await panel().innerText()), "no 'lowest themes' claims for a 1-theme profile");
   // Friction: opposite ends for two full rankings; honest note for partial
   await app.getByRole("tab", { name: "Friction" }).click();
-  await panel().getByLabel("First crawler", { exact: true }).waitFor({ timeout: 10000 });
-  await pick("First crawler", "Mary-Jane Watson Parker");
-  await pick("Second crawler", "Kenji Watanabe");
+  await panel().getByLabel("First adventurer", { exact: true }).waitFor({ timeout: 10000 });
+  await pick("First adventurer", "Mary-Jane Watson Parker");
+  await pick("Second adventurer", "Kenji Watanabe");
   check(/Woo: Mary-Jane's #1 and Kenji's #34/.test(await panel().innerText()), "opposite ends found from two full rankings");
-  await pick("First crawler", "Zoë Nguyễn");
-  await pick("Second crawler", "Ola");
+  await pick("First adventurer", "Zoë Nguyễn");
+  await pick("Second adventurer", "Ola");
   check(/active alliance/.test(await panel().innerText()), "friction knows they're allies");
-  await pick("First crawler", "Anna van der Berg");
-  await pick("Second crawler", "李 华");
+  await pick("First adventurer", "Anna van der Berg");
+  await pick("Second adventurer", "李 华");
   const fr = await panel().innerText();
   check(/alliance has ended/.test(fr), "friction knows the alliance ended");
   check(/themes on file \(Anna: 3 themes, 李: 4 themes\)/.test(fr), "friction is honest about partial rankings");

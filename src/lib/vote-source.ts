@@ -3,6 +3,7 @@ import type { RawResponse, Session } from "@/lib/boss-types";
 import { FormsError, normalizeForms, readResponse } from "@/lib/boss-forms";
 import { deleteListItems, excelRows, listItemsSince, normalizeExcelRow, normalizeListItem } from "@/lib/boss-sources";
 import { safeUrl } from "@/lib/safe-url";
+import { productName } from "@/lib/skin";
 
 // The vote source: where Crawlers' votes come from (a Microsoft Form, the form's
 // Excel workbook, or a SharePoint list) behind one interface. Callers never ask
@@ -134,6 +135,7 @@ export function voteSource(settings: VoteSource | null, port: VoteConnectors = c
     const src = settings;
     return {
       kind: "forms",
+      // wording-ok: an untitled form goes by the Forms template's own name, the same under every Skin
       label: `Microsoft Form "${src.title || "Boss Rooms"}"`,
       link: safeUrl(src.link) ?? "",
       ready: !!src.map,
@@ -152,7 +154,7 @@ export function voteSource(settings: VoteSource | null, port: VoteConnectors = c
       },
       async read(s, known) {
         const map = src.map;
-        if (!map) throw new FormsError("Finish setup: send the test vote so Mordecai can read your form.", "other");
+        if (!map) throw new FormsError(`Finish setup: send the test vote so ${productName()} can read your form.`, "other");
         const found: RawResponse[] = [];
         const gaps: string[] = [];
         // Never recount from partial memory (after a reload): read back what's missing first.

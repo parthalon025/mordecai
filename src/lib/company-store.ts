@@ -4,11 +4,14 @@ import { isNotFound, lookupFile, mutateJson, readFile, readJson, readSharePointF
 import { SETTINGS_PATH } from "@/lib/insights-store";
 import { payloadText } from "@/lib/payload";
 import { ROSTER_PATH } from "@/lib/roster";
+import { builtInSkin, PLAIN, productName, runOnSkin, type Skin } from "@/lib/skin";
 
 // Where a Manager's company file comes from. The Company admin keeps it in a SharePoint location they
 // own, read-only for Managers (set up by hand, ADR 0005). Each Manager's settings file records that
 // location once; the last good copy is kept in the Manager's own folder, so the app still starts when
-// SharePoint can't be reached. A file with problems never replaces the last good copy.
+// SharePoint can't be reached. A file with problems never replaces the last good copy. The Manager's
+// Skin is read with it: their choice, kept in the same settings file so it follows them, among the
+// Skins the company file offers.
 
 export interface CompanyLocation {
   /** The SharePoint site's address, like https://contoso.sharepoint.com/sites/leadership. */
@@ -29,6 +32,10 @@ export type CompanyLoad =
       from: "SharePoint" | "last good copy";
       /** The problems in SharePoint's copy, in plain words, when it has any. */
       problems: string[];
+      /** The Skin the Manager sees: their choice when the company offers it, else the company's default. */
+      skin: Skin;
+      /** The Skins the Manager may pick from: the company's allowed ones, and Plain. */
+      skins: Skin[];
     }
   | {
       /** No company file has ever loaded: the Manager sees the setup screen. */
@@ -51,7 +58,9 @@ const asText = (raw: unknown): string =>
  * pointed here on their first run after the update. The owner sets the real site and path.
  */
 export const MICROSOFT_LOCATION: CompanyLocation = {
+  // wording-ok: Microsoft's location, recorded for its Managers' first run (ADR 0012); never shown
   site: "https://microsoft.sharepoint.com/sites/mordecai",
+  // wording-ok: the file's name at that location
   path: "/Shared Documents/microsoft.company.json",
 };
 
@@ -93,7 +102,7 @@ export async function loadCompany(): Promise<CompanyLoad> {
     location = MICROSOFT_LOCATION;
     await saveLocation(location);
   }
-  if (!location) return setup(null, "Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.");
+  if (!location) return setup(null, `${productName()} doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.`);
   const [res, saved] = await Promise.all([readSharePointFile(location.site, location.path), readFile(LAST_GOOD_PATH)]);
   const savedText = saved.success ? asText(saved.data) : "";
   let problems: string[] = [];
@@ -102,15 +111,15 @@ export async function loadCompany(): Promise<CompanyLoad> {
     const read = readCompanyFile(text);
     if (read.ok) {
       if (text !== savedText) await writeText(LAST_GOOD_PATH, text);
-      return ready(read.file, read.model, "SharePoint", []);
+      return ready(read.file, read.model, "SharePoint", [], settings?.skin);
     }
     problems = read.problems;
   }
   const copy = readCompanyFile(savedText);
-  if (copy.ok) return ready(copy.file, copy.model, "last good copy", problems);
-  if (problems.length) return setup(location, "Your company file has problems, so Mordecai can't start from it yet. Send these to your Company admin:", problems);
+  if (copy.ok) return ready(copy.file, copy.model, "last good copy", problems, settings?.skin);
+  if (problems.length) return setup(location, `Your company file has problems, so ${productName()} can't start from it yet. Send these to your Company admin:`, problems);
   if (isNotFound(res.error)) return setup(location, `There's no company file at ${location.path} on ${location.site}. Check the site and path with your Company admin.`);
-  return setup(location, "Mordecai couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.");
+  return setup(location, `${productName()} couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.`);
 }
 
 /** The location recorded in the Manager's settings file, or null when none is recorded. */
@@ -133,7 +142,7 @@ export async function openCompanyFile(location: CompanyLocation): Promise<Compan
   const res = await readSharePointFile(location.site, location.path);
   if (!res.success) {
     if (isNotFound(res.error)) return { status: "unavailable", problem: `There's no company file at ${location.path} on ${location.site}. Check the site and path.` };
-    return { status: "unavailable", problem: "Mordecai couldn't reach SharePoint to open the company file. Try again in a moment." };
+    return { status: "unavailable", problem: `${productName()} couldn't reach SharePoint to open the company file. Try again in a moment.` };
   }
   const text = asText(res.data);
   const read = readCompanyFile(text);
@@ -161,10 +170,37 @@ export async function saveCompanyFile(location: CompanyLocation, draft: unknown)
   const res = await writeSharePointFile(location.site, location.path, `${JSON.stringify(draft, null, 2)}\n`);
   if (res.success) return { saved: true };
   console.error("company file save failed", res.error);
-  return { saved: false, problems: ["Mordecai couldn't save the company file to SharePoint. Check that you can edit the file there, then try again."] };
+  return { saved: false, problems: [`${productName()} couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.`] };
 }
 
-function ready(file: CompanyFile, model: CompanyModel, from: "SharePoint" | "last good copy", problems: string[]): CompanyLoad {
+/** The Skins a company's Managers may pick from: its allowed Skins the app knows, in order, and Plain. */
+export function skinChoices(file: CompanyFile): Skin[] {
+  const allowed = file.allowedSkins.map(builtInSkin).filter((s): s is Skin => !!s);
+  return allowed.includes(PLAIN) ? allowed : [...allowed, PLAIN];
+}
+
+/** The Manager's saved choice when the company offers it, else the company's default, else Plain. */
+function skinFor(file: CompanyFile, saved: unknown): Skin {
+  const choices = skinChoices(file);
+  return choices.find((s) => s.id === saved) ?? choices.find((s) => s.id === file.defaultSkin) ?? PLAIN;
+}
+
+/**
+ * The Manager picks a Skin: it's kept in their settings file (so it follows them to every device and
+ * survives a reload) and the app runs on it at once. Returns the Skin, or null when the company file
+ * doesn't offer it (nothing is written then).
+ */
+export async function chooseSkin(file: CompanyFile, id: string): Promise<Skin | null> {
+  const skin = skinChoices(file).find((s) => s.id === id);
+  if (!skin) return null;
+  await mutateJson<Record<string, unknown>>(SETTINGS_PATH, {}, (cur) => ({ ...cur, skin: skin.id }));
+  runOnSkin(skin);
+  return skin;
+}
+
+function ready(file: CompanyFile, model: CompanyModel, from: "SharePoint" | "last good copy", problems: string[], saved: unknown): CompanyLoad {
   runOnCompanyModel(model);
-  return { status: "ready", file, model, from, problems };
+  const skin = skinFor(file, saved);
+  runOnSkin(skin);
+  return { status: "ready", file, model, from, problems, skin, skins: skinChoices(file) };
 }

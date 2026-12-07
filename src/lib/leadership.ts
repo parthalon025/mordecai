@@ -1,8 +1,9 @@
+import { fill, fillAll, fromSkin, glossed } from "@/lib/skin";
 import { DOMAIN_NEEDS, PRESSURE_SIGNS, STYLE_HOW, THEME_COACHING, type Style } from "@/lib/coaching";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { weight } from "@/lib/playbook";
 import { DOMAINS, firstName, type Domain, type Pairing, type Person } from "@/lib/roster";
-import { COMPANY_MODEL, circlesOfImpact, fromModel, performanceConversation, type Circle, type Principle } from "@/lib/company-model";
+import { COMPANY_MODEL, circleShortNames, circlesOfImpact, fromModel, performanceConversation, type Circle, type Principle } from "@/lib/company-model";
 import { naturalPractices } from "@/lib/practices";
 import { circleName, pathById, pathName, type PathId } from "@/lib/paths";
 import { FIT_TOP, isNatural } from "@/lib/ranks";
@@ -257,12 +258,12 @@ export function principleShares(people: Person[]) {
 
 /* ---------- Performance conversation prep: circles of impact ---------- */
 
-const INDIVIDUAL_BY_DOMAIN: Record<Domain, string> = {
+const INDIVIDUAL_BY_DOMAIN: Record<Domain, string> = fromSkin(() => fillAll({
   Executing: "What did they deliver, and what customer or business outcome did it drive?",
   Influencing: "Where did they move a customer, partner or decision forward?",
-  "Relationship Building": "Which relationship, party outcome or customer trust did they make possible?",
+  "Relationship Building": "Which relationship, {party} outcome or customer trust did they make possible?",
   "Strategic Thinking": "Which insight, plan or analysis changed a decision?",
-};
+}));
 
 export interface ConnectPrep {
   circles: { id: string; title: string; prompts: string[] }[];
@@ -283,7 +284,7 @@ export function connectPrep(p: Person, pairings: Pairing[], path?: PathId | null
         return [INDIVIDUAL_BY_DOMAIN[d], top.length ? `Where did ${top.join(", ")} show up in the results?` : "Which strengths showed up in the results?"];
       case "others":
         return [
-          partners.length ? `How did ${first} help ${partners.join(", ")} succeed in their alliance?` : `Whose success did ${first} help with this period?`,
+          partners.length ? fill`How did ${first} help ${partners.join(", ")} succeed in their {alliance}?` : `Whose success did ${first} help with this period?`,
           themes.length
             ? `${themes.slice(0, 2).join(" and ")} often ${themes.length > 1 ? "show" : "shows"} up as mentoring, unblocking or connecting people. Look for examples.`
             : "Look for mentoring, unblocking and knowledge sharing that others benefited from.",
@@ -410,7 +411,7 @@ export function coachingFlow(p: Person, purpose: CoachingPurpose): CoachingFlow 
         ],
       },
       { title: "Commit", lines: commit },
-      { title: "Follow up", lines: ["Note the follow-up in your duel (1:1) notes and check in on it next time.", DEBRIEF[3]!] },
+      { title: "Follow up", lines: [fill("Note the follow-up in your {duel:plain} notes and check in on it next time."), DEBRIEF[3]!] },
     ],
   };
 }
@@ -486,18 +487,18 @@ export function decisionCheck(people: Person[]) {
 
 /* ---------- Care check ---------- */
 
-export const BURNOUT_SIGNS = [
+export const BURNOUT_SIGNS = fromSkin(() => fillAll([
   { sign: "Running on empty", look: "More tired than usual; missing things they normally catch." },
-  { sign: "Pulling away", look: "More cynical, quieter or withdrawn from the party." },
+  { sign: "Pulling away", look: "More cynical, quieter or withdrawn from the {party}." },
   { sign: "Losing confidence", look: "Saying things like \"nothing I do makes a difference\"." },
-];
+]));
 
-export const ENERGY_PRACTICES = [
-  { area: "Body", practice: "Protect breaks between battles (meetings), avoid late-night messages, and respect time off." },
+export const ENERGY_PRACTICES = fromSkin(() => fillAll([
+  { area: "Body", practice: "Protect breaks between {battle:many,plain}, avoid late-night messages, and respect time off." },
   { area: "Emotions", practice: "Make room for connection and thanks; address conflict before it festers." },
   { area: "Focus", practice: "Agree focus blocks, fewer priorities at once and fewer context switches." },
   { area: "Purpose", practice: "Connect the work to customers and to what each person cares about." },
-];
+]));
 
 /** How to check in on someone who's struggling, with the company's Support referral when it has one. */
 export function careSteps(): string[] {
@@ -527,7 +528,7 @@ export const PLAYER_COACH = [
 /* ---------- Tensions every leader balances ---------- */
 
 /** `circles`: the move ends by naming the company's circles of impact, when it has them. */
-export const TENSIONS: { label: string; pull: string[]; risk: string; move: string; circles?: boolean }[] = [
+export const TENSIONS: { label: string; pull: string[]; risk: string; move: string; circles?: boolean }[] = fromSkin(() => fillAll([
   {
     label: "Empowerment vs. accountability",
     pull: ["Achiever", "Responsibility", "Focus", "Discipline", "Maximizer", "Restorative"],
@@ -538,7 +539,7 @@ export const TENSIONS: { label: string; pull: string[]; risk: string; move: stri
     label: "Care vs. difficult feedback",
     pull: ["Harmony", "Empathy", "Includer", "Positivity", "Relator", "Developer"],
     risk: "may tempt you to soften or delay hard feedback",
-    move: "Care isn't avoidance. Respectful clarity protects the person, the party and the business better than long ambiguity.",
+    move: "Care isn't avoidance. Respectful clarity protects the person, the {party} and the business better than long ambiguity.",
   },
   {
     label: "Influence vs. authority",
@@ -571,12 +572,14 @@ export const TENSIONS: { label: string; pull: string[]; risk: string; move: stri
     risk: "may lead you to play down constraints",
     move: "Build energy by making progress possible, not by downplaying constraints or holding back bad news.",
   },
-];
+]));
 
 /** A tension's move, naming the company's circles of impact where it counts them ("Solo, Assist and Combo all count."). */
 function moveOf(t: (typeof TENSIONS)[number]): string {
-  const games = circlesOfImpact().map((c) => c.game);
-  if (!t.circles || !games.length) return t.move;
+  const n = circlesOfImpact().length;
+  if (!t.circles || !n) return t.move;
+  const games = circleShortNames();
+  if (!games.length) return `${t.move} All ${countWord(n)} circles of impact count.`;
   return `${t.move} ${games.length < 2 ? games[0] : `${games.slice(0, -1).join(", ")} and ${games[games.length - 1]}`} all count.`;
 }
 
@@ -625,7 +628,7 @@ const SHARPEN = ["Command", "Activator", "Self-Assurance", "Competition"];
 export function careAndClarity(me: Person | undefined, first: string): string[] {
   const out = [
     "Care isn't avoidance: name the expectation in one sentence, then the impact.",
-    `Respectful clarity protects ${first}, the party and the business better than long ambiguity.`,
+    fill`Respectful clarity protects ${first}, the {party} and the business better than long ambiguity.`,
   ];
   const top = me ? me.themes.filter((t) => t.rank <= 10) : [];
   const soft = top.find((t) => SOFTEN.includes(t.theme));
@@ -711,24 +714,24 @@ export function teamMcc(x: TeamMccInput): Record<Pillar, string[]> {
   else model.unshift("Model learning out loud: share something new you tried this week and how it went.");
 
   const coach: string[] = [];
-  if (x.overdueQuests) coach.push(`${x.overdueQuests} quest check-in${x.overdueQuests === 1 ? " is" : "s are"} overdue. Re-plan together and shorten the cycle.`);
-  if (x.noQuest) coach.push(`${x.noQuest} ${x.noQuest === 1 ? "crawler has" : "crawlers have"} no growth goal. Agree one they'll lead with a top strength.`);
-  if (x.openFollowUps) coach.push(`${x.openFollowUps} open follow-up${x.openFollowUps === 1 ? "" : "s"} from your duels (1:1s). Close the loop.`);
+  if (x.overdueQuests) coach.push(fill`${x.overdueQuests} {quest} check-in${x.overdueQuests === 1 ? " is" : "s are"} overdue. Re-plan together and shorten the cycle.`);
+  if (x.noQuest) coach.push(`${x.noQuest} ${x.noQuest === 1 ? fill("{crawler} has") : fill("{crawler:many} have")} no growth goal. Agree one they'll lead with a top strength.`);
+  if (x.openFollowUps) coach.push(fill`${x.openFollowUps} open follow-up${x.openFollowUps === 1 ? "" : "s"} from your {duel:many,plain}. Close the loop.`);
   coach.push("Ask before you advise: \"What have you tried, and what would you do next?\"");
   coach.push("Define outcomes: connect each priority to one customer, business, security or quality result.");
 
   const care: string[] = [];
-  if (x.needOneOnOne) care.push(`${x.needOneOnOne} ${x.needOneOnOne === 1 ? "crawler hasn't" : "crawlers haven't"} had a duel (1:1) in 3+ weeks.`);
-  if (x.needRecognition) care.push(`${x.needRecognition} ${x.needRecognition === 1 ? "crawler hasn't" : "crawlers haven't"} been recognized in 30+ days.`);
+  if (x.needOneOnOne) care.push(fill`${x.needOneOnOne} ${x.needOneOnOne === 1 ? fill("{crawler} hasn't") : fill("{crawler:many} haven't")} had {duel:plain,a} in 3+ weeks.`);
+  if (x.needRecognition) care.push(`${x.needRecognition} ${x.needRecognition === 1 ? fill("{crawler} hasn't") : fill("{crawler:many} haven't")} been recognized in 30+ days.`);
   if (x.needPath) {
-    const who = x.needPathNames?.length ? whoList(x.needPathNames) : x.needPath === 1 ? "1 crawler" : `${x.needPath} crawlers`;
-    care.push(`Ask ${who} what they want next: Specialist (deeper expertise), Leader (informal leadership) or Guide (people management).`);
+    const who = x.needPathNames?.length ? whoList(x.needPathNames) : x.needPath === 1 ? fill("1 {crawler}") : fill`${x.needPath} {crawler:many}`;
+    care.push(`Ask ${who} what they want next: Specialist (deeper expertise), ${glossed("leader", fill("{Leader}"), "informal leadership")} or ${glossed("guide", fill("{Guide}"), "people management")}.`);
   }
   const r = referral();
   care.push(
     r
-      ? `Ask each crawler "How are you doing, really?", and point anyone who's struggling to ${r.program}.`
-      : "Ask each crawler \"How are you doing, really?\", and listen before you fix.",
+      ? fill`Ask each {crawler} "How are you doing, really?", and point anyone who's struggling to ${r.program}.`
+      : fill("Ask each {crawler} \"How are you doing, really?\", and listen before you fix."),
   );
   return { model: model.slice(0, 2), coach: coach.slice(0, 3), care: care.slice(0, 4) };
 }

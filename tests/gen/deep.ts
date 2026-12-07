@@ -14,6 +14,7 @@ import { personEmailHtml } from "@/lib/email";
 import { thisWeek, addDays } from "@/lib/this-week";
 import { RELEASES } from "@/lib/versions";
 import type { PersonNotes } from "@/lib/manager-notes";
+import { eachString } from "./lib/walk";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -32,14 +33,11 @@ const TEAMWORD = /\b(team|teams|teammates?|team's)\b|\bTeam(?!s\b)/;
 const bad = /undefined|NaN|null|\[object|\s{2,}| ,| \.(?!\.)|\(\s*\)|#99\b|#0\b|\b1 (crawlers|people|themes|days|quests|follow-ups|duels)\b|^\s*$|\.\.(?!\.)|\?\./;
 const doubled = /\b(\w+) \1\b/i;
 function scan(o: unknown, where: string): void {
-  if (typeof o === "string") {
-    ok(!bad.test(o), `${where}: "${o}"`);
-    ok(!TEAMWORD.test(o), `team wording ${where}: "${o}"`);
-    ok(!doubled.test(o.replace(/\b(that|had) \1\b/gi, "")), `doubled word ${where}: "${o}"`);
-    return;
-  }
-  if (Array.isArray(o)) return o.forEach((x) => scan(x, where));
-  if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "a", "b", "mine", "theirs", "common", "themes"].includes(k)) scan(v, `${where}.${k}`);
+  eachString(o, (s, at) => {
+    ok(!bad.test(s), `${at}: "${s}"`);
+    ok(!TEAMWORD.test(s), `team wording ${at}: "${s}"`);
+    ok(!doubled.test(s.replace(/\b(that|had) \1\b/gi, "")), `doubled word ${at}: "${s}"`);
+  }, where, ["person", "a", "b", "mine", "theirs", "common", "themes"]);
 }
 
 /* ---------- Signature weight ---------- */
@@ -98,7 +96,7 @@ for (let trial = 0; trial < 140; trial++) {
   const roles = coopRoles(people);
   for (const r of Object.values(roles)) {
     if (!r) continue;
-    ok(people.includes(r.person), "co-op role goes to a crawler");
+    ok(people.includes(r.person), "co-op role goes to an adventurer");
     ok(r.themes.every((t) => rankOf(r.person, t) <= 10), "co-op role cites known themes");
   }
   // A crawler gets a second role only when no one unused carries that phase's practices.
@@ -135,7 +133,7 @@ ok(sc.some((x) => x.cue === "overwhelmed") && sc.some((x) => x.cue === "workload
 const ph = pathHints(NOTES);
 ok(ph.some((h) => h.path === "guide" && h.cues.some((c) => c.cue === "mentor")) && !ph.some((h) => h.path === "guide" && h.cues.some((c) => /managed/.test(c.cue))), "path hints: 'mentor' yes, 'managed the release' no");
 const rt = recurringTopics(NOTES, "Roadmap Person");
-ok(!rt.some((t) => t.word === "roadmap"), "recurring topics leave out the crawler's own name");
+ok(!rt.some((t) => t.word === "roadmap"), "recurring topics leave out the adventurer's own name");
 ok(recurringTopics(NOTES, "Priya Shah").some((t) => t.word === "roadmap" && t.notes === 2), "recurring topics count notes");
 ok(lastTalked(NOTES)!.date === "2026-10-20", "last talked is the newest note");
 ok(strainCues(NOTES, "2027-03-01").length === 0, "old strain cues expire");
@@ -177,10 +175,10 @@ const notesMap: Record<string, PersonNotes> = { "marcus lee": { ...NOTES, notes:
 const wk = thisWeek(crewP, [], [], notesMap, "2026-10-23", { duels: { "Priya Shah": { next: "2026-10-24T15:00:00Z" }, "Marcus Lee": { last: "2026-10-20T15:00:00Z" } }, connect: { daysLeft: 20, needPrep: ["Priya Shah", "Marcus Lee"] } });
 ok(wk.some((i) => i.kind === "duel-soon" && i.title === "Duel with Priya tomorrow" && i.priority === 0), "upcoming duel is tomorrow, do now");
 ok(wk.some((i) => i.kind === "notes-due" && i.title === "Add notes from your duel with Marcus") && !wk.some((i) => i.kind === "one-on-one" && i.person === "Marcus Lee"), "after a calendar duel: add notes, don't nag");
-ok(wk.some((i) => i.kind === "connect" && i.title === "Connect in 20 days: prep 2 crawlers" && i.to === "#connect-season"), "Connect season item");
+ok(wk.some((i) => i.kind === "connect" && i.title === "Connect in 20 days: prep 2 adventurers" && i.to === "#connect-season"), "Connect season item");
 scan(wk.map((i) => [i.title, i.detail]), "this week");
 const wk1 = thisWeek([P("Priya Shah")], [], [], {}, "2026-10-23", { connect: { daysLeft: 1, needPrep: ["Priya Shah"] } });
-ok(wk1.some((i) => i.title === "Connect in 1 day: prep 1 crawler" && i.priority === 0), "singular Connect item, urgent");
+ok(wk1.some((i) => i.title === "Connect in 1 day: prep 1 adventurer" && i.priority === 0), "singular Connect item, urgent");
 
 /* ---------- Campaign log, Connect season, self-check ---------- */
 const priya = mk(1, 34);

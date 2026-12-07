@@ -7,21 +7,24 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Avatar } from "@/components/strengths/primitives";
 import { D20 } from "@/components/strengths/easter-eggs";
-import { useFun } from "@/lib/fun";
-import { activeSkin } from "@/lib/skin";
+import { SkinPicker, useSkin } from "@/components/strengths/skin-frame";
+import { useExtraLines, useFun } from "@/lib/fun";
 import { useAppStore } from "@/lib/store";
 import { safeUrl } from "@/lib/safe-url";
 import { APP_VERSION, formatVersion } from "@/lib/versions";
+import { fill, productName } from "@/lib/skin";
 
 const CREATOR = {
   name: "Justin McFarland",
+  // wording-ok: the creator's employer and address, not a Company model
   role: "Military Affairs, Microsoft",
+  // wording-ok: the creator's address
   email: "b-jmcfarland@microsoft.com",
   linkedin: "https://www.linkedin.com/in/justin-mcfarland-profile",
 };
 
 const teamsChat = `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(CREATOR.email)}`;
-const feedbackMail = `mailto:${CREATOR.email}?subject=${encodeURIComponent("Mordecai feedback")}`;
+const feedbackMail = `mailto:${CREATOR.email}?subject=${encodeURIComponent(`${productName()} feedback`)}`;
 
 function ContactLink({ href, icon: Icon, label, detail }: { href: string; icon: typeof Mail; label: string; detail: string }) {
   const url = safeUrl(href) ?? (href.startsWith("mailto:") ? href : undefined);
@@ -50,12 +53,13 @@ function ContactLink({ href, icon: Icon, label, detail }: { href: string; icon: 
 }
 
 function CreatorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const lines = useExtraLines();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Get to know the creator</DialogTitle>
-          <DialogDescription>The person behind Mordecai</DialogDescription>
+          <DialogDescription>The person behind {productName()}</DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-4">
           <Avatar name={CREATOR.name} size="lg" active />
@@ -66,13 +70,10 @@ function CreatorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
         </div>
         <div className="space-y-2 text-sm">
           <p>
-            Justin built Mordecai to help managers turn strengths reports into everyday leadership: better duels (1:1s) and battles (meetings), stronger partnerships and parties
-            where people do more of what they do best.
+            {fill("Justin built {product} to help managers turn strengths reports into everyday leadership: better {duel:many,plain} and {battle:many,plain}, stronger partnerships and {party:many} where people do more of what they do best.")}
           </p>
-          <p className="text-muted-foreground">
-            The dungeon theme is a nod to <span className="italic">Dungeon Crawler Carl</span> and tabletop RPGs: every crew at work is a party, and
-            every party needs a good game guide.
-          </p>
+          {/* The games behind the Skin, from its flourishes: only with Dungeon extras on. */}
+          {lines && <p className="text-muted-foreground">{lines.story}</p>}
         </div>
         <div className="grid gap-2">
           <ContactLink href={CREATOR.linkedin} icon={UserRound} label="Connect on LinkedIn" detail="linkedin.com/in/justin-mcfarland-profile" />
@@ -88,6 +89,8 @@ export function SiteFooter() {
   const [creatorOpen, setCreatorOpen] = useState(false);
   const setWhatsNewOpen = useAppStore((s) => s.setWhatsNewOpen);
   const fun = useFun((s) => s.enabled);
+  const lines = useExtraLines();
+  const skin = useSkin();
   const setFun = useFun((s) => s.setEnabled);
   const late = (() => {
     const h = new Date().getHours();
@@ -98,7 +101,7 @@ export function SiteFooter() {
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="font-mono text-xs tracking-[0.2em] text-muted-foreground uppercase">
-            Mordecai · strengths playbook · <span className="normal-case">{formatVersion(APP_VERSION)}</span>
+            {productName()} · strengths playbook · <span className="normal-case">{formatVersion(APP_VERSION)}</span>
           </span>
           <Button size="sm" variant="ghost" onClick={() => setCreatorOpen(true)}>
             <UserRound aria-hidden="true" className="size-4" />
@@ -111,7 +114,7 @@ export function SiteFooter() {
           <Button asChild size="sm" variant="ghost">
             <Link to="/handbook">
               <BookOpen aria-hidden="true" className="size-4" />
-              Player's handbook
+              {fill("{Handbook}")}
             </Link>
           </Button>
           <Button asChild size="sm" variant="ghost">
@@ -125,13 +128,15 @@ export function SiteFooter() {
           </a>
         </div>
         <div className="flex items-center gap-3">
-          {fun && late && <span className="hidden text-xs text-muted-foreground md:inline">The safe room is open. Log off soon, crawler.</span>}
+          {lines && late && <span className="hidden text-xs text-muted-foreground md:inline">{lines.lateNight}</span>}
           <D20 />
-          {activeSkin().flourishes && (
+          <SkinPicker />
+          {/* Dungeon extras switches a Skin's flourishes, so a Skin without them doesn't offer it. */}
+          {skin.flourishes && (
             <span className="flex items-center gap-2">
-              <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label="Dungeon extras" />
+              <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label={fill("{DungeonExtras}")} />
               <Label htmlFor="fun-mode" className="text-xs font-normal text-muted-foreground" title="Achievements, game-guide tips and a secret code (Alt+Shift+D)">
-                Dungeon extras
+                {fill("{DungeonExtras}")}
               </Label>
             </span>
           )}

@@ -1,5 +1,6 @@
 // Capture (ticket 04): the new optional questions learned from one test vote,
 // old forms still read, derived values, and the two-minute vote budget.
+// Runs under every Skin.
 import { learnMap, normalizeForms } from "@/lib/boss-forms";
 import { derive, overBudget, questionsFor, voteBudget, VOTE_BUDGET_SECONDS } from "@/lib/boss-capture";
 import { chooseApproach, goTo, openDebrief } from "@/lib/boss-session";

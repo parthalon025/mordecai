@@ -19,7 +19,7 @@ import { ingest, type IngestResult } from "@/lib/ingest";
 import { useAppStore } from "@/lib/store";
 import { RankFixer } from "@/components/strengths/rank-fixer";
 import {
-  IMAGE_ASK,
+  imageAsk,
   afterImport,
   cancelSlots,
   crawlerSave,
@@ -38,6 +38,7 @@ import {
   startImport,
   type IntakeDraft,
 } from "@/lib/crawler-intake";
+import { fill } from "@/lib/skin";
 
 function useDebounced(value: string, ms: number) {
   const [v, setV] = useState(value);
@@ -219,7 +220,7 @@ export function ProfileForm({
               {view.issue.alternatives && (
                 <>
                   {view.issue.askGestalt && (
-                    <Button type="button" size="sm" className="h-7" onClick={() => { onDone(); openAgent(IMAGE_ASK); }}>
+                    <Button type="button" size="sm" className="h-7" onClick={() => { onDone(); openAgent(imageAsk()); }}>
                       <Bot aria-hidden="true" className="size-4" />
                       Ask Gestalt
                     </Button>
@@ -354,7 +355,7 @@ export function ProfileForm({
 /** Add (or update) a strengths profile in the roster file, like the agent's extract skill. */
 export function AddProfileButton({
   defaultName = "",
-  label = "Add crawler",
+  label = fill("Add {crawler}"),
   variant = "outline",
   size,
   ariaLabel,
@@ -385,8 +386,8 @@ export function AddProfileButton({
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>Add a crawler</DialogTitle>
-            <DialogDescription>Saved to the party roster in your OneDrive</DialogDescription>
+            <DialogTitle>{fill("Add {crawler:a}")}</DialogTitle>
+            <DialogDescription>{fill("Saved to the {party} roster in your OneDrive")}</DialogDescription>
           </DialogHeader>
           <ProfileForm key={session} defaultName={defaultName} onDone={() => setOpen(false)} />
         </DialogContent>

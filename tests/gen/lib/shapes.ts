@@ -7,6 +7,7 @@ import type { Knowledge } from "@/lib/knowledge";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PathId } from "@/lib/paths";
 import { foreignWords } from "./company";
+import { dungeonWords } from "./skin";
 
 export const THEMES = Object.keys(THEME_DOMAIN);
 export const SIZES = [0, 1, 2, 3, 5, 8, 16, 40];
@@ -76,7 +77,7 @@ export function plan(person: string, i: number, extra: Partial<DevelopmentPlan> 
 const agreement = /\b1 (crawlers|people|themes|profiles|loadouts|responses|votes|panel votes|others)\b|\b(0|[2-9]|\d\d+) (crawler|person|profile|panel vote) (has|is|was)\b/;
 const bad = /undefined|NaN|null|\[object|\s{2,}| ,| \.(?!\.)|\(\s*\)|#99\b|#0\b|\bthemes? 6–[1-5]\b|^\s+$/;
 const TEAMWORD = /\b(team|teams|teammates?|team's)\b|\bTeam(?!s\b)/;
-/** Every string in a view ("" means hidden, so it passes): no undefined/NaN/[object, no stray spaces, no "team", plurals agree. */
+/** Every string in a view ("" means hidden, so it passes): no undefined/NaN/[object, no stray spaces, no "team", plurals agree, no dungeon word under Plain, or with `email` in any Skin (ids hold none). */
 export function scan(o: unknown, where: string, opts: { email?: boolean; skip?: string[] } = {}): void {
   if (typeof o === "string") {
     const s = opts.email ? o.replace(/\n+/g, " ") : o;
@@ -84,6 +85,7 @@ export function scan(o: unknown, where: string, opts: { email?: boolean; skip?: 
     ok(!agreement.test(s), `agreement ${where}: "${s}"`);
     ok(!bad.test(s), `${where}: "${s}"`);
     ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: "${s}"`);
+    ok(!dungeonWords(s, opts.email), `a dungeon word (${dungeonWords(s, opts.email)}) in ${where}: "${s}"`);
     return;
   }
   if (typeof o === "number") return ok(Number.isFinite(o), `${where}: number ${o}`);
@@ -91,4 +93,11 @@ export function scan(o: unknown, where: string, opts: { email?: boolean; skip?: 
   if (Array.isArray(o)) return o.forEach((x, i) => scan(x, `${where}[${i}]`, opts));
   if (o instanceof Map || o instanceof Set) return;
   if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (![...(opts.skip ?? []), "person", "fit", "a", "b", "group", "other", "pa", "pb", "read", "result", "guild", "e"].includes(k)) scan(v, `${where}.${k}`, opts);
+}
+
+/** A draft email: its button, title and description are on screen; its subject, note and any file name leave the app. */
+export function scanDraft(d: { subject: string; note: string; fileName?: string } & Record<string, unknown>, where: string): void {
+  const { subject, note, fileName, ...onScreen } = d;
+  scan(onScreen, where);
+  scan({ subject, note, ...(fileName === undefined ? {} : { fileName }) }, where, { email: true });
 }

@@ -8,8 +8,8 @@ import { DOMAINS, THEME_DOMAIN, type Domain } from "@/lib/roster";
 import { MERGE, legacyPlan, walk, type RaidTree } from "@/lib/raid-tree";
 import { APPROACH_IDS, type ApproachId } from "@/lib/boss-types";
 import type { RawResponse, ReactionSet, Room, Session, SessionStatus, VoteWindow } from "@/lib/boss-types";
-
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+import { plural } from "@/lib/text";
+import { activeSkin, labelWord, lowerWord, midWord, productName, termCount } from "@/lib/skin";
 
 /** The window votes go into right now, if a vote is open. */
 export function openWindow(s: Session): VoteWindow | undefined {
@@ -27,17 +27,17 @@ export interface VoteTally {
 }
 
 export function voteTally(s: Session, display: Assignment, members: string[]): VoteTally {
-  const w = openWindow(s);
-  const n = w ? s.loadouts.filter((l) => l.window === w.id && !l.flags.panel).length : 0;
-  const duplicates = w ? display.flagged.filter((f) => f.window === w.id && f.reason === "duplicate").length : 0;
+  const open = openWindow(s);
+  const n = open ? s.loadouts.filter((l) => l.window === open.id && !l.flags.panel).length : 0;
+  const duplicates = open ? display.flagged.filter((f) => f.window === open.id && f.reason === "duplicate").length : 0;
   return {
     count: n,
-    expected: w ? expectedVoters(members, s.loadouts, w.id) : 0,
+    expected: open ? expectedVoters(members, s.loadouts, open.id) : 0,
     duplicates,
-    heading: `${s.status === "vote2" ? "Vote 2" : s.status === "panel" ? "Panel vote" : "Vote 1"}: lock in your loadout`,
+    heading: `${s.status === "vote2" ? labelWord("vote2") : s.status === "panel" ? "Panel vote" : labelWord("vote1")}: lock in your ${midWord("loadout")}`,
     duplicatesText:
       duplicates > 0
-        ? `${duplicates === 1 ? "One loadout picked a strength twice." : `${duplicates} loadouts picked a strength twice.`} Vote again with three different strengths.`
+        ? `${duplicates === 1 ? `One ${midWord("loadout")} picked a strength twice.` : `${termCount(duplicates, "loadout")} picked a strength twice.`} Vote again with three different strengths.`
         : "",
   };
 }
@@ -72,8 +72,11 @@ export function raidState(s: Session, sessions: Session[]): RaidState {
 }
 
 /** Panel votes so far ("2 panel votes"). */
+/** Who a Session ran for: a Guild's name, or the whole Party in the Skin's word (whatever word was saved). */
+export const groupName = (g: Session["group"]) => (g.key ? g.name : labelWord("party"));
+
 export const panelVotes = (s: Session) => s.loadouts.filter((l) => l.flags.panel).length;
-export const panelVotesText = (n: number) => count(n, "panel vote", "panel votes");
+export const panelVotesText = (n: number) => plural(n, "panel vote");
 
 /** The draft step's checklist and, for Judgment rooms, the panel note. */
 export function draftView(s: Session, link: string) {
@@ -81,12 +84,12 @@ export function draftView(s: Session, link: string) {
   return {
     checklist: [
       "Presenting mode turns on when you start, so private sections stay hidden on a shared screen.",
-      `${count(s.group.members.length, "crawler", "crawlers")} in ${s.group.name}. Anyone else who votes counts toward demand only.`,
-      `Crawlers vote at ${link ? "the link and QR code that show at each vote" : "your vote source (finish setup first)"}.`,
+      `${termCount(s.group.members.length, "crawler")} in ${groupName(s.group)}. Anyone else who votes counts toward demand only.`,
+      `${labelWord("crawler", true)} vote at ${link ? "the link and QR code that show at each vote" : "your vote source (finish setup first)"}.`,
     ],
     canStart: !!link,
     judgment: s.room.referenceType === "judgment",
-    panelNote: `Panel: invite 3–5 peer managers or top performers to vote on this room with the same form before your session. Their votes form the Judgment reference, stay out of your Party's numbers and stay hidden until the reveal.${
+    panelNote: `Panel: invite 3–5 peer managers or top performers to vote on this room with the same form before your session. Their votes form the Judgment reference, stay out of your ${midWord("party")}'s numbers and stay hidden until the reveal.${
       panel ? ` ${panelVotesText(panel)} so far.` : s.room.reference ? " Without a panel, the room uses Gestalt's approved reference draft." : ""
     }`,
   };
@@ -158,7 +161,7 @@ export function vote1Spread(s: Session): Vote1Spread {
       .slice(0, 5)
       .map(([t]) => {
         const n = ls.filter((l) => l.picks.includes(t)).length;
-        return { theme: t, label: `${t} (${count(n, "pick", "picks")})` };
+        return { theme: t, label: `${t} (${plural(n, "pick")})` };
       }),
   };
 }
@@ -170,19 +173,19 @@ export function nextTestMoment(s: Session, next: "reaction" | "turn2" | "merge" 
   if (!isRaidReveal(s) || (next !== "reaction" && next !== "turn2")) return null;
   return {
     heading: "What will this test next?",
-    prompt: "Before the boss reacts, each crawler names the domain they expect it to press next, in the speaking order. No votes, no names.",
+    prompt: `Before the ${lowerWord("reaction")}, each ${midWord("crawler")} names the domain they expect it to press next, in the speaking order. No votes, no names.`,
     domains: DOMAINS,
   };
 }
 
 const MOVE_NAME: Record<string, string> = { action: "the approach", "counter-1": "Turn 1", "counter-2": "Turn 2" };
 
-/** A short spoken debrief after each Raid move. */
+/** A short spoken debrief after each Raid move (in the Skin's words). */
 export function moveDebrief(s: Session): { heading: string; prompts: string[] } | null {
   if (!isRaidReveal(s)) return null;
   return {
     heading: `Debrief: ${MOVE_NAME[s.currentMove] ?? "this move"}`,
-    prompts: ["What did this move ask of the Party?", "What did we read the same way, and where did our reads differ?", "What will we watch for on the next move?"],
+    prompts: [`What did this move ask of the ${midWord("party")}?`, "What did we read the same way, and where did our reads differ?", "What will we watch for on the next move?"],
   };
 }
 
@@ -198,8 +201,8 @@ export function notTakenWalk(s: Session): NotTakenStep[] {
     heading: `Turn ${x.turn} · ${x.source}`,
     text: x.normal,
     options: t.counteractions.filter((c) => c.afterReaction === x.id).map((c) => c.text),
-    position: `Path ${i + 1} of ${rest.length}`,
-    prompt: "What would the Party have done here, and which strengths would it have called on?",
+    position: `${activeSkin().labels.branch} ${i + 1} of ${rest.length}`,
+    prompt: `What would the ${midWord("party")} have done here, and which strengths would it have called on?`,
   }));
 }
 
@@ -208,13 +211,13 @@ export const CONTINGENCY_LABEL = { "speed-up": "Speed up", "slow-down": "Slow do
 /** What deleting the session does, by vote source; Forms responses are listed for the manager to delete. */
 export function deleteSessionText(s: Session, nums: (string | number)[]): string {
   return s.source === "list"
-    ? "Its counted loadouts, totals and shared Bestiary row are deleted, and its votes are deleted from your SharePoint list."
-    : `Its counted loadouts, totals and shared Bestiary row are deleted from Mordecai. Mordecai can't delete Forms responses, so delete ${nums.length ? `responses ${nums.join(", ")}` : "the matching responses"} in Forms yourself.`;
+    ? `Its counted ${midWord("loadout", true)}, totals and shared ${midWord("bestiary")} row are deleted, and its votes are deleted from your SharePoint list.`
+    : `Its counted ${midWord("loadout", true)}, totals and shared ${midWord("bestiary")} row are deleted from ${productName()}. ${productName()} can't delete Forms responses, so delete ${nums.length ? `responses ${nums.join(", ")}` : "the matching responses"} in Forms yourself.`;
 }
 
 /* ---------- Votes (private) ---------- */
 
-const windowName = (w: VoteWindow) => (w.kind === "vote1" ? "Vote 1" : "Vote 2");
+const windowName = (v: VoteWindow) => labelWord(v.kind === "vote1" ? "vote1" : "vote2");
 
 export interface HeldView {
   /** Nothing to show: no held, late or counted responses. */
@@ -298,7 +301,8 @@ export interface PathNode {
   lit: boolean;
 }
 
-export const PATH_COLUMNS = ["Approaches", "Turn 1 reactions", "Turn 1 options", "Turn 2 reactions", "Turn 2 options", "Merge"] as const;
+/** The played tree's column headings, the last in the Skin's word. */
+export const pathColumns = () => ["Approaches", "Turn 1 reactions", "Turn 1 options", "Turn 2 reactions", "Turn 2 options", labelWord("merge")];
 
 /** Every card in the played tree, the path the Party took lit and the rest faint. Null without a tree. */
 export function pathMap(s: Session): { label: string; nodes: PathNode[]; litCount: number } | null {
@@ -315,7 +319,7 @@ export function pathMap(s: Session): { label: string; nodes: PathNode[]; litCoun
     ...t.counteractions.map((c) => ({ id: c.id, kind: "counteraction" as const, column: c.turn === 1 ? 2 : 4, after: c.afterReaction, text: c.text })),
     { id: MERGE, kind: "merge" as const, column: 5, after: "", text: t.merge.text },
   ].map((n) => ({ ...n, lit: lit.has(n.id) }));
-  return { label: "The path the Party took", nodes, litCount: nodes.filter((n) => n.lit).length };
+  return { label: `The path the ${midWord("party")} took`, nodes, litCount: nodes.filter((n) => n.lit).length };
 }
 
 export interface WalkPreviewStep { id: string; label: string; text: string }
@@ -330,12 +334,12 @@ export function walkPreview(tree: RaidTree, choice: { approach: ApproachId; coun
   const steps = walk(tree, { approach: choice.approach, counter1: c1, counter2: byLetter(second, choice.counter2) }, rerun);
   return steps.map((x) => {
     if (x.kind === "approach") return { id: x.id, label: `Approach ${x.id}`, text: x.text };
-    if (x.kind === "reaction") return { id: x.id, label: `Turn ${x.turn} reaction (${x.version === "heroic" ? "Heroic" : "Normal"}) · ${x.source}`, text: x.text };
+    if (x.kind === "reaction") return { id: x.id, label: `Turn ${x.turn} reaction (${labelWord(x.version === "heroic" ? "heroic" : "normal")}) · ${x.source}`, text: x.text };
     if (x.kind === "counteraction") {
       const letter = APPROACH_IDS[tree.counteractions.filter((c) => c.afterReaction === tree.counteractions.find((k) => k.id === x.id)?.afterReaction).findIndex((c) => c.id === x.id)];
       return { id: x.id, label: `Turn ${x.turn} option ${letter}`, text: x.text };
     }
-    return { id: MERGE, label: `Merge · ${x.source}`, text: x.text };
+    return { id: MERGE, label: `${labelWord("merge")} · ${x.source}`, text: x.text };
   });
 }
 
@@ -430,12 +434,12 @@ export interface SessionFlow {
   hidden: string[];
 }
 
-const ADVANCE: Partial<Record<SessionStatus, [string, SessionStatus]>> = {
-  read: ["Open vote 1", "vote1"],
-  vote1: ["Close vote 1: round robin", "roundrobin"],
+const advance = (): Partial<Record<SessionStatus, [string, SessionStatus]>> => ({
+  read: [`Open ${lowerWord("vote1")}`, "vote1"],
+  vote1: [`Close ${lowerWord("vote1")}: round robin`, "roundrobin"],
   roundrobin: ["Discussion", "discussion"],
-  discussion: ["Open vote 2", "vote2"],
-};
+  discussion: [`Open ${lowerWord("vote2")}`, "vote2"],
+});
 
 /** The one place the live session decides what happens now: the page and its parts only draw this. */
 export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
@@ -464,7 +468,7 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
     : (plan?.contingency ?? []).map((c) => ({ id: c.id, label: CONTINGENCY_LABEL[c.kind], text: c.text }));
   const walkPath = isRaid && !!s.tree && st !== "closed" && st !== "review" && st !== "draft";
   const priv = [...(walkPath ? ["Walk a path"] : []), "Who voted and held responses", "Why text and reason tags"];
-  const adv = ADVANCE[st];
+  const adv = advance()[st];
 
   let playTurn2: FlowAction | null = null;
   let merge: FlowAction | null = null;
@@ -472,10 +476,10 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
     if (s.tree) {
       const early = after === "turn2";
       if (early) playTurn2 = { label: "Play turn 2", disabled: false, next: () => startCounter(decided, rerun) };
-      merge = { label: early ? "End the Raid early: go to the Merge" : "Go to the merge phase", disabled: !pick.id, next: () => startMerge(decided, early) };
+      merge = { label: early ? `End the ${midWord("raid")} early: go to the ${midWord("merge")}` : `Go to the ${lowerWord("merge")} phase`, disabled: !pick.id, next: () => startMerge(decided, early) };
     } else {
       if (turn2Legacy) playTurn2 = { label: "Play turn 2", disabled: !pick.id, next: () => startCounter(decided, true) };
-      merge = { label: "Go to the merge phase", disabled: false, next: () => startMerge(s, turn2Legacy) };
+      merge = { label: `Go to the ${lowerWord("merge")} phase`, disabled: false, next: () => startMerge(s, turn2Legacy) };
     }
   }
 
@@ -486,7 +490,7 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
     nextStep: nextStep(st),
     clock: s.stepSeconds > 0 && !!s.stepAt && st !== "closed",
     presentingOn: st !== "closed" && st !== "draft" && st !== "panel",
-    kicker: `Boss Room${isRaid ? " · Raid" : ""} · ${CATEGORY_LABEL[s.room.category]} · ${s.group.name}`,
+    kicker: `${labelWord("bossRoom")}${isRaid ? ` · ${labelWord("raid")}` : ""} · ${CATEGORY_LABEL[s.room.category]} · ${groupName(s.group)}`,
     raid,
     chosen: pick.id,
     tie: pick.tie,
@@ -534,7 +538,7 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
       delete: controls,
     },
     private: priv,
-    hidden: i.presenting ? [...priv.slice(0, walkPath ? 1 : 0), ...(revealed ? ["Matchup (private)"] : []), ...priv.slice(walkPath ? 1 : 0)] : [],
+    hidden: i.presenting ? [...priv.slice(0, walkPath ? 1 : 0), ...(revealed ? [`${labelWord("matchup")} (private)`] : []), ...priv.slice(walkPath ? 1 : 0)] : [],
   };
 }
 

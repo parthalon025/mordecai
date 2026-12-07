@@ -5,6 +5,7 @@ import { FORM_QUESTIONS, OLD_FORM_QUESTIONS } from "@/lib/boss-content";
 import { optionalAnswers } from "@/lib/boss-forms";
 import type { ApproachId, RawResponse, TotalsRow } from "@/lib/boss-types";
 import { DOMAINS, type Domain } from "@/lib/roster";
+import { midWord, productName } from "@/lib/skin";
 
 // The connector side of the vote sources other than Microsoft Forms: the form's
 // live Excel workbook and a SharePoint Loadouts list (setup checks, the calls the
@@ -55,7 +56,7 @@ export async function findWorkbook(path: string, driveOverride = ""): Promise<{ 
   if (!meta.success || !meta.data?.Id) throw new SourceError("OneDrive couldn't find that workbook. Check the path, like /Boss Rooms votes.xlsx.", "OneDrive for Business");
   const file = meta.data.Id;
   const drive = driveOverride.trim() || (/b![A-Za-z0-9_-]{20,}/.exec(`${meta.data.FileLocator ?? ""} ${file}`)?.[0] ?? "");
-  if (!drive) throw new SourceError("Mordecai couldn't work out which OneDrive holds the workbook. Paste the drive ID under Advanced.", "OneDrive for Business");
+  if (!drive) throw new SourceError(`${productName()} couldn't work out which OneDrive holds the workbook. Paste the drive ID under Advanced.`, "OneDrive for Business");
   return { file, drive, table: await firstTable(drive, file) };
 }
 
@@ -173,6 +174,7 @@ export async function deleteListItems(site: string, list: string, refs: string[]
 
 /* ---------- The shared Bestiary list (totals only) ---------- */
 
+// wording-ok: column names of the shared SharePoint list, a saved format
 export const SHARED_COLUMNS = ["Title", "RoomKey", "Category", "Role", "SessionDate", "Voters", "Move", "Party", "Points", "Agreement", "Shift", "Contested", "ReferenceType", "TotalsKey"] as const;
 
 /** A totals row as a list item. Names, addresses and why text are never part of it. */
@@ -228,7 +230,7 @@ export function fromSharedItem(item: Record<string, unknown>): SharedRow | null 
 
 export async function readShared(site: string, list: string): Promise<SharedRow[]> {
   const r = await SharePointService.GetItems(site, list, undefined, "ID asc", 5000);
-  if (!r.success) throw new SourceError("SharePoint couldn't read the shared Bestiary list.", "SharePoint");
+  if (!r.success) throw new SourceError(`SharePoint couldn't read the shared ${midWord("bestiary")} list.`, "SharePoint");
   return rowsOf(r.data)
     .map(fromSharedItem)
     .filter((x): x is SharedRow => !!x && !!x.roomKey);

@@ -1,8 +1,10 @@
 // Boss Rooms engine: the golden fixture plus generated checks across every shape.
+// Runs under every Skin.
 import { DOMAINS, THEME_DOMAIN, type Domain, type Person, type RankedTheme } from "@/lib/roster";
 import { dominantDomains } from "@/lib/theme-parse";
 import * as E from "@/lib/boss-engine";
 import type { CountedLoadout, RawResponse, Session, VoteWindow, Room, ApproachId } from "@/lib/boss-types";
+import { dungeonTexts } from "./lib/skin";
 
 const THEMES = E.ALL_THEMES;
 let fails = 0, checks = 0;
@@ -184,6 +186,7 @@ for (let iter = 0; iter < 1500; iter++) {
   const rv0 = E.reveal([], E.roomLoadouts(s0.loadouts, s0.id + "-2", true));
   const mu = E.matchup({ session: s0, reveal: rv0, people: group, nameOf: (v) => profileOf(v)?.name, outcomes: [], categoryOf: () => s0.room.category, lead: group[0].name });
   const txt = JSON.stringify(mu);
+  ok(dungeonTexts({ mu, rv0 }, "matchup and reveal").length === 0, `no dungeon word in Plain: ${dungeonTexts({ mu, rv0 }, "matchup and reveal").slice(0, 2)}`);
   ok(!/\bcan't\b|\bscore\b|\bcannot\b/i.test(txt), "matchup never says can't or score");
   ok(mu.allowed === (rv0.votes >= 6 && rv0.agreement !== "Scattered"), "matchup minimums");
   for (const st of mu.stretch) ok(!!st.guide && st.guide !== st.name && group.find((p) => p.name === st.guide)!.themes.some((t) => t.theme === st.theme && t.rank <= 5), "stretch always has a mentor");

@@ -26,6 +26,7 @@ import { useAppStore } from "@/lib/store";
 import { DOMAIN_CLASS } from "@/lib/fun";
 import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
+import { fill, word } from "@/lib/skin";
 
 /* ---------- Reach: direct reports or whole organization ---------- */
 
@@ -41,10 +42,10 @@ function ReachCard() {
     <section aria-labelledby="reach-heading" className="rounded-xl border bg-card p-4">
       <h2 id="reach-heading" className="flex items-center gap-2 text-base font-semibold">
         <Network aria-hidden="true" className="size-4 text-primary" />
-        Who your party covers
+        {fill("Who your {party} covers")}
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        From your organization chart in Microsoft Entra ID (each person's manager). It shows reporting lines only, not dotted-line or project groups. Use your own guilds below for those.
+        {fill("From your organization chart in Microsoft Entra ID (each person's manager). It shows reporting lines only, not dotted-line or project groups. Use your own {guild:many} below for those.")}
       </p>
       <RadioGroup
         value={current}
@@ -73,7 +74,7 @@ function ReachCard() {
           <span>
             <span className="block font-semibold">My whole organization</span>
             <span className="block text-sm text-muted-foreground">
-              Everyone under you, at every level. Each of your direct reports who manages people becomes a guild.
+              {fill("Everyone under you, at every level. Each of your direct reports who manages people becomes {guild:a}.")}
             </span>
           </span>
         </Label>
@@ -139,7 +140,7 @@ function GuildCard({
           <p className="text-xs text-muted-foreground">
             {guild.kind === "org"
               ? `Org chart · ${members.length} of ${guild.orgSize ?? members.length} with a profile`
-              : `Your guild · ${members.length} ${members.length === 1 ? "crawler" : "crawlers"}`}
+              : fill`Your {guild} · ${members.length} ${word("crawler", { many: members.length !== 1, lower: true })}`}
             {stage ? ` · ${stage.label}` : ""}
           </p>
         </div>
@@ -170,7 +171,7 @@ function GuildCard({
           }}
           aria-label={`Open ${guild.name}`}
         >
-          Open guild
+          {fill("Open {guild}")}
           <ArrowRight aria-hidden="true" className="size-4" />
         </Button>
         {guild.kind === "org" && <OrgBadgeButton guild={guild} />}
@@ -269,16 +270,16 @@ function GuildDialog({
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || taken) return;
-    const onError = (err: Error) => toast.error(err.message.includes("already exists") ? err.message : "Couldn't save the guild to OneDrive. Try again.");
+    const onError = (err: Error) => toast.error(err.message.includes("already exists") ? err.message : fill("Couldn't save the {guild} to OneDrive. Try again."));
     if (existing) {
       update.mutate(
         { id: existing.id, patch: { name: name.trim(), members, badge }, oldBadge: existing.badge },
-        { onSuccess: () => (toast.success("Guild saved", { description: name.trim() }), onOpenChange(false)), onError },
+        { onSuccess: () => (toast.success(fill("{Guild} saved"), { description: name.trim() }), onOpenChange(false)), onError },
       );
     } else {
       create.mutate(
         { name: name.trim(), members, today: todayIso(), badge },
-        { onSuccess: () => (toast.success("Guild formed", { description: name.trim() }), onOpenChange(false)), onError },
+        { onSuccess: () => (toast.success(fill("{Guild} formed"), { description: name.trim() }), onOpenChange(false)), onError },
       );
     }
   }
@@ -287,20 +288,20 @@ function GuildDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{existing ? `Edit ${existing.name}` : "Form a guild"}</DialogTitle>
-          <DialogDescription>A group inside your party, such as an account group, pod or project. People can be in more than one guild.</DialogDescription>
+          <DialogTitle>{existing ? `Edit ${existing.name}` : fill("Form {guild:a}")}</DialogTitle>
+          <DialogDescription>{fill("A group inside your {party}, such as an account group, pod or project. People can be in more than one {guild}.")}</DialogDescription>
         </DialogHeader>
         <form onSubmit={onSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="guild-name">Guild name</Label>
+            <Label htmlFor="guild-name">{fill("{Guild} name")}</Label>
             <Input id="guild-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Contoso account" maxLength={60} aria-invalid={taken} />
-            {taken && <p className="text-sm text-destructive">A guild with that name already exists.</p>}
+            {taken && <p className="text-sm text-destructive">{fill("{Guild:a} with that name already exists.")}</p>}
           </div>
           <BadgePicker value={badge} onChange={setBadge} idPrefix="guild-badge" />
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Members · {members.length}</legend>
             {people.length > 10 && (
-              <Input aria-label="Filter crawlers" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by name" className="h-8" />
+              <Input aria-label={fill("Filter {crawler:many}")} value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by name" className="h-8" />
             )}
             <ul className="max-h-48 space-y-1 overflow-y-auto rounded-md border p-2">
               {shown.map((p) => {
@@ -319,7 +320,7 @@ function GuildDialog({
                   </li>
                 );
               })}
-              {shown.length === 0 && <li className="text-sm text-muted-foreground">No crawlers match.</li>}
+              {shown.length === 0 && <li className="text-sm text-muted-foreground">{fill("No {crawler:many} match.")}</li>}
             </ul>
           </fieldset>
           <DialogFooter>
@@ -327,7 +328,7 @@ function GuildDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={!name.trim() || taken || busy}>
-              {existing ? "Save guild" : "Form guild"}
+              {existing ? fill("Save {guild}") : fill("Form {guild}")}
             </Button>
           </DialogFooter>
         </form>
@@ -352,7 +353,7 @@ function GuildsView({ roster }: { roster: Roster }) {
   async function onDelete(g: Guild) {
     const ok = await confirm({
       title: `Delete ${g.name}?`,
-      description: "The guild and its stage are removed. Its crawlers, quests and alliances stay in the party.",
+      description: fill("The {guild} and its stage are removed. Its {crawler:many}, {quest:many} and {alliance:many} stay in the {party}."),
       confirmLabel: "Delete",
       destructive: true,
     });
@@ -360,7 +361,7 @@ function GuildsView({ roster }: { roster: Roster }) {
     remove.mutate({ id: g.key.slice(4), badge: g.badge }, {
       onSuccess: () => {
         if (scopeKey === g.key) setScopeKey("");
-        toast.success("Guild deleted", { description: g.name });
+        toast.success(fill("{Guild} deleted"), { description: g.name });
       },
       onError: () => toast.error("Couldn't update OneDrive. Try again."),
     });
@@ -372,14 +373,14 @@ function GuildsView({ roster }: { roster: Roster }) {
     <div className="space-y-4 p-4 lg:p-6">
       <div className={cn("flex flex-wrap items-center justify-between gap-3", STICKY_TITLE)}>
         <div>
-          <h1 className="text-xl font-black tracking-[0.12em] uppercase">Guilds</h1>
+          <h1 className="text-xl font-black tracking-[0.12em] uppercase">{fill("{Guild:many}")}</h1>
           <p className="text-sm text-muted-foreground">
-            Groups inside your party. Open a guild to get its own overview, This week, insights, alliances, tactics and handoff guide.
+            {fill("Groups inside your {party}. Open {guild:a} to get its own overview, This week, insights, {alliance:many}, tactics and handoff guide.")}
           </p>
         </div>
         <Button onClick={() => openDialog(null)}>
           <Plus aria-hidden="true" className="size-4" />
-          Form a guild
+          {fill("Form {guild:a}")}
         </Button>
       </div>
 
@@ -388,12 +389,11 @@ function GuildsView({ roster }: { roster: Roster }) {
       <p className="flex items-start gap-2 rounded-lg border border-dashed p-3 text-sm">
         <Signpost aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
         <span>
-          Guilds are where informal leadership happens. Anyone can lead one, IC or manager, so a guild is a natural next move for a crawler on the
-          Lead path (expand informal leadership). Whoever leads it owns the work and how the guild works together: Align, Act, Adapt.
+          {fill("{Guild:many} are where informal leadership happens. Anyone can lead one, IC or manager, so {guild:a} is a natural next move for {crawler:a} on the Lead path (expand informal leadership). Whoever leads it owns the work and how the {guild} works together: Align, Act, Adapt.")}
         </span>
       </p>
 
-      {error && <p className="text-sm text-destructive">Couldn't load every guild. Use Refresh to try again.</p>}
+      {error && <p className="text-sm text-destructive">{fill("Couldn't load every {guild}. Use Refresh to try again.")}</p>}
 
       {reach === "org" && (
         <section aria-labelledby="org-guilds-heading" className="space-y-2">
@@ -406,7 +406,7 @@ function GuildsView({ roster }: { roster: Roster }) {
               <Skeleton className="h-44 rounded-xl" />
             </div>
           ) : org.length === 0 ? (
-            <p className="text-sm text-muted-foreground">None of your direct reports manage people, so there are no org-chart guilds.</p>
+            <p className="text-sm text-muted-foreground">{fill("None of your direct reports manage people, so there are no org-chart {guild:many}.")}</p>
           ) : (
             <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {org.map((g) => (
@@ -419,15 +419,15 @@ function GuildsView({ roster }: { roster: Roster }) {
 
       <section aria-labelledby="tag-guilds-heading" className="space-y-2">
         <h2 id="tag-guilds-heading" className="font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">
-          Your guilds · {tags.length}
+          {fill("Your {guild:many} ·")}{" "}{tags.length}
         </h2>
         {tags.length === 0 ? (
           <div className="rounded-xl border border-dashed p-6 text-center">
-            <p className="font-semibold">No guilds yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">Group crawlers by account, pod or project to see each group's strengths on its own.</p>
+            <p className="font-semibold">{fill("No {guild:many} yet")}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{fill("Group {crawler:many} by account, pod or project to see each group's strengths on its own.")}</p>
             <Button className="mt-3" variant="outline" onClick={() => openDialog(null)}>
               <Plus aria-hidden="true" className="size-4" />
-              Form a guild
+              {fill("Form {guild:a}")}
             </Button>
           </div>
         ) : (

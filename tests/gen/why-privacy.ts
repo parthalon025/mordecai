@@ -7,7 +7,7 @@ import OWNER_RAID from "./lib/fixtures/example-raid-escalation-x1.0.json";
 import { chooseApproach, newSession } from "@/lib/boss-session";
 import { blankRoom } from "@/lib/boss-room";
 import { bestiary, reveal, roomLoadouts, totalsRow } from "@/lib/boss-engine";
-import { captureWhy, safeCopy, withoutWhyText, WHY_EXPORT_NOTE } from "@/lib/boss-why";
+import { captureWhy, safeCopy, withoutWhyText, whyExportNote } from "@/lib/boss-why";
 import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { deleteWhyText, fetchSessions, saveSession, SESSIONS_PATH } from "@/lib/boss-store";
 import { privateWorkbook, shareWorkbook } from "@/lib/boss-export";
@@ -90,7 +90,7 @@ const DESTINATIONS: Destination[] = [
     name: "Share export",
     text: "never",
     names: "never",
-    out: async (s) => cellsOf(shareWorkbook({ partyLabel: "Party", today: "2026-10-29", bestiary: bestiary({ sessions: [s], today: "2026-10-29", profileOf }), gaps: [], domains: [], plan: [], totals: totals(s) })),
+    out: async (s) => cellsOf(shareWorkbook({ scope: "party", today: "2026-10-29", bestiary: bestiary({ sessions: [s], today: "2026-10-29", profileOf }), gaps: [], domains: [], plan: [], totals: totals(s) })),
   },
   { name: "shared Bestiary list", text: "never", names: "never", out: async (s) => flat(totals(s).map((r) => sharedItem(r, "Party"))) },
   { name: "totals (boss-rooms-totals.json)", text: "never", names: "never", out: async (s) => flat(totals(s)) },
@@ -127,7 +127,7 @@ for (const d of DESTINATIONS)
       else ok(NAMES.every((n) => out.includes(n)), `${tag}: names present in the Private export`);
       if (d.confidential) {
         ok(out.includes("Confidential"), `${tag}: marked Confidential`);
-        ok(out.includes(WHY_EXPORT_NOTE) === optIn, `${tag}: says deleting doesn't delete the export only when opted in`);
+        ok(out.includes(whyExportNote()) === optIn, `${tag}: says deleting doesn't delete the export only when opted in`);
       }
       if (d.tagsAfterDelete && !st.saved) ok(out.includes("evidence") && out.includes("customer"), `${tag}: tags shown once text is deleted`);
     }

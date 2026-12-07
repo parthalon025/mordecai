@@ -19,7 +19,8 @@ const GLOBAL = ["src/components/app-shell.tsx", "src/routes.tsx", "src/lib/featu
 const all = [];
 for (const f of fs.readdirSync(SPECS).filter((f) => f.endsWith(".mjs") && !f.startsWith("_")).sort()) {
   const mod = await import(path.join(SPECS, f));
-  all.push({ name: f.replace(/\.mjs$/, ""), covers: mod.covers || [], steps: mod.steps });
+  // A spec that exports `skins` (["dungeon", "plain"]) runs once per Skin: "<spec>" and "<spec>@plain".
+  for (const skin of mod.skins || ["dungeon"]) all.push({ name: f.replace(/\.mjs$/, "") + (skin === "dungeon" ? "" : `@${skin}`), spec: f.replace(/\.mjs$/, ""), skin, covers: mod.covers || [], steps: mod.steps });
 }
 
 function changedFiles() {
@@ -38,10 +39,10 @@ if (CHANGED) {
   if (global.length) for (const s of all) add(s.name, `global: ${global.join(", ")}`);
   for (const s of all) {
     if (s.name === "smoke") { add(s.name, "always"); continue; }
-    if (files.includes(`tests/e2e/specs/${s.name}.mjs`)) add(s.name, "spec changed");
+    if (files.includes(`tests/e2e/specs/${s.spec}.mjs`)) add(s.name, "spec changed");
     for (const f of files) { const g = s.covers.find((c) => path.matchesGlob(f, c)); if (g) add(s.name, `${f} ~ ${g}`); }
   }
-  if (files.some((f) => f === "tests/e2e/specs/_boss.mjs")) for (const s of all) if (s.name.startsWith("boss-")) add(s.name, "tests/e2e/specs/_boss.mjs");
+  if (files.some((f) => f === "tests/e2e/specs/_boss.mjs")) for (const s of all) if (s.spec.startsWith("boss-")) add(s.name, "tests/e2e/specs/_boss.mjs");
   console.log(`--changed: ${files.length} changed file(s)`);
   picked = all.filter((s) => why.has(s.name));
   for (const s of picked) console.log(`  ${s.name}: ${[...new Set(why.get(s.name))].slice(0, 4).join("; ")}${why.get(s.name).length > 4 ? "; …" : ""}`);
@@ -59,7 +60,7 @@ const results = [], consoleErrors = [], took = {};
 const t0 = Date.now();
 async function worker() {
   for (let s = queue.shift(); s; s = queue.shift()) {
-    const run = createRun(h, s.name, ONLY);
+    const run = createRun(h, s.name, ONLY, s.skin);
     const t = Date.now();
     try { await s.steps(run.api); } catch (e) { run.results.push({ test: s.name, ok: false, what: `spec threw: ${String(e.message || e).split("\n")[0]}` }); }
     await run.closeAll();

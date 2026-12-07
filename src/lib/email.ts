@@ -3,6 +3,7 @@ import { STATUS_LABEL, formatDate, type DevelopmentPlan } from "@/lib/developmen
 import { DOMAINS, DOMAIN_HEX, domainCounts, type Person } from "@/lib/roster";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { isNatural } from "@/lib/ranks";
+import { PLAIN, onSkin, fill } from "@/lib/skin";
 
 /* ---------- Recipients ---------- */
 
@@ -123,7 +124,7 @@ export function personEmailHtml(
     .map(
       (t) => `<tr>
   <td style="${CELL}font-weight:700;width:28px;">${t.rank}</td>
-  <td style="${CELL}"><strong>${escapeHtml(t.theme)}</strong>&nbsp; ${chip(t.domain, DOMAIN_HEX[t.domain].strong)}<br>${escapeHtml(THEME_GUIDE[t.theme]?.summary ?? "")}</td>
+  <td style="${CELL}"><strong>${escapeHtml(t.theme)}</strong>&nbsp; ${chip(t.domain, DOMAIN_HEX[t.domain].strong)}<br>${escapeHtml(onSkin(PLAIN, () => THEME_GUIDE[t.theme]?.summary ?? ""))}</td>
 </tr>`,
     )
     .join("");
@@ -145,7 +146,7 @@ export function personEmailHtml(
     : "";
 
   const asks = top5
-    .map((t) => `<li style="${P}"><strong>${escapeHtml(t.theme)}:</strong> ${escapeHtml(THEME_GUIDE[t.theme]?.ask ?? "")}</li>`)
+    .map((t) => `<li style="${P}"><strong>${escapeHtml(t.theme)}:</strong> ${escapeHtml(onSkin(PLAIN, () => THEME_GUIDE[t.theme]?.ask ?? ""))}</li>`)
     .join("");
   const list = (items: string[]) => `<ul style="padding-left:18px;margin:0;">${items.map((i) => `<li style="${P}">${escapeHtml(i)}</li>`).join("")}</ul>`;
   const extrasHtml = extras
@@ -253,7 +254,7 @@ ${pair.axisLabel ? `<p style="${P}">${escapeHtml(pair.axisLabel)}</p>` : ""}
 export function all34EmailHtml(note: string): string {
   return wrap(`${noteBlock(note)}
 <h3 style="${H3}">Why the full 34</h3>
-<p style="${P}">Your Top 5 shows what you lead with. The full ranking also shows your supporting themes and the ones you lean on others for, which makes partner suggestions and development quests much more precise.</p>
+<p style="${P}">Your Top 5 shows what you lead with. The full ranking also shows your supporting themes and the ones you lean on others for, which makes partner suggestions and development goals much more precise.</p>
 <p style="${P}">If you already have the full report, just share the "ALL_34" PDF. Sharing is optional.</p>`);
 }
 
@@ -264,7 +265,8 @@ export interface PrepSection {
 }
 
 export function prepEmailHtml(person: string, subtitle: string, sections: PrepSection[], note: string): string {
-  return sheetEmailHtml(`Duel prep (1:1) · ${person}`, subtitle, sections, note);
+  // Leaves the app, so always in plain words.
+  return sheetEmailHtml(`${fill("{Duel prep:plain}", PLAIN)} · ${person}`, subtitle, sections, note);
 }
 
 /** A plain message from the manager, nothing else. */

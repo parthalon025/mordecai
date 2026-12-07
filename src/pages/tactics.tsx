@@ -27,6 +27,7 @@ import { FEEDBACK_TOPICS, FRICTION_STEPS, KICKOFF, SAY_IT_STRAIGHT, STEP_IN, WOR
 import type { Person, Roster } from "@/lib/roster";
 import { pairsText, type ExerciseRoles } from "@/lib/roles";
 import { TACTICS_TABS } from "@/lib/features";
+import { battleKitName } from "@/lib/boss-words";
 import {
   MAX_NEEDS,
   changePlan,
@@ -39,6 +40,7 @@ import {
   themeList,
   type FitView,
 } from "@/lib/tactics-plan";
+import { fill } from "@/lib/skin";
 
 const TABS = TACTICS_TABS;
 type TabId = (typeof TABS)[number]["id"];
@@ -299,8 +301,8 @@ function FrictionTab({ people, initialA }: { people: Person[]; initialA: string 
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">Pick two people who clash. See where their strengths pull in opposite directions and how to bring them together.</p>
       <div className="flex flex-wrap gap-4">
-        <PersonPicker id="fr-a" label="First crawler" people={people} value={a} onChange={setA} />
-        <PersonPicker id="fr-b" label="Second crawler" people={people} value={b} onChange={setB} exclude={a} />
+        <PersonPicker id="fr-a" label={fill("First {crawler}")} people={people} value={a} onChange={setA} />
+        <PersonPicker id="fr-b" label={fill("Second {crawler}")} people={people} value={b} onChange={setB} exclude={a} />
       </div>
       {plan && (
         <div className="space-y-4 rounded-xl border p-4">
@@ -341,7 +343,7 @@ function FrictionTab({ people, initialA }: { people: Person[]; initialA: string 
             </Block>
           )}
           {plan.allianceText && (
-            <Block title="Their alliance">
+            <Block title={fill("Their {alliance}")}>
               <p className="text-sm">{plan.allianceText}</p>
             </Block>
           )}
@@ -464,7 +466,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
     pair.mutate(
       { a: name, b, date: todayIso() },
       {
-        onSuccess: () => toast.success("Onboarding alliance formed", { description: `${name} + ${b}` }),
+        onSuccess: () => toast.success(fill("Onboarding {alliance} formed"), { description: `${name} + ${b}` }),
         onError: () => toast.error("Couldn't update the roster in OneDrive. Try again."),
       },
     );
@@ -472,8 +474,8 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">See what someone new adds to the party, who should be their buddy, and what to ask in your first duel (1:1).</p>
-      <PersonPicker id="nc-person" label="New crawler" people={people} value={name} onChange={setName} />
+      <p className="text-sm text-muted-foreground">{fill`See what someone new adds to the ${party}, who should be their buddy, and what to ask in your first {duel:plain}.`}</p>
+      <PersonPicker id="nc-person" label={fill("New {crawler}")} people={people} value={name} onChange={setName} />
       {view && (
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-4 rounded-xl border p-4">
@@ -491,7 +493,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
                   ))}
                   {view.uniqueText && (
                     <li>
-                      <span className="font-semibold">Only one in the party with: </span>
+                      <span className="font-semibold">Only one in the {party} with: </span>
                       {view.uniqueText}
                     </li>
                   )}
@@ -503,7 +505,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
                 <p className="text-sm">{view.commonText}</p>
               </Block>
             )}
-            <Block title="First duel (1:1) questions">
+            <Block title={fill("First {duel:plain} questions")}>
               <ol className="list-decimal space-y-1 pl-5 text-sm">
                 {view.questions.map((q) => (
                   <li key={q}>{q}</li>
@@ -514,7 +516,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
           <div className="space-y-2 rounded-xl border p-4">
             <Block title="Onboarding buddy">
               {view.buddies.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No clear buddy match yet. Add more crawlers, or pick someone they'll work with closely.</p>
+                <p className="text-sm text-muted-foreground">{fill("No clear buddy match yet. Add more {crawler:many}, or pick someone they'll work with closely.")}</p>
               ) : (
                 <ul className="space-y-2">
                   {view.buddies.map((b) => (
@@ -522,19 +524,19 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <PersonChip person={b.person} />
                         {view.allied.has(b.person.name) ? (
-                          <span className="text-xs text-muted-foreground">Already an active alliance</span>
+                          <span className="text-xs text-muted-foreground">{fill("Already an active {alliance}")}</span>
                         ) : (
                           <Button size="sm" variant="outline" disabled={pair.isPending} onClick={() => makeBuddies(b.person.name)}>
                             <Handshake aria-hidden="true" className="size-4" />
-                            Form alliance
+                            {fill("Form {alliance}")}
                           </Button>
                         )}
                       </div>
                       <p className="text-sm text-muted-foreground">{b.why}</p>
                       {of(b.person).path === "guide" && (
                         <p className="text-sm">
-                          <span className="font-semibold">On the Guide path: </span>
-                          onboarding a new crawler is one of their next moves.
+                          <span className="font-semibold">{fill("On the {Guide} path: ")}</span>
+                          {fill("onboarding a new {crawler} is one of their next moves.")}
                         </p>
                       )}
                     </li>
@@ -542,7 +544,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
                 </ul>
               )}
             </Block>
-            <Block title="First 90 days · Session zero, Spotlight, Stars and wishes">
+            <Block title={`First 90 days · ${TEAMING.map((t) => t.game).join(", ")}`}>
               <ol className="space-y-2">
                 {view.plan90.map((ph) => (
                   <li key={ph.phase} className="rounded-lg border p-3">
@@ -569,6 +571,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
 /* ---------- Party meeting kit ---------- */
 
 function ExerciseCard({ e, recommended, roles }: { e: Exercise; recommended?: boolean; roles?: ExerciseRoles }) {
+  const { party } = useTerms();
   return (
     <li className="space-y-2 rounded-xl border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -612,10 +615,16 @@ function ExerciseCard({ e, recommended, roles }: { e: Exercise; recommended?: bo
           )}
         </dl>
       )}
-      {recommended && <p className="text-xs text-primary">Recommended for your party</p>}
+      {recommended && <p className="text-xs text-primary">Recommended for your {party}</p>}
     </li>
   );
 }
+
+/** "session zero (Align), spotlight (Act), and stars and wishes (Adapt)", in the Skin's words. */
+const phaseList = () => {
+  const names = TEAMING.map((t) => phaseName(t.id)).map((s) => s.charAt(0).toLowerCase() + s.slice(1));
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+};
 
 export function MeetingTab({ people }: { people: Person[] }) {
   const { party } = useTerms();
@@ -624,16 +633,16 @@ export function MeetingTab({ people }: { people: Person[] }) {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Short exercises for battles (meetings), picked for your {party}'s strengths mix
-        {stageLabel ? ` and its ${stageLabel.toLowerCase()} stage` : ""}, with a mix of session zero (Align), spotlight (Act), and stars and wishes (Adapt).
-        {!stageLabel && " Set the stage under Party insights on the overview page for better picks."} {coverageNote}
+        {fill("Short exercises for {battle:many,plain}, picked for your ")}{party}'s strengths mix
+        {stageLabel ? ` and its ${stageLabel.toLowerCase()} stage` : ""}, with a mix of {phaseList()}.
+        {!stageLabel && fill(" Set the stage under {Party} insights on the overview page for better picks.")} {coverageNote}
       </p>
       <ul className="grid gap-3 lg:grid-cols-3">
         {picks.map((e) => (
           <ExerciseCard key={e.id} e={e} recommended roles={roleFor.get(e.id)} />
         ))}
       </ul>
-      <EmailMe label="Email these to me" heading="Battle kit (meetings)" subtitle={emailSubtitle} sections={sections} />
+      <EmailMe label="Email these to me" heading={battleKitName()} subtitle={emailSubtitle} sections={sections} />
       <details className="rounded-xl border p-4">
         <summary className="cursor-pointer text-sm font-semibold">More exercises · {rest.length}</summary>
         <ul className="mt-3 grid gap-3 lg:grid-cols-2">
@@ -657,6 +666,7 @@ function TacticsView({ roster }: { roster: Roster }) {
   const person = known(params.get("person"));
   const a = known(params.get("a"));
   // Boss Rooms and the Battle kit moved to Encounters; old links still land there.
+  // wording-ok: a route path, never shown
   if (tabParam === "boss" || tabParam === "meeting") return <Navigate to={`/encounters?tab=${tabParam}`} replace />;
 
   return (
@@ -665,7 +675,7 @@ function TacticsView({ roster }: { roster: Roster }) {
         <div>
           <h1 className="text-xl font-black tracking-[0.12em] uppercase">Tactics</h1>
           <p className="text-sm text-muted-foreground">
-            {guild ? `Grow ${guild.name}: its people, its alliances and the guild.` : "Grow your people, your alliances and the party."}
+            {guild ? fill`Grow ${guild.name}: its people, its {alliance:many} and the {guild}.` : fill("Grow your people, your {alliance:many} and the {party}.")}
           </p>
         </div>
         <Button asChild variant="outline">

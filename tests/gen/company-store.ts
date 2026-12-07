@@ -8,11 +8,12 @@ import { PRACTICES, PRINCIPLE_DOT } from "@/lib/practices";
 import { PRINCIPLE_IDS, fetchClaims, fetchLootRaw, parseLoot, setClaim, LOOT_PATH } from "@/lib/loot";
 import { seasonDays } from "@/lib/campaign-log";
 import { THEME_DOMAIN } from "@/lib/roster";
-import { loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
+import { chooseSkin, loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
 import { ROSTER_PATH } from "@/lib/roster";
 import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-notes";
 import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
+import { DUNGEON, PLAIN, activeSkin, runOnSkin, word } from "@/lib/skin";
 import { done, ok } from "./lib/shapes";
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
@@ -83,12 +84,12 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   setSharePointAdapter(createMemorySharePoint());
   const r = await loadCompany();
   ok(r.status === "setup" && r.location === null, "a new Manager with no location gets the setup screen");
-  ok(r.status === "setup" && r.missing === "Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.", `it names what's missing (got ${r.status === "setup" ? r.missing : r.status})`);
+  ok(r.status === "setup" && r.missing === "Lanternkeep doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.", `it names what's missing (got ${r.status === "setup" ? r.missing : r.status})`);
 
   const down = manager({});
   down.sp.down = true;
   const d = await loadCompany();
-  ok(d.status === "setup" && d.location?.site === SITE && d.missing === "Mordecai couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.", `SharePoint down and no copy (got ${d.status === "setup" ? d.missing : d.status})`);
+  ok(d.status === "setup" && d.location?.site === SITE && d.missing === "Lanternkeep couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.", `SharePoint down and no copy (got ${d.status === "setup" ? d.missing : d.status})`);
 
   manager({});
   const gone = await loadCompany();
@@ -96,7 +97,7 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
 
   const { drive } = manager({ [`${SITE}|${PATH}`]: "{ not json" });
   const bad = await loadCompany();
-  ok(bad.status === "setup" && bad.missing === "Your company file has problems, so Mordecai can't start from it yet. Send these to your Company admin:", `a file with problems and no copy (got ${bad.status === "setup" ? bad.missing : bad.status})`);
+  ok(bad.status === "setup" && bad.missing === "Your company file has problems, so Lanternkeep can't start from it yet. Send these to your Company admin:", `a file with problems and no copy (got ${bad.status === "setup" ? bad.missing : bad.status})`);
   ok(bad.status === "setup" && bad.problems.join(" / ") === "The company file isn't valid JSON.", "with each problem in plain words");
   ok(!drive.files.has(LAST_GOOD_PATH), "nothing is kept as a last good copy");
 }
@@ -198,7 +199,7 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
 
   sp.down = true;
   const down = await openCompanyFile(LOCATION);
-  ok(down.status === "unavailable" && down.problem === "Mordecai couldn't reach SharePoint to open the company file. Try again in a moment.", "SharePoint can't be reached");
+  ok(down.status === "unavailable" && down.problem === "Lanternkeep couldn't reach SharePoint to open the company file. Try again in a moment.", "SharePoint can't be reached");
 }
 
 /* ---------- The Company admin saves the company file to its SharePoint location ---------- */
@@ -220,13 +221,112 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
 
   sp.down = true;
   const offline = await saveCompanyFile(LOCATION, { ...draft, defaultSkin: "plain" });
-  ok(!offline.saved && offline.problems.join(" / ") === "Mordecai couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.", "a save SharePoint refuses says so in plain words");
+  ok(!offline.saved && offline.problems.join(" / ") === "Lanternkeep couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.", "a save SharePoint refuses says so in plain words");
   sp.down = false;
 
   // A Manager's app picks the change up on its next start: no redeploy.
   manager({ [`${SITE}|${PATH}`]: sp.files.get(`${SITE}|${PATH}`)! });
   const r = await loadCompany();
   ok(r.status === "ready" && labels({ model: { principles: r.model.principles } }) === "Make it clear | Generate energy | Deliver success", "a Manager's app runs on the saved file");
+}
+
+/* ---------- The Manager's Skin: chosen once, kept in their settings file ---------- */
+{
+  // A Microsoft Manager who never chose starts on Microsoft's default Skin, Dungeon.
+  const { drive } = manager({ [`${SITE}|${PATH}`]: text(MICROSOFT_FILE) });
+  const r = await loadCompany();
+  ok(r.status === "ready" && r.skin.name === "Dungeon" && activeSkin().name === "Dungeon", `no choice yet: the company's default Skin (got ${r.status === "ready" ? r.skin.name : r.status})`);
+  ok(r.status === "ready" && r.skins.map((s) => s.name).join(", ") === "Dungeon, Plain", `the Skins on offer are Microsoft's allowed ones (got ${r.status === "ready" ? r.skins.map((s) => s.name).join(", ") : r.status})`);
+  if (r.status !== "ready") throw new Error("not ready");
+
+  // Switching to Plain writes the choice into the settings file, and the app runs on Plain at once.
+  ok((await chooseSkin(r.file, "plain"))?.name === "Plain", "the Manager picks Plain");
+  const settings = JSON.parse(drive.files.get(SETTINGS)!);
+  ok(settings.skin === "plain", `the choice is in the settings file (got ${settings.skin})`);
+  ok(settings.introCompleted === "2026-10-01" && settings.company?.site === SITE, "and the rest of the settings are kept");
+  ok(activeSkin().name === "Plain" && word("party") === "Org", `every word is now Plain's (got ${word("party")})`);
+
+  // The next start (a reload, or another device reading the same folder) keeps it.
+  runOnSkin(DUNGEON);
+  const again = await loadCompany();
+  ok(again.status === "ready" && again.skin.name === "Plain" && activeSkin().name === "Plain", "a reload starts on the Manager's choice");
+
+  // And back.
+  ok((await chooseSkin(r.file, "dungeon"))?.name === "Dungeon", "the Manager picks Dungeon again");
+  ok(JSON.parse(drive.files.get(SETTINGS)!).skin === "dungeon" && word("party") === "Party", "the choice round-trips through the settings file");
+
+  // A Skin the company file doesn't offer can't be picked; nothing is written.
+  ok((await chooseSkin(r.file, "castle")) === null, "a Skin that isn't on offer is refused");
+  ok(JSON.parse(drive.files.get(SETTINGS)!).skin === "dungeon" && activeSkin().name === "Dungeon", "and nothing changes");
+
+  // The test company allows only Plain, its default.
+  manager({ [`${SITE}|${PATH}`]: text(TEST_COMPANY_FILE) });
+  const t = await loadCompany();
+  ok(t.status === "ready" && t.skins.map((s) => s.name).join(", ") === "Plain" && activeSkin().name === "Plain", "a company that allows only Plain starts its Managers on Plain");
+  runOnSkin(DUNGEON);
+}
+
+/* ---------- The company file decides which Skins are on offer, and the default ---------- */
+{
+  const allowing = (allowedSkins: string[], defaultSkin: string) => text({ ...structuredClone(MICROSOFT_FILE), allowedSkins, defaultSkin });
+  const names = (r: Awaited<ReturnType<typeof loadCompany>>) => (r.status === "ready" ? r.skins.map((s) => s.name).join(", ") : r.status);
+
+  // Plain is always allowed, even when the file doesn't list it.
+  manager({ [`${SITE}|${PATH}`]: allowing(["dungeon"], "dungeon") });
+  const dungeonOnly = await loadCompany();
+  ok(names(dungeonOnly) === "Dungeon, Plain", `a file that lists only Dungeon offers Dungeon and Plain (got ${names(dungeonOnly)})`);
+  ok(dungeonOnly.status === "ready" && dungeonOnly.skin.name === "Dungeon", "and a new Manager starts on its default, Dungeon");
+  ok(dungeonOnly.status === "ready" && (await chooseSkin(dungeonOnly.file, "plain"))?.name === "Plain", "Plain can be picked though the file doesn't list it");
+
+  // A Skin id the app has no Skin for is never offered.
+  manager({ [`${SITE}|${PATH}`]: allowing(["castle", "dungeon"], "dungeon") });
+  const unknown = await loadCompany();
+  ok(names(unknown) === "Dungeon, Plain", `a Skin the app doesn't have isn't offered (got ${names(unknown)})`);
+  ok(unknown.status === "ready" && (await chooseSkin(unknown.file, "castle")) === null, "nor can it be picked");
+
+  // A default Skin the app doesn't have: the Manager starts on Plain.
+  manager({ [`${SITE}|${PATH}`]: allowing(["castle"], "castle") });
+  const noDefault = await loadCompany();
+  ok(names(noDefault) === "Plain" && activeSkin().name === "Plain", `a default Skin the app doesn't have: Plain (got ${names(noDefault)}, ${activeSkin().name})`);
+
+  // A new Manager at a company whose default is Plain, though it allows Dungeon too.
+  manager({ [`${SITE}|${PATH}`]: allowing(["dungeon", "plain"], "plain") });
+  const plainDefault = await loadCompany();
+  ok(plainDefault.status === "ready" && plainDefault.skin.name === "Plain" && names(plainDefault) === "Dungeon, Plain", "a new Manager starts on the company's default, Plain, with Dungeon on offer");
+  runOnSkin(DUNGEON);
+}
+
+/* ---------- A Skin the company stops allowing falls back to the company default ---------- */
+{
+  // The Manager picked Dungeon; then the Company admin stops allowing it.
+  const savedSettings = { introCompleted: "2026-10-01", company: LOCATION, skin: "dungeon" };
+  const { drive } = manager({ [`${SITE}|${PATH}`]: text({ ...structuredClone(MICROSOFT_FILE), allowedSkins: ["plain"], defaultSkin: "plain" }) }, { [SETTINGS]: savedSettings });
+  const r = await loadCompany();
+  ok(r.status === "ready" && r.skin.name === "Plain" && activeSkin().name === "Plain", `a saved Skin the company no longer allows falls back to its default, Plain (got ${r.status === "ready" ? r.skin.name : r.status})`);
+  ok(r.status === "ready" && r.skins.map((s) => s.name).join(", ") === "Plain", "and it's no longer on offer");
+  ok(word("party") === "Org", "every word is the default Skin's");
+  ok(JSON.parse(drive.files.get(SETTINGS)!).skin === "dungeon", "the Manager's saved choice is kept in the settings file");
+
+  // The company allows Dungeon again: the Manager's choice is back.
+  setSharePointAdapter(createMemorySharePoint({ [`${SITE}|${PATH}`]: text(MICROSOFT_FILE) }));
+  const again = await loadCompany();
+  ok(again.status === "ready" && again.skin.name === "Dungeon" && word("party") === "Party", "allowed again, the Manager is back on their choice");
+
+  // A saved Skin the app no longer has falls back to the company default, Dungeon at Microsoft, not to Plain.
+  manager({ [`${SITE}|${PATH}`]: text(MICROSOFT_FILE) }, { [SETTINGS]: { ...savedSettings, skin: "castle" } });
+  runOnSkin(PLAIN);
+  const gone = await loadCompany();
+  ok(gone.status === "ready" && gone.skin.name === "Dungeon" && activeSkin().name === "Dungeon", `a saved Skin the app doesn't have falls back to the company's default, Dungeon (got ${gone.status === "ready" ? gone.skin.name : gone.status})`);
+
+  // The Company admin's own app: saving a file that stops allowing the Skin in use switches it at the next load, no restart.
+  const sp = createMemorySharePoint({ [`${SITE}|${PATH}`]: text(MICROSOFT_FILE) });
+  setSharePointAdapter(sp);
+  setDriveAdapter(createMemoryDrive({ [SETTINGS]: savedSettings }));
+  ok((await loadCompany()).status === "ready" && activeSkin().name === "Dungeon", "the Company admin is on Dungeon");
+  ok((await saveCompanyFile(LOCATION, { ...structuredClone(MICROSOFT_FILE), allowedSkins: ["plain"], defaultSkin: "plain" })).saved, "saves a file that allows only Plain");
+  const after = await loadCompany();
+  ok(after.status === "ready" && after.skin.name === "Plain" && activeSkin().name === "Plain", "and the next load runs on the company default");
+  runOnSkin(DUNGEON);
 }
 
 done("company-store");

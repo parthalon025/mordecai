@@ -1,4 +1,4 @@
-import { COMPANY_MODEL } from "@/lib/company-model";
+import { COMPANY_MODEL, circleInText } from "@/lib/company-model";
 import { matchupReady } from "@/lib/party-stats";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { WeekItem } from "@/lib/this-week";
@@ -7,6 +7,7 @@ import { CATEGORY_LABEL } from "@/lib/boss-content";
 import { readinessNudges } from "@/lib/boss-record";
 import { rerunDue, top5, type Bestiary, type GapPlan, type GapRow } from "@/lib/boss-engine";
 import type { Room, RoomCategory, Session } from "@/lib/boss-types";
+import { glossed, labelWord, lowerWord, midWord, termCount } from "@/lib/skin";
 
 // How Boss Rooms shows up across Mordecai: This week, Lead this week, the
 // character sheet and Connect prep. Pure functions over plain data.
@@ -15,24 +16,24 @@ export function bossWeekItems(sessions: Session[], rooms: Room[], plan: GapPlan[
   const items: WeekItem[] = [];
   for (const n of readinessNudges(sessions, readinessDate))
     if (inScope(n.name))
-      items.push({ id: `brd-${n.name}`, kind: "boss-readiness", priority: 1, person: n.name, title: `Check ${firstName(n.name)}'s readiness`, detail: `"${n.room}" went poorly. Coach before the next stretch.`, to: `${personHref(n.name)}#crawler-lead` });
+      items.push({ id: `brd-${n.name}`, kind: "boss-readiness", priority: 1, person: n.name, title: `Check ${firstName(n.name)}'s readiness`, detail: `"${n.room}" went poorly. Coach before the next ${lowerWord("stretch")}.`, to: `${personHref(n.name)}#crawler-lead` });
   for (const s of sessions) {
     if (s.status === "vote2" || s.status === "discussion" || s.status === "roundrobin" || s.status === "vote1" || s.status === "read")
-      items.push({ id: `br-${s.id}`, kind: "boss-reveal", priority: 0, title: `Finish "${s.room.title}"`, detail: "This Boss Room is waiting for its reveal.", to: `/boss/${s.id}` });
+      items.push({ id: `br-${s.id}`, kind: "boss-reveal", priority: 0, title: `Finish "${s.room.title}"`, detail: `This ${midWord("bossRoom")} is waiting for its ${lowerWord("reveal")}.`, to: `/boss/${s.id}` });
     else if ((s.status === "revealed" || s.status === "closed") && s.revealedAt && !s.decisions.length && matchupReady(s.loadouts.length))
-      items.push({ id: `bm-${s.id}`, kind: "boss-matchup", priority: 1, title: `Decide the Matchup for "${s.room.title}"`, detail: "Lead, Support or Stretch: the evidence is ready.", to: `/boss/${s.id}/matchup` });
+      items.push({ id: `bm-${s.id}`, kind: "boss-matchup", priority: 1, title: `Decide the ${midWord("matchup")} for "${s.room.title}"`, detail: `${labelWord("lead")}, ${labelWord("support")} or ${labelWord("stretch")}: the evidence is ready.`, to: `/boss/${s.id}/matchup` });
   }
   for (const r of rerunDue(sessions, today, rooms).slice(0, 3))
     items.push({ id: `bx-${r.key}`, kind: "boss-rerun", priority: 2, title: `Rerun "${r.title}"`, detail: "A quarter since its last session. See how demand has shifted.", to: "/encounters?tab=boss" });
   for (const g of plan) {
     const started = plans.some((p) => p.leadTheme === g.theme && p.status !== "done" && g.learners.some((l) => l.name === p.person));
     if (!started && g.learners.some((l) => inScope(l.name)))
-      items.push({ id: `bg-${g.theme}`, kind: "boss-gap", priority: 2, title: `Start growing ${g.theme}`, detail: `A critical gap. ${g.learners.length} ${g.learners.length === 1 ? "crawler is" : "crawlers are"} in the growth zone${g.mentors.length ? `; ${firstName(g.mentors[0])} could mentor` : ""}.`, to: "/encounters?tab=boss#boss-gaps" });
+      items.push({ id: `bg-${g.theme}`, kind: "boss-gap", priority: 2, title: `Start growing ${g.theme}`, detail: `A critical gap. ${termCount(g.learners.length, "crawler")} ${g.learners.length === 1 ? "is" : "are"} in the growth zone${g.mentors.length ? `; ${firstName(g.mentors[0])} could mentor` : ""}.`, to: "/encounters?tab=boss#boss-gaps" });
   }
   for (const s of sessions)
     for (const d of s.decisions.filter((x) => x.role === "stretch" && inScope(x.name)))
       if (!plans.some((p) => p.person === d.name && p.status !== "done" && p.goal.trim()))
-        items.push({ id: `bs-${s.id}-${d.name}`, kind: "boss-gap", priority: 1, person: d.name, title: `Start ${firstName(d.name)}'s stretch quest`, detail: `From "${s.room.title}", with ${d.guide ? firstName(d.guide) : "a mentor"}.` });
+        items.push({ id: `bs-${s.id}-${d.name}`, kind: "boss-gap", priority: 1, person: d.name, title: `Start ${firstName(d.name)}'s ${lowerWord("stretch")} ${midWord("quest")}`, detail: `From "${s.room.title}", with ${d.guide ? firstName(d.guide) : "a mentor"}.` });
   return items;
 }
 
@@ -43,7 +44,7 @@ export function bossMoves(sessions: Session[], plan: GapPlan[], inScope: (name: 
   const care: string[] = [];
   const recent = [...sessions].filter((s) => s.decisions.some((d) => d.role === "lead" && inScope(d.name))).sort((a, b) => b.date.localeCompare(a.date))[0];
   const lead = recent?.decisions.find((d) => d.role === "lead");
-  if (recent && lead) model.push(`Ask ${firstName(lead.name)} to narrate how they'd lead "${recent.room.title}" in your next Battle (meeting), so others can learn the approach.`);
+  if (recent && lead) model.push(`Ask ${firstName(lead.name)} to narrate how they'd lead "${recent.room.title}" in your next ${glossed("battle", labelWord("battle"), "meeting")}, so others can learn the approach.`);
   const g = plan.find((x) => x.mentors.length && x.learners.some((l) => inScope(l.name)));
   if (g) coach.push(`Pair ${firstName(g.mentors[0])} with ${firstName(g.learners.find((l) => inScope(l.name))!.name)} on real work that calls on ${g.theme}, a critical gap.`);
   else if (plan[0]) model.push(`Model ${plan[0].theme} yourself this week: it's a critical gap with no natural mentor in view.`);
@@ -81,7 +82,7 @@ export function calledUpon(person: Person, b: Bestiary | null, gaps: GapRow[], s
 
 export function calledUponLines(c: CalledUpon): string[] {
   const out: string[] = [];
-  if (c.picked.length) out.push(`The Party's work calls on ${c.picked.join(", ")}, which ${c.picked.length === 1 ? "is" : "are"} in their Top 5.`);
+  if (c.picked.length) out.push(`The ${midWord("party")}'s work calls on ${c.picked.join(", ")}, which ${c.picked.length === 1 ? "is" : "are"} in their Top 5.`);
   if (c.mentor.length) out.push(`Could mentor others in ${c.mentor.join(", ")} (critical ${c.mentor.length === 1 ? "gap" : "gaps"}).`);
   if (c.led.length) out.push(`Has led: ${c.led.map((x) => CATEGORY_LABEL[x].toLowerCase()).join(", ")}.`);
   return out;
@@ -96,6 +97,6 @@ export function guidingImpact(name: string, plans: DevelopmentPlan[], gapThemes:
   const themes = [...new Set(guided.map((p) => p.leadTheme))];
   return {
     circle: mentoring.id,
-    text: `Mentoring ${who.join(", ")} in ${themes.join(", ")}, a critical gap for the Party (${mentoring.game}).`,
+    text: `Mentoring ${who.join(", ")} in ${themes.join(", ")}, a critical gap for the ${midWord("party")} (${circleInText(mentoring)}).`,
   };
 }

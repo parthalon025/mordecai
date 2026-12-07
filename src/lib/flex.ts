@@ -4,7 +4,7 @@ import { frictionBetween, recognitionStyle } from "@/lib/playbook";
 import { otherPrinciplesCount } from "@/lib/practices";
 import { countWord } from "@/lib/text";
 import { firstName, type Domain, type Person } from "@/lib/roster";
-import { activeSkin } from "@/lib/skin";
+import { fill, fromSkin, type Skin } from "@/lib/skin";
 
 // Flex: how you, the manager, adjust for one crawler, from both of your
 // strengths. Theme pairs that pull apart come first, then how to talk with them,
@@ -19,16 +19,16 @@ const SPEAK: Record<Domain, string> = {
 
 export type Rapport = "natural" | "complement" | "flex";
 
-const rapport = (r: Rapport) => {
-  const p = activeSkin().labels.rapport[r];
+const rapport = (skin: Skin, r: Rapport) => {
+  const p = skin.labels.rapport[r];
   return { game: p.game, label: p.plain };
 };
 
-export const RAPPORT_LABEL: Record<Rapport, { game: string; label: string; hint: string }> = {
-  natural: { ...rapport("natural"), hint: "You lead with the same domain or share several top themes. Watch for shared blind spots." },
-  complement: { ...rapport("complement"), hint: "Different strengths, no common clash. Let them lead where you're lighter." },
-  flex: { ...rapport("flex"), hint: "At least one of your themes pulls against one of theirs. Adjust first." },
-};
+export const RAPPORT_LABEL: Record<Rapport, { game: string; label: string; hint: string }> = fromSkin((skin) => ({
+  natural: { ...rapport(skin, "natural"), hint: "You lead with the same domain or share several top themes. Watch for shared blind spots." },
+  complement: { ...rapport(skin, "complement"), hint: "Different strengths, no common clash. Let them lead where you're lighter." },
+  flex: { ...rapport(skin, "flex"), hint: "At least one of your themes pulls against one of theirs. Adjust first." },
+}));
 
 export interface Flex {
   rapport: Rapport;
@@ -68,7 +68,7 @@ export function flexFor(me: Person, them: Person, readiness: Readiness | null = 
   const principles =
     myP && theirP
       ? myP.id === theirP.id
-        ? `You share a strongest principle: ${lower(myP.label)}.${others ? ` Lean on others in the party for the other ${others}.` : ""}`
+        ? `You share a strongest principle: ${lower(myP.label)}.${others ? fill` Lean on others in the {party} for the other ${others}.` : ""}`
         : `Your strongest principle is ${lower(myP.label)}; ${first}'s is ${lower(theirP.label)}. Let them lead when that's what's needed.`
       : "";
   return {
@@ -92,7 +92,7 @@ export function pairPrinciples(a: Person, b: Person): string {
   if (pa && pb && pa.id === pb.id)
     return `Both have the same strongest principle, ${lower(pa.label)}.${others ? ` Bring in someone who covers the other ${others}.` : ""}`;
   if (pa && pb) {
-    const covered = PRINCIPLES.length === 2 ? "Both principles in one alliance." : `Two of the ${countWord(PRINCIPLES.length)} in one alliance.`;
+    const covered = PRINCIPLES.length === 2 ? fill("Both principles in one {alliance}.") : fill`Two of the ${countWord(PRINCIPLES.length)} in one {alliance}.`;
     return `${firstName(a.name)}'s strongest principle is ${lower(pa.label)}; ${firstName(b.name)}'s is ${lower(pb.label)}. ${covered}`;
   }
   const one = pa ? { p: a, pr: pa } : pb ? { p: b, pr: pb } : null;

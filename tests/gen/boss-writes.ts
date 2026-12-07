@@ -1,6 +1,7 @@
 // Boss Rooms writes without the hook, on the in-memory drive and fake SharePoint calls: deleting Sessions
 // everywhere (OneDrive, the shared Bestiary list, the vote list), Forms numbers left for the manager, posting
 // totals to the shared Bestiary once, and the optimistic Session list.
+// Runs under every Skin.
 import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { deleteRoomEverywhere, deleteSessionsEverywhere, formsResponsesToDelete, saveTotals, withSession, type SharedLists } from "@/lib/boss-writes";
 import { EMPTY_BOSS, fetchRoomsFile, fetchSessions, fetchTotals, saveSession, writeTotals, ROOMS_PATH, type BossSettings } from "@/lib/boss-store";

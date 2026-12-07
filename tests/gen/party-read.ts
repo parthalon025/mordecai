@@ -1,4 +1,5 @@
 // Party read at the thinking-map/Party-read seam (ADR 0008): the totals-only packet, its privacy, anchor and variety rules, the next-vignette brief, and the local Duel prep pick.
+// Runs under every Skin.
 import SCHEMA from "../../docs/specs/schemas/mordecai-partyread-1.x1.1.schema.json";
 import OWNER_READ from "./lib/fixtures/example-partyread-x1.0.json";
 import OWNER_RAID from "./lib/fixtures/example-raid-escalation-x1.0.json";

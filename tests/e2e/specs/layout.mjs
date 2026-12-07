@@ -29,12 +29,12 @@ await step("Progressive disclosure: secondary sections start closed, summarize, 
     check(!(await expanded(name)), `${name} starts closed`);
     check(!(await app.locator(`#${id}-panel`).isVisible()), `${name} content is hidden`);
   }
-  await app.locator("#loot").getByText(/5 new: 2 Legendary · 1 Gold · 2 Silver/).waitFor({ timeout: 20000 });
+  await app.locator("#loot").getByText(/5 new: 2 Relic · 1 Treasure · 2 Curio/).waitFor({ timeout: 20000 });
   check(true, "loot summary shows counts by rarity");
   check(/Do now \d/.test(await app.locator("#this-week").innerText()) && (await app.locator("#this-week").getByText(/^Next: /).isVisible()), "This week summary shows counts and what's next");
   check(/moves for the week\. Lightest principle/.test(await app.locator("#lead-this-week").innerText()), "Lead this week summary");
   check(/Still to prep|Everyone's ready/.test(await app.locator("#connect-season").innerText()), "Connect season summary");
-  check(await app.locator("#loot").getByRole("button", { name: "Check for loot" }).isVisible(), "actions stay available while closed");
+  check(await app.locator("#loot").getByRole("button", { name: "Check for loot boxes" }).isVisible(), "actions stay available while closed");
   // The report stays open, so PDFs stay complete
   check(await app.getByRole("heading", { name: "Party insights" }).isVisible() && (await app.getByRole("heading", { name: /Party alliance synergies/ }).isVisible()), "the strengths report stays open");
   // Keyboard: Enter on the heading button opens it
@@ -58,7 +58,7 @@ await step("Progressive disclosure: secondary sections start closed, summarize, 
   await app.getByRole("button", { name: "Close all" }).click();
   check(!(await expanded("This week")) && !(await expanded("Loot boxes")), "Close all");
 
-  // Crawler sheet: the core stays open, the long tail starts closed
+  // Adventurer sheet: the core stays open, the long tail starts closed
   await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
   await app.getByRole("heading", { name: "Priya Shah", level: 1 }).waitFor({ timeout: LOAD_MS });
   await settled(page);
@@ -70,7 +70,7 @@ await step("Progressive disclosure: secondary sections start closed, summarize, 
   check(/Last recognized|Not recognized yet/.test(await app.locator("#recognize").innerText()), "recognition summary");
   check(/This Connect period: /.test(await app.locator("#log").innerText()), "campaign log summary");
   check(/Best with /.test(await app.locator("#combos").innerText()), "combos summary");
-  check(await app.getByRole("heading", { name: /Duel prep/ }).isVisible() && (await app.getByRole("heading", { name: /Crawler stats/ }).isVisible()), "duel prep and stats stay open");
+  check(await app.getByRole("heading", { name: /Duel prep/ }).isVisible() && (await app.getByRole("heading", { name: /Adventurer stats/ }).isVisible()), "duel prep and stats stay open");
   await app.locator("#notes").getByRole("button", { name: "Log a duel (1:1)" }).click();
   await app.locator("#notes-panel").waitFor({ state: "visible", timeout: 10000 });
   check(true, "Log a duel opens the duel log with the form");
@@ -89,7 +89,7 @@ await step("Progressive disclosure: secondary sections start closed, summarize, 
   check(!(await expanded("Glossary")) && /terms, from Party/.test(await app.locator("#glossary").innerText()), "glossary closed with a summary");
   check(await app.getByRole("heading", { name: "The campaign loop" }).isVisible(), "the campaign loop stays open");
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
-  const dlg = app.getByRole("dialog", { name: "What's new in Mordecai" });
+  const dlg = app.getByRole("dialog", { name: "What's new in Lanternkeep" });
   await dlg.getByRole("button", { name: "Player's handbook" }).click();
   await app.locator("#versions-panel").waitFor({ state: "visible", timeout: 10000 });
   check(true, "What's new links straight into the version history, open");
@@ -143,11 +143,11 @@ await step("Top bar: open page named, others icons with a floating label", async
   check(/Party/.test(await party.innerText()), "open page shows its name");
   const tactics = nav.getByRole("link", { name: "Tactics" });
   check(!(await tactics.innerText()).trim(), "other pages show only the icon");
-  const boxes = async () => Promise.all(["Guilds", "Crawlers", "Alliances", "Tactics", "Encounters"].map(async (n) => (await nav.getByRole("link", { name: new RegExp(`^${n}`) }).boundingBox()).x));
+  const boxes = async () => Promise.all(["Guilds", "Adventurers", "Alliances", "Tactics", "Encounters"].map(async (n) => (await nav.getByRole("link", { name: new RegExp(`^${n}`) }).boundingBox()).x));
   const before = await boxes();
   // Hover pill: the hovered tab's pill slides out over its neighbours; only that one shows.
   const shownPills = async () => nav.locator("[data-nav-pill]").evaluateAll((els) => els.filter((e) => getComputedStyle(e).opacity === "1").map((e) => e.textContent.trim()));
-  for (const n of ["Guilds", "Crawlers", "Alliances", "Tactics", "Encounters"]) {
+  for (const n of ["Guilds", "Adventurers", "Alliances", "Tactics", "Encounters"]) {
     await nav.getByRole("link", { name: new RegExp(`^${n}`) }).hover({ position: { x: 6, y: 8 } });
     await settled(t.page);
     const shown = await shownPills();
@@ -170,9 +170,9 @@ await step("Top bar: open page named, others icons with a floating label", async
 await step("Leadership principles follow the company file at 390, 900 and 1280: no overflow, no empty columns, strongest three first", async () => {
   // Microsoft's three Principles, the test company's five (one flat) and sixteen flat Principles.
   const companies = [
-    { name: "microsoft", query: "", count: 3 },
-    { name: "test-company", query: "&company=test-company", count: 5 },
-    { name: "sixteen-principles", query: "&company=sixteen-principles", count: 16 },
+    { name: "microsoft", query: "", count: 3, handbook: "Player's handbook" },
+    { name: "test-company", query: "&company=test-company", count: 5, handbook: "Handbook" },
+    { name: "sixteen-principles", query: "&company=sixteen-principles", count: 16, handbook: "Handbook" },
   ];
   // A Principle item reads "<label> · <pct>%" on the Party; the share is the strength the order follows.
   const pctOf = (t) => Number(/· (\d+)%/.exec(t)?.[1] ?? NaN);
@@ -225,7 +225,7 @@ await step("Leadership principles follow the company file at 390, 900 and 1280: 
     const tall = async () => { await page.setViewportSize({ width: 1280, height: 4200 }); await settled(page); };
     await tall();
     await app.locator("#lead-this-week").screenshot({ path: `${OUT}/principles-party-${c.name}.png` });
-    // One Crawler: their three strongest Principles first, then the rest on expand.
+    // One Adventurer: their three strongest Principles first, then the rest on expand.
     await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
     const lead = app.locator("section[aria-labelledby=mcc-heading]");
     await lead.waitFor({ timeout: LOAD_MS });
@@ -245,8 +245,9 @@ await step("Leadership principles follow the company file at 390, 900 and 1280: 
     await tall();
     await lead.screenshot({ path: `${OUT}/principles-person-${c.name}.png` });
     // The handbook lists every Principle, each with its Proficiencies or, when flat, its Themes.
-    await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
-    await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
+    // The handbook's name is the company's default Skin's: Dungeon's under Microsoft's file, Plain's under the others.
+    await app.getByRole("contentinfo").getByRole("link", { name: c.handbook, exact: true }).click();
+    await app.getByRole("heading", { name: c.handbook, level: 1 }).waitFor({ timeout: LOAD_MS });
     const book = app.getByRole("list", { name: "Principles and what carries them" });
     check((await book.locator(":scope > li").count()) === c.count, `${c.name}: the handbook lists all ${c.count} Principles`);
     await atWidths(page, ["Principles and what carries them"], `${c.name} handbook`);

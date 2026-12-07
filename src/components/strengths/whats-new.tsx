@@ -8,6 +8,9 @@ import { useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
 import { APP_VERSION, RELEASES, formatVersion, lastSeenVersion, releasesSince, type Release } from "@/lib/versions";
 import { todayIso } from "@/lib/development";
 import { useAppStore } from "@/lib/store";
+import { useSkin } from "@/components/strengths/skin-frame";
+import { useExtraLines } from "@/lib/fun";
+import { fill, productName } from "@/lib/skin";
 
 /**
  * "What's new" for returning managers. Opens once per version (after the
@@ -16,6 +19,8 @@ import { useAppStore } from "@/lib/store";
  * any time from the footer, too.
  */
 export function WhatsNew() {
+  const skin = useSkin();
+  const lines = useExtraLines();
   const open = useAppStore((s) => s.whatsNewOpen);
   const setOpen = useAppStore((s) => s.setWhatsNewOpen);
   const introOpen = useAppStore((s) => s.introOpen);
@@ -52,7 +57,7 @@ export function WhatsNew() {
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">New floor unlocked · {formatVersion(APP_VERSION)}</p>
-          <DialogTitle className="text-2xl font-black tracking-wide uppercase">What's new in Mordecai</DialogTitle>
+          <DialogTitle className="text-2xl font-black tracking-wide uppercase">What's new in {productName()}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <div className="space-y-5">
@@ -98,7 +103,7 @@ export function WhatsNew() {
               navigate("/handbook#versions");
             }}
           >
-            Player's handbook
+            {fill("{handbook}")}
           </button>
           .
         </p>
@@ -113,7 +118,7 @@ export function WhatsNew() {
             Replay How it works
           </Button>
           <Button onClick={close}>
-            Back to the dungeon
+            {lines?.back ?? `Back to ${skin.product}`}
             <ArrowRight aria-hidden="true" className="size-4" />
           </Button>
         </DialogFooter>

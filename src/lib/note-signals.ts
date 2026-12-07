@@ -16,6 +16,7 @@ const STOP = new Set(
     "still such sure take talk talked than that their theirs them themselves then there these they thing things think this those though " +
     "through time today together told took toward under until upon very want wants week weeks well went were what when where whether which " +
     "while will with within without work would year years your yours yourself also okay yeah update updates discussed discuss chat call " +
+    // wording-ok: words a note is matched on, never shown
     "meeting meetings duel follow followup check checkin"
   ).split(" "),
 );

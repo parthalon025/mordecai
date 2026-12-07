@@ -6,6 +6,7 @@ import { APPROACH_IDS, type ApproachId, type CountedLoadout, type Pressure, type
 import { removeNames } from "@/lib/copilot-briefs";
 import { DOMAINS, THEME_DOMAIN, type Domain } from "@/lib/roster";
 import { legacyPlan, pressedBy, treePresses, type RaidTree } from "@/lib/raid-tree";
+import { lowerWord } from "@/lib/skin";
 
 // The Party read (ADR 0008): a totals-only packet for one played Session, the
 // anchor and pressure-variety history, and the local Duel prep pick. Pure.
@@ -192,8 +193,10 @@ export function partyRead(session: Session, input: PartyReadInput): { packet: Pa
     problem: "",
     packet: {
       format: PARTYREAD_FORMAT,
+      // wording-ok: a value in the Party read format, which leaves the app for Copilot and Gestalt
       raid: { title: (title.length >= 3 ? title : "Untitled Raid").slice(0, 80), treeVersion: String(s.tree?.version ?? s.treeVersion ?? legacyPlan(s.room)?.treeVersion ?? 1).slice(0, 20) },
       problemSet: { category: s.room.category, pressures },
+      // wording-ok: runType values are fixed by the Party read format
       session: { date: s.date.slice(0, 10), voterCount: Math.min(500, voters.size), runType: turn1?.version === "heroic" || turn1?.set === "dangerous" ? "Heroic" : "Normal" },
       moves,
       debrief: { mostUsefulStrength: [...useful].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5).map(([theme, count]) => ({ theme, count })) },
@@ -241,5 +244,5 @@ export function duelNextVignette(voter: string, sessions: Session[], rooms: Room
   const best = options[0];
   if (!best) return null;
   const fresh = done.has(best.r.key) ? "They have played it before." : "They haven't played it yet.";
-  return { roomKey: best.r.key, title: best.r.title, domain: best.d, reason: `It presses ${best.d}, the domain their vote 1 picks use least across ${mine.length} Session${mine.length === 1 ? "" : "s"}. ${fresh}` };
+  return { roomKey: best.r.key, title: best.r.title, domain: best.d, reason: `It presses ${best.d}, the domain their ${lowerWord("vote1")} picks use least across ${mine.length} Session${mine.length === 1 ? "" : "s"}. ${fresh}` };
 }

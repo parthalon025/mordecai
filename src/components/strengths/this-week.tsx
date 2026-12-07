@@ -23,7 +23,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { FunLine } from "@/components/strengths/easter-eggs";
+import { useExtraLines } from "@/lib/fun";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNotes, usePlans, useTeamSettings } from "@/hooks/use-team-data";
 import { useDuels } from "@/hooks/use-duels";
@@ -39,6 +39,7 @@ import { Disclosure } from "@/components/strengths/disclosure";
 import { revealSection } from "@/lib/disclosure";
 import { useBossSignals } from "@/hooks/use-boss-insights";
 import { bossWeekItems } from "@/lib/boss-integrations";
+import { fill } from "@/lib/skin";
 
 const KIND_ICON: Record<WeekKind, LucideIcon> = {
   "quest-overdue": AlarmClock,
@@ -113,6 +114,7 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
   const claims = useClaims();
   const [showAll, setShowAll] = useState(false);
   const boss = useBossSignals();
+  const lines = useExtraLines();
   const today = todayIso();
   const items = useMemo(() => {
     const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
@@ -158,7 +160,7 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
       }
       summary={loading ? "Checking what needs you…" : items.length === 0 ? "All clear. Nothing needs you this week." : `Next: ${items[0]!.title}`}
     >
-      <p className="mt-0.5 text-sm text-muted-foreground">What needs you, from your quests, alliances, duel (1:1) notes and recognition.</p>
+      <p className="mt-0.5 text-sm text-muted-foreground">{fill("What needs you, from your {quest:many}, {alliance:many}, {duel:plain} notes and recognition.")}</p>
       {loading ? (
         <div className="mt-3 space-y-2">
           <Skeleton className="h-10 w-full" />
@@ -169,7 +171,7 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
         <p className="mt-3 flex items-center gap-2 text-sm">
           <PartyPopper aria-hidden="true" className="size-4 text-primary" />
           All clear. Nothing needs you this week.
-          <FunLine inline className="font-mono text-xs text-muted-foreground">The dungeon is quiet… too quiet.</FunLine>
+          {lines && <span className="font-mono text-xs text-muted-foreground">{lines.quietWeek}</span>}
         </p>
       ) : (
         <div className="mt-2 grid gap-x-6 md:grid-cols-3">

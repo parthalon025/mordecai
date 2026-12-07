@@ -1,4 +1,5 @@
 // Boss Rooms copy, loot, the session state machine and the rulebook.
+// Runs under every Skin.
 import { BOSS_LINES, pickLine } from "@/lib/boss-voice";
 import { parseBossLoot } from "@/lib/boss-loot";
 import { rulebookMarkdown } from "@/lib/rulebook";
@@ -11,13 +12,15 @@ import { discussionPrompts } from "@/components/boss/reveal";
 import { reveal } from "@/lib/boss-engine";
 import { bossWeekItems, bossMoves, calledUponLines, guidingImpact } from "@/lib/boss-integrations";
 import type { CountedLoadout, Room } from "@/lib/boss-types";
+import { bySkin, dungeonWords, UNDER_PLAIN } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
 const TEAM = /\b(team|teams|teammates?)\b/i;
 const BAD = /undefined|NaN|\[object|null\b/;
 
-// Announcer voice
+// Announcer voice: the Skin's flourishes, so Plain has none.
+ok(Object.keys(BOSS_LINES).length === bySkin({ dungeon: 9, plain: 0 }), `announcer moments in this Skin (${Object.keys(BOSS_LINES).length})`);
 for (const [m, lines] of Object.entries(BOSS_LINES)) {
   ok(lines.length >= 2, `${m}: pool size`);
   for (const l of lines) {
@@ -28,22 +31,32 @@ for (const [m, lines] of Object.entries(BOSS_LINES)) {
   ok(new Set(Array.from({ length: 50 }, (_, i) => pickLine(m as keyof typeof BOSS_LINES, `seed${i}`))).size > 1, `${m}: varies`);
 }
 const allLines = Object.values(BOSS_LINES).flat().join(" ");
-ok(/Copilot|Teams|reply-all|calendar|mute|spreadsheet/i.test(allLines), "office and AI banter");
+if (!UNDER_PLAIN()) ok(/Copilot|Teams|reply-all|calendar|mute|spreadsheet/i.test(allLines), "office and AI banter");
 
 // Release, glossary, rulebook
 const v160 = RELEASES.find((r) => r.version === "1.6.0")!;
-ok(v160.name === "Raid trees" && v160.date === "2026-10-29" && RELEASES[RELEASES.indexOf(v160) + 1]?.version === "1.5.0", "release 1.6.0");
-ok(["Raid tree", "Focus mode", "Thinking map", "Party read", "Tree picture"].every((t) => v160.items.some((i) => i.title.includes(t) || i.text.includes(t))) && v160.items.length === 11, "1.6.0 items");
+ok(v160.name === bySkin({ dungeon: "Raid trees", plain: "Wargame trees" }) && v160.date === "2026-10-29" && RELEASES[RELEASES.indexOf(v160) + 1]?.version === "1.5.0", "release 1.6.0");
+ok(bySkin({ dungeon: ["Raid tree", "Focus mode", "Thinking map", "Party read", "Tree picture"], plain: ["Wargame tree", "Focus mode", "Thinking map", "Session totals", "Tree diagram"] }).every((t) => v160.items.some((i) => i.title.includes(t) || i.text.includes(t))) && v160.items.length === 11, "1.6.0 items");
 ok(!v160.items.some((i) => /\bteams?\b/i.test(i.title + i.text)), "1.6.0 wording");
 // 1.7.0: the company file, its setup and the Copilot draft.
-ok(APP_VERSION === "1.7.0" && RELEASES[0].name === "Your company's model" && RELEASES[1] === v160, `release 1.7.0 is the newest (got ${APP_VERSION})`);
-ok(["Company file", "Company setup", "Draft with Copilot"].every((t) => RELEASES[0].items.some((i) => i.title === t)), "1.7.0 items: the company file, its setup and the Copilot draft");
-ok(RELEASES[0].items.filter((i) => i.title !== "Company setup").every((i) => i.to === "/company"), "the company file items point to its page");
-ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.7.0 wording");
-ok(["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"].every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
-for (const t of ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"]) ok(glossary().some((g) => g.term === t), `glossary: ${t}`);
+const v170 = RELEASES.find((r) => r.version === "1.7.0")!;
+ok(v170.name === "Your company's model" && RELEASES[RELEASES.indexOf(v170) + 1] === v160, "release 1.7.0");
+ok(["Company file", "Company setup", "Draft with Copilot"].every((t) => v170.items.some((i) => i.title === t)), "1.7.0 items: the company file, its setup and the Copilot draft");
+ok(v170.items.filter((i) => i.title !== "Company setup").every((i) => i.to === "/company"), "the company file items point to its page");
+ok(!v170.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.7.0 wording");
+// 1.8.0: Skins, starting with Plain.
+ok(APP_VERSION === "1.8.0" && RELEASES[0].name === "Plain" && RELEASES[1] === v170, `release 1.8.0 is the newest (got ${APP_VERSION})`);
+ok(RELEASES[0].items.some((i) => i.title === "Skin picker" && i.to === "/"), "1.8.0 items: the Skin picker, on every page");
+ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.8.0 wording");
+ok(bySkin({ dungeon: ["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"], plain: ["Wargame tree", "Anchor scenario", "Branches not taken", "Focus mode", "Speaking order"] }).every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
+const bossTerms = bySkin({
+  dungeon: ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"],
+  plain: ["Work scenario", "Top-3 vote", "Strengths demand", "Gap map", "Role evidence", "Approach vote", "Reference", "Wargame", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Overload risk"],
+});
+for (const t of bossTerms) ok(glossary().some((g) => g.term === t), `glossary: ${t}`);
 ok(ENCOUNTER_TABS.some((t) => t.id === "boss") && ENCOUNTER_TABS.some((t) => t.id === "meeting") && !TACTICS_TABS.some((t) => t.id === "boss" || t.id === "meeting"), "encounters tabs");
-ok(FEATURES.some((f) => f.page === "Encounters"), "features entry");
+const encounters = bySkin({ dungeon: "Encounters", plain: "Group exercises" });
+ok(FEATURES.some((f) => f.page === encounters), "features entry");
 const rb = rulebookMarkdown();
 ok(["mordecai.raid/1", "mordecai.partyread/1", "mordecai.importerrors/1", "Gestalt never opens boss-sessions.json", "How sure are you?", "long term"].every((x) => rb.includes(x)), "1.6.0 rulebook");
 for (const f of ["boss-rooms.json", "boss-sessions.json", "boss-rooms-totals.json"]) ok(rb.includes(f) && DATA_FILES.some((d) => d.name === f), `rulebook file ${f}`);
@@ -51,8 +64,11 @@ ok(DATA_FILES.find((d) => d.name === "boss-sessions.json")?.gestalt === "never",
 for (const k of ["room-draft", "reference-draft", "inject-list", "room-review"]) ok(rb.includes(k), `rulebook loot ${k}`);
 ok(rb.includes("Images of CliftonStrengths reports") && /never invent a rank/i.test(rb), "rulebook image section");
 ok(!BAD.test(rb), "rulebook has no undefined values");
-const ui = [...glossary().map((g) => g.means), ...v160.items.map((i) => i.text), v160.summary, ...RELEASES[0].items.map((i) => i.text), RELEASES[0].summary, ...FEATURES.find((f) => f.page === "Encounters")!.parts].join(" ");
+const ui = [...glossary().map((g) => g.means), ...v160.items.map((i) => i.text), v160.summary, ...RELEASES[0].items.map((i) => i.text), RELEASES[0].summary, ...FEATURES.find((f) => f.page === encounters)!.parts].join(" ");
 ok(!TEAM.test(ui), "new copy never says team");
+// The classes are the Skin's flourishes, read when the rulebook is written: Plain's names none.
+ok(rb.includes("- Wizard: Strategic Thinking") === !UNDER_PLAIN(), "rulebook classes follow the Skin");
+if (UNDER_PLAIN()) ok(!dungeonWords(ui), `Plain's Boss Rooms copy holds no dungeon word (${dungeonWords(ui)})`);
 
 // Loot parsing: untrusted, capped, never names a crawler
 const raw = { boxes: [

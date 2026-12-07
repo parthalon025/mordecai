@@ -1,0 +1,175 @@
+// Self-test for the wording check's area rules: a literal game word in a migrated area's UI string is flagged,
+// the Skin's word (word(), fill()) is not, and the same literal outside the area is left to that area's own rules.
+//   node tests/wording/check.test.mjs
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const CHECK = path.join(path.dirname(fileURLToPath(import.meta.url)), "check.mjs");
+let fails = 0;
+const ok = (c, what) => { if (!c) { fails++; console.log("✗", what); } };
+
+function run(files) {
+  const root = fs.mkdtempSync(path.join(process.env.WORDING_TMP || os.tmpdir(), "wording-"));
+  try {
+    for (const [rel, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), text);
+    }
+    const r = spawnSync(process.execPath, [CHECK], { env: { ...process.env, WORDING_ROOT: root }, encoding: "utf8" });
+    return { code: r.status, out: r.stdout + r.stderr };
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// A literal game word in a Boss Rooms screen or view model.
+let r = run({ "src/components/boss/x.tsx": 'export const X = () => <p>Start the Raid with your party</p>;\n' });
+ok(r.code === 1 && /src\/components\/boss\/x\.tsx:1 {2}"Raid"/.test(r.out), `a literal "Raid" in a Boss Rooms screen is flagged (${r.out.trim()})`);
+r = run({ "src/lib/boss-session-view.ts": 'export const line = (n: number) => `${n} loadouts locked in`;\n' });
+ok(r.code === 1 && /"loadouts"/.test(r.out), `a literal "loadouts" in a Boss Rooms view model is flagged (${r.out.trim()})`);
+r = run({ "src/lib/raid-tree.ts": 'export const m = "Turn 2 counteractions go to the Merge only.";\n' });
+ok(r.code === 1 && /"Merge"/.test(r.out), `a capitalised "Merge" is flagged (${r.out.trim()})`);
+r = run({ "src/pages/boss-matchup.tsx": 'export const M = () => <h1>Matchup · private to you</h1>;\n' });
+ok(r.code === 1 && /"Matchup"/.test(r.out), `a literal "Matchup" is flagged (${r.out.trim()})`);
+r = run({ "src/components/boss/hub.tsx": 'export const LABEL = { raid: "Raid" };\n' });
+ok(r.code === 1 && /"Raid"/.test(r.out), `a one-word label "Raid" is flagged (${r.out.trim()})`);
+
+// The Skin's word, an id, a file name and plain English pass.
+r = run({
+  "src/components/boss/y.tsx": [
+    'import { word } from "@/lib/skin";',
+    'export const Y = () => <p>Start the {word("raid")} with your {word("party", { lower: true })}</p>;',
+    'export const kind = "raid";',
+    'export const merge = "the two lists merge into one";',
+    "",
+  ].join("\n"),
+});
+ok(r.code === 0, `the Skin's words, ids and ordinary words pass (${r.out.trim()})`);
+
+// Every file in src: a literal game word is flagged wherever it is, any glossary term whose Plain word
+// differs (GLOSSARY.md) and the fiction's own words, capital-only names only with their capital;
+// fill()'s placeholders pass.
+for (const [rel, text, word] of [
+  ["src/lib/elsewhere.ts", 'export const s = "Start the Raid";\n', "Raid"],
+  ["src/pages/guilds.tsx", 'export const t = "Form a guild";\n', "guild"],
+  ["src/components/strengths/loot-card.tsx", "export const X = () => <p>No loot yet</p>;\n", "loot"],
+  ["src/lib/versions.ts", "export const t = (n: string) => `Duel prep for ${n}`;\n", "Duel"],
+  ["src/lib/ingest/index.ts", 'export const t = "Add a crawler";\n', "crawler"],
+  ["src/pages/tactics.tsx", 'export const t = "Plan a duel";\n', "duel"],
+  ["src/pages/person.tsx", "export const X = () => <h3>Path (what they want next)</h3>;\n", "Path"],
+  ["src/components/strengths/person-insights.tsx", "export const X = () => <dt>Flex:</dt>;\n", "Flex"],
+  ["src/hooks/use-anything.ts", 'export const t = "a synergy between two themes";\n', "synergy"],
+  ["src/lib/anything.ts", 'export const label = "Heroic";\n', "Heroic"],
+  ["src/pages/handbook.tsx", "export const X = () => <h1>Player's handbook</h1>;\n", "Player's handbook"],
+]) {
+  r = run({ [rel]: text });
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `a literal "${word}" in ${rel} is flagged (${r.out.trim()})`);
+}
+r = run({
+  "src/pages/guilds.tsx": 'import { fill } from "@/lib/skin";\nexport const t = fill("Form {guild:a}");\n',
+  "src/lib/party-overview.ts": 'import { fill } from "@/lib/skin";\nexport const t = fill("{Duel prep:plain} for {Party:many} and {crawler:many,own} notes");\n',
+});
+ok(r.code === 0, `fill()'s placeholders pass (${r.out.trim()})`);
+r = run({ "src/lib/anything.ts": 'export const s = ["the next level of detail", "a path forward", "can flex", "the two lists merge"];\n' });
+ok(r.code === 0, `capital-only names in their ordinary sense pass (${r.out.trim()})`);
+
+// A one-word lower-case string is an id, unless it's put on screen: in JSX, in a template's text, in a
+// label attribute, or as the noun of a count.
+for (const [text, word] of [
+  ['export const X = ({ n }: { n: number }) => <p>{n} {n === 1 ? "crawler" : "crawlers"}</p>;', "crawler"],
+  ['export const X = ({ n }: { n: number }) => <a aria-label={`Open, ${n} ${n === 1 ? "crawler" : "crawlers"}`}>x</a>;', "crawler"],
+  ['import { plural as p } from "@/lib/text";\nexport const t = (n: number) => p(n, "raid");', "raid"],
+]) {
+  r = run({ "src/components/strengths/anything.tsx": `${text}\n` });
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `"${word}" put on screen is flagged (${r.out.trim()})`);
+}
+r = run({
+  "src/lib/anything.ts": [
+    'import { termCount } from "@/lib/skin";',
+    'export const kind = (x: boolean) => (x ? "raid" : "room");',
+    'export const ids = ["quest", "duel"];',
+    "export const W = (t: string) => t;",
+    'export const l = W("crawler");',
+    "export const t = (n: number) => `${termCount(n, \"raid\")} left`;",
+    "",
+  ].join("\n"),
+});
+ok(r.code === 0, `ids pass (${r.out.trim()})`);
+
+// The Skin word lists are where the game words live.
+r = run({ "src/lib/skins/dungeon.ts": 'export const W = { raid: { one: "Raid", many: "Raids" }, loot: "Loot box", voice: "a dungeon voice" };\n' });
+ok(r.code === 0, `the Skin word lists hold game words (${r.out.trim()})`);
+
+// Microsoft's names and counts are flagged in every file: its Principle and Proficiency names (from Microsoft's
+// company file), its optional parts and its counts.
+for (const [text, word] of [
+  ["Create clarity", "Create clarity"],
+  ["Ask them to synthesize the complex", "synthesize the complex"],
+  ["Point them to Microsoft CARES", "Microsoft CARES"],
+  ["Model · Coach · Care this week", "Model · Coach · Care"],
+  ["Prep for Connect season", "Connect season"],
+  ["Sorted into Solo and Assist", "Solo"],
+  ["Our nine practices", "nine practices"],
+  ["Across three Principles", "three Principles"],
+  ["Live One Microsoft", "One Microsoft"],
+]) {
+  r = run({ "src/components/strengths/anything.tsx": `export const X = () => <p>${text}</p>;\n` });
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `"${word}" is flagged (${r.out.trim()})`);
+}
+// The book's names (the product's old name, the System, Crawler, the Bronze to Legendary grades) are flagged in
+// every file, the Skin word lists included: no Skin uses them. Their saved ids and file names pass.
+for (const [rel, text, word] of [
+  ["src/components/app-shell.tsx", "export const X = () => <span>Mordecai</span>;\n", "Mordecai"],
+  ["src/lib/anything.ts", 'export const t = "Mordecai couldn\'t reach SharePoint.";\n', "Mordecai"],
+  ["src/lib/skins/dungeon.ts", 'export const W = { crawler: { one: "Crawler", many: "Crawlers" } };\n', "Crawler"],
+  ["src/lib/skins/dungeon-flourishes.ts", 'export const l = ["The System is TREMBLING!"];\n', "The System"],
+  ["src/lib/skins/dungeon.ts", 'export const r = { legendary: "Legendary", bronze: "Bronze" };\n', "Legendary"],
+  ["src/lib/skins/dungeon-flourishes.ts", 'export const l = ["A GOLD BOX! {item}."];\n', "GOLD"],
+  ["src/components/strengths/site-footer.tsx", "export const X = () => <p>A nod to Dungeon Crawler Carl</p>;\n", "Dungeon Crawler Carl"],
+]) {
+  r = run({ [rel]: text });
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `the book's "${word}" in ${rel} is flagged (${r.out.trim()})`);
+}
+r = run({
+  "src/lib/anything.ts": [
+    'export const ids = ["crawler", "legendary", "gold", "first-crawler"];',
+    'export const file = "/Team Strengths Tracker/mordecai-rulebook.md";',
+    'export const format = "mordecai.raid/1";',
+    'export const key = "mordecai.fun";',
+    'export const site = "https://contoso.sharepoint.com/sites/mordecai";',
+    'export const agent = "Default_Gestalt_for_Mordecail_62f4d9";',
+    'export const t = "the customer\'s billing system";',
+    "",
+  ].join("\n"),
+});
+ok(r.code === 0, `the book's names as saved ids, file names and format ids pass (${r.out.trim()})`);
+// A wording-ok comment doesn't let a book name onto the screen: no Skin's story names the book.
+r = run({
+  "src/components/strengths/site-footer.tsx": [
+    "export const X = () => (",
+    "  <p>",
+    "    {/* wording-ok: the Dungeon Skin's own story */}",
+    "    The dungeon theme is a nod to <span>Dungeon Crawler Carl</span>.",
+    "  </p>",
+    ");",
+    "",
+  ].join("\n"),
+});
+ok(r.code === 1 && r.out.includes('"Dungeon Crawler Carl"'), `wording-ok doesn't waive a book name (${r.out.trim()})`);
+
+// The Microsoft 365 platform every company runs on is not Microsoft's Company model.
+r = run({
+  "src/components/boss/forms.tsx": [
+    "export const X = () => <p>Open in Microsoft 365 Copilot. Microsoft Forms didn't respond. Pick a Microsoft Form.</p>;",
+    'export const Y = () => <p>From your organization chart in Microsoft Entra ID, or a Microsoft sensitivity label.</p>;',
+    'export const url = "https://m365.cloud.microsoft/chat/";',
+    "",
+  ].join("\n"),
+});
+ok(r.code === 0, `Microsoft 365 product names and addresses pass (${r.out.trim()})`);
+
+console.log(fails ? `wording self-test: ${fails} failure(s)` : "wording self-test ok");
+process.exit(fails ? 1 : 0);

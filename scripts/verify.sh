@@ -3,7 +3,8 @@
 set -e
 cd "$(dirname "$0")/.."
 node node_modules/typescript/bin/tsc -p tsconfig.app.json --noEmit
-node node_modules/eslint/bin/eslint.js . --quiet
+node node_modules/eslint/bin/eslint.js . --quiet --ignore-pattern '.claude/**'
 node tests/wording/check.mjs
+node tests/wording/check.test.mjs
 node tests/lint/check.mjs
 bash tests/gen/run.sh

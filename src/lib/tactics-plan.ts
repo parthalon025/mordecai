@@ -1,3 +1,4 @@
+import { fill, termCount, word } from "@/lib/skin";
 // Tactics plan: what each Tactics tab shows, worked out from the people and what's on file.
 // Pure: the page passes in its inputs (and the knowledge lookup) and renders the result.
 import { careAndClarity, keepRethink } from "@/lib/leadership";
@@ -37,7 +38,6 @@ import { firstName, type Person, type Roster } from "@/lib/roster";
 import { pathById, pathName } from "@/lib/paths";
 import { exerciseRoles, pairsText, type ExerciseRoles } from "@/lib/roles";
 import { flexFor } from "@/lib/flex";
-import { plural } from "@/lib/text";
 import { GROWTH_RANGE, GROWTH_TO, NATURAL_LABEL, isNatural } from "@/lib/ranks";
 
 type Of = (p: Person) => Knowledge;
@@ -93,7 +93,7 @@ export function fitView(fit: Fit, kind: "natural" | "stretch", needIds: string[]
     fromReport: lead ? reportLine(k, lead, "succeed") : "",
     pathLabel: fitsPath && path ? pathName(path) : "",
     capacity: k.questOverdue
-      ? `${first}'s quest check-in is overdue, so check their capacity first.`
+      ? fill`${first}'s {quest} check-in is overdue, so check their capacity first.`
       : k.readiness === "struggling"
         ? `${first} is finding their current goal hard, so weigh their capacity.`
         : "",
@@ -159,9 +159,9 @@ export function staffingPlan(people: Person[], work: string, picked: string[] | 
     result,
     natural: result ? result.natural.map((f) => fitView(f, "natural", needs, of(f.person))) : [],
     stretch: result ? result.stretch.map((f) => fitView(f, "stretch", needs, of(f.person))) : [],
-    naturalEmpty: `Nobody has these in their ${NATURAL_LABEL}. Look at the stretch options, or bring in help from outside the party.`,
+    naturalEmpty: fill`Nobody has these in their ${NATURAL_LABEL}. Look at the stretch options, or bring in help from outside the {party}.`,
     unknownFitNote: unknownFit.length
-      ? `${unknownFit.length === 1 ? `${unknownFit[0]!.name} has` : `${plural(unknownFit.length, "crawler")} have`} only part of their ranking on file, so they may fit better than this shows. Ask for their All 34.`
+      ? `${unknownFit.length === 1 ? `${unknownFit[0]!.name} has` : `${termCount(unknownFit.length, "crawler")} have`} only part of their ranking on file, so they may fit better than this shows. Ask for their All 34.`
       : "",
     partnerText:
       result?.partner && result.natural[0]
@@ -200,8 +200,8 @@ export function feedbackPlan(people: Person[], name: string, topic: FeedbackTopi
   // Only what's actually on file for this person shapes these lines.
   const fx = me && me.name !== person.name ? flexFor(me, person, k.readiness ?? null) : null;
   const known = [
-    ...briefing(k, me).lines.filter((l) => l.label !== "History" && l.label !== "Alliance"),
-    ...(fx ? [{ label: "Flex", text: fx.pulls[0] ? `Your ${fx.pulls[0].mine} and their ${fx.pulls[0].theirs}: ${fx.pulls[0].flex}` : fx.speak }] : []),
+    ...briefing(k, me).lines.filter((l) => l.label !== "History" && l.label !== word("alliance")),
+    ...(fx ? [{ label: word("flex"), text: fx.pulls[0] ? `Your ${fx.pulls[0].mine} and their ${fx.pulls[0].theirs}: ${fx.pulls[0].flex}` : fx.speak }] : []),
   ];
   const flagged = person.themes
     .filter((x) => isNatural(x.rank))
@@ -258,7 +258,7 @@ export function frictionPlan(people: Person[], a: string, b: string, of: Of): Fr
   }));
   const ka = of(pa);
   const together = ka.allies.includes(pb.name) ? "active" : ka.pastAllies.includes(pb.name) ? "ended" : "";
-  const allianceText = together === "active" ? "They're in an active alliance: agree how they'll disagree within it." : together === "ended" ? "Their alliance has ended: ask each of them what didn't work." : "";
+  const allianceText = together === "active" ? fill("They're in an active {alliance}: agree how they'll disagree within it.") : together === "ended" ? fill("Their {alliance} has ended: ask each of them what didn't work.") : "";
   const partial = [pa, pb].filter((p) => p.themes.length < 10);
   const known = partial.length ? partial.map((p) => `${firstName(p.name)}: ${depthLabel(p)}`).join(", ") : "";
   const pulls = read.tensions.length > 0 || !!read.axis;
@@ -285,7 +285,7 @@ export function frictionPlan(people: Person[], a: string, b: string, of: Of): Fr
       ...(read.axis ? [{ title: read.axis.label, lines: [{ text: read.axis.friction }] }] : []),
       ...(mirrorLines.length ? [{ title: "Opposite ends", lines: mirrorLines }] : []),
       ...(read.shared.length ? [{ title: "Common ground", lines: [{ text: `Both lead with ${read.shared.join(", ")}. Start there.` }] }] : []),
-      ...(allianceText ? [{ title: "Their alliance", lines: [{ text: allianceText }] }] : []),
+      ...(allianceText ? [{ title: fill("Their {alliance}"), lines: [{ text: allianceText }] }] : []),
       { title: "Talking points", lines: FRICTION_STEPS.map((s) => ({ text: s })) },
       { title: "When to step in", lines: STEP_IN.map((s) => ({ text: s })) },
     ],
@@ -337,10 +337,10 @@ export function changePlan(people: Person[], what: string) {
       ? "Describe the change and the plan below is tailored to it: what each group hears, what they need and when."
       : kind || when
         ? `Read as: ${[kind?.label, when ? `lands ${when}` : ""].filter(Boolean).join(" · ")}. The plan below is tailored to it.`
-        : "The plan below uses your words. Mention the kind of change (a tool, a party change, a process, a priority, a location) or when it lands for more tailored steps.",
+        : fill("The plan below uses your words. Mention the kind of change (a tool, {party:a} change, a process, a priority, a location) or when it lands for more tailored steps."),
     sections,
     emailHeading: desc ? `Change plan: ${desc}` : "Change plan",
-    emailSubtitle: plural(people.length, "crawler"),
+    emailSubtitle: termCount(people.length, "crawler"),
   };
 }
 

@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import type { Room } from "@/lib/boss-types";
+import { glossed, labelWord, midWord } from "@/lib/skin";
 import { focusCard, useFocusProps } from "@/lib/focus-mode";
 import { fetchRaidTrees, saveLockedRaid, saveRaidTree } from "@/lib/raid-store";
 import {
@@ -50,8 +51,8 @@ const treesKey = (roomKey: string) => ["raid-trees", roomKey];
 /** Loads the room's tree versions, then the builder. */
 export function RaidBuilder({ room, names, onImport }: { room: Room; names: string[]; onImport?: (tree: RaidTree) => void }) {
   const q = useQuery({ queryKey: treesKey(room.key), queryFn: () => fetchRaidTrees(room.key) });
-  if (q.isPending) return <p className="text-sm text-muted-foreground">Loading the Raid tree…</p>;
-  if (q.isError) return <p className="text-sm text-amber-300">The Raid tree could not be read. Try again in a moment.</p>;
+  if (q.isPending) return <p className="text-sm text-muted-foreground">Loading the {midWord("raid")} tree…</p>;
+  if (q.isError) return <p className="text-sm text-amber-300">The {midWord("raid")} tree could not be read. Try again in a moment.</p>;
   const history = q.data;
   const initial = history.at(-1) ?? blankTree(room);
   return <Builder room={room} names={names} onImport={onImport} history={history} initial={initial} />;
@@ -147,9 +148,9 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
       qc.setQueryData(treesKey(room.key), h);
       const latest = h.at(-1)!;
       setDraft(latest);
-      toast.success(lock ? `Version ${latest.version} locked. Save the room to play it.` : `Raid tree saved as version ${latest.version}.`);
+      toast.success(lock ? `Version ${latest.version} locked. Save the room to play it.` : `${labelWord("raid")} tree saved as version ${latest.version}.`);
     },
-    onError: (e) => toast.error((e as Error).message || "The Raid tree could not be saved."),
+    onError: (e) => toast.error((e as Error).message || `The ${midWord("raid")} tree could not be saved.`),
   });
 
   const t1 = tree.reactions.filter((r) => r.turn === 1);
@@ -163,7 +164,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
   const stageBody: Record<StageId, ReactNode> = {
     approaches: (
       <>
-        <Guide>Each approach goes to one Turn 1 reaction. Two approaches may share a reaction; use at most {MAX_REACTIONS_PER_MOVE}. An approach never goes straight to the Merge. Edit the approach text above; its domain stays hidden from voters.</Guide>
+        <Guide>Each approach goes to one Turn 1 reaction. Two approaches may share a reaction; use at most {MAX_REACTIONS_PER_MOVE}. An approach never goes straight to the {midWord("merge")}. Edit the approach text above; its domain stays hidden from voters.</Guide>
         <div className="grid gap-2 md:grid-cols-2">
           {tree.approaches.map((a) => (
             <Card key={a.id} id={`raid-card-approach-${a.id}`} title={`Approach ${a.id}`} meta={a.domain} issues={cardIssues(`raid-card-approach-${a.id}`)} onIssue={goTo}>
@@ -183,7 +184,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
     ),
     turn1: (
       <>
-        <Guide>Normal is a plausible response from the other people in the situation. Heroic hurts the chosen approach most and plays on reruns. Each reaction presses a domain the approach behind it does not use.</Guide>
+        <Guide>{labelWord("normal")} is a plausible response from the other people in the situation. {labelWord("heroic")} hurts the chosen approach most and plays on reruns. Each reaction presses a domain the approach behind it does not use.</Guide>
         {t1.map((r) => (
           <ReactionCard key={r.id} r={r} from={leadsTo(r.id)} issues={cardIssues(`raid-card-reaction-${r.id}`)} onIssue={goTo} onChange={(p) => setReaction(r.id, p)} onRemove={() => removeReaction(r.id)} disabled={locked} />
         ))}
@@ -196,7 +197,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
     ),
     counter1: (
       <>
-        <Guide>After each Turn 1 reaction the Party votes on four counteraction options, one per domain. Each option goes to a Turn 2 reaction, or to the Merge to end early.</Guide>
+        <Guide>After each Turn 1 reaction the {midWord("party")} votes on four counteraction options, one per domain. Each option goes to a Turn 2 reaction, or to the {midWord("merge")} to end early.</Guide>
         {t1.map((r) => (
           <CounterGroup key={r.id} r={r} tree={tree} issues={cardIssues} onIssue={goTo} onChange={setCounter} onLine={setCounterLine} disabled={locked} />
         ))}
@@ -204,7 +205,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
     ),
     turn2: (
       <>
-        <Guide>Turn 2 reactions have one version. A Turn 1 option that goes to the Merge ends the Raid early, so it needs no Turn 2 reaction. Add a Turn 2 reaction from an option's "Goes to" picker, or here.</Guide>
+        <Guide>Turn 2 reactions have one version. A Turn 1 option that goes to the {midWord("merge")} ends the {midWord("raid")} early, so it needs no Turn 2 reaction. Add a Turn 2 reaction from an option's "Goes to" picker, or here.</Guide>
         {t2.map((r) => (
           <ReactionCard key={r.id} r={r} from={leadsTo(r.id)} issues={cardIssues(`raid-card-reaction-${r.id}`)} onIssue={goTo} onChange={(p) => setReaction(r.id, p)} onRemove={() => removeReaction(r.id)} disabled={locked} />
         ))}
@@ -218,7 +219,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
     ),
     counter2: (
       <>
-        <Guide>After each Turn 2 reaction the Party votes on four more options, one per domain. Every Turn 2 option goes to the Merge.</Guide>
+        <Guide>After each Turn 2 reaction the {midWord("party")} votes on four more options, one per domain. Every Turn 2 option goes to the {midWord("merge")}.</Guide>
         {t2.map((r) => (
           <CounterGroup key={r.id} r={r} tree={tree} issues={cardIssues} onIssue={goTo} onChange={setCounter} onLine={setCounterLine} disabled={locked} />
         ))}
@@ -226,9 +227,9 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
       </>
     ),
     merge: (
-      <Card id="raid-card-merge" title="Merge (the shared sequel)" meta="Every path meets here" issues={cardIssues("raid-card-merge")} onIssue={goTo}>
-        <SourcePicker label="Merge arrives as" value={tree.merge.source} onChange={(source) => setDraft({ ...draft, merge: { ...draft.merge, source } })} disabled={locked} />
-        <Field label="Merge text" value={tree.merge.text} rows={3} onChange={(text) => setDraft({ ...draft, merge: { ...draft.merge, text } })} disabled={locked} />
+      <Card id="raid-card-merge" title={glossed("merge", labelWord("merge"), "the shared sequel")} meta="Every path meets here" issues={cardIssues("raid-card-merge")} onIssue={goTo}>
+        <SourcePicker label={`${labelWord("merge")} arrives as`} value={tree.merge.source} onChange={(source) => setDraft({ ...draft, merge: { ...draft.merge, source } })} disabled={locked} />
+        <Field label={`${labelWord("merge")} text`} value={tree.merge.text} rows={3} onChange={(text) => setDraft({ ...draft, merge: { ...draft.merge, text } })} disabled={locked} />
       </Card>
     ),
     injects: (
@@ -299,7 +300,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
     <section aria-labelledby="raid-builder-title" className="min-w-0 space-y-3 rounded-lg border p-2 sm:p-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h4 id="raid-builder-title" className="text-sm font-semibold">
-          Raid tree
+          {labelWord("raid")} tree
         </h4>
         <span className={cn("rounded px-1.5 py-0.5 text-xs", locked ? "bg-emerald-500/20" : "bg-muted")}>
           Version {draft.version} · {locked ? "Locked" : saved ? "Draft" : "Draft, not saved"}
@@ -343,7 +344,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
         </div>
       )}
 
-      <nav aria-label="Raid tree stages">
+      <nav aria-label={`${labelWord("raid")} tree stages`}>
         <ol className="flex flex-wrap gap-1">
           {STAGES.map((s, i) => (
             <li key={s.id}>
@@ -356,12 +357,12 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
       </nav>
 
       <details className="min-w-0 rounded-md border p-2" open>
-        <summary className="cursor-pointer text-sm font-semibold">Tree picture: decision points, branches and the Merge</summary>
+        <summary className="cursor-pointer text-sm font-semibold">{labelWord("treePicture")}: decision points, branches and the {midWord("merge")}</summary>
         <RaidCanvas tree={tree} onLine={(from, to) => (tree.approaches.some((a) => a.id === from) ? setApproachLine(from, to) : setCounterLine(from, to))} />
       </details>
 
       <fieldset disabled={locked} className="min-w-0 space-y-4">
-        <legend className="sr-only">Raid tree cards</legend>
+        <legend className="sr-only">{labelWord("raid")} tree cards</legend>
         {shown.map((s) => (
           <div key={s.id} id={`raid-stage-${s.id}`} tabIndex={-1} className="min-w-0 space-y-2 outline-none">
             <h5 className="text-sm font-semibold">
@@ -393,7 +394,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
         ) : (
           <>
             <Button type="button" size="sm" variant="outline" onClick={() => save.mutate(false)} disabled={save.isPending}>
-              <Save aria-hidden="true" className="size-4" /> Save Raid tree
+              <Save aria-hidden="true" className="size-4" /> Save {midWord("raid")} tree
             </Button>
             <Button type="button" size="sm" onClick={() => save.mutate(true)} disabled={save.isPending || errors.length > 0 || open.length > 0} aria-describedby="raid-lock-state">
               <Lock aria-hidden="true" className="size-4" /> Lock this version
@@ -500,8 +501,8 @@ function ReactionCard({ r, from, issues, onIssue, onChange, onRemove, disabled }
         </div>
         <SourcePicker label={`${r.id} arrives as`} value={r.source} onChange={(source) => onChange({ source })} disabled={disabled} />
       </div>
-      <Field label={r.turn === 1 ? `${r.id} Normal (first run)` : `${r.id} reaction`} value={r.normal} rows={2} onChange={(normal) => onChange({ normal })} disabled={disabled} />
-      {r.turn === 1 && <Field label={`${r.id} Heroic (reruns)`} value={r.heroic} rows={2} onChange={(heroic) => onChange({ heroic })} disabled={disabled} />}
+      <Field label={r.turn === 1 ? `${r.id} ${labelWord("normal")} (first run)` : `${r.id} reaction`} value={r.normal} rows={2} onChange={(normal) => onChange({ normal })} disabled={disabled} />
+      {r.turn === 1 && <Field label={`${r.id} ${labelWord("heroic")} (reruns)`} value={r.heroic} rows={2} onChange={(heroic) => onChange({ heroic })} disabled={disabled} />}
       {!disabled && (
         <Button type="button" size="sm" variant="ghost" onClick={onRemove}>
           <Trash2 aria-hidden="true" className="size-4" /> Remove {r.id}
@@ -547,7 +548,7 @@ function CounterGroup({ r, tree, issues, onIssue, onChange, onLine, disabled }: 
                   </NativeSelectOption>
                 ))}
               {r.turn === 1 && <NativeSelectOption value={NEW}>New Turn 2 reaction</NativeSelectOption>}
-              <NativeSelectOption value={MERGE}>{r.turn === 1 ? "Merge (end early)" : "Merge"}</NativeSelectOption>
+              <NativeSelectOption value={MERGE}>{r.turn === 1 ? `${labelWord("merge")} (end early)` : labelWord("merge")}</NativeSelectOption>
             </Picker>
           </Card>
         ))}

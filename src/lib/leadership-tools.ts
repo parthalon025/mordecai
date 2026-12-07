@@ -1,3 +1,4 @@
+import { fill, termCount, word } from "@/lib/skin";
 // What the Tactics leadership tools show: Coaching, Decision check, Care check, Your leadership
 // and the weekly self-check. Views only render these; the rules and text live here.
 import { lastWeeks, selfCheckStreak } from "@/lib/campaign-log";
@@ -31,7 +32,6 @@ import { daysSince } from "@/lib/playbook";
 import { otherPrinciplesCount, practiceWithThemes } from "@/lib/practices";
 import { personHref, type Person } from "@/lib/roster";
 import { synergies } from "@/lib/synergy";
-import { plural } from "@/lib/text";
 import { localDay } from "@/lib/this-week";
 
 type Line = { label?: string; text: string };
@@ -61,8 +61,8 @@ export function coachingPlan(people: Person[], name: string, purpose: CoachingPu
   const fx = me && me.name !== person.name ? flexFor(me, person, k.readiness ?? null) : null;
   const known = [
     ...briefing(k, me).lines.filter((l) => purpose !== "career" || l.label !== "Their path"),
-    ...(syn ? [{ label: "Synergy", text: `${syn.a} + ${syn.b}: ${syn.best}` }] : []),
-    ...(fx?.pulls[0] ? [{ label: "Flex", text: `Your ${fx.pulls[0].mine} and their ${fx.pulls[0].theirs}: ${fx.pulls[0].flex}` }] : []),
+    ...(syn ? [{ label: word("synergy"), text: `${syn.a} + ${syn.b}: ${syn.best}` }] : []),
+    ...(fx?.pulls[0] ? [{ label: word("flex"), text: `Your ${fx.pulls[0].mine} and their ${fx.pulls[0].theirs}: ${fx.pulls[0].flex}` }] : []),
   ];
   const ideas = reportActions(k, 3);
   const stance = STANCE[k.readiness ?? "unset"];
@@ -84,7 +84,7 @@ export function coachingPlan(people: Person[], name: string, purpose: CoachingPu
     { title: "Before you start", lines: [{ text: flow.setup }] },
     { title: "What you know going in", lines: known },
     { title: "Your answer or their learning?", lines: [{ label: stance.label, text: stance.text }, { text: TRANSFER_JUDGMENT }] },
-    ...(careerLines.length ? [{ title: "Paths to explore", lines: careerLines }] : []),
+    ...(careerLines.length ? [{ title: fill("{Path:many} to explore"), lines: careerLines }] : []),
     ...flow.steps.map((s) => ({ title: s.title, lines: s.lines.map((text) => ({ text })) })),
     ...(ideas.length ? [{ title: "Ideas from their report (offer, don't prescribe)", lines: ideas.map((i) => ({ label: i.theme, text: i.text })) }] : []),
   ];
@@ -124,7 +124,7 @@ export function decisionPlan(people: Person[], fast: boolean) {
     steps,
     lenses: lenses(),
     sections,
-    subtitle: plural(people.length, "crawler"),
+    subtitle: termCount(people.length, "crawler"),
   };
 }
 
@@ -150,13 +150,13 @@ export function careCheck(people: Person[], ctx: CareContext) {
       const duel = ctx.duels[p.name]?.last;
       const met = duel ? localDay(duel) : "";
       const l1 = met > noted ? met : noted;
-      if (!l1) cues.push("no duel (1:1) notes yet");
-      else if (daysSince(l1, today) >= 21) cues.push(`last duel (1:1) ${formatDate(l1, "MMM d")}`);
+      if (!l1) cues.push(fill("no {duel:plain} notes yet"));
+      else if (daysSince(l1, today) >= 21) cues.push(fill`last {duel:plain} ${formatDate(l1, "MMM d")}`);
       for (const s of strainCues(pn, today)) cues.push(`you wrote "${s.cue}" on ${formatDate(s.date, "MMM d")}`);
       const lr = lastDate(pn.recognitions);
       if (!lr || daysSince(lr, today) >= 30) cues.push(lr ? `last recognized ${formatDate(lr, "MMM d")}` : "not recognized yet");
       const plan = (ctx.plans ?? []).find((x) => x.person === p.name && x.status !== "done" && x.goal.trim());
-      if (plan && isOverdue(plan)) cues.push("quest check-in overdue");
+      if (plan && isOverdue(plan)) cues.push(fill("{quest} check-in overdue"));
       if (pn.readiness?.level === "struggling") cues.push("finding their goal hard");
       return { person: p, cues };
     })

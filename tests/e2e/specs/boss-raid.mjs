@@ -3,7 +3,8 @@
 // tests/gen/boss-session-flow.ts and boss-raid-live.ts; this spec checks the screens and the saved Session.
 import fs from "node:fs";
 import path from "node:path";
-import { frameText, VOTERS, V2, vote } from "./_boss.mjs";
+import { frameText, VOTERS, V2, vote, says } from "./_boss.mjs";
+export { skins } from "./_boss.mjs";
 
 export const covers = [
   "src/lib/ranks.ts",
@@ -18,7 +19,8 @@ export const covers = [
 
 const SESSIONS = "/Team Strengths Tracker/boss-sessions.json";
 
-export async function steps({ step, check, open, state, waitFor, shot, APP, OUT }) {
+export async function steps({ skin, step, check, open, state, waitFor, shot, APP, OUT }) {
+const S = says(skin);
 const ex = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/examples/example-raid-escalation-x1.0.json"), "utf8"));
 const text = (id, v = "normal") => ex.reactions.find((r) => r.id === id)[v];
 let r;
@@ -32,14 +34,14 @@ const settled = (page, pred, what) => waitFor(page, (st) => { const f = JSON.par
 // Voters see shuffled letters: the displayed letter for option X in this Session.
 const shown = (s, x) => "ABCD"[s.approachOrder.indexOf(x)];
 const round = async (app, page, picks, mosts) => {
-  await app.getByRole("button", { name: "Open vote 1" }).click();
+  await app.getByRole("button", { name: S.openVote1 }).click();
   for (let i = 0; i < 8; i++) await vote(page, VOTERS[i], picks[i], "w1", 2, mosts[i]);
-  await app.getByText("8 of 8 loadouts locked in").waitFor({ timeout: 30000 });
-  await app.getByRole("button", { name: /Close vote 1/ }).click();
+  await app.getByText(S.locked(8, 8)).waitFor({ timeout: 30000 });
+  await app.getByRole("button", { name: S.closeVote1 }).click();
   await app.getByRole("button", { name: "Discussion" }).click();
-  await app.getByRole("button", { name: "Open vote 2" }).click();
+  await app.getByRole("button", { name: S.openVote2 }).click();
   for (let i = 0; i < 8; i++) await vote(page, VOTERS[i], picks[i], "w2", 2, mosts[i]);
-  await app.getByText("8 of 8 loadouts locked in").waitFor({ timeout: 30000 });
+  await app.getByText(S.locked(8, 8)).waitFor({ timeout: 30000 });
   await app.getByRole("button", { name: "Close voting and reveal" }).click();
 };
 let HUB = "";
@@ -52,7 +54,7 @@ const startRaid = async (app, page) => {
   await app.locator("select#boss-room").selectOption("room-raid-e2e");
   await app.getByRole("button", { name: "Set up the session" }).click({ timeout: 20000 });
   await app.getByRole("button", { name: /Start: silent read/ }).click();
-  await app.getByRole("button", { name: "Open vote 1" }).waitFor({ timeout: 15000 });
+  await app.getByRole("button", { name: S.openVote1 }).waitFor({ timeout: 15000 });
   await waitFor(page, (s) => /approachOrder/.test(s.files[SESSIONS] || ""), "session saved", 15000);
 };
 
@@ -72,10 +74,10 @@ await step("Live Raid: a Party of 8 ties, the leader decides, and Turn 1 Normal 
   await app.getByText("Tie: the leader decides").waitFor({ timeout: 20000 });
   const t = await frameText(page);
   check(!/Avery|Priya|contoso/i.test(t), "the shared screen shows no names at the tie");
-  check(!/End the Raid early|Go to the merge phase/.test(t), "no Merge straight from the approach vote");
+  check(!S.noEndYet.test(t), "no Merge straight from the approach vote");
   await app.locator("#tie-pick").selectOption({ label: `Option ${B}` });
   await app.getByRole("button", { name: "Release the reaction" }).click({ timeout: 20000 });
-  await app.getByRole("heading", { name: /The boss reacts · Message/ }).waitFor({ timeout: 15000 });
+  await app.getByRole("heading", { name: /The situation reacts · Message/ }).waitFor({ timeout: 15000 });
   check(await app.getByText(text("R2").slice(0, 60)).isVisible(), "approach B plays R2 Normal on the first run");
   await settled(page, (x) => x.moves?.[1]?.reaction, "Turn 1 move saved");
   const m = (await sessions(page)).at(-1).moves;
@@ -92,21 +94,21 @@ await step("Live Raid: Turn 1 option to Turn 2, no end suggestion, Turn 2 to the
   await round(app, page, C, Array(8).fill(shown(s, "B")));
   await app.getByRole("button", { name: "Play turn 2" }).waitFor({ timeout: 20000 });
   const t = await frameText(page);
-  check(/Where the Party moved under pressure: toward/.test(t), "\"Where the Party moved under pressure\" replaces gap cover");
+  check(S.moved.test(t), "\"Where the Party moved under pressure\" replaces gap cover");
   check(!/suggests ending|Gap cover|GAP COVERED/i.test(t), "no +20 end suggestion and no gap cover line");
   await app.getByRole("button", { name: "Play turn 2" }).click();
-  await app.getByRole("heading", { name: /The boss reacts · Ticket/ }).waitFor({ timeout: 15000 });
+  await app.getByRole("heading", { name: /The situation reacts · Ticket/ }).waitFor({ timeout: 15000 });
   check(await app.getByText(text("T2B").slice(0, 60)).isVisible(), "Turn 2 plays T2B");
   await round(app, page, C, Array(8).fill(shown(s, "D")));
-  await app.getByRole("button", { name: "Go to the merge phase" }).waitFor({ timeout: 20000 });
-  await app.getByRole("button", { name: "Go to the merge phase" }).click();
+  await app.getByRole("button", { name: S.toMerge }).waitFor({ timeout: 20000 });
+  await app.getByRole("button", { name: S.toMerge }).click();
   await app.getByText(ex.merge.text.slice(0, 60)).waitFor({ timeout: 15000 });
   await app.getByRole("button", { name: /After-action review/ }).click();
-  await app.getByRole("heading", { name: "The path the Party took" }).waitFor({ timeout: 15000 });
+  await app.getByRole("heading", { name: S.pathTaken }).waitFor({ timeout: 15000 });
   const lit = await app.locator('section[aria-labelledby="played-path"] li[data-lit="true"]').allInnerTexts();
-  check(lit.length === 6 && ["B", "R2", "C2I", "T2B", "T2BS", "Merge"].every((id) => lit.some((x) => x.startsWith(id))), `the played path is lit: ${lit.map((x) => x.split("\n")[0])}`);
+  check(lit.length === 6 && ["B", "R2", "C2I", "T2B", "T2BS", S.merge].every((id) => lit.some((x) => x.startsWith(id))), `the played path is lit: ${lit.map((x) => x.split("\n")[0])}`);
   check((await app.locator('section[aria-labelledby="played-path"] li[data-lit="false"]').count()) > 20, "untaken branches stay faint");
-  check(await app.getByText("Paths not taken", { exact: true }).isVisible(), "Paths not taken lists the rest");
+  check(await app.getByText(S.pathsNotTaken, { exact: true }).isVisible(), "Paths not taken lists the rest");
   await settled(page, (x) => x.moves?.[2]?.counteraction, "Turn 2 option saved");
   const pc = app.getByTestId("played-canvas");
   const litTree = await pc.locator('[data-state="lit"][data-node]').evaluateAll((xs) => xs.map((x) => x.dataset.node));
@@ -116,7 +118,7 @@ await step("Live Raid: Turn 1 option to Turn 2, no end suggestion, Turn 2 to the
   const m = (await sessions(page)).at(-1).moves;
   check(m[1].counteraction === "C2I" && m[2].reaction === "T2B" && m[2].version === "normal" && m[2].counteraction === "T2BS", "each option, reaction and version is recorded");
   await shot(page, "raid-played-path");
-  await app.getByRole("button", { name: "Close the Raid" }).click();
+  await app.getByRole("button", { name: S.closeRaid }).click();
   await app.getByRole("heading", { name: "This session is closed" }).waitFor({ timeout: 15000 });
 });
 
@@ -131,7 +133,7 @@ await step("Live Raid: Walk a path is private and off in Presenting mode", async
   await app.getByLabel("Turn 1 option").selectOption("B");
   await app.getByLabel("Turn 2 option").selectOption("A");
   const walked = await app.getByRole("list", { name: "The path walked" }).innerText();
-  check(walked.includes(text("T2C").slice(0, 40)) && /Merge/.test(walked), "the picked walk is shown down to the Merge");
+  check(walked.includes(text("T2C").slice(0, 40)) && S.mergeRe.test(walked), "the picked walk is shown down to the Merge");
   check((await sessions(page)).at(-1).moves.length === 1, "walking changes nothing in the Session");
   for (const width of [390, 900, 1280]) {
     await page.setViewportSize({ width, height: 900 });
@@ -149,7 +151,7 @@ await step("Boss Rooms: session at 390 px", async () => {
   await m.app.getByRole("button", { name: "Set up the session" }).click();
   await m.app.getByRole("button", { name: /Start: silent read/ }).waitFor({ timeout: 20000 });
   await m.app.getByRole("button", { name: /Start: silent read/ }).click();
-  await m.app.getByRole("button", { name: "Open vote 1" }).click();
+  await m.app.getByRole("button", { name: S.openVote1 }).click();
   await m.app.getByRole("img", { name: "QR code for the vote link" }).waitFor({ timeout: 10000 });
   const frame = m.page.frame({ url: /\/v1\/dev\// });
   const overflow = await frame.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

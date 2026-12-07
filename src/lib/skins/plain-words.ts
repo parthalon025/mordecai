@@ -1,10 +1,11 @@
 import type { Word } from "@/lib/skin";
 
 // The plain word for every glossary term: what a Skin's word means at work,
-// and what follows it in parentheses. Words already shown in parentheses today
-// (1:1, meeting, shared sequel, Gestalt's suggestion) are kept as they are; the
-// rest are drafts awaiting the owner's review before GLOSSARY.md gets a
-// "Plain:" line for each (#14). No plain word says "team": the UI never does.
+// and what follows it in parentheses. Each matches the "Plain:" line of its
+// GLOSSARY.md entry (tests/gen/skin.ts checks they agree). Words already shown
+// in parentheses today (1:1, meeting, shared sequel, Gestalt's suggestion) are
+// kept as they are. No plain word says "team": the UI never does. Gestalt keeps
+// its name in every Skin: it is the companion's name, not a game word.
 
 export const PLAIN_WORDS = {
   // People and groups
@@ -57,11 +58,12 @@ export const PLAIN_WORDS = {
   adventureLog: { one: "Activity log", many: "Activity logs" },
   characterSheet: { one: "Strengths summary", many: "Strengths summaries" },
   // Gestalt and the game layer
-  gestalt: { one: "Agent", many: "Agents" },
+  gestalt: { one: "Gestalt", many: "Gestalts", proper: true },
   lootBox: { one: "Gestalt's suggestion", many: "Gestalt's suggestions", proper: true },
   rarity: { one: "Reach", many: "Reach" },
   theSystem: { one: "The announcer", many: "The announcers" },
   dungeonExtras: { one: "Fun extras", many: "Fun extras" },
+  handbook: { one: "Handbook", many: "Handbooks" },
   private: { one: "Private", many: "Private" },
   presentingMode: { one: "Presenting mode", many: "Presenting mode" },
   focusMode: { one: "Focus mode", many: "Focus mode" },

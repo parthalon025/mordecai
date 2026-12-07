@@ -8,7 +8,12 @@ import { useScope } from "@/hooks/use-guilds";
 import { ENCOUNTER_TABS, type EncounterTabId } from "@/lib/features";
 import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
+import { battleKitName } from "@/lib/boss-words";
+import { glossed, isPlainWord, labelWord, midWord } from "@/lib/skin";
 import type { Roster } from "@/lib/roster";
+
+/** The tab names in the Skin's words: "Boss Rooms (scenario voting)" and "Battle kit (meetings)" in Dungeon. */
+const tabLabel = (id: EncounterTabId) => (id === "boss" ? glossed("bossRoom", labelWord("bossRoom", true), "scenario voting") : battleKitName());
 
 function EncountersView({ roster }: { roster: Roster }) {
   const { guild } = useScope();
@@ -19,9 +24,9 @@ function EncountersView({ roster }: { roster: Roster }) {
     <div className="space-y-4 p-4 lg:p-6">
       <div className={cn("flex flex-wrap items-center justify-between gap-3", STICKY_TITLE)}>
         <div>
-          <h1 className="text-xl font-black tracking-[0.12em] uppercase">Encounters</h1>
+          <h1 className="text-xl font-black tracking-[0.12em] uppercase">{labelWord("encounters")}</h1>
           <p className="text-sm text-muted-foreground">
-            {guild ? `Exercises ${guild.name} does together.` : "Exercises the whole Party does together (Party exercises)."}
+            {guild ? `Exercises ${guild.name} does together.` : `Exercises the whole ${midWord("party")} does together${isPlainWord("party") ? "" : ` (${labelWord("party")} exercises)`}.`}
           </p>
         </div>
       </div>
@@ -41,7 +46,7 @@ function EncountersView({ roster }: { roster: Roster }) {
         <TabsList className="h-auto flex-wrap justify-start">
           {ENCOUNTER_TABS.map((t) => (
             <TabsTrigger key={t.id} value={t.id}>
-              {t.label}
+              {tabLabel(t.id)}
             </TabsTrigger>
           ))}
         </TabsList>

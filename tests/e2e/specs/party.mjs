@@ -89,7 +89,7 @@ await step("Entra ID: photos, job titles, coverage and invite", async () => {
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
   await partyReady(app);
   const cov = app.locator("section", { has: app.getByRole("heading", { name: /^Level/ }) });
-  await cov.getByText("crawlers have a profile").waitFor({ timeout: 20000 });
+  await cov.getByText("adventurers have a profile").waitFor({ timeout: 20000 });
   check(/your direct reports/.test(await cov.getByRole("heading", { name: /^Level/ }).innerText()), "coverage uses direct reports");
   const covText = await cov.innerText();
   check(/4\s*of 6/.test(covText.replace(/\n/g, " ")), "4 of 6 covered");
@@ -97,7 +97,7 @@ await step("Entra ID: photos, job titles, coverage and invite", async () => {
   const photos = await app.locator('img[src^="data:image/png;base64,"]').count();
   check(photos >= 2, `Entra ID photos rendered (${photos})`);
   await cov.getByRole("button", { name: "Recruit 2" }).click();
-  const dlg = app.getByRole("dialog", { name: /Recruit crawlers/ });
+  const dlg = app.getByRole("dialog", { name: /Recruit adventurers/ });
   await dlg.waitFor();
   const to = await dlg.getByLabel("To", { exact: true }).inputValue();
   check(to.includes("jordan.park@contoso.com") && to.includes("sam.okafor@contoso.com"), "invite To from Entra ID");
@@ -263,7 +263,7 @@ await step("Download PDF (individual and team)", async () => {
   const file2 = path.join(OUT, dl2.suggestedFilename());
   await dl2.saveAs(file2);
   const buf2 = fs.readFileSync(file2);
-  check(dl2.suggestedFilename() === "Mordecai party overview.pdf", `team PDF name (${dl2.suggestedFilename()})`);
+  check(dl2.suggestedFilename() === "Lanternkeep org overview.pdf", `team PDF name (${dl2.suggestedFilename()})`);
   check(buf2.subarray(0, 5).toString() === "%PDF-" && buf2.length > 20000, `team PDF valid (${buf2.length} bytes)`);
   check(!(await app.getByText("PDF export failed.").count()), "no PDF export error shown");
 });
@@ -327,7 +327,7 @@ await step("Email without attachment, team email, and send failure", async () =>
   await app.getByText("Email sent to team@contoso.com").waitFor({ timeout: 10000 });
   s = await state(page);
   const t = s.emails[s.emails.length - 1];
-  check(t.To === "team@contoso.com" && t.Body.includes("Team strengths summary") && t.Attachments?.[0]?.Name === "Mordecai party overview.pdf", "team email with team PDF");
+  check(t.To === "team@contoso.com" && t.Body.includes("Team strengths summary") && t.Attachments?.[0]?.Name === "Lanternkeep org overview.pdf", "team email with team PDF");
   fs.writeFileSync(path.join(OUT, "email-team.html"), t.Body);
 });
 

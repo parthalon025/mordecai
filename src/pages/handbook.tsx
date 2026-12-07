@@ -14,8 +14,11 @@ import { SHOWN_FIRST } from "@/lib/company-model";
 import { APP_VERSION, RELEASES, formatVersion } from "@/lib/versions";
 import { formatDate } from "@/lib/development";
 import { Disclosure, DisclosureControls } from "@/components/strengths/disclosure";
+import { fill, productName } from "@/lib/skin";
+import { useSkin } from "@/components/strengths/skin-frame";
+import { useExtraLines } from "@/lib/fun";
 
-// The player's handbook: one picture of how CliftonStrengths, Microsoft's
+// The handbook: one picture of how CliftonStrengths, Microsoft's
 // leadership principles and the dungeon fit together. Everything here is
 // generated from the same lists the rest of the app uses, so it can't drift.
 
@@ -51,7 +54,7 @@ function GestaltRulebook() {
         Rulebook for Gestalt
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Gestalt, your Copilot Studio agent, reads this rulebook from your OneDrive so it speaks the same rules and knows every feature. Mordecai saves it
+        Gestalt, your Copilot Studio agent, reads this rulebook from your OneDrive so it speaks the same rules and knows every feature. {productName()} saves it
         next to the roster automatically whenever its rules or features change. Save it yourself any time, or copy it to paste somewhere else.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
@@ -86,7 +89,7 @@ function VersionHistory() {
       summary={`${RELEASES.length} versions. Latest: ${formatVersion(RELEASES[0]!.version)} · ${RELEASES[0]!.name}.`}
     >
       <p className="mt-1 text-sm text-muted-foreground">
-        A new version number means new features. When you open Mordecai after an update, What's new shows everything since the version you last used.
+        A new version number means new features. When you open {productName()} after an update, What's new shows everything since the version you last used.
       </p>
       <ol className="mt-3 space-y-2">
         {RELEASES.map((r, i) => (
@@ -116,6 +119,8 @@ function VersionHistory() {
 }
 
 export function HandbookPage() {
+  const skin = useSkin();
+  const lines = useExtraLines();
   const { hash } = useLocation();
   // Links like /handbook#versions land on that section once the page has drawn.
   useEffect(() => {
@@ -130,8 +135,10 @@ export function HandbookPage() {
     <div className="space-y-4 p-4 lg:p-6">
       <div className={cn("flex flex-wrap items-center justify-between gap-3", STICKY_TITLE)}>
         <div>
-          <h1 className="text-xl font-black tracking-[0.12em] uppercase">Player's handbook</h1>
-          <p className="text-sm text-muted-foreground">How CliftonStrengths, your company's leadership principles and the dungeon fit together, in one picture.</p>
+          <h1 className="text-xl font-black tracking-[0.12em] uppercase">{fill("{Handbook}")}</h1>
+          <p className="text-sm text-muted-foreground">
+            How CliftonStrengths, your company's leadership principles and {lines?.world ?? skin.product} fit together, in one picture.
+          </p>
         </div>
       </div>
 
@@ -139,7 +146,7 @@ export function HandbookPage() {
       <section aria-labelledby="loop-heading" className="rounded-xl border bg-card p-4">
         <h2 id="loop-heading" className="flex items-center gap-2 text-base font-semibold">
           <Repeat aria-hidden="true" className="size-4 text-primary" />
-          The campaign loop
+          {fill("The {campaign} loop")}
         </h2>
         <ol className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {loop().map((s, i) => (
@@ -159,7 +166,7 @@ export function HandbookPage() {
           ))}
         </ol>
         <p className="mt-3 text-sm">
-          Then start again: <span className="font-semibold">This week</span>, on the Party page, shows what needs you next.
+          Then start again: <span className="font-semibold">This week</span>{fill(", on the {Party} page, shows what needs you next.")}
         </p>
       </section>
 
@@ -170,9 +177,8 @@ export function HandbookPage() {
         summary={`${stack.length ? "Culture, values, the" : "The"} three leadership principles${frame ? `, then ${frame}` : ""}, all read through CliftonStrengths.`}
       >
         <p className="mt-1 text-sm text-muted-foreground">
-          {stack.length ? "The first three layers apply" : "The leadership principles apply"} to every crawler, at every level
-          {frame ? `; ${frame} is what you add as their manager` : ""}. CliftonStrengths is the character sheet that reads all of it: it shows where each
-          crawler already leads, so you build from strengths instead of gaps.
+          {stack.length ? "The first three layers apply" : "The leadership principles apply"} {fill("to every {crawler}, at every level")}
+          {frame ? `; ${frame} is what you add as their manager` : ""}{fill(". CliftonStrengths is the {characterSheet} that reads all of it: it shows where each {crawler} already leads, so you build from strengths instead of gaps.")}
         </p>
         <ol className="mt-3 space-y-2">
           {stack.map((l) => (
@@ -182,13 +188,13 @@ export function HandbookPage() {
               </p>
               <div>
                 <p className="text-sm">{l.items.join(" · ")}</p>
-                <p className="text-xs text-muted-foreground">In Mordecai: {l.where}</p>
+                <p className="text-xs text-muted-foreground">In {productName()}: {l.where}</p>
               </div>
             </li>
           ))}
           <li className="grid gap-1 rounded-lg border p-3 md:grid-cols-[14rem_1fr]">
             <p className="font-semibold">
-              Every crawler's moves <span className="font-normal text-muted-foreground">(leadership principles)</span>
+              {fill("Every {crawler}'s moves")}{" "}<span className="font-normal text-muted-foreground">(leadership principles)</span>
             </p>
             <div>
               <ul className={cn("grid gap-2 text-sm", MD_COLS[Math.min(PRINCIPLES.length, SHOWN_FIRST)])} aria-label="Principles and what carries them">
@@ -209,8 +215,7 @@ export function HandbookPage() {
                 ))}
               </ul>
               <p className="mt-1 text-xs text-muted-foreground">
-                In Mordecai: each practice is matched to the CliftonStrengths themes that tend to carry it, so it shows up as proficiencies, party composition,
-                alliances and the handoff guide.
+                {fill("In {product}: each practice is matched to the CliftonStrengths themes that tend to carry it, so it shows up as proficiencies, {party} composition, {alliance:many} and the handoff guide.")}
               </p>
             </div>
           </li>
@@ -232,7 +237,7 @@ export function HandbookPage() {
                     </li>
                   ))}
                 </ul>
-                <p className="mt-1 text-xs text-muted-foreground">In Mordecai: Lead this week, Lead on each crawler, and Your leadership.</p>
+                <p className="mt-1 text-xs text-muted-foreground">{fill("In {product}: Lead this week, Lead on each {crawler}, and Your leadership.")}</p>
               </div>
             </li>
           )}
@@ -282,7 +287,7 @@ export function HandbookPage() {
 
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <ScrollText aria-hidden="true" className="size-3.5" />
-        Describes how people tend to work, never their performance. Paths and readiness are for development conversations, not ratings.
+        {fill("Describes how people tend to work, never their performance. {Path:many} and readiness are for development conversations, not ratings.")}
       </p>
     </div>
   );

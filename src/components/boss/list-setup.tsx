@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useBossSettings } from "@/hooks/use-boss";
 import { checkList, findWorkbook, checkWorkbook, LIST_COLUMNS, LIST_OPTIONAL, siteUrl, SourceError } from "@/lib/boss-sources";
 import { ALL_THEMES, themeLabel } from "@/lib/boss-engine";
+import { midWord, productName } from "@/lib/skin";
 
 const CONFIRMS = [
   { id: "read-own", text: 'In List settings → Advanced settings, "Read access" is set to "Read items that were created by the user".' },
@@ -16,7 +17,7 @@ const CONFIRMS = [
   { id: "owner", text: "Only the user is an owner." },
 ];
 
-const POLICY_NOTE = "Your organization doesn't let apps create sites or lists, change list settings or set permissions, so you set the list up yourself. Mordecai checks what it can read.";
+const policyNote = () => `Your organization doesn't let apps create sites or lists, change list settings or set permissions, so you set the list up yourself. ${productName()} checks what it can read.`;
 const OPTIONS_TEXT = [...ALL_THEMES].sort((a, b) => a.localeCompare(b)).map(themeLabel).join("\n");
 
 /** Guided setup for a Loadouts list the manager owns. */
@@ -24,6 +25,7 @@ export function ListSetup() {
   const { boss, save } = useBossSettings();
   const cur = boss.source?.kind === "list" ? boss.source : null;
   const [site, setSite] = useState(cur?.site ?? "");
+  // wording-ok: the SharePoint list's default name, which the manager creates by this name
   const [list, setList] = useState(cur?.list ?? "Loadouts");
   const [confirmed, setConfirmed] = useState<string[]>(cur?.confirmed ?? []);
   const [busy, setBusy] = useState(false);
@@ -38,10 +40,10 @@ export function ListSetup() {
     try {
       const r = await checkList(url, list.trim());
       if (r.missing.length) return setProblem(`The list is missing these columns (use these exact names): ${r.missing.join(", ")}.`);
-      if (r.empty) setNote("The list is empty, so Mordecai can't check its columns yet. Add one test vote, then check again (you can delete it after).");
-      if (confirmed.length < CONFIRMS.length) return setProblem("Confirm each setting Mordecai can't read.");
+      if (r.empty) setNote(`The list is empty, so ${productName()} can't check its columns yet. Add one test vote, then check again (you can delete it after).`);
+      if (confirmed.length < CONFIRMS.length) return setProblem(`Confirm each setting ${productName()} can't read.`);
       await save({ source: { kind: "list", site: url, list: list.trim(), confirmed } });
-      toast.success("Your Loadouts list is ready for Boss Rooms.");
+      toast.success(`Your "${list.trim()}" list is ready for ${midWord("bossRoom", true)}.`);
     } catch (e) {
       setProblem(e instanceof SourceError ? `${e.connection}: ${e.message}` : "SharePoint didn't respond. Try again.");
     } finally {
@@ -50,9 +52,10 @@ export function ListSetup() {
   };
   return (
     <div className="space-y-3 text-sm">
-      <p className="text-muted-foreground">{POLICY_NOTE}</p>
+      <p className="text-muted-foreground">{policyNote()}</p>
       <ol className="list-decimal space-y-2 pl-5">
         <li>
+          {/* wording-ok: the list's name, which the check looks for */}
           On a SharePoint site you own, create a list named "Loadouts" with these columns: {LIST_COLUMNS.first}, {LIST_COLUMNS.second} and {LIST_COLUMNS.third} (Choice, required, with the 34 options like "{themeLabel(ALL_THEMES[0])}"), {LIST_COLUMNS.why} (single line of text, required), {LIST_COLUMNS.want} (number 1–5), {LIST_COLUMNS.most} and {LIST_COLUMNS.least} (Choice: A, B, C, D). Optional: {LIST_OPTIONAL.next} (Choice: the four domains), {LIST_OPTIONAL.sure} (number 1–5), {LIST_OPTIONAL.useful} (Choice, the 34 options) and {LIST_OPTIONAL.change} (single line of text).
           <div>
             <Button
@@ -90,7 +93,7 @@ export function ListSetup() {
           </Button>
         </div>
         <fieldset className="space-y-1">
-          <legend className="font-medium">Settings Mordecai can't read (confirm each)</legend>
+          <legend className="font-medium">Settings {productName()} can't read (confirm each)</legend>
           {CONFIRMS.map((c) => (
             <label key={c.id} className="flex items-start gap-2">
               <Checkbox className="mt-0.5" checked={confirmed.includes(c.id)} onCheckedChange={(v) => setConfirmed(v === true ? [...confirmed, c.id] : confirmed.filter((x) => x !== c.id))} />
@@ -131,7 +134,7 @@ export function ExcelSetup({ formId, link, title }: { formId: string; link: stri
       const c = await checkWorkbook(wb);
       if (c.missing.length) return setProblem(`The workbook is missing these columns: ${c.missing.join(", ")}. Check the form's question titles.`);
       await save({ source: { kind: "excel", formId, link, title, ...wb } });
-      toast.success("Mordecai will read votes from the form's workbook.");
+      toast.success(`${productName()} will read votes from the form's workbook.`);
     } catch (e) {
       setProblem(e instanceof SourceError ? `${e.connection}: ${e.message}` : "Excel didn't respond. Try again.");
     } finally {
@@ -154,7 +157,7 @@ export function ExcelSetup({ formId, link, title }: { formId: string; link: stri
       <details>
         <summary className="cursor-pointer text-muted-foreground">Advanced</summary>
         <div className="mt-1 space-y-1">
-          <Label htmlFor="xl-drive">OneDrive drive ID (only if Mordecai asks)</Label>
+          <Label htmlFor="xl-drive">OneDrive drive ID (only if {productName()} asks)</Label>
           <Input id="xl-drive" value={drive} onChange={(e) => setDrive(e.target.value)} placeholder="b!..." />
         </div>
       </details>

@@ -14,6 +14,7 @@ import { weight } from "@/lib/playbook";
 import { dominantDomains } from "@/lib/theme-parse";
 import { RELEASES } from "@/lib/versions";
 import type { PersonNotes, ReadinessLevel, Recognition } from "@/lib/manager-notes";
+import { eachString } from "./lib/walk";
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -36,15 +37,12 @@ const agreement = /(^|\. )[A-Z][\w-]+ (often show up|tend to )|\b(\w+) and (\w+)
 const bad = /undefined|NaN|null|\[object|\s{2,}| ,| \.(?!\.)|\(\s*\)|#99\b|#0\b|\b1 (crawlers|people|themes|days|quests|follow-ups)\b|^\s*$|\.\.(?!\.)|: :|\?\./;
 const doubled = /\b(\w+) \1\b/i;
 function scan(o: unknown, where: string): void {
-  if (typeof o === "string") {
-    ok(!bad.test(o), `${where}: "${o}"`);
-    ok(!agreement.test(o), `agreement ${where}: "${o}"`);
-    ok(!TEAMWORD.test(o), `team wording ${where}: "${o}"`);
-    ok(!doubled.test(o.replace(/\b(that|had) \1\b/gi, "")), `doubled word ${where}: "${o}"`);
-    return;
-  }
-  if (Array.isArray(o)) return o.forEach((x) => scan(x, where));
-  if (o && typeof o === "object") for (const [k, v] of Object.entries(o)) if (!["person", "practice", "id", "principle", "phase", "themes", "pull", "stages", "gap"].includes(k)) scan(v, `${where}.${k}`);
+  eachString(o, (s, at) => {
+    ok(!bad.test(s), `${at}: "${s}"`);
+    ok(!agreement.test(s), `agreement ${at}: "${s}"`);
+    ok(!TEAMWORD.test(s), `team wording ${at}: "${s}"`);
+    ok(!doubled.test(s.replace(/\b(that|had) \1\b/gi, "")), `doubled word ${at}: "${s}"`);
+  }, where, ["person", "practice", "id", "principle", "phase", "themes", "pull", "stages", "gap"]);
 }
 
 /* ---------- Static content ---------- */
@@ -187,7 +185,7 @@ for (let trial = 0; trial < 120; trial++) {
     const tm = teamMcc({ people, stage: "norming", overdueQuests: k, noQuest: k, needOneOnOne: k, needRecognition: k, openFollowUps: k, needPath: k });
     scan(tm, `teamMcc(${k})`);
     ok(tm.care.length <= 4 && tm.care[tm.care.length - 1]!.includes("Microsoft CARES"), `care keeps the CARES line (${k})`);
-    ok(k !== 1 || tm.care.some((c) => c.startsWith("Ask 1 crawler what")), "singular path nudge");
+    ok(k !== 1 || tm.care.some((c) => c.startsWith("Ask 1 adventurer what")), "singular path nudge");
   }
   for (const h of pairings) scan(allianceNextMove(h, "2026-10-22") ?? "ended", "alliance");
 }

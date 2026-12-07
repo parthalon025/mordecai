@@ -22,6 +22,7 @@ import { naturalPractices, partyPractices, practiceWithThemes } from "@/lib/prac
 import { DOMAINS, domainCounts, type Domain, type Person, type Roster } from "@/lib/roster";
 import { fittedPdfOptions } from "@/lib/pdf-fit";
 import { isNatural } from "@/lib/ranks";
+import { fill, productName, word } from "@/lib/skin";
 
 function PersonGuide({ person, quest }: { person: Person; quest: string }) {
   const domain = person.dominantDomains[0];
@@ -73,7 +74,7 @@ function PersonGuide({ person, quest }: { person: Person; quest: string }) {
         )}
         {quest && (
           <>
-            <dt className="font-semibold">Current quest</dt>
+            <dt className="font-semibold">{fill("Current {quest}")}</dt>
             <dd>{quest}</dd>
           </>
         )}
@@ -119,7 +120,7 @@ function HandoffView({ roster }: { roster: Roster }) {
             </Link>
           </Button>
           <h1 className="text-xl font-black tracking-[0.12em] uppercase">Handoff guide</h1>
-          <p className="text-sm text-muted-foreground">A "how to lead this party" guide for a new lead, or for you when roles change.</p>
+          <p className="text-sm text-muted-foreground">{fill("A \"how to lead this {party}\" guide for a new lead, or for you when roles change.")}</p>
         </div>
         <ShareActions
           emailLabel="Email guide"
@@ -132,7 +133,7 @@ function HandoffView({ roster }: { roster: Roster }) {
             // wording-ok: email to other people
             defaultNote: `Hi,\n\nHere's a guide to the team's strengths: how each person works best, how they like to be recognized, and the partnerships in place.\n\n${signOff}`,
             buildHtml: (note) => noteEmailHtml(note),
-            pdf: { targetRef: ref, fileName: guild ? `Mordecai handoff guide - ${guild.name}` : "Mordecai handoff guide", options: fittedPdfOptions(ref) },
+            pdf: { targetRef: ref, fileName: guild ? `${productName()} handoff guide - ${guild.name}` : `${productName()} handoff guide`, options: fittedPdfOptions(ref) },
           }}
         />
       </div>
@@ -141,24 +142,24 @@ function HandoffView({ roster }: { roster: Roster }) {
         <div className="flex items-center gap-2">
           <Checkbox id="with-quests" checked={withQuests} onCheckedChange={(v) => setWithQuests(v === true)} />
           <Label htmlFor="with-quests" className="font-normal">
-            Include current quests
+            {fill("Include current {quest:many}")}
           </Label>
         </div>
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Lock aria-hidden="true" className="size-3.5" />
-          Your private duel (1:1) notes, recognition log and report text are never included.
+          {fill("Your private {duel:plain} notes, recognition log and report text are never included.")}
         </p>
       </div>
 
       <div ref={ref} className="space-y-5 rounded-xl border bg-card p-5">
         <header className="space-y-1 border-b pb-4">
-          <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">Mordecai handoff guide</p>
-          <h2 className="text-2xl font-black tracking-wide">{guild ? `How to lead ${guild.name}` : "How to lead this party"}</h2>
+          <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{productName()} handoff guide</p>
+          <h2 className="text-2xl font-black tracking-wide">{guild ? `How to lead ${guild.name}` : fill("How to lead this {party}")}</h2>
           <p className="text-sm text-muted-foreground">
             Prepared {formatDate(todayIso(), "MMMM d, yyyy")}
             {me.data?.displayName ? ` by ${me.data.displayName}` : ""} · {included.length}{" "}
-            {included.length === 1 ? "crawler" : "crawlers"}
-            {stage ? ` · ${guild ? "guild" : "party"} stage: ${stage.label}` : ""}
+            {word("crawler", { many: included.length !== 1, lower: true })}
+            {stage ? ` · ${word(guild ? "guild" : "party", { lower: true })} stage: ${stage.label}` : ""}
           </p>
         </header>
 
@@ -168,7 +169,7 @@ function HandoffView({ roster }: { roster: Roster }) {
           <>
             <section aria-labelledby="ho-party" className="space-y-2">
               <h3 id="ho-party" className="font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">
-                {guild ? "The guild" : "The party"}
+                {guild ? fill("The {guild}") : fill("The {party}")}
               </h3>
               <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
                 {DOMAINS.map((d) => (
@@ -207,7 +208,7 @@ function HandoffView({ roster }: { roster: Roster }) {
 
             <section aria-labelledby="ho-people" className="space-y-2">
               <h3 id="ho-people" className="font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">
-                Each crawler
+                {fill("Each {crawler}")}
               </h3>
               <div className="grid gap-3 lg:grid-cols-2">
                 {included.map((p) => (
@@ -218,7 +219,7 @@ function HandoffView({ roster }: { roster: Roster }) {
 
             <section aria-labelledby="ho-alliances" className="space-y-1">
               <h3 id="ho-alliances" className="font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">
-                Active alliances
+                {fill("Active {alliance:many}")}
               </h3>
               {alliances.length === 0 ? (
                 <p className="text-sm text-muted-foreground">None right now.</p>
@@ -238,7 +239,7 @@ function HandoffView({ roster }: { roster: Roster }) {
         )}
 
         <footer className="border-t pt-3 text-xs text-muted-foreground">
-          Describes how people tend to work, not performance. Shared with each person's consent. Talk with each crawler to confirm what still fits.
+          {fill("Describes how people tend to work, not performance. Shared with each person's consent. Talk with each {crawler} to confirm what still fits.")}
         </footer>
       </div>
 

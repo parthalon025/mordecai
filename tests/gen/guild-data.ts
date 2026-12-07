@@ -9,6 +9,7 @@ import { useFun } from "@/lib/fun";
 import type { DirectoryPerson, OrgTree } from "@/lib/directory";
 import type { Person } from "@/lib/roster";
 import type { TeamSettings } from "@/lib/insights-store";
+import { DUNGEON, PLAIN, runOnSkin } from "@/lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -56,6 +57,12 @@ const file: GuildsData = { guilds: [{ id: "g1", name: "Night Shift", members: ["
   ok(JSON.stringify(scopeStage(undefined, settings)) === JSON.stringify({ stage: "performing", label: "Party stage", loaded: true }), "whole Party: the Party's stage");
   ok(JSON.stringify(scopeStage(guild, waiting())) === JSON.stringify({ stage: "storming", label: "Guild stage", loaded: true }), "a Guild: its own stage, loaded at once");
   ok(JSON.stringify(scopeStage(undefined, waiting())) === JSON.stringify({ stage: "", label: "Party stage", loaded: false }), "settings loading: no stage yet");
+  // On Plain, the same wording in Plain's words.
+  runOnSkin(PLAIN);
+  ok(JSON.stringify(scopeTerms(undefined)) === JSON.stringify({ party: "org", Party: "Org", inGuild: false }), "Plain: whole org wording");
+  ok(JSON.stringify(scopeTerms(guild)) === JSON.stringify({ party: "group", Party: "Group", inGuild: true }), "Plain: a group open");
+  ok(scopeStage(undefined, settings).label === "Org stage" && scopeStage(guild, waiting()).label === "Group stage", "Plain: stage labels");
+  runOnSkin(DUNGEON);
 }
 
 /* ---------- Writes and badge photos ---------- */

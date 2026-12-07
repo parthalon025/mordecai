@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { useKnowledge } from "@/hooks/use-knowledge";
 import type { Person } from "@/lib/roster";
 import { Disclosure } from "@/components/strengths/disclosure";
+import { fill } from "@/lib/skin";
 
 /* ---------- Coaching conversation ---------- */
 
@@ -73,7 +74,7 @@ export function CoachingTab({ people, initial }: { people: Person[]; initial: st
               <p className="mt-1 text-sm text-muted-foreground">{TRANSFER_JUDGMENT}</p>
             </Block>
             {plan.careerLines.length > 0 && (
-              <Block title="Paths to explore">
+              <Block title={fill("{Path:many} to explore")}>
                 <ul className="space-y-1 text-sm">
                   {plan.careerLines.map((l) => (
                     <li key={l.text}>
@@ -125,7 +126,7 @@ export function DecisionTab({ people }: { people: Person[] }) {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Before a party decision: the blind spots your party's strengths make likely, who to give which role, and the questions to answer first.{" "}
+        {fill("Before {party:a} decision: the blind spots your {party}'s strengths make likely, who to give which role, and the questions to answer first.")}{" "}
         {check.coverageNote}
       </p>
       <RadioGroup value={fast ? "fast" : "full"} onValueChange={(v) => setFast(v === "fast")} className="flex flex-wrap gap-x-4 gap-y-2" aria-label="Decision type">
@@ -146,7 +147,7 @@ export function DecisionTab({ people }: { people: Person[] }) {
         <div className="rounded-xl border p-4">
           <Block title="Watch for">
             <p className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              This party leads with {check.heavy.map((d) => <DomainBadge key={d} domain={d} />)}
+              {fill("This {party} leads with ")}{check.heavy.map((d) => <DomainBadge key={d} domain={d} />)}
             </p>
             <ul className="space-y-2 text-sm">
               {check.risks.map((r) => (
@@ -225,7 +226,7 @@ export function CareTab({ people }: { people: Person[] }) {
             {notes.isPending || plans.isPending ? (
               <p className="text-sm text-muted-foreground">Loading…</p>
             ) : care.checkIns.length === 0 ? (
-              <p className="text-sm">Everyone has had a recent duel (1:1) and recognition. Keep it up.</p>
+              <p className="text-sm">{fill("Everyone has had a recent {duel:plain} and recognition. Keep it up.")}</p>
             ) : (
               <ul className="space-y-2">
                 {care.checkIns.map(({ person, cues, strain }) => (
@@ -261,7 +262,7 @@ export function CareTab({ people }: { people: Person[] }) {
             </Block>
           </div>
           <div className="rounded-xl border p-4">
-            <Block title="Party habits that restore energy">
+            <Block title={fill("{Party} habits that restore energy")}>
               <ul className="space-y-1.5 text-sm">
                 {ENERGY_PRACTICES.map((e) => (
                   <li key={e.area}>
@@ -351,7 +352,7 @@ export function YourLeadershipTab() {
         <UserRound aria-hidden="true" className="mx-auto size-6 text-primary" />
         <p className="font-semibold">Add your own strengths to see this</p>
         <p className="text-sm text-muted-foreground">
-          Use <span className="font-medium">How it works</span> in the top bar, or add yourself as a crawler with your Gallup report.
+          Use <span className="font-medium">How it works</span> in the top bar, or add yourself as {fill("{crawler:a}")} with your Gallup report.
         </p>
       </div>
     );
@@ -393,7 +394,7 @@ export function YourLeadershipTab() {
                 <>
                   Your strongest principle is <span className="font-semibold">{view.edge.principle}</span>
                   {view.edge.practices && <>, especially {view.edge.practices}</>}. Lean on it
-                  {view.edge.others && <>, and partner with crawlers strong in {view.edge.others}</>}.
+                  {view.edge.others && <>, and partner with {fill("{crawler:many}")} strong in {view.edge.others}</>}.
                 </>
               ) : (
                 "Add your full All 34 to see your strongest leadership principle."
@@ -442,9 +443,9 @@ export function YourLeadershipTab() {
         </div>
       </div>
       {view.flex && (
-        <Disclosure id="party-flex-map" headingLevel={3} title="Your party, through your eyes" summary={view.flex.summary}>
+        <Disclosure id="party-flex-map" headingLevel={3} title={fill("Your {party}, through your eyes")} summary={view.flex.summary}>
           <div className="mt-2">
-            <p className="mb-2 text-sm text-muted-foreground">How much you'll need to flex for each crawler, from both of your strengths.</p>
+            <p className="mb-2 text-sm text-muted-foreground">{fill("How much you'll need to flex for each {crawler}, from both of your strengths.")}</p>
             <div className="grid gap-3 md:grid-cols-3">
               {view.flex.groups.map((g) => (
                 <div key={g.rapport} className="min-w-0 rounded-lg border p-3">
@@ -473,7 +474,7 @@ export function YourLeadershipTab() {
         </Disclosure>
       )}
       {view.synergies && (
-        <Disclosure id="my-synergies" headingLevel={3} title="Your synergies" summary={view.synergies.summary}>
+        <Disclosure id="my-synergies" headingLevel={3} title={fill("Your {synergy:many}")} summary={view.synergies.summary}>
             <ul className="mt-2 grid gap-3 text-sm md:grid-cols-3">
               {view.synergies.items.map((s) => (
                 <li key={s.pair}>

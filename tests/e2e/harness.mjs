@@ -230,7 +230,9 @@ const spKeyIn = (url) => [...spFiles.keys()].find((k) => { const [site, file] = 
 if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
 // Returning manager by default, already pointed to Microsoft's company file; ?firstRun=1 starts with no
 // settings file, ?beforeCompany=1 with settings from before company files (no location).
-if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.7.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.8.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+// open(query, { files: { path: text } }) replaces OneDrive files before the app loads (a settings file from an earlier session).
+for (const [k, v] of Object.entries(window.__e2eFiles || {})) put(k, v);
 if (params.get("deep")) {
   put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "priya shah": {
     notes: [
@@ -445,9 +447,9 @@ export const DISCLOSURE_IDS = ["this-week", "loot", "lead-this-week", "connect-s
 /** Console errors that come from simulated failures, not bugs. */
 export const EXPECTED_ERRORS = /simulated|forms outage|status of 500|status of 404|Failed to load resource|roster read failed|agent request failed|agent call failed|share email failed|send email failed|connector error|development plans read failed/;
 
-/** The party overview, including sections that render just after first paint. */
+/** The party overview (in Dungeon or Plain words), including sections that render just after first paint. */
 export async function partyReady(app, opts = {}) {
-  await app.getByRole("heading", { name: "Party overview" }).waitFor({ timeout: LOAD_MS, ...opts });
+  await app.getByRole("heading", { name: /^(Party|Org) overview$/ }).waitFor({ timeout: LOAD_MS, ...opts });
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).waitFor({ timeout: 15000 }).catch(() => {});
 }
 export async function go(app, label) {
@@ -476,13 +478,15 @@ export const waitFor = async (page, pred, what, ms = 60000) => {
  * mutation pending, no deferred section waiting, no finite animation or transition running).
  * It can't see a route change still rendering in a transition: wait for the new page's heading first.
  */
+// The app's frame: its URL is the dev base, with no trailing slash on the Party page ("/v1/dev").
+const APP_FRAME = /\/v1\/dev(\/|\?|$)/;
 export async function settled(page, ms = LOAD_MS) {
-  const frame = page.frame({ url: /\/v1\/dev\// });
+  const frame = page.frame({ url: APP_FRAME });
   await frame.evaluate(() => Promise.all([document.fonts.ready, new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0))))]));
   await frame.waitForFunction(() => document.documentElement.getAttribute("data-settled") === "true", null, { timeout: ms });
 }
 export async function shot(page, name) {
-  const frame = page.frame({ url: /\/v1\/dev\// });
+  const frame = page.frame({ url: APP_FRAME });
   const h = await frame.evaluate(() => document.documentElement.scrollHeight);
   await page.setViewportSize({ width: page.viewportSize().width, height: Math.min(Math.max(h, 800), 4200) });
   await settled(page);
@@ -512,7 +516,11 @@ export async function startHarness() {
  * Per-spec run: its own results, console errors and browser contexts, so specs can run in parallel.
  * Returns what a spec's `steps()` receives. `only` = "a|b" step-name filter.
  */
-export function createRun(h, spec, only = "") {
+/**
+ * One spec's run. `skin` is the Skin the app starts on ("dungeon" or "plain", from the settings file): a spec
+ * that exports `skins` runs once per Skin, and its Plain run names each step "<step> (Plain)".
+ */
+export function createRun(h, spec, only = "", skin = "dungeon") {
   const results = [], consoleErrors = [], contexts = [];
   let current = "";
   function check(cond, what) {
@@ -544,14 +552,19 @@ export function createRun(h, spec, only = "") {
     }
     // SharePoint files seeded before the app loads ({ "site|path": text }), read by the host page's mock library.
     if (opts.sharePoint) await ctx.addInitScript((files) => { window.__e2eSharePoint = files; }, opts.sharePoint);
+    // OneDrive files seeded before the app loads ({ path: text }), replacing the default seed (a settings file saved earlier).
+    if (opts.files) await ctx.addInitScript((files) => { window.__e2eFiles = files; }, opts.files);
     const page = await ctx.newPage();
     page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`[${current}] ${m.text().slice(0, 300)}`); });
     page.on("pageerror", (e) => consoleErrors.push(`[${current}] pageerror ${String(e).slice(0, 300)}`));
-    await page.goto(`http://localhost:${h.port}/${query}`);
+    // A Plain run seeds its Skin in the settings file (?skin=plain), so the app starts on it.
+    const q = skin === "dungeon" ? query : query.startsWith("?") ? `?skin=${skin}&${query.slice(1)}` : `?skin=${skin}${query}`;
+    await page.goto(`http://localhost:${h.port}/${q}`);
     const app = page.frameLocator("#app");
     return { ctx, page, app };
   }
   async function step(name, fn) {
+    if (skin !== "dungeon") name = `${name} (${skin[0].toUpperCase()}${skin.slice(1)})`;
     if (only && !only.split("|").some((o) => name.toLowerCase().includes(o.toLowerCase()))) return;
     current = name;
     const t = Date.now();
@@ -561,10 +574,10 @@ export function createRun(h, spec, only = "") {
     } catch (e) {
       results.push({ test: name, ok: false, what: `threw: ${String(e.message || e).split("\n")[0].slice(0, 300)}` });
       const tag = `fail-${name.replace(/\W+/g, "-").slice(0, 40)}`;
-      try { let k = 0; for (const c of contexts) for (const pg of c.pages()) { await pg.screenshot({ path: path.join(OUT, `${tag}-${k++}.png`) }); const fr = pg.frame({ url: /\/v1\/dev\// }); if (fr) fs.writeFileSync(path.join(OUT, `${tag}-${k}.txt`), (await fr.evaluate(() => document.body.innerText)).slice(0, 4000)); } } catch {}
+      try { let k = 0; for (const c of contexts) for (const pg of c.pages()) { await pg.screenshot({ path: path.join(OUT, `${tag}-${k++}.png`) }); const fr = pg.frame({ url: APP_FRAME }); if (fr) fs.writeFileSync(path.join(OUT, `${tag}-${k}.txt`), (await fr.evaluate(() => document.body.innerText)).slice(0, 4000)); } } catch {}
       console.log(`✗ [${spec}] ${name}: ${String(e.message || e).split("\n").slice(0, 12).join(" | ").slice(0, 1500)}`);
     }
   }
   const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
-  return { results, consoleErrors, closeAll, api: { step, check, open, go, partyReady, navLabels, state, waitFor, settled, shot, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
+  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, navLabels, state, waitFor, settled, shot, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
 }

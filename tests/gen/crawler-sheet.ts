@@ -5,8 +5,12 @@ import { emptyPlan, STATUS_LABEL } from "@/lib/development";
 import { DOMAINS, THEME_DOMAIN, firstName, type Person } from "@/lib/roster";
 import type { PersonInsights } from "@/lib/insights-store";
 import type { Resolution } from "@/lib/directory";
-import { LENGTHS, SIZES, done, mk, ok, plan, roster, scan } from "./lib/shapes";
+import { LENGTHS, SIZES, done, mk, ok, plan, roster, scan, scanDraft } from "./lib/shapes";
 import { literal } from "./lib/company";
+import { dungeonWords, bySkin, onCompanySkin } from "./lib/skin";
+
+// The test company runs on Plain: no dungeon word in anything shown.
+onCompanySkin();
 
 const dir = (i: number): Resolution | undefined =>
   [
@@ -33,12 +37,16 @@ for (let trial = 0; trial < 30; trial++)
       ok((h.partialBadge !== "") === (len < 34), `partial badge only when part is on file${tag}`);
       ok(h.canSwitch === (size > 1), `switcher with more than one${tag}`);
       for (const e of [C.askAll34Email(person, "Thanks,\nAda"), C.summaryEmail(person, "Thanks,")]) {
-        scan(e, `email${tag}`, { email: true });
+        scanDraft(e, `email${tag}`);
         ok(e.note.startsWith(`Hi ${firstName(person.name)},`), `email greets them${tag}`);
       }
       ok(C.askAll34Email(person, "").note.includes(`Top ${len}.`), `ask cites their Top N${tag}`);
       const ex = C.sheetExtras(person, r, trial % 2 ? { label: "Lead", detail: "Wants to lead" } : null);
-      scan(ex, `extras${tag}`, { email: true });
+      // The sheet leaves the app, so it's in plain words whatever the Skin. How they lead is the
+      // company file's own Proficiency text (Microsoft's file writes "Build parties stronger…"),
+      // so only its shape is checked here; the Skin's words are checked everywhere else.
+      scan({ ...ex, practices: [] }, `extras${tag}`, { email: true });
+      scan(ex.practices, `extras practices${tag}`);
       ok(!!ex.path === !!(trial % 2), `path only when included${tag}`);
       scan(C.removeConfirm(person), `remove${tag}`);
 
@@ -83,6 +91,18 @@ for (let trial = 0; trial < 30; trial++)
       scan(links, `links${tag}`);
       ok(links.length === (size > 1 ? 4 : 2) && links.every((l) => l.label.includes(firstName(person.name))), `tactics links${tag}`);
     }
+// Emails and the Character sheet download leave the app, so they're in plain words whatever the
+// Skin; what stays on screen is in the Skin's words.
+{
+  const ana: Person = { name: "Ana Reyes", consentDate: "yes", dominantDomains: [], themes: ["Focus", "Achiever", "Woo", "Relator", "Ideation"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
+  const ask = C.askAll34Email(ana, "Thanks,");
+  ok(ask.note.includes("so I can match partners and growth goals more precisely."), `ask email: plain words (${ask.note})`);
+  ok(!dungeonWords(ask.note, true), "ask email: no dungeon word");
+  const sum = C.summaryEmail(ana, "Thanks,");
+  ok(sum.title === bySkin({ dungeon: "Email Ana their summary (character sheet)", plain: "Email Ana their summary (strengths summary)" }), `summary email: on-screen title in the Skin's words (${sum.title})`);
+  const ex = C.sheetExtras(ana, roster([ana], 0), null);
+  ok(!dungeonWords(JSON.stringify(ex.synergies), true), `sheet download: theme pairings in plain words (${JSON.stringify(ex.synergies)})`);
+}
 // How they lead, on the character sheet: the company's Proficiencies their strengths carry, worked by
 // hand from each company file (Focus #1 = 4, Achiever #2 = 3, Discipline #3 = 3).
 {
