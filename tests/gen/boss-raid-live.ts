@@ -1,10 +1,12 @@
 // Live Raid at the session/tree seam: start check, the locked tree picks each reaction, ties, end early, Walk a path and the played path.
+// Runs under every Skin.
 import OWNER from "./lib/fixtures/example-raid-escalation-x1.0.json";
 import { importRaid, lockTree, type RaidTree } from "@/lib/raid-tree";
 import { chooseApproach, newSession, raidNext, raidStartCheck, startCounter, startMerge } from "@/lib/boss-session";
 import { branchesNotTaken, pathMap, raidState, tieLine, walkPreview } from "@/lib/boss-session-view";
 import { blankRoom } from "@/lib/boss-room";
 import type { Room } from "@/lib/boss-types";
+import { skinLiteral, dungeonTexts } from "./lib/skins";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -86,10 +88,11 @@ const start = (rerun = false) => {
   x = startCounter(chooseApproach(x, "B", false), false);
   x = startMerge(chooseApproach(x, "D", false), false);
   const map = pathMap(x)!;
+  ok(dungeonTexts({ label: map.label, nodes: map.nodes.map((n) => n.label) }, "path map").length === 0, `no dungeon word in Plain: ${dungeonTexts({ label: map.label, nodes: map.nodes.map((n) => n.label) }, "path map").slice(0, 2)}`);
   const lit = map.nodes.filter((n) => n.lit).sort((a, b) => a.column - b.column).map((n) => n.id).join(",");
   ok(lit === "B,R2,C2I,T2B,T2BS,MERGE", `the played path lights B → R2 → C2I → T2B → T2BS → Merge: ${lit}`);
   ok(map.nodes.length === 4 + OWNER.reactions.length + OWNER.counteractions.length + 1, "every card is on the map; the rest are faint");
-  ok(map.label === "The path the Party took" && map.nodes.every((n) => n.text.length > 0), "map nodes carry text");
+  ok(map.label === skinLiteral({ dungeon: "The path the party took", plain: "The path the org took" }) && map.nodes.every((n) => n.text.length > 0), "map nodes carry text");
   const nt = branchesNotTaken(x).map((b) => b.id).join(",");
   ok(nt === "R1,R3,T2A,T2C", `paths not taken list the reactions never played: ${nt}`);
   ok(pathMap({ ...x, tree: undefined }) === null, "no map without a tree");
@@ -98,10 +101,11 @@ const start = (rerun = false) => {
 /* ---------- Walk a path (private preview) ---------- */
 {
   const steps = walkPreview(locked, { approach: "A", counter1: "C", counter2: "" }, false);
+  ok(dungeonTexts(steps.map((x) => x.label), "walk").length === 0, `no dungeon word in Plain: ${dungeonTexts(steps.map((x) => x.label), "walk").slice(0, 2)}`);
   ok(steps.map((x) => x.id).join(",") === "A,R1,C1R,MERGE", `walk A then option C ends early at the Merge: ${steps.map((x) => x.id)}`);
-  ok(steps[1]!.label === "Turn 1 reaction (Normal) · Email", `reaction steps name turn, version and source: ${steps[1]!.label}`);
+  ok(steps[1]!.label === skinLiteral({ dungeon: "Turn 1 reaction (Normal) · Email", plain: "Turn 1 reaction (Standard) · Email" }), `reaction steps name turn, version and source: ${steps[1]!.label}`);
   const heroic = walkPreview(locked, { approach: "D", counter1: "B", counter2: "A" }, true);
-  ok(heroic.map((x) => x.id).join(",") === "D,R3,C3I,T2C,T2CE,MERGE" && /Heroic/.test(heroic[1]!.label) && /Normal/.test(heroic[3]!.label), "walk on a rerun shows Heroic on Turn 1 only");
+  ok(heroic.map((x) => x.id).join(",") === "D,R3,C3I,T2C,T2CE,MERGE" && new RegExp(skinLiteral({ dungeon: "Heroic", plain: "Harder" })).test(heroic[1]!.label) && new RegExp(skinLiteral({ dungeon: "Normal", plain: "Standard" })).test(heroic[3]!.label), "walk on a rerun shows Heroic on Turn 1 only");
   ok(walkPreview(locked, { approach: "B" }, false).length === 2, "walking stops where a choice is missing");
 }
 

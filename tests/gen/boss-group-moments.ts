@@ -1,5 +1,6 @@
 // Group moments on the shared screen (ticket 09): vote 1 spread, "What will this test next?", the move debrief and the
 // "Paths not taken" walk. Nothing here carries a name.
+// Runs under every Skin.
 import OWNER from "./lib/fixtures/example-raid-escalation-x1.0.json";
 import { importRaid, lockTree, type RaidTree } from "@/lib/raid-tree";
 import { chooseApproach, goTo, newSession, raidNext, startCounter, startMerge } from "@/lib/boss-session";
@@ -7,6 +8,7 @@ import { moveDebrief, nextTestMoment, notTakenWalk, vote1Spread } from "@/lib/bo
 import { blankRoom } from "@/lib/boss-room";
 import type { CountedLoadout, Room, Session } from "@/lib/boss-types";
 import { done, ok, scan } from "./lib/shapes";
+import { skinLiteral } from "./lib/skins";
 
 const locked: RaidTree = lockTree(importRaid(JSON.stringify(OWNER)).tree!, []).tree!;
 const room = (): Room => ({ ...blankRoom(), key: "room-x", type: "raid", title: locked.room.title });
@@ -62,7 +64,7 @@ const vote = (s: Session, picks: [string, string, string][], panel = 0): Session
   const r1 = walk.find((x) => x.id === "R1")!;
   ok(r1.heading.startsWith("Turn 1 · ") && r1.text === locked.reactions.find((x) => x.id === "R1")!.normal, "walk: turn, source and the reaction text");
   ok(r1.options.join("|") === locked.counteractions.filter((c) => c.afterReaction === "R1").map((c) => c.text).join("|"), "walk: the four options the Party would have had");
-  ok(walk.every((x, i) => x.position === `Path ${i + 1} of ${walk.length}`), "walk: position text");
+  ok(walk.every((x, i) => x.position === `${skinLiteral({ dungeon: "Path", plain: "Branch" })} ${i + 1} of ${walk.length}`), "walk: position text");
   ok(notTakenWalk({ ...c1, tree: undefined }).length === 0, "walk: nothing without a tree");
 }
 done("boss-group-moments");

@@ -1,12 +1,13 @@
 // Why text (ticket 05): rule-based reason tags, coverage, matches-picks,
 // the why store in boss-sessions.json, delete paths and the Private export.
+// Runs under every Skin.
 import { tagReason, tagCoverage, matchesPicks, captureWhy, whyView, reasonSummary, sessionsWithWhy } from "@/lib/boss-why";
 import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { fetchSessions, saveSession, deleteSessions, deleteWhyText, SESSIONS_PATH } from "@/lib/boss-store";
 import { privateWorkbook, shareWorkbook } from "@/lib/boss-export";
 import type { RawResponse, Session } from "@/lib/boss-types";
 import * as XLSX from "xlsx";
-import { FORM_INTRO } from "@/lib/boss-content";
+import { formIntro } from "@/lib/boss-content";
 import { DATA_FILES } from "@/lib/features";
 
 let fails = 0, checks = 0;
@@ -115,8 +116,8 @@ const raw = (d: { files: Map<string, string> }) => d.files.get(SESSIONS_PATH) ??
 }
 
 /* ---------- Privacy wording ---------- */
-ok(FORM_INTRO.includes("the manager keeps these answers until they delete them, including the original form responses"), "form privacy wording says answers are kept until deleted");
-ok(!/quarter|days/i.test(FORM_INTRO), "no time-based promise in the form wording");
+ok(formIntro().includes("the manager keeps these answers until they delete them, including the original form responses"), "form privacy wording says answers are kept until deleted");
+ok(!/quarter|days/i.test(formIntro()), "no time-based promise in the form wording");
 ok(DATA_FILES.find((f) => f.name === "boss-sessions.json")?.gestalt === "never", "Gestalt never opens the sessions file");
 ok(DATA_FILES.filter((f) => f.gestalt !== "never").every((f) => !/why lines \(kept/.test(f.holds)), "only the sessions file holds why text");
 

@@ -3,6 +3,8 @@
 // (tests/gen/raid-tree.ts); this spec checks the screens, focus and what is saved.
 import fs from "node:fs";
 import path from "node:path";
+import { says } from "./_boss.mjs";
+export { skins } from "./_boss.mjs";
 
 export const covers = ["src/components/boss/raid-builder.tsx", "src/components/boss/library.tsx", "src/lib/raid-tree.ts", "src/lib/raid-store.ts"];
 
@@ -23,7 +25,8 @@ const typeIn = async (page, loc, text) => { await loc.focus(); await loc.fill(""
 /** Picks a select option without the mouse: focus, then select. */
 const choose = async (loc, value) => { await loc.focus(); await loc.selectOption(value); };
 
-async function fillRoom(app, page, ex) {
+/** `S` is what the screens say on the run's Skin (says(skin)): both Skins' runs share this module. */
+async function fillRoom(app, page, ex, S) {
   await typeIn(page, app.locator("#room-title"), ex.room.title);
   await choose(app.locator("#room-cat"), "customer-escalation");
   for (const p of ["Time", "Conflict"]) { await app.getByRole("checkbox", { name: p }).focus(); await page.keyboard.press("Space"); }
@@ -34,18 +37,19 @@ async function fillRoom(app, page, ex) {
     await choose(app.getByLabel(`Approach ${a.id} domain`), a.domain);
   }
   await choose(app.locator("#room-type"), "raid");
-  await app.getByRole("heading", { name: "Raid tree" }).waitFor({ timeout: 15000 });
+  await app.getByRole("heading", { name: S.raidTree }).waitFor({ timeout: 15000 });
 }
 
 const next = async (app) => { const b = app.getByRole("button", { name: /^Next:/ }); await b.focus(); await b.press("Enter"); };
 
-export async function steps({ step, check, open, state, waitFor, shot, APP, OUT }) {
+export async function steps({ skin, step, check, open, state, waitFor, shot, APP, OUT }) {
+const S = says(skin);
 const ex = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/examples/example-raid-escalation-x1.0.json"), "utf8"));
 
 await step("Raid builder: build the owner's Raid by pickers, fix an error, acknowledge a warning, lock", async () => {
   const r = await openBuilder(open, { width: 1280, height: 900 });
   const { app, page } = r;
-  await fillRoom(app, page, ex);
+  await fillRoom(app, page, ex, S);
   check(await app.getByRole("button", { name: /1\. Approach lines/ }).getAttribute("aria-current") === "step", "guided mode starts at the approach lines");
   const made = new Set();
   const pick = async (label, target) => {
@@ -58,8 +62,8 @@ await step("Raid builder: build the owner's Raid by pickers, fix an error, ackno
   const fillReaction = async (re) => {
     await choose(app.getByLabel(`${re.id} presses`), re.presses);
     await choose(app.getByLabel(`${re.id} arrives as`), re.source);
-    await typeIn(page, app.getByLabel(re.turn === 1 ? `${re.id} Normal (first run)` : `${re.id} reaction`), re.normal);
-    if (re.turn === 1) await typeIn(page, app.getByLabel(`${re.id} Heroic (reruns)`), re.heroic);
+    await typeIn(page, app.getByLabel(re.turn === 1 ? S.normal(re.id) : `${re.id} reaction`), re.normal);
+    if (re.turn === 1) await typeIn(page, app.getByLabel(S.heroic(re.id)), re.heroic);
   };
   for (const re of ex.reactions.filter((x) => x.turn === 1)) await fillReaction(re);
   await next(app);
@@ -73,8 +77,8 @@ await step("Raid builder: build the owner's Raid by pickers, fix an error, ackno
   await next(app);
   for (const c of ex.counteractions.filter((x) => x.turn === 2)) await typeIn(page, app.getByLabel(`${myId(c)} text`), c.text);
   await next(app);
-  await choose(app.getByLabel("Merge arrives as"), ex.merge.source);
-  await typeIn(page, app.getByLabel("Merge text"), ex.merge.text);
+  await choose(app.getByLabel(S.mergeArrives), ex.merge.source);
+  await typeIn(page, app.getByLabel(S.mergeText), ex.merge.text);
   const drawn = await app.getByTestId("raid-canvas").locator("path[data-edge]").evaluateAll((ps) => ps.map((p) => p.dataset.edge));
   const goes = [...ex.approaches.map((a) => `${a.id}->${a.goesTo}`), ...ex.counteractions.map((c) => `${myId(c)}->${c.goesTo}`)];
   check(goes.every((g) => drawn.includes(g)), `the canvas draws every "Goes to" set by the pickers: missing ${goes.filter((g) => !drawn.includes(g))}`);
@@ -96,16 +100,16 @@ await step("Raid builder: build the owner's Raid by pickers, fix an error, ackno
 
   // An error blocks lock; "Go to card" takes focus to the card.
   await app.getByRole("button", { name: /2\. Turn 1 reactions/ }).click();
-  await app.getByLabel("R1 Heroic (reruns)").fill("");
+  await app.getByLabel(S.heroic("R1")).fill("");
   await status.filter({ hasText: "1 error" }).waitFor({ timeout: 5000 });
   check(await lock.isDisabled(), "lock is blocked by an error");
   await app.getByRole("button", { name: /1\. Approach lines/ }).click();
   const row = app.locator("li", { hasText: "heroic-missing" });
   await row.getByRole("button", { name: /Go to the card/ }).click();
-  await app.getByLabel("R1 Heroic (reruns)").waitFor();
+  await app.getByLabel(S.heroic("R1")).waitFor();
   const focused = await app.locator(":focus").getAttribute("id");
   check(focused === "raid-card-reaction-R1", `Go to card opens the stage and focuses the card (${focused})`);
-  await app.getByLabel("R1 Heroic (reruns)").fill(ex.reactions[0].heroic);
+  await app.getByLabel(S.heroic("R1")).fill(ex.reactions[0].heroic);
   await status.filter({ hasText: "No issues" }).waitFor({ timeout: 5000 });
 
   // A warning needs acknowledgment.
@@ -124,7 +128,7 @@ await step("Raid builder: build the owner's Raid by pickers, fix an error, ackno
   check(await app.getByLabel("R1 presses").isDisabled(), "a locked version's cards are frozen");
   await app.getByRole("button", { name: "Edit as a new version" }).click();
   await app.getByText("Version 2 · Draft, not saved").first().waitFor();
-  await app.getByRole("button", { name: "Save Raid tree" }).click();
+  await app.getByRole("button", { name: S.saveRaidTree }).click();
   await waitFor(page, (s) => (JSON.parse(s.files[ROOMS] || "{}").raidTrees ? Object.values(JSON.parse(s.files[ROOMS]).raidTrees)[0].length === 2 : false), "version 2 saved", 15000);
   const h2 = Object.values(JSON.parse((await state(page)).files[ROOMS]).raidTrees)[0];
   check(h2[0].locked && !h2[1].locked && h2[1].version === 2, "editing after lock makes version 2; version 1 stays locked");
@@ -136,10 +140,10 @@ let lp;
 const layout = (width) => async () => {
     if (!lp) {
       lp = await openBuilder(open, { width, height: 900 });
-      await fillRoom(lp.app, lp.page, ex);
+      await fillRoom(lp.app, lp.page, ex, S);
       await lp.app.getByLabel("Approach A goes to", { exact: true }).selectOption("__new__");
       await lp.app.getByRole("button", { name: /^Next:/ }).click();
-      await lp.app.getByLabel("R1 Normal (first run)").waitFor();
+      await lp.app.getByLabel(S.normal("R1")).waitFor();
     }
     const { app, page } = lp;
     await page.setViewportSize({ width, height: 900 });

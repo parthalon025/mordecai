@@ -11,6 +11,7 @@ import { DOMAINS, firstName, type Person } from "@/lib/roster";
 import { formatDate } from "@/lib/development";
 import { CrawlerThinkingMap, useCrawlerMap } from "@/components/boss/thinking-map";
 import { duelPrep } from "@/lib/thinking-map";
+import { W, lw, w } from "@/lib/boss-words";
 
 function useRecord(person: Person): { rec: CrawlerRecord | null; any: boolean } {
   const sessions = useBossSessions();
@@ -30,8 +31,8 @@ export function BossRecordCard({ person }: { person: Person }) {
   const first = firstName(person.name);
   if (!rec.sessions.length)
     return (
-      <Disclosure id="boss-record" private title="Boss Rooms record" icon={<DoorOpen aria-hidden="true" className="size-4 text-primary" />} summary={recordSummary(rec)}>
-        <p className="mt-2 text-sm text-muted-foreground">No Boss Room votes from {first} yet. Their record starts with their first counted vote 2.</p>
+      <Disclosure id="boss-record" private title={W("bossRoomsRecord")} icon={<DoorOpen aria-hidden="true" className="size-4 text-primary" />} summary={recordSummary(rec)}>
+        <p className="mt-2 text-sm text-muted-foreground">No {w("bossRoom")} votes from {first} yet. Their record starts with their first counted {lw("vote2")}.</p>
       </Disclosure>
     );
   const doms = DOMAINS.filter((d) => rec.approaches[d] > 0).sort((a, b) => rec.approaches[b] - rec.approaches[a]);
@@ -41,7 +42,7 @@ export function BossRecordCard({ person }: { person: Person }) {
       private
       title={
         <>
-          Boss Rooms record <span className="font-normal text-muted-foreground">· how {first} reads situations</span>
+          {W("bossRoomsRecord")} <span className="font-normal text-muted-foreground">· how {first} reads situations</span>
         </>
       }
       icon={<DoorOpen aria-hidden="true" className="size-4 text-primary" />}
@@ -51,14 +52,14 @@ export function BossRecordCard({ person }: { person: Person }) {
         {rec.earlyRead && <p className="text-xs text-muted-foreground">Early read: fewer than three Sessions. Look for the pattern before acting on it.</p>}
         <div className="grid gap-4 md:grid-cols-2">
           <div>
-            <h3 className="mb-1 font-semibold">What they pick, compared with the Party</h3>
+            <h3 className="mb-1 font-semibold">What they pick, compared with the {w("party")}</h3>
             <table className="w-full text-left">
-              <caption className="sr-only">Strengths {first} picks, as a share of their points and the Party's points in the same Sessions</caption>
+              <caption className="sr-only">Strengths {first} picks, as a share of their points and the {w("party")}'s points in the same Sessions</caption>
               <thead>
                 <tr className="text-xs text-muted-foreground">
                   <th scope="col" className="py-1 font-medium">Strength</th>
                   <th scope="col" className="py-1 text-right font-medium">{first}</th>
-                  <th scope="col" className="py-1 text-right font-medium">Party</th>
+                  <th scope="col" className="py-1 text-right font-medium">{W("party")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -78,17 +79,17 @@ export function BossRecordCard({ person }: { person: Person }) {
             {rec.brings.length > 0 && (
               <li>
                 <span className="font-medium">Brings: </span>
-                {rec.brings.join(", ")}, more than the Party does. That's the view {first} adds to a discussion.
+                {rec.brings.join(", ")}, more than the {w("party")} does. That's the view {first} adds to a discussion.
               </li>
             )}
             {rec.rarely.length > 0 && (
               <li>
                 <span className="font-medium">Rarely picks: </span>
-                {rec.rarely.join(", ")}, which the Party leans on. Worth checking they see it when it matters.
+                {rec.rarely.join(", ")}, which the {w("party")} leans on. Worth checking they see it when it matters.
               </li>
             )}
             <li>
-              <span className="font-medium">Changed their loadout after the discussion: </span>
+              <span className="font-medium">Changed their {w("loadout")} after the discussion: </span>
               {pct(rec.changed)} {rec.changed.of ? "Sessions" : ""}
             </li>
             {rec.ownTop5.of > 0 && (
@@ -142,12 +143,12 @@ export function BossDuelQuestions({ person }: { person: Person }) {
   const qs = rec ? duelQuestions(rec) : [];
   const seen = duelPrep(map);
   if (!qs.length && !next && !seen.length) return null;
-  if (presenting) return <HiddenPlaceholder label="From Boss Rooms" compact className="mx-4 my-3" />;
+  if (presenting) return <HiddenPlaceholder label={`From ${w("bossRoom", true)}`} compact className="mx-4 my-3" />;
   return (
     <div className="border-t px-4 py-3" data-pdf-exclude>
       <h3 className="mb-1.5 flex items-center gap-1.5 font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">
         <DoorOpen aria-hidden="true" className="size-3.5" />
-        From Boss Rooms
+        From {w("bossRoom", true)}
       </h3>
       <ul className="list-disc space-y-1 pl-5 text-sm">
         {qs.map((q) => (
@@ -156,7 +157,7 @@ export function BossDuelQuestions({ person }: { person: Person }) {
       </ul>
       {next && (
         <p className="mt-2 text-sm" data-testid="duel-next-vignette">
-          <span className="font-medium">Next vignette for {firstName(person.name)}:</span> {next.title}. {next.reason.replace("their", `${firstName(person.name)}'s`)} Picked here by a fixed rule; nothing goes to AI.
+          <span className="font-medium">{W("nextVignette")} for {firstName(person.name)}:</span> {next.title}. {next.reason.replace("their", `${firstName(person.name)}'s`)} Picked here by a fixed rule; nothing goes to AI.
         </p>
       )}
       {seen.length > 0 && (

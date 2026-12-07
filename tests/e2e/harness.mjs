@@ -230,7 +230,7 @@ const spKeyIn = (url) => [...spFiles.keys()].find((k) => { const [site, file] = 
 if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
 // Returning manager by default, already pointed to Microsoft's company file; ?firstRun=1 starts with no
 // settings file, ?beforeCompany=1 with settings from before company files (no location).
-if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.8.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.8.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
 // open(query, { files: { path: text } }) replaces OneDrive files before the app loads (a settings file from an earlier session).
 for (const [k, v] of Object.entries(window.__e2eFiles || {})) put(k, v);
 if (params.get("deep")) {
@@ -514,7 +514,11 @@ export async function startHarness() {
  * Per-spec run: its own results, console errors and browser contexts, so specs can run in parallel.
  * Returns what a spec's `steps()` receives. `only` = "a|b" step-name filter.
  */
-export function createRun(h, spec, only = "") {
+/**
+ * One spec's run. `skin` is the Skin the app starts on ("dungeon" or "plain", from the settings file): a spec
+ * that exports `skins` runs once per Skin, and its Plain run names each step "<step> (Plain)".
+ */
+export function createRun(h, spec, only = "", skin = "dungeon") {
   const results = [], consoleErrors = [], contexts = [];
   let current = "";
   function check(cond, what) {
@@ -551,11 +555,14 @@ export function createRun(h, spec, only = "") {
     const page = await ctx.newPage();
     page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`[${current}] ${m.text().slice(0, 300)}`); });
     page.on("pageerror", (e) => consoleErrors.push(`[${current}] pageerror ${String(e).slice(0, 300)}`));
-    await page.goto(`http://localhost:${h.port}/${query}`);
+    // A Plain run seeds its Skin in the settings file (?skin=plain), so the app starts on it.
+    const q = skin === "dungeon" ? query : query.startsWith("?") ? `?skin=${skin}&${query.slice(1)}` : `?skin=${skin}${query}`;
+    await page.goto(`http://localhost:${h.port}/${q}`);
     const app = page.frameLocator("#app");
     return { ctx, page, app };
   }
   async function step(name, fn) {
+    if (skin !== "dungeon") name = `${name} (${skin[0].toUpperCase()}${skin.slice(1)})`;
     if (only && !only.split("|").some((o) => name.toLowerCase().includes(o.toLowerCase()))) return;
     current = name;
     const t = Date.now();
@@ -570,5 +577,5 @@ export function createRun(h, spec, only = "") {
     }
   }
   const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
-  return { results, consoleErrors, closeAll, api: { step, check, open, go, partyReady, navLabels, state, waitFor, settled, shot, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
+  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, navLabels, state, waitFor, settled, shot, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
 }

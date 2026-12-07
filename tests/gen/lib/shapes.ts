@@ -7,6 +7,7 @@ import type { Knowledge } from "@/lib/knowledge";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PathId } from "@/lib/paths";
 import { foreignWords } from "./company";
+import { dungeonWord } from "./skins";
 
 export const THEMES = Object.keys(THEME_DOMAIN);
 export const SIZES = [0, 1, 2, 3, 5, 8, 16, 40];
@@ -84,6 +85,8 @@ export function scan(o: unknown, where: string, opts: { email?: boolean; skip?: 
     ok(!agreement.test(s), `agreement ${where}: "${s}"`);
     ok(!bad.test(s), `${where}: "${s}"`);
     ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: "${s}"`);
+    // An id ("raid", "counter-1") is no word on screen.
+    if (!/^[a-z0-9:_-]+$/.test(s)) ok(!dungeonWord(s), `a dungeon word (${dungeonWord(s)}) in Plain, in ${where}: "${s}"`);
     return;
   }
   if (typeof o === "number") return ok(Number.isFinite(o), `${where}: number ${o}`);

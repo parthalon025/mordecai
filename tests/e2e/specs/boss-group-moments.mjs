@@ -2,27 +2,29 @@
 // before the round robin, the move debrief and "What will this test next?" before the reaction, and the
 // "Paths not taken" walk in the after-action review. No names on any of them. What each moment holds (shares, order,
 // prompts, paths) is checked in tests/gen/boss-group-moments.ts and boss-session-view.ts; this spec checks the screens.
-import { frameText, VOTERS, V1, V2, vote } from "./_boss.mjs";
+import { frameText, VOTERS, V1, V2, vote, says } from "./_boss.mjs";
+export { skins } from "./_boss.mjs";
 
 export const covers = ["src/lib/boss-session-view.ts", "src/components/boss/raid-live.tsx", "src/pages/boss-session.tsx"];
 
 const SESSIONS = "/Team Strengths Tracker/boss-sessions.json";
 const NAMES = /avery|priya|marcus|elena|jordan|okafor|taylor|riley|contoso/i;
 
-export async function steps({ step, check, open, waitFor, shot }) {
+export async function steps({ skin, step, check, open, waitFor, shot }) {
+const S = says(skin);
 const sizes = async (page, name) => { for (const w of [390, 900, 1280]) { await page.setViewportSize({ width: w, height: 900 }); await shot(page, `${name}-${w}`); } };
 const noNames = async (page, where) => check(!NAMES.test(await frameText(page)), `${where}: the shared screen shows no names`);
 const vote1 = async (app, page, whys) => {
-  await app.getByRole("button", { name: "Open vote 1" }).click();
+  await app.getByRole("button", { name: S.openVote1 }).click();
   for (let i = 0; i < 8; i++) await vote(page, VOTERS[i], V1[i], whys[i], 2, "A");
-  await app.getByText("8 of 8 loadouts locked in").waitFor({ timeout: 30000 });
-  await app.getByRole("button", { name: /Close vote 1/ }).click();
+  await app.getByText(S.locked(8, 8)).waitFor({ timeout: 30000 });
+  await app.getByRole("button", { name: S.closeVote1 }).click();
 };
 const vote2 = async (app, page, most) => {
   await app.getByRole("button", { name: "Discussion" }).click();
-  await app.getByRole("button", { name: "Open vote 2" }).click();
+  await app.getByRole("button", { name: S.openVote2 }).click();
   for (let i = 0; i < 8; i++) await vote(page, VOTERS[i], V2[i], "w2", 2, most);
-  await app.getByText("8 of 8 loadouts locked in").waitFor({ timeout: 30000 });
+  await app.getByText(S.locked(8, 8)).waitFor({ timeout: 30000 });
   await app.getByRole("button", { name: "Close voting and reveal" }).click();
 };
 // The reveal counts down #3, #2, #1 on the manager's clicks, then shows the full result.
@@ -44,7 +46,7 @@ await step("Group moments: vote 1 spread and a random speaking order before the 
   await app.getByRole("button", { name: /Start: silent read/ }).click();
   await waitFor(page, (s) => /approachOrder/.test(s.files[SESSIONS] || ""), "session saved", 15000);
   await vote1(app, page, WHYS);
-  await app.getByRole("heading", { name: "Vote 1 spread: every first read, no names" }).waitFor({ timeout: 20000 });
+  await app.getByRole("heading", { name: S.vote1Spread }).waitFor({ timeout: 20000 });
   const spread = await app.locator('section[aria-labelledby="spread"]').innerText();
   check(/\d+%/.test(spread) && /Most picked: .*\(\d+ picks?\)/.test(spread), `the spread shows domain shares and pick counts: ${spread.replace(/\n/g, " ").slice(0, 160)}`);
   const lines = await app.getByRole("list", { name: "Speaking order" }).locator("li").allInnerTexts();
@@ -68,7 +70,7 @@ await step("Group moments: the move debrief and What will this test next before 
 await step("Group moments: Turn 1 debrief, then Paths not taken walked one branch at a time", async () => {
   const { app, page } = r;
   await app.getByRole("button", { name: "Release the reaction" }).click({ timeout: 20000 });
-  await app.getByRole("heading", { name: /The boss reacts/ }).waitFor({ timeout: 15000 });
+  await app.getByRole("heading", { name: /The situation reacts/ }).waitFor({ timeout: 15000 });
   await vote1(app, page, WHYS);
   // The list fills as the closed vote is read: wait for the eighth line, not a snapshot count.
   const turn1 = await app.getByRole("list", { name: "Speaking order" }).locator("li").nth(7).waitFor({ timeout: 20000 }).then(() => true, () => false);
@@ -77,17 +79,17 @@ await step("Group moments: Turn 1 debrief, then Paths not taken walked one branc
   await countdown(app);
   await app.getByRole("heading", { name: "Debrief: Turn 1" }).waitFor({ timeout: 30000 });
   await noNames(page, "Turn 1 debrief");
-  await app.getByRole("button", { name: /End the Raid early: go to the Merge|Go to the merge phase/ }).click({ timeout: 20000 });
+  await app.getByRole("button", { name: S.endOrMerge }).click({ timeout: 20000 });
   await app.getByRole("button", { name: /After-action review/ }).click({ timeout: 15000 });
   const walk = app.locator('section[aria-labelledby="not-taken"]');
-  await walk.getByRole("heading", { name: "Paths not taken" }).waitFor({ timeout: 15000 });
+  await walk.getByRole("heading", { name: S.pathsNotTaken }).waitFor({ timeout: 15000 });
   const first = await walk.innerText();
-  const total = Number((first.match(/Path 1 of (\d+)/) || [])[1]);
+  const total = Number((first.match(new RegExp(`${S.position} 1 of (\\d+)`)) || [])[1]);
   check(total > 1, `the walk starts at Path 1 of ${total}`);
   check(await walk.getByRole("button", { name: "Previous path" }).isDisabled(), "Previous path is off at the first path");
   await walk.getByRole("button", { name: "Next path" }).focus();
   await page.keyboard.press("Enter");
-  await walk.getByText(`Path 2 of ${total}`).waitFor({ timeout: 10000 });
+  await walk.getByText(`${S.position} 2 of ${total}`).waitFor({ timeout: 10000 });
   check(true, "Next path moves the walk by keyboard");
   await noNames(page, "Paths not taken");
   await sizes(page, "group-not-taken");

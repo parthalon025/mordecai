@@ -3,7 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { testDay } from "../harness.mjs";
-import { VOTERS, V1, V2, MOSTS } from "./_boss.mjs";
+import { VOTERS, V1, V2, MOSTS, says } from "./_boss.mjs";
+export { skins } from "./_boss.mjs";
 
 export const covers = [
   "src/lib/party-read.ts",
@@ -72,7 +73,8 @@ async function catchClipboard(page) {
 const copied = async (page) => (await Promise.all(page.frames().map((f) => f.evaluate(() => window.__copied || []).catch(() => [])))).flat();
 const leaks = (text) => [...NAMES, ...NAMES.map((n) => n.split(" ")[1]), WHY, DEBRIEF, "@contoso.com", ID].filter((x) => text.includes(x));
 
-export async function steps({ step, check, open, state, waitFor, shot, OUT, APP }) {
+export async function steps({ skin, step, check, open, state, waitFor, shot, OUT, APP }) {
+const S = says(skin);
 const ex = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/examples/example-raid-escalation-x1.0.json"), "utf8"));
 let r;
 
@@ -80,9 +82,9 @@ await step("Party read: Export Party read saves a totals-only packet with no nam
   r = await openSession(open, `boss/${ID}`);
   if (!r) r = await openSession(open, `boss/${ID}`);
   const { app, page } = r;
-  const panel = app.getByRole("region", { name: "Party read and next vignette" });
+  const panel = app.getByRole("region", { name: S.partyRead });
   await panel.waitFor({ timeout: 45000 });
-  const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 20000 }), panel.getByRole("button", { name: "Export Party read" }).click()]);
+  const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 20000 }), panel.getByRole("button", { name: S.exportPartyRead }).click()]);
   const f = path.join(OUT, "party-read-e2e.json");
   await dl.saveAs(f);
   const text = fs.readFileSync(f, "utf8");
@@ -97,11 +99,11 @@ await step("Party read: Export Party read saves a totals-only packet with no nam
 await step("Party read: Draft next vignette copies the x1.1 brief with the packet, the Raid rules and the schema", async () => {
   if (!r) r = await openSession(open, `boss/${ID}`);
   const { app, page } = r;
-  const panel = app.getByRole("region", { name: "Party read and next vignette" });
+  const panel = app.getByRole("region", { name: S.partyRead });
   await catchClipboard(page);
-  await panel.getByLabel("Category for the next vignette").selectOption("people-and-growth");
-  await panel.getByRole("button", { name: "Draft next vignette" }).click();
-  await panel.getByRole("status").filter({ hasText: "The next vignette brief" }).waitFor({ timeout: 5000 });
+  await panel.getByLabel(S.nextCategory).selectOption("people-and-growth");
+  await panel.getByRole("button", { name: S.draftNext }).click();
+  await panel.getByRole("status").filter({ hasText: S.nextBrief }).waitFor({ timeout: 5000 });
   const b = (await copied(page)).at(-1) || "";
   check(b.includes('"format": "mordecai.partyread/1"') && b.includes("People and growth"), "the copied brief carries the packet and the picked category");
   check(leaks(b).length === 0, `no names or text in the brief: ${leaks(b)}`);
@@ -110,24 +112,24 @@ await step("Party read: Draft next vignette copies the x1.1 brief with the packe
 await step("Party read: marking the anchor room stops Draft next vignette while it is due", async () => {
   if (!r) r = await openSession(open, `boss/${ID}`);
   const { app, page } = r;
-  const panel = app.getByRole("region", { name: "Party read and next vignette" });
-  await panel.getByRole("checkbox", { name: /anchor room/ }).click();
+  const panel = app.getByRole("region", { name: S.partyRead });
+  await panel.getByRole("checkbox", { name: S.anchor }).click();
   await waitFor(page, (s) => /"anchors":\{"":"room-raid-e2e"\}/.test((s.files[SETTINGS] || "").replace(/\s/g, "")), "anchor saved", 15000);
-  await panel.getByText("The quarterly anchor room is due.").waitFor({ timeout: 10000 });
-  check(await panel.getByRole("button", { name: "Draft next vignette" }).isDisabled(), "drafting is off while the anchor (played 120 days ago) is due");
-  await panel.getByRole("checkbox", { name: /anchor room/ }).click();
-  await panel.getByText("The quarterly anchor room is due.").waitFor({ state: "detached", timeout: 10000 });
-  check(await panel.getByRole("button", { name: "Draft next vignette" }).isEnabled(), "unmarking turns drafting back on");
+  await panel.getByText(S.anchorDue).waitFor({ timeout: 10000 });
+  check(await panel.getByRole("button", { name: S.draftNext }).isDisabled(), "drafting is off while the anchor (played 120 days ago) is due");
+  await panel.getByRole("checkbox", { name: S.anchor }).click();
+  await panel.getByText(S.anchorDue).waitFor({ state: "detached", timeout: 10000 });
+  check(await panel.getByRole("button", { name: S.draftNext }).isEnabled(), "unmarking turns drafting back on");
 });
 
 await step("Party read: a pasted next vignette arrives as an unlocked draft Raid in the Library", async () => {
   if (!r) r = await openSession(open, `boss/${ID}`);
   const { app, page } = r;
-  const panel = app.getByRole("region", { name: "Party read and next vignette" });
+  const panel = app.getByRole("region", { name: S.partyRead });
   const next = { ...ex, room: { ...ex.room, title: "Next vignette from the Party read" } };
-  await panel.getByLabel("Paste the next vignette").fill("```json\n" + JSON.stringify(next, null, 2) + "\n```");
+  await panel.getByLabel(S.pasteNext).fill("```json\n" + JSON.stringify(next, null, 2) + "\n```");
   await panel.getByRole("button", { name: "Check and add draft" }).click();
-  await panel.getByRole("status").filter({ hasText: "arrived as a draft Raid" }).waitFor({ timeout: 15000 });
+  await panel.getByRole("status").filter({ hasText: S.arrivedDraft }).waitFor({ timeout: 15000 });
   const f = JSON.parse((await state(page)).files[ROOMS]);
   const room = f.rooms.find((x) => x.title === "Next vignette from the Party read");
   const trees = room && f.raidTrees?.[room.key];
@@ -138,14 +140,14 @@ await step("Party read: a pasted next vignette arrives as an unlocked draft Raid
 await step("Party read: the panel works at 390 and 900 px with keyboard labels", async () => {
   // One page, resized.
   const s = await openSession(open, `boss/${ID}`, { width: 390, height: 900 });
-  const panel = s.app.getByRole("region", { name: "Party read and next vignette" });
+  const panel = s.app.getByRole("region", { name: S.partyRead });
   await panel.waitFor({ timeout: 45000 });
   for (const w of [390, 900]) {
     await s.page.setViewportSize({ width: w, height: 900 });
     const over = await s.page.frame({ url: /\/v1\/dev\// }).evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     check(!over, `no sideways scroll at ${w} px`);
-    await panel.getByRole("button", { name: "Export Party read" }).focus();
-    check(await panel.getByRole("button", { name: "Export Party read" }).evaluate((e) => e === document.activeElement), `Export Party read takes keyboard focus at ${w} px`);
+    await panel.getByRole("button", { name: S.exportPartyRead }).focus();
+    check(await panel.getByRole("button", { name: S.exportPartyRead }).evaluate((e) => e === document.activeElement), `Export Party read takes keyboard focus at ${w} px`);
     await shot(s.page, `party-read-${w}`);
   }
   await s.ctx.close();
@@ -158,7 +160,7 @@ await step("Duel prep: suggests a Crawler's next vignette from the library by a 
   const next = app.getByTestId("duel-next-vignette");
   await next.waitFor({ timeout: 45000 });
   const t = await next.innerText();
-  check(/Next vignette for Avery:/.test(t) && /nothing goes to AI/.test(t), `the local pick is shown: ${t}`);
+  check(S.duelNext.test(t) && /nothing goes to AI/.test(t), `the local pick is shown: ${t}`);
   const st = await state(page);
   check(!st.agent.length, "no AI call made");
   await shot(page, "party-read-duel-prep");

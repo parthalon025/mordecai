@@ -1,5 +1,6 @@
 import { MERGE, walk, type RaidTree } from "@/lib/raid-tree";
 import type { ApproachId } from "@/lib/boss-types";
+import { W, glossed } from "@/lib/boss-words";
 
 // The Raid canvas: where every card, decision point (diamond) and line sits,
 // left to right (Room → Approach vote → Approaches → Turn 1 reactions →
@@ -36,7 +37,8 @@ export interface CanvasEdge {
 
 export interface CanvasLayout { nodes: CanvasNode[]; edges: CanvasEdge[]; width: number; height: number }
 
-export const CANVAS_COLUMNS = ["Room", "Approach vote", "Approaches", "Turn 1 reactions", "Counteraction vote", "Turn 1 options", "Turn 2 reactions", "Counteraction vote", "Turn 2 options", "Merge"] as const;
+/** The picture's columns, left to right; the last in the Skin's word. */
+export const canvasColumns = () => ["Room", "Approach vote", "Approaches", "Turn 1 reactions", "Counteraction vote", "Turn 1 options", "Turn 2 reactions", "Counteraction vote", "Turn 2 options", W("merge")];
 /** Below this width the tree stacks vertically (spec: about 900 px). */
 export const STACK_BELOW_PX = 900;
 export const CARD_W = 168;
@@ -125,9 +127,9 @@ export function canvasLayout(tree: RaidTree, lit?: Set<string>): CanvasLayout {
   place([vote("approach", 1, mid)]);
   place([card("room", "room", 0, "Room", tree.room.title, mid)]);
   const all = [...nodes.values()].map((n) => n.y + n.h / 2);
-  place([card(MERGE, "merge", 9, "Merge", tree.merge.text, (Math.min(...all) + Math.max(...all)) / 2)]);
+  place([card(MERGE, "merge", 9, W("merge"), tree.merge.text, (Math.min(...all) + Math.max(...all)) / 2)]);
 
-  const colW = CANVAS_COLUMNS.map((_, i) => ([1, 4, 7].includes(i) ? DIAMOND : CARD_W));
+  const colW = canvasColumns().map((_, i) => ([1, 4, 7].includes(i) ? DIAMOND : CARD_W));
   const colX = colW.map((_, i) => PAD + colW.slice(0, i).reduce((a, b) => a + b + GAP_X, 0));
   const top = Math.min(...[...nodes.values()].map((n) => n.y));
   const out: CanvasNode[] = [...nodes.values()].map((n) => ({
@@ -194,13 +196,13 @@ export function stackTree(tree: RaidTree): StackNode[] {
     return { id, kind: "reaction", label: id, text: r.normal, children: [{ id: voteId(id), kind: "vote", label: "Decision point: Counteraction vote", text: "", children: options }] };
   };
   const target = (to: string): StackNode[] => {
-    if (to === MERGE) return [{ id: MERGE, kind: "merge", label: "Merge", text: tree.merge.text, children: [], sharedWith: MERGE }];
+    if (to === MERGE) return [{ id: MERGE, kind: "merge", label: W("merge"), text: tree.merge.text, children: [], sharedWith: MERGE }];
     const n = reaction(to);
     return n ? [n] : [];
   };
   const approaches = tree.approaches.map((a): StackNode => ({ id: a.id, kind: "approach", label: `Approach ${a.id}`, text: a.text, children: target(a.goesTo) }));
   const roots: StackNode[] = [{ id: "room", kind: "room", label: "Room", text: tree.room.title, children: [{ id: APPROACH_VOTE, kind: "vote", label: "Decision point: Approach vote", text: "", children: approaches }] }];
   for (const r of tree.reactions) if (!shown.has(r.id)) roots.push({ ...reaction(r.id)!, label: `${r.id} (not reached)` });
-  roots.push({ id: MERGE, kind: "merge", label: "Merge (shared sequel)", text: tree.merge.text, children: [] });
+  roots.push({ id: MERGE, kind: "merge", label: glossed("merge", "shared sequel"), text: tree.merge.text, children: [] });
   return roots;
 }

@@ -1,5 +1,6 @@
 // Party statistics at its public seam: every voter floor, agreement band, blind-spot, pace,
 // median and confidence rule. Expected values are worked by hand from the spec, not recomputed.
+// Runs under every Skin.
 import { agreementBand, bandFor, readableBands, blindSpots, certaintyMedian, confidence, earlyRead, fewVoters, matchupReady, medianHalfUp, paceBand } from "@/lib/party-stats";
 import { DOMAINS, DOMAIN_THEMES } from "@/lib/roster";
 

@@ -28,6 +28,19 @@
     {
       "word": "thinks",
       "use": "reads situations"
+    },
+    {
+      "word": "boss|bosses|raids?|loadouts?|bestiary|bestiaries|matchups?|party|parties|crawlers?|guilds?|quests?|alliances?|duels?|battles?|battle kit|loot|the system|encounters|campaigns?|adventure log|character sheets?|first reads?|settled views?|paths not taken|path fit|anchor rooms?|vignettes?|tree pictures?|approach rounds?|vote [12]|heroic|dungeon|load risks?",
+      "use": "the Skin's word, word(term) from src/lib/skin.ts (Boss Rooms area: game words come from the Skin)",
+      "labels": true,
+      "in": ["src/components/boss/", "src/pages/boss-", "src/pages/encounters.tsx", "src/lib/boss-", "src/lib/raid-", "src/lib/thinking-map.ts", "src/lib/party-read.ts", "src/lib/party-stats.ts", "src/lib/vote-source.ts"]
+    },
+    {
+      "word": "Merges?|Normal|Stretch",
+      "case": true,
+      "labels": true,
+      "use": "the Skin's word, word(\"merge\"), word(\"normal\") or word(\"stretch\") (Boss Rooms area: game words come from the Skin)",
+      "in": ["src/components/boss/", "src/pages/boss-", "src/pages/encounters.tsx", "src/lib/boss-", "src/lib/raid-", "src/lib/thinking-map.ts", "src/lib/party-read.ts", "src/lib/party-stats.ts", "src/lib/vote-source.ts"]
     }
   ],
   "allow": [
@@ -36,6 +49,11 @@
     "Team Strengths Tracker",
     "Team Strengths Explorer",
     "[\\w/-]*team[\\w-]*\\.(json|csv|xlsx|md)",
+    "[\\w/-]*(boss|raid|party)[\\w-]*\\.(json|csv|xlsx|md)",
+    "/Boss Rooms votes\\.xlsx",
+    "^/[\\w./?=&#-]*$",
+    "^#[\\w-]+$",
+    "^\\]\\.[\\w.]+$",
     "^[\\w./-]+$",
     "teams\\.microsoft\\.com",
     "\\bin Teams\\b"

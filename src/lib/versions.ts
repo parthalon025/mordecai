@@ -43,6 +43,11 @@ export const RELEASES: Release[] = [
         text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and Dungeon extras step aside. Your choice is saved with your settings, so it follows you to every device.",
         to: "/",
       },
+      {
+        title: "Work scenarios in Plain",
+        text: "In Plain, scenario voting speaks everyday words from setup to review: top-3 votes, the first and second vote, wargames with a shared sequel, the org's role evidence, strengths demand and the scenario record. Saved Sessions, your forms and lists, and exported files keep their names, so nothing needs setting up again when you switch Skins.",
+        to: "/encounters?tab=boss",
+      },
     ],
   },
   {

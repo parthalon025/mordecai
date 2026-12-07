@@ -1,5 +1,6 @@
 // Session flow at the view seam: what happens now at every step, for Single rooms, tree Raids and v1.5.0 plan Raids,
 // with Presenting on and off. Expected values are literals from the spec, not recomputed.
+// Runs under every Skin.
 import OWNER from "./lib/fixtures/example-raid-escalation-x1.0.json";
 import { sessionFlow, openSessionCount, sessionLinkLabel, anyRevealed, type FlowInput } from "@/lib/boss-session-view";
 import { STARTER_ROOMS } from "@/lib/boss-content";
@@ -9,6 +10,7 @@ import { blankRoom } from "@/lib/boss-room";
 import type { ApproachResult } from "@/lib/boss-engine";
 import type { ApproachId, Room, Session, SessionStatus } from "@/lib/boss-types";
 import { done, ok } from "./lib/shapes";
+import { skinLiteral, dungeonTexts } from "./lib/skins";
 
 const locked: RaidTree = lockTree(importRaid(JSON.stringify(OWNER)).tree!, []).tree!;
 const settings = { wantToLead: true, approachRound: true, managerVotes: false, excludeManager: true };
@@ -42,6 +44,13 @@ const at = (s: Session, st: SessionStatus) => goTo(s, st, "2026-10-29T09:00:00Z"
 const LIVE: SessionStatus[] = ["read", "vote1", "roundrobin", "discussion", "vote2", "revealed"];
 const ALL: SessionStatus[] = ["draft", "panel", ...LIVE, "merge", "review", "closed"];
 
+
+/** The words these checks expect, per Skin: literal, from the Skin word lists. */
+const T = skinLiteral({
+  dungeon: { vote1: "Vote 1", vote2: "Vote 2", room: "Boss Room", raid: "Raid", earlyEnd: "End the Raid early: go to the Merge", toMerge: "Go to the merge phase" },
+  plain: { vote1: "First vote", vote2: "Second vote", room: "Work scenario", raid: "Wargame", earlyEnd: "End the wargame early: go to the shared sequel", toMerge: "Go to the shared sequel phase" },
+});
+
 /* ---------- Every step × Presenting × room kind ---------- */
 for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tree]] as const)
   for (const status of ALL)
@@ -49,6 +58,7 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
       const s = at(base, status);
       const f = sessionFlow(s, input({ presenting }));
       const tag = `[${kind} ${status} presenting:${presenting}]`;
+      ok(dungeonTexts({ kicker: f.kicker, steps: f.steps, stepLabel: f.stepLabel, actions: f.actions }, "flow").length === 0, `no dungeon word in Plain: ${dungeonTexts({ kicker: f.kicker, steps: f.steps, stepLabel: f.stepLabel, actions: f.actions }, "flow").slice(0, 2)}`);
       ok(f.step === status, `step${tag}`);
       ok(f.steps.filter((x) => x.current).length === (LIVE.includes(status) ? 1 : 0), `one current step on the bar${tag}`);
       ok(f.presentingOn === !["draft", "panel", "closed"].includes(status), `Presenting turns on during a live step${tag}`);
@@ -76,10 +86,10 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
 /* ---------- Advance labels, in order ---------- */
 {
   const want: [SessionStatus, string, SessionStatus][] = [
-    ["read", "Open vote 1", "vote1"],
-    ["vote1", "Close vote 1: round robin", "roundrobin"],
+    ["read", `Open ${T.vote1.toLowerCase()}`, "vote1"],
+    ["vote1", `Close ${T.vote1.toLowerCase()}: round robin`, "roundrobin"],
     ["roundrobin", "Discussion", "discussion"],
-    ["discussion", "Open vote 2", "vote2"],
+    ["discussion", `Open ${T.vote2.toLowerCase()}`, "vote2"],
   ];
   for (const [from, label, to] of want) {
     const a = sessionFlow(at(single, from), input()).actions.advance;
@@ -92,12 +102,12 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
 
 /* ---------- Labels ---------- */
 {
-  ok(sessionFlow(single, input()).kicker.startsWith("Boss Room · ") && !sessionFlow(single, input()).kicker.includes("Raid") && sessionFlow(single, input()).kicker.endsWith(" · The Q-Squad"), "Single kicker");
-  ok(sessionFlow(tree, input()).kicker.startsWith("Boss Room · Raid · "), "Raid kicker");
+  ok(sessionFlow(single, input()).kicker.startsWith(`${T.room} · `) && !sessionFlow(single, input()).kicker.includes(T.raid) && sessionFlow(single, input()).kicker.endsWith(" · The Q-Squad"), "Single kicker");
+  ok(sessionFlow(tree, input()).kicker.startsWith(`${T.room} · ${T.raid} · `), "Raid kicker");
   const bar = sessionFlow(at(single, "discussion"), input()).steps;
-  ok(bar.map((x) => x.label).join("|") === "Read|Vote 1|Round robin|Discussion|Vote 2|Reveal", "step bar labels");
+  ok(bar.map((x) => x.label).join("|") === `Read|${T.vote1}|Round robin|Discussion|${T.vote2}|Reveal`, "step bar labels");
   ok(bar.map((x) => (x.current ? "c" : x.done ? "d" : "t")).join("") === "dddctt", "step bar state");
-  ok(sessionFlow(at(single, "vote1"), input()).stepLabel === "Vote 1" && sessionFlow(single, input()).stepLabel === "Step", "clock label");
+  ok(sessionFlow(at(single, "vote1"), input()).stepLabel === T.vote1 && sessionFlow(single, input()).stepLabel === "Step", "clock label");
 }
 
 /* ---------- Draft: start and the panel vote ---------- */
@@ -140,7 +150,7 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
   const c1 = at(startCounter(chooseApproach(tree, "B", false), false, "2026-10-29T10:00:00Z"), "revealed");
   const t1 = sessionFlow(c1, input({ approaches: res(["B"]) }));
   ok(t1.actions.releaseReaction === null, "counter move: no release");
-  ok(t1.actions.playTurn2?.disabled === false && t1.actions.merge?.label === "End the Raid early: go to the Merge" && t1.actions.merge.disabled === false, "Turn 1 → Turn 2 offered, early end labelled");
+  ok(t1.actions.playTurn2?.disabled === false && t1.actions.merge?.label === T.earlyEnd && t1.actions.merge.disabled === false, "Turn 1 → Turn 2 offered, early end labelled");
   const t2 = t1.actions.playTurn2!.next();
   ok(t2.currentMove === "counter-2", "Play turn 2 opens Turn 2");
   const early = t1.actions.merge!.next();
@@ -151,11 +161,11 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
 
   // Turn 1 option A goes straight to the Merge: no Turn 2, not "early".
   const toMerge = sessionFlow(c1, input({ approaches: res(["A"]) }));
-  ok(toMerge.actions.playTurn2 === null && toMerge.actions.merge?.label === "Go to the merge phase", "a Turn 1 option to the Merge: no Turn 2");
+  ok(toMerge.actions.playTurn2 === null && toMerge.actions.merge?.label === T.toMerge, "a Turn 1 option to the Merge: no Turn 2");
   // Turn 2: one version, no further Turn, no "early".
   const c2 = at(startCounter(chooseApproach(c1, "B", false), false, "2026-10-29T10:20:00Z"), "revealed");
   const f2 = sessionFlow(c2, input({ approaches: res(["A"]) }));
-  ok(f2.actions.playTurn2 === null && f2.actions.merge?.label === "Go to the merge phase" && f2.actions.merge.disabled === false, "Turn 2: only the Merge");
+  ok(f2.actions.playTurn2 === null && f2.actions.merge?.label === T.toMerge && f2.actions.merge.disabled === false, "Turn 2: only the Merge");
   ok(f2.actions.merge!.next().moves.find((m) => m.type === "merge") !== undefined, "Turn 2 → Merge");
   ok(sessionFlow(c2, input({ approaches: res(["A", "B"]) })).actions.merge?.disabled === true, "Turn 2 tie: Merge waits for the leader");
   ok(f2.panels.moveMoments?.next === null && f2.panels.moveMoments.debrief?.heading === "Debrief: Turn 2", "Turn 2: debrief, no next-test moment");
@@ -195,7 +205,7 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
   ok(c1.currentMove === "counter-1", "plan Raid opens Turn 1");
   {
     const t1 = sessionFlow(c1, input({ approaches: res(["A", "B"]) }));
-    ok(t1.actions.playTurn2?.disabled === true && t1.actions.merge?.label === "Go to the merge phase" && t1.actions.merge.disabled === false, "plan Turn 1: Turn 2 waits for a pick, the Merge doesn't");
+    ok(t1.actions.playTurn2?.disabled === true && t1.actions.merge?.label === T.toMerge && t1.actions.merge.disabled === false, "plan Turn 1: Turn 2 waits for a pick, the Merge doesn't");
     const t1b = sessionFlow(c1, input());
     ok(t1b.actions.playTurn2?.disabled === false, "plan Turn 1: Play turn 2");
     ok(t1b.actions.merge!.next().moves.some((m) => m.type === "merge"), "plan Turn 1: Merge");

@@ -3,6 +3,8 @@
 // the canvas draws them on screen.
 import fs from "node:fs";
 import path from "node:path";
+import { says } from "./_boss.mjs";
+export { skins } from "./_boss.mjs";
 
 export const covers = ["src/components/boss/raid-canvas.tsx", "src/lib/raid-canvas.ts", "src/components/boss/raid-builder.tsx"];
 
@@ -21,7 +23,8 @@ const typeIn = async (page, loc, text) => { await loc.focus(); await loc.fill(""
 /** Picks a select option without the mouse: focus, then choose by keyboard-equivalent selection. */
 const choose = async (loc, value) => { await loc.focus(); await loc.selectOption(value); };
 
-async function fillRoom(app, page, ex) {
+/** `S` is what the screens say on the run's Skin (says(skin)): both Skins' runs share this module. */
+async function fillRoom(app, page, ex, S) {
   await typeIn(page, app.locator("#room-title"), ex.room.title);
   await choose(app.locator("#room-cat"), "customer-escalation");
   for (const p of ["Time", "Conflict"]) { await app.getByRole("checkbox", { name: p }).focus(); await page.keyboard.press("Space"); }
@@ -32,18 +35,19 @@ async function fillRoom(app, page, ex) {
     await choose(app.getByLabel(`Approach ${a.id} domain`), a.domain);
   }
   await choose(app.locator("#room-type"), "raid");
-  await app.getByRole("heading", { name: "Raid tree" }).waitFor({ timeout: 15000 });
+  await app.getByRole("heading", { name: S.raidTree }).waitFor({ timeout: 15000 });
 }
 
 const canvas = (app) => app.getByTestId("raid-canvas");
 const lines = (app) => canvas(app).locator("path[data-edge]");
 
-export async function steps({ step, check, open, shot, APP, OUT }) {
+export async function steps({ skin, step, check, open, shot, APP, OUT }) {
+const S = says(skin);
 const ex = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/examples/example-raid-escalation-x1.0.json"), "utf8"));
 
 await step("Raid canvas: drag a line from Approach A's dot to R2 sets the Goes to picker", async () => {
   const { app, page } = await openBuilder(open, { width: 1280, height: 900 });
-  await fillRoom(app, page, ex);
+  await fillRoom(app, page, ex, S);
   check((await canvas(app).getAttribute("data-layout")) === "canvas", "1280 px shows the left-to-right canvas");
   await app.getByLabel("Approach A goes to", { exact: true }).selectOption("__new__");
   await app.getByLabel("Approach B goes to", { exact: true }).selectOption("__new__");
@@ -70,9 +74,9 @@ await step("Raid canvas: drag a line from Approach A's dot to R2 sets the Goes t
 
 await step("Raid canvas: screen-reader names and the picker alternative", async () => {
   const { app, page } = await openBuilder(open, { width: 1280, height: 900 });
-  await fillRoom(app, page, ex);
+  await fillRoom(app, page, ex, S);
   await choose(app.getByLabel("Approach A goes to", { exact: true }), "__new__");
-  const pic = app.getByRole("group", { name: "Raid tree picture" });
+  const pic = app.getByRole("group", { name: S.treePicture });
   check(await pic.isVisible(), "the canvas is a named group");
   check(/Goes to pickers/.test(await pic.getAttribute("aria-describedby").then((id) => app.locator(`#${id}`).innerText())), "its description points keyboard and screen-reader users to the pickers");
   check((await canvas(app).locator('[data-dot][aria-hidden="true"]').count()) === (await canvas(app).locator("[data-dot]").count()), "drag dots are hidden from screen readers (the pickers set the same lines)");
@@ -86,7 +90,7 @@ let lp;
 const layout = (width) => async () => {
   if (!lp) {
     lp = await openBuilder(open, { width, height: 900 });
-    await fillRoom(lp.app, lp.page, ex);
+    await fillRoom(lp.app, lp.page, ex, S);
     await choose(lp.app.getByLabel("Approach A goes to", { exact: true }), "__new__");
     await choose(lp.app.getByLabel("Approach B goes to", { exact: true }), "__new__");
     await choose(lp.app.getByLabel("Approach C goes to", { exact: true }), "R2");
@@ -97,10 +101,10 @@ const layout = (width) => async () => {
   const stacked = (await canvas(app).getAttribute("data-layout")) === "stacked";
   check(stacked === width < 900, `${width} px is ${width < 900 ? "stacked" : "the canvas"}`);
   if (stacked) {
-    const branches = canvas(app).getByRole("list", { name: "Raid tree branches" });
+    const branches = canvas(app).getByRole("list", { name: S.treeBranches });
     check((await branches.locator('[data-node="A"]').count()) === 1, "each approach is a branch");
     check((await branches.getByText("(shared, shown above)").count()) >= 1, "a shared reaction is a reference, not a copy");
-    check((await branches.getByText("Merge (shared sequel)").count()) >= 1, "the Merge is named as the shared sequel");
+    check((await branches.getByText(S.mergeShared).count()) >= 1, "the Merge is named as the shared sequel");
     const s = branches.locator('[data-node="A"] > details > summary');
     const d = branches.locator('[data-node="A"] > details');
     const isOpen = () => d.evaluate((x) => x.open);

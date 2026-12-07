@@ -1,4 +1,5 @@
 // Boss session view model across rooms (Single and Raid), steps, group sizes 0/1/many, votes and held responses.
+// Runs under every Skin.
 import * as V from "@/lib/boss-session-view";
 import { whyView } from "@/lib/boss-why";
 import { STARTER_ROOMS } from "@/lib/boss-content";
@@ -7,6 +8,7 @@ import { assignResponses } from "@/lib/boss-engine";
 import { legacyPlan } from "@/lib/raid-tree";
 import type { CountedLoadout, RawResponse, Session } from "@/lib/boss-types";
 import { THEMES, done, ok, scan, shuffle } from "./lib/shapes";
+import { skinLiteral } from "./lib/skins";
 
 const flags = (o: Partial<CountedLoadout["flags"]> = {}) => ({ guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false, ...o });
 const raw = (i: number, why: string): RawResponse => ({ source: (["forms", "excel", "list"] as const)[i % 3]!, ref: String(100 + i), voter: `v${i}@x.com`, submitted: "2026-10-27T10:00:00Z", picks: shuffle(THEMES).slice(0, 3), why, want: null, most: null, least: null });
@@ -19,7 +21,7 @@ for (const [ri, room] of rooms.entries())
       for (const status of STEPS.map((s) => s.id)) {
         const members = Array.from({ length: n }, (_, i) => `v${i}@x.com`);
         const judged = { ...room, referenceType: ri % 2 ? "judgment" : room.referenceType } as Session["room"];
-        let s = newSession({ room: judged, group: { key: "g", name: n === 1 ? "Ada's party" : "The Q-Squad", members }, settings: { wantToLead: true, approachRound: ri % 2 === 0, managerVotes: false, excludeManager: false }, cursor: 0, sessionCount: ri, source: (["forms", "excel", "list"] as const)[votes % 3]!, today: "2026-10-27" });
+        let s = newSession({ room: judged, group: { key: "g", name: n === 1 ? "Ada's crew" : "The Q-Squad", members }, settings: { wantToLead: true, approachRound: ri % 2 === 0, managerVotes: false, excludeManager: false }, cursor: 0, sessionCount: ri, source: (["forms", "excel", "list"] as const)[votes % 3]!, today: "2026-10-27" });
         s = goTo(s, "vote1", "2026-10-27T09:00:00Z");
         const w1 = s.windows[0]!;
         s = goTo(s, status === "panel" ? "panel" : status, "2026-10-27T09:30:00Z");
@@ -49,7 +51,7 @@ for (const [ri, room] of rooms.entries())
         const d = V.draftView(s, votes % 2 ? "https://forms.office.com/x" : "");
         // Known: a one-member group reads "1 crawlers in …" (kept as-is in the move to the view model; fix separately).
         scan(d, `draft${tag}`);
-        ok(d.canStart === !!(votes % 2) && d.checklist[1]!.startsWith(`${n} crawler`), `draft checklist${tag}`);
+        ok(d.canStart === !!(votes % 2) && d.checklist[1]!.startsWith(skinLiteral({ dungeon: `${n} crawler`, plain: n === 1 ? "1 person" : `${n} people` })), `draft checklist${tag}`);
         ok(d.judgment === (judged.referenceType === "judgment"), `judgment flag${tag}`);
         scan(V.panelVotesText(V.panelVotes(s)), `panel${tag}`);
         scan(V.scenarioRows(s.room), `scenario${tag}`);
