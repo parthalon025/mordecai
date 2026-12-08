@@ -1,0 +1,32 @@
+name: Installer download
+
+# Keeps Get-Mordecai.cmd on the "installer" release, so the README can link to a file the browser
+# downloads (a link to the file in the repository only shows its text). The file itself fetches the
+# latest Mordecai from main each time it runs, so it only needs publishing again when it changes.
+
+on:
+  push:
+    branches: [main]
+    paths: [Get-Mordecai.cmd, .github/workflows/installer.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish Get-Mordecai.cmd
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5   # .gitattributes gives the .cmd its Windows line endings here
+
+      - name: Put it on the installer release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view installer >/dev/null 2>&1; then
+            gh release create installer --title "Mordecai installer" --latest=false \
+              --notes "Windows: download Get-Mordecai.cmd and double-click it. Mac and the full guide: see INSTALL.md."
+          fi
+          gh release upload installer Get-Mordecai.cmd --clobber

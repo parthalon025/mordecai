@@ -26,6 +26,23 @@ stays in their own OneDrive.
 - A Microsoft 365 **work or school** account. A personal Microsoft account won't work.
 - A Windows or Mac computer where you can install programs.
 
+## The quickest way
+
+**Windows:** download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd)
+and double-click it. If your browser asks whether to keep the file, choose **Keep**. If Windows says
+"Windows protected your PC", click **More info**, then **Run anyway**.
+
+**Mac:** open **Terminal** (press Command-Space, type *Terminal*, press Return), paste this line and
+press Return:
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"
+```
+
+Either one downloads the latest Mordecai into a **Mordecai** folder in your user folder, then starts
+the installer, which asks its questions in pop-up windows (see the table below). To publish a newer
+version later, do the same again: it updates that folder and keeps what makes the app yours.
+
 ## The easy way: double-click the installer
 
 1. On Mordecai's GitHub page, click **Code**, then **Download ZIP**, and unzip it.
