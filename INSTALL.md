@@ -157,7 +157,7 @@ asked.
 | Office 365 Outlook | Finds upcoming Duels (1:1s) on your calendar; sends emails you choose to send |
 | SharePoint | Reads your company file; optional Boss Room and Bestiary lists |
 | Office 365 Users | Names, emails and your org chart |
-| Microsoft Copilot Studio | Talks to Gestalt, the optional companion agent |
+| Microsoft Copilot Studio | Talks to Gestalt, the optional companion agent (see Optional extras) |
 
 Then check that the app still builds:
 
@@ -234,7 +234,23 @@ Give `--access edit` only to someone who will help you publish updates.
 - **Boss Rooms (scenario voting)** need a Microsoft Form you own. Mordecai walks you through it the
   first time you open Encounters.
 - **Gestalt** is an optional companion agent in Microsoft 365 Copilot, built in Copilot Studio.
-  Mordecai works fully without it.
+  Mordecai works fully without it. Gestalt doesn't come with your copy: the app is set up to call
+  the original author's agent, which only exists in their organization, so **Ask Gestalt** can't
+  reach it from yours. To use Gestalt, someone in your organization builds their own agent in
+  Copilot Studio, and `AGENT_SCHEMA` and `AGENT_COPILOT_URL` in `src/lib/agent.ts` are changed to
+  point at it.
+
+## How your copy works with Microsoft 365
+
+- **Each person's own account.** Whoever opens Mordecai uses it with their own Microsoft 365
+  account: their own OneDrive, calendar and directory, the same way the original app works.
+- **The data lives in OneDrive, not in the app.** Mordecai keeps everything in the
+  *Team Strengths Tracker* folder in each person's OneDrive. Someone in your organization who
+  already used Mordecai sees the same Party in your copy, because both read the same folder.
+- **Nothing is shared with the original app or its author.** Your copy and its data stay inside
+  your organization.
+- **New versions don't arrive by themselves.** Run the installer again to publish one (see
+  [Updating](#updating-to-a-newer-version)).
 
 ## Updating to a newer version
 
