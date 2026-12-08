@@ -1,0 +1,221 @@
+#!/bin/bash
+# Mordecai setup for Mac. Double-click Install-Mordecai.command in the app folder, which runs this.
+# Questions come up in Mac dialog boxes; the Terminal window shows progress and the connector questions.
+# Safe to run again: steps that are already done are skipped. See INSTALL.md.
+set -u
+
+APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$APP_DIR" || exit 1
+
+TOOLS="${MORDECAI_SETUP_DIR:-$HOME/.mordecai-setup}"   # where Microsoft's `ms` tool goes, outside the app
+CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/cmr-cli}"
+MS="$TOOLS/node_modules/.bin/ms"
+# The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
+ORIGINAL_APP_ID="ae965b09-e8d9-4df7-838a-94b9628c18d7"
+CONNECTORS=(onedriveforbusiness excelonlinebusiness microsoftforms office365 sharepointonline office365users microsoftcopilotstudio)
+TITLE="Mordecai setup"
+
+# ---- Dialogs (text goes in as arguments, never into the AppleScript itself) ----
+
+info() {
+  osascript -e 'on run argv' \
+    -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button "OK"' \
+    -e 'end run' "$1" "$TITLE" >/dev/null 2>&1
+}
+
+# confirm "message" "button": true when the person clicks the button, false on Cancel.
+confirm() {
+  osascript -e 'on run argv' \
+    -e 'display dialog (item 1 of argv) with title (item 3 of argv) buttons {"Cancel", item 2 of argv} default button 2 cancel button 1' \
+    -e 'end run' "$1" "$2" "$TITLE" >/dev/null 2>&1
+}
+
+# ask "question" "default": prints the answer; fails on Cancel.
+ask() {
+  osascript -e 'on run argv' \
+    -e 'set r to display dialog (item 1 of argv) default answer (item 2 of argv) with title (item 3 of argv) buttons {"Cancel", "OK"} default button "OK" cancel button "Cancel"' \
+    -e 'return text returned of r' \
+    -e 'end run' "$1" "$2" "$TITLE" 2>/dev/null
+}
+
+# choose "question" "option 1" "option 2" ...: prints the chosen option; fails on Cancel.
+choose() {
+  osascript -e 'on run argv' \
+    -e 'set r to choose from list (items 2 thru -1 of argv) with title "Mordecai setup" with prompt (item 1 of argv) default items {item 2 of argv}' \
+    -e 'if r is false then error number -128' \
+    -e 'return item 1 of r' \
+    -e 'end run' "$@" 2>/dev/null
+}
+
+step() { printf '\n==== %s\n' "$1"; }
+
+stop() {
+  printf '\nSetup stopped: %s\n' "$1"
+  osascript -e 'on run argv' \
+    -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button "OK" with icon caution' \
+    -e 'end run' "Setup stopped.
+
+$1
+
+The Terminal window shows the details. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped." "$TITLE" >/dev/null 2>&1
+  exit 1
+}
+
+cancelled() { printf '\nSetup cancelled. Nothing more was changed.\n'; exit 0; }
+
+first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
+
+# ---- 1. Welcome ----
+
+confirm "This sets up your own copy of Mordecai in your organization's Microsoft 365. It takes about 15 minutes.
+
+Before you start, your IT admin needs to have:
+  - turned on Copilot Managed Runtime for your organization
+  - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint, Office 365 Users and Microsoft Copilot Studio
+
+You need your Microsoft 365 work or school account. A browser opens when it's time to sign in." "Start" || cancelled
+
+# ---- 2. Tools: Git and Node.js ----
+
+step "Checking for Git"
+if ! git --version >/dev/null 2>&1; then
+  xcode-select --install >/dev/null 2>&1
+  info "Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there.
+
+When it finishes, double-click Install-Mordecai again."
+  exit 0
+fi
+
+step "Checking for Node.js"
+NODE_MAJOR="$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/')"
+if [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt 24 ]; then
+  if confirm "Mordecai needs Node.js, version 24 or newer.
+
+Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again." "Open download page"; then
+    open "https://nodejs.org/en/download"
+  fi
+  exit 0
+fi
+
+step "Getting Microsoft's setup tool"
+if [ ! -x "$MS" ]; then
+  mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
+  npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "Couldn't download Microsoft's setup tool ($CLI_PACKAGE). Check your internet connection."
+fi
+"$MS" --version || stop "Microsoft's setup tool didn't start."
+
+# ---- 3. Sign in ----
+
+step "Signing in to Microsoft 365"
+if ! "$MS" auth status >/dev/null 2>&1; then
+  info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
+  "$MS" auth login || stop "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
+fi
+
+# ---- 4. Register the app as yours ----
+
+if [ -f ms.config.json ] && grep -q "$ORIGINAL_APP_ID" ms.config.json; then
+  rm ms.config.json   # the original author's registration; registering below writes this copy's own
+fi
+
+if [ ! -d .git ]; then
+  step "Preparing this folder"
+  git init -q -b main || stop "Couldn't prepare this folder with Git."
+fi
+if [ -z "$(git config user.email)" ]; then
+  git config user.name "Mordecai setup"
+  git config user.email "mordecai-setup@users.noreply.localhost"
+fi
+git add -A && { git diff --cached --quiet || git commit -q --no-verify -m "Mordecai as downloaded"; }
+
+if [ ! -f ms.config.json ]; then
+  NAME="$(ask "What should the app be called? People see this name when they open it." "Mordecai")" || cancelled
+  [ -n "$NAME" ] || NAME="Mordecai"
+  ENV_ID="$(ask "Did your IT admin give you an environment ID for Mordecai? Paste it here.
+
+If not, leave this empty: Mordecai goes in your own developer environment." "")" || cancelled
+  ENV_ID="$(printf '%s' "$ENV_ID" | tr -d '[:space:]')"
+
+  step "Registering $NAME in your Microsoft 365"
+  if [ -n "$ENV_ID" ]; then
+    "$MS" app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || stop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
+  else
+    "$MS" app init --display-name "$NAME" --repo native || stop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you."
+  fi
+fi
+
+# ---- 5. Connectors ----
+
+MISSING=()
+for c in "${CONNECTORS[@]}"; do
+  grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null || MISSING+=("$c")
+done
+if [ "${#MISSING[@]}" -gt 0 ]; then
+  info "Next, Mordecai connects to ${#MISSING[@]} Microsoft services, one at a time.
+
+For each one, the Terminal window asks which connection to use. Use the arrow keys and Return to choose a new connection (or your existing one, if it lists one). If a browser opens, sign in there."
+  for c in "${MISSING[@]}"; do
+    step "Connecting $c"
+    "$MS" app add data-source --connector "shared_$c" --as action || stop "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector."
+  done
+fi
+
+# ---- 6. Build and publish ----
+
+step "Building the app (a few minutes)"
+npm install --no-fund --no-audit || stop "Couldn't download the parts the app is built from. Check your internet connection."
+npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
+
+step "Saving your copy"
+git add -A && { git diff --cached --quiet || git commit -q --no-verify -m "Set up Mordecai"; }
+[ -n "$(git remote)" ] || stop "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
+git push -q 2>/dev/null || git push -u "$(git remote | head -1)" HEAD || stop "Couldn't upload your copy to Microsoft."
+
+step "Publishing"
+"$MS" app deploy || stop "Publishing didn't finish."
+
+URL="$("$MS" app play --no-browser 2>/dev/null | first_url)"
+
+# ---- 7. Sharing ----
+
+WHO="$(choose "Mordecai is published. Who else should be able to open it?
+
+Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive." \
+  "Just me for now" \
+  "Specific people (I'll type their work emails)" \
+  "Anyone in my organization who has the link")" || WHO="Just me for now"
+
+case "$WHO" in
+  Specific*)
+    EMAILS="$(ask "Type their work emails, separated by commas." "")" || EMAILS=""
+    EMAILS="$(printf '%s' "$EMAILS" | tr -d '[:space:]')"
+    if [ -n "$EMAILS" ]; then
+      step "Sharing with $EMAILS"
+      "$MS" app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
+    fi
+    ;;
+  Anyone*)
+    step "Creating a link for your organization"
+    OUT="$("$MS" app share link create 2>&1)"; printf '%s\n' "$OUT"
+    LINK="$(printf '%s' "$OUT" | first_url)"
+    [ -n "$LINK" ] && URL="$LINK"
+    ;;
+esac
+
+# ---- 8. Done ----
+
+[ -n "$URL" ] && printf '%s' "$URL" | pbcopy
+step "Done"
+printf 'Mordecai is published%s\n' "${URL:+ at $URL}"
+
+if confirm "Mordecai is published.${URL:+
+
+Its link is copied, so you can paste it into an email or chat:
+$URL}
+
+The first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md.
+
+Tip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon." "Open Mordecai"; then
+  if [ -n "$URL" ]; then open "$URL"; else "$MS" app play; fi
+fi
+exit 0

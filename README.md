@@ -40,7 +40,7 @@ tag for two weeks after an update.
 
 ## Getting started
 
-To put your own copy into your organization's Microsoft 365, follow [INSTALL.md](INSTALL.md) first.
+To put your own copy into your organization's Microsoft 365, double-click `Install-Mordecai.cmd` (Windows) or `Install-Mordecai.command` (Mac) in the downloaded folder. [INSTALL.md](INSTALL.md) walks through it.
 
 1. **Open Mordecai.** It saves everything in a folder in your OneDrive called
    *Team Strengths Tracker*.

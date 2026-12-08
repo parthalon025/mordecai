@@ -1,0 +1,307 @@
+# Mordecai setup for Windows. Double-click Install-Mordecai.cmd in the app folder, which runs this.
+# Questions come up in small windows; the black window shows progress and the connector questions.
+# Safe to run again: steps that are already done are skipped. See INSTALL.md.
+# Keep this file plain ASCII: Windows PowerShell 5.1 misreads other characters in a file without a BOM.
+
+$ErrorActionPreference = 'Continue'   # native tools write to stderr; check $LASTEXITCODE instead
+
+$AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+Set-Location $AppDir
+
+$Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }
+$CliPackage = if ($env:MORDECAI_CLI_PACKAGE) { $env:MORDECAI_CLI_PACKAGE } else { '@microsoft/cmr-cli' }
+$Ms = Join-Path $Tools 'node_modules\.bin\ms.cmd'
+# The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
+$OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
+$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')
+$Title = 'Mordecai setup'
+
+# ---- Dialogs ----
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+
+function New-Dialog([string]$prompt) {
+  $form = New-Object System.Windows.Forms.Form
+  $form.Text = $Title
+  $form.TopMost = $true
+  $form.StartPosition = 'CenterScreen'
+  $form.FormBorderStyle = 'FixedDialog'
+  $form.MaximizeBox = $false
+  $form.MinimizeBox = $false
+  $form.AutoSize = $true
+  $form.AutoSizeMode = 'GrowAndShrink'
+  $form.Padding = New-Object System.Windows.Forms.Padding(12)
+  $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+
+  $panel = New-Object System.Windows.Forms.FlowLayoutPanel
+  $panel.FlowDirection = 'TopDown'
+  $panel.AutoSize = $true
+  $panel.WrapContents = $false
+  $form.Controls.Add($panel)
+
+  $label = New-Object System.Windows.Forms.Label
+  $label.Text = $prompt
+  $label.AutoSize = $true
+  $label.MaximumSize = New-Object System.Drawing.Size(520, 0)
+  $label.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 10)
+  $panel.Controls.Add($label)
+  return @{ Form = $form; Panel = $panel }
+}
+
+# Adds the buttons and shows the dialog. Returns $true when the person clicks the main button.
+function Show-Dialog($d, [string]$okText, [bool]$withCancel) {
+  $row = New-Object System.Windows.Forms.FlowLayoutPanel
+  $row.AutoSize = $true
+  $row.Margin = New-Object System.Windows.Forms.Padding(0, 10, 0, 0)
+  $ok = New-Object System.Windows.Forms.Button
+  $ok.Text = $okText
+  $ok.AutoSize = $true
+  $ok.DialogResult = 'OK'
+  $row.Controls.Add($ok)
+  $d.Form.AcceptButton = $ok
+  if ($withCancel) {
+    $cancel = New-Object System.Windows.Forms.Button
+    $cancel.Text = 'Cancel'
+    $cancel.AutoSize = $true
+    $cancel.DialogResult = 'Cancel'
+    $row.Controls.Add($cancel)
+    $d.Form.CancelButton = $cancel
+  }
+  $d.Panel.Controls.Add($row)
+  return ($d.Form.ShowDialog() -eq 'OK')
+}
+
+function Show-Info([string]$text) { [void](Show-Dialog (New-Dialog $text) 'OK' $false) }
+
+function Confirm-Step([string]$text, [string]$button) { return (Show-Dialog (New-Dialog $text) $button $true) }
+
+# Returns the typed answer, or $null on Cancel.
+function Read-Answer([string]$prompt, [string]$default) {
+  $d = New-Dialog $prompt
+  $box = New-Object System.Windows.Forms.TextBox
+  $box.Text = $default
+  $box.Width = 420
+  $d.Panel.Controls.Add($box)
+  if (Show-Dialog $d 'OK' $true) { return $box.Text.Trim() }
+  return $null
+}
+
+# Returns the chosen option, or $null on Cancel.
+function Read-Choice([string]$prompt, [string[]]$options) {
+  $d = New-Dialog $prompt
+  $buttons = @()
+  foreach ($o in $options) {
+    $r = New-Object System.Windows.Forms.RadioButton
+    $r.Text = $o
+    $r.AutoSize = $true
+    $d.Panel.Controls.Add($r)
+    $buttons += $r
+  }
+  $buttons[0].Checked = $true
+  if (Show-Dialog $d 'OK' $true) { return ($buttons | Where-Object { $_.Checked } | Select-Object -First 1).Text }
+  return $null
+}
+
+function Write-Step([string]$text) { Write-Host ''; Write-Host "==== $text" -ForegroundColor Cyan }
+
+function Stop-Setup([string]$text) {
+  Write-Host ''
+  Write-Host "Setup stopped: $text" -ForegroundColor Yellow
+  Show-Info "Setup stopped.`r`n`r`n$text`r`n`r`nThe black window shows the details. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped."
+  exit 1
+}
+
+function Stop-Cancelled { Write-Host ''; Write-Host 'Setup cancelled. Nothing more was changed.'; exit 0 }
+
+function Get-FirstUrl([string]$text) {
+  $m = [regex]::Match($text, 'https://[^\s"''<>]+')
+  if ($m.Success) { return $m.Value }
+  return $null
+}
+
+function Update-Path {
+  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+}
+
+function Test-Command([string]$name) { return [bool](Get-Command $name -ErrorAction SilentlyContinue) }
+
+function Get-NodeMajor {
+  if (-not (Test-Command 'node')) { return 0 }
+  $v = (& node --version) 2>$null
+  if ($v -match '^v(\d+)') { return [int]$Matches[1] }
+  return 0
+}
+
+# Installs a program with winget, or sends the person to its download page when winget isn't there.
+function Install-Program([string]$name, [string]$wingetId, [string]$page) {
+  if (Test-Command 'winget') {
+    if (-not (Confirm-Step "Mordecai needs $name. Install it now?`r`n`r`nWindows may ask for permission; click Yes." 'Install')) { Stop-Cancelled }
+    Write-Step "Installing $name"
+    & winget install --id $wingetId -e --silent --accept-package-agreements --accept-source-agreements
+    Update-Path
+  } else {
+    if (Confirm-Step "Mordecai needs $name.`r`n`r`nClick Open download page, install it with the normal installer, then double-click Install-Mordecai again." 'Open download page') {
+      Start-Process $page
+    }
+    exit 0
+  }
+}
+
+# ---- 1. Welcome ----
+
+$welcome = "This sets up your own copy of Mordecai in your organization's Microsoft 365. It takes about 15 minutes.`r`n`r`n" +
+  "Before you start, your IT admin needs to have:`r`n" +
+  "  - turned on Copilot Managed Runtime for your organization`r`n" +
+  "  - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint, Office 365 Users and Microsoft Copilot Studio`r`n`r`n" +
+  "You need your Microsoft 365 work or school account. A browser opens when it's time to sign in."
+if (-not (Confirm-Step $welcome 'Start')) { Stop-Cancelled }
+
+# ---- 2. Tools: Git and Node.js ----
+
+Write-Step 'Checking for Git'
+if (-not (Test-Command 'git')) {
+  Install-Program 'Git' 'Git.Git' 'https://git-scm.com/download/win'
+  if (-not (Test-Command 'git')) { Stop-Setup 'Git was installed, but this window cannot find it yet. Close this window and double-click Install-Mordecai again.' }
+}
+
+Write-Step 'Checking for Node.js'
+if ((Get-NodeMajor) -lt 24) {
+  Install-Program 'Node.js (version 24 or newer)' 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download'
+  if ((Get-NodeMajor) -lt 24) { Stop-Setup 'Node.js 24 or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org.' }
+}
+
+Write-Step "Getting Microsoft's setup tool"
+if (-not (Test-Path $Ms)) {
+  New-Item -ItemType Directory -Force -Path $Tools | Out-Null
+  & npm install --prefix $Tools $CliPackage --no-fund --no-audit
+  if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't download Microsoft's setup tool ($CliPackage). Check your internet connection." }
+}
+& $Ms --version
+if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft's setup tool didn't start." }
+
+# ---- 3. Sign in ----
+
+Write-Step 'Signing in to Microsoft 365'
+& $Ms auth status *> $null
+if ($LASTEXITCODE -ne 0) {
+  Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
+  & $Ms auth login
+  if ($LASTEXITCODE -ne 0) { Stop-Setup "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you." }
+}
+
+# ---- 4. Register the app as yours ----
+
+if ((Test-Path 'ms.config.json') -and (Select-String -Path 'ms.config.json' -SimpleMatch $OriginalAppId -Quiet)) {
+  Remove-Item 'ms.config.json'   # the original author's registration; registering below writes this copy's own
+}
+
+if (-not (Test-Path '.git')) {
+  Write-Step 'Preparing this folder'
+  & git init -q -b main
+  if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't prepare this folder with Git." }
+}
+if (-not (& git config user.email)) {
+  & git config user.name 'Mordecai setup'
+  & git config user.email 'mordecai-setup@users.noreply.localhost'
+}
+& git add -A
+& git diff --cached --quiet
+if ($LASTEXITCODE -ne 0) { & git commit -q --no-verify -m 'Mordecai as downloaded' }
+
+if (-not (Test-Path 'ms.config.json')) {
+  $name = Read-Answer 'What should the app be called? People see this name when they open it.' 'Mordecai'
+  if ($null -eq $name) { Stop-Cancelled }
+  if (-not $name) { $name = 'Mordecai' }
+  $envId = Read-Answer "Did your IT admin give you an environment ID for Mordecai? Paste it here.`r`n`r`nIf not, leave this empty: Mordecai goes in your own developer environment." ''
+  if ($null -eq $envId) { Stop-Cancelled }
+  $envId = $envId -replace '\s', ''
+
+  Write-Step "Registering $name in your Microsoft 365"
+  if ($envId) {
+    & $Ms app init --display-name $name --repo native --environment-id $envId
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment." }
+  } else {
+    & $Ms app init --display-name $name --repo native
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you." }
+  }
+}
+
+# ---- 5. Connectors ----
+
+$config = if (Test-Path 'ms.config.json') { Get-Content 'ms.config.json' -Raw } else { '' }
+$missing = @($Connectors | Where-Object { $config -notmatch ('"(shared_)?' + $_ + '"') })
+if ($missing.Count -gt 0) {
+  Show-Info ("Next, Mordecai connects to $($missing.Count) Microsoft services, one at a time.`r`n`r`n" +
+    'For each one, the black window asks which connection to use. Use the arrow keys and Enter to choose a new connection (or your existing one, if it lists one). If a browser opens, sign in there.')
+  foreach ($c in $missing) {
+    Write-Step "Connecting $c"
+    & $Ms app add data-source --connector "shared_$c" --as action
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector." }
+  }
+}
+
+# ---- 6. Build and publish ----
+
+Write-Step 'Building the app (a few minutes)'
+& npm install --no-fund --no-audit
+if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't download the parts the app is built from. Check your internet connection." }
+& npm run build
+if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
+
+Write-Step 'Saving your copy'
+& git add -A
+& git diff --cached --quiet
+if ($LASTEXITCODE -ne 0) { & git commit -q --no-verify -m 'Set up Mordecai' }
+$remote = (& git remote | Select-Object -First 1)
+if (-not $remote) { Stop-Setup "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the black window." }
+& git push -q 2>$null
+if ($LASTEXITCODE -ne 0) {
+  & git push -u $remote HEAD
+  if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't upload your copy to Microsoft." }
+}
+
+Write-Step 'Publishing'
+& $Ms app deploy
+if ($LASTEXITCODE -ne 0) { Stop-Setup "Publishing didn't finish." }
+
+$url = Get-FirstUrl ((& $Ms app play --no-browser 2>$null) | Out-String)
+
+# ---- 7. Sharing ----
+
+$who = Read-Choice ("Mordecai is published. Who else should be able to open it?`r`n`r`n" +
+  'Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.') @(
+  'Just me for now',
+  "Specific people (I'll type their work emails)",
+  'Anyone in my organization who has the link')
+
+if ($who -like 'Specific*') {
+  $emails = Read-Answer 'Type their work emails, separated by commas.' ''
+  if ($emails) {
+    $emails = $emails -replace '\s', ''
+    Write-Step "Sharing with $emails"
+    & $Ms app share $emails
+    if ($LASTEXITCODE -ne 0) { Show-Info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email" }
+  }
+} elseif ($who -like 'Anyone*') {
+  Write-Step 'Creating a link for your organization'
+  $out = (& $Ms app share link create 2>&1) | Out-String
+  Write-Host $out
+  $link = Get-FirstUrl $out
+  if ($link) { $url = $link }
+}
+
+# ---- 8. Done ----
+
+if ($url) { Set-Clipboard -Value $url }
+Write-Step 'Done'
+if ($url) { Write-Host "Mordecai is published at $url" } else { Write-Host 'Mordecai is published.' }
+
+$done = 'Mordecai is published.'
+if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
+$done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
+  "`r`n`r`nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon."
+if (Confirm-Step $done 'Open Mordecai') {
+  if ($url) { Start-Process $url } else { & $Ms app play }
+}
+exit 0

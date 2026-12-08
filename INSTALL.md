@@ -26,6 +26,36 @@ stays in their own OneDrive.
 - A Microsoft 365 **work or school** account. A personal Microsoft account won't work.
 - A Windows or Mac computer where you can install programs.
 
+## The easy way: double-click the installer
+
+1. On Mordecai's GitHub page, click **Code**, then **Download ZIP**, and unzip it.
+2. In the unzipped folder, double-click the installer for your computer:
+   - **Windows:** `Install-Mordecai.cmd`. If Windows says "Windows protected your PC", click
+     **More info**, then **Run anyway**.
+   - **Mac:** `Install-Mordecai.command`. If your Mac says it can't verify the file, open
+     **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Or open
+     **Terminal**, type `bash ` (with a space), drag the file into the window and press Return.
+3. Answer the questions in the windows that pop up:
+
+   | It asks | What to answer |
+   |---|---|
+   | Install Git or Node.js? (only if they're missing) | Click **Install** (Windows) or follow the download link (Mac), then start the installer again |
+   | Sign in | Your work or school account, in the browser that opens |
+   | What should the app be called? | Keep **Mordecai**, or type another name |
+   | Did IT give you an environment ID? | Paste it if they did; otherwise leave it empty |
+   | Which connection to use, for each of 7 services (in the black or Terminal window) | Choose a new connection with the arrow keys and Enter, and sign in if a browser opens |
+   | Who else should be able to open it? | Just you, specific people by email, or anyone in your organization with the link |
+
+4. At the end, the installer copies Mordecai's link for you and offers to open it. Then go to
+   [Step 7](#step-7-first-time-in-the-app-the-company-file) for the company file.
+
+If something stops it, the window says what went wrong. Fix that and double-click the installer
+again: it skips the steps that are already done. Running it again later is also how you publish
+a newer version (see [Updating](#updating-to-a-newer-version)).
+
+The installer does exactly the steps below. Follow them by hand instead if you'd rather type the
+commands yourself.
+
 ## Step 1: Install the tools
 
 Install these two programs with their normal installers:
@@ -194,7 +224,8 @@ Give `--access edit` only to someone who will help you publish updates.
 1. Download the new ZIP and unzip it.
 2. Copy everything from the new folder into your app folder, **except** `ms.config.json` and the
    `generated` folder. Those two belong to your app.
-3. In your app folder, run the Step 6 commands again (`git add -A` through `ms app deploy`), with
+3. Double-click the installer in your app folder again. It skips setup and publishes the new
+   version. Or, by hand, run the Step 6 commands again (`git add -A` through `ms app deploy`), with
    a commit message such as "Update Mordecai".
 
 ## If something goes wrong
@@ -215,6 +246,10 @@ don't work with it, install the earlier tool instead, which also works as `ms`:
 ```bash
 npm install -g @microsoft/managed-apps-cli
 ```
+
+The installer uses the newer tool. To make it use the earlier one, set `MORDECAI_CLI_PACKAGE` to
+`@microsoft/managed-apps-cli` before you start it, and delete its tools folder first if it already
+ran once (`%LOCALAPPDATA%\MordecaiSetup` on Windows, `~/.mordecai-setup` on a Mac).
 
 Microsoft's own guides: [Copilot Managed Runtime quickstart](https://learn.microsoft.com/en-us/copilot/managed-runtime/developer/apps/quickstart-managed-apps-cli)
 and [command reference](https://learn.microsoft.com/en-us/microsoft-365/managed-apps/developer/ms-cli-command-reference?view=o365-worldwide).
