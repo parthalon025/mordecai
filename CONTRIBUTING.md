@@ -3,6 +3,25 @@
 Mordecai is a React 19 + TypeScript + Vite 7 app built on the Aether App Builder template. It runs on
 Microsoft 365 connectors (OneDrive, Excel, Forms, SharePoint, Outlook, Office 365 Users, Copilot Studio).
 
+## How to contribute
+
+Anyone can contribute; you don't need to ask for access first.
+
+1. For anything bigger than a small fix, open an issue first so we can agree on the approach.
+2. Fork the repository, make a branch in your fork, and follow "Set up and check" below.
+3. Open a pull request into `main` and fill in the template.
+
+`main` is protected: a change merges only through a pull request, once CI ("Verify gate and build")
+passes and the owner has reviewed it (`.github/CODEOWNERS`). On your first pull request, CI waits
+for the owner to approve the run. People who contribute often can ask to become collaborators, so
+they can push branches here instead of a fork.
+
+Mordecai is licensed under the [Apache License 2.0](LICENSE). By opening a pull request you agree
+that your contribution is licensed under it too.
+
+You don't need Microsoft 365 access to contribute: the logic suites and the e2e run on mocked
+connectors. Publishing the app stays with the owner.
+
 ## Set up and check
 
 Needs [bun](https://bun.sh) and Node 24.

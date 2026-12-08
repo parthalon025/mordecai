@@ -116,3 +116,7 @@ the problem without pasting anyone's real report, name or "why" text.
 ## For developers
 
 How to build, test and change Mordecai is in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Mordecai is licensed under the [Apache License 2.0](LICENSE).
