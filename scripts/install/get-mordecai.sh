@@ -6,10 +6,15 @@
 # keeping what makes the app yours (ms.config.json, generated, the Git history), then publish.
 set -euo pipefail
 
-REPO="parthalon025/mordecai"
-BRANCH="${MORDECAI_BRANCH:-main}"
+# The installer records where it put the app and where updates come from, so every way of
+# updating finds the same copy instead of making a second app.
+TOOLS="${MORDECAI_SETUP_DIR:-$HOME/.mordecai-setup}"
+setting() { head -1 "$TOOLS/$1" 2>/dev/null || true; }
+REPO="${MORDECAI_REPO:-$(setting repo)}"; REPO="${REPO:-parthalon025/mordecai}"
+BRANCH="${MORDECAI_BRANCH:-$(setting branch)}"; BRANCH="${BRANCH:-main}"
+DEST="${MORDECAI_DIR:-$(setting app-dir)}"
 # Not Documents: that is often kept in iCloud, which would sync thousands of build files.
-DEST="${MORDECAI_DIR:-$HOME/Mordecai}"
+[ -n "$DEST" ] && [ -d "$DEST" ] || DEST="$HOME/Mordecai"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -31,4 +36,4 @@ else
     | (cd "$DEST" && tar -xf -) || { echo "Setup stopped: couldn't copy the new version into $DEST."; exit 1; }
 fi
 
-bash "$DEST/scripts/install/install-mac.sh"
+MORDECAI_REPO="$REPO" MORDECAI_BRANCH="$BRANCH" bash "$DEST/scripts/install/install-mac.sh"

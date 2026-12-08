@@ -40,8 +40,9 @@ press Return:
 ```
 
 Either one downloads the latest Mordecai into a **Mordecai** folder in your user folder, then starts
-the installer, which asks its questions in pop-up windows (see the table below). To publish a newer
-version later, do the same again: it updates that folder and keeps what makes the app yours.
+the installer, which asks its questions in pop-up windows (see the table below). At the end, it can
+also set up an **Update Mordecai** icon and a weekly check for new versions (see
+[Updating](#updating-to-a-newer-version)).
 
 ## The easy way: double-click the installer
 
@@ -62,6 +63,7 @@ version later, do the same again: it updates that folder and keeps what makes th
    | Did IT give you an environment ID? | Paste it if they did; otherwise leave it empty |
    | Which connection to use, for each of 7 services (in the black or Terminal window) | Choose a new connection with the arrow keys and Enter, and sign in if a browser opens |
    | Who else should be able to open it? | Just you, specific people by email, or anyone in your organization with the link |
+   | Check for new versions each week? | **Check weekly** to be asked when there's a new version (see [Updating](#updating-to-a-newer-version)) |
 
 4. At the end, the installer copies Mordecai's link for you and offers to open it. Then go to
    [Step 7](#step-7-first-time-in-the-app-the-company-file) for the company file.
@@ -254,12 +256,33 @@ Give `--access edit` only to someone who will help you publish updates.
 
 ## Updating to a newer version
 
-1. Download the new ZIP and unzip it.
-2. Copy everything from the new folder into your app folder, **except** `ms.config.json` and the
-   `generated` folder. Those two belong to your app.
-3. Double-click the installer in your app folder again. It skips setup and publishes the new
-   version. Or, by hand, run the Step 6 commands again (`git add -A` through `ms app deploy`), with
-   a commit message such as "Update Mordecai".
+Only the person who published Mordecai updates it. Everyone else gets the new version the next time
+they open the app.
+
+**Click to update.** The installer puts an **Update Mordecai** icon on your desktop (and in the Start
+menu on Windows). Double-click it, click **Update**, and it downloads the newest Mordecai and
+publishes it. It keeps what makes the app yours and doesn't ask the setup questions again.
+
+**The weekly check.** At the end of the first install, the installer asks whether to check for new
+versions each week. If you say yes, then on Monday mornings your computer checks GitHub for a new
+version number. When there is one, a window says which version is out and asks whether to update
+now; say no and it asks again next week. Nothing updates without your click. If your computer is
+off on Monday, Windows checks the next time it's on. A Mac checks when it next wakes, but not after
+it was shut down.
+
+On a Mac, the first time the check is set up, macOS may show a "Background Items Added" notice. That
+is the weekly check.
+
+To stop the weekly check:
+
+| Windows | Mac |
+|---|---|
+| Open **Task Scheduler**, find **Mordecai update check**, and choose **Disable** or **Delete**. | In Terminal: `launchctl bootout gui/$(id -u)/com.mordecai.update-check` then `rm ~/Library/LaunchAgents/com.mordecai.update-check.plist` |
+
+**Without the icon.** The one-file installer does the same thing: run it again and it updates the
+copy it installed before. If you installed from the ZIP and have no icon, download the new ZIP,
+copy everything into your app folder **except** `ms.config.json` and the `generated` folder, and
+double-click the installer in your app folder again.
 
 ## If something goes wrong
 

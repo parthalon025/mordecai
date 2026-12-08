@@ -9,10 +9,19 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1 downloads far faster without the progress bar
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$Repo = 'parthalon025/mordecai'
-$Branch = if ($env:MORDECAI_BRANCH) { $env:MORDECAI_BRANCH } else { 'main' }
+# The installer records where it put the app and where updates come from, so every way of
+# updating finds the same copy instead of making a second app.
+$Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }
+function Read-Setting([string]$name) {
+  $p = Join-Path $Tools $name
+  if (Test-Path $p) { return ([IO.File]::ReadAllText($p)).Trim() }
+  return ''
+}
+$Repo = $env:MORDECAI_REPO; if (-not $Repo) { $Repo = Read-Setting 'repo' }; if (-not $Repo) { $Repo = 'parthalon025/mordecai' }
+$Branch = $env:MORDECAI_BRANCH; if (-not $Branch) { $Branch = Read-Setting 'branch' }; if (-not $Branch) { $Branch = 'main' }
+$Dest = $env:MORDECAI_DIR; if (-not $Dest) { $Dest = Read-Setting 'app-dir' }
 # Not Documents: that is often kept in OneDrive, which would sync thousands of build files.
-$Dest = if ($env:MORDECAI_DIR) { $env:MORDECAI_DIR } else { Join-Path $env:USERPROFILE 'Mordecai' }
+if (-not $Dest -or -not (Test-Path $Dest)) { $Dest = Join-Path $env:USERPROFILE 'Mordecai' }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ('mordecai-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
@@ -40,4 +49,6 @@ try {
   Remove-Item -Recurse -Force -Path $work -ErrorAction SilentlyContinue
 }
 
+$env:MORDECAI_REPO = $Repo
+$env:MORDECAI_BRANCH = $Branch
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Dest 'scripts\install\install-windows.ps1')

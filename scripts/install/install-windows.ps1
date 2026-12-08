@@ -15,6 +15,15 @@ $Ms = Join-Path $Tools 'node_modules\.bin\ms.cmd'
 $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
 $Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')
 $Title = 'Mordecai setup'
+$Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
+$Branch = if ($env:MORDECAI_BRANCH) { $env:MORDECAI_BRANCH } else { 'main' }
+$AppVersion = ''
+if (Test-Path 'src\lib\versions.ts') {
+  $vm = [regex]::Match((Get-Content 'src\lib\versions.ts' -Raw), 'version: "(\d+\.\d+\.\d+)"')
+  if ($vm.Success) { $AppVersion = $vm.Groups[1].Value }
+}
+# Already registered as this person's own app: this run is an update.
+$Update = (Test-Path 'ms.config.json') -and -not (Select-String -Path 'ms.config.json' -SimpleMatch $OriginalAppId -Quiet)
 
 # ---- Dialogs ----
 
@@ -155,7 +164,13 @@ $welcome = "This sets up your own copy of Mordecai in your organization's Micros
   "  - turned on Copilot Managed Runtime for your organization`r`n" +
   "  - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint, Office 365 Users and Microsoft Copilot Studio`r`n`r`n" +
   "You need your Microsoft 365 work or school account. A browser opens when it's time to sign in."
-if (-not (Confirm-Step $welcome 'Start')) { Stop-Cancelled }
+if ($Update) {
+  $v = if ($AppVersion) { " $AppVersion" } else { '' }
+  $welcome = "Publish Mordecai$($v)?`r`n`r`nEveryone in your organization who uses Mordecai gets this version the next time they open it. It takes a few minutes."
+  if (-not (Confirm-Step $welcome 'Update')) { Stop-Cancelled }
+} else {
+  if (-not (Confirm-Step $welcome 'Start')) { Stop-Cancelled }
+}
 
 # ---- 2. Tools: Git and Node.js ----
 
@@ -267,13 +282,79 @@ if ($LASTEXITCODE -ne 0) { Stop-Setup "Publishing didn't finish." }
 
 $url = Get-FirstUrl ((& $Ms app play --no-browser 2>$null) | Out-String)
 
-# ---- 7. Sharing ----
+# ---- 7. Updates ----
 
-$who = Read-Choice ("Mordecai is published. Who else should be able to open it?`r`n`r`n" +
+function Write-Setting([string]$name, [string]$value) {
+  [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
+}
+
+# Writes the Update Mordecai icons and, if wanted, the weekly check. A problem here never undoes the publish.
+function Set-Updates {
+  try {
+    New-Item -ItemType Directory -Force -Path $Tools | Out-Null
+    Write-Setting 'installed-version' $AppVersion
+    Write-Setting 'app-dir' $AppDir
+    Write-Setting 'repo' $Repo
+    Write-Setting 'branch' $Branch
+
+    # Fetches the newest downloader each time, so an update never runs a script while replacing it.
+    # It names no folder: the downloader reads app-dir from the setup folder.
+    $updater = Join-Path $Tools 'Update Mordecai.cmd'
+    $lines = @(
+      '@echo off',
+      'rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.',
+      ("powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ""[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object Net.WebClient).DownloadString('https://raw.githubusercontent.com/$Repo/$Branch/scripts/install/get-mordecai.ps1'))"""),
+      'echo.',
+      'pause')
+    [IO.File]::WriteAllText($updater, (($lines -join "`r`n") + "`r`n"), (New-Object Text.ASCIIEncoding))
+
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+      if (-not $folder) { continue }
+      $lnk = $shell.CreateShortcut((Join-Path $folder 'Update Mordecai.lnk'))
+      $lnk.TargetPath = $updater
+      $lnk.WorkingDirectory = $Tools
+      $lnk.Description = 'Download the newest Mordecai and publish it'
+      $lnk.Save()
+    }
+
+    if (-not (Test-Path (Join-Path $Tools 'check-updates'))) {
+      $ask = "Check for new versions of Mordecai each week?`r`n`r`nWhen there's a new version, a window asks whether to update. Nothing updates without your click. You can also update any time with the Update Mordecai icon on your desktop or in the Start menu."
+      if (Confirm-Step $ask 'Check weekly') { Write-Setting 'check-updates' 'yes' } else { Write-Setting 'check-updates' 'no' }
+    }
+    if ((Read-Setting 'check-updates') -ne 'yes') { return $true }
+
+    $checker = Join-Path $Tools 'check-update.ps1'
+    Copy-Item -Path (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $checker + '"')
+    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '10:00'
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName 'Mordecai update check' -Action $action -Trigger $trigger -Settings $settings -Description 'Asks whether to update Mordecai when a new version is out.' -Force -ErrorAction Stop | Out-Null
+    return $true
+  } catch {
+    Write-Host $_.Exception.Message
+    return $false
+  }
+}
+
+function Read-Setting([string]$name) {
+  $p = Join-Path $Tools $name
+  if (Test-Path $p) { return ([IO.File]::ReadAllText($p)).Trim() }
+  return ''
+}
+
+Write-Step 'Setting up updates'
+if (-not (Set-Updates)) {
+  Show-Info "Mordecai is published, but the Update Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
+}
+
+# ---- 8. Sharing ----
+
+$who = if ($Update) { $null } else { Read-Choice ("Mordecai is published. Who else should be able to open it?`r`n`r`n" +
   'Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.') @(
   'Just me for now',
   "Specific people (I'll type their work emails)",
-  'Anyone in my organization who has the link')
+  'Anyone in my organization who has the link') }
 
 if ($who -like 'Specific*') {
   $emails = Read-Answer 'Type their work emails, separated by commas.' ''
@@ -291,15 +372,17 @@ if ($who -like 'Specific*') {
   if ($link) { $url = $link }
 }
 
-# ---- 8. Done ----
+# ---- 9. Done ----
 
 if ($url) { Set-Clipboard -Value $url }
 Write-Step 'Done'
 if ($url) { Write-Host "Mordecai is published at $url" } else { Write-Host 'Mordecai is published.' }
 
-$done = 'Mordecai is published.'
+$v = if ($AppVersion) { " $AppVersion" } else { '' }
+$done = if ($Update) { "Mordecai$v is published. Everyone who uses it gets this version the next time they open it." } else { 'Mordecai is published.' }
 if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
 $done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
+  "`r`n`r`nTo update later, double-click Update Mordecai on your desktop or in the Start menu." +
   "`r`n`r`nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon."
 if (Confirm-Step $done 'Open Mordecai') {
   if ($url) { Start-Process $url } else { & $Ms app play }
