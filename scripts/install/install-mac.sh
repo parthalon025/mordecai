@@ -204,7 +204,8 @@ setup_updates() {
   {
     printf '#!/bin/bash\n# Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.\n'
     printf 'export MORDECAI_DIR=%q MORDECAI_SETUP_DIR=%q MORDECAI_REPO=%q MORDECAI_BRANCH=%q\n' "$APP_DIR" "$TOOLS" "$REPO" "$BRANCH"
-    printf '/bin/bash -c "$(curl -fsSL %q)"\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh"
+    printf 'if script="$(curl -fsSL %q)"; then\n  /bin/bash -c "$script"\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh"
+    printf 'else\n  echo "Couldn'"'"'t download the Mordecai updater. Check your internet connection and try again."\nfi\n'
     printf 'echo\nread -r -p "Press Return to close this window. " _\n'
   } > "$updater" && chmod +x "$updater"
   [ -d "$HOME/Desktop" ] && cp "$updater" "$HOME/Desktop/Update Mordecai.command"
