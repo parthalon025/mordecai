@@ -16,6 +16,9 @@ passes and the owner has reviewed it (`.github/CODEOWNERS`). On your first pull 
 for the owner to approve the run. People who contribute often can ask to become collaborators, so
 they can push branches here instead of a fork.
 
+Mordecai is licensed under the [Apache License 2.0](LICENSE). By opening a pull request you agree
+that your contribution is licensed under it too.
+
 You don't need Microsoft 365 access to contribute: the logic suites and the e2e run on mocked
 connectors. Publishing the app stays with the owner.
 
