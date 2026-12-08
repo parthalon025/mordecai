@@ -1,0 +1,323 @@
+// Mordecai setup for Windows computers where PowerShell is blocked. install-windows.cmd runs this once
+// Git and Node.js are ready. It does what install-windows.ps1 does from there, asking its questions in
+// the black window instead of pop-ups. Safe to run again: steps that are already done are skipped.
+// Keep it in step with install-windows.ps1: the two must leave the same copy of the app behind.
+import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const appDir = path.resolve(here, "..", "..");
+process.chdir(appDir);
+
+const env = process.env;
+const tools = env.MORDECAI_SETUP_DIR || path.join(env.LOCALAPPDATA || appDir, "MordecaiSetup");
+const cliPackage = env.MORDECAI_CLI_PACKAGE || "@microsoft/cmr-cli";
+const msPath = path.join(tools, "node_modules", ".bin", "ms.cmd");
+// The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
+const originalAppId = "ae965b09-e8d9-4df7-838a-94b9628c18d7";
+const connectors = [
+  "onedriveforbusiness",
+  "excelonlinebusiness",
+  "microsoftforms",
+  "office365",
+  "sharepointonline",
+  "office365users",
+  "microsoftcopilotstudio",
+];
+const repo = env.MORDECAI_REPO || "parthalon025/mordecai";
+const branch = env.MORDECAI_BRANCH || "main";
+const versionMatch = fs.existsSync("src/lib/versions.ts")
+  ? /version: "(\d+\.\d+\.\d+)"/.exec(fs.readFileSync("src/lib/versions.ts", "utf8"))
+  : null;
+const appVersion = versionMatch ? versionMatch[1] : "";
+const readConfig = () => (fs.existsSync("ms.config.json") ? fs.readFileSync("ms.config.json", "utf8") : "");
+// Already registered as this person's own app: this run is an update.
+const isUpdate = fs.existsSync("ms.config.json") && !readConfig().includes(originalAppId);
+
+// ---- Running programs ----
+
+// Every command goes through cmd.exe (Node runs .cmd files, such as npm and ms, no other way), so each
+// argument is quoted. Text a person types loses its quotes and percent signs first (typed()).
+const quote = (arg) => `"${String(arg).replace(/"/g, "")}"`;
+const typed = (text) => text.replace(/["%]/g, "").trim();
+
+/** Runs a program. mode: "show" (default) shares this window, "quiet" hides its output, "capture" returns it. */
+function run(program, args, mode = "show") {
+  const stdio = mode === "show" ? "inherit" : mode === "quiet" ? "ignore" : ["inherit", "pipe", "pipe"];
+  const result = spawnSync([program, ...args.map(quote)].join(" "), { shell: true, stdio, encoding: "utf8" });
+  return { ok: result.status === 0, out: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+}
+const ms = (args, mode) => run(quote(msPath), args, mode);
+const git = (args, mode) => run("git", args, mode);
+const npm = (args, mode) => run("npm", args, mode);
+
+// ---- Questions, in this window ----
+
+// Reads one typed line straight from the console, so nothing is left reading while a program that
+// asks its own questions (the connector picker) has the window.
+function readLine() {
+  let fd = 0;
+  let opened = false;
+  if (process.platform === "win32" && process.stdin.isTTY) {
+    fd = fs.openSync("\\\\.\\CONIN$", "rs");
+    opened = true;
+  }
+  const bytes = [];
+  const one = Buffer.alloc(1);
+  try {
+    for (;;) {
+      let n = 0;
+      try {
+        n = fs.readSync(fd, one, 0, 1, null);
+      } catch (error) {
+        if (error.code === "EAGAIN") continue;
+        if (error.code === "EOF") break;
+        throw error;
+      }
+      if (n === 0 || one[0] === 0x0a) break;
+      if (one[0] !== 0x0d) bytes.push(one[0]);
+    }
+  } finally {
+    if (opened) fs.closeSync(fd);
+  }
+  return Buffer.from(bytes).toString("utf8").trim();
+}
+
+function ask(prompt, fallback = "") {
+  process.stdout.write(`\n${prompt}${fallback ? ` [${fallback}]` : ""}: `);
+  return readLine() || fallback;
+}
+
+function confirm(prompt) {
+  process.stdout.write(`\n${prompt} Press Y and Enter for yes, or just Enter for no: `);
+  return /^y(es)?$/i.test(readLine());
+}
+
+function pressEnter(text) {
+  console.log(`\n${text}`);
+  process.stdout.write("Press Enter to go on. ");
+  readLine();
+}
+
+function step(text) {
+  console.log(`\n==== ${text}`);
+}
+
+function stopSetup(text) {
+  console.log(`\nSetup stopped: ${text}`);
+  console.log("Fix the problem and double-click Install-Mordecai again: it picks up where it stopped.");
+  process.exit(1);
+}
+
+const firstUrl = (text) => /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null;
+
+// ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
+
+step("Getting Microsoft's setup tool");
+if (!fs.existsSync(msPath)) {
+  fs.mkdirSync(tools, { recursive: true });
+  if (!npm(["install", "--prefix", tools, cliPackage, "--no-fund", "--no-audit"]).ok) {
+    stopSetup(`Couldn't download Microsoft's setup tool (${cliPackage}). Check your internet connection.`);
+  }
+}
+if (!ms(["--version"]).ok) stopSetup("Microsoft's setup tool didn't start.");
+
+// ---- 3. Sign in ----
+
+step("Signing in to Microsoft 365");
+if (!ms(["auth", "status"], "quiet").ok) {
+  pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
+  if (!ms(["auth", "login"]).ok) {
+    stopSetup(
+      "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.",
+    );
+  }
+}
+
+// ---- 4. Register the app as yours ----
+
+if (readConfig().includes(originalAppId)) fs.rmSync("ms.config.json"); // registering below writes this copy's own
+
+if (!fs.existsSync(".git")) {
+  step("Preparing this folder");
+  if (!git(["init", "-q", "-b", "main"]).ok) stopSetup("Couldn't prepare this folder with Git.");
+}
+if (!git(["config", "user.email"], "capture").out.trim()) {
+  git(["config", "user.name", "Mordecai setup"]);
+  git(["config", "user.email", "mordecai-setup@users.noreply.localhost"]);
+}
+function commitAll(message) {
+  git(["add", "-A"]);
+  if (!git(["diff", "--cached", "--quiet"], "quiet").ok) git(["commit", "-q", "--no-verify", "-m", message]);
+}
+commitAll("Mordecai as downloaded");
+
+if (!fs.existsSync("ms.config.json")) {
+  const name = typed(ask("What should the app be called? People see this name when they open it", "Mordecai")) || "Mordecai";
+  const envId = ask(
+    "Did your IT admin give you an environment ID for Mordecai? Paste it here.\n" +
+      "If not, just press Enter: Mordecai goes in your own developer environment",
+  ).replace(/[^A-Za-z0-9-]/g, "");
+
+  step(`Registering ${name} in your Microsoft 365`);
+  const init = ["app", "init", "--display-name", name, "--repo", "native"];
+  if (envId) {
+    if (!ms([...init, "--environment-id", envId]).ok) {
+      stopSetup(
+        "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.",
+      );
+    }
+  } else if (!ms(init).ok) {
+    stopSetup("Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you.");
+  }
+}
+
+// ---- 5. Connectors ----
+
+const config = readConfig();
+const missing = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
+if (missing.length > 0) {
+  pressEnter(
+    `Next, Mordecai connects to ${missing.length} Microsoft services, one at a time.\n` +
+      "For each one, this window asks which connection to use. Use the arrow keys and Enter to choose a new connection " +
+      "(or your existing one, if it lists one). If a browser opens, sign in there.",
+  );
+  for (const c of missing) {
+    step(`Connecting ${c}`);
+    if (!ms(["app", "add", "data-source", "--connector", `shared_${c}`, "--as", "action"]).ok) {
+      stopSetup(`Couldn't connect ${c}. If the message says it's blocked by policy, ask your IT admin to allow that connector.`);
+    }
+  }
+}
+
+// ---- 6. Build and publish ----
+
+step("Building the app (a few minutes)");
+if (!npm(["install", "--no-fund", "--no-audit"]).ok) {
+  stopSetup("Couldn't download the parts the app is built from. Check your internet connection.");
+}
+if (!npm(["run", "build"]).ok) {
+  stopSetup("The app didn't build. Please open an issue on Mordecai's GitHub page with the text in this window.");
+}
+
+step("Saving your copy");
+commitAll("Set up Mordecai");
+const remote = git(["remote"], "capture").out.split(/\r?\n/)[0].trim();
+if (!remote) {
+  stopSetup("Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in this window.");
+}
+if (!git(["push", "-q"], "quiet").ok && !git(["push", "-u", remote, "HEAD"]).ok) {
+  stopSetup("Couldn't upload your copy to Microsoft.");
+}
+
+step("Publishing");
+if (!ms(["app", "deploy"]).ok) stopSetup("Publishing didn't finish.");
+
+let url = firstUrl(ms(["app", "play", "--no-browser"], "capture").out);
+
+// ---- 7. Updates ----
+
+// The Update Mordecai icon runs a copy of the app's own Get-Mordecai.cmd, which finds PowerShell
+// blocked and updates without it. It never changes, so an update never rewrites it while it runs.
+const updater = [
+  "@echo off",
+  "rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.",
+  "rem It runs a copy of Get-Mordecai.cmd, so the update never changes a file while it runs.",
+  "setlocal",
+  'if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\\MordecaiSetup")',
+  'set /p APPDIR=<"%TOOLS%\\app-dir"',
+  'set "RUN=%TEMP%\\mordecai-update-%RANDOM%.cmd"',
+  'copy /y "%APPDIR%\\Get-Mordecai.cmd" "%RUN%" >nul',
+  "if errorlevel 1 goto missing",
+  'call "%RUN%"',
+  'del "%RUN%" 2>nul',
+  "exit /b",
+  ":missing",
+  'echo Mordecai isn\'t in "%APPDIR%" any more. Download Get-Mordecai.cmd again: see INSTALL.md.',
+  "pause",
+  "",
+].join("\r\n");
+
+function writeIfChanged(file, text) {
+  if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) return;
+  fs.writeFileSync(file, text);
+}
+
+// The Desktop folder, wherever Windows keeps it (often inside OneDrive).
+function desktopFolder() {
+  const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
+  const result = spawnSync("reg", ["query", key, "/v", "Desktop"], { encoding: "utf8" });
+  const value = /Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(result.stdout ?? "")?.[1]?.trim();
+  if (!value) return path.join(env.USERPROFILE || "", "Desktop");
+  return value.replace(/%([^%]+)%/g, (whole, name) => env[name] ?? whole);
+}
+
+step("Setting up updates");
+try {
+  fs.mkdirSync(tools, { recursive: true });
+  const settings = { "installed-version": appVersion, "app-dir": appDir, repo, branch };
+  for (const [name, value] of Object.entries(settings)) fs.writeFileSync(path.join(tools, name), value);
+  writeIfChanged(path.join(tools, "Update Mordecai.cmd"), updater);
+  const programs = path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");
+  for (const folder of [desktopFolder(), programs]) {
+    if (folder && fs.existsSync(folder)) writeIfChanged(path.join(folder, "Update Mordecai.cmd"), updater);
+  }
+  console.log("To update later, double-click Update Mordecai on your desktop or in the Start menu.");
+  console.log("The weekly check for new versions needs PowerShell, so it isn't set up on this computer.");
+} catch (error) {
+  console.log(error instanceof Error ? error.message : String(error));
+  console.log("Mordecai is published, but the Update Mordecai icon couldn't be set up. You can update any time the way you installed.");
+}
+
+// ---- 8. Sharing ----
+
+if (!isUpdate) {
+  const who = ask(
+    "Mordecai is published. Who else should be able to open it?\n" +
+      "Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.\n" +
+      "  1  Just me for now\n" +
+      "  2  Specific people (you type their work emails)\n" +
+      "  3  Anyone in my organization who has the link\n" +
+      "Type 1, 2 or 3",
+    "1",
+  );
+  if (who === "2") {
+    const emails = typed(ask("Type their work emails, separated by commas")).replace(/\s/g, "");
+    if (emails) {
+      step(`Sharing with ${emails}`);
+      if (!ms(["app", "share", emails]).ok) {
+        console.log("Sharing didn't work. Check the emails; you can share later with: ms app share their@email");
+      }
+    }
+  } else if (who === "3") {
+    step("Creating a link for your organization");
+    const out = ms(["app", "share", "link", "create"], "capture").out;
+    console.log(out);
+    url = firstUrl(out) ?? url;
+  }
+}
+
+// ---- 9. Done ----
+
+if (url) spawnSync("clip", { input: url, shell: true });
+step("Done");
+const version = appVersion ? ` ${appVersion}` : "";
+console.log(
+  isUpdate
+    ? `Mordecai${version} is published. Everyone who uses it gets this version the next time they open it.`
+    : "Mordecai is published.",
+);
+if (url) console.log(`Its link is copied, so you can paste it into an email or chat:\n${url}`);
+console.log(
+  "\nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
+    "\nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon.",
+);
+if (confirm("Open Mordecai now?")) {
+  if (url) run("start", ["", url]);
+  else ms(["app", "play"]);
+}
+process.exit(0);

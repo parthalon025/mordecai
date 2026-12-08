@@ -72,6 +72,12 @@ If something stops it, the window says what went wrong. Fix that and double-clic
 again: it skips the steps that are already done. Running it again later is also how you publish
 a newer version (see [Updating](#updating-to-a-newer-version)).
 
+**If your organization blocks PowerShell.** Some work computers don't let PowerShell run. The
+Windows installers notice this and set Mordecai up without it: they download with Windows' own
+tools, and the setup runs on Node.js in the black window. The questions are the same, but you type
+the answers there instead of in pop-up windows. The **Update Mordecai** icon works the same way.
+Only the weekly check isn't set up, because it needs PowerShell: update with the icon instead.
+
 The installer does exactly the steps below. Follow them by hand instead if you'd rather type the
 commands yourself.
 
@@ -292,6 +298,7 @@ double-click the installer in your app folder again.
 | The environment doesn't support these apps, or sign-in is refused | Copilot Managed Runtime isn't on for you yet. Ask IT (see "Before you start"). |
 | "Blocked by your organization's policy" banner in the app | A connector is blocked. Click **See more** for its name and ask IT to allow it. |
 | `ms app init` says the folder is already an app | You skipped deleting `ms.config.json` in Step 4. |
+| "Access is denied" on Windows, then "Press any key to continue" | Your organization blocks PowerShell, and this is an older copy of the installer. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again: it installs without PowerShell. If Git or Node.js can't be installed either, ask IT to install them. |
 | The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |
 | Anything else | [Open an issue](../../issues/new/choose). Describe the problem without pasting anyone's real report, name or "why" text. |
 
