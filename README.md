@@ -40,6 +40,14 @@ tag for two weeks after an update.
 
 ## Getting started
 
+To put your own copy into your organization's Microsoft 365:
+
+- **Windows:** download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) and double-click it.
+- **Mac:** paste this into Terminal and press Return:
+  `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"`
+
+The installer asks its questions in pop-up windows. [INSTALL.md](INSTALL.md) has the details, other ways to install, and what your IT admin needs to turn on first.
+
 1. **Open Mordecai.** It saves everything in a folder in your OneDrive called
    *Team Strengths Tracker*.
 2. **Add your Crawlers.** On the Crawlers page, import each person's Gallup report PDF or type their

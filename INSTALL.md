@@ -1,0 +1,311 @@
+# Install Mordecai in your Microsoft 365
+
+This guide puts your own copy of Mordecai into your organization's Microsoft 365, so you and the
+other managers you share it with can open it. It takes about 30 minutes the first time. You type a
+handful of commands; each step says exactly what to type.
+
+Mordecai runs on Microsoft's **Copilot Managed Runtime** (in preview, and formerly called Managed
+Apps). Microsoft hosts the app; Mordecai has no server or database of its own. Each manager's data
+stays in their own OneDrive.
+
+## Before you start
+
+**Ask your IT admin to confirm these three things.** You can't change them yourself.
+
+1. **Copilot Managed Runtime is turned on for your organization.** Your organization's Microsoft 365
+   needs it before any app like this can be published.
+2. **Your data policy allows these seven Microsoft connectors** for Copilot Managed Runtime apps:
+   OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint,
+   Office 365 Users and Microsoft Copilot Studio. If one is blocked, Mordecai shows a one-line
+   "blocked by your organization's policy" banner that names it.
+3. **Which environment to use.** Leave this out to use your own developer environment; you need the
+   environment's ID only if IT wants the app somewhere else.
+
+**You need:**
+
+- A Microsoft 365 **work or school** account. A personal Microsoft account won't work.
+- A Windows or Mac computer where you can install programs.
+
+## The quickest way
+
+**Windows:** download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd)
+and double-click it. If your browser asks whether to keep the file, choose **Keep**. If Windows says
+"Windows protected your PC", click **More info**, then **Run anyway**.
+
+**Mac:** open **Terminal** (press Command-Space, type *Terminal*, press Return), paste this line and
+press Return:
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"
+```
+
+Either one downloads the latest Mordecai into a **Mordecai** folder in your user folder, then starts
+the installer, which asks its questions in pop-up windows (see the table below). At the end, it can
+also set up an **Update Mordecai** icon and a weekly check for new versions (see
+[Updating](#updating-to-a-newer-version)).
+
+## The easy way: double-click the installer
+
+1. On Mordecai's GitHub page, click **Code**, then **Download ZIP**, and unzip it.
+2. In the unzipped folder, double-click the installer for your computer:
+   - **Windows:** `Install-Mordecai.cmd`. If Windows says "Windows protected your PC", click
+     **More info**, then **Run anyway**.
+   - **Mac:** `Install-Mordecai.command`. If your Mac says it can't verify the file, open
+     **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Or open
+     **Terminal**, type `bash ` (with a space), drag the file into the window and press Return.
+3. Answer the questions in the windows that pop up:
+
+   | It asks | What to answer |
+   |---|---|
+   | Install Git or Node.js? (only if they're missing) | Click **Install** (Windows) or follow the download link (Mac), then start the installer again |
+   | Sign in | Your work or school account, in the browser that opens |
+   | What should the app be called? | Keep **Mordecai**, or type another name |
+   | Did IT give you an environment ID? | Paste it if they did; otherwise leave it empty |
+   | Which connection to use, for each of 7 services (in the black or Terminal window) | Choose a new connection with the arrow keys and Enter, and sign in if a browser opens |
+   | Who else should be able to open it? | Just you, specific people by email, or anyone in your organization with the link |
+   | Check for new versions each week? | **Check weekly** to be asked when there's a new version (see [Updating](#updating-to-a-newer-version)) |
+
+4. At the end, the installer copies Mordecai's link for you and offers to open it. Then go to
+   [Step 7](#step-7-first-time-in-the-app-the-company-file) for the company file.
+
+If something stops it, the window says what went wrong. Fix that and double-click the installer
+again: it skips the steps that are already done. Running it again later is also how you publish
+a newer version (see [Updating](#updating-to-a-newer-version)).
+
+The installer does exactly the steps below. Follow them by hand instead if you'd rather type the
+commands yourself.
+
+## Step 1: Install the tools
+
+Install these two programs with their normal installers:
+
+- **Node.js**, version 24 or newer: [nodejs.org](https://nodejs.org) (choose the LTS download).
+- **Git**: [git-scm.com](https://git-scm.com). On Windows, keep the default "Git Credential Manager"
+  option; it lets Git sign in for you.
+
+Then open a terminal (**Terminal** on a Mac, **PowerShell** on Windows) and install Microsoft's
+command-line tool, called `ms`:
+
+```bash
+npm install -g @microsoft/cmr-cli
+ms --version
+```
+
+If `ms --version` prints a version number, you're set. If it says `ms` isn't found, close the
+terminal, open a new one and try again.
+
+## Step 2: Sign in
+
+```bash
+ms auth login
+```
+
+A browser window opens. Sign in with your work or school account. You only do this once per computer.
+
+## Step 3: Get a copy of Mordecai
+
+1. On Mordecai's GitHub page, click **Code**, then **Download ZIP**.
+2. Unzip it somewhere easy to find, such as your Documents folder.
+3. In the terminal, go into the unzipped folder. For example:
+
+   ```bash
+   cd ~/Documents/mordecai-main
+   ```
+
+Download the ZIP rather than cloning or forking. Microsoft keeps its own copy of your app's code, and it
+can't link to a personal GitHub repository.
+
+## Step 4: Make the app yours
+
+The copy you downloaded still points at the original author's app. Delete that one file, so Microsoft
+can register the app under your account:
+
+| Mac | Windows (PowerShell) |
+|---|---|
+| `rm ms.config.json` | `Remove-Item ms.config.json` |
+
+Then register it:
+
+```bash
+ms app init --display-name "Mordecai" --repo native
+```
+
+This creates your app and a new `ms.config.json` for it. `--repo native` means Microsoft keeps the
+code for you. To use an environment IT gave you, add `--environment-id <the ID>`.
+
+## Step 5: Connect it to Microsoft 365
+
+Mordecai reads and writes through seven Microsoft connectors. Add each one. Copy and run these one
+at a time:
+
+```bash
+ms app add data-source --connector shared_onedriveforbusiness --as action
+ms app add data-source --connector shared_excelonlinebusiness --as action
+ms app add data-source --connector shared_microsoftforms --as action
+ms app add data-source --connector shared_office365 --as action
+ms app add data-source --connector shared_sharepointonline --as action
+ms app add data-source --connector shared_office365users --as action
+ms app add data-source --connector shared_microsoftcopilotstudio --as action
+```
+
+Each one asks you to pick a connection. Choose **create a new one** the first time and sign in when
+asked.
+
+| Connector | What Mordecai uses it for |
+|---|---|
+| OneDrive for Business | Saves your files in the *Team Strengths Tracker* folder |
+| Excel Online (Business) | Reads a Boss Room form's Excel workbook, if you use one |
+| Microsoft Forms | Reads Boss Room votes |
+| Office 365 Outlook | Finds upcoming Duels (1:1s) on your calendar; sends emails you choose to send |
+| SharePoint | Reads your company file; optional Boss Room and Bestiary lists |
+| Office 365 Users | Names, emails and your org chart |
+| Microsoft Copilot Studio | Talks to Gestalt, the optional companion agent (see Optional extras) |
+
+Then check that the app still builds:
+
+```bash
+npm install
+npm run build
+```
+
+If `npm run build` ends with an error, stop here and [open an issue](../../issues/new/choose) with
+the error text.
+
+## Step 6: Publish
+
+Save your copy and publish it:
+
+```bash
+git add -A
+git commit -m "My copy of Mordecai"
+git push
+ms app deploy
+```
+
+`ms app deploy` builds the app on Microsoft's side, publishes it and prints the app's link. To open
+it at any time:
+
+```bash
+ms app play
+```
+
+If deploy asks **"Deploy anyway?"**, you have changes that aren't saved yet. Answer no, run the
+`git add`, `git commit` and `git push` lines again, then deploy again.
+
+## Step 7: First time in the app: the company file
+
+Mordecai fits itself to your company's leadership model, which comes from one **company file** your
+organization keeps in SharePoint. Until it finds one, Mordecai shows only a setup screen.
+
+- **Your company already has one:** ask your Company admin for the file's SharePoint site link and
+  file path, and enter them on the setup screen. Microsoft managers: Microsoft keeps its own file,
+  so ask your Company admin for its location.
+- **Your company doesn't have one yet:** someone acts as the Company admin, once for the whole
+  company:
+  1. In a SharePoint site they own, pick a document library for the file. Give the other managers
+     **Read** access only.
+  2. In Mordecai, open the **company file** screen, linked from the setup screen and the footer.
+  3. Write the leadership model there, or use **Draft with Copilot**: it copies a prompt with your
+     company's leadership documents for you to paste into Microsoft 365 Copilot, then checks what
+     comes back. The screen lists any problems and saves the file only when there are none.
+  4. Share the site link and file path with the managers.
+
+The file's format is described in [docs/specs/schemas/README.md](docs/specs/schemas/README.md).
+
+After that, follow **Getting started** in the [README](README.md): add your Crawlers, look at your
+Party, plan your week.
+
+## Step 8: Share it with other managers
+
+```bash
+ms app share manager1@yourcompany.com,manager2@yourcompany.com
+```
+
+This lets them open the app, not change it. Each manager gets their own private Mordecai: their
+data goes in their own OneDrive, and nobody sees anyone else's. To let anyone in your organization
+open it with a link:
+
+```bash
+ms app share link create
+```
+
+Give `--access edit` only to someone who will help you publish updates.
+
+## Optional extras
+
+- **Boss Rooms (scenario voting)** need a Microsoft Form you own. Mordecai walks you through it the
+  first time you open Encounters.
+- **Gestalt** is an optional companion agent in Microsoft 365 Copilot, built in Copilot Studio.
+  Mordecai works fully without it. Gestalt doesn't come with your copy: the app is set up to call
+  the original author's agent, which only exists in their organization, so **Ask Gestalt** can't
+  reach it from yours. To use Gestalt, someone in your organization builds their own agent in
+  Copilot Studio, and `AGENT_SCHEMA` and `AGENT_COPILOT_URL` in `src/lib/agent.ts` are changed to
+  point at it.
+
+## How your copy works with Microsoft 365
+
+- **Each person's own account.** Whoever opens Mordecai uses it with their own Microsoft 365
+  account: their own OneDrive, calendar and directory, the same way the original app works.
+- **The data lives in OneDrive, not in the app.** Mordecai keeps everything in the
+  *Team Strengths Tracker* folder in each person's OneDrive. Someone in your organization who
+  already used Mordecai sees the same Party in your copy, because both read the same folder.
+- **Nothing is shared with the original app or its author.** Your copy and its data stay inside
+  your organization.
+- **New versions don't arrive by themselves.** Run the installer again to publish one (see
+  [Updating](#updating-to-a-newer-version)).
+
+## Updating to a newer version
+
+Only the person who published Mordecai updates it. Everyone else gets the new version the next time
+they open the app.
+
+**Click to update.** The installer puts an **Update Mordecai** icon on your desktop (and in the Start
+menu on Windows). Double-click it, click **Update**, and it downloads the newest Mordecai and
+publishes it. It keeps what makes the app yours and doesn't ask the setup questions again.
+
+**The weekly check.** At the end of the first install, the installer asks whether to check for new
+versions each week. If you say yes, then on Monday mornings your computer checks GitHub for a new
+version number. When there is one, a window says which version is out and asks whether to update
+now; say no and it asks again next week. Nothing updates without your click. If your computer is
+off on Monday, Windows checks the next time it's on. A Mac checks when it next wakes, but not after
+it was shut down.
+
+On a Mac, the first time the check is set up, macOS may show a "Background Items Added" notice. That
+is the weekly check.
+
+To stop the weekly check:
+
+| Windows | Mac |
+|---|---|
+| Open **Task Scheduler**, find **Mordecai update check**, and choose **Disable** or **Delete**. | In Terminal: `launchctl bootout gui/$(id -u)/com.mordecai.update-check` then `rm ~/Library/LaunchAgents/com.mordecai.update-check.plist` |
+
+**Without the icon.** The one-file installer does the same thing: run it again and it updates the
+copy it installed before. If you installed from the ZIP and have no icon, download the new ZIP,
+copy everything into your app folder **except** `ms.config.json` and the `generated` folder, and
+double-click the installer in your app folder again.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `ms` isn't found | Open a new terminal. If it still isn't found, run the `npm install -g` line again. |
+| The environment doesn't support these apps, or sign-in is refused | Copilot Managed Runtime isn't on for you yet. Ask IT (see "Before you start"). |
+| "Blocked by your organization's policy" banner in the app | A connector is blocked. Click **See more** for its name and ask IT to allow it. |
+| `ms app init` says the folder is already an app | You skipped deleting `ms.config.json` in Step 4. |
+| The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |
+| Anything else | [Open an issue](../../issues/new/choose). Describe the problem without pasting anyone's real report, name or "why" text. |
+
+**About the tool's name:** Microsoft renamed these packages in November 2026, and this copy of
+Mordecai was built with the earlier SDK (`@microsoft/managed-apps`). If the `ms` commands above
+don't work with it, install the earlier tool instead, which also works as `ms`:
+
+```bash
+npm install -g @microsoft/managed-apps-cli
+```
+
+The installer uses the newer tool. To make it use the earlier one, set `MORDECAI_CLI_PACKAGE` to
+`@microsoft/managed-apps-cli` before you start it, and delete its tools folder first if it already
+ran once (`%LOCALAPPDATA%\MordecaiSetup` on Windows, `~/.mordecai-setup` on a Mac).
+
+Microsoft's own guides: [Copilot Managed Runtime quickstart](https://learn.microsoft.com/en-us/copilot/managed-runtime/developer/apps/quickstart-managed-apps-cli)
+and [command reference](https://learn.microsoft.com/en-us/microsoft-365/managed-apps/developer/ms-cli-command-reference?view=o365-worldwide).
