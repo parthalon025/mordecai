@@ -3,8 +3,11 @@ rem Windows: download this one file and double-click it to install or update Mor
 rem It fetches the latest installer from GitHub and runs it. On a computer where PowerShell is blocked,
 rem it downloads with Windows' own curl and tar instead, and the setup runs on Node.js.
 setlocal
-powershell.exe -NoProfile -NonInteractive -Command "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { exit 3 }" >nul 2>&1
-if errorlevel 1 goto without_powershell
+rem PowerShell must answer: when Windows refuses to start it ("Access is denied"), cmd may leave the
+rem error code unset, so a check of the code alone takes the PowerShell path anyway.
+set "PS_OK="
+for /f %%r in ('powershell.exe -NoProfile -NonInteractive -Command "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { 'ok' }" 2^>nul') do set "PS_OK=%%r"
+if not "%PS_OK%"=="ok" goto without_powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object Net.WebClient).DownloadString('https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.ps1'))"
 goto done
 
@@ -27,8 +30,11 @@ if not defined DEST set "DEST=%USERPROFILE%\Mordecai"
 set "WORK=%TEMP%\mordecai-%RANDOM%%RANDOM%"
 mkdir "%WORK%\x"
 echo Downloading the latest Mordecai...
+rem Each step is checked by what it leaves behind: a program Windows refuses to start may leave
+rem the error code unset.
 curl.exe -fsSL -o "%WORK%\mordecai.zip" "https://github.com/%REPO%/archive/refs/heads/%BRANCH%.zip"
 if errorlevel 1 goto download_failed
+if not exist "%WORK%\mordecai.zip" goto download_failed
 tar.exe -xf "%WORK%\mordecai.zip" -C "%WORK%\x"
 if errorlevel 1 goto download_failed
 set "SRC="
@@ -45,6 +51,7 @@ rem Keeps what makes the app yours: ms.config.json, generated and the Git histor
 robocopy "%SRC%" "%DEST%" /E /NFL /NDL /NJH /NJS /NP /XD .git generated node_modules dist /XF ms.config.json >nul
 :copied
 if errorlevel 8 goto copy_failed
+if not exist "%DEST%\scripts\install\install-windows.cmd" goto copy_failed
 rd /s /q "%WORK%" 2>nul
 
 set "MORDECAI_REPO=%REPO%"
