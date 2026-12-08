@@ -40,6 +40,8 @@ tag for two weeks after an update.
 
 ## Getting started
 
+To put your own copy into your organization's Microsoft 365, follow [INSTALL.md](INSTALL.md) first.
+
 1. **Open Mordecai.** It saves everything in a folder in your OneDrive called
    *Team Strengths Tracker*.
 2. **Add your Crawlers.** On the Crawlers page, import each person's Gallup report PDF or type their
