@@ -83,14 +83,14 @@ await step("Handoff guide: consent only, no private notes", async () => {
   await app.getByRole("heading", { name: "How to lead this party" }).waitFor({ timeout: 25000 });
   const guide = app.locator("div", { has: app.getByRole("heading", { name: "How to lead this party" }) }).last();
   const text = await guide.innerText();
-  check(/Avery Brooks/.test(text) && /Elena Ruiz/.test(text) && /Priya Shah/.test(text), "consented adventurers included (date or true)");
-  check(!/Marcus Lee/.test(text), "no-consent adventurer left out");
+  check(/Avery Brooks/.test(text) && /Elena Ruiz/.test(text) && /Priya Shah/.test(text), "consented crawlers included (date or true)");
+  check(!/Marcus Lee/.test(text), "no-consent crawler left out");
   check(await app.getByText(/Not included \(no consent recorded\): Marcus Lee/).isVisible(), "exclusion disclosed");
   check(!/SECRET-NOTE-TEXT|Send the Q3 roadmap|Thanked in all-hands/.test(await page.locator("#app").contentFrame().locator("body").innerText()), "private notes never on the page");
   check(/Recognize them/i.test(text) && /Active alliances/i.test(text), "how to work with each person and alliances");
   await settled(page);
   const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), app.getByRole("button", { name: "Download PDF" }).click()]);
-  check(dl.suggestedFilename() === "Lanternkeep handoff guide.pdf", `guide downloads as PDF (${dl.suggestedFilename()})`);
+  check(dl.suggestedFilename() === "Mordecai handoff guide.pdf", `guide downloads as PDF (${dl.suggestedFilename()})`);
   await page.screenshot({ path: `${OUT}/31-handoff.png`, fullPage: false });
   await ctx.close();
 });

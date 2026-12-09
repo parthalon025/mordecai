@@ -17,7 +17,7 @@ import { DUNGEON_FLOURISHES } from "@/lib/skins/dungeon-flourishes";
 import { PLAIN_LABELS } from "@/lib/skins/plain";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 import IN_EFFECT from "company-file-in-effect";
-import { bookNameFinder, dungeonWordFinder } from "../../wording/game-words.mjs";
+import { dungeonWordFinder } from "../../wording/game-words.mjs";
 import { eachString } from "./walk";
 
 /** Puts the app on the default Skin of the company file in effect; for "<suite>@plain", on Plain whatever the file's default. */
@@ -51,7 +51,7 @@ const labels = [
   ...Object.values(DUNGEON_LABELS.rarities),
   ...Object.values(DUNGEON_FLOURISHES.classes).map((c) => c.cls),
 ].filter((d) => !alsoPlain(d));
-const ORDINARY = /^(Guide|Leader|Treasure|Spotlight|The setting)$/;
+const ORDINARY = /^(Guide|Leader|Gold|Silver|Bronze|Spotlight|The setting)$/;
 const pattern = (list: string[], flags: string) => new RegExp(`\\b(${list.sort((x, y) => y.length - x.length).map(escape).join("|")})(?![\\w])`, flags);
 const labelAnyCase = pattern(labels.filter((d) => !ORDINARY.test(d)), "i");
 const labelNamed = pattern(labels.filter((d) => ORDINARY.test(d)), "");
@@ -67,9 +67,6 @@ const dungeonWord = (s: string): string => glossaryWord(s) || labelWord(s) || (c
 
 /** The first dungeon word in this text whatever Skin is in use, or "" when there is none. */
 export const anyDungeonWord = (s: string): string => dungeonWord(s);
-
-/** The first name from the book the dungeon theme once nodded to, which no Skin may show, or "" when there is none. */
-export const bookName: (s: string) => string = bookNameFinder();
 
 /** An id ("raid", "counter-1") is no word on screen. */
 const isId = (s: string) => /^[a-z0-9:_-]+$/.test(s);

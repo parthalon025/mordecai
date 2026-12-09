@@ -34,7 +34,7 @@ await step("Every report shape: all pages read correctly", async () => {
     [/\b(\w+) \1\b(?<!\b(?:that|had|is|very|bye|no) \w+)/i, "doubled word"],
     [/(^|\. )[A-Z][\w-]+ (often show up|tend to )|\b\w+ and \w+ (often shows up|tends to )/, "subject-verb agreement"],
     [/^Model: Model\b|Care: Recharge:/, "repeated label"],
-    [/\b(team|teams|teammates?|team's)\b|\bTeam(?!s\b)/, "says team instead of Party/Guild/Adventurer"],
+    [/\b(team|teams|teammates?|team's)\b|\bTeam(?!s\b)/, "says team instead of Party/Guild/Crawler"],
   ];
   const FIXTURE_TEXT = fs.readFileSync(path.join(HERE, "harness.mjs"), "utf8").split("\n").filter((l) => l.includes("report-insights.json")).join("\n");
   const scanText = (where, text) => {
@@ -70,15 +70,15 @@ await step("Every report shape: all pages read correctly", async () => {
   scanText("Alliances", await main());
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Tactics" }).click();
   await app.getByRole("heading", { name: "Tactics" }).waitFor();
-  for (const tab of ["Who should take this?", "Coaching", "Feedback", "Friction", "Decision check", "Change", "Care check", "New adventurer", "Your leadership"]) {
+  for (const tab of ["Who should take this?", "Coaching", "Feedback", "Friction", "Decision check", "Change", "Care check", "New crawler", "Your leadership"]) {
     await app.getByRole("tab", { name: tab }).click();
     await settled(page);
     if (tab === "Who should take this?") { await app.getByLabel("The work (optional)").fill("Fix the customer escalation backlog and present results"); await settled(page); }
-    if (tab === "Friction") { await app.getByLabel("First adventurer").click(); await app.getByRole("option", { name: "Zoë Nguyễn" }).click(); await app.getByLabel("Second adventurer").click(); await app.getByRole("option", { name: "José García" }).click(); await settled(page); }
+    if (tab === "Friction") { await app.getByLabel("First crawler").click(); await app.getByRole("option", { name: "Zoë Nguyễn" }).click(); await app.getByLabel("Second crawler").click(); await app.getByRole("option", { name: "José García" }).click(); await settled(page); }
     if (tab === "Change") { await app.getByLabel("What's changing?").fill("Reorg under a new manager next quarter"); await settled(page); }
-    if (tab === "Coaching" || tab === "Feedback" || tab === "New adventurer") {
+    if (tab === "Coaching" || tab === "Feedback" || tab === "New crawler") {
       for (const n of ["Zoë Nguyễn", "José García", "Ola"]) {
-        const picker = app.getByRole("tabpanel").getByLabel(tab === "New adventurer" ? "New adventurer" : "Who", { exact: true });
+        const picker = app.getByRole("tabpanel").getByLabel(tab === "New crawler" ? "New crawler" : "Who", { exact: true });
         await picker.click(); await app.getByRole("option", { name: n }).click(); await settled(page);
         scanText(`Tactics/${tab}/${n}`, await main());
       }

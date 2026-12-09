@@ -1,11 +1,9 @@
 // Wording check: scans every user-facing string in src/ (string literals, template text, JSX text)
 // for words in banned.json. Comments, imports and identifiers are ignored. Exit 1 on any hit.
-// Exceptions: an allow pattern in banned.json, or `// wording-ok: <reason>` on the line above (except for a rule
-// with "waivable": false, which only an allow pattern can pass).
+// Exceptions: an allow pattern in banned.json, or `// wording-ok: <reason>` on the line above.
 // A rule names its words with "word" (a regex), "names" (a company file whose Principle and Proficiency
-// names it adds), "finder": "dungeon" (every dungeon word in GLOSSARY.md, read by game-words.mjs, which
-// the logic suites and the e2e use too) or "finder": "book" (the names from the book the dungeon theme once
-// nodded to, which no Skin uses). "except" lists the paths a rule skips (the Skin word lists, where
+// names it adds) or "finder": "dungeon" (every dungeon word in GLOSSARY.md, read by game-words.mjs, which
+// the logic suites and the e2e use too). "except" lists the paths a rule skips (the Skin word lists, where
 // game words live). "case": true matches the word's capitals exactly. "labels": true also checks a one-word
 // string that starts with a capital ("Raid"), which the id allow pattern would otherwise pass: there it
 // reads as a label, while ids stay lower case ("raid").
@@ -15,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { bookNameFinder, dungeonWordFinder, principleNames } from "./game-words.mjs";
+import { dungeonWordFinder, principleNames } from "./game-words.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
 const APP = path.resolve(process.env.WORDING_ROOT || REPO);
@@ -24,7 +22,6 @@ const cfg = JSON.parse(fs.readFileSync(path.join(HERE, "banned.json"), "utf8"));
 const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8");
 const rules = cfg.rules.map((r) => {
   if (r.finder === "dungeon") return { ...r, find: dungeonWordFinder(read("GLOSSARY.md")) };
-  if (r.finder === "book") return { ...r, find: bookNameFinder() };
   const word = [r.word, r.names && principleNames(read(r.names))].filter(Boolean).join("|");
   const re = new RegExp(`\\b(${word})\\b`, r.case ? "" : "i");
   return { ...r, find: (s) => s.match(re)?.[0] ?? "" };
@@ -98,7 +95,7 @@ function scan(rel, text) {
           const m = r.find(s) || (r.labels && label ? r.find(label) : "");
           if (!m) continue;
           const line = sf.getLineAndCharacterOfPosition(n.getStart()).line;
-          if (r.waivable !== false && (/wording-ok/.test(lines[line - 1] ?? "") || /wording-ok/.test(lines[line] ?? ""))) continue;
+          if (/wording-ok/.test(lines[line - 1] ?? "") || /wording-ok/.test(lines[line] ?? "")) continue;
           hits.push(`${rel}:${line + 1}  "${m}" -> use ${r.use}   | ${(n.text ?? "").trim().slice(0, 90)}`);
         }
       }

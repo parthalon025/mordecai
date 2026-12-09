@@ -6,6 +6,7 @@ import { voteSource, type VoteConnectors } from "@/lib/vote-source";
 import type { FormMap, VoteSource } from "@/lib/boss-store";
 import type { Session } from "@/lib/boss-types";
 import { FormsError } from "@/lib/boss-forms";
+import { bySkin } from "./lib/skin";
 
 // The app runs in a browser: links are checked against the page's origin.
 (globalThis as { window?: unknown }).window ??= { location: { origin: "https://app.test" } };
@@ -120,7 +121,7 @@ const known = (have: string[] = [], absent: string[] = []) => ({ have: new Set(h
 {
   let threw: unknown = null;
   try { await voteSource({ ...FORMS, map: null }, port())!.read(session(), nothingKnown); } catch (e) { threw = e; }
-  ok(threw instanceof FormsError && threw.message === "Finish setup: send the test vote so Lanternkeep can read your form.", "a form not set up yet: the setup message");
+  ok(threw instanceof FormsError && threw.message === `Finish setup: send the test vote so ${bySkin({ dungeon: "Mordecai", plain: "Leader's Playbook" })} can read your form.`, "a form not set up yet: the setup message");
 }
 {
   const r = await form([11, 12, 13]).read(session(), nothingKnown);

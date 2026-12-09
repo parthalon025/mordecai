@@ -13,6 +13,7 @@ Mordecai was built for one company and one fiction: Microsoft's leadership model
 - **Validation runs on every load** and lists every problem in plain words; a file with any problem gives no model and never replaces a good one.
 - **Skin is data.** The fiction a Manager sees (words, look, flourishes) is a Skin. The company file names the Skins its Managers may use and the default; Plain is always allowed.
 - **Microsoft is one company file among others.** Microsoft's model is Microsoft's company file, with Dungeon as the default Skin, so nothing changes for its Managers. An invented test company, used only in tests, keeps the code honest about shape.
+- **Names are Skin data too (owner, 2026-12-08).** The Dungeon Skin keeps the original book names: the product's name Mordecai, Crawlers, The System, the Bronze, Silver, Gold and Legendary grades, safe rooms, and the nod to *Dungeon Crawler Carl* in its footer. They live in the Dungeon Skin's data (`src/lib/skins/dungeon*.ts`) and nowhere else in `src/`; the wording check treats them like any other Dungeon word. Business terms live in additional Skins: Plain is that Skin, its product name is Leader's Playbook (`Skin.product`), and it shows no Dungeon word and no book name. This replaces the 2026-12-07 proposals (Lanternkeep, Adventurer, the Herald, Trinket to Relic), which were never confirmed. Saved ids, file names, format ids and the Copilot contract files keep "mordecai" and "crawler".
 
 ## Consequences
 

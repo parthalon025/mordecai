@@ -2,7 +2,7 @@ import { firstName } from "@/lib/roster";
 import type { LootBox } from "@/lib/loot";
 import { activeSkin, fill as inSkin, fromSkin, skinFlourishes, type AnnouncerLines } from "@/lib/skin";
 
-// The Skin's announcer (the Herald, in Dungeon), announcing your loot: a smug, theatrical dungeon host who finds
+// The Skin's announcer (the System, in Dungeon), announcing your loot: a smug, theatrical dungeon host who finds
 // modern office life (meetings, Teams, AI, inboxes, remote work) hilarious.
 // It needles the manager and the workday, never the crawler a box is about:
 // crawlers only ever appear as the lucky recipients. Every line is original.

@@ -28,7 +28,7 @@ export async function steps({ step, check, open, go, partyReady, state, waitFor,
 await step("Fused leadership: practices, paths, circles, co-op and tactics", async () => {
   const { app, page, ctx } = await open("?variant=raw&meAs=avery");
   await partyReady(app);
-  // Party: the nine practices with the adventurers who carry them, aspirations, co-op
+  // Party: the nine practices with the crawlers who carry them, aspirations, co-op
   const lead = app.locator("section", { has: app.getByRole("heading", { name: /Lead this week/ }) });
   await lead.waitFor({ timeout: 15000 });
   await lead.getByText(/Synthesize the complex:/).waitFor({ timeout: 15000 });
@@ -37,7 +37,7 @@ await step("Fused leadership: practices, paths, circles, co-op and tactics", asy
   check(/Know individual capabilities and aspirations/.test(lt), "Care shows its formal practices");
   check(/Synthesize the complex:/.test(lt) && /Be boundary-less in seeking solutions:/.test(lt) && /Build parties stronger tomorrow than today:/.test(lt), "nine practices under the three principles");
   check(/Ask [A-Z][^.]* what they want next: Specialist \(deeper expertise\), Leader \(informal leadership\) or Guide \(people management\)/.test(lt), "care asks about aspirations, naming who");
-  check(/\d adventurers? haven't had a duel/.test(lt) && !/people haven't/.test(lt), "care speaks of adventurers, not people");
+  check(/\d crawlers? haven't had a duel/.test(lt) && !/people haven't/.test(lt), "care speaks of crawlers, not people");
   check(/composition: each practice/.test(lt), "party composition framing");
   const ins = app.locator("section", { has: app.getByRole("heading", { name: "Party insights" }) });
   await ins.getByText("Co-op · Align · Act · Adapt").waitFor({ timeout: 15000 });
@@ -45,7 +45,7 @@ await step("Fused leadership: practices, paths, circles, co-op and tactics", asy
   check(/How the party works together/.test(it) && /Debrief|debrief/.test(it), "co-op block with prompts");
   check(/Session zero\s+\(Align\)/.test(it) && /Spotlight\s+\(Act\)/.test(it) && /Stars and wishes\s+\(Adapt\)/.test(it), "co-op in tabletop terms with the original words");
 
-  // Adventurer: how they lead, their path, a campaign that becomes their quest
+  // Crawler: how they lead, their path, a campaign that becomes their quest
   await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
   const mcc = app.locator("section", { has: app.getByRole("heading", { name: /Lead Priya/ }) });
   await mcc.waitFor({ timeout: 15000 });
@@ -129,16 +129,16 @@ await step("Fused leadership: practices, paths, circles, co-op and tactics", asy
   const fb = await app.locator("main").innerText();
   check(/Care isn't avoidance/.test(fb) && /Your Relator may tempt you to soften it/.test(fb), "care and accountability, tailored to the manager's own strengths");
   await app.getByRole("tab", { name: "Friction" }).click();
-  await app.getByLabel("First adventurer").click();
+  await app.getByLabel("First crawler").click();
   await app.getByRole("option", { name: "Priya Shah" }).click();
-  await app.getByLabel("Second adventurer").click();
+  await app.getByLabel("Second crawler").click();
   await app.getByRole("option", { name: "Marcus Lee" }).click();
   await app.getByRole("heading", { name: "When to step in" }).waitFor({ timeout: 10000 });
   check(/decision rights or risk require it/.test(await app.locator("main").innerText()), "when to step in");
   await app.getByRole("tab", { name: "Change" }).click();
   await app.getByRole("heading", { name: "Say it straight" }).waitFor({ timeout: 10000 });
   check(/without downplaying constraints/.test(await app.locator("main").innerText()), "optimism with realism");
-  await app.getByRole("tab", { name: "New adventurer" }).click();
+  await app.getByRole("tab", { name: "New crawler" }).click();
   await app.getByRole("heading", { name: "First 90 days · Session zero, Spotlight, Stars and wishes" }).waitFor({ timeout: 10000 });
   check(/Weeks 1–2/.test(await app.locator("main").innerText()) && /Days 30, 60 and 90/.test(await app.locator("main").innerText()), "first 90 days in three phases");
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Encounters" }).click();
@@ -153,7 +153,7 @@ await step("Fused leadership: practices, paths, circles, co-op and tactics", asy
   await nav("Alliances");
   await app.getByRole("heading", { name: "Alliances", level: 1 }).waitFor({ timeout: LOAD_MS });
   await app.getByText("Leadership principles").first().waitFor({ timeout: 15000 });
-  check(/strongest principle/i.test(await app.locator("main").innerText()), "alliances show each adventurer's strongest principle");
+  check(/strongest principle/i.test(await app.locator("main").innerText()), "alliances show each crawler's strongest principle");
   await shot(page, "60-fused-leadership");
   await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
   await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
@@ -161,19 +161,19 @@ await step("Fused leadership: practices, paths, circles, co-op and tactics", asy
   check(/The campaign loop/i.test(hb) && /How the rules stack/i.test(hb) && /Glossary/i.test(hb), "handbook: loop, rules stack and glossary");
   check(/Session zero \(Align\)/.test(hb) && /Specialist \(deepen senior-IC leadership\)/.test(hb) && /solo \(individual impact\)/i.test(hb), "handbook glossary is built from the same lists as the app");
   check(/Wizard \(Strategic Thinking\)/.test(hb) && /Table rules/.test(hb) && /Respect · Integrity · Accountability/.test(hb), "handbook ties classes, culture and values together");
-  check(!/\b(team|teams|teammates?)\b|\bTeam(?!s\b)/.test(hb), "handbook keeps the Party/Guild/Adventurer voice");
+  check(!/\b(team|teams|teammates?)\b|\bTeam(?!s\b)/.test(hb), "handbook keeps the Party/Guild/Crawler voice");
   await app.getByRole("link", { name: /^Alliances/ }).last().click();
   await app.getByRole("heading", { name: "Alliances", level: 1 }).waitFor({ timeout: LOAD_MS });
   check(true, "handbook links into the app");
   await ctx.close();
 
-  // Handoff: how the party leads, how each adventurer leads (consented strengths only)
+  // Handoff: how the party leads, how each crawler leads (consented strengths only)
   const h = await open("?variant=raw&consent=1");
   await go(h.app, "Tactics");
   await h.app.getByRole("link", { name: /Handoff guide/ }).click();
   await h.app.getByText("How it leads:").waitFor({ timeout: 15000 });
   const ht = await h.app.locator("main").innerText();
-  check(/Create clarity \d+% · Generate energy \d+% · Deliver success \d+%/.test(ht) && /Leads by/.test(ht), "handoff: how the party and each adventurer lead");
+  check(/Create clarity \d+% · Generate energy \d+% · Deliver success \d+%/.test(ht) && /Leads by/.test(ht), "handoff: how the party and each crawler lead");
   await h.ctx.close();
 });
 
@@ -185,18 +185,18 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   await wk.getByText("Duel with Priya tomorrow").waitFor({ timeout: 20000 });
   const wt = await wk.innerText();
   check(/Add notes from your duel with Marcus/.test(wt) && !/Log a duel \(1:1\) with Marcus/.test(wt), "after a calendar duel: add notes, not a nag");
-  check(/Connect in 20 days: prep \d adventurers?/.test(wt), "Connect season item in This week");
+  check(/Connect in 20 days: prep \d crawlers?/.test(wt), "Connect season item in This week");
   check(!/Elena 1:1|Party battle/.test(wt), "group battles and cancelled 1:1s aren't duels");
   const season = app.locator("#connect-season");
   await season.waitFor({ timeout: 15000 });
   const st = await season.innerText();
-  check(/Connect season/.test(st) && /20 days left/.test(st) && /Priya Shah/.test(st), "Connect season card with a row per adventurer");
+  check(/Connect season/.test(st) && /20 days left/.test(st) && /Priya Shah/.test(st), "Connect season card with a row per crawler");
   check(/Path not discussed this period/.test(st), "Connect gaps are specific");
   const ins = app.locator("section[aria-labelledby=insights-heading]");
   await ins.getByText(/to lead it:/).first().waitFor({ timeout: 15000 });
   check(true, "co-op phases name who could lead them");
 
-  // Adventurer sheet
+  // Crawler sheet
   await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
   await app.getByRole("heading", { name: "Priya Shah", level: 1 }).waitFor({ timeout: LOAD_MS });
   const jump = app.getByRole("navigation", { name: "Priya's sheet" });
@@ -263,7 +263,7 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   check(pdfBytes.subarray(0, 5).toString() === "%PDF-", "sheet email carries a real PDF, even with long private sections");
   check(pdfPages >= 1 && pdfPages <= 6, "PDF holds only the shareable sheet, not the manager sections");
   check(/How you tend to lead/.test(body) && /How your top themes work together/.test(body) && !/What you want next/.test(body), "sheet without the path by default");
-  check(!/Adventurer|Duel \(|Battle \(/.test(body.replace(/<[^>]+>/g, " ")), "plain wording to the adventurer");
+  check(!/Crawler|Duel \(|Battle \(/.test(body.replace(/<[^>]+>/g, " ")), "plain wording to the crawler");
   await app.getByRole("button", { name: "Email Priya" }).click();
   dlg = app.getByRole("dialog", { name: /Email Priya their summary/ });
   await dlg.waitFor();
@@ -305,10 +305,10 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   await app.getByRole("heading", { name: "Rulebook for Gestalt" }).waitFor({ timeout: 15000 });
   const RB = "/Team Strengths Tracker/mordecai-rulebook.md";
   const auto = (await state(page)).files[RB] || "";
-  check(/^<!-- mordecai-rulebook 1\.8\.0\+[0-9a-f]{8} -->/.test(auto) && /## Loot boxes \(sending suggestions to Lanternkeep\)/.test(auto) && /## Features/.test(auto) && /### v1\.8\.0 · Plain/.test(auto) && /### v1\.7\.0 · Your company's model/.test(auto) && /### v1\.6\.0 · Raid trees/.test(auto) && /### v1\.5\.0/.test(auto) && /## Boss Rooms/.test(auto), "rulebook saved by itself, with version, features and loot format");
+  check(/^<!-- mordecai-rulebook 1\.9\.0\+[0-9a-f]{8} -->/.test(auto) && /## Loot boxes \(sending suggestions to Mordecai\)/.test(auto) && /## Features/.test(auto) && /### v1\.9\.0 · Plain.s own name/.test(auto) && /### v1\.8\.0 · Plain/.test(auto) && /### v1\.7\.0 · Your company's model/.test(auto) && /### v1\.6\.0 · Raid trees/.test(auto) && /### v1\.5\.0/.test(auto) && /## Boss Rooms/.test(auto), "rulebook saved by itself, with version, features and loot format");
   check((await state(page)).calls.filter((c) => c.op === "CreateFile" && c.q.name === "mordecai-rulebook.md").length === 1, "written once per update, not on every page");
   await app.getByRole("button", { name: "Save to OneDrive" }).click();
-  await waitFor(page, (x) => /# Lanternkeep rulebook/.test(x.files["/Team Strengths Tracker/mordecai-rulebook.md"] || ""), "rulebook saved next to the roster");
+  await waitFor(page, (x) => /# Mordecai rulebook/.test(x.files["/Team Strengths Tracker/mordecai-rulebook.md"] || ""), "rulebook saved next to the roster");
   check(/Synergies/.test(await app.locator("main").innerText()) && /Adventure log/.test(await app.locator("main").innerText()), "glossary covers the new terms");
   await shot(page, "70-deeper");
   await ctx.close();

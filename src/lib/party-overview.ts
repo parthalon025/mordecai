@@ -252,7 +252,7 @@ export function overviewEmail(people: Person[], guild: Guild | undefined, signOf
     // wording-ok: email to other people
     note: `Hi team,\n\nHere's a snapshot of our strengths as a team: where we're strongest, where we complement each other, and where we can lean on partners.\n\n${signOff}`,
     // A download leaves the app, so it is named in plain words.
-    fileName: guild ? `${productName()} ${guild.name} overview` : fill("{product} {party} overview", PLAIN),
+    fileName: guild ? `${productName(PLAIN)} ${guild.name} overview` : fill("{product} {party} overview", PLAIN),
   };
 }
 

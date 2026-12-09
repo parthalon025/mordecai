@@ -7,7 +7,7 @@
 import { DUNGEON, PLAIN, runOnSkin, type Skin } from "@/lib/skin";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { literal } from "./lib/company";
-import { anyDungeonWord, bookName } from "./lib/skin";
+import { anyDungeonWord } from "./lib/skin";
 import { done, ok } from "./lib/shapes";
 
 /** The rulebook as a Manager on this Skin gets it. */
@@ -35,16 +35,16 @@ function says(want: { dungeon: string | null; plain: string | null }, what: stri
 /** The rulebook's opening sentences, after its version. */
 const intro = (book: string[]) => book.find((l) => l.startsWith("App version "))?.replace(/^App version \S+ \(rulebook \S+\)\. /, "");
 ok(
-  intro(BOOK.Dungeon) === "Lanternkeep fuses CliftonStrengths with the company's leadership principles and keeps a tongue-in-cheek dungeon-crawl voice. Use these words and meanings when you talk with the manager.",
+  intro(BOOK.Dungeon) === "Mordecai fuses CliftonStrengths with the company's leadership principles and keeps a Dungeon Crawler Carl / D&D voice. Use these words and meanings when you talk with the manager.",
   `the rulebook names Dungeon's voice: "${intro(BOOK.Dungeon)}"`,
 );
 ok(
-  intro(BOOK.Plain) === "Lanternkeep fuses CliftonStrengths with the company's leadership principles in plain, everyday words. Use these words and meanings when you talk with the manager.",
+  intro(BOOK.Plain) === "Leader's Playbook fuses CliftonStrengths with the company's leadership principles in plain, everyday words. Use these words and meanings when you talk with the manager.",
   `the rulebook names Plain's voice: "${intro(BOOK.Plain)}"`,
 );
 says(
   {
-    dungeon: "- Say Party (the manager's group), Guild (a group inside it) and Adventurer (a person). Never say team, teammate or team member, except for Microsoft Teams, OneDrive folder names and quoting someone's own Gallup report.",
+    dungeon: "- Say Party (the manager's group), Guild (a group inside it) and Crawler (a person). Never say team, teammate or team member, except for Microsoft Teams, OneDrive folder names and quoting someone's own Gallup report.",
     plain: "- Say Org (the manager's group), Group (a group inside it) and Person. Never say team, teammate or team member, except for Microsoft Teams, OneDrive folder names and quoting someone's own Gallup report.",
   },
   "the words for people and groups",
@@ -86,12 +86,12 @@ says(
 );
 says(
   {
-    dungeon: "An adventurer's strongest principle is the one their practices add up to most, from themes in their top 10.",
+    dungeon: "A crawler's strongest principle is the one their practices add up to most, from themes in their top 10.",
     plain: "A person's strongest principle is the one their practices add up to most, from themes in their top 10.",
   },
   "Strongest principle",
 );
-says({ dungeon: "## Paths (what an adventurer wants next)", plain: "## Career directions (what a person wants next)" }, "the Paths heading");
+says({ dungeon: "## Paths (what a crawler wants next)", plain: "## Career directions (what a person wants next)" }, "the Paths heading");
 says(
   {
     dungeon: "- A 90-day campaign has three floors: days 1–30 establish a baseline, 31–60 lead beyond their own output, 61–90 test more scope. It can become their quest.",
@@ -115,16 +115,16 @@ says(
 );
 says(
   {
-    dungeon: "- An adventurer's synergies are the pairs among their top five themes on file, strongest first: the #1 theme and well-known pairs count most.",
+    dungeon: "- A crawler's synergies are the pairs among their top five themes on file, strongest first: the #1 theme and well-known pairs count most.",
     plain: "- A person's theme pairings are the pairs among their top five themes on file, strongest first: the #1 theme and well-known pairs count most.",
   },
-  "an Adventurer's Synergies",
+  "a Crawler's Synergies",
 );
 says(
   {
     dungeon: literal({
-      microsoft: "- An alliance synergy is the same idea between two adventurers: one top theme from each, different themes. (Combo means only the circle of impact.) The Party page shows the party's strongest alliance synergies and any synergy several adventurers share.",
-      "test-company": "- An alliance synergy is the same idea between two adventurers: one top theme from each, different themes. The Party page shows the party's strongest alliance synergies and any synergy several adventurers share.",
+      microsoft: "- An alliance synergy is the same idea between two crawlers: one top theme from each, different themes. (Combo means only the circle of impact.) The Party page shows the party's strongest alliance synergies and any synergy several crawlers share.",
+      "test-company": "- An alliance synergy is the same idea between two crawlers: one top theme from each, different themes. The Party page shows the party's strongest alliance synergies and any synergy several crawlers share.",
     }),
     plain: "- A partner pairing is the same idea between two people: one top theme from each, different themes. The Org page shows the org's strongest partner pairings and any theme pairing several people share.",
   },
@@ -140,18 +140,18 @@ says(
 
 /* ---------- Loot boxes ---------- */
 
-says({ dungeon: "## Loot boxes (sending suggestions to Lanternkeep)", plain: "## Sending suggestions to Lanternkeep" }, "the Loot box heading");
+says({ dungeon: "## Loot boxes (sending suggestions to Mordecai)", plain: "## Sending suggestions to Leader's Playbook" }, "the Loot box heading");
 says(
   {
-    dungeon: "- Loot boxes (Gestalt's suggestions) are how you write insights and suggestions back into the app. Add them to gestalt-loot.json in the same folder. Lanternkeep shows each box where it belongs and the manager claims or tosses it.",
-    plain: "- Gestalt's suggestions are how you write insights and suggestions back into the app. Add them to gestalt-loot.json in the same folder. Lanternkeep shows each suggestion where it belongs and the manager claims or tosses it.",
+    dungeon: "- Loot boxes (Gestalt's suggestions) are how you write insights and suggestions back into the app. Add them to gestalt-loot.json in the same folder. Mordecai shows each box where it belongs and the manager claims or tosses it.",
+    plain: "- Gestalt's suggestions are how you write insights and suggestions back into the app. Add them to gestalt-loot.json in the same folder. Leader's Playbook shows each suggestion where it belongs and the manager claims or tosses it.",
   },
   "what a Loot box is for",
 );
 says(
   {
-    dungeon: "- Only add a box when the manager asks for suggestions or agrees to save one. Tell them it's waiting in Lanternkeep.",
-    plain: "- Only add a suggestion when the manager asks for suggestions or agrees to save one. Tell them it's waiting in Lanternkeep.",
+    dungeon: "- Only add a box when the manager asks for suggestions or agrees to save one. Tell them it's waiting in Mordecai.",
+    plain: "- Only add a suggestion when the manager asks for suggestions or agrees to save one. Tell them it's waiting in Leader's Playbook.",
   },
   "when to add a Loot box",
 );
@@ -171,7 +171,7 @@ says(
 );
 says(
   {
-    dungeon: "  - about: adventurer names exactly as in roster.json. One name for a single adventurer, two for an alliance or an alliance synergy, or [] for the whole party. Boxes about anyone not in the roster are left out.",
+    dungeon: "  - about: crawler names exactly as in roster.json. One name for a single crawler, two for an alliance or an alliance synergy, or [] for the whole party. Boxes about anyone not in the roster are left out.",
     plain: "  - about: people's names exactly as in roster.json. One name for a single person, two for a partnership or a partner pairing, or [] for the whole org. Suggestions about anyone not in the roster are left out.",
   },
   "who a Loot box is about",
@@ -190,12 +190,12 @@ says(
 ok(BOOK.Plain.some((l) => l.startsWith("  - duel (1:1 question): ") && l.includes(" Shows in 1:1 on their sheet. ")), "where a 1:1 question shows, in Plain");
 says(
   {
-    dungeon: "- An alliance box needs exactly two names. A quest box should name one adventurer and a top theme they'd lead with.",
+    dungeon: "- An alliance box needs exactly two names. A quest box should name one crawler and a top theme they'd lead with.",
     plain: "- A partnership idea needs exactly two names. A growth goal idea should name one person and a top theme they'd lead with.",
   },
   "Alliance and Quest boxes",
 );
-says({ dungeon: "- Rarity is set by Lanternkeep, never by you:", plain: "- Reach is set by Lanternkeep, never by you:" }, "Rarity");
+says({ dungeon: "- Rarity is set by Mordecai, never by you:", plain: "- Reach is set by Leader's Playbook, never by you:" }, "Rarity");
 says(
   {
     dungeon: '- loot-claims.json holds the manager\'s decisions: each box id with "claimed" or "tossed" and a date. Read it, never write it. Don\'t suggest something the manager tossed again unless they ask.',
@@ -212,14 +212,14 @@ says(
 );
 says(
   {
-    dungeon: "- Boxes follow every rule in this rulebook: Party, Guild and Adventurer wording, how people tend to work rather than performance, and no private notes.",
+    dungeon: "- Boxes follow every rule in this rulebook: Party, Guild and Crawler wording, how people tend to work rather than performance, and no private notes.",
     plain: "- Suggestions follow every rule in this rulebook: Org, Group and Person wording, how people tend to work rather than performance, and no private notes.",
   },
   "Loot boxes follow the rulebook",
 );
 says(
   {
-    dungeon: "- Write title and text as plain, useful advice. Lanternkeep adds the Herald's theatrical announcement on top, so don't write announcer lines, jokes or rarity hype into a box.",
+    dungeon: "- Write title and text as plain, useful advice. Mordecai adds the System's theatrical announcement on top, so don't write announcer lines, jokes or rarity hype into a box.",
     plain: "- Write title and text as plain, useful advice, with no jokes or hype.",
   },
   "the System announces Loot only in a Skin with flourishes",
@@ -230,7 +230,7 @@ says(
 says({ dungeon: "## Boss Rooms", plain: "## Work scenarios" }, "the Boss Rooms heading");
 says(
   {
-    dungeon: "- A Boss Room is a common work situation. The party reads it in silence, each adventurer votes privately for the three strengths it calls on (#1 = 3 points, #2 = 2, #3 = 1), they talk it through with the manager speaking last, and vote again. Room numbers come from vote 2.",
+    dungeon: "- A Boss Room is a common work situation. The party reads it in silence, each crawler votes privately for the three strengths it calls on (#1 = 3 points, #2 = 2, #3 = 1), they talk it through with the manager speaking last, and vote again. Room numbers come from vote 2.",
     plain: "- A work scenario is a common work situation. The org reads it in silence, each person votes privately for the three strengths it calls on (#1 = 3 points, #2 = 2, #3 = 1), they talk it through with the manager speaking last, and vote again. Scenario numbers come from the second vote.",
   },
   "what a Boss Room is",
@@ -251,7 +251,7 @@ says(
 );
 says(
   {
-    dungeon: "- Party read files (format mordecai.partyread/1) hold totals for one played Session: no names, adventurer IDs, single answers or why text. Read one only when the manager gives it to you as a file. To draft the next vignette from it, press the domain the party read least (a blind spot first), never the same domain more than 2 vignettes in a row (history.lastPressedDomains), and stop when history.anchorDue is true: the quarterly anchor room comes first. Leave the draft as a loot box; the manager approves every vignette.",
+    dungeon: "- Party read files (format mordecai.partyread/1) hold totals for one played Session: no names, crawler IDs, single answers or why text. Read one only when the manager gives it to you as a file. To draft the next vignette from it, press the domain the party read least (a blind spot first), never the same domain more than 2 vignettes in a row (history.lastPressedDomains), and stop when history.anchorDue is true: the quarterly anchor room comes first. Leave the draft as a loot box; the manager approves every vignette.",
     plain: "- Session totals files (format mordecai.partyread/1) hold totals for one played Session: no names, person IDs, single answers or why text. Read one only when the manager gives it to you as a file. To draft the next scenario from it, press the domain the org read least (a blind spot first), never the same domain more than 2 scenarios in a row (history.lastPressedDomains), and stop when history.anchorDue is true: the quarterly anchor scenario comes first. Leave the draft as a suggestion; the manager approves every scenario.",
   },
   "the Party read, with its format id in every Skin",
@@ -270,8 +270,8 @@ ok(
 says(
   {
     dungeon: literal({
-      microsoft: "- The growth plan names Mentors (adventurers with the theme in their Top 5) and Learners (ranks 6–17) for each critical gap. Mentor is a Boss Rooms role, different from the Guide path. Mentoring someone counts as Assist impact.",
-      "test-company": "- The growth plan names Mentors (adventurers with the theme in their Top 5) and Learners (ranks 6–17) for each critical gap. Mentor is a Boss Rooms role, different from the Guide path.",
+      microsoft: "- The growth plan names Mentors (crawlers with the theme in their Top 5) and Learners (ranks 6–17) for each critical gap. Mentor is a Boss Rooms role, different from the Guide path. Mentoring someone counts as Assist impact.",
+      "test-company": "- The growth plan names Mentors (crawlers with the theme in their Top 5) and Learners (ranks 6–17) for each critical gap. Mentor is a Boss Rooms role, different from the Guide path.",
     }),
     plain: literal({
       microsoft: "- The growth plan names Mentors (people with the theme in their Top 5) and Learners (ranks 6–17) for each critical gap. Mentor is a work scenario role, different from the People manager career direction. Mentoring someone counts as contributing to others' success.",
@@ -282,7 +282,7 @@ says(
 );
 says(
   {
-    dungeon: "- Each adventurer's Boss Rooms record (their picks against the party's, changes after discussion, approaches, want to lead) is private to the manager and built from boss-sessions.json. Never ask for it or guess it. Matchup notes when a Lead or Stretch fits an adventurer's path, and a poor outcome prompts the manager to check readiness.",
+    dungeon: "- Each crawler's Boss Rooms record (their picks against the party's, changes after discussion, approaches, want to lead) is private to the manager and built from boss-sessions.json. Never ask for it or guess it. Matchup notes when a Lead or Stretch fits a crawler's path, and a poor outcome prompts the manager to check readiness.",
     plain: "- Each person's scenario record (their picks against the org's, changes after discussion, approaches, want to lead) is private to the manager and built from boss-sessions.json. Never ask for it or guess it. Role evidence notes when a Lead or Stretch assignment fits a person's career direction, and a poor outcome prompts the manager to check readiness.",
   },
   "the Boss Rooms record",
@@ -295,7 +295,7 @@ says(
   "Raid trees, with their format ids in every Skin",
 );
 says(
-  { dungeon: "- Boss Rooms boxes never name an adventurer. Lanternkeep leaves out any that do.", plain: "- Work scenario suggestions never name a person. Lanternkeep leaves out any that do." },
+  { dungeon: "- Boss Rooms boxes never name a crawler. Mordecai leaves out any that do.", plain: "- Work scenario suggestions never name a person. Leader's Playbook leaves out any that do." },
   "Boss Rooms Loot names no one",
 );
 
@@ -323,7 +323,7 @@ says(
   },
   "consent before adding someone from an image",
 );
-says({ dungeon: "- Then tell the manager to refresh Lanternkeep to see the new adventurer.", plain: "- Then tell the manager to refresh Lanternkeep to see the new person." }, "after adding someone");
+says({ dungeon: "- Then tell the manager to refresh Mordecai to see the new crawler.", plain: "- Then tell the manager to refresh Leader's Playbook to see the new person." }, "after adding someone");
 says(
   {
     dungeon: "- Duel notes, readiness, paths, recognition counts and the adventure log are private to the manager. They live in manager-notes.json, never in roster.json.",
@@ -333,7 +333,7 @@ says(
 );
 says(
   {
-    dungeon: "- The manager can discuss anyone in their party with you. Only include an adventurer in anything meant for other people (a handoff, an introduction, a shared summary) if their sharedWithConsent is set.",
+    dungeon: "- The manager can discuss anyone in their party with you. Only include a crawler in anything meant for other people (a handoff, an introduction, a shared summary) if their sharedWithConsent is set.",
     plain: "- The manager can discuss anyone in their org with you. Only include a person in anything meant for other people (a handoff, an introduction, a shared summary) if their sharedWithConsent is set.",
   },
   "sharing needs consent",
@@ -342,8 +342,8 @@ says(
 /* ---------- Under Plain, no dungeon word in the rulebook's own words ---------- */
 
 // The dungeon words come from GLOSSARY.md, read by tests/wording/game-words.mjs as the wording check and the
-// e2e smoke read them; the book's names fail in every Skin.
-const dungeonWord = (s: string) => anyDungeonWord(s) || bookName(s);
+// e2e smoke read them; the book's names are among them (the Dungeon Skin keeps them, Plain shows none).
+const dungeonWord = anyDungeonWord;
 
 // Saved ids in the rulebook's file formats, the same in every Skin: Loot kinds, and the Boss Rooms kinds.
 const LOOT_IDS = ["insight", "synergy", "tactic", "quest", "alliance", "duel", "recognition"];
@@ -360,7 +360,6 @@ const withoutIds = (line: string) =>
 /** A line of the rulebook in its own words, and the words it quotes from the company file and the other areas: its file-format ids left out. */
 const ownWords = withoutIds;
 
-for (const l of BOOK.Dungeon) ok(!bookName(withoutIds(l)), `a name from the book (${bookName(withoutIds(l))}) in the Dungeon rulebook: "${l.slice(0, 140)}"`);
 const found = BOOK.Plain.map((l) => [l, dungeonWord(ownWords(l))] as const).filter(([, d]) => d);
 for (const [line, d] of found) ok(false, `a dungeon word (${d}) in the Plain rulebook: "${line.slice(0, 140)}"`);
 // The check sees dungeon words where there are some: the same lines in Dungeon have many.

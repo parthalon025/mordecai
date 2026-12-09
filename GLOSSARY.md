@@ -1,13 +1,13 @@
-# Lanternkeep
+# Mordecai
 
 A strengths-based leadership playbook for managers, built from each person's CliftonStrengths report and their company's leadership model, told in the language of a dungeon crawl. The game word comes first; the plain word follows in parentheses. Each entry's "Plain:" line gives that plain word (with an irregular plural in parentheses), and `src/lib/skins/plain-words.ts` matches it. _Avoid_ lists words to avoid as the term itself, not as its plain word.
 
-"Lanternkeep" is the product's name as the app shows it, one field of the Skin (`product`), and still a proposal for the owner to confirm (`docs/specs/naming-proposals.md`). _Avoid_: Mordecai (the repository's name, kept in file names, saved ids and format ids, never shown). The dungeon words are the Skin's own; none comes from a book.
+"Mordecai" is the product's name in the Dungeon Skin, one field of the Skin (`product`), and the book's names (Mordecai, Crawler, The System, the Bronze to Legendary grades, safe room, Dungeon Crawler Carl) are the Dungeon Skin's words, kept in its data (`src/lib/skins/dungeon*.ts`) and nowhere else in `src/`. Business terms live in additional Skins: the Plain Skin names the product "Leader's Playbook" and shows no Dungeon word and no book name. Saved ids, file names and format ids keep "mordecai" and "crawler". Decision: `docs/adr/0011-company-models-and-skins-are-data.md`.
 
 ## People and groups
 
 **Manager**:
-The person using Lanternkeep to lead their Party. Lanternkeep is private to them.
+The person using Mordecai to lead their Party. Mordecai is private to them.
 Plain: manager
 _Avoid_: User, admin, leader (when you mean the app's owner)
 
@@ -21,13 +21,13 @@ A named group inside the Party, either from the org chart or formed by the Manag
 Plain: group
 _Avoid_: Sub-team, squad, pod (as the term itself)
 
-**Adventurer**:
+**Crawler**:
 A person in the Party.
 Plain: person (people)
-_Avoid_: Team member, teammate, employee, report, user, Crawler (a book's name)
+_Avoid_: Team member, teammate, employee, report, user
 
 **Profile**:
-An Adventurer's ranked CliftonStrengths themes as recorded in Lanternkeep, either Top 5 or All 34.
+A Crawler's ranked CliftonStrengths themes as recorded in Mordecai, either Top 5 or All 34.
 Plain: profile
 _Avoid_: Report (the Gallup document a Profile comes from), results
 
@@ -52,26 +52,26 @@ One of the four groups the 34 Themes fall into: Strategic Thinking, Executing, R
 Plain: domain
 
 **Class**:
-The Domain an Adventurer leads with, shown as a game class.
+The Domain a Crawler leads with, shown as a game class.
 Plain: lead domain
 _Avoid_: Type, archetype
 
 **Top 5**:
-An Adventurer's five highest-ranked Themes; where a Theme comes naturally to them.
+A Crawler's five highest-ranked Themes; where a Theme comes naturally to them.
 Plain: Top 5
 _Avoid_: Top 10 (as the meaning of "natural")
 
 **Growth zone**:
-A Theme ranked 6 to 17 for an Adventurer: not natural yet, but within reach.
+A Theme ranked 6 to 17 for a Crawler: not natural yet, but within reach.
 Plain: growth zone
 _Avoid_: Weakness, development area (as a name for the ranks)
 
 **Synergy**:
-How two of one Adventurer's Top 5 Themes work together.
+How two of one Crawler's Top 5 Themes work together.
 Plain: theme pairing
 
 **Alliance synergy**:
-How one Theme from each of two Adventurers works together.
+How one Theme from each of two Crawlers works together.
 Plain: partner pairing
 _Avoid_: Combo, crawler combo, party combo
 
@@ -86,12 +86,12 @@ One of the leadership principles of the Manager's company. At Microsoft: create 
 Plain: principle
 
 **Proficiency**:
-One of the leadership practices behind a **Principle**, as carried by an Adventurer's Themes. At Microsoft: nine, three per Principle.
+One of the leadership practices behind a **Principle**, as carried by a Crawler's Themes. At Microsoft: nine, three per Principle.
 Plain: proficiency
 _Avoid_: Practice (in the app), competency, skill
 
 **Strongest principle**:
-The Principle an Adventurer's Proficiencies add up to most.
+The Principle a Crawler's Proficiencies add up to most.
 Plain: strongest principle
 
 **Manager expectations**:
@@ -100,11 +100,11 @@ Plain: manager expectations
 _Avoid_: Model · Coach · Care (as the term)
 
 **Flex**:
-How the Manager adjusts for one Adventurer, given both of their Themes.
+How the Manager adjusts for one Crawler, given both of their Themes.
 Plain: adjustment
 
 **Readiness**:
-How ready an Adventurer is for their current goal; it sets the coaching stance. Private.
+How ready a Crawler is for their current goal; it sets the coaching stance. Private.
 Plain: readiness
 
 **Stage**:
@@ -118,17 +118,17 @@ Plain: working together
 ## Growth
 
 **Quest**:
-A growth goal an Adventurer leads with one of their top Themes, with check-ins.
+A growth goal a Crawler leads with one of their top Themes, with check-ins.
 Plain: growth goal
 _Avoid_: Development plan (except in emails, where plain words are used), goal, OKR
 
 **Alliance**:
-A partnership between two Adventurers whose strengths complement each other.
+A partnership between two Crawlers whose strengths complement each other.
 Plain: partnership
 _Avoid_: Pairing, partnership (as the term), buddy
 
 **Path**:
-What an Adventurer wants next: Specialist, Leader, Guide or Crossroads. Private.
+What a Crawler wants next: Specialist, Leader, Guide or Crossroads. Private.
 Plain: career direction
 _Avoid_: Career track, aspiration (as the name)
 
@@ -147,23 +147,23 @@ A 90-day plan in three floors toward a Path, which can become a Quest.
 Plain: 90-day plan
 
 **Stretch**:
-Work that calls on a Theme in an Adventurer's Growth zone, always paired with someone for whom that Theme comes naturally.
+Work that calls on a Theme in a Crawler's Growth zone, always paired with someone for whom that Theme comes naturally.
 Plain: stretch assignment
 _Avoid_: Development assignment, reach
 
 **Mentor**:
-An Adventurer who has a Theme in their Top 5 and helps another Adventurer grow it.
+A Crawler who has a Theme in their Top 5 and helps another Crawler grow it.
 Plain: mentor
 _Avoid_: Guide, coach, buddy
 
 **Learner**:
-An Adventurer growing a Theme in their Growth zone, with a Mentor.
+A Crawler growing a Theme in their Growth zone, with a Mentor.
 Plain: learner
 
 ## Conversations and recognition
 
 **Duel (1:1)**:
-A one-on-one conversation between the Manager and an Adventurer.
+A one-on-one conversation between the Manager and a Crawler.
 Plain: 1:1
 _Avoid_: One-on-one, check-in (as the name)
 
@@ -182,7 +182,7 @@ Plain: building on others' work
 _Avoid_: Using Combo for Alliance synergies
 
 **Performance conversation**:
-The company's periodic performance conversation; Lanternkeep only helps prepare for it. At Microsoft: Connect.
+The company's periodic performance conversation; Mordecai only helps prepare for it. At Microsoft: Connect.
 Plain: performance conversation
 _Avoid_: Connect (as the term), review
 
@@ -192,7 +192,7 @@ Plain: performance season
 _Avoid_: Connect season (as the term)
 
 **Support referral**:
-Where the Manager points an Adventurer for free, confidential support for them and their family. At Microsoft: Microsoft CARES.
+Where the Manager points a Crawler for free, confidential support for them and their family. At Microsoft: Microsoft CARES.
 Plain: support referral
 _Avoid_: CARES (as the term)
 
@@ -201,19 +201,19 @@ The culture and values the company states, which the Manager's decision checks d
 Plain: culture and values
 
 **Adventure log**:
-Everything that happened with one Adventurer, newest first: Duels, recognition by circle, and Path, Readiness and Quest changes. Private.
+Everything that happened with one Crawler, newest first: Duels, recognition by circle, and Path, Readiness and Quest changes. Private.
 Plain: activity log
 _Avoid_: Campaign log, history
 
 **Character sheet**:
-An Adventurer's own plain-language summary, safe to share with them.
+A Crawler's own plain-language summary, safe to share with them.
 Plain: strengths summary
 _Avoid_: Profile page, report
 
 ## Gestalt and the game layer
 
 **Gestalt**:
-The Manager's companion agent. It reads Lanternkeep's files and leaves suggestions; it is never called from inside Lanternkeep.
+The Manager's companion agent. It reads Mordecai's files and leaves suggestions; it is never called from inside Mordecai.
 Plain: Gestalt
 _Avoid_: The bot, Copilot
 
@@ -223,17 +223,15 @@ Plain: Gestalt's suggestion
 _Avoid_: Recommendation, suggestion card
 
 **Rarity**:
-How far a Loot box reaches: Trinket, Curio, Treasure or Relic. Set by Lanternkeep, never by Gestalt.
+How far a Loot box reaches: Bronze, Silver, Gold or Legendary. Set by Mordecai, never by Gestalt.
 Plain: reach
-_Avoid_: Bronze, Silver, Gold, Legendary (a book's grades; the saved ids bronze to legendary stay)
 
-**The Herald**:
+**The System**:
 The dungeon's announcer, heard only while Dungeon extras are on.
 Plain: the announcer
-_Avoid_: The System (a book's name)
 
 **Dungeon extras**:
-The switch for the game layer's flourishes: the Herald, achievements and quips.
+The switch for the game layer's flourishes: the System, achievements and quips.
 Plain: fun extras
 
 **Player's handbook**:
@@ -276,7 +274,7 @@ Plain: session
 _Avoid_: Game, round, meeting
 
 **Loadout**:
-One Adventurer's vote in a Session: the three Themes the situation calls on most, in order.
+One Crawler's vote in a Session: the three Themes the situation calls on most, in order.
 Plain: top-3 vote
 _Avoid_: Ballot, response, pick
 
@@ -297,7 +295,7 @@ A result where the top two Themes, or the top two approaches, are too close to c
 Plain: contested
 
 **Approach round**:
-Each Adventurer picks the approach most and least like them (form questions "Most like me (optional)" and "Least like me (optional)").
+Each Crawler picks the approach most and least like them (form questions "Most like me (optional)" and "Least like me (optional)").
 Plain: approach vote
 _Avoid_: Most likely, least likely
 
@@ -335,7 +333,7 @@ Plain: standard, harder
 _Avoid_: Most likely, most dangerous, deadly
 
 **Where the Party moved under pressure**:
-The Domain whose share rose most from action to counteraction. Never a grade, and Lanternkeep never suggests ending a Raid.
+The Domain whose share rose most from action to counteraction. Never a grade, and Mordecai never suggests ending a Raid.
 Plain: where the org moved under pressure
 _Avoid_: Gap cover, gap covered
 
@@ -345,7 +343,7 @@ Plain: problem set
 _Avoid_: Scenario type, bucket
 
 **First read**:
-An Adventurer's Vote 1: what they notice when they think alone, before anyone speaks.
+A Crawler's Vote 1: what they notice when they think alone, before anyone speaks.
 Plain: first take
 
 **Vote 1 spread**:
@@ -361,7 +359,7 @@ The Reactions a Raid never met, walked one at a time in the after-action review 
 Plain: branches not taken
 
 **Settled view**:
-An Adventurer's Vote 2: where they land after the discussion.
+A Crawler's Vote 2: where they land after the discussion.
 Plain: final take
 
 **Reason tags**:
@@ -369,12 +367,12 @@ What a why line focuses on, such as the customer, people, process, risk, speed, 
 Plain: reason tags
 
 **Thinking map**:
-How an Adventurer, or the Party, thinks about each Problem set: first read, settled view, what they expect next, certainty, reasons and what they reach for under pressure. Never a score or a right answer.
+How a Crawler, or the Party, thinks about each Problem set: first read, settled view, what they expect next, certainty, reasons and what they reach for under pressure. Never a score or a right answer.
 Plain: thinking map
 _Avoid_: Assessment, accuracy, performance
 
 **Party read**:
-The totals for one played Session in the `mordecai.partyread/1` format: domain splits, top Themes, agreement, option counts, reason-tag counts and history. Never names, Adventurer IDs, single answers, why text or debrief free text; blind spots stay empty under 5 voters.
+The totals for one played Session in the `mordecai.partyread/1` format: domain splits, top Themes, agreement, option counts, reason-tag counts and history. Never names, Crawler IDs, single answers, why text or debrief free text; blind spots stay empty under 5 voters.
 Plain: session totals
 _Avoid_: Party report, results file
 
@@ -383,7 +381,7 @@ The one Raid a Party reruns each quarter, so change stays visible while every ot
 Plain: anchor scenario
 
 **Next vignette**:
-The next Raid drafted from a Party read through Copilot or Gestalt. It presses the Domain the Party read least, never the same Domain more than 2 vignettes in a row, and arrives as a draft or Loot box for the Manager's approval. In Duel prep, Lanternkeep picks an Adventurer's next vignette from the library by a fixed rule; nothing goes to AI.
+The next Raid drafted from a Party read through Copilot or Gestalt. It presses the Domain the Party read least, never the same Domain more than 2 vignettes in a row, and arrives as a draft or Loot box for the Manager's approval. In Duel prep, Mordecai picks a Crawler's next vignette from the library by a fixed rule; nothing goes to AI.
 Plain: next scenario
 
 **Bestiary**:
@@ -400,11 +398,11 @@ Each Theme placed as Covered, Critical gap, Untapped or Low priority, by demand 
 Plain: gap map
 
 **Natural supply**:
-How many Adventurers have a Theme in their Top 5.
+How many Crawlers have a Theme in their Top 5.
 Plain: natural supply
 
 **Developed cover**:
-Adventurers who completed a Quest leading with a Theme. Shown beside natural supply; never changes a zone.
+Crawlers who completed a Quest leading with a Theme. Shown beside natural supply; never changes a zone.
 Plain: developed cover
 
 **Matchup**:
@@ -413,12 +411,12 @@ Plain: role evidence
 _Avoid_: Fit score, ranking, selection
 
 **Lead (Matchup role)**:
-The Adventurer chosen to own a kind of work after a Session.
+The Crawler chosen to own a kind of work after a Session.
 Plain: lead
 _Avoid_: Owner, Leader (that's a Path)
 
 **Support (Matchup role)**:
-An Adventurer whose Top 5 covers a Domain the Lead's doesn't.
+A Crawler whose Top 5 covers a Domain the Lead's doesn't.
 Plain: support
 
 **Growth plan**:
@@ -427,16 +425,16 @@ Plain: growth plan
 _Avoid_: Development plan
 
 **Load risk**:
-One Adventurer is Lead or Support across three or more kinds of work.
+One Crawler is Lead or Support across three or more kinds of work.
 Plain: overload risk
 
 **Boss Rooms record**:
-How one Adventurer reads situations across Sessions: what they pick compared with the Party, whether discussion changes their mind, the approaches they lean toward and their wish to lead over time. Private; never a rating.
+How one Crawler reads situations across Sessions: what they pick compared with the Party, whether discussion changes their mind, the approaches they lean toward and their wish to lead over time. Private; never a rating.
 Plain: scenario record
 _Avoid_: Voting history, profile, score
 
 **Path fit**:
-Evidence that a Lead or Stretch matches the Path an Adventurer said they want. Never a requirement.
+Evidence that a Lead or Stretch matches the Path a Crawler said they want. Never a requirement.
 Plain: career fit
 
 **Outcome log**:

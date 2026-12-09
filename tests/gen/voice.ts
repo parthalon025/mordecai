@@ -1,9 +1,9 @@
-// Announcer VOICE check: does every line sound like the smug dungeon announcer (the Herald),
+// Announcer VOICE check: does every line sound like the smug dungeon announcer (the System),
 // tuned to Microsoft, AI, office and remote-work banter? Rules from the voice prompt.
 import { ALL_LINES, announceBox, claimLine, tossLine, shapeOf, whoOf } from "@/lib/loot-announcer";
 import { rarityOf, LOOT_KINDS, type LootBox, type LootKind, type Rarity } from "@/lib/loot";
 import { DUNGEON as DUNGEON_SKIN } from "@/lib/skin";
-import { anyDungeonWord, bookName } from "./lib/skin";
+import { anyDungeonWord } from "./lib/skin";
 const { HOOK, REVEAL, QUIP, KICKER, SINCERE, APPLAUSE, COUNTDOWN, BREAKING, LETDOWN, LETDOWN_END, SIGNOFF, CLAIM, TOSS, UNDO, ALREADY_ALLIES, EMPTY, CHECK_NONE, CHECK_SOME } = ALL_LINES;
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -13,16 +13,16 @@ const OFFICE = /\b(Teams|Copilot|SharePoint|Excel|Outlook|OneDrive|Ctrl\+Z|Save 
 // The dungeon words (GLOSSARY.md, through tests/wording/game-words.mjs), plus the show's own words no glossary term names.
 const SHOW = /\b(sponsors|audience|inventory|skill tree|ALLIES)\b/i;
 const dungeonFlavour = (l: string) => !!anyDungeonWord(l) || SHOW.test(l);
-// The Dungeon Skin's grades as the Herald shouts them, by saved rarity id.
+// The Dungeon Skin's grades as the System shouts them, by saved rarity id.
 const GRADE = (r: Rarity) => DUNGEON_SKIN.labels.rarities[r].toUpperCase();
 const CAPS = /\b[A-Z]{3,}\b/; // emphatic capitals (3+ letters)
 const ACRONYM = /^(VPN|FINAL_v7)$/;
 const emphatic = (t: string) => (t.match(/\b[A-Z][A-Z'-]{2,}\b/g) || []).some((w) => !ACRONYM.test(w)) || /!/.test(t);
 const NEUTRAL = /\b(thank you for|please note|we apologi[sz]e|your request|has been successfully|kindly|click here|dear|for assistance|sorry for the inconvenience)\b/i;
 const INSULT = /\b(lazy|incompetent|stupid|idiot|useless|failure|worthless|slacker|loser|dumb|weak|pathetic|underperform\w*|performance|rating|potential)\b/i;
-// The book's names (tests/wording/game-words.mjs), plus its characters, which no check in src needs.
-const BOOK_CAST = /\b(Carl|Donut|Borant|Syndicate|Odette|Katia|Mongo|Zev|System|SYSTEM)\b/;
-const fromTheBook = (l: string) => bookName(l) || BOOK_CAST.exec(l)?.[0] || "";
+// The books' characters, which the announcer never borrows (the System is the Dungeon Skin's own announcer: its name is allowed).
+const BOOK_CAST = /\b(Carl|Donut|Borant|Syndicate|Odette|Katia|Mongo|Zev|Mordecai)\b/;
+const fromTheBook = (l: string) => BOOK_CAST.exec(l)?.[0] || "";
 const STAGE = /\(laughs|\(pause|\*[^*]+\*|\[[^\]]+\]|stage direction/i;
 const IMPORTANT = /(HIGH importance|CONFIDENTIAL|reverence|Guard it|Breaking news|HOLD YOUR CALLS|STOP SCROLLING|Don't close that tab|Big energy|twice as useful|look how much|Attention)/i;
 const INCONVENIENT = /(calendars?|alignment|meeting|thread|whiteboard|cursors|facilitator|inconvenient|snacks|slot)/i;
@@ -80,7 +80,7 @@ const range: [string, RegExp, number][] = [
 ];
 for (const [name, re, min] of range) { const n = every.filter((l) => re.test(l)).length; ok(n >= min, `emotional range: ${name} appears ${n} times (want ${min}+)`); console.log(`  ${name}: ${n}`); }
 
-// 7. Every built announcement: setup then announcement, emphatic, office-flavored, concise, in the Herald's voice
+// 7. Every built announcement: setup then announcement, emphatic, office-flavored, concise, in the System's voice
 let built = 0;
 const shapes = new Map<string, number>();
 const ABOUTS = [["Priya Shah"], [], ["Priya Shah", "Marcus Lee"]];
@@ -95,7 +95,7 @@ for (const k of LOOT_KINDS.map((x) => x.id as LootKind))
       shapes.set(shape, (shapes.get(shape) ?? 0) + 1);
       ok(shape !== "letdown" || box.rarity === "bronze", `letdown used on ${box.rarity}: ${a}`);
       ok(a.includes(whoOf(about)), `doesn't say who it's for: ${a}`);
-      // Score the Herald's words, not the box title Gestalt wrote.
+      // Score the System's words, not the box title Gestalt wrote.
       const body = a.replace(`“${box.title}”`, "");
       const sentences = body.split(/(?<=[.!?])\s+/).filter(Boolean);
       ok(emphatic(body) && CAPS.test(body), `not theatrical: ${a}`);

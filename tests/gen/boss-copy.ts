@@ -45,9 +45,15 @@ ok(["Company file", "Company setup", "Draft with Copilot"].every((t) => v170.ite
 ok(v170.items.filter((i) => i.title !== "Company setup").every((i) => i.to === "/company"), "the company file items point to its page");
 ok(!v170.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.7.0 wording");
 // 1.8.0: Skins, starting with Plain.
-ok(APP_VERSION === "1.8.0" && RELEASES[0].name === "Plain" && RELEASES[1] === v170, `release 1.8.0 is the newest (got ${APP_VERSION})`);
-ok(RELEASES[0].items.some((i) => i.title === "Skin picker" && i.to === "/"), "1.8.0 items: the Skin picker, on every page");
-ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.8.0 wording");
+const v180 = RELEASES.find((r) => r.version === "1.8.0")!;
+ok(v180.name === "Plain" && RELEASES[RELEASES.indexOf(v180) + 1] === v170, "release 1.8.0");
+ok(v180.items.some((i) => i.title === "Skin picker" && i.to === "/"), "1.8.0 items: the Skin picker, on every page");
+ok(!v180.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.8.0 wording");
+ok(!v180.items.some((i) => i.title === "A name of its own"), "1.8.0 doesn't claim a name of its own");
+// 1.9.0: each Skin names the app its own way; Plain's name is Leader's Playbook.
+ok(APP_VERSION === "1.9.0" && RELEASES[0].name === "Plain's own name" && RELEASES[1] === v180, `release 1.9.0 is the newest (got ${APP_VERSION})`);
+ok(RELEASES[0].items.length === 1 && RELEASES[0].items[0]!.title === "A name for each Skin" && RELEASES[0].items[0]!.to === "/handbook", "1.9.0 items: a name for each Skin");
+ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.9.0 wording");
 ok(bySkin({ dungeon: ["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"], plain: ["Wargame tree", "Anchor scenario", "Branches not taken", "Focus mode", "Speaking order"] }).every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
 const bossTerms = bySkin({
   dungeon: ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"],

@@ -3,15 +3,15 @@ import type { Labels, Look, TermId, Word } from "@/lib/skin";
 // The Dungeon Skin: the game word for every glossary term, as GLOSSARY.md
 // names it, the labels screens show, and its look.
 
-/** The Dungeon Skin's name, the product's name as it shows it, and its voice as Gestalt's rulebook names it. Proposed names, for the owner to confirm (docs/specs/naming-proposals.md). */
-export const DUNGEON_ABOUT = { id: "dungeon", name: "Dungeon", product: "Lanternkeep", voice: "a tongue-in-cheek dungeon-crawl voice" };
+/** The Dungeon Skin's name, the product's name as it shows it, and its voice as Gestalt's rulebook names it. */
+export const DUNGEON_ABOUT = { id: "dungeon", name: "Dungeon", product: "Mordecai", voice: "a Dungeon Crawler Carl / D&D voice" };
 
 export const DUNGEON_WORDS: Record<TermId, Word> = {
   // People and groups
   manager: { one: "Manager", many: "Managers" },
   party: { one: "Party", many: "Parties" },
   guild: { one: "Guild", many: "Guilds" },
-  crawler: { one: "Adventurer", many: "Adventurers" },
+  crawler: { one: "Crawler", many: "Crawlers" },
   profile: { one: "Profile", many: "Profiles" },
   partialProfile: { one: "Partial profile", many: "Partial profiles" },
   level: { one: "Level", many: "Levels" },
@@ -60,7 +60,7 @@ export const DUNGEON_WORDS: Record<TermId, Word> = {
   gestalt: { one: "Gestalt", many: "Gestalt", proper: true },
   lootBox: { one: "Loot box", many: "Loot boxes" },
   rarity: { one: "Rarity", many: "Rarities" },
-  theSystem: { one: "The Herald", many: "The Herald" },
+  theSystem: { one: "The System", many: "The System" },
   dungeonExtras: { one: "Dungeon extras", many: "Dungeon extras" },
   handbook: { one: "Player's handbook", many: "Player's handbooks", proper: true },
   private: { one: "Private", many: "Private" },
@@ -146,12 +146,12 @@ export const DUNGEON_LABELS: Labels = {
     duel: "Duel (1:1) question",
     recognition: "Recognition idea",
   },
-  rarities: { legendary: "Relic", gold: "Treasure", silver: "Curio", bronze: "Trinket" },
+  rarities: { legendary: "Legendary", gold: "Gold", silver: "Silver", bronze: "Bronze" },
   branch: "Path",
   rarityCount: "{n} {name}.",
 };
 
-/** Dark, with an amber primary; the Herald speaks in monospace capitals. */
+/** Dark, with an amber primary; the System speaks in monospace capitals. */
 export const DUNGEON_LOOK: Look = {
   scheme: "dark",
   tokens: {

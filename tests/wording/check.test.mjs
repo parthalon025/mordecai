@@ -99,9 +99,9 @@ r = run({
 });
 ok(r.code === 0, `ids pass (${r.out.trim()})`);
 
-// The Skin word lists are where the game words live.
+// The Dungeon Skin's data is where the game words live.
 r = run({ "src/lib/skins/dungeon.ts": 'export const W = { raid: { one: "Raid", many: "Raids" }, loot: "Loot box", voice: "a dungeon voice" };\n' });
-ok(r.code === 0, `the Skin word lists hold game words (${r.out.trim()})`);
+ok(r.code === 0, `the Dungeon Skin's data holds game words (${r.out.trim()})`);
 
 // Microsoft's names and counts are flagged in every file: its Principle and Proficiency names (from Microsoft's
 // company file), its optional parts and its counts.
@@ -119,20 +119,41 @@ for (const [text, word] of [
   r = run({ "src/components/strengths/anything.tsx": `export const X = () => <p>${text}</p>;\n` });
   ok(r.code === 1 && r.out.includes(`"${word}"`), `"${word}" is flagged (${r.out.trim()})`);
 }
-// The book's names (the product's old name, the System, Crawler, the Bronze to Legendary grades) are flagged in
-// every file, the Skin word lists included: no Skin uses them. Their saved ids and file names pass.
+// The book's names (the product's name in the Dungeon Skin, Crawler, the System, the Bronze to Legendary grades, a
+// safe room, the book itself) are dungeon words like any other: the Dungeon Skin's data (src/lib/skins/dungeon*.ts)
+// may say them, every other file in src/ is flagged, Plain's among them.
+for (const [rel, text] of [
+  ["src/lib/skins/dungeon.ts", 'export const A = { product: "Mordecai" };\nexport const W = { crawler: { one: "Crawler", many: "Crawlers" }, theSystem: { one: "The System" } };\n'],
+  ["src/lib/skins/dungeon.ts", 'export const r = { legendary: "Legendary", gold: "Gold", silver: "Silver", bronze: "Bronze" };\n'],
+  ["src/lib/skins/dungeon-flourishes.ts", 'export const l = ["The System is TREMBLING!", "A GOLD BOX! {item}.", "Platinum Combo Box", "Celestial Pillow Box", "Mordecai here.", "The safe room is open."];\n'],
+  ["src/lib/skins/dungeon-flourishes.ts", 'export const story = "A nod to Dungeon Crawler Carl and tabletop RPGs.";\n'],
+]) {
+  r = run({ [rel]: text });
+  ok(r.code === 0, `the book's names in ${rel} pass (${r.out.trim()})`);
+}
 for (const [rel, text, word] of [
   ["src/components/app-shell.tsx", "export const X = () => <span>Mordecai</span>;\n", "Mordecai"],
   ["src/lib/anything.ts", 'export const t = "Mordecai couldn\'t reach SharePoint.";\n', "Mordecai"],
-  ["src/lib/skins/dungeon.ts", 'export const W = { crawler: { one: "Crawler", many: "Crawlers" } };\n', "Crawler"],
-  ["src/lib/skins/dungeon-flourishes.ts", 'export const l = ["The System is TREMBLING!"];\n', "The System"],
-  ["src/lib/skins/dungeon.ts", 'export const r = { legendary: "Legendary", bronze: "Bronze" };\n', "Legendary"],
-  ["src/lib/skins/dungeon-flourishes.ts", 'export const l = ["A GOLD BOX! {item}."];\n', "GOLD"],
-  ["src/components/strengths/site-footer.tsx", "export const X = () => <p>A nod to Dungeon Crawler Carl</p>;\n", "Dungeon Crawler Carl"],
+  ["src/lib/anything.ts", 'export const t = "Add a Crawler";\n', "Crawler"],
+  ["src/lib/anything.ts", 'export const t = "The System is TREMBLING!";\n', "The System"],
+  ["src/lib/anything.ts", 'export const t = "Ask the System";\n', "the System"],
+  ["src/lib/anything.ts", 'export const r = { legendary: "Legendary" };\n', "Legendary"],
+  ["src/lib/anything.ts", 'export const l = ["A GOLD BOX! {item}."];\n', "GOLD"],
+  ["src/lib/anything.ts", 'export const l = ["A Bronze box"];\n', "Bronze"],
+  ["src/lib/anything.ts", 'export const l = "A Platinum prize";\n', "Platinum"],
+  ["src/lib/anything.ts", 'export const l = "Celestial Pillow Box";\n', "Celestial"],
+  ["src/lib/anything.ts", 'export const l = "Head back to the safe room.";\n', "safe room"],
+  ["src/components/strengths/site-footer.tsx", "export const X = () => <p>A nod to Dungeon Crawler Carl</p>;\n", "Dungeon"],
+  ["src/lib/skins/plain.ts", 'export const P = { product: "Mordecai" };\n', "Mordecai"],
+  ["src/lib/skins/plain-words.ts", 'export const W = { crawler: { one: "Crawler", many: "Crawlers" } };\n', "Crawler"],
 ]) {
   r = run({ [rel]: text });
   ok(r.code === 1 && r.out.includes(`"${word}"`), `the book's "${word}" in ${rel} is flagged (${r.out.trim()})`);
 }
+// A wording-ok comment waives a book name like any other dungeon word (it's a reasoned exception, in the line above).
+r = run({ "src/lib/anything.ts": '// wording-ok: contract text for Copilot\nexport const t = "Mordecai fills every placeholder.";\n' });
+ok(r.code === 0, `wording-ok waives a book name like any dungeon word (${r.out.trim()})`);
+// Saved ids, file names and format ids keep the book's names and pass.
 r = run({
   "src/lib/anything.ts": [
     'export const ids = ["crawler", "legendary", "gold", "first-crawler"];',
@@ -146,19 +167,6 @@ r = run({
   ].join("\n"),
 });
 ok(r.code === 0, `the book's names as saved ids, file names and format ids pass (${r.out.trim()})`);
-// A wording-ok comment doesn't let a book name onto the screen: no Skin's story names the book.
-r = run({
-  "src/components/strengths/site-footer.tsx": [
-    "export const X = () => (",
-    "  <p>",
-    "    {/* wording-ok: the Dungeon Skin's own story */}",
-    "    The dungeon theme is a nod to <span>Dungeon Crawler Carl</span>.",
-    "  </p>",
-    ");",
-    "",
-  ].join("\n"),
-});
-ok(r.code === 1 && r.out.includes('"Dungeon Crawler Carl"'), `wording-ok doesn't waive a book name (${r.out.trim()})`);
 
 // The Microsoft 365 platform every company runs on is not Microsoft's Company model.
 r = run({

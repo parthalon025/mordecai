@@ -8,6 +8,7 @@ import { chooseApproach, newSession } from "@/lib/boss-session";
 import { blankRoom } from "@/lib/boss-room";
 import { bestiary, reveal, roomLoadouts, totalsRow } from "@/lib/boss-engine";
 import { captureWhy, safeCopy, withoutWhyText, whyExportNote } from "@/lib/boss-why";
+import { onSkin, PLAIN } from "@/lib/skin";
 import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { deleteWhyText, fetchSessions, saveSession, SESSIONS_PATH } from "@/lib/boss-store";
 import { privateWorkbook, shareWorkbook } from "@/lib/boss-export";
@@ -127,7 +128,7 @@ for (const d of DESTINATIONS)
       else ok(NAMES.every((n) => out.includes(n)), `${tag}: names present in the Private export`);
       if (d.confidential) {
         ok(out.includes("Confidential"), `${tag}: marked Confidential`);
-        ok(out.includes(whyExportNote()) === optIn, `${tag}: says deleting doesn't delete the export only when opted in`);
+        ok(out.includes(onSkin(PLAIN, whyExportNote)) === optIn, `${tag}: says deleting doesn't delete the export only when opted in`);
       }
       if (d.tagsAfterDelete && !st.saved) ok(out.includes("evidence") && out.includes("customer"), `${tag}: tags shown once text is deleted`);
     }

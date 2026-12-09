@@ -18,6 +18,7 @@ import { DOMAIN_CLASS } from "@/lib/fun";
 import { KIND, LOOT_KINDS, RARITIES } from "@/lib/loot";
 import { DOMAINS } from "@/lib/roster";
 import { RELEASES } from "@/lib/versions";
+import { anyDungeonWord } from "./lib/skin";
 import { done, ok } from "./lib/shapes";
 
 const eq = (got: string, want: string, what: string) => ok(got === want, `${what}: got "${got}", want "${want}"`);
@@ -32,16 +33,16 @@ eq(word("battle", { plain: true }, DUNGEON), "Battle (meeting)", "battle with pl
 eq(word("battle", { many: true, plain: true, lower: true }, DUNGEON), "battles (meetings)", "battles with plain, mid-sentence");
 eq(word("lootBox", { many: true, plain: true }, DUNGEON), "Loot boxes (Gestalt's suggestions)", "loot boxes with plain");
 eq(word("merge", { plain: true }, DUNGEON), "Merge (shared sequel)", "merge with plain");
-eq(word("crawler", { many: true, lower: true }, DUNGEON), "adventurers", "crawlers mid-sentence: the Dungeon's own word, not the book's");
+eq(word("crawler", { many: true, lower: true }, DUNGEON), "crawlers", "crawlers mid-sentence: the Dungeon's own word, not the book's");
 eq(word("party", { many: true }, DUNGEON), "Parties", "parties");
 eq(word("synergy", { many: true }, DUNGEON), "Synergies", "synergies");
 eq(word("bossRoom", { many: true, lower: true }, DUNGEON), "Boss Rooms", "Boss Rooms keep their capitals mid-sentence");
-eq(word("theSystem", { lower: true }, DUNGEON), "the Herald", "the announcer mid-sentence: the Dungeon's own name, not the book's");
+eq(word("theSystem", { lower: true }, DUNGEON), "the System", "the announcer mid-sentence: the Dungeon's own name, not the book's");
 eq(word("manager", { plain: true }, DUNGEON), "Manager", "no parentheses when the plain word is the same word");
 eq(word("principle", { many: true, plain: true, lower: true }, DUNGEON), "principles", "company-neutral terms stay as they are");
 // Plain words the owner approved (GLOSSARY.md "Plain:" lines).
 eq(word("party", { plain: true }, DUNGEON), "Party (org)", "party with plain: org, never team");
-eq(word("crawler", { many: true, plain: true, lower: true }, DUNGEON), "adventurers (people)", "crawlers with plain, mid-sentence");
+eq(word("crawler", { many: true, plain: true, lower: true }, DUNGEON), "crawlers (people)", "crawlers with plain, mid-sentence");
 eq(word("quest", { plain: true }, DUNGEON), "Quest (growth goal)", "quest with plain");
 eq(word("campaign", { many: true, plain: true }, DUNGEON), "Campaigns (90-day plans)", "campaigns with plain");
 eq(word("bossRoom", { plain: true, lower: true }, DUNGEON), "Boss Room (work scenario)", "Boss Room with plain, mid-sentence");
@@ -49,20 +50,27 @@ eq(word("gestalt", { plain: true }, DUNGEON), "Gestalt", "Gestalt keeps its name
 
 /* ---------- The product's name and the Dungeon's own names come from the Skin ---------- */
 
-// The product's name is one Skin field; the names from the book the dungeon theme once nodded to
-// (the product's name, the System, Crawler, the Bronze to Legendary grades) are gone from every Skin.
-eq(DUNGEON.product, "Lanternkeep", "the product's name in the Dungeon Skin");
-eq(PLAIN.product, "Lanternkeep", "the product keeps its name in Plain");
-eq(fill("Open {product} once, so {product:own} rulebook updates.", DUNGEON), "Open Lanternkeep once, so Lanternkeep's rulebook updates.", "{product} fills in the product's name");
-eq(fill("{Product} keeps it in {crawler:many,own} folder.", PLAIN), "Lanternkeep keeps it in people's folder.", "{Product} starts a sentence");
-eq(DUNGEON.voice ?? "", "a tongue-in-cheek dungeon-crawl voice", "the Dungeon's voice names no book or game");
-// The grades in any case ("It's bronze"); the System only as a name ("one hardworking system" is ordinary English).
-const BOOK = { test: (s: string) => /\b(Mordecai|Crawlers?|Legendary|Gold|Silver|Bronze|Platinum|Celestial|Safe rooms?|D&D)\b/i.test(s) || /\b(the|The|THE) (System|SYSTEM)\b/.test(s) };
+// The product's name is one Skin field. The Dungeon Skin keeps the book's names (the product's name, Crawler,
+// the System, the Bronze to Legendary grades); the Plain Skin, the business-terms Skin, has its own name and none of them.
+eq(DUNGEON.product, "Mordecai", "the product's name in the Dungeon Skin");
+eq(PLAIN.product, "Leader's Playbook", "the product's name in Plain");
+eq(fill("Open {product} once, so {product:own} rulebook updates.", DUNGEON), "Open Mordecai once, so Mordecai's rulebook updates.", "{product} fills in the product's name");
+eq(fill("Open {product} once, so {product:own} rulebook updates.", PLAIN), "Open Leader's Playbook once, so Leader's Playbook's rulebook updates.", "{product} in Plain");
+eq(fill("{Product} keeps it in {crawler:many,own} folder.", PLAIN), "Leader's Playbook keeps it in people's folder.", "{Product} starts a sentence");
+eq(DUNGEON.voice ?? "", "a Dungeon Crawler Carl / D&D voice", "the Dungeon's voice, as Gestalt's rulebook names it");
+eq(PLAIN.voice ?? "", "", "Plain has no voice to name");
+eq(DUNGEON.labels.rarities.legendary + "|" + DUNGEON.labels.rarities.gold + "|" + DUNGEON.labels.rarities.silver + "|" + DUNGEON.labels.rarities.bronze, "Legendary|Gold|Silver|Bronze", "the Dungeon's grades");
+// Plain shows no Dungeon word and no book name: not in its product, words or labels (anyDungeonWord reads GLOSSARY.md and the fiction's names).
 const everyString = (o: unknown): string[] => (typeof o === "string" ? [o] : o && typeof o === "object" ? Object.values(o).flatMap(everyString) : []);
-for (const s of [...everyString(DUNGEON.words), ...everyString(DUNGEON.labels), ...everyString(flourishesOf(DUNGEON, true))]) ok(!BOOK.test(s), `the Dungeon Skin names nothing from the book: ${s}`);
-// Flourishes name the Skin's words the way prose does: {theSystem} is filled in when they're read.
-eq(flourishesOf(DUNGEON, true)?.achievements.konami.text ?? "", "The Herald noticed. It's… impressed?", "a flourish names the announcer in the Skin's word");
-eq(flourishesOf(DUNGEON, true)?.achievements["first-crawler"].text ?? "", "You recruited your first adventurer.", "a flourish names a crawler in the Skin's word");
+for (const s of [PLAIN.product, ...everyString(PLAIN.words), ...everyString(PLAIN.labels)]) ok(!anyDungeonWord(s), `Plain says no dungeon word or book name (${anyDungeonWord(s)}): ${s}`);
+// Flourishes name the Skin's words the way prose does: {theSystem} and {crawler} are filled in when they're read.
+eq(flourishesOf(DUNGEON, true)?.achievements.konami.text ?? "", "The System noticed. It's… impressed?", "a flourish names the announcer in the Skin's word");
+eq(flourishesOf(DUNGEON, true)?.achievements["first-crawler"].text ?? "", "You recruited your first crawler.", "a flourish names a crawler in the Skin's word");
+eq(flourishesOf(DUNGEON, true)?.achievements["annoy-guide"].text ?? "", "Mordecai would like a word.", "a flourish names the product in the Skin's word");
+eq(flourishesOf(DUNGEON, true)?.achievements["full-combo"].reward ?? "", "Platinum Combo Box", "the Dungeon's rewards keep their grades");
+eq(flourishesOf(DUNGEON, true)?.achievements["night-shift"].reward ?? "", "Celestial Pillow Box", "and the top one is Celestial");
+eq(flourishesOf(DUNGEON, true)?.lines.lateNight ?? "", "The safe room is open. Log off soon, crawler.", "the footer at night");
+ok((flourishesOf(DUNGEON, true)?.lines.story ?? "").includes("Dungeon Crawler Carl and tabletop RPGs"), "the footer's story nods to the book and tabletop RPGs");
 
 /* ---------- Every glossary term has a Dungeon word ---------- */
 
@@ -105,16 +113,16 @@ for (const entry of entries) {
 
 eq(fill("Learn one new skill and teach it back to the {party}.", DUNGEON), "Learn one new skill and teach it back to the party.", "a placeholder mid-sentence");
 eq(fill("Learn one new skill and teach it back to the {party}.", PLAIN), "Learn one new skill and teach it back to the org.", "the same sentence in Plain");
-eq(fill("{Crawler:many} with partial reports may carry more.", DUNGEON), "Adventurers with partial reports may carry more.", "a plural starting a sentence");
+eq(fill("{Crawler:many} with partial reports may carry more.", DUNGEON), "Crawlers with partial reports may carry more.", "a plural starting a sentence");
 eq(fill("{Crawler:many} with partial reports may carry more.", PLAIN), "People with partial reports may carry more.", "a plural starting a sentence in Plain");
 eq(fill("Protect time for {duel:many,plain} and {party} rituals.", DUNGEON), "Protect time for duels (1:1s) and party rituals.", "the plain word in parentheses");
 eq(fill("Protect time for {duel:many,plain} and {party} rituals.", PLAIN), "Protect time for 1:1s and org rituals.", "Plain says its word once");
-eq(fill("Form {alliance:a} with {crawler:a}.", DUNGEON), "Form an alliance with an adventurer.", "an article that fits the Dungeon word");
+eq(fill("Form {alliance:a} with {crawler:a}.", DUNGEON), "Form an alliance with a crawler.", "an article that fits the Dungeon word");
 eq(fill("Form {alliance:a} with {crawler:a}.", PLAIN), "Form a partnership with a person.", "an article that fits the Plain word");
 eq(fill("Room for {flex:a}.", PLAIN), "Room for an adjustment.", "an before a vowel in Plain");
 eq(fill("{Alliance:a} ends; {Party:a} goes on.", DUNGEON), "An alliance ends; A party goes on.", "a capitalised article starts a sentence");
 eq(fill("{Alliance:a} ends; {Party:a} goes on.", PLAIN), "A partnership ends; An org goes on.", "a capitalised article in Plain");
-eq(fill("Where {crawler:many,own} strengths combine; {party:own} rituals.", DUNGEON), "Where adventurers' strengths combine; party's rituals.", "own: the possessive of the Dungeon word");
+eq(fill("Where {crawler:many,own} strengths combine; {party:own} rituals.", DUNGEON), "Where crawlers' strengths combine; party's rituals.", "own: the possessive of the Dungeon word");
 eq(fill("Where {crawler:many,own} strengths combine; {party:own} rituals.", PLAIN), "Where people's strengths combine; org's rituals.", "own: the possessive of the Plain word");
 eq(glossed("buff", word("buff", {}, DUNGEON), "at their best", DUNGEON), "Buff (at their best)", "a game word carries its gloss");
 eq(glossed("buff", word("buff", {}, PLAIN), "at their best", PLAIN), "At its best", "a plain word needs no gloss");
@@ -126,7 +134,7 @@ eq(fill("{AdventureLog:a}, {raid:a} and {battle:many,plain}", DUNGEON), "An adve
 eq(fill("{AdventureLog:a}, {raid:a} and {battle:many,plain}", PLAIN), "An activity log, a wargame and meetings", "the same in Plain");
 eq(fill("No placeholders here.", PLAIN), "No placeholders here.", "text without placeholders is unchanged");
 const who = "Ana {party}";
-eq(fill`Ask each {crawler} about ${who}.`, "Ask each adventurer about Ana {party}.", "as a tag, a value put in is never filled");
+eq(fill`Ask each {crawler} about ${who}.`, "Ask each crawler about Ana {party}.", "as a tag, a value put in is never filled");
 let unknown = "";
 try {
   fill("{dragon}", DUNGEON);
@@ -175,7 +183,7 @@ eq(ruleStack().map((r) => `${r.game} (${r.original})`).join(", "), "The setting 
 eq(DOMAINS.map((d) => `${DOMAIN_CLASS[d]!.cls} (${d})`).join(", "), "Wizard (Strategic Thinking), Fighter (Executing), Cleric (Relationship Building), Bard (Influencing)", "class names");
 // Loot labels
 eq(LOOT_KINDS.map((k) => k.label).join(" | "), "Insight | Synergy | Tactic | Quest idea | Alliance idea | Duel (1:1) question | Recognition idea", "Loot kind labels");
-eq(RARITIES.map((r) => r.label).join(", "), "Relic, Treasure, Curio, Trinket", "rarity labels: the Dungeon's own grades, not the book's");
+eq(RARITIES.map((r) => r.label).join(", "), "Legendary, Gold, Silver, Bronze", "rarity labels: the Dungeon's own grades, not the book's");
 
 /** This week's line about fresh Loot boxes, two of them the most important. */
 const lootWeekLine = () => thisWeek([], [], [], {}, "2026-10-23", { loot: { fresh: 3, legendary: 2 } }).find((i) => i.kind === "loot")?.detail ?? "";
@@ -195,7 +203,7 @@ eq(F?.boss.contested[2] ?? "", "A photo finish! This is a real tradeoff, not a t
 eq(F?.lines.start ?? "", "Enter the dungeon", "the intake's last button");
 eq(F?.lines.back ?? "", "Back to the dungeon", "What's new's close button");
 eq(F?.lines.world ?? "", "the dungeon", "what the handbook calls the game layer");
-eq(F?.lines.logoTitle ?? "", "Lanternkeep, your game guide", "the logo's title names the product");
+eq(F?.lines.logoTitle ?? "", "Mordecai, your game guide", "the logo's title names the product");
 eq(F?.lines.lootDrops ?? "", "Loot drops here and on each character sheet.", "where Loot boxes drop, in the Skin's words");
 eq(F?.lines.announcer ?? "", "The dungeon's smug announcer. It introduces each loot box and comments on what you claim or toss. Turn off Dungeon extras for plain wording.", "the handbook's announcer entry");
 // The extras switch and the System read them from the Skin.
@@ -282,8 +290,8 @@ eq(useFun.getState().banners.map((b) => b.title).join(", "), "", "no banners in 
 runOnSkin(DUNGEON);
 ok(heard === 2, "switching back is heard too");
 eq(word("duel", { plain: true }), "Duel (1:1)", "back on Dungeon, the words are Dungeon's");
-eq(RARITIES.map((r) => r.label).join(", "), "Relic, Treasure, Curio, Trinket", "and so are the labels");
-eq(lootWeekLine(), "2 Relic. Claim what helps and toss the rest.", "This week counts the most important boxes in Dungeon's words");
+eq(RARITIES.map((r) => r.label).join(", "), "Legendary, Gold, Silver, Bronze", "and so are the labels");
+eq(lootWeekLine(), "2 Legendary. Claim what helps and toss the rest.", "This week counts the most important boxes in Dungeon's words");
 ok(useFun.getState().enabled, "Dungeon extras come back on, as the switch was left");
 eq(ACHIEVEMENTS["first-guild"]?.title ?? "", "Guild Master", "and the flourishes are Dungeon's");
 stop();
@@ -291,14 +299,20 @@ runOnSkin(PLAIN);
 ok(heard === 2, "once unsubscribed, a switch isn't heard");
 runOnSkin(DUNGEON);
 
-/* ---------- What's new: the product's own name, and the Skin's own words ---------- */
+/* ---------- What's new: each Skin's own name for the app, and the Skin's own words ---------- */
 
-const nameNote = (skin: typeof DUNGEON) => onSkin(skin, () => RELEASES[0]!.items.find((i) => i.title === "A name of its own")?.text ?? "");
+const nameNote = (skin: typeof DUNGEON) => onSkin(skin, () => RELEASES[0]!.items.find((i) => i.title === "A name for each Skin")?.text ?? "");
 eq(
   nameNote(DUNGEON),
-  "The app has a name of its own: Lanternkeep. In this Skin, the people you lead are adventurers, the Herald announces your loot boxes, and each box is a Trinket, Curio, Treasure or Relic. Your saved files, settings and ids are unchanged.",
+  "The app is called Mordecai in this Skin, which keeps its own names for the people you lead (crawlers), the announcer (the System) and the grades of your loot boxes (Bronze, Silver, Gold and Legendary). Plain calls the app Leader's Playbook. Your saved files, settings and ids are unchanged.",
   "What's new names the Dungeon's own words",
 );
-eq(nameNote(PLAIN), "The app has a name of its own: Lanternkeep. Your saved files, settings and ids are unchanged.", "What's new in Plain names no dungeon word");
+eq(
+  nameNote(PLAIN),
+  "The app is called Leader's Playbook in Plain: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged.",
+  "What's new in Plain names no dungeon word and no book name",
+);
+ok(!anyDungeonWord(nameNote(PLAIN)) && !anyDungeonWord(onSkin(PLAIN, () => RELEASES[0]!.summary + RELEASES[0]!.name)), "the release's own words hold no dungeon word in Plain");
+ok(!RELEASES.some((r) => r.items.some((i) => i.title === "A name of its own")), "no release claims the app got a name of its own");
 
 done("skin");

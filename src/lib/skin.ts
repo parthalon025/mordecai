@@ -180,7 +180,7 @@ export const DUNGEON: Skin = {
 export const BUILT_IN_SKINS: readonly Skin[] = [DUNGEON];
 
 /** Plain, the Skin with no game layer: always allowed, whatever the company file lists. */
-export const PLAIN: Skin = { id: "plain", name: "Plain", product: DUNGEON_ABOUT.product, words: PLAIN_WORDS, labels: PLAIN_LABELS, look: PLAIN_LOOK };
+export const PLAIN: Skin = { id: "plain", name: "Plain", product: "Leader's Playbook", words: PLAIN_WORDS, labels: PLAIN_LABELS, look: PLAIN_LOOK };
 
 /** Every built-in Skin, Plain included, by id. */
 export function builtInSkin(id: string): Skin | undefined {

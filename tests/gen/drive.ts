@@ -169,12 +169,12 @@ const quiet = () => { const e = console.error, w = console.warn; console.error =
   setDriveAdapter(d);
   const saved = () => String(d.files.get(RULEBOOK_PATH) ?? "");
   await syncRulebook();
-  ok(saved().includes("keeps a tongue-in-cheek dungeon-crawl voice"), "the rulebook is saved in Dungeon's words");
+  ok(saved().includes("keeps a Dungeon Crawler Carl / D&D voice"), "the rulebook is saved in Dungeon's words");
   runOnSkin(PLAIN);
   ok((await syncRulebook()) === "written" && saved().includes("in plain, everyday words") && !saved().includes("dungeon-crawl"), "after a switch to Plain, it is saved again in Plain's words");
   ok((await syncRulebook()) === "current", "and is current in Plain");
   runOnSkin(DUNGEON);
-  ok((await syncRulebook()) === "written" && saved().includes("keeps a tongue-in-cheek dungeon-crawl voice"), "back on Dungeon, saved in Dungeon's words again");
+  ok((await syncRulebook()) === "written" && saved().includes("keeps a Dungeon Crawler Carl / D&D voice"), "back on Dungeon, saved in Dungeon's words again");
 }
 
 console.log(`${checks - fails}/${checks} checks passed`);
