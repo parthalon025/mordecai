@@ -44,6 +44,10 @@ if defined DESKTOP2 call set "DESKTOP2=%DESKTOP2%"
 set "DESKTOP3="
 if defined OneDrive set "DESKTOP3=%OneDrive%\Desktop"
 set "PROGRAMS=%APPDATA%\Microsoft\Windows\Start Menu\Programs"
+rem MORDECAI_SHORTCUT_DIR stands in for the desktop and the Start menu (the installer harness, tests/installer).
+if defined MORDECAI_SHORTCUT_DIR set "DESKTOP2=%MORDECAI_SHORTCUT_DIR%\Desktop"
+if defined MORDECAI_SHORTCUT_DIR set "DESKTOP3="
+if defined MORDECAI_SHORTCUT_DIR set "PROGRAMS=%MORDECAI_SHORTCUT_DIR%\Programs"
 set ICON_NAMES="Update Mordecai.lnk" "Update Mordecai.cmd" "Uninstall Mordecai.lnk" "Uninstall Mordecai.cmd"
 
 rem What the installers put in the setup folder. Only these are removed from it.

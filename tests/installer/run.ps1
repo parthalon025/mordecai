@@ -1,0 +1,181 @@
+#Requires -Version 7
+<#
+.SYNOPSIS
+  Runs the real Windows installers end to end, unattended, in a throwaway sandbox, and says green or red.
+
+.DESCRIPTION
+  One scenario per run (scenarios.ps1; -List prints them). The installer files of this working tree run as a person's
+  double-click runs them, with every per-user folder moved into %TEMP%\mordecai-harness\<scenario>-<n>, Microsoft's ms
+  CLI swapped for tests/installer/fake-ms, the dialogs answered through UI Automation and the console questions typed.
+  Prints a "VERDICT: green" or "VERDICT: red: <what the person would see>" line and the log's path.
+  Exit code: 0 green, 1 red, 2 the harness itself failed. At most two runs execute at once on this computer.
+
+.EXAMPLE
+  pwsh -File tests/installer/run.ps1 -Scenario fresh-ps
+.EXAMPLE
+  pwsh -File tests/installer/run.ps1 -Scenario fresh-ps -RealBuild -Keep
+#>
+[CmdletBinding()]
+param(
+  [string]$Scenario,
+  [switch]$Keep,        # keep the sandbox folder (the log is always kept)
+  [switch]$RealBuild,   # the real npm install and vite build instead of the fake ones
+  [switch]$List
+)
+
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'harness.psm1') -Force -DisableNameChecking
+$Scenarios = . (Join-Path $PSScriptRoot 'scenarios.ps1')
+
+if ($List -or -not $Scenario) {
+  foreach ($k in ($Scenarios.Keys | Sort-Object)) { '{0,-20} {1}  [expect {2}]' -f $k, $Scenarios[$k].Description, $Scenarios[$k].Expect }
+  if (-not $List) { ''; 'Run one: pwsh -File tests/installer/run.ps1 -Scenario <name> [-RealBuild] [-Keep]' }
+  exit 0
+}
+if (-not $Scenarios.ContainsKey($Scenario)) { Write-Host "VERDICT: error: no scenario '$Scenario' (-List shows them)"; exit 2 }
+$def = $Scenarios[$Scenario]
+
+# At most two runs at once on this computer: each one builds, runs git and node, and shows dialogs.
+$slot = $null
+foreach ($name in 'Global\mordecai-installer-harness', 'Local\mordecai-installer-harness') {
+  try { $slot = [Threading.Semaphore]::new(2, 2, $name); break } catch { }
+}
+$haveSlot = $false
+$sandbox = $null
+$logWriter = $null
+$verdict = 'error'
+$symptom = $null
+$where = $null
+$started = Get-Date
+$clipboard = try { Get-Clipboard -Raw } catch { $null }
+
+function Log([string]$text) { if ($logWriter) { $logWriter.WriteLine($text) } }
+
+try {
+  if (-not $slot.WaitOne(0)) {
+    Write-Host 'Waiting for a free slot (two installer runs at a time)...'
+    if (-not $slot.WaitOne([TimeSpan]::FromMinutes(60))) { throw 'No free slot after 60 minutes.' }
+  }
+  $haveSlot = $true
+  $started = Get-Date   # TIME is the run itself, not the wait for a slot
+
+  $version = Get-AppVersion
+  $npmCache = Join-Path $env:LOCALAPPDATA 'npm-cache'
+  $homeName = if ($def.Home) { $def.Home } else { 'home' }
+  $sandbox = New-Sandbox $Scenario $homeName
+  $logWriter = [IO.StreamWriter]::new($sandbox.Log, $false, [Text.UTF8Encoding]::new($false))
+  $logWriter.AutoFlush = $true
+  $build = if ($RealBuild) { 'real npm install + vite build' } else { 'fake build' }
+  Write-Host "Scenario $Scenario ($build): $($def.Description)"
+  Write-Host "Sandbox $($sandbox.Dir)"
+  Log "# $Scenario ($build)`n$($def.Description)`nExpect: $($def.Expect)`nSandbox: $($sandbox.Dir)`nStarted: $($started.ToString('s'))`nRepository: $RepoRoot"
+
+  $before = Get-RealFootprint
+  $zip = New-ReleaseZip -Destination (Join-Path $sandbox.Harness 'Mordecai.zip') -Prefix "Mordecai-$version" -Scratch $sandbox.Harness
+  $cliPackage = New-FakeMsPackage -Destination $sandbox.Harness -NpmCache $npmCache
+  Log "Release zip: $zip (version $version)`nFake ms CLI: $cliPackage"
+
+  $phases = @($def.Phases)
+  for ($i = 0; $i -lt $phases.Count; $i++) {
+    $ph = $phases[$i]
+    $blocked = $ph.PowerShell -eq 'blocked'
+    $policy = if ("$($ph.PowerShell)" -like 'policy-*') { "$($ph.PowerShell)".Substring(7) } else { $null }
+    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -BlockPowerShell:$blocked -PolicyPowerShell:([bool]$policy)
+    $recorded = Read-Setting $sandbox 'app-dir'
+    $titles = @('Mordecai setup')
+    $dialogs = $SetupDialogs
+    switch ($ph.Entry) {
+      'package' {
+        $appDir = Join-Path $sandbox.Home "Documents\Mordecai-$version"
+        if (-not (Test-Path -LiteralPath $appDir)) {
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $sandbox.Home 'Documents'))
+          if ($ph.Motw) { Set-InternetZone $appDir }
+        }
+        $file = Join-Path $appDir 'Install-Mordecai.cmd'
+      }
+      'get-mordecai' {
+        $appDir = Join-Path $sandbox.Home 'Mordecai'
+        $file = Join-Path $sandbox.Home 'Downloads\Get-Mordecai.cmd'
+        Copy-Item -LiteralPath (Join-Path $RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force
+      }
+      'update-icon' { $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Update Mordecai.cmd' }
+      'uninstall' {
+        $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Uninstall Mordecai.cmd'
+        $titles = @('Uninstall Mordecai'); $dialogs = $UninstallDialogs
+      }
+      default { throw "Unknown entry '$($ph.Entry)'." }
+    }
+    if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
+    if (-not (Test-Path -LiteralPath $file)) { throw "The installer file isn't there: $file" }
+    $extra = @{ MORDECAI_DIR = $appDir; MORDECAI_CLI_PACKAGE = $cliPackage }
+    if ($ph.Entry -in 'get-mordecai', 'update-icon') { $extra['MORDECAI_ARCHIVE'] = $zip }
+    if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
+    if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
+    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $npmCache
+
+    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($blocked) { ', PowerShell blocked' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })"
+    Write-Host ''
+    Write-Host "== $label"
+    Write-Host "   $file"
+    Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
+    $msBefore = (Read-JsonLines $sandbox.MsLog).Count
+    $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $ConsoleAnswers -Titles $titles `
+      -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
+      -Say { param($line) Write-Host "   $line" }
+    $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
+
+    Log "`n### What happened ($($r.Seconds) s, cmd exit code $($r.ExitCode))"
+    $r.Events | ForEach-Object { Log $_ }
+    Log "`n### Black window"
+    Log $r.Transcript
+    Log "`n### ms calls"
+    $calls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+
+    $failures = @()
+    if (-not $r.Symptom -and $r.Done) {
+      $path = if ($blocked) { 'node' } else { 'ps' }
+      $failures = switch ($ph.Check) {
+        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path }
+        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update }
+        'uninstalled' { Test-Uninstalled -Sandbox $sandbox -AppDir $appDir }
+        default { throw "Unknown check '$($ph.Check)'." }
+      }
+      $failures = @($failures)
+      Log "`n### Checks ($($ph.Check))"
+      if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_" } } else { Log 'all passed' }
+      Write-Host "   checks ($($ph.Check)): $(if ($failures.Count) { "$($failures.Count) failed" } else { 'all passed' })"
+      $failures | ForEach-Object { Write-Host "     FAIL $_" }
+    }
+    if ($r.Symptom) { $symptom = $r.Symptom }
+    elseif (-not $r.Done) { $symptom = "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" }
+    elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
+    if ($symptom) { $where = $label; break }
+  }
+
+  $touched = @(Compare-RealFootprint $before ([bool]$def.TaskAllowed))
+  if ($touched.Count) {
+    Log "`n### The real computer`n$($touched -join "`n")"
+    if (-not $symptom) { $symptom = "touched the real computer: $($touched -join '; ')" }
+  }
+  $verdict = if ($symptom) { 'red' } else { 'green' }
+} catch {
+  $verdict = 'error'
+  $symptom = "harness: $($_.Exception.Message)"
+  Log "`n### Harness error`n$($_ | Out-String)"
+} finally {
+  if ($clipboard) { try { Set-Clipboard -Value $clipboard } catch { } }
+  $kept = $true
+  if ($sandbox -and -not $Keep) { $kept = -not (Remove-Sandbox $sandbox) }
+  $seconds = [int]((Get-Date) - $started).TotalSeconds
+  $line = if ($verdict -eq 'green') { 'VERDICT: green' } else { "VERDICT: ${verdict}: $symptom" }
+  Log "`n$line$(if ($where) { "`nWHERE: $where" })`nTIME: $seconds s"
+  if ($logWriter) { $logWriter.Dispose() }
+  if ($haveSlot) { [void]$slot.Release() }
+  Write-Host ''
+  if ($where) { Write-Host "WHERE: $where" }
+  Write-Host "TIME: $seconds s"
+  if ($sandbox -and $kept) { Write-Host "SANDBOX: $($sandbox.Dir)" }
+  if ($sandbox) { Write-Host "LOG: $($sandbox.Log)" }
+  Write-Host $line
+}
+exit $(switch ($verdict) { 'green' { 0 } 'red' { 1 } default { 2 } })

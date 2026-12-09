@@ -333,7 +333,10 @@ function Set-Updates {
     $icons = @(
       @{ Name = 'Update Mordecai'; Target = $updater; Description = 'Download the newest Mordecai and publish it' },
       @{ Name = 'Uninstall Mordecai'; Target = $uninstaller; Description = 'Remove Mordecai from this computer' })
-    foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+    # The desktop and the Start menu. MORDECAI_SHORTCUT_DIR stands in for both (the installer harness, tests/installer).
+    $iconFolders = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
+    if ($env:MORDECAI_SHORTCUT_DIR) { $iconFolders = @((Join-Path $env:MORDECAI_SHORTCUT_DIR 'Desktop'), (Join-Path $env:MORDECAI_SHORTCUT_DIR 'Programs')) }
+    foreach ($folder in $iconFolders) {
       if (-not $folder) { continue }
       foreach ($icon in $icons) {
         $lnk = $shell.CreateShortcut((Join-Path $folder "$($icon.Name).lnk"))

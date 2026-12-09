@@ -1,0 +1,621 @@
+# The installer harness's moving parts: the sandbox, the release zip, the environment the installer runs in, the driver
+# that answers its dialogs (UI Automation) and console questions, the guard on the real computer, and the checks.
+# run.ps1 strings them together per scenario (scenarios.ps1). See tests/README.md, "Installer harness".
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace MordecaiHarness -Name Win32 -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr hWnd);
+'@
+
+$script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$script:OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
+$script:Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')
+# Buttons the harness never presses: they open a browser, run winget, or register a real scheduled task.
+$script:NeverClick = @('Open Mordecai', 'Open download page', 'Install')
+$script:TaskName = 'Mordecai update check'
+
+# ---- Sandbox ----
+
+function Get-HarnessRoot { Join-Path ([IO.Path]::GetTempPath()) 'mordecai-harness' }
+
+function Get-AppVersion {
+  $m = [regex]::Match((Get-Content (Join-Path $script:RepoRoot 'src\lib\versions.ts') -Raw), 'version: "(\d+\.\d+\.\d+)"')
+  if (-not $m.Success) { throw 'No version in src/lib/versions.ts.' }
+  return $m.Groups[1].Value
+}
+
+# A new, numbered sandbox: %TEMP%\mordecai-harness\<scenario>-<n>, with a fresh user profile inside named $HomeName.
+function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
+  $root = Get-HarnessRoot
+  New-Item -ItemType Directory -Force -Path $root | Out-Null
+  for ($n = 1; ; $n++) {
+    $dir = Join-Path $root "$Scenario-$n"
+    if (Test-Path -LiteralPath "$dir.log") { continue }
+    try { New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null; break } catch { continue }
+  }
+  $home_ = Join-Path $dir $HomeName
+  $sb = [pscustomobject]@{
+    Dir = $dir
+    Log = "$dir.log"
+    Home = $home_
+    Local = Join-Path $home_ 'AppData\Local'
+    Roaming = Join-Path $home_ 'AppData\Roaming'
+    Temp = Join-Path $home_ 'AppData\Local\Temp'
+    Setup = Join-Path $home_ 'AppData\Local\MordecaiSetup'
+    OneDrive = Join-Path $home_ 'OneDrive - Contoso'
+    Icons = Join-Path $dir 'icons'
+    Harness = Join-Path $dir 'harness'
+    MsLog = Join-Path $dir 'harness\fake-ms.jsonl'
+    NpmLog = Join-Path $dir 'harness\fake-npm.jsonl'
+  }
+  foreach ($d in @($sb.Temp, $sb.Roaming, (Join-Path $sb.Roaming 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $home_ 'Desktop'),
+      (Join-Path $home_ 'Documents'), (Join-Path $home_ 'Downloads'), (Join-Path $sb.OneDrive 'Desktop'),
+      (Join-Path $sb.Icons 'Desktop'), (Join-Path $sb.Icons 'Programs'), $sb.Harness)) {
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
+  }
+  return $sb
+}
+
+function Remove-Sandbox($Sandbox) {
+  for ($i = 0; $i -lt 5; $i++) {
+    if (-not (Test-Path -LiteralPath $Sandbox.Dir)) { return $true }
+    Remove-Item -LiteralPath $Sandbox.Dir -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path -LiteralPath $Sandbox.Dir)) { return $true }
+    Start-Sleep -Milliseconds 500   # a just-killed process may still hold a file
+  }
+  return $false
+}
+
+# ---- What the person downloads ----
+
+# The working tree (tracked and untracked files, minus .gitignore) as a zip, the way release.yml makes Mordecai.zip with
+# git archive. A throwaway index keeps the repository's own index and stash untouched.
+function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch) {
+  $index = Join-Path $Scratch 'archive-index'
+  $saved = $env:GIT_INDEX_FILE
+  try {
+    $env:GIT_INDEX_FILE = $index
+    & git -C $script:RepoRoot read-tree HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'git read-tree failed.' }
+    & git -C $script:RepoRoot add -A -- . ':(exclude).claude' 2>$null
+    if ($LASTEXITCODE -ne 0) { throw 'git add (into a throwaway index) failed.' }
+    $tree = (& git -C $script:RepoRoot write-tree).Trim()
+    if ($LASTEXITCODE -ne 0) { throw 'git write-tree failed.' }
+  } finally {
+    if ($null -eq $saved) { Remove-Item Env:GIT_INDEX_FILE -ErrorAction SilentlyContinue } else { $env:GIT_INDEX_FILE = $saved }
+    Remove-Item -LiteralPath $index -Force -ErrorAction SilentlyContinue
+  }
+  & git -C $script:RepoRoot archive --format=zip "--prefix=$Prefix/" -o $Destination $tree
+  if ($LASTEXITCODE -ne 0) { throw 'git archive failed.' }
+  return $Destination
+}
+
+# The fake ms CLI as a package file, so the installer's "npm install --prefix" copies it like a registry download.
+function New-FakeMsPackage([string]$Destination, [string]$NpmCache) {
+  $npmCli = Join-Path (Split-Path (Get-Command node -CommandType Application | Select-Object -First 1).Source) 'node_modules\npm\bin\npm-cli.js'
+  $saved = $env:npm_config_cache
+  try {
+    $env:npm_config_cache = $NpmCache
+    $name = (& node $npmCli pack (Join-Path $PSScriptRoot 'fake-ms') --pack-destination $Destination --silent 2>$null | Select-Object -Last 1)
+  } finally { $env:npm_config_cache = $saved }
+  $file = Join-Path $Destination "$name".Trim()
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) { throw 'npm pack of tests/installer/fake-ms failed.' }
+  return $file
+}
+
+# ---- The environment the installer sees ----
+
+# What a double-click gets from Explorer, rebuilt from the registry, with every per-user folder moved into the sandbox.
+# Nothing of this shell's own environment (Git Bash, pwsh 7's PSModulePath, MORDECAI_*) leaks in.
+function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache) {
+  $e = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $skip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|HOME.*)$'
+  foreach ($scope in 'Machine', 'User') {
+    $vars = [Environment]::GetEnvironmentVariables($scope)
+    foreach ($k in $vars.Keys) { if ($k -notmatch $skip) { $e[$k] = [Environment]::ExpandEnvironmentVariables([string]$vars[$k]) } }
+  }
+  # The ones Windows sets for the session rather than in the registry (the registry's USERNAME is SYSTEM).
+  foreach ($k in 'SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATHEXT', 'OS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER',
+      'PROCESSOR_LEVEL', 'PROCESSOR_REVISION', 'NUMBER_OF_PROCESSORS', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432',
+      'CommonProgramFiles', 'CommonProgramFiles(x86)', 'CommonProgramW6432', 'ProgramData', 'ALLUSERSPROFILE', 'PUBLIC',
+      'COMPUTERNAME', 'USERNAME', 'USERDOMAIN', 'USERDOMAIN_ROAMINGPROFILE', 'LOGONSERVER', 'SESSIONNAME') {
+    $v = [Environment]::GetEnvironmentVariable($k)
+    if ($v) { $e[$k] = $v }
+  }
+  $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $e['Path'] = (@($PathFirst) + @($machinePath, $userPath) | Where-Object { $_ }) -join ';'
+  $e['PSModulePath'] = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+  $drive = Split-Path -Qualifier $Sandbox.Home
+  $e['USERPROFILE'] = $Sandbox.Home
+  $e['HOME'] = $Sandbox.Home
+  $e['HOMEDRIVE'] = $drive
+  $e['HOMEPATH'] = $Sandbox.Home.Substring($drive.Length)
+  $e['LOCALAPPDATA'] = $Sandbox.Local
+  $e['APPDATA'] = $Sandbox.Roaming
+  $e['TEMP'] = $Sandbox.Temp
+  $e['TMP'] = $Sandbox.Temp
+  $e['OneDrive'] = $Sandbox.OneDrive
+  $e['OneDriveCommercial'] = $Sandbox.OneDrive
+  $e['MORDECAI_SETUP_DIR'] = $Sandbox.Setup
+  $e['MORDECAI_SHORTCUT_DIR'] = $Sandbox.Icons
+  $e['npm_config_cache'] = $NpmCache
+  $e['npm_config_update_notifier'] = 'false'
+  $e['FAKE_MS_LOG'] = $Sandbox.MsLog
+  $e['FAKE_MS_STATE'] = $Sandbox.Harness
+  $e['FAKE_MS_REMOTES'] = Join-Path $Sandbox.Harness 'remotes'
+  $e['FAKE_NPM_LOG'] = $Sandbox.NpmLog
+  foreach ($k in $Extra.Keys) { if ($null -eq $Extra[$k]) { [void]$e.Remove($k) } else { $e[$k] = [string]$Extra[$k] } }
+  return $e
+}
+
+# PATH shims, written into the sandbox: npm that fakes the app's install and build; a powershell.exe Windows can't run
+# (-BlockPowerShell); or one that runs scripts under an execution policy as Group Policy would (-PolicyPowerShell, with
+# HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
+function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [switch]$PolicyPowerShell) {
+  if ($PolicyPowerShell) {
+    $dir = Join-Path $Sandbox.Harness 'shim-policy-powershell'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $exe = Join-Path $dir 'powershell.exe'
+    if (-not (Test-Path -LiteralPath $exe)) {
+      # Windows PowerShell's Add-Type still writes a console program (csc of .NET Framework); pwsh's cannot.
+      $env:HARNESS_CS_SOURCE = Join-Path $PSScriptRoot 'policy-powershell.cs'
+      $env:HARNESS_CS_EXE = $exe
+      try {
+        & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command 'Add-Type -Path $env:HARNESS_CS_SOURCE -OutputAssembly $env:HARNESS_CS_EXE -OutputType ConsoleApplication'
+      } finally { Remove-Item Env:HARNESS_CS_SOURCE, Env:HARNESS_CS_EXE -ErrorAction SilentlyContinue }
+      if (-not (Test-Path -LiteralPath $exe)) { throw 'Could not build the execution-policy powershell.exe (policy-powershell.cs).' }
+    }
+    $first = @($dir)
+  } else { $first = @() }
+  if ($FakeBuild) {
+    $dir = Join-Path $Sandbox.Harness 'shim-npm'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $fake = Join-Path $PSScriptRoot 'fake-npm.mjs'
+    [IO.File]::WriteAllText((Join-Path $dir 'npm.cmd'), "@echo off`r`nnode `"$fake`" %*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
+    [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" @args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
+    $first += $dir
+  }
+  if ($BlockPowerShell) {
+    # Not a program: Windows refuses to start it, as it does a PowerShell that policy blocks.
+    $dir = Join-Path $Sandbox.Harness 'shim-blocked-powershell'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir 'powershell.exe'), "PowerShell is blocked on this computer (tests/installer).`r`n")
+    $first += $dir
+  }
+  return $first
+}
+
+# ---- The real computer: nothing of a run may land there ----
+
+function Get-RealFootprint {
+  $dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'), (Join-Path $env:USERPROFILE 'Desktop'))
+  if ($env:OneDrive) { $dirs += Join-Path $env:OneDrive 'Desktop' }
+  $files = @{}
+  foreach ($d in ($dirs | Where-Object { $_ } | Select-Object -Unique)) {
+    Get-ChildItem -LiteralPath $d -Filter '*Mordecai*' -File -ErrorAction SilentlyContinue | ForEach-Object { $files[$_.FullName] = $_.LastWriteTimeUtc }
+  }
+  $setup = Join-Path $env:LOCALAPPDATA 'MordecaiSetup'
+  $setupState = if (Test-Path -LiteralPath $setup) {
+    (Get-ChildItem -LiteralPath $setup -Force | Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.LastWriteTimeUtc.Ticks)" }) -join ';'
+  } else { '' }
+  & schtasks.exe /Query /TN $script:TaskName *> $null
+  return [pscustomobject]@{
+    Files = $files
+    Task = ($LASTEXITCODE -eq 0)
+    Setup = $setupState
+    AppDir = Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'Mordecai')
+  }
+}
+
+# What a run changed on the real computer, undone where the run made it. Returns the problems, empty when none.
+function Compare-RealFootprint($Before, [bool]$TaskAllowed) {
+  $after = Get-RealFootprint
+  $problems = @()
+  foreach ($f in $after.Files.Keys) {
+    if (-not $Before.Files.ContainsKey($f)) {
+      Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+      $problems += "wrote $f on the real computer (removed)"
+    } elseif ($Before.Files[$f] -ne $after.Files[$f]) {
+      $problems += "changed $f on the real computer"
+    }
+  }
+  if ($after.Task -and -not $Before.Task) {
+    & schtasks.exe /Delete /TN $script:TaskName /F *> $null
+    if (-not $TaskAllowed) { $problems += "registered the real scheduled task '$($script:TaskName)' (removed)" }
+  }
+  if ($after.Setup -ne $Before.Setup) { $problems += "changed the real setup folder $env:LOCALAPPDATA\MordecaiSetup" }
+  if ($after.AppDir -and -not $Before.AppDir) { $problems += "made $env:USERPROFILE\Mordecai on the real computer" }
+  return $problems
+}
+
+# ---- Processes ----
+
+function Get-ProcessTreeIds([int[]]$Known) {
+  $children = @{}
+  foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId -ErrorAction SilentlyContinue)) {
+    $parent = [int]$p.ParentProcessId
+    if (-not $children.ContainsKey($parent)) { $children[$parent] = [Collections.Generic.List[int]]::new() }
+    $children[$parent].Add([int]$p.ProcessId)
+  }
+  $seen = [Collections.Generic.HashSet[int]]::new()
+  $queue = [Collections.Generic.Queue[int]]::new()
+  foreach ($k in $Known) { if ($seen.Add($k)) { $queue.Enqueue($k) } }
+  while ($queue.Count) {
+    $id = $queue.Dequeue()
+    if ($children.ContainsKey($id)) { foreach ($c in $children[$id]) { if ($seen.Add($c)) { $queue.Enqueue($c) } } }
+  }
+  return , ([int[]]@($seen))
+}
+
+# Kills what is left of a run: only processes started after it began, so a reused process id is never hit.
+function Stop-RunProcesses([int[]]$Ids, [datetime]$Since) {
+  foreach ($id in $Ids) {
+    $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if ($p -and $p.StartTime -ge $Since.AddSeconds(-1)) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+# ---- Dialogs (UI Automation) ----
+
+function Find-Windows([string[]]$Titles) {
+  $conds = @($Titles | ForEach-Object { [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $_) })
+  $cond = if ($conds.Count -eq 1) { $conds[0] } else { [Windows.Automation.OrCondition]::new([Windows.Automation.Condition[]]$conds) }
+  try { return @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $cond)) } catch { return @() }
+}
+
+function Get-WindowTitles([int[]]$Ids) {
+  try {
+    return @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition) |
+        Where-Object { $_.Current.ProcessId -in $Ids } | ForEach-Object { "'$($_.Current.Name)'" })
+  } catch { return @() }
+}
+
+function Find-Descendants($Element, $ControlType) {
+  $cond = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType)
+  return @($Element.FindAll([Windows.Automation.TreeScope]::Descendants, $cond))
+}
+
+# A dialog's title, text, buttons, text box and choices; $null while it is still being built or already gone.
+function Read-Dialog($Window) {
+  try {
+    $texts = @(Find-Descendants $Window ([Windows.Automation.ControlType]::Text) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+    $buttons = @(Find-Descendants $Window ([Windows.Automation.ControlType]::Button) | Where-Object { $_.Current.Name -and $_.Current.Name -ne 'Close' })
+    if (-not $texts.Count -or -not $buttons.Count) { return $null }
+    return [pscustomobject]@{
+      Title = $Window.Current.Name
+      Handle = [IntPtr]$Window.Current.NativeWindowHandle
+      ProcessId = $Window.Current.ProcessId
+      Text = ($texts -join "`n") -replace "`r`n", "`n"
+      Buttons = $buttons
+      Edits = @(Find-Descendants $Window ([Windows.Automation.ControlType]::Edit))
+      Radios = @(Find-Descendants $Window ([Windows.Automation.ControlType]::RadioButton))
+    }
+  } catch { return $null }
+}
+
+function Invoke-DialogRule($Dialog, $Rule, [bool]$TaskAllowed) {
+  $click = $Rule.Click
+  if ($click -in $script:NeverClick -or ($click -eq 'Check weekly' -and -not $TaskAllowed)) { throw "The plan may not click '$click'." }
+  if ($Rule.ContainsKey('Fill')) {
+    if (-not $Dialog.Edits.Count) { throw "No text box to fill in: $($Dialog.Text)" }
+    $Dialog.Edits[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue([string]$Rule.Fill)
+  }
+  if ($Rule.Choose) {
+    $radio = $Dialog.Radios | Where-Object { $_.Current.Name -eq $Rule.Choose } | Select-Object -First 1
+    if (-not $radio) { throw "No choice '$($Rule.Choose)' in: $($Dialog.Text)" }
+    $radio.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  }
+  $button = $Dialog.Buttons | Where-Object { $_.Current.Name -eq $click } | Select-Object -First 1
+  if (-not $button) { throw "No '$click' button in: $($Dialog.Text)" }
+  $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $until = (Get-Date).AddSeconds(10)
+  while ([MordecaiHarness.Win32]::IsWindow($Dialog.Handle) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100 }
+  return -not [MordecaiHarness.Win32]::IsWindow($Dialog.Handle)
+}
+
+# ---- One run of an installer file, answered by a plan ----
+
+# Starts the file the way a double-click does (cmd /c, in its own folder), answers every dialog of its process tree with
+# the first matching dialog rule and every console question with the first matching console rule, and returns what the
+# person would have seen. Rules: Dialogs @{ Match; Click; Fill; Choose; Done; Symptom }, Console @{ Prompt; Send; Close;
+# Done; Symptom }. A rule with Symptom = $true marks the run red with what the dialog or line says; Done marks the end.
+function Invoke-Installer {
+  param(
+    [string]$File,
+    $Environment,
+    [object[]]$Dialogs,
+    [object[]]$Console,
+    [string[]]$Titles = @('Mordecai setup'),
+    [int]$IdleSeconds = 180,
+    [int]$TimeoutSeconds = 900,
+    [bool]$TaskAllowed = $false,
+    [scriptblock]$Say = { param($line) }
+  )
+  $start = Get-Date
+  $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\cmd.exe'), "/c `"`"$File`" 2>&1`"")
+  $psi.WorkingDirectory = Split-Path -Parent $File
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardInput = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+  $psi.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+  $psi.Environment.Clear()
+  foreach ($k in $Environment.Keys) { $psi.Environment[$k] = $Environment[$k] }
+  $proc = [Diagnostics.Process]::Start($psi)
+  $known = @($proc.Id)
+  $treeAt = [datetime]::MinValue
+
+  $result = [pscustomobject]@{
+    Done = $false; Symptom = $null; Events = [Collections.Generic.List[string]]::new(); Transcript = ''
+    Seconds = 0; ExitCode = $null; Ids = @()
+  }
+  $note = {
+    param($line)
+    $stamp = '{0:mm\:ss}' -f ((Get-Date) - $start)
+    $result.Events.Add("[$stamp] $line")
+    & $Say "[$stamp] $line"
+  }
+  $out = [Text.StringBuilder]::new()
+  $buf = [char[]]::new(8192)
+  $read = $proc.StandardOutput.ReadAsync($buf, 0, $buf.Length)
+  $lastOutput = Get-Date
+  $lastActivity = Get-Date
+  $consumed = 0
+  $stdinOpen = $true
+  $handled = [Collections.Generic.HashSet[string]]::new()
+  $stepsShown = 0
+  $exitedAt = $null
+
+  try {
+    while ($true) {
+      # Console output
+      while ($read.IsCompleted) {
+        $n = if ($read.IsCompletedSuccessfully) { $read.Result } else { 0 }
+        if ($n -le 0) { break }
+        [void]$out.Append($buf, 0, $n)
+        $lastOutput = Get-Date; $lastActivity = $lastOutput
+        $read = $proc.StandardOutput.ReadAsync($buf, 0, $buf.Length)
+      }
+      $text = $out.ToString()
+      $steps = [regex]::Matches($text, '(?m)^==== (.+?)\r?$')
+      for (; $stepsShown -lt $steps.Count; $stepsShown++) { & $note "step: $($steps[$stepsShown].Groups[1].Value)" }
+      # Done once cmd has exited and its output has ended (or a leftover process holds it open for 5 s).
+      if ($proc.HasExited) {
+        if (-not $exitedAt) { $exitedAt = Get-Date }
+        if ($read.IsCompleted -or ((Get-Date) - $exitedAt).TotalSeconds -gt 5) { break }
+      }
+
+      # Dialogs of this run's processes
+      foreach ($w in (Find-Windows $Titles)) {
+        try { $wpid = $w.Current.ProcessId } catch { continue }
+        if ($wpid -notin $known -and ((Get-Date) - $treeAt).TotalMilliseconds -gt 300) { $known = Get-ProcessTreeIds $known; $treeAt = Get-Date }
+        if ($wpid -notin $known) { continue }
+        $d = $null
+        for ($i = 0; $i -lt 20 -and -not $d; $i++) { $d = Read-Dialog $w; if (-not $d) { Start-Sleep -Milliseconds 100 } }
+        if (-not $d) { continue }
+        $key = "$($d.Handle)|$($d.Text)"
+        if (-not $handled.Add($key)) { continue }
+        $lastActivity = Get-Date
+        $rule = $Dialogs | Where-Object { $d.Text -match $_.Match } | Select-Object -First 1
+        $flat = ($d.Text -replace '\s*\n\s*', ' | ').Trim()
+        if (-not $rule) {
+          & $note "dialog (no rule): $flat"
+          if (-not $result.Symptom) { $result.Symptom = "unexpected dialog: $flat" }
+          $cancel = $d.Buttons | Where-Object { $_.Current.Name -eq 'Cancel' } | Select-Object -First 1
+          if ($cancel) { [void](Invoke-DialogRule $d @{ Click = 'Cancel' } $TaskAllowed); & $note '  -> Cancel' }
+          continue
+        }
+        Start-Sleep -Milliseconds 150   # let the dialog finish showing before it is answered
+        $what = @()
+        if ($rule.ContainsKey('Fill')) { $what += "fill '$($rule.Fill)'" }
+        if ($rule.Choose) { $what += "choose '$($rule.Choose)'" }
+        $what += "click $($rule.Click)"
+        & $note "dialog: $flat"
+        & $note "  -> $($what -join ', ')"
+        if ($rule.Symptom -and -not $result.Symptom) {
+          $paras = @(($d.Text -split "\n\s*\n") | ForEach-Object { ($_ -replace '\s+', ' ').Trim() } | Where-Object { $_ })
+          $result.Symptom = if ($paras[0] -eq 'Setup stopped.' -and $paras.Count -gt 1) { "Setup stopped: $($paras[1])" } else { $flat }
+        }
+        if ($rule.Done) { $result.Done = $true }
+        if (-not (Invoke-DialogRule $d $rule $TaskAllowed)) { & $note "  (the dialog was still open 10 s after the click)" }
+        $lastActivity = Get-Date
+      }
+
+      # Console questions: answered once the window has been quiet for a moment
+      $quiet = ((Get-Date) - $lastOutput).TotalMilliseconds
+      if ($stdinOpen -and $quiet -ge 400 -and $out.Length -gt $consumed) {
+        $pending = $text.Substring($consumed)
+        # A rule matches the question the window is waiting on: the end of what it printed since the last answer.
+        $rule = $Console | Where-Object { $pending -match ($_.Prompt + '\s*$') } | Select-Object -First 1
+        if ($rule) {
+          $consumed = $text.Length
+          $line = (($pending -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+          if ($rule.Symptom -and -not $result.Symptom) { $result.Symptom = $line }
+          if ($rule.Done) { $result.Done = $true }
+          if ($rule.Close) {
+            & $note "console: $line -> (end of input)"
+            $proc.StandardInput.Close(); $stdinOpen = $false
+          } else {
+            & $note "console: $line -> '$(($rule.Send -replace "`r", '\r') -replace "`n", '\n')'"
+            try { $proc.StandardInput.Write([string]$rule.Send); $proc.StandardInput.Flush() } catch { }
+          }
+          $lastActivity = Get-Date
+        } elseif ($quiet -ge 15000 -and $pending -match '(\?|:)\s*$' -and -not $result.Symptom) {
+          $line = (($pending -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+          $result.Symptom = "unanswered question in the black window: $line"
+          & $note "console (no rule): $line"
+          $consumed = $text.Length
+          $proc.StandardInput.Close(); $stdinOpen = $false
+        }
+      }
+
+      $idle = ((Get-Date) - $lastActivity).TotalSeconds
+      if ($idle -ge $IdleSeconds -or ((Get-Date) - $start).TotalSeconds -ge $TimeoutSeconds) {
+        $last = if ($steps.Count) { $steps[$steps.Count - 1].Groups[1].Value } else { 'the start' }
+        $known = Get-ProcessTreeIds $known
+        $open = @(Get-WindowTitles $known)
+        $shown = if ($open.Count) { "; windows open: $($open -join ', ')" } else { '' }
+        if (-not $result.Symptom) { $result.Symptom = "stuck: nothing happened for $([int]$idle) s after '$last'$shown" }
+        & $note "timeout$shown; killing the run"
+        break
+      }
+      Start-Sleep -Milliseconds 200
+    }
+  } finally {
+    $known = Get-ProcessTreeIds $known
+    $result.Ids = $known
+    if (-not $proc.HasExited) { Stop-RunProcesses $known $start }
+    Stop-RunProcesses ($known | Where-Object { $_ -ne $proc.Id }) $start
+    if ($proc.HasExited) { $result.ExitCode = $proc.ExitCode }
+    while ($read.IsCompletedSuccessfully -and $read.Result -gt 0) {
+      [void]$out.Append($buf, 0, $read.Result)
+      $read = $proc.StandardOutput.ReadAsync($buf, 0, $buf.Length)
+    }
+    $result.Transcript = $out.ToString()
+    $result.Seconds = [int]((Get-Date) - $start).TotalSeconds
+  }
+  return $result
+}
+
+# ---- What a run leaves behind ----
+
+function Read-JsonLines([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return @() }
+  return @(Get-Content -LiteralPath $Path -Encoding utf8 | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+}
+
+function Read-Setting($Sandbox, [string]$Name) {
+  $p = Join-Path $Sandbox.Setup $Name
+  if (Test-Path -LiteralPath $p) { return ([IO.File]::ReadAllText($p)).Trim() }
+  return $null
+}
+
+function Get-MsVerb($call) {
+  $words = @($call.argv | Where-Object { $_ -notlike '--*' })
+  if ($words.Count -ge 3 -and $words[0] -eq 'app' -and $words[1] -eq 'add') { return 'app add data-source' }
+  if ($words.Count -ge 4 -and $words[1] -eq 'share' -and $words[2] -eq 'link') { return 'app share link create' }
+  if ($words.Count -ge 2 -and $words[0] -in 'app', 'auth') { return "$($words[0]) $($words[1])" }
+  if ($call.argv -contains '--version') { return '--version' }
+  return ($call.argv -join ' ')
+}
+
+# The checks every finished install must pass. $Calls are the ms calls of this run only. Returns the failures.
+function Test-Install {
+  param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Path,
+    [switch]$Update, [string]$ExpectName = 'Mordecai')
+  $f = [Collections.Generic.List[string]]::new()
+  $verbs = @($Calls | ForEach-Object { Get-MsVerb $_ })
+  $status = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'auth status' })
+  if ($status.Count -and $status[0].signedIn -eq $false -and 'auth login' -notin $verbs) {
+    $inside = @($Calls | Where-Object { $_.implicitSignIn } | ForEach-Object { Get-MsVerb $_ })
+    $how = if ($inside.Count) { ", so the browser sign-in came unannounced inside 'ms $($inside[0])'" } else { '' }
+    $f.Add("signed out, but the sign-in step never ran ('ms auth status' exited $($status[0].exit) when signed out$how)")
+  }
+  $inits = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app init' })
+  $adds = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app add data-source' -and $_.exit -eq 0 } | ForEach-Object { $_.connector })
+  $deploys = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app deploy' })
+  if ($Update) {
+    if ($inits.Count) { $f.Add("an update ran 'ms app init' $($inits.Count) time(s); it must keep the app it registered") }
+    if ($adds.Count) { $f.Add("an update added data sources again: $($adds -join ', ')") }
+  } else {
+    if ($inits.Count -ne 1) { $f.Add("'ms app init' ran $($inits.Count) times, not once") }
+    elseif ($inits[0].argv -notcontains $ExpectName) { $f.Add("'ms app init' got the name '$(($inits[0].argv)[([array]::IndexOf($inits[0].argv, '--display-name')) + 1])', not '$ExpectName'") }
+    $missing = @($script:Connectors | Where-Object { $_ -notin $adds })
+    if ($missing.Count) { $f.Add("data sources not added: $($missing -join ', ')") }
+  }
+  if (-not ($deploys | Where-Object { $_.exit -eq 0 })) { $f.Add("'ms app deploy' never succeeded") }
+  elseif (-not ($deploys | Where-Object { $_.exit -eq 0 -and $_.pushed })) { $f.Add("the commit deployed was never pushed to the app's git remote") }
+  if ($Calls | Where-Object { $_.wouldOpenBrowser }) { $f.Add("'ms app play' ran without --no-browser (it would open a browser)") }
+  if ('app play' -notin $verbs) { $f.Add("'ms app play --no-browser' never ran, so there is no link to copy") }
+
+  $config = Join-Path $AppDir 'ms.config.json'
+  if (-not (Test-Path -LiteralPath $config)) { $f.Add("no ms.config.json in $AppDir") }
+  else {
+    $text = Get-Content -LiteralPath $config -Raw
+    if ($text.Contains($script:OriginalAppId)) { $f.Add('ms.config.json still carries the original author''s app id') }
+    $notIn = @($script:Connectors | Where-Object { $text -notmatch ('"(shared_)?' + $_ + '"') })
+    if ($notIn.Count) { $f.Add("ms.config.json lacks connectors: $($notIn -join ', ')") }
+  }
+
+  $want = [ordered]@{ 'app-dir' = $AppDir; 'repo' = 'parthalon025/mordecai'; 'branch' = 'main'; 'installed-version' = $Version }
+  foreach ($k in $want.Keys) {
+    $v = Read-Setting $Sandbox $k
+    if ($null -eq $v) { $f.Add("setup folder has no '$k'") }
+    elseif ($v -ne $want[$k]) { $f.Add("setup folder '$k' is '$v', not '$($want[$k])'") }
+  }
+  foreach ($n in 'Update Mordecai.cmd', 'Uninstall Mordecai.cmd') {
+    if (-not (Test-Path -LiteralPath (Join-Path $Sandbox.Setup $n))) { $f.Add("setup folder has no '$n'") }
+  }
+  if ($Path -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
+
+  $shell = New-Object -ComObject WScript.Shell
+  foreach ($folder in 'Desktop', 'Programs') {
+    foreach ($n in 'Update Mordecai', 'Uninstall Mordecai') {
+      if ($Path -eq 'ps') {
+        $lnk = Join-Path $Sandbox.Icons "$folder\$n.lnk"
+        if (-not (Test-Path -LiteralPath $lnk)) { $f.Add("no '$n' icon in $folder"); continue }
+        $target = $shell.CreateShortcut($lnk).TargetPath
+        if ($target -ne (Join-Path $Sandbox.Setup "$n.cmd")) { $f.Add("the '$n' icon in $folder opens '$target'") }
+      } else {
+        $cmd = Join-Path $Sandbox.Icons "$folder\$n.cmd"
+        if (-not (Test-Path -LiteralPath $cmd)) { $f.Add("no '$n' icon in $folder") }
+      }
+    }
+  }
+  return , $f
+}
+
+# What the uninstaller must have removed. Returns the failures.
+function Test-Uninstalled($Sandbox, [string]$AppDir) {
+  $f = [Collections.Generic.List[string]]::new()
+  if ($AppDir -and (Test-Path -LiteralPath $AppDir)) { $f.Add("the app folder is still there: $AppDir") }
+  if (Test-Path -LiteralPath $Sandbox.Setup) {
+    $left = @(Get-ChildItem -LiteralPath $Sandbox.Setup -Force | ForEach-Object { $_.Name })
+    $f.Add("the setup folder is still there, holding: $($left -join ', ')")
+  }
+  foreach ($d in (Join-Path $Sandbox.Icons 'Desktop'), (Join-Path $Sandbox.Icons 'Programs')) {
+    Get-ChildItem -LiteralPath $d -Filter '*Mordecai*' -ErrorAction SilentlyContinue | ForEach-Object { $f.Add("icon left behind: $($_.FullName)") }
+  }
+  return , $f
+}
+
+# The last line the person reads in the black window, the final "Press any key" aside.
+# The last thing the black window said: a PowerShell error's message (the lines above its "+ CategoryInfo"), or the last
+# line before the closing "Press any key".
+function Get-LastLine([string]$Transcript) {
+  $lines = @($Transcript -split '\r?\n')
+  $info = -1
+  for ($i = $lines.Count - 1; $i -ge 0; $i--) { if ($lines[$i] -match '^\s*\+ CategoryInfo\s*:') { $info = $i; break } }
+  if ($info -gt 0) {
+    $j = $info - 1
+    while ($j -ge 0 -and ($lines[$j].Trim() -match '^\+' -or $lines[$j] -match '^At (line:\d|.+:\d+ char:\d)')) { $j-- }
+    $end = $j
+    while ($j -ge 0 -and $lines[$j].Trim() -and ($end - $j) -lt 8) { $j-- }
+    if ($end -gt $j) {
+      # PowerShell wraps its error at the window's width, mid-word when a word doesn't fit: a line as long as the
+      # longest one, with no space at its end, goes on in the next line without a space.
+      $block = @($lines[($j + 1)..$end])
+      $width = ($block | Measure-Object -Property Length -Maximum).Maximum
+      $text = ''
+      foreach ($l in $block) {
+        $text = if (-not $text) { $l.Trim() } elseif ($prev.Length -eq $width -and $prev -notmatch '\s$') { $text + $l.Trim() } else { $text.TrimEnd() + ' ' + $l.Trim() }
+        $prev = $l
+      }
+      return "PowerShell said: $text"
+    }
+  }
+  return ($lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^Press any key to continue' } | Select-Object -Last 1)
+}
+
+# Marks every file under a folder as downloaded from the internet (Zone.Identifier, ZoneId=3), as Explorer's "Extract
+# All" does for a zip that came from a browser.
+function Set-InternetZone([string]$Folder) {
+  Get-ChildItem -LiteralPath $Folder -Recurse -File -Force | ForEach-Object {
+    Set-Content -LiteralPath $_.FullName -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3`r`n" -NoNewline
+  }
+}
+
+Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId

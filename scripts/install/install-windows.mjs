@@ -267,8 +267,13 @@ try {
   // PowerShell, and runs from a temporary copy of itself, so it can remove the folder it's in.
   const uninstaller = fs.readFileSync(path.join(appDir, "Uninstall-Mordecai.cmd"), "utf8");
   const icons = { "Update Mordecai.cmd": updater, "Uninstall Mordecai.cmd": uninstaller };
-  const programs = path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");
-  for (const folder of [tools, desktopFolder(), programs]) {
+  // The desktop and the Start menu. MORDECAI_SHORTCUT_DIR stands in for both (the installer harness, tests/installer).
+  const shortcuts = env.MORDECAI_SHORTCUT_DIR;
+  const desktop = shortcuts ? path.join(shortcuts, "Desktop") : desktopFolder();
+  const programs = shortcuts
+    ? path.join(shortcuts, "Programs")
+    : path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");
+  for (const folder of [tools, desktop, programs]) {
     if (!folder || !fs.existsSync(folder)) continue;
     for (const [name, text] of Object.entries(icons)) writeIfChanged(path.join(folder, name), text);
   }
