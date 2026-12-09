@@ -64,6 +64,9 @@ interface Remover {
 
 const eachName = (who: Leavers, fn: (name: string) => Promise<void>) => who.names.reduce((p, n) => p.then(() => fn(n)), Promise.resolve());
 
+/** Everyone on the roster file who stays, every entry read (themes or not): Session text never loses a name of theirs. */
+const staying = async (who: Leavers) => (await rosterNames()).people.filter((p) => !who.names.some((n) => namesMatch(n, p)));
+
 /** In the order they run: the roster last, so the Profile stays while anything else is still to go. Each file's module counts and removes its own records. */
 const REMOVERS: Remover[] = [
   {
@@ -94,14 +97,15 @@ const REMOVERS: Remover[] = [
     file: "sessions",
     leftover: true,
     async count(who) {
-      const sessions = await fetchSessions();
-      const footprints = sessions.map((s) => sessionFootprint(s, who));
+      const [sessions, stay] = await Promise.all([fetchSessions(), staying(who)]);
+      const footprints = sessions.map((s) => sessionFootprint(s, who, stay));
       const sum = (kind: "votes" | "listed" | "text") => footprints.reduce((n, f) => n + f[kind], 0);
       return { ...matchupsNaming(sessions, who.names), votes: sum("votes"), groupPlaces: sum("listed"), texts: sum("text") };
     },
     remove: async (who) => {
+      const stay = await staying(who);
       await removeMatchupsOf(who.names);
-      await rewriteSessions((s) => forgetPeople(s, who));
+      await rewriteSessions((s) => forgetPeople(s, who, stay));
     },
   },
   {

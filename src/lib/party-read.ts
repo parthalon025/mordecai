@@ -211,7 +211,7 @@ export function partyRead(session: Session, input: PartyReadInput): { packet: Pa
     const t = themeFrom(d.useful);
     if (t) useful.set(t, (useful.get(t) ?? 0) + 1);
   }
-  const title = removeNames(s.room.title, input.names, input.groups).replace(/\s+/g, " ").trim();
+  const title = removeNames(s.room.title, input.names, { groups: input.groups }).replace(/\s+/g, " ").trim();
   const turn1 = s.moves.find((m) => m.type === "counter");
   const history = partyHistory(input.sessions.some((x) => x.id === s.id) ? input.sessions : [...input.sessions, s], s.group.key, input.anchorRoom, input.today, s.room.category);
   return {

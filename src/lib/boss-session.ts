@@ -257,11 +257,11 @@ function isLeaver(who: Leavers) {
 // review and a result's note. Ids, links and set values (domains, sources, categories) are never text.
 const WRITTEN = /\.(?:title|happening|involved|stakes|success|constraints|text|normal|heroic|inject|reason|phaseNote|note|merge|planned|happened|why|sustain|improve|injects\[\d+\])$|^\.room\.raid\.reactions\[\d+\]\.(?:likely|dangerous)\.source$/;
 
-/** The Session with these names replaced by "[person]" in the text the Manager wrote and in its group's name, and whether any was there. */
-function withoutNamesIn(s: Session, names: readonly string[]): { session: Session; named: boolean } {
+/** The Session with these names replaced by "[person]" in the text the Manager wrote and in its group's name, and whether any was there. A name in `stay` is never rewritten (removeNames' `keep`). */
+function withoutNamesIn(s: Session, names: readonly string[], stay: readonly string[]): { session: Session; named: boolean } {
   let named = false;
   const text = (t: string) => {
-    const out = removeNames(t, names);
+    const out = removeNames(t, names, { keep: stay });
     named ||= out !== t;
     return out;
   };
@@ -282,12 +282,12 @@ function withoutNamesIn(s: Session, names: readonly string[]): { session: Sessio
  * What one Session holds of the leavers: votes (counted, held and debrief answers, found by sign-in address), their place in the frozen
  * group, which holds display names and so is read by name or by address, and whether the text the Manager wrote into it names them.
  */
-export function sessionFootprint(s: Session, who: Leavers): { votes: number; listed: number; text: number } {
+export function sessionFootprint(s: Session, who: Leavers, stay: readonly string[]): { votes: number; listed: number; text: number } {
   const is = isLeaver(who);
   return {
     listed: (s.group?.members ?? []).filter((m) => is.name(m) || is.mail(m)).length,
     votes: (s.loadouts ?? []).filter((l) => !l.flags?.left && is.mail(l.voter)).length + (s.held ?? []).filter((h) => is.mail(h.voter)).length + (s.debrief ?? []).filter((d) => is.mail(d.voter)).length,
-    text: withoutNamesIn(s, who.names).named ? 1 : 0,
+    text: withoutNamesIn(s, who.names, stay).named ? 1 : 0,
   };
 }
 
@@ -296,11 +296,12 @@ export function sessionFootprint(s: Session, who: Leavers): { votes: number; lis
  * one leaver in this Session only, so their Vote 1 and Vote 2 still pair and two leavers still count as two); their held responses,
  * debrief answers and why text are deleted (the reason tags stay); they leave the frozen group; their name in the text the Manager wrote
  * (a Raid title, injects, the review, a Guild name) becomes "[person]", because once they leave the group nothing tells the Party read to
- * scrub it. Response numbers are remembered as numbers only, so a recount never reads them by name again. The same Session comes back
+ * scrub it. `stay` is everyone still on the roster: a name of theirs is never rewritten, so the leaver's first name alone stays when one of
+ * them has it. Response numbers are remembered as numbers only, so a recount never reads them by name again. The same Session comes back
  * when it held nothing of theirs.
  */
-export function forgetPeople(s: Session, who: Leavers): Session {
-  const f = sessionFootprint(s, who);
+export function forgetPeople(s: Session, who: Leavers, stay: readonly string[]): Session {
+  const f = sessionFootprint(s, who, stay);
   if (!f.votes && !f.listed && !f.text) return s;
   const is = isLeaver(who);
   const labels = new Map<string, string>();
@@ -313,7 +314,7 @@ export function forgetPeople(s: Session, who: Leavers): Session {
   const mine = (s.loadouts ?? []).filter((l) => !l.flags?.left && is.mail(l.voter));
   const loadouts = (s.loadouts ?? []).map((l) => (mine.includes(l) ? { ...l, voter: label(l.voter), flags: { ...l.flags, left: true } } : l));
   const gone = [...mine.map((l) => l.ref), ...(s.held ?? []).filter((h) => is.mail(h.voter)).map((h) => h.ref), ...(s.debrief ?? []).filter((d) => is.mail(d.voter)).map((d) => d.ref)];
-  const scrubbed = withoutNamesIn(s, who.names).session;
+  const scrubbed = withoutNamesIn(s, who.names, stay).session;
   return withoutWhyOf(
     {
       ...scrubbed,

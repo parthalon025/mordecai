@@ -32,9 +32,20 @@ ok(mailKey("  Ola@Contoso.com ") === "ola@contoso.com" && mailKey("OLA@CONTOSO.C
   ok(removeNames("avery brooks-led review", avery) === "[person]-led review", "a full name too, in any case");
   ok(removeNames("A third-party tool from Averyville", avery) === "A third-party tool from Averyville", "a word that only contains a name stays: no one called Party is on the list");
   ok(removeNames("Mary-Jane Watts and Mary-Jane", ["Mary-Jane Watts"]) === "[person] and [person]", "a hyphenated name is one name");
-  ok(removeNames("Night Shift review, then night shift", [], ["Night  Shift"]) === "[person] review, then [person]", "a Guild name goes whole, in any case and spacing");
-  ok(removeNames("Night falls on The Builders' desk", [], ["Night Shift", "The Builders"]) === "Night falls on [person]' desk", "a Guild name's first word alone stays: it is not a person's first name");
-  ok(removeNames("Avery's Guild met; Avery spoke", ["Avery Brooks"], ["Avery's Guild"]) === "[person] met; [person] spoke", "names and Guild names together");
+  ok(removeNames("Night Shift review, then night shift", [], { groups: ["Night  Shift"] }) === "[person] review, then [person]", "a Guild name goes whole, in any case and spacing");
+  ok(removeNames("Night falls on The Builders' desk", [], { groups: ["Night Shift", "The Builders"] }) === "Night falls on [person]' desk", "a Guild name's first word alone stays: it is not a person's first name");
+  ok(removeNames("Avery's Guild met; Avery spoke", ["Avery Brooks"], { groups: ["Avery's Guild"] }) === "[person] met; [person] spoke", "names and Guild names together");
+}
+
+/* ---------- A name someone who stays has is never rewritten (ADR 0013) ---------- */
+{
+  const keep = ["Avery Chen", "Mika Jordan", "Ana Li Chen"];
+  const out = (text: string, names: string[]) => removeNames(text, names, { keep });
+  ok(out("Avery Brooks hands over to Avery Chen", ["Avery Brooks"]) === "[person] hands over to Avery Chen", "the leaver's full name goes, a remaining Crawler's stays");
+  ok(out("Avery asks, AVERY decides", ["Avery Brooks"]) === "Avery asks, AVERY decides", "a first name alone stays when someone who stays has it");
+  ok(out("Jordan asks Mika  Jordan", ["Jordan Lee"]) === "[person] asks Mika  Jordan", "a first name alone goes when no one who stays has it, never out of a remaining Crawler's full name");
+  ok(out("Ana Li briefs Ana Li Chen", ["Ana Li"]) === "[person] briefs Ana Li Chen", "a remaining Crawler's longer name that starts with the leaver's stays whole");
+  ok(removeNames("Avery asks", ["Avery Brooks"], { keep: ["avery"] }) === "Avery asks", "a one-word name that stays is a first name too, in any case");
 }
 
 /* ---------- Files saved under an older key still read whole ---------- */

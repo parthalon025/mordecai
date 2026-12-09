@@ -318,6 +318,30 @@ for (const file of Object.keys(PATHS) as FileId[]) {
     ok(!!read.packet && !/\bola\b/i.test(JSON.stringify(read.packet)), `the Party read after Remove names no one: ${read.problem || read.packet?.raid.title}`);
   }
 
+  {
+    // A name that belongs to someone still on the roster is never rewritten. Remove scrubs the leaver's full name always, and their first name
+    // alone only when no remaining roster entry (themes or not) has that first name; a remaining Crawler's full name stays whole.
+    const d5 = createMemoryDrive();
+    setDriveAdapter(d5);
+    const entry = (name: string) => ({ name, themes: ["Achiever", "Focus", "Discipline", "Responsibility", "Learner"], dominantDomains: ["Executing"], sharedWithConsent: "2026-09-01" });
+    d5.files.set(ROSTER_PATH, JSON.stringify({ people: [entry("Avery Brooks"), { name: "Avery Chen", sharedWithConsent: "2026-11-01", note: "themes pending" }, entry("Mika Jordan"), entry("Jordan Lee")], pairingHistory: [] }));
+    const shared = {
+      ...bossSession(), id: "s5", room: { ...room, title: "Avery Brooks hands over to Avery Chen", pressures: ["time"] }, group: { key: "", name: "Party", members: ["Avery Chen", "Mika Jordan"] },
+      moves: [{ id: "main", turn: 1, type: "action", chosen: null, tieBreak: false, injects: ["Avery asks for the numbers", "Jordan asks Mika Jordan"] }], loadouts: [], held: [], debrief: [], whyText: {}, reasons: {},
+    } as unknown as Session;
+    d5.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [shared] }));
+    const avery = { names: ["Avery Brooks"], mails: [] };
+    ok((await planRemoval(avery)).counts.texts === 1, "the Session whose text names Avery Brooks in full is counted");
+    ok((await runRemoval(avery)).done, "Avery Brooks is removed");
+    let s5 = (await fetchSessions())[0]!;
+    ok(s5.room.title === "[person] hands over to Avery Chen", `removing Avery Brooks leaves Avery Chen's name in Session text: ${s5.room.title}`);
+    ok(s5.moves[0]!.injects[0] === "Avery asks for the numbers", `"Avery" alone stays: Avery Chen, still on the roster without themes, has that first name: ${s5.moves[0]!.injects[0]}`);
+    const jordan = { names: ["Jordan Lee"], mails: [] };
+    await runRemoval(jordan);
+    s5 = (await fetchSessions())[0]!;
+    ok(s5.moves[0]!.injects[1] === "[person] asks Mika Jordan", `removing Jordan Lee scrubs "Jordan" alone and leaves Mika Jordan whole: ${s5.moves[0]!.injects[1]}`);
+  }
+
   ({ d, who } = await start(["Ola Nord", "Ama Mensah"]));
   const b2 = (await fetchSessions())[0]!;
   await runRemoval(who);
