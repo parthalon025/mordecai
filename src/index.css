@@ -262,3 +262,15 @@ body {
     transition: opacity 150ms ease, filter 150ms ease;
   }
 }
+/* The PDF exporter clones the page's ancestors with their classes. A CSS enter animation on one of them (the page-change
+   fade on #content) restarts in the clone at its first keyframe, opacity 0, and html2canvas reads that before a frame runs:
+   every page of the PDF comes out one flat colour. A PDF is a still picture, so nothing inside the capture animates.
+   data-aether-pdf-capture is the exporter's own marker (src/lib/pdf-export.ts, LOCKED). If a template update renames
+   it, the PDF goes blank again silently; the content checks on every exported PDF in tests/e2e/specs catch that. */
+[data-aether-pdf-capture],
+[data-aether-pdf-capture] *,
+[data-aether-pdf-capture] *::before,
+[data-aether-pdf-capture] *::after {
+  animation: none !important;
+  transition: none !important;
+}
