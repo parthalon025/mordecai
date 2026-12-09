@@ -3,9 +3,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { defaultOut } from "./default-out.mjs";
 
 const ROOT = process.env.TICKET_CHECK_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const OUT = process.env.E2E_OUT || "/mnt/workspace/mordecai-e2e-out";
+const OUT = process.env.E2E_OUT || defaultOut("e2e", ROOT);
 const args = process.argv.slice(2);
 const run = args.includes("--run");
 const file = args.find((a) => !a.startsWith("--"));
