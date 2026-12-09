@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode, type RefObject } from "react"
 import { toast } from "sonner";
 import { Mail, Send } from "lucide-react";
 import { PdfExportButton } from "@/components/pdf-export-button";
+import { ExportWhenSettled } from "@/components/export-when-settled";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -253,9 +254,11 @@ export function EmailButton({
 export function ShareActions({ emailLabel, draft }: { emailLabel: string; draft: EmailDraft & { pdf: PdfSource } }) {
   return (
     <div className="flex flex-wrap items-start gap-2" data-pdf-exclude>
-      <PdfExportButton targetRef={draft.pdf.targetRef} fileName={draft.pdf.fileName} options={draft.pdf.options}>
-        Download PDF
-      </PdfExportButton>
+      <ExportWhenSettled>
+        <PdfExportButton targetRef={draft.pdf.targetRef} fileName={draft.pdf.fileName} options={draft.pdf.options}>
+          Download PDF
+        </PdfExportButton>
+      </ExportWhenSettled>
       <EmailButton label={emailLabel} draft={draft} />
     </div>
   );

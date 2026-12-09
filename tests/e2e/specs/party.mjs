@@ -249,7 +249,8 @@ await step("Download PDF (individual and team)", async () => {
   const { app, page } = main;
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Priya Shah" }).click();
   await app.getByRole("heading", { name: "Priya Shah", level: 1 }).waitFor({ timeout: LOAD_MS });
-  await settled(page);
+  // No settled(page) here: a person clicking Download right after the page opens, while the wheel is still growing in,
+  // must get the PDF (the click waits for the page to settle), not "PDF export failed".
   const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), app.getByRole("button", { name: "Download PDF" }).click()]);
   const file = path.join(OUT, dl.suggestedFilename());
   await dl.saveAs(file);

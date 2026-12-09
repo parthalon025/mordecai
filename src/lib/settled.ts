@@ -75,3 +75,24 @@ export function useSettledSignal() {
     };
   }, [client]);
 }
+
+/**
+ * Resolves once the page is settled (`data-settled` is not "false"), or after `timeoutMs` so a page that never
+ * settles still goes ahead. Work that reads the whole DOM, such as a PDF capture, waits on this first.
+ */
+export function whenSettled(timeoutMs = 5000): Promise<void> {
+  const root = document.documentElement;
+  if (root.getAttribute(ATTR) !== "false") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      resolve();
+    };
+    const observer = new MutationObserver(() => {
+      if (root.getAttribute(ATTR) !== "false") done();
+    });
+    observer.observe(root, { attributes: true, attributeFilter: [ATTR] });
+    const timer = setTimeout(done, timeoutMs);
+  });
+}
