@@ -8,4 +8,5 @@ node tests/wording/check.mjs
 node tests/wording/check.test.mjs
 node tests/lint/check.mjs
 node tests/tools/default-out.test.mjs
+node tests/e2e/boss-says.test.mjs
 bash tests/gen/run.sh
