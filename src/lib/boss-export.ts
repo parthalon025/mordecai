@@ -4,7 +4,8 @@ import type { RawResponse, Session, TotalsRow } from "@/lib/boss-types";
 import { CATEGORY_LABEL, ROLE_LABEL } from "@/lib/boss-content";
 import { DOMAINS } from "@/lib/roster";
 import { PRIVATE_NOTE, privateWhyHead, safeCopy } from "@/lib/boss-why";
-import { labelWord, midWord, onSkin, PLAIN } from "@/lib/skin";
+import { labelWord, midWord, onSkin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 
 // Two exports, both downloads, so both in plain words whatever the Manager's
 // Skin. Share: totals, demand, gap map and plan, with no names, answers or

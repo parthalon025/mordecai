@@ -5,7 +5,7 @@ import type { Session, SessionStatus } from "@/lib/boss-types";
 import { todayIso } from "@/lib/development";
 import { labelWord } from "@/lib/skin";
 
-/** The System's voice for sessions while Dungeon extras are on; quiet otherwise. */
+/** The announcer's voice for sessions while the extras switch is on; quiet otherwise. */
 export function useSystemVoice() {
   const say = (m: BossMoment, seed: string) => {
     const fun = useFun.getState();

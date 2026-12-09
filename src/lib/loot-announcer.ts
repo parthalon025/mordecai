@@ -2,11 +2,11 @@ import { firstName } from "@/lib/roster";
 import type { LootBox } from "@/lib/loot";
 import { activeSkin, fill as inSkin, fromSkin, skinFlourishes, type AnnouncerLines } from "@/lib/skin";
 
-// The Skin's announcer (the Herald, in Dungeon), announcing your loot: a smug, theatrical dungeon host who finds
-// modern office life (meetings, Teams, AI, inboxes, remote work) hilarious.
+// The Skin's announcer ({theSystem}, in a Skin with flourishes), announcing your loot: a smug, theatrical host
+// who finds modern office life (meetings, Teams, AI, inboxes, remote work) hilarious.
 // It needles the manager and the workday, never the crawler a box is about:
 // crawlers only ever appear as the lucky recipients. Every line is original.
-// Shown only while Dungeon extras are on; plain wording otherwise.
+// Shown only while the extras switch is on; plain wording otherwise.
 //
 // An announcement is built from parts, so it stays lively: an opening hook,
 // the reveal, a quip about that kind of loot, and (most of the time) a closing
@@ -17,8 +17,8 @@ import { activeSkin, fill as inSkin, fromSkin, skinFlourishes, type AnnouncerLin
 // dangerously inconvenient. No sentence starts with {who}, which can be
 // "the whole party".
 
-// The System's lines come from the Skin in use. They are only read while
-// Dungeon extras are on, which a Skin without flourishes never is.
+// The announcer's lines come from the Skin in use. They are only read while
+// the extras switch is on, which a Skin without flourishes never is.
 const lines = <K extends keyof AnnouncerLines>(k: K): AnnouncerLines[K] => fromSkin(() => skinFlourishes().announcer[k] ?? ([] as unknown as AnnouncerLines[K]));
 const HOOK = lines("hook");
 const REVEAL = lines("reveal");

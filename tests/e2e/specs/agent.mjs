@@ -9,8 +9,8 @@ await step("Agent skills in the app: add, record pairing, remove", async () => {
   const r = await open("?variant=raw");
   const { app, page } = r;
   await partyReady(app);
-  await app.getByRole("button", { name: "Add adventurer", exact: true }).click();
-  const dlg = app.getByRole("dialog", { name: /Add an adventurer/ });
+  await app.getByRole("button", { name: "Add crawler", exact: true }).click();
+  const dlg = app.getByRole("dialog", { name: /Add a crawler/ });
   await dlg.waitFor();
   await dlg.getByLabel("Name").fill("Jord");
   await dlg.getByRole("button", { name: /Jordan Park/ }).click();
@@ -67,7 +67,7 @@ await step("Agent on the GitHub Copilot harness: hand off instead of 'still work
   check(!(await sheet.getByText(/still working on this/).count()), "no misleading 'still working' message");
   check(!(await sheet.getByRole("textbox", { name: /Message Gestalt/ }).count()), "chat box hidden when the agent can't be called");
   check(await sheet.getByRole("link", { name: /Open Gestalt/ }).isVisible(), "handoff link offered");
-  check(await sheet.getByRole("button", { name: "Add an adventurer here" }).isVisible(), "in-app action offered");
+  check(await sheet.getByRole("button", { name: "Add a crawler here" }).isVisible(), "in-app action offered");
   await h.ctx.close();
 });
 }

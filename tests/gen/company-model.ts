@@ -7,9 +7,14 @@ import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import SIXTEEN_FILE from "../fixtures/company/sixteen-principles.company.json";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
-import { DUNGEON, PLAIN, onSkin } from "@/lib/skin";
+import { onSkin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
+import { skinById } from "./lib/skin";
 import { schemaErrors } from "./lib/schema";
 import { done, ok } from "./lib/shapes";
+
+// The Dungeon Skin, for the literal checks of company text in its words.
+const DUNGEON = skinById("dungeon");
 
 function load(file: unknown, name: string): CompanyModel {
   const read = readCompanyFile(file);
@@ -148,15 +153,15 @@ ok(model.supportReferral?.program === "Microsoft CARES", "Support referral: Micr
     ok(onSkin(PLAIN, read) === plain, `${what} in Plain: "${plain}" (got "${onSkin(PLAIN, read)}")`);
   };
   both("a Proficiency's label", () => model.proficienciesOf("energy")[2]!.label, "Build parties stronger tomorrow than today", "Build orgs stronger tomorrow than today");
-  both("a Principle's check", () => model.principles[0]!.check, "Could each adventurer say the outcome, owner and date for their top priority?", "Could each person say the outcome, owner and date for their top priority?");
+  both("a Principle's check", () => model.principles[0]!.check, "Could each crawler say the outcome, owner and date for their top priority?", "Could each person say the outcome, owner and date for their top priority?");
   both(
     "a Proficiency's stretch",
     () => model.proficienciesOf("clarity")[1]!.ask,
-    "Ask them to close the next battle (meeting) by checking that every adventurer can say the decision back.",
+    "Ask them to close the next battle (meeting) by checking that every crawler can say the decision back.",
     "Ask them to close the next meeting by checking that every person can say the decision back.",
   );
   both("a Manager expectation's practice", () => model.managerExpectations![1]!.practices[0]!.label, "Define party objectives and outcomes", "Define org objectives and outcomes");
-  both("an article and a possessive", () => model.managerExpectations![2]!.check, "Did you adapt one thing to an adventurer's strengths or to what they want next?", "Did you adapt one thing to a person's strengths or to what they want next?");
+  both("an article and a possessive", () => model.managerExpectations![2]!.check, "Did you adapt one thing to a crawler's strengths or to what they want next?", "Did you adapt one thing to a person's strengths or to what they want next?");
   // A circle's name on screen: its short name in a Skin with game words, what it means at work in Plain.
   both("the circles' names", () => model.circlesOfImpact!.circles.map((c) => c.name).join("|"), "Solo|Assist|Combo", "Individual impact|Contributing to others' success|Building on others' work");
   both("the mentoring circle's name", () => model.circlesOfImpact!.mentoring.name, "Assist", "Contributing to others' success");

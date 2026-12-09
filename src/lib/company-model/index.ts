@@ -44,7 +44,7 @@ export function circlesOfImpact(): Circle[] {
 
 /**
  * The circles' short names ("Solo", "Assist", "Combo"), in order, when the Skin in use shows them; none in a
- * Skin without game words (Plain), whose sentences say "circles of impact" instead, or when the model has no circles.
+ * Skin without game words (the plain Skin), whose sentences say "circles of impact" instead, or when the model has no circles.
  * A circle's own name on screen is `Circle.name`.
  */
 export function circleShortNames(): string[] {

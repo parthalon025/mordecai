@@ -1,5 +1,5 @@
 {
-  "_doc": "Words the app UI never shows. Source of truth for the wording check (tests/wording/check.mjs). Add a rule when GLOSSARY.md bans a word; add an allow pattern for an agreed exception. Matching is case-insensitive on whole words, unless a rule says \"case\": true. A rule applies to every file in src/ except the paths in its \"except\"; \"finder\": \"dungeon\" is every dungeon word in GLOSSARY.md, \"finder\": \"book\" the names from the book the dungeon theme once nodded to (tests/wording/game-words.mjs), \"names\" adds a company file's Principle and Proficiency names, \"labels\": true also checks one-word capitalized strings (see check.mjs).",
+  "_doc": "Words the app UI never shows. Source of truth for the wording check (tests/wording/check.mjs). Add a rule when GLOSSARY.md bans a word; add an allow pattern for an agreed exception. Matching is case-insensitive on whole words, unless a rule says \"case\": true. A rule applies to every file in src/ except the paths in its \"except\"; \"finder\": \"skins\" is every registered Skin's own words (src/lib/skins/index.ts, read by tests/wording/game-words.mjs), each allowed only in its Skin's folder, \"names\" adds a company file's Principle and Proficiency names, \"labels\": true also checks one-word capitalized strings (see check.mjs).",
   "rules": [
     {
       "word": "team|teams|teammate|teammates|team member|team members",
@@ -18,19 +18,9 @@
       "use": "reads situations"
     },
     {
-      "finder": "dungeon",
+      "finder": "skins",
       "labels": true,
-      "use": "the Skin's word: word(term) or fill(\"{term}\") (src/lib/skin.ts); game words live only in the Skin word lists",
-      "except": [
-        "src/lib/skins/"
-      ]
-    },
-    {
-      "finder": "book",
-      "waivable": false,
-      "except": ["src/lib/copilot-brief-text.ts"],
-      "labels": true,
-      "use": "the Skin's own name: productName() or fill(\"{product}\"), word(\"crawler\"), word(\"theSystem\"), the Skin's rarity labels; no Skin uses the book's names (docs/specs/naming-proposals.md)"
+      "use": "the Skin's word: word(term) or fill(\"{term}\") (src/lib/skin.ts); a Skin's own words (its game words, labels, fiction and product name) live only in its folder (src/lib/skins/<id>/)"
     },
     {
       "word": "Microsoft CARES|One Microsoft|Microsoft|Model · Coach · Care|Connect (season|prep)|Solo|Assist|nine (practices|proficiencies)|three (principles|circles)",

@@ -4,7 +4,7 @@ import { Bot, CircleHelp, RefreshCw, Swords } from "lucide-react";
 import { useIsFetching } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
-import { routes } from "@/routes";
+import { routes, type TopBarRoute } from "@/routes";
 import { usePrefetchTeamData, useRefreshTeamData, useTeamSettings } from "@/hooks/use-team-data";
 import { todayIso } from "@/lib/development";
 import { useAppStore } from "@/lib/store";
@@ -28,7 +28,8 @@ import { useRulebookSync } from "@/hooks/use-rulebook-sync";
 import { newPagePaths } from "@/lib/versions";
 import { PresentingBanner, PresentingToggle } from "@/components/strengths/private";
 import { FocusModeLayer, FocusModeToggle, useFocusModeScope } from "@/components/strengths/focus-mode";
-import { SKIN_ICONS, SkinFrame, useSkin } from "@/components/strengths/skin-frame";
+import { SkinFrame, useSkin } from "@/components/strengths/skin-frame";
+import { SKIN_ICONS } from "@/lib/skin-icons";
 import { useExtraLines } from "@/lib/fun";
 import { productName, word } from "@/lib/skin";
 
@@ -37,7 +38,7 @@ function Shell() {
   const { pathname } = useLocation();
   const refresh = useRefreshTeamData();
   const fetching = useIsFetching() > 0;
-  const nav = routes.filter((r) => r.label || r.term);
+  const nav = routes.filter((r): r is TopBarRoute => r.slot !== undefined);
   const settings = useTeamSettings();
   const fresh = settings.data ? newPagePaths(settings.data.updatedFrom, settings.data.updatedOn, todayIso()) : new Set<string>();
   const openAgent = useAppStore((s) => s.openAgent);
@@ -93,7 +94,7 @@ function Shell() {
         <nav aria-label="Main" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {nav.map((r, i) => {
             // The Skin names each tab (Party, Crawlers or Org, People) and picks its icon.
-            const Icon = r.slot ? SKIN_ICONS[skin.look.icons[r.slot]] : r.icon;
+            const Icon = SKIN_ICONS[skin.look.icons[r.slot]];
             const label = r.path === "/" ? terms.Party : r.term ? word(r.term, { many: true }) : r.label!;
             const isNew = fresh.has(r.path);
             const active = r.path === "/" ? pathname === "/" : pathname === r.path || pathname.startsWith(`${r.path}/`);
@@ -107,7 +108,7 @@ function Shell() {
                   active ? "bg-muted text-foreground shadow-[inset_0_-2px_0_var(--primary)]" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {r.path === "/" && guild ? <GuildBadge badge={guild.badge} /> : Icon && <Icon aria-hidden="true" className="size-4 shrink-0" />}
+                {r.path === "/" && guild ? <GuildBadge badge={guild.badge} /> : <Icon aria-hidden="true" className="size-4 shrink-0" />}
                 {active && (
                   <span aria-hidden="true" className="ml-2 whitespace-nowrap animate-in fade-in-0 slide-in-from-left-1 duration-300 motion-reduce:animate-none">
                     {label}
@@ -134,7 +135,7 @@ function Shell() {
                   data-nav-pill
                   className={cn("pointer-events-none absolute top-0 z-20 inline-flex h-full max-w-9 items-center overflow-hidden rounded-md border border-transparent px-2.5 text-sm font-medium whitespace-nowrap text-foreground opacity-0 transition-[max-width,opacity,background-color,box-shadow] duration-200 ease-out group-hover/nav:max-w-60 group-hover/nav:border-border group-hover/nav:bg-popover group-hover/nav:opacity-100 group-hover/nav:shadow-md group-focus-within/nav:max-w-60 group-focus-within/nav:border-border group-focus-within/nav:bg-popover group-focus-within/nav:opacity-100 group-focus-within/nav:shadow-md motion-reduce:transition-none", i >= nav.length - 2 ? "right-0 flex-row-reverse" : "left-0")}
                 >
-                  {r.path === "/" && guild ? <GuildBadge badge={guild.badge} /> : Icon && <Icon className="size-4 shrink-0" />}
+                  {r.path === "/" && guild ? <GuildBadge badge={guild.badge} /> : <Icon className="size-4 shrink-0" />}
                   <span className={i >= nav.length - 2 ? "mr-2" : "ml-2"}>{label}</span>
                   {isNew && (
                     <span className="ml-2 rounded bg-primary px-1 py-px font-mono text-[10px] leading-none font-bold tracking-wider text-primary-foreground uppercase">New</span>
@@ -203,8 +204,8 @@ function Shell() {
 }
 
 /**
- * The app frame, once the company file has loaded, in the Manager's Skin (Dungeon until the company file
- * says otherwise, so the setup screen is Dungeon's). Guilds are worked out once here and shared with every page.
+ * The app frame, once the company file has loaded, in the Manager's Skin (the registry's start Skin until the
+ * company file says otherwise, so the setup screen is in the start Skin). Guilds are worked out once here and shared with every page.
  */
 export function AppShell() {
   useSettledSignal();

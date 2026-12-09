@@ -5,8 +5,9 @@
 # Every suite runs on a company file (stub/company.ts, injected): Microsoft's, docs/specs/companies/microsoft.company.json.
 # A suite with the line "// Runs under every company file." also runs as "<suite>@test-company": a second
 # pass bundles it with tests/fixtures/company/test-company.company.json as the company file in effect.
-# Every suite runs on the Dungeon Skin; one with the line "// Runs under every Skin." also runs as
-# "<suite>@plain": a third pass bundles it on Microsoft's file with the Plain Skin in use (stub/skin.ts).
+# Every suite starts on the registry's start Skin (src/lib/skins/index.ts), as the app does; one with the line
+# "// Runs under every Skin." also runs as "<suite>@plain": a third pass bundles it on Microsoft's file with
+# the plain Skin in use (stub/skin.ts).
 # Naming a suite runs every variant; "<suite>@test-company" or "<suite>@plain" runs only that one.
 # GEN_JOBS=n runs up to n suites at once (default 1; capped at the CPU count).
 set -e
@@ -40,8 +41,8 @@ build() { # build <outdir> <company> <skin> <entry...>
     "--define:process.env.GEN_COMPANY=\"$company\"" "--define:process.env.GEN_SKIN=\"$skin\"" "--external:../../generated"
   sed -i 's#from "\.\./\.\./generated"#from "./generated.mjs"#g' $(ls "$dir"/*.mjs | grep -v '/generated\.mjs$')
 }
-[ ${#BASE[@]} -gt 0 ] && build "$OUT" microsoft dungeon "${BASE[@]}"
-[ ${#VARIANT[@]} -gt 0 ] && build "$OUT/test-company" test-company dungeon "${VARIANT[@]}"
+[ ${#BASE[@]} -gt 0 ] && build "$OUT" microsoft start "${BASE[@]}"
+[ ${#VARIANT[@]} -gt 0 ] && build "$OUT/test-company" test-company start "${VARIANT[@]}"
 [ ${#PLAIN[@]} -gt 0 ] && build "$OUT/plain" microsoft plain "${PLAIN[@]}"
 run_one() { # writes "$OUT/$1.status" (0 = pass); never fails the caller
   local js="$OUT/$1.mjs"

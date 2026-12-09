@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { activeSkin, flourishesOf, fromSkin, skinFlourishes, subscribeSkin, type FlourishLines } from "@/lib/skin";
 
-// Dungeon-crawl easter eggs: one-time achievements and game-guide quips, from
+// The extras switch's easter eggs: one-time achievements and game-guide quips, from
 // the Skin's flourishes. Purely for fun; managers can switch it off in the
 // footer. Kept in this browser only (nothing is saved to OneDrive).
 
@@ -124,19 +124,19 @@ export const useFun = create<FunState>((set, get) => ({
   },
 }));
 
-// A switch of Skin turns Dungeon extras off when the new Skin has no flourishes, and back on (as the
+// A switch of Skin turns the extras off when the new Skin has no flourishes, and back on (as the
 // switch was left) when it has.
 subscribeSkin(() => {
   const enabled = extras(read(FUN_KEY) !== "off");
   useFun.setState((s) => ({ enabled, banners: enabled ? s.banners : [] }));
 });
 
-/** The Skin's one-off flourish lines while Dungeon extras are on; null while they're off, or in a Skin without flourishes. */
+/** The Skin's one-off flourish lines while the extras switch is on; null while it's off, or in a Skin without flourishes. */
 export function extraLines(): FlourishLines | null {
   return useFun.getState().enabled ? skinFlourishes().lines : null;
 }
 
-/** extraLines for a screen, which draws again when Dungeon extras or the Skin switch. */
+/** extraLines for a screen, which draws again when the extras switch or the Skin changes. */
 export function useExtraLines(): FlourishLines | null {
   const on = useFun((s) => s.enabled);
   return on ? skinFlourishes().lines : null;

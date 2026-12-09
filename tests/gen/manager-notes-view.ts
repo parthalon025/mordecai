@@ -10,7 +10,7 @@ import { LENGTHS, done, mk, ok } from "./lib/shapes";
 import { literal, without } from "./lib/company";
 import { bySkin, onCompanySkin } from "./lib/skin";
 
-// The test company runs on Plain: no dungeon word in anything shown.
+// The test company runs on the plain Skin: no other Skin's word in anything shown.
 onCompanySkin();
 
 const person = (name: string, themes: string[]): Person =>

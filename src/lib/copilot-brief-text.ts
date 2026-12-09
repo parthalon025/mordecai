@@ -1,6 +1,6 @@
 // Generated copies of the Copilot contract files in docs/specs (gen:copilot-briefs checks they match).
 // Seen outside the app, so the plain wording rules apply, not the app's. They keep the repo's name, as their
-// format ids do: each is a frozen contract version (docs/specs/naming-proposals.md).
+// format ids do: each is a frozen contract version (docs/adr/0011-company-models-and-skins-are-data.md).
 
 export const BRIEF_TEXT = {
   // wording-ok: contract text for Copilot, lists the banned words itself

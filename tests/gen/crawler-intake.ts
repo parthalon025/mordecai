@@ -9,7 +9,9 @@ import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { ROSTER_PATH, THEME_DOMAIN } from "@/lib/roster";
 import { upsertProfile } from "@/lib/roster-write";
 import { LENGTHS, THEMES, done, ok, shuffle } from "./lib/shapes";
-import { DUNGEON, PLAIN, runOnSkin } from "@/lib/skin";
+import { runOnSkin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
+import { skinById } from "./lib/skin";
 import { ISSUE_MESSAGES } from "@/lib/ingest";
 
 // run.sh runs suites from tests/gen; the e2e fixtures are invented reports.
@@ -86,20 +88,20 @@ const names = (v: { themes: { theme: string }[] }) => v.themes.map((t) => t.them
 
   const upd = { ...d, consent: true, name: "  avery BROOKS " };
   const uv = I.intakeView(upd, { people: party("Avery Brooks", "Priya Shah"), busy: false, guild: TAG });
-  ok(uv.existing === "Avery Brooks" && uv.saveLabel === "Update adventurer", "same name in any case updates the roster entry");
+  ok(uv.existing === "Avery Brooks" && uv.saveLabel === "Update crawler", "same name in any case updates the roster entry");
   const us = I.crawlerSave(upd, { people: party("Avery Brooks"), busy: false, guild: TAG, }, TODAY)!;
-  ok(us.profile.name === "Avery Brooks" && us.joinGuild === null && us.saved.title === "Adventurer updated", "update keeps the roster spelling and joins no guild");
-  ok(us.href === "/people/Avery%20Brooks", `goes to the adventurer page (${us.href})`);
+  ok(us.profile.name === "Avery Brooks" && us.joinGuild === null && us.saved.title === "Crawler updated", "update keeps the roster spelling and joins no guild");
+  ok(us.href === "/people/Avery%20Brooks", `goes to the crawler page (${us.href})`);
 
-  ok(I.intakeView({ ...d, consent: true }, CTX).saveLabel === "Add to party", "new adventurer: Add to party");
+  ok(I.intakeView({ ...d, consent: true }, CTX).saveLabel === "Add to party", "new crawler: Add to party");
   const g = I.crawlerSave({ ...d, consent: true }, { ...CTX, guild: TAG }, TODAY)!;
   ok(I.intakeView(d, { ...CTX, guild: TAG }).saveLabel === "Add to guild", "tag guild in view: Add to guild");
   ok(JSON.stringify(g.joinGuild) === JSON.stringify({ id: "g1", name: "Avery Brooks", member: true }), `joins the tag guild in view (${JSON.stringify(g.joinGuild)})`);
-  ok(g.saved.title === "New adventurer joined the guild" && g.saved.description === "Avery Brooks · also added to Platform guild", "guild toast");
+  ok(g.saved.title === "New crawler joined the guild" && g.saved.description === "Avery Brooks · also added to Platform guild", "guild toast");
   ok(g.joinGuildError === "Couldn't add Avery Brooks to Platform guild. Add them on the Guilds page.", "guild failure message");
   const o = I.crawlerSave({ ...d, consent: true }, { ...CTX, guild: ORG }, TODAY)!;
   ok(o.joinGuild === null && I.intakeView(d, { ...CTX, guild: ORG }).saveLabel === "Add to party", "an org guild is never joined by hand");
-  ok(o.saved.title === "New adventurer joined the party" && o.saved.description === "Avery Brooks", "party toast");
+  ok(o.saved.title === "New crawler joined the party" && o.saved.description === "Avery Brooks", "party toast");
   ok(o.insights === null, "typed list: no report insights");
 }
 
@@ -144,7 +146,7 @@ const names = (v: { themes: { theme: string }[] }) => v.themes.map((t) => t.them
   ok(iv.tone === "failed" && iv.askGestalt && iv.alternatives, "image: Ask Gestalt plus paste or by hand");
   ok(iv.messages.length > 0 && iv.messages.every((m) => !/team/i.test(m.text)), "image: message never says team");
   ok(/"errorClass": "image"/.test(I.importDetails(png)) && !/PNG|Kim/.test(I.importDetails(png)), "image: details name the class, nothing else");
-  ok(I.imageAsk() === "Add this adventurer's strengths from the image I'm attaching", "image: what Gestalt is asked");
+  ok(I.imageAsk() === "Add this crawler's strengths from the image I'm attaching", "image: what Gestalt is asked");
 
   const prot = await pdf("protected-label.pdf");
   const pr = I.intakeView(I.afterImport(draft({}), prot, ""), CTX).issue!;
@@ -203,7 +205,7 @@ runOnSkin(PLAIN);
   ok(I.imageAsk() === "Add this person's strengths from the image I'm attaching", "Plain: what Gestalt is asked");
   ok(ISSUE_MESSAGES.image.includes("ask it to add this person's strengths"), "Plain: the image message");
 }
-runOnSkin(DUNGEON);
-ok(ISSUE_MESSAGES.image.includes("ask it to add this adventurer's strengths"), "back on Dungeon: the image message");
+runOnSkin(skinById("dungeon"));
+ok(ISSUE_MESSAGES.image.includes("ask it to add this crawler's strengths"), "back on Dungeon: the image message");
 
 done("crawler-intake");

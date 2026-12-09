@@ -1,17 +1,16 @@
-import type { Labels, Look, TermId, Word } from "@/lib/skin";
+import type { Labels, Look, Skin, TermId, Word } from "@/lib/skin";
+import { DUNGEON_FLOURISHES } from "./flourishes";
 
-// The Dungeon Skin: the game word for every glossary term, as GLOSSARY.md
-// names it, the labels screens show, and its look.
+// The Dungeon Skin, after Dungeon Crawler Carl: the game word for every glossary term, as GLOSSARY.md
+// names it, the labels screens show, its look and its flourishes (./flourishes.ts). Registered in
+// ../index.ts; nothing outside this folder names it.
 
-/** The Dungeon Skin's name, the product's name as it shows it, and its voice as Gestalt's rulebook names it. Proposed names, for the owner to confirm (docs/specs/naming-proposals.md). */
-export const DUNGEON_ABOUT = { id: "dungeon", name: "Dungeon", product: "Lanternkeep", voice: "a tongue-in-cheek dungeon-crawl voice" };
-
-export const DUNGEON_WORDS: Record<TermId, Word> = {
+const DUNGEON_WORDS: Record<TermId, Word> = {
   // People and groups
   manager: { one: "Manager", many: "Managers" },
   party: { one: "Party", many: "Parties" },
   guild: { one: "Guild", many: "Guilds" },
-  crawler: { one: "Adventurer", many: "Adventurers" },
+  crawler: { one: "Crawler", many: "Crawlers" },
   profile: { one: "Profile", many: "Profiles" },
   partialProfile: { one: "Partial profile", many: "Partial profiles" },
   level: { one: "Level", many: "Levels" },
@@ -60,8 +59,8 @@ export const DUNGEON_WORDS: Record<TermId, Word> = {
   gestalt: { one: "Gestalt", many: "Gestalt", proper: true },
   lootBox: { one: "Loot box", many: "Loot boxes" },
   rarity: { one: "Rarity", many: "Rarities" },
-  theSystem: { one: "The Herald", many: "The Herald" },
-  dungeonExtras: { one: "Dungeon extras", many: "Dungeon extras" },
+  theSystem: { one: "The System", many: "The System" },
+  extras: { one: "Dungeon extras", many: "Dungeon extras" },
   handbook: { one: "Player's handbook", many: "Player's handbooks", proper: true },
   private: { one: "Private", many: "Private" },
   presentingMode: { one: "Presenting mode", many: "Presenting mode" },
@@ -115,7 +114,7 @@ export const DUNGEON_WORDS: Record<TermId, Word> = {
   outcomeLog: { one: "Outcome log", many: "Outcome logs" },
 };
 
-export const DUNGEON_LABELS: Labels = {
+const DUNGEON_LABELS: Labels = {
   paths: {
     specialist: { game: "Specialist", plain: "Deepen senior-IC leadership" },
     lead: { game: "Leader", plain: "Expand informal leadership" },
@@ -146,13 +145,13 @@ export const DUNGEON_LABELS: Labels = {
     duel: "Duel (1:1) question",
     recognition: "Recognition idea",
   },
-  rarities: { legendary: "Relic", gold: "Treasure", silver: "Curio", bronze: "Trinket" },
+  rarities: { legendary: "Legendary", gold: "Gold", silver: "Silver", bronze: "Bronze" },
   branch: "Path",
   rarityCount: "{n} {name}.",
 };
 
-/** Dark, with an amber primary; the Herald speaks in monospace capitals. */
-export const DUNGEON_LOOK: Look = {
+/** Dark, with an amber primary; the System speaks in monospace capitals. */
+const DUNGEON_LOOK: Look = {
   scheme: "dark",
   tokens: {
     background: "oklch(0.145 0 0)",
@@ -190,4 +189,22 @@ export const DUNGEON_LOOK: Look = {
   },
   announcer: { font: "mono", caps: true },
   icons: { party: "Castle", guilds: "Flag", crawlers: "Shield", alliances: "Swords", tactics: "Crosshair", encounters: "Dices" },
+};
+
+export const skin: Skin = {
+  id: "dungeon",
+  name: "Dungeon",
+  product: "Mordecai",
+  voice: "a Dungeon Crawler Carl / D&D voice",
+  words: DUNGEON_WORDS,
+  labels: DUNGEON_LABELS,
+  look: DUNGEON_LOOK,
+  flourishes: DUNGEON_FLOURISHES,
+  wording: {
+    // The fiction's own words (the book itself, Dungeon Crawler Carl, holds "dungeon"), and the book's names, which
+    // the System shouts ("A GOLD BOX!") and which are ordinary English in lower case ("the system", "gold").
+    fiction: ["boss", "dungeon", "loot", "vignette", "safe room", "The System", "Gold", "Silver", "Bronze", "Platinum", "Celestial"],
+    // Ordinary English in lower case ("the next level", "a path forward", "at a crossroads"); its words only with their capital.
+    capitalOnly: ["Flex", "Normal", "Merge", "Level", "Class", "Path", "Guide", "Crossroads", "Spotlight", "The setting"],
+  },
 };

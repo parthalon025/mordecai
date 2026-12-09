@@ -4,7 +4,8 @@ import { isNotFound, lookupFile, mutateJson, readFile, readJson, readSharePointF
 import { SETTINGS_PATH } from "@/lib/insights-store";
 import { payloadText } from "@/lib/payload";
 import { ROSTER_PATH } from "@/lib/roster";
-import { builtInSkin, PLAIN, productName, runOnSkin, type Skin } from "@/lib/skin";
+import { builtInSkin, productName, runOnSkin, type Skin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 
 // Where a Manager's company file comes from. The Company admin keeps it in a SharePoint location they
 // own, read-only for Managers (set up by hand, ADR 0005). Each Manager's settings file records that
@@ -34,7 +35,7 @@ export type CompanyLoad =
       problems: string[];
       /** The Skin the Manager sees: their choice when the company offers it, else the company's default. */
       skin: Skin;
-      /** The Skins the Manager may pick from: the company's allowed ones, and Plain. */
+      /** The Skins the Manager may pick from: the company's allowed ones, and the plain Skin. */
       skins: Skin[];
     }
   | {
@@ -173,13 +174,13 @@ export async function saveCompanyFile(location: CompanyLocation, draft: unknown)
   return { saved: false, problems: [`${productName()} couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.`] };
 }
 
-/** The Skins a company's Managers may pick from: its allowed Skins the app knows, in order, and Plain. */
+/** The Skins a company's Managers may pick from: its allowed Skins the app knows, in order, and the plain Skin. */
 export function skinChoices(file: CompanyFile): Skin[] {
   const allowed = file.allowedSkins.map(builtInSkin).filter((s): s is Skin => !!s);
   return allowed.includes(PLAIN) ? allowed : [...allowed, PLAIN];
 }
 
-/** The Manager's saved choice when the company offers it, else the company's default, else Plain. */
+/** The Manager's saved choice when the company offers it, else the company's default, else the plain Skin. */
 function skinFor(file: CompanyFile, saved: unknown): Skin {
   const choices = skinChoices(file);
   return choices.find((s) => s.id === saved) ?? choices.find((s) => s.id === file.defaultSkin) ?? PLAIN;

@@ -3,7 +3,7 @@ import { STARTER_ROOMS } from "@/lib/boss-content";
 import type { RaidMetrics, Reveal } from "@/lib/boss-engine";
 import type { Session } from "@/lib/boss-types";
 
-/** Achievements earned at a reveal. achieve() is quiet when Dungeon extras are off. */
+/** Achievements earned at a reveal. achieve() is quiet when the extras switch is off. */
 export function celebrateReveal(s: Session, rv: Reveal, all: Session[], raid: RaidMetrics | null): void {
   if (rv.votes > 0) achieve("first-boss-room");
   if (rv.agreement === "Strong") achieve("hive-mind");

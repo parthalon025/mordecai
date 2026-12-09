@@ -26,7 +26,7 @@ const RARITY_STYLE: Record<Rarity, { label: string; chip: string; edge: string }
   bronze: { label: RARITY_WORDS.bronze, chip: "bg-amber-700 text-white", edge: "border-l-amber-700" },
 }));
 
-/** "5 new: 2 Relic · 1 Treasure · 2 Curio" in the Skin's grade names, or "Nothing new". */
+/** "5 new: 2 Legendary · 1 Gold · 2 Silver" in the Skin's grade names, or "Nothing new". */
 function rarityLine(fresh: LootBox[]): string {
   if (!fresh.length) return "Nothing new";
   const parts = (["legendary", "gold", "silver", "bronze"] as Rarity[])

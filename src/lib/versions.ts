@@ -14,6 +14,7 @@ import { expectationsFrame } from "@/lib/leadership";
 import { PATHS, campaignName } from "@/lib/paths";
 import { principlesInWords } from "@/lib/practices";
 import { activeSkin, fillAll, isPlainWord, word } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 import { countWord, listOf } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
@@ -38,6 +39,30 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.9.0",
+    date: "2026-12-08",
+    // Getters, so the note names the plain Skin and its product as the registry gives them when it's read.
+    get name() {
+      return `${PLAIN.name}'s own name`;
+    },
+    get summary() {
+      return `${PLAIN.name} gives the app its own name: ${PLAIN.product}.`;
+    },
+    items: [
+      {
+        title: "A name for each Skin",
+        // Names the Skin's own words only in a Skin whose words aren't the plain ones.
+        get text() {
+          const r = activeSkin().labels.rarities;
+          return isPlainWord("crawler")
+            ? "The app is called {product} in this Skin: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged."
+            : `The app is called {product} in this Skin, which keeps its own names for the people you lead ({crawler:many}), the announcer ({theSystem}) and the grades of your {lootBox:many} (${r.bronze}, ${r.silver}, ${r.gold} and ${r.legendary}). ${PLAIN.name} calls the app ${PLAIN.product}. Your saved files, settings and ids are unchanged.`;
+        },
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.8.0",
     date: "2026-12-07",
     name: "Plain",
@@ -45,7 +70,7 @@ const RELEASE_TEXT: Release[] = [
     items: [
       {
         title: "Skin picker",
-        text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and {DungeonExtras} step aside. Your choice is saved with your settings, so it follows you to every device.",
+        text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and {Extras} step aside. Your choice is saved with your settings, so it follows you to every device.",
         to: "/",
       },
       {
@@ -233,7 +258,7 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "{TheSystem} announces your {lootBox:many}",
-        text: "Every {lootBox} arrives with a smug, theatrical announcement about meetings, inboxes, AI and life on mute, mixed fresh each day. Claims and tosses get their own commentary. Turn off {DungeonExtras} for plain wording.",
+        text: "Every {lootBox} arrives with a smug, theatrical announcement about meetings, inboxes, AI and life on mute, mixed fresh each day. Claims and tosses get their own commentary. Turn off {Extras} for plain wording.",
         to: "/#loot",
       },
       {

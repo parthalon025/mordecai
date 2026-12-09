@@ -8,7 +8,8 @@ import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, isPartialProfile, type 
 import { COMPANY_MODEL, SHOWN_FIRST, type Principle } from "@/lib/company-model";
 import { principleShares } from "@/lib/leadership";
 import { PRINCIPLE_DOT, partyPractices } from "@/lib/practices";
-import { fill, PLAIN, productName } from "@/lib/skin";
+import { fill, productName } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 
 /** Natural themes (Top 5) and the "top 10" window the common-strengths table counts. */
 export const TOP_FIVE = 5;
@@ -252,7 +253,7 @@ export function overviewEmail(people: Person[], guild: Guild | undefined, signOf
     // wording-ok: email to other people
     note: `Hi team,\n\nHere's a snapshot of our strengths as a team: where we're strongest, where we complement each other, and where we can lean on partners.\n\n${signOff}`,
     // A download leaves the app, so it is named in plain words.
-    fileName: guild ? `${productName()} ${guild.name} overview` : fill("{product} {party} overview", PLAIN),
+    fileName: guild ? `${productName(PLAIN)} ${guild.name} overview` : fill("{product} {party} overview", PLAIN),
   };
 }
 

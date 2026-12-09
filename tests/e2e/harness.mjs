@@ -11,6 +11,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { defaultOut } from "../tools/default-out.mjs";
+import { loadSkins } from "../wording/skin-registry.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The one test clock: every browser context starts at this instant (America/Chicago) and time runs on from it.
  *  Fixtures and checks derive dates from it. E2E_NOW (any Date-parsable string) moves it. */
@@ -39,6 +40,8 @@ const findCapture = () => {
 const capturePath = findCapture();
 // A CAPTURE_MJS given as a plain path (not a file: URL) must still import on Windows.
 const capture = capturePath ? await import(/^[a-z]:[\\/]/i.test(capturePath) || capturePath.startsWith("/") ? pathToFileURL(capturePath).href : capturePath) : null;
+/** The registered Skins, and the one the app starts on (src/lib/skins/index.ts): a run on any other is seeded in the settings file. */
+export const { SKINS, START_SKIN } = await loadSkins();
 
 const APP = path.resolve(HERE, "../..");
 // Output lives OUTSIDE the app folder: any write inside it makes the dev server reload mid-test.
@@ -281,7 +284,7 @@ const spKeyIn = (url) => [...spFiles.keys()].find((k) => { const [site, file] = 
 if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
 // Returning manager by default, already pointed to Microsoft's company file; ?firstRun=1 starts with no
 // settings file, ?beforeCompany=1 with settings from before company files (no location).
-if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.8.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.9.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
 // open(query, { files: { path: text } }) replaces OneDrive files before the app loads (a settings file from an earlier session).
 for (const [k, v] of Object.entries(window.__e2eFiles || {})) put(k, v);
 if (params.get("deep")) {
@@ -498,9 +501,11 @@ export const DISCLOSURE_IDS = ["this-week", "loot", "lead-this-week", "connect-s
 /** Console errors that come from simulated failures, not bugs. */
 export const EXPECTED_ERRORS = /simulated|forms outage|status of 500|status of 404|Failed to load resource|roster read failed|agent request failed|agent call failed|share email failed|send email failed|connector error|development plans read failed/;
 
-/** The party overview (in Dungeon or Plain words), including sections that render just after first paint. */
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const PARTY_OVERVIEW = new RegExp(`^(${SKINS.map((s) => escape(s.words.party.one)).join("|")}) overview$`);
+/** The party overview (in any registered Skin's words), including sections that render just after first paint. */
 export async function partyReady(app, opts = {}) {
-  await app.getByRole("heading", { name: /^(Party|Org) overview$/ }).waitFor({ timeout: LOAD_MS, ...opts });
+  await app.getByRole("heading", { name: PARTY_OVERVIEW }).waitFor({ timeout: LOAD_MS, ...opts });
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).waitFor({ timeout: 15000 }).catch(() => {});
 }
 export async function go(app, label) {
@@ -570,10 +575,11 @@ export async function startHarness() {
  * Returns what a spec's `steps()` receives. `only` = "a|b" step-name filter.
  */
 /**
- * One spec's run. `skin` is the Skin the app starts on ("dungeon" or "plain", from the settings file): a spec
- * that exports `skins` runs once per Skin, and its Plain run names each step "<step> (Plain)".
+ * One spec's run. `skin` is the id of the Skin the app starts on (the registry's start Skin, or another seeded in
+ * the settings file): a spec that exports `skins` runs once per Skin, and a run on any but the start Skin names
+ * each step "<step> (<Skin name>)".
  */
-export function createRun(h, spec, only = "", skin = "dungeon") {
+export function createRun(h, spec, only = "", skin = START_SKIN.id) {
   const results = [], consoleErrors = [], contexts = [];
   let current = "";
   function check(cond, what) {
@@ -610,14 +616,14 @@ export function createRun(h, spec, only = "", skin = "dungeon") {
     const page = await ctx.newPage();
     page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`[${current}] ${m.text().slice(0, 300)}`); });
     page.on("pageerror", (e) => consoleErrors.push(`[${current}] pageerror ${String(e).slice(0, 300)}`));
-    // A Plain run seeds its Skin in the settings file (?skin=plain), so the app starts on it.
-    const q = skin === "dungeon" ? query : query.startsWith("?") ? `?skin=${skin}&${query.slice(1)}` : `?skin=${skin}${query}`;
+    // A run on another Skin seeds it in the settings file (?skin=<id>), so the app starts on it.
+    const q = skin === START_SKIN.id ? query : query.startsWith("?") ? `?skin=${skin}&${query.slice(1)}` : `?skin=${skin}${query}`;
     await page.goto(`http://localhost:${h.port}/${q}`);
     const app = page.frameLocator("#app");
     return { ctx, page, app };
   }
   async function step(name, fn) {
-    if (skin !== "dungeon") name = `${name} (${skin[0].toUpperCase()}${skin.slice(1)})`;
+    if (skin !== START_SKIN.id) name = `${name} (${SKINS.find((s) => s.id === skin)?.name ?? skin})`;
     if (only && !only.split("|").some((o) => name.toLowerCase().includes(o.toLowerCase()))) return;
     current = name;
     const t = Date.now();

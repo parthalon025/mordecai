@@ -29,8 +29,8 @@ const RULEBOOK = "/Team Strengths Tracker/mordecai-rulebook.md";
 // which the default settings record.
 const MICROSOFT = { site: "https://microsoft.sharepoint.com/sites/mordecai", path: "/Shared Documents/microsoft.company.json" };
 const KEY = `${MICROSOFT.site}|${MICROSOFT.path}`;
-// The words each Skin gives the navigation (src/lib/skins/dungeon.ts and plain-words.ts; Tactics is no glossary term).
-const DUNGEON_NAV = ["Party", "Guilds", "Adventurers", "Alliances", "Tactics", "Encounters"];
+// The words each Skin gives the navigation (src/lib/skins/dungeon/index.ts and plain-words.ts; Tactics is no glossary term).
+const DUNGEON_NAV = ["Party", "Guilds", "Crawlers", "Alliances", "Tactics", "Encounters"];
 const PLAIN_NAV = ["Org", "Groups", "People", "Partnerships", "Tactics", "Group exercises"];
 // The look: the app's dark tokens for Dungeon, its light ones for Plain (src/index.css).
 const look = (page) =>
@@ -58,7 +58,7 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   check(await extras.isVisible(), "Dungeon extras is offered in Dungeon");
 
   // Gestalt's rulebook is saved in Dungeon's words.
-  await waitFor(page, (s) => /tongue-in-cheek dungeon-crawl voice/.test(s.files[RULEBOOK] || ""), "the rulebook in Dungeon's words", 15000);
+  await waitFor(page, (s) => /Dungeon Crawler Carl/.test(s.files[RULEBOOK] || ""), "the rulebook in Dungeon's words", 15000);
 
   // The picker: a labelled control listing the company's Skins.
   const picker = app.getByRole("combobox", { name: "Skin" });
@@ -75,7 +75,7 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   const hero = app.locator("section[aria-labelledby=hero-heading]");
   check(await hero.getByRole("heading", { name: "Org strengths" }).isVisible(), "the overview's strengths heading is Plain's");
   const stats = await hero.locator("dl").innerText();
-  check(/People/.test(stats) && /Active growth goals/.test(stats) && !/Adventurers|quests/i.test(stats), `its counts use Plain words (${stats.replace(/\s+/g, " ")})`);
+  check(/People/.test(stats) && /Active growth goals/.test(stats) && !/Crawlers|quests/i.test(stats), `its counts use Plain words (${stats.replace(/\s+/g, " ")})`);
   check(await app.getByRole("heading", { name: "Growth goal log" }).isVisible(), "the Quest log is the Growth goal log");
   check(!(await app.getByRole("heading", { name: "Party overview" }).count()), "no Party overview heading left");
   const footer = app.getByRole("contentinfo");
@@ -97,7 +97,7 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   // Gestalt's rulebook is saved again, in Plain's words, so Gestalt speaks Plain too.
   await waitFor(page, (s) => /in plain, everyday words/.test(s.files[RULEBOOK] || ""), "the rulebook rewritten in Plain's words", 15000);
   const rulebook = (await state(page)).files[RULEBOOK];
-  check(/^## Work scenarios$/m.test(rulebook) && !/dungeon-crawl voice|^## Boss Rooms$/m.test(rulebook), "Gestalt's rulebook is rewritten in Plain's words");
+  check(/^## Work scenarios$/m.test(rulebook) && !/Dungeon Crawler Carl|^## Boss Rooms$/m.test(rulebook), "Gestalt's rulebook is rewritten in Plain's words");
 
   // Keyboard and screen-reader names in Plain: every tab has a name, and Enter on one opens it.
   const people = app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "People", exact: true });
@@ -159,7 +159,7 @@ await step("Skins: the picker lists only the company's allowed Skins, plus Plain
 
 await step("Skins: a Skin the company stops allowing falls back to the company default", async () => {
   // The Manager picked Dungeon earlier; the company file now allows only Plain, its default.
-  const settings = JSON.stringify({ introCompleted: "2026-10-01", company: MICROSOFT, seenVersion: "1.8.0", skin: "dungeon" });
+  const settings = JSON.stringify({ introCompleted: "2026-10-01", company: MICROSOFT, seenVersion: "1.9.0", skin: "dungeon" });
   const { app, page, ctx } = await open("?variant=raw", { files: { [SETTINGS]: settings }, sharePoint: { [KEY]: allowing(["plain"], "plain") } });
   await app.getByRole("heading", { name: "Org overview", level: 1 }).waitFor({ timeout: LOAD_MS });
   await settled(page);

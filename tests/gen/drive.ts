@@ -7,7 +7,9 @@ import { fetchRoster, ROSTER_PATH } from "@/lib/roster";
 import { upsertProfile, recordPairing, removeProfile } from "@/lib/roster-write";
 import { syncRulebook } from "@/lib/rulebook-sync";
 import { RULEBOOK_PATH } from "@/lib/rulebook";
-import { DUNGEON, PLAIN, runOnSkin } from "@/lib/skin";
+import { runOnSkin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
+import { skinById } from "./lib/skin";
 import type { Session } from "@/lib/boss-types";
 
 let fails = 0, checks = 0;
@@ -169,12 +171,12 @@ const quiet = () => { const e = console.error, w = console.warn; console.error =
   setDriveAdapter(d);
   const saved = () => String(d.files.get(RULEBOOK_PATH) ?? "");
   await syncRulebook();
-  ok(saved().includes("keeps a tongue-in-cheek dungeon-crawl voice"), "the rulebook is saved in Dungeon's words");
+  ok(saved().includes("keeps a Dungeon Crawler Carl / D&D voice"), "the rulebook is saved in Dungeon's words");
   runOnSkin(PLAIN);
   ok((await syncRulebook()) === "written" && saved().includes("in plain, everyday words") && !saved().includes("dungeon-crawl"), "after a switch to Plain, it is saved again in Plain's words");
   ok((await syncRulebook()) === "current", "and is current in Plain");
-  runOnSkin(DUNGEON);
-  ok((await syncRulebook()) === "written" && saved().includes("keeps a tongue-in-cheek dungeon-crawl voice"), "back on Dungeon, saved in Dungeon's words again");
+  runOnSkin(skinById("dungeon"));
+  ok((await syncRulebook()) === "written" && saved().includes("keeps a Dungeon Crawler Carl / D&D voice"), "back on Dungeon, saved in Dungeon's words again");
 }
 
 console.log(`${checks - fails}/${checks} checks passed`);

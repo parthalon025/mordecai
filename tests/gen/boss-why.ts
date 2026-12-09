@@ -5,7 +5,7 @@ import { tagReason, tagCoverage, matchesPicks, captureWhy, whyView, reasonSummar
 import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { fetchSessions, saveSession, deleteSessions, deleteWhyText, SESSIONS_PATH } from "@/lib/boss-store";
 import { privateFileName, privateWorkbook, shareFileName, shareWorkbook } from "@/lib/boss-export";
-import { dungeonWords } from "./lib/skin";
+import { leakedWord } from "./lib/skin";
 import type { RawResponse, Session } from "@/lib/boss-types";
 import * as XLSX from "xlsx";
 import { formIntro } from "@/lib/boss-content";
@@ -109,8 +109,8 @@ const raw = (d: { files: Map<string, string> }) => d.files.get(SESSIONS_PATH) ??
   const text = (wb: XLSX.WorkBook) => wb.SheetNames.map((n) => XLSX.utils.sheet_to_csv(wb.Sheets[n])).join("\n");
   ok(!text(share).includes(QUOTE_A), "Share export has no why text");
   // The Share workbook leaves the app: plain words in every Skin, its file name included.
-  const shareLeaks = [...text(share).split(/[\n,]/), shareFileName("2026-10-29")].map((c) => dungeonWords(c, true)).filter(Boolean);
-  ok(shareLeaks.length === 0, `Share workbook and its file name hold no dungeon word: ${shareLeaks.join(", ")}`);
+  const shareLeaks = [...text(share).split(/[\n,]/), shareFileName("2026-10-29")].map((c) => leakedWord(c, true)).filter(Boolean);
+  ok(shareLeaks.length === 0, `Share workbook and its file name hold only plain words: ${shareLeaks.join(", ")}`);
   ok(shareFileName("2026-10-29").endsWith(" 2026-10-29.xlsx"), `Share file name ends with the date: ${shareFileName("2026-10-29")}`);
   const def = privateWorkbook({ today: "2026-10-29", sessions: [s], nameOf: () => undefined, live: { "s-x": Object.fromEntries(memA.map((r) => [r.ref, r])) } }, share);
   ok(!text(def).includes(QUOTE_A) && !text(def).includes(QUOTE_B), "Private export leaves why text out by default (saved and live)");
@@ -118,8 +118,8 @@ const raw = (d: { files: Map<string, string> }) => d.files.get(SESSIONS_PATH) ??
   const opt = privateWorkbook({ today: "2026-10-29", sessions: [s], nameOf: () => undefined, live: {}, includeWhy: true }, share);
   ok(text(opt).includes(QUOTE_A), "opt-in includes saved why text");
   // The Private workbook is a download too: plain words in every Skin, its sheet names and file name included.
-  const privateLeaks = [...text(opt).split(/[\n,]/), ...opt.SheetNames, privateFileName("2026-10-29")].map((c) => dungeonWords(c, true)).filter(Boolean);
-  ok(privateLeaks.length === 0, `Private workbook and its file name hold no dungeon word: ${privateLeaks.join(", ")}`);
+  const privateLeaks = [...text(opt).split(/[\n,]/), ...opt.SheetNames, privateFileName("2026-10-29")].map((c) => leakedWord(c, true)).filter(Boolean);
+  ok(privateLeaks.length === 0, `Private workbook and its file name hold only plain words: ${privateLeaks.join(", ")}`);
   ok(/Confidential/.test(text(opt)) && /does not delete this export/.test(text(opt)), "opt-in file is marked Confidential and says deleting in Mordecai does not delete it");
 }
 

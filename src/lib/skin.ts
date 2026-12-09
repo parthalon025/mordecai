@@ -5,20 +5,21 @@ import type { Rapport } from "@/lib/flex";
 import type { LootKind, Rarity } from "@/lib/loot";
 import type { PathId } from "@/lib/paths";
 import type { Domain } from "@/lib/roster";
-import { DUNGEON_ABOUT, DUNGEON_LABELS, DUNGEON_LOOK, DUNGEON_WORDS } from "@/lib/skins/dungeon";
-import { DUNGEON_FLOURISHES } from "@/lib/skins/dungeon-flourishes";
 import { follow } from "@/lib/follow";
-import { PLAIN_LABELS, PLAIN_LOOK } from "@/lib/skins/plain";
+import type { IconName } from "@/lib/skin-icons";
+import { SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 
 // The Skin: the fiction a Manager sees, as data. A Skin gives its word for
 // every glossary term, the labels screens show for fixed sets (Paths, rapport,
 // stages, Co-op phases, the rule stack, Loot labels), its look, and
-// optionally its flourishes (classes, achievements, quips, the System's lines).
-// Callers ask here and never write a game word themselves. The plain words
-// live in skins/plain-words.ts, the Plain Skin's labels and look in
-// skins/plain.ts, the Dungeon Skin in skins/dungeon*.ts. The Skin in use can
-// switch while the app runs (runOnSkin), so read it when it's needed.
+// optionally its flourishes (classes, achievements, quips, the announcer's lines).
+// Callers ask here and never write a game word themselves. Each Skin is one
+// folder in skins/, listed by the registry (skins/index.ts); this module names
+// none of them. The plain words (skins/plain-words.ts) are the reference
+// vocabulary: the term ids, and the meaning a Skin's word is glossed with. The
+// Skin in use can switch while the app runs (runOnSkin), so read it when it's needed.
+
 
 /** A Skin's word for one term, as it starts a sentence. */
 export interface Word {
@@ -83,7 +84,7 @@ export interface AnnouncerLines {
   checkSome: string[];
 }
 
-/** One-off lines screens show in the Skin's voice, only while Dungeon extras are on; each has a plain stand-in on the screen. */
+/** One-off lines screens show in the Skin's voice, only while the extras switch is on; each has a plain stand-in on the screen. */
 export interface FlourishLines {
   /** The intake wizard's last button ("Get started" without). */
   start: string;
@@ -110,7 +111,7 @@ export interface FlourishLines {
   announcer: string;
 }
 
-/** The game layer's extras, heard only while Dungeon extras are on. */
+/** The game layer's extras, heard only while the extras switch is on. */
 export interface Flourishes {
   /** A light-hearted class for the Domain someone leads with. */
   classes: Record<Domain, { cls: string; why: string }>;
@@ -136,12 +137,9 @@ export const COLOR_TOKENS = [
 ] as const;
 export type ColorToken = (typeof COLOR_TOKENS)[number];
 
-/** The icons a Skin may choose from. A Skin names an icon; it never supplies one. */
-export const ICONS = ["Castle", "Flag", "Shield", "Swords", "Crosshair", "Dices", "House", "Users", "User", "Handshake", "Target", "Puzzle"] as const;
-export type IconName = (typeof ICONS)[number];
-
-/** Where the navigation shows an icon. */
-export type IconSlot = "party" | "guilds" | "crawlers" | "alliances" | "tactics" | "encounters";
+/** Where the navigation shows an icon; a Skin names one for each. */
+export const ICON_SLOTS = ["party", "guilds", "crawlers", "alliances", "tactics", "encounters"] as const;
+export type IconSlot = (typeof ICON_SLOTS)[number];
 
 export interface Look {
   scheme: "light" | "dark";
@@ -166,34 +164,34 @@ export interface Skin {
   flourishes?: Flourishes;
   /** The fiction's voice, as Gestalt's rulebook names it ("a D&D voice"). Absent for a Skin in plain words. */
   voice?: string;
+  /**
+   * For the wording checks, which keep a Skin's own words (where it differs from the plain Skin's words and
+   * labels, its classes and its product name) out of every other Skin's text (tests/wording/game-words.mjs).
+   * They read those from the Skin itself; this says only what they can't tell. Absent for a Skin with nothing to add.
+   */
+  wording?: {
+    /**
+     * The fiction's words, said in its flourishes or anywhere else ("loot", "safe room"). One written with a
+     * capital is a name ("Platinum", "The System"): it counts only as written or in capitals ("PLATINUM"), like the product's name.
+     */
+    fiction?: string[];
+    /** Its words that are ordinary English in lower case, and its own only with their capital ("Path": "a path forward" is everyday English). */
+    capitalOnly?: string[];
+  };
 }
 
-export const DUNGEON: Skin = {
-  ...DUNGEON_ABOUT,
-  words: DUNGEON_WORDS,
-  labels: DUNGEON_LABELS,
-  look: DUNGEON_LOOK,
-  flourishes: DUNGEON_FLOURISHES,
-};
-
-/** Every Skin built into the app, besides Plain. */
-export const BUILT_IN_SKINS: readonly Skin[] = [DUNGEON];
-
-/** Plain, the Skin with no game layer: always allowed, whatever the company file lists. */
-export const PLAIN: Skin = { id: "plain", name: "Plain", product: DUNGEON_ABOUT.product, words: PLAIN_WORDS, labels: PLAIN_LABELS, look: PLAIN_LOOK };
-
-/** Every built-in Skin, Plain included, by id. */
+/** The built-in Skin with this id (the registry's, skins/index.ts), or undefined when the app has none. */
 export function builtInSkin(id: string): Skin | undefined {
-  return [...BUILT_IN_SKINS, PLAIN].find((s) => s.id === id);
+  return SKINS.find((s) => s.id === id);
 }
 
-let SKIN: Skin = DUNGEON;
+let SKIN: Skin = START_SKIN;
 const listeners = new Set<() => void>();
 
 /**
- * The Skin the Manager sees: Dungeon until their choice is read with the company file (company-store),
- * then whatever runOnSkin last set. Read it when it's needed; a value kept from when a module first
- * loaded wouldn't follow a switch (use fromSkin).
+ * The Skin the Manager sees: the registry's start Skin until their choice is read with the company file
+ * (company-store), then whatever runOnSkin last set. Read it when it's needed; a value kept from when a
+ * module first loaded wouldn't follow a switch (use fromSkin).
  */
 export function activeSkin(): Skin {
   return SKIN;
@@ -208,7 +206,7 @@ export function runOnSkin(skin: Skin): void {
 
 /**
  * What `read` gives with `skin` in use, without switching: for text that leaves the app (emails,
- * Character sheet downloads, Copilot briefs), read on Plain whatever Skin the Manager is on.
+ * Character sheet downloads, Copilot briefs), read on the plain Skin whatever Skin the Manager is on.
  * Nobody hears a switch, and the Skin in use is back when it returns.
  */
 export function onSkin<T>(skin: Skin, read: () => T): T {
@@ -235,12 +233,12 @@ export function fromSkin<T extends object>(read: (skin: Skin) => T): T {
 /** A Skin without flourishes has these: every list and record empty. */
 const NO_FLOURISHES = { classes: {}, achievements: {}, quips: [], dice: [], announcer: {}, boss: {}, lines: {} } as unknown as Flourishes;
 
-/** The flourishes of the Skin in use, or empty ones when it has none. Only read while Dungeon extras are on, which a Skin without flourishes never is. */
+/** The flourishes of the Skin in use, or empty ones when it has none. Only read while the extras switch is on, which a Skin without flourishes never is. */
 export function skinFlourishes(): Flourishes {
   return filled(activeSkin()) ?? NO_FLOURISHES;
 }
 
-/** The Dungeon extras switch: a Skin's flourishes while it is on, none while it is off or when the Skin has none. */
+/** The extras switch: a Skin's flourishes while it is on, none while it is off or when the Skin has none. */
 export function flourishesOf(skin: Skin, extrasOn: boolean): Flourishes | null {
   return extrasOn ? filled(skin) : null;
 }
@@ -300,10 +298,10 @@ const PLACEHOLDER = /\{([A-Za-z0-9]+)((?: [a-z][a-z-]*)*)(?::([a-z,]+))?\}/g;
 /**
  * Prose written once, in the Skin's words: each {term} placeholder becomes the Skin's word for that
  * glossary term. {crawler} is the word mid-sentence and {Crawler} starts a sentence; after a colon,
- * "many" gives the plural, "plain" adds the plain word in parentheses (Dungeon's "duel (1:1)"), "a"
+ * "many" gives the plural, "plain" adds the plain word in parentheses (a game word's "duel (1:1)"), "a"
  * puts "a" or "an" ahead of it ({Crawler:a} starts a sentence: "A crawler"), and "own" makes it
  * possessive ({crawler:many,own}: "crawlers'", "people's"). Words after the term, inside the braces, come
- * before the plain word ({Duel prep:plain}: "Duel prep (1:1)", or "1:1 prep" in Plain). {product} (or {Product},
+ * before the plain word ({Duel prep:plain}: "Duel prep (1:1)", or "1:1 prep" with the plain word). {product} (or {Product},
  * {product:own}) is the product's name, which is the Skin's too (Skin.product). An unknown term throws: a placeholder is
  * never shown. As a tag (fill`Ask each {crawler} about ${goal}.`) it fills
  * only the text written here, never a value put into it: names and notes are never read as placeholders.
@@ -317,10 +315,19 @@ export function fill(text: string | TemplateStringsArray, ...rest: unknown[]): s
 
 const possessive = (w: string, own: boolean) => (own ? `${w}${w.endsWith("s") ? "'" : "'s"}` : w);
 
+/** Term ids renamed since company files could use them, by old id: a file written before a rename still reads. */
+const RENAMED: Record<string, TermId> = { dungeonExtras: "extras" };
+
+/** The term a placeholder's name means, its first letter lowered and an old id mapped to its new one. */
+const termOf = (name: string): string => {
+  const t = name.charAt(0).toLowerCase() + name.slice(1);
+  return RENAMED[t] ?? t;
+};
+
 /** Fills text in a Skin's words; `strict` throws on a placeholder that names no term, otherwise it's left as written. */
 function fillText(text: string, skin: Skin, strict = true): string {
   return text.replace(PLACEHOLDER, (whole: string, name: string, after: string, mods = "") => {
-    const term = (name.charAt(0).toLowerCase() + name.slice(1)) as TermId;
+    const term = termOf(name) as TermId;
     const opts = mods.split(",");
     if ((term as string) === "product") return possessive(`${skin.product}${after}`, opts.includes("own"));
     if (!(term in skin.words)) {
@@ -328,13 +335,13 @@ function fillText(text: string, skin: Skin, strict = true): string {
       throw new Error(`No glossary term "${name}" to fill in: ${text}`);
     }
     const a = opts.includes("a");
-    const how = { many: opts.includes("many"), lower: a || name === term };
+    const how = { many: opts.includes("many"), lower: a || name.charAt(0) === name.charAt(0).toLowerCase() };
     const shown = word(term, how, skin);
     const both = word(term, { ...how, plain: opts.includes("plain") }, skin);
     // "Duel (1:1)" with "prep" after it reads "Duel prep (1:1)".
     const w = both === shown ? shown + after : `${shown}${after}${both.slice(shown.length)}`;
     const own = possessive(w, opts.includes("own"));
-    return a ? withArticle(own, name !== term) : own;
+    return a ? withArticle(own, name.charAt(0) !== name.charAt(0).toLowerCase()) : own;
   });
 }
 
@@ -352,7 +359,7 @@ export function fillAll<T>(o: T, skin: Skin = activeSkin()): T {
 /** The placeholders in this text that name no glossary term ("{player}"), which fill would refuse; none when every one is known. */
 export function unknownPlaceholders(text: string): string[] {
   return [...text.matchAll(PLACEHOLDER)].filter(([, name]) => {
-    const term = name!.charAt(0).toLowerCase() + name!.slice(1);
+    const term = termOf(name!);
     return term !== "product" && !(term in PLAIN_WORDS);
   }).map((m) => m[0]);
 }
@@ -362,20 +369,20 @@ export function hasPlaceholder(text: string): boolean {
   return new RegExp(PLACEHOLDER.source).test(text);
 }
 
-/** True when the Skin has a game word of its own for some term; Plain, whose words are all the plain ones, has none. */
+/** True when the Skin has a game word of its own for some term; the plain Skin, whose words are all the plain ones, has none. */
 export function hasGameWords(skin: Skin = activeSkin()): boolean {
   return (Object.keys(skin.words) as TermId[]).some((t) => !isPlainWord(t, skin));
 }
 
 /**
  * A label that says what a game word means, where the Skin's word needs it: "Buff (at their best)"
- * in Dungeon, "At its best" in Plain, whose word already says it.
+ * with a game word, "At its best" with the plain word, which already says it.
  */
 export function glossed(term: TermId, text: string, gloss: string, skin: Skin = activeSkin()): string {
   return isPlainWord(term, skin) ? text : `${text} (${gloss})`;
 }
 
-/** True when the Skin's word for this term is Plain's own, so a gloss that explains it would repeat it. */
+/** True when the Skin's word for this term is the plain word, so a gloss that explains it would repeat it. */
 export function isPlainWord(term: TermId, skin: Skin = activeSkin()): boolean {
   return skin.words[term].one === PLAIN_WORDS[term].one;
 }

@@ -12,7 +12,7 @@ import { discussionPrompts } from "@/components/boss/reveal";
 import { reveal } from "@/lib/boss-engine";
 import { bossWeekItems, bossMoves, calledUponLines, guidingImpact } from "@/lib/boss-integrations";
 import type { CountedLoadout, Room } from "@/lib/boss-types";
-import { bySkin, dungeonWords, UNDER_PLAIN } from "./lib/skin";
+import { bySkin, leakedWord, UNDER_PLAIN } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -45,9 +45,20 @@ ok(["Company file", "Company setup", "Draft with Copilot"].every((t) => v170.ite
 ok(v170.items.filter((i) => i.title !== "Company setup").every((i) => i.to === "/company"), "the company file items point to its page");
 ok(!v170.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.7.0 wording");
 // 1.8.0: Skins, starting with Plain.
-ok(APP_VERSION === "1.8.0" && RELEASES[0].name === "Plain" && RELEASES[1] === v170, `release 1.8.0 is the newest (got ${APP_VERSION})`);
-ok(RELEASES[0].items.some((i) => i.title === "Skin picker" && i.to === "/"), "1.8.0 items: the Skin picker, on every page");
-ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.8.0 wording");
+const v180 = RELEASES.find((r) => r.version === "1.8.0")!;
+ok(v180.name === "Plain" && RELEASES[RELEASES.indexOf(v180) + 1] === v170, "release 1.8.0");
+ok(v180.items.some((i) => i.title === "Skin picker" && i.to === "/"), "1.8.0 items: the Skin picker, on every page");
+ok(!v180.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.8.0 wording");
+// Released history doesn't change: 1.8.0's items as it shipped.
+ok(
+  v180.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    "Skin picker /; Your company's Skins /; Leadership and Tactics in Plain /tactics; Gestalt speaks your Skin /handbook; Work scenarios in Plain /encounters?tab=boss; Plain words on every page /handbook; A name of its own /handbook",
+  `1.8.0 items as shipped (got ${v180.items.map((i) => i.title).join("; ")})`,
+);
+// 1.9.0: each Skin names the app its own way; Plain's name is Leader's Playbook.
+ok(APP_VERSION === "1.9.0" && RELEASES[0].name === "Plain's own name" && RELEASES[1] === v180, `release 1.9.0 is the newest (got ${APP_VERSION})`);
+ok(RELEASES[0].items.length === 1 && RELEASES[0].items[0]!.title === "A name for each Skin" && RELEASES[0].items[0]!.to === "/handbook", "1.9.0 items: a name for each Skin");
+ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.9.0 wording");
 ok(bySkin({ dungeon: ["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"], plain: ["Wargame tree", "Anchor scenario", "Branches not taken", "Focus mode", "Speaking order"] }).every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
 const bossTerms = bySkin({
   dungeon: ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"],
@@ -68,7 +79,7 @@ const ui = [...glossary().map((g) => g.means), ...v160.items.map((i) => i.text),
 ok(!TEAM.test(ui), "new copy never says team");
 // The classes are the Skin's flourishes, read when the rulebook is written: Plain's names none.
 ok(rb.includes("- Wizard: Strategic Thinking") === !UNDER_PLAIN(), "rulebook classes follow the Skin");
-if (UNDER_PLAIN()) ok(!dungeonWords(ui), `Plain's Boss Rooms copy holds no dungeon word (${dungeonWords(ui)})`);
+ok(!leakedWord(ui), `the Boss Rooms copy holds no other Skin's word (${leakedWord(ui)})`);
 
 // Loot parsing: untrusted, capped, never names a crawler
 const raw = { boxes: [

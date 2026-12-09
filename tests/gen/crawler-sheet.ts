@@ -7,9 +7,9 @@ import type { PersonInsights } from "@/lib/insights-store";
 import type { Resolution } from "@/lib/directory";
 import { LENGTHS, SIZES, done, mk, ok, plan, roster, scan, scanDraft } from "./lib/shapes";
 import { literal } from "./lib/company";
-import { dungeonWords, bySkin, onCompanySkin } from "./lib/skin";
+import { leakedWord, bySkin, onCompanySkin } from "./lib/skin";
 
-// The test company runs on Plain: no dungeon word in anything shown.
+// The test company runs on the plain Skin: no other Skin's word in anything shown.
 onCompanySkin();
 
 const dir = (i: number): Resolution | undefined =>
@@ -97,11 +97,11 @@ for (let trial = 0; trial < 30; trial++)
   const ana: Person = { name: "Ana Reyes", consentDate: "yes", dominantDomains: [], themes: ["Focus", "Achiever", "Woo", "Relator", "Ideation"].map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })) };
   const ask = C.askAll34Email(ana, "Thanks,");
   ok(ask.note.includes("so I can match partners and growth goals more precisely."), `ask email: plain words (${ask.note})`);
-  ok(!dungeonWords(ask.note, true), "ask email: no dungeon word");
+  ok(!leakedWord(ask.note, true), "ask email: plain words only");
   const sum = C.summaryEmail(ana, "Thanks,");
   ok(sum.title === bySkin({ dungeon: "Email Ana their summary (character sheet)", plain: "Email Ana their summary (strengths summary)" }), `summary email: on-screen title in the Skin's words (${sum.title})`);
   const ex = C.sheetExtras(ana, roster([ana], 0), null);
-  ok(!dungeonWords(JSON.stringify(ex.synergies), true), `sheet download: theme pairings in plain words (${JSON.stringify(ex.synergies)})`);
+  ok(!leakedWord(JSON.stringify(ex.synergies), true), `sheet download: theme pairings in plain words (${JSON.stringify(ex.synergies)})`);
 }
 // How they lead, on the character sheet: the company's Proficiencies their strengths carry, worked by
 // hand from each company file (Focus #1 = 4, Achiever #2 = 3, Discipline #3 = 3).

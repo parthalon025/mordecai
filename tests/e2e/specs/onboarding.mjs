@@ -26,7 +26,7 @@ await step("Company setup screen: a new Manager with no company file", async () 
   const h = app.getByRole("heading", { name: "Set up your company file", level: 1 });
   await h.waitFor({ timeout: LOAD_MS });
   check(!(await app.getByRole("navigation", { name: "Main" }).count()), "no screen of the app shows before a company file loads");
-  check(await app.getByText("Lanternkeep doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.").isVisible(), "names what's missing");
+  check(await app.getByText("Mordecai doesn't know where your company file is yet. Ask your Company admin for its SharePoint site and file path.").isVisible(), "names what's missing");
   const steps = await app.getByRole("list", { name: "Steps for your Company admin" }).innerText();
   check(/give Managers Read, not Edit or Contribute/.test(steps) && /only owner/.test(steps), "guided steps give Managers read access only");
   check(/doesn't let apps create sites or set permissions/.test(await app.getByRole("main").innerText()), "explains why setup is by hand (data policy)");
@@ -42,7 +42,7 @@ await step("Company setup screen: a new Manager with no company file", async () 
   check(!(await state(page)).files[SETTINGS], "a wrong site link is refused in plain words, and nothing is saved");
   await app.getByLabel("Site link").fill(CONTOSO.site);
   await app.getByRole("button", { name: "Load company file" }).click();
-  await app.getByRole("dialog", { name: /Welcome to Lanternkeep\b/ }).waitFor({ timeout: LOAD_MS });
+  await app.getByRole("dialog", { name: /Welcome to Mordecai\b/ }).waitFor({ timeout: LOAD_MS });
   check(true, "with the location entered, the app starts (the first-time walkthrough opens)");
   const s = await state(page);
   const settings = JSON.parse(s.files[SETTINGS] || "{}");
@@ -61,7 +61,7 @@ await step("Company file on first run: an existing Microsoft Manager sees no cha
   const s = await state(page);
   const settings = JSON.parse(s.files[SETTINGS]);
   check(settings.company.site === MICROSOFT.site && settings.company.path === MICROSOFT.path, "pointed to Microsoft's company file, recorded in their settings");
-  check(settings.introCompleted === "2026-10-01" && settings.seenVersion === "1.8.0", "the rest of their settings are untouched");
+  check(settings.introCompleted === "2026-10-01" && settings.seenVersion === "1.9.0", "the rest of their settings are untouched");
   check(spRead(s, MICROSOFT), "Microsoft's file is read from SharePoint");
   check(JSON.parse(s.files[LAST_GOOD] || "{}").defaultSkin === "dungeon", "its last good copy is kept, with Dungeon as the default Skin");
   await settled(page);
@@ -82,7 +82,7 @@ await step("Company file on first run: an existing Microsoft Manager sees no cha
 
 await step("First-time walkthrough under the test company: the Manager sees its own Principles", async () => {
   const { app, ctx } = await open("?variant=raw&firstRun=1&company=test-company");
-  const dlg = app.getByRole("dialog", { name: /Welcome to Lanternkeep\b/ });
+  const dlg = app.getByRole("dialog", { name: /Welcome to Leader's Playbook\b/ });
   await dlg.waitFor({ timeout: LOAD_MS });
   const text = await dlg.innerText();
   check(/your company's leadership principles: set direction, grow people, get results, speak plainly and serve customers\./.test(text), "the welcome names the test company's Principles");
@@ -93,7 +93,7 @@ await step("First-time walkthrough under the test company: the Manager sees its 
 await step("First-time walkthrough: intro, add yourself, party, stage, finish", async () => {
   const w = await open("?variant=raw&firstRun=1");
   const { app, page } = w;
-  const dlg = app.getByRole("dialog", { name: /Welcome to Lanternkeep\b/ });
+  const dlg = app.getByRole("dialog", { name: /Welcome to Mordecai\b/ });
   await dlg.waitFor({ timeout: 25000 });
   check(await dlg.getByText("Step 1 of 5").isVisible(), "opens automatically for a first-time manager");
   check(await dlg.getByText(/Turn strengths reports into a playbook/).isVisible(), "intro explains the app");
@@ -122,7 +122,7 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
   await stage.getByRole("button", { name: "Next", exact: true }).click();
   const ready = app.getByRole("dialog", { name: "Ready" });
   await ready.getByText(/Your party is ready/).waitFor();
-  check(/Adventurers\s*5/.test((await ready.innerText()).replace(/\n/g, " ")) && (await ready.getByText("Norming").isVisible()), "summary shows party size and stage");
+  check(/Crawlers\s*5/.test((await ready.innerText()).replace(/\n/g, " ")) && (await ready.getByText("Norming").isVisible()), "summary shows party size and stage");
   await ready.getByRole("button", { name: "Back" }).click();
   check(await app.getByRole("dialog", { name: "Party stage" }).isVisible(), "Back works");
   await app.getByRole("dialog", { name: "Party stage" }).getByRole("button", { name: "Next", exact: true }).click();
@@ -131,7 +131,7 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
   await waitFor(page, (s) => /"stage":\s*"norming"/.test(s.files["/Team Strengths Tracker/team-settings.json"] || ""), "walkthrough settings saved", 15000).catch(() => {});
   const settings = JSON.parse((await state(page)).files["/Team Strengths Tracker/team-settings.json"] || "{}");
   check(/^\d{4}-\d{2}-\d{2}$/.test(settings.introCompleted || "") && settings.stage === "norming", "completion and stage saved");
-  check(settings.seenVersion === "1.8.0", "walkthrough counts as seeing this version (no extra pop-up)");
+  check(settings.seenVersion === "1.9.0", "walkthrough counts as seeing this version (no extra pop-up)");
   check(!(await app.getByRole("dialog").count()), "walkthrough closed");
   // You and them now works for the manager
   await page.screenshot({ path: `${OUT}/20-after-walkthrough.png` }).catch(() => {});
@@ -143,7 +143,7 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
   check(await app.getByText(/You drive the conversation|You set the pace|You both lead with Influencing/).first().isVisible(), "lens works after adding yourself");
   // Reopen from the header
   await app.getByRole("button", { name: "How it works" }).click();
-  const again = app.getByRole("dialog", { name: /Welcome to Lanternkeep\b/ });
+  const again = app.getByRole("dialog", { name: /Welcome to Mordecai\b/ });
   await again.waitFor();
   check(await again.getByText("Step 1 of 5").isVisible() && !(await again.getByRole("button", { name: "Skip the walkthrough" }).count()), "reopens at the start, with Close instead of Skip");
   await again.getByRole("button", { name: "Close" }).last().click();
@@ -153,7 +153,7 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
 await step("First-time walkthrough: skip is remembered", async () => {
   const w = await open("?variant=raw&firstRun=1");
   const { app, page } = w;
-  const dlg = app.getByRole("dialog", { name: /Welcome to Lanternkeep\b/ });
+  const dlg = app.getByRole("dialog", { name: /Welcome to Mordecai\b/ });
   await dlg.waitFor({ timeout: 25000 });
   await dlg.getByRole("button", { name: "Skip the walkthrough" }).click();
   await waitFor(page, (s) => /introCompleted/.test(s.files["/Team Strengths Tracker/team-settings.json"] || ""), "skip saved", 15000).catch(() => {});
@@ -162,7 +162,7 @@ await step("First-time walkthrough: skip is remembered", async () => {
   check(!(await app.getByRole("dialog").count()), "closed after skip");
   await w.ctx.close();
   const e = await open("?empty=1&firstRun=1");
-  await e.app.getByRole("dialog", { name: /Welcome to Lanternkeep\b/ }).waitFor({ timeout: 25000 });
+  await e.app.getByRole("dialog", { name: /Welcome to Mordecai\b/ }).waitFor({ timeout: 25000 });
   await e.app.getByRole("button", { name: "Skip the walkthrough" }).click();
   await e.page.screenshot({ path: `${OUT}/21-empty-after-skip.png` }).catch(() => {});
   await e.app.getByRole("button", { name: "Start the walkthrough" }).waitFor({ timeout: 10000 }).catch(() => {});
@@ -172,35 +172,33 @@ await step("First-time walkthrough: skip is remembered", async () => {
 
 await step("What's new pops up once for returning managers", async () => {
   const { app, page, ctx } = await open("?variant=raw&whatsNew=1");
-  const dlg = app.getByRole("dialog", { name: "What's new in Lanternkeep" });
+  const dlg = app.getByRole("dialog", { name: "What's new in Mordecai" });
   await dlg.waitFor({ timeout: 25000 });
   const dt = await dlg.innerText();
-  check(/You're on v1\.8\.0\. Here's everything since v1\.1\.0/.test(dt), "catches up on every version since the one last used");
+  check(/You're on v1\.9\.0\. Here's everything since v1\.1\.0/.test(dt), "catches up on every version since the one last used");
   const heads = await dlg.getByRole("heading", { level: 3 }).allInnerTexts();
-  check(heads.length === 7 && /v1\.8\.0/.test(heads[0]) && /v1\.7\.0/.test(heads[1]) && /v1\.6\.0/.test(heads[2]) && /v1\.5\.0/.test(heads[3]) && /v1\.4\.0/.test(heads[4]) && /v1\.3\.0/.test(heads[5]) && /v1\.2\.0/.test(heads[6]), `lists each missed version and none older (${heads.join(" | ")})`);
+  check(heads.length === 8 && /v1\.9\.0/.test(heads[0]) && /v1\.8\.0/.test(heads[1]) && /v1\.7\.0/.test(heads[2]) && /v1\.6\.0/.test(heads[3]) && /v1\.5\.0/.test(heads[4]) && /v1\.4\.0/.test(heads[5]) && /v1\.3\.0/.test(heads[6]) && /v1\.2\.0/.test(heads[7]), `lists each missed version and none older (${heads.join(" | ")})`);
   check(dt.indexOf("v1.4.0") < dt.indexOf("v1.3.0") && dt.indexOf("v1.3.0") < dt.indexOf("v1.2.0"), "newest first");
-  check(await dlg.getByText("Loot boxes from Gestalt").isVisible() && (await dlg.getByText("Flex for every adventurer").isVisible()), "features from each version");
+  check(await dlg.getByText("Loot boxes from Gestalt").isVisible() && (await dlg.getByText("Flex for every crawler").isVisible()), "features from each version");
   await dlg.getByRole("button", { name: "Back to the dungeon" }).click();
-  await waitFor(page, (st) => { const x = JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}"); return x.seenVersion === "1.8.0" && x.updatedFrom === "1.1.0" && /^\d{4}-\d{2}-\d{2}$/.test(x.updatedOn || ""); }, "version marked seen");
+  await waitFor(page, (st) => { const x = JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}"); return x.seenVersion === "1.9.0" && x.updatedFrom === "1.1.0" && /^\d{4}-\d{2}-\d{2}$/.test(x.updatedOn || ""); }, "version marked seen");
   check(true, "dismissing saves the version, and where you came from");
   await dlg.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   check(!(await app.getByRole("dialog").count()), "closed");
   const nav = app.getByRole("navigation", { name: "Main" });
   await nav.getByRole("link", { name: /Tactics, new features/ }).waitFor({ timeout: 10000 });
-  check(await nav.getByRole("link", { name: /Adventurers, new features/ }).isVisible() && !(await nav.getByRole("link", { name: /Alliances, new features/ }).count()), "nav tags pages with new features, and only those");
-  check(/v1\.8\.0/.test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
+  check(await nav.getByRole("link", { name: /Crawlers, new features/ }).isVisible() && !(await nav.getByRole("link", { name: /Alliances, new features/ }).count()), "nav tags pages with new features, and only those");
+  check(/v1\.9\.0/.test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
-  check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.8.0").first().isVisible()), "from the footer: the current version");
-  await dlg.getByRole("button", { name: /^Skin picker/ }).click();
-  await partyReady(app);
-  await app.getByRole("contentinfo").getByRole("link", { name: "Player's handbook" }).click();
+  check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.9.0").first().isVisible()), "from the footer: the current version");
+  await dlg.getByRole("button", { name: /^A name for each Skin/ }).click();
   await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
   check(true, "update cards link to the feature; reopens from the footer");
   const vh = app.locator("section#versions");
   await vh.waitFor();
   const vt = await vh.innerText();
-  check(/you're on v1\.8\.0/i.test(vt) && ["v1.8.0", "v1.7.0", "v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"].every((v) => vt.includes(v)), "handbook lists every version");
+  check(/you're on v1\.9\.0/i.test(vt) && ["v1.9.0", "v1.8.0", "v1.7.0", "v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"].every((v) => vt.includes(v)), "handbook lists every version");
   await ctx.close();
   const again = await open("?variant=raw");
   await partyReady(again.app);
@@ -210,10 +208,10 @@ await step("What's new pops up once for returning managers", async () => {
   await again.ctx.close();
   // Someone who last saw the release before version numbers sees only what's newer.
   const legacy = await open("?variant=raw&legacy=1");
-  const ld = legacy.app.getByRole("dialog", { name: "What's new in Lanternkeep" });
+  const ld = legacy.app.getByRole("dialog", { name: "What's new in Mordecai" });
   await ld.waitFor({ timeout: 25000 });
   const lt = await ld.innerText();
-  check(lt.includes("v1.8.0") && lt.includes("v1.4.0") && /since v1\.3\.0/.test(lt) && !lt.includes("v1.2.0"), "an old release name maps to its version");
+  check(lt.includes("v1.9.0") && lt.includes("v1.4.0") && /since v1\.3\.0/.test(lt) && !lt.includes("v1.2.0"), "an old release name maps to its version");
   await ld.getByRole("button", { name: "Back to the dungeon" }).click();
   await waitFor(legacy.page, (st) => JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}").updatedFrom === "1.3.0", "legacy update recorded");
   check(true, "update from 1.3.0 recorded");
@@ -230,7 +228,7 @@ await step("Footer: get to know the creator", async () => {
   const li = dlg.getByRole("link", { name: /Connect on LinkedIn/ });
   check((await li.getAttribute("href")) === "https://www.linkedin.com/in/justin-mcfarland-profile" && (await li.getAttribute("target")) === "_blank", "LinkedIn link opens in a new tab");
   check(/teams\.microsoft\.com\/l\/chat\/0\/0\?users=b-jmcfarland%40microsoft\.com/.test((await dlg.getByRole("link", { name: /Chat in Teams/ }).getAttribute("href")) || ""), "Teams chat link");
-  check(/^mailto:b-jmcfarland@microsoft\.com\?subject=Lanternkeep%20feedback$/.test((await dlg.getByRole("link", { name: /Email feedback/ }).getAttribute("href")) || ""), "email link");
+  check(/^mailto:b-jmcfarland@microsoft\.com\?subject=Mordecai%20feedback$/.test((await dlg.getByRole("link", { name: /Email feedback/ }).getAttribute("href")) || ""), "email link");
   await page.screenshot({ path: `${OUT}/60-creator.png` });
   await ctx.close();
 });
@@ -246,13 +244,13 @@ await step("Dungeon extras: achievements, d20, secret code, class, 404, off swit
   await banners.getByText("Cheat Code Detected").waitFor({ timeout: 5000 });
   check(true, "secret code (Alt+Shift+D) unlocks an achievement");
   check(await banners.evaluate((el) => getComputedStyle(el).pointerEvents) === "none", "banners never block clicks");
-  for (let i = 0; i < 3; i++) await app.getByRole("button", { name: /Lanternkeep/ }).first().click();
+  for (let i = 0; i < 3; i++) await app.getByRole("button", { name: /Mordecai/ }).first().click();
   await banners.getByText("Your game guide", { exact: true }).waitFor({ timeout: 5000 });
   check(true, "logo clicks summon the game guide");
   // achievement from real work
   await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
   await app.getByText("Class: Bard").waitFor({ timeout: 15000 });
-  check(true, "tabletop class on the adventurer page");
+  check(true, "tabletop class on the crawler page");
   const card = app.locator("section", { has: app.getByRole("heading", { name: "Recognize Priya" }) });
   await card.getByRole("button", { name: "Log recognition" }).click();
   await card.getByLabel("What did you recognize?").fill("Great demo");

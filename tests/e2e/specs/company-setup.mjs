@@ -24,7 +24,13 @@ let saved = "";
 await step("Company setup: edit a Principle, an invalid edit is refused, fix and save to SharePoint", async () => {
   const { app, page, ctx } = await open("?variant=raw&route=company");
   await app.getByRole("heading", { name: "Company file", level: 1 }).waitFor({ timeout: LOAD_MS });
-  check((await app.getByLabel("Site link").inputValue()) === MICROSOFT.site && (await app.getByLabel("File path").inputValue()) === MICROSOFT.path, "starts from the location in the settings file");
+  // The fields fill in once the settings file is read, which can land after the heading: wait for the values, never read them once.
+  const recorded = await page.frame({ url: /\/v1\/dev(\/|\?|$)/ }).waitForFunction((want) => {
+    const value = (name) => [...document.querySelectorAll("label")].find((l) => l.textContent.trim() === name)?.control?.value;
+    return value("Site link") === want.site && value("File path") === want.path;
+  }, MICROSOFT, { timeout: LOAD_MS }).then(() => true, () => false);
+  const shown = recorded ? "" : ` (shows "${await app.getByLabel("Site link").inputValue()}" and "${await app.getByLabel("File path").inputValue()}")`;
+  check(recorded, `starts from the location in the settings file${shown}`);
   await app.getByRole("button", { name: "Open company file" }).click();
   const first = app.getByRole("group", { name: "Principle 1" });
   await first.waitFor({ timeout: LOAD_MS });

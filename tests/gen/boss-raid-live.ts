@@ -6,7 +6,7 @@ import { chooseApproach, newSession, raidNext, raidStartCheck, startCounter, sta
 import { branchesNotTaken, pathMap, raidState, tieLine, walkPreview } from "@/lib/boss-session-view";
 import { blankRoom } from "@/lib/boss-room";
 import type { Room } from "@/lib/boss-types";
-import { bySkin, dungeonTexts } from "./lib/skin";
+import { bySkin, leakedTexts } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -88,7 +88,7 @@ const start = (rerun = false) => {
   x = startCounter(chooseApproach(x, "B", false), false);
   x = startMerge(chooseApproach(x, "D", false), false);
   const map = pathMap(x)!;
-  ok(dungeonTexts({ label: map.label, nodes: map.nodes.map((n) => n.label) }, "path map").length === 0, `no dungeon word in Plain: ${dungeonTexts({ label: map.label, nodes: map.nodes.map((n) => n.label) }, "path map").slice(0, 2)}`);
+  ok(leakedTexts({ label: map.label, nodes: map.nodes.map((n) => n.label) }, "path map").length === 0, `no other Skin's word: ${leakedTexts({ label: map.label, nodes: map.nodes.map((n) => n.label) }, "path map").slice(0, 2)}`);
   const lit = map.nodes.filter((n) => n.lit).sort((a, b) => a.column - b.column).map((n) => n.id).join(",");
   ok(lit === "B,R2,C2I,T2B,T2BS,MERGE", `the played path lights B → R2 → C2I → T2B → T2BS → Merge: ${lit}`);
   ok(map.nodes.length === 4 + OWNER.reactions.length + OWNER.counteractions.length + 1, "every card is on the map; the rest are faint");
@@ -101,7 +101,7 @@ const start = (rerun = false) => {
 /* ---------- Walk a path (private preview) ---------- */
 {
   const steps = walkPreview(locked, { approach: "A", counter1: "C", counter2: "" }, false);
-  ok(dungeonTexts(steps.map((x) => x.label), "walk").length === 0, `no dungeon word in Plain: ${dungeonTexts(steps.map((x) => x.label), "walk").slice(0, 2)}`);
+  ok(leakedTexts(steps.map((x) => x.label), "walk").length === 0, `no other Skin's word: ${leakedTexts(steps.map((x) => x.label), "walk").slice(0, 2)}`);
   ok(steps.map((x) => x.id).join(",") === "A,R1,C1R,MERGE", `walk A then option C ends early at the Merge: ${steps.map((x) => x.id)}`);
   ok(steps[1]!.label === bySkin({ dungeon: "Turn 1 reaction (Normal) · Email", plain: "Turn 1 reaction (Standard) · Email" }), `reaction steps name turn, version and source: ${steps[1]!.label}`);
   const heroic = walkPreview(locked, { approach: "D", counter1: "B", counter2: "A" }, true);

@@ -22,7 +22,7 @@ import { activeSkin, fill, glossed, isPlainWord, labelWord, midWord, productName
 // (Principles, Proficiencies, their Themes, the valid Principle ids and the
 // optional parts) comes from the Company model, so Gestalt never mixes frameworks.
 // It is written in the Manager's Skin, read when the rulebook is written, so Gestalt
-// speaks Plain to a Plain Manager; ids in its file formats stay as they are.
+// speaks the Manager's Skin; ids in its file formats stay as they are.
 
 /** The Skin's word with what it means, unless the word already says it: "Crawler (a person)", "Person". */
 const defined = (t: TermId, means: string) => (means.replace(/^(a|an|the) /, "") === midWord(t) ? labelWord(t) : `${labelWord(t)} (${means})`);
@@ -155,7 +155,7 @@ function rulebookBody(): string {
       : `- When you describe ${fill("{synergy:a}")} or ${midWord("combo")}, use the ${midWord("buff")}, ${midWord("debuff")} and ${midWord("comboMove")} words, and stay with themes on file.`,
   );
 
-  // A Loot box is a "box" in Dungeon's words and a "suggestion" in Plain's; in Plain, a box of one kind is named by its kind.
+  // A Loot box is a "box" or a "suggestion", as the Skin's word ends; in plain words, a box of one kind is named by its kind.
   const box = (many = false) => midWord("lootBox", many).split(" ").pop()!;
   const Box = (many = false) => `${box(many).charAt(0).toUpperCase()}${box(many).slice(1)}`;
   const kindBox = (k: "alliance" | "quest") => (isPlainWord("lootBox") ? KIND[k].label.toLowerCase() : `${midWord(k)} ${box()}`);
@@ -190,7 +190,7 @@ function rulebookBody(): string {
   );
 
   // Boss Rooms as a feature's name ("Boss Rooms data"), a room ("Room numbers") and a vignette, in the Skin's words.
-  // Dungeon names the feature by its plural ("Boss Rooms"), Plain by its singular ("Work scenario").
+  // A game word names the feature by its plural ("Boss Rooms"), the plain word by its singular ("Work scenario").
   const featureMany = !isPlainWord("bossRoom");
   const Rooms = labelWord("bossRoom", featureMany);
   const rooms = midWord("bossRoom", featureMany);

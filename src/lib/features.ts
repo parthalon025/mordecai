@@ -70,7 +70,7 @@ const FEATURE_TEXT: Feature[] = [
       return [
       `This week: what needs you now (upcoming {duel:many} from your Outlook calendar, {duel} notes due, {quest} check-ins${perf ? `, ${perf.name}` : ""}).`,
       ...(perf ? [`${perf.season}: a countdown and readiness for each {crawler} in the ${countWord(perf.seasonWeeks)} weeks before your next ${perf.name}.`] : []),
-      "{LootBox:many,plain}: every unopened box for the {crawler:many} on screen, by {rarity}, to claim or toss, plus the kept ones for the whole {party}. With {DungeonExtras} on, {theSystem} announces each box and comments on every claim and toss.",
+      "{LootBox:many,plain}: every unopened box for the {crawler:many} on screen, by {rarity}, to claim or toss, plus the kept ones for the whole {party}. With {Extras} on, {theSystem} announces each box and comments on every claim and toss.",
       `Lead this week${frame() ? ` · ${frame()}` : ""}: a short plan for the week.`,
       "{Party} strengths, top-5 themes by domain, {party} members and their classes.",
       "{Party} insights: overused strengths, blind spots, psychological safety, under pressure, {party} stage and {coop}.",

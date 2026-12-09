@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { HERE, APP, OUT, EXPECTED_ERRORS, startHarness, createRun } from "./harness.mjs";
+import { HERE, APP, OUT, EXPECTED_ERRORS, START_SKIN, startHarness, createRun } from "./harness.mjs";
 
 const args = process.argv.slice(2);
 const CHANGED = args.includes("--changed");
@@ -20,8 +20,8 @@ const GLOBAL = ["src/components/app-shell.tsx", "src/routes.tsx", "src/lib/featu
 const all = [];
 for (const f of fs.readdirSync(SPECS).filter((f) => f.endsWith(".mjs") && !f.startsWith("_")).sort()) {
   const mod = await import(pathToFileURL(path.join(SPECS, f)).href);
-  // A spec that exports `skins` (["dungeon", "plain"]) runs once per Skin: "<spec>" and "<spec>@plain".
-  for (const skin of mod.skins || ["dungeon"]) all.push({ name: f.replace(/\.mjs$/, "") + (skin === "dungeon" ? "" : `@${skin}`), spec: f.replace(/\.mjs$/, ""), skin, covers: mod.covers || [], steps: mod.steps });
+  // A spec that exports `skins` (Skin ids) runs once per Skin: "<spec>" on the registry's start Skin, "<spec>@<id>" on another.
+  for (const skin of mod.skins || [START_SKIN.id]) all.push({ name: f.replace(/\.mjs$/, "") + (skin === START_SKIN.id ? "" : `@${skin}`), spec: f.replace(/\.mjs$/, ""), skin, covers: mod.covers || [], steps: mod.steps });
 }
 
 function changedFiles() {
