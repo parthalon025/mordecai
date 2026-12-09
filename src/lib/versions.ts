@@ -39,6 +39,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.10.0",
+    date: "2026-12-08",
+    name: "New version notice",
+    summary: "{product} says when a newer version is out, so whoever set it up for your organization knows to update it.",
+    items: [
+      {
+        title: "New version notice",
+        text: "When a newer version of {product} is out, a line at the top of every page says so, links to its release notes and tells whoever set up {product} for your organization to update it with the update icon on their computer. Dismiss it and it stays away until the next version; it never shows in Presenting mode. {product} looks for a new version at most once a day, and only where your organization lets it reach GitHub; elsewhere the line never shows and everything else works the same.",
+        to: "/",
+      },
+    ],
+  },
+  {
     version: "1.9.0",
     date: "2026-12-08",
     // Getters, so the note names the plain Skin and its product as the registry gives them when it's read.

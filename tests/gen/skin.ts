@@ -448,7 +448,8 @@ runOnSkin(DUNGEON);
 
 /* ---------- What's new: each Skin's own name for the app, and the Skin's own words ---------- */
 
-const nameNote = (skin: typeof DUNGEON) => onSkin(skin, () => RELEASES[0]!.items.find((i) => i.title === "A name for each Skin")?.text ?? "");
+const v190 = () => RELEASES.find((r) => r.version === "1.9.0")!;
+const nameNote = (skin: typeof DUNGEON) => onSkin(skin, () => v190().items.find((i) => i.title === "A name for each Skin")?.text ?? "");
 eq(
   nameNote(DUNGEON),
   "The app is called Mordecai in this Skin, which keeps its own names for the people you lead (crawlers), the announcer (the System) and the grades of your loot boxes (Bronze, Silver, Gold and Legendary). Plain calls the app Leader's Playbook. Your saved files, settings and ids are unchanged.",
@@ -465,9 +466,13 @@ eq(
   "The app is called Quietbook in this Skin: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged.",
   "What's new in another Skin in plain words names that Skin's product",
 );
-eq(onSkin(DUNGEON, () => `${RELEASES[0]!.name}. ${RELEASES[0]!.summary}`), "Plain's own name. Plain gives the app its own name: Leader's Playbook.", "1.9.0's name and summary");
-ok(!inPlain(nameNote(PLAIN)) && !inPlain(onSkin(PLAIN, () => RELEASES[0]!.summary + RELEASES[0]!.name)), "the release's own words hold no other Skin's word in Plain");
-ok(!inDungeon(nameNote(DUNGEON)) && !inDungeon(onSkin(DUNGEON, () => RELEASES[0]!.summary + RELEASES[0]!.name)), "and in Dungeon, Plain's name for the app only where it quotes Plain");
+eq(onSkin(DUNGEON, () => `${v190().name}. ${v190().summary}`), "Plain's own name. Plain gives the app its own name: Leader's Playbook.", "1.9.0's name and summary");
+ok(!inPlain(nameNote(PLAIN)) && !inPlain(onSkin(PLAIN, () => v190().summary + v190().name)), "the release's own words hold no other Skin's word in Plain");
+ok(!inDungeon(nameNote(DUNGEON)) && !inDungeon(onSkin(DUNGEON, () => v190().summary + v190().name)), "and in Dungeon, Plain's name for the app only where it quotes Plain");
+// 1.10.0 names the app by the Skin's own product, and holds no other Skin's word in either Skin.
+const newest = (skin: typeof DUNGEON) => onSkin(skin, () => [RELEASES[0]!.name, RELEASES[0]!.summary, ...RELEASES[0]!.items.map((i) => `${i.title} ${i.text}`)].join(" "));
+ok(RELEASES[0]!.version === "1.10.0" && newest(PLAIN).includes("Leader's Playbook") && newest(DUNGEON).includes("Mordecai"), "1.10.0 names the app by the Skin's own product");
+ok(!inPlain(newest(PLAIN)) && !inDungeon(newest(DUNGEON)), "1.10.0 holds no other Skin's word");
 // Released history doesn't change: 1.8.0's note on the app's name, as it shipped.
 const shipped = (skin: typeof DUNGEON) => onSkin(skin, () => RELEASES.find((r) => r.version === "1.8.0")!.items.find((i) => i.title === "A name of its own")?.text ?? "");
 eq(

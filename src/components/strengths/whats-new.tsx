@@ -1,16 +1,77 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowRight, Sparkles } from "lucide-react";
+import { ArrowRight, CircleArrowUp, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
 import { APP_VERSION, RELEASES, formatVersion, lastSeenVersion, releasesSince, type Release } from "@/lib/versions";
+import { CHECK_EVERY_MS, browserPorts, browserStorage, dismissVersion, dismissedVersion, latestVersion, newerRelease } from "@/lib/update-check";
 import { todayIso } from "@/lib/development";
 import { useAppStore } from "@/lib/store";
+import { usePresenting } from "@/lib/presenting";
+import { safeUrl } from "@/lib/safe-url";
 import { useSkin } from "@/components/strengths/skin-frame";
 import { useExtraLines } from "@/lib/fun";
 import { fill, productName } from "@/lib/skin";
+
+/**
+ * The line at the top of every page when a newer version is out (src/lib/update-check.ts). The app can't tell who
+ * published it, so the line speaks to everyone and points to whoever set it up. Never on a shared screen (hidden in
+ * Presenting mode); dismissed, it stays away until the next version. Nothing shows while GitHub can't be reached.
+ */
+export function UpdateNotice() {
+  const presenting = usePresenting((s) => s.on);
+  const latest = useQuery({
+    queryKey: ["latest-release"],
+    queryFn: () => latestVersion(browserPorts()),
+    // The check keeps its own once-a-day record and never fails, so nothing here retries or refetches early.
+    staleTime: CHECK_EVERY_MS,
+    retry: false,
+  });
+  const [dismissed, setDismissed] = useState(() => dismissedVersion(browserStorage()));
+  const release = newerRelease(latest.data ?? null, APP_VERSION, dismissed);
+  const notes = release ? safeUrl(release.notesUrl) : undefined;
+  const product = productName();
+  return (
+    // An empty live region from the first render, so the line is announced when it appears.
+    <div role="status" aria-live="polite">
+      {release && !presenting && (
+        <div className="relative z-10 flex items-center gap-2 border-b bg-muted px-4 py-1.5 text-xs lg:px-6" data-pdf-exclude>
+          <CircleArrowUp aria-hidden="true" className="size-4 shrink-0 text-primary" />
+          <p className="min-w-0 flex-1">
+            {product} {formatVersion(release.version)} is out. Whoever set up {product} for your organization can update it with the{" "}
+            {/* wording-ok: the name of the icon the installer puts on their computer (scripts/install/), the same in every Skin */}
+            <span className="font-semibold">Update Mordecai</span> icon on their computer.{" "}
+            {notes && (
+              <a
+                href={notes}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="font-medium underline underline-offset-2 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                Release notes<span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            )}
+          </p>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Dismiss the notice about ${formatVersion(release.version)}`}
+            title="Dismiss"
+            onClick={() => {
+              dismissVersion(browserStorage(), release.version);
+              setDismissed(release.version);
+            }}
+          >
+            <X aria-hidden="true" className="size-4" />
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * "What's new" for returning managers. Opens once per version (after the

@@ -6,6 +6,7 @@ export const covers = [
   "src/lib/fun.ts",
   "src/hooks/use-fun.ts",
   "src/lib/versions.ts",
+  "src/lib/update-check.ts",
   "src/pages/not-found.tsx",
   "src/lib/store.ts",
   "src/lib/company-store.ts",
@@ -20,7 +21,7 @@ const MICROSOFT = { site: "https://microsoft.sharepoint.com/sites/mordecai", pat
 const CONTOSO = { site: "https://contoso.sharepoint.com/sites/leadership", path: "/Shared Documents/Mordecai/company.json" };
 const spRead = (s, loc) => s.calls.some((c) => c.src === "sharepointonline" && c.op === "GetFileContentByPath" && decodeURIComponent(decodeURIComponent(c.url)).includes(loc.path));
 
-export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, OUT, LOAD_MS }) {
+export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, OUT, LOAD_MS, TEST_NOW }) {
 await step("Company setup screen: a new Manager with no company file", async () => {
   const { app, page, ctx } = await open("?variant=raw&firstRun=1&noRoster=1&companyAt=contoso");
   const h = app.getByRole("heading", { name: "Set up your company file", level: 1 });
@@ -61,7 +62,7 @@ await step("Company file on first run: an existing Microsoft Manager sees no cha
   const s = await state(page);
   const settings = JSON.parse(s.files[SETTINGS]);
   check(settings.company.site === MICROSOFT.site && settings.company.path === MICROSOFT.path, "pointed to Microsoft's company file, recorded in their settings");
-  check(settings.introCompleted === "2026-10-01" && settings.seenVersion === "1.9.0", "the rest of their settings are untouched");
+  check(settings.introCompleted === "2026-10-01" && settings.seenVersion === "1.10.0", "the rest of their settings are untouched");
   check(spRead(s, MICROSOFT), "Microsoft's file is read from SharePoint");
   check(JSON.parse(s.files[LAST_GOOD] || "{}").defaultSkin === "dungeon", "its last good copy is kept, with Dungeon as the default Skin");
   await settled(page);
@@ -131,7 +132,7 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
   await waitFor(page, (s) => /"stage":\s*"norming"/.test(s.files["/Team Strengths Tracker/team-settings.json"] || ""), "walkthrough settings saved", 15000).catch(() => {});
   const settings = JSON.parse((await state(page)).files["/Team Strengths Tracker/team-settings.json"] || "{}");
   check(/^\d{4}-\d{2}-\d{2}$/.test(settings.introCompleted || "") && settings.stage === "norming", "completion and stage saved");
-  check(settings.seenVersion === "1.9.0", "walkthrough counts as seeing this version (no extra pop-up)");
+  check(settings.seenVersion === "1.10.0", "walkthrough counts as seeing this version (no extra pop-up)");
   check(!(await app.getByRole("dialog").count()), "walkthrough closed");
   // You and them now works for the manager
   await page.screenshot({ path: `${OUT}/20-after-walkthrough.png` }).catch(() => {});
@@ -175,30 +176,36 @@ await step("What's new pops up once for returning managers", async () => {
   const dlg = app.getByRole("dialog", { name: "What's new in Mordecai" });
   await dlg.waitFor({ timeout: 25000 });
   const dt = await dlg.innerText();
-  check(/You're on v1\.9\.0\. Here's everything since v1\.1\.0/.test(dt), "catches up on every version since the one last used");
+  check(/You're on v1\.10\.0\. Here's everything since v1\.1\.0/.test(dt), "catches up on every version since the one last used");
   const heads = await dlg.getByRole("heading", { level: 3 }).allInnerTexts();
-  check(heads.length === 8 && /v1\.9\.0/.test(heads[0]) && /v1\.8\.0/.test(heads[1]) && /v1\.7\.0/.test(heads[2]) && /v1\.6\.0/.test(heads[3]) && /v1\.5\.0/.test(heads[4]) && /v1\.4\.0/.test(heads[5]) && /v1\.3\.0/.test(heads[6]) && /v1\.2\.0/.test(heads[7]), `lists each missed version and none older (${heads.join(" | ")})`);
+  check(heads.length === 9 && /v1\.10\.0/.test(heads[0]) && /v1\.9\.0/.test(heads[1]) && /v1\.8\.0/.test(heads[2]) && /v1\.7\.0/.test(heads[3]) && /v1\.6\.0/.test(heads[4]) && /v1\.5\.0/.test(heads[5]) && /v1\.4\.0/.test(heads[6]) && /v1\.3\.0/.test(heads[7]) && /v1\.2\.0/.test(heads[8]), `lists each missed version and none older (${heads.join(" | ")})`);
   check(dt.indexOf("v1.4.0") < dt.indexOf("v1.3.0") && dt.indexOf("v1.3.0") < dt.indexOf("v1.2.0"), "newest first");
   check(await dlg.getByText("Loot boxes from Gestalt").isVisible() && (await dlg.getByText("Flex for every crawler").isVisible()), "features from each version");
   await dlg.getByRole("button", { name: "Back to the dungeon" }).click();
-  await waitFor(page, (st) => { const x = JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}"); return x.seenVersion === "1.9.0" && x.updatedFrom === "1.1.0" && /^\d{4}-\d{2}-\d{2}$/.test(x.updatedOn || ""); }, "version marked seen");
+  await waitFor(page, (st) => { const x = JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}"); return x.seenVersion === "1.10.0" && x.updatedFrom === "1.1.0" && /^\d{4}-\d{2}-\d{2}$/.test(x.updatedOn || ""); }, "version marked seen");
   check(true, "dismissing saves the version, and where you came from");
   await dlg.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   check(!(await app.getByRole("dialog").count()), "closed");
   const nav = app.getByRole("navigation", { name: "Main" });
   await nav.getByRole("link", { name: /Tactics, new features/ }).waitFor({ timeout: 10000 });
   check(await nav.getByRole("link", { name: /Crawlers, new features/ }).isVisible() && !(await nav.getByRole("link", { name: /Alliances, new features/ }).count()), "nav tags pages with new features, and only those");
-  check(/v1\.9\.0/.test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
+  check(/v1\.10\.0/.test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
-  check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.9.0").first().isVisible()), "from the footer: the current version");
-  await dlg.getByRole("button", { name: /^A name for each Skin/ }).click();
+  check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.10.0").first().isVisible()), "from the footer: the current version");
+  await dlg.getByRole("button", { name: /^New version notice/ }).click();
+  await dlg.waitFor({ state: "detached", timeout: 5000 });
+  await partyReady(app);
+  check(true, "update cards link to the feature (the new version notice is on every page, so the card goes to the first)");
+  await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
+  await dlg.waitFor();
+  await dlg.getByRole("button", { name: "Player's handbook" }).click();
   await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
-  check(true, "update cards link to the feature; reopens from the footer");
+  check(true, "reopens from the footer and leads to every version in the handbook");
   const vh = app.locator("section#versions");
   await vh.waitFor();
   const vt = await vh.innerText();
-  check(/you're on v1\.9\.0/i.test(vt) && ["v1.9.0", "v1.8.0", "v1.7.0", "v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"].every((v) => vt.includes(v)), "handbook lists every version");
+  check(/you're on v1\.10\.0/i.test(vt) && ["v1.10.0", "v1.9.0", "v1.8.0", "v1.7.0", "v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"].every((v) => vt.includes(v)), "handbook lists every version");
   await ctx.close();
   const again = await open("?variant=raw");
   await partyReady(again.app);
@@ -211,11 +218,75 @@ await step("What's new pops up once for returning managers", async () => {
   const ld = legacy.app.getByRole("dialog", { name: "What's new in Mordecai" });
   await ld.waitFor({ timeout: 25000 });
   const lt = await ld.innerText();
-  check(lt.includes("v1.9.0") && lt.includes("v1.4.0") && /since v1\.3\.0/.test(lt) && !lt.includes("v1.2.0"), "an old release name maps to its version");
+  check(lt.includes("v1.10.0") && lt.includes("v1.4.0") && /since v1\.3\.0/.test(lt) && !lt.includes("v1.2.0"), "an old release name maps to its version");
   await ld.getByRole("button", { name: "Back to the dungeon" }).click();
   await waitFor(legacy.page, (st) => JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}").updatedFrom === "1.3.0", "legacy update recorded");
   check(true, "update from 1.3.0 recorded");
   await legacy.ctx.close();
+});
+
+// The new version notice (src/lib/update-check.ts). The harness's stand-in GitHub answers the latest-release read.
+// Each page load restarts the harness clock at TEST_NOW, so a reload sets the time of the last check itself.
+const CHECK = "mordecai.latestRelease";
+const HOUR = 60 * 60 * 1000;
+const noticeFor = (app, v) => app.locator("p", { hasText: new RegExp(`v${v.replace(/\./g, "\\.")} is out\\.`) });
+const storage = (app) => app.locator("html");
+const lastCheck = async (app) => JSON.parse((await storage(app).evaluate((_, k) => localStorage.getItem(k), CHECK)) || "null");
+const checkedAt = (app, at, version) => storage(app).evaluate((_, [k, v]) => localStorage.setItem(k, v), [CHECK, JSON.stringify({ at, version })]);
+
+await step("New version notice: says when a newer version is out, until dismissed", async () => {
+  const { app, page, ctx, github } = await open("?variant=raw", { latestRelease: "v99.0.0" });
+  await partyReady(app);
+  const line = noticeFor(app, "99.0.0");
+  await line.waitFor({ timeout: 15000 });
+  const text = await line.innerText();
+  check(/^Mordecai v99\.0\.0 is out\. Whoever set up Mordecai for your organization can update it with the Update Mordecai icon on their computer\./.test(text), `worded for whoever set Mordecai up (${text})`);
+  const notes = line.getByRole("link", { name: /^Release notes/ });
+  check((await notes.getAttribute("href")) === "https://github.com/parthalon025/mordecai/releases/tag/v99.0.0" && (await notes.getAttribute("target")) === "_blank" && /noopener/.test((await notes.getAttribute("rel")) || ""), "links to that version's release notes, in a new tab");
+  check(!(await app.getByRole("dialog").count()), "a line on the page, not a pop-up");
+  check(github.requests === 1 && (await lastCheck(app))?.version === "99.0.0", `asked GitHub once and kept the answer (${github.requests} requests)`);
+  await shot(page, "update-notice");
+  await app.getByRole("button", { name: "Presenting" }).click();
+  await line.waitFor({ state: "detached", timeout: 5000 });
+  check(!(await line.count()), "hidden while Presenting");
+  await app.getByRole("button", { name: "Presenting" }).click();
+  await app.getByRole("button", { name: "Show private sections" }).click();
+  await line.waitFor({ timeout: 5000 });
+  check(await line.isVisible(), "back once Presenting is off");
+  await app.getByRole("button", { name: "Dismiss the notice about v99.0.0" }).click();
+  await line.waitFor({ state: "detached", timeout: 5000 });
+  check((await storage(app).evaluate(() => localStorage.getItem("mordecai.updateDismissed"))) === "99.0.0", "dismissing remembers the version");
+  // A check from an hour ago is reused: GitHub isn't asked, and the dismissed version stays away.
+  await checkedAt(app, TEST_NOW.getTime() - HOUR, "99.0.0");
+  await page.reload();
+  await partyReady(app);
+  await settled(page);
+  check(github.requests === 1 && !(await noticeFor(app, "99.0.0").count()), `a check from an hour ago is reused; the dismissed version stays away (${github.requests} requests)`);
+  // A day later it asks again, and a newer version shows though an older one was dismissed.
+  github.tag = "v99.1.0";
+  await checkedAt(app, TEST_NOW.getTime() - 25 * HOUR, "99.0.0");
+  await page.reload();
+  await partyReady(app);
+  await noticeFor(app, "99.1.0").waitFor({ timeout: 15000 });
+  check(github.requests === 2, `asks again a day later and shows the newer version (${github.requests} requests)`);
+  await ctx.close();
+});
+
+await step("New version notice: silent where the organization's Content Security Policy blocks GitHub", async () => {
+  // Copilot Managed Runtime's default policy. The browser refuses the request before the stand-in sees it.
+  const { app, page, ctx, github } = await open("?variant=raw", { latestRelease: "v99.0.0", csp: "connect-src 'self'" });
+  await partyReady(app);
+  await settled(page);
+  const last = await lastCheck(app);
+  check(github.requests === 0 && last && typeof last.at === "number" && last.version === null, `the request was refused and the failed check counts for the day (${github.requests} requests, ${JSON.stringify(last)})`);
+  check(!(await app.locator("p", { hasText: / is out\./ }).count()), "no notice");
+  check(!(await app.locator("[data-sonner-toast]").count()) && !(await app.getByRole("alert").count()), "no toast, no error and no policy banner");
+  // console-capture forwards the app's console to the host: prove the channel works, then that it carried nothing about GitHub.
+  await storage(app).evaluate(() => console.error("simulated probe: console capture works"));
+  await page.waitForFunction(() => window.__e2e.forwarded.some((m) => m.includes("simulated probe")), null, { timeout: 5000 });
+  const forwarded = (await state(page)).forwarded;
+  check(!forwarded.some((m) => /github/i.test(m)), `nothing about GitHub reaches the host's console capture (${forwarded.length} lines forwarded)`);
+  await ctx.close();
 });
 
 await step("Footer: get to know the creator", async () => {
