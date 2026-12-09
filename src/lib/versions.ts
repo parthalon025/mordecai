@@ -39,7 +39,7 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
-    version: "1.11.1",
+    version: "1.12.0",
     date: "2026-12-09",
     name: "A notice when a Skin is left out",
     summary: "When {product} leaves out one of your company's Skins, a line at the top of the page tells you.",

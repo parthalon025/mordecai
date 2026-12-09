@@ -177,7 +177,7 @@ await step("Skins: the picker lists only the company's allowed Skins, plus Plain
 
 await step("Skins: a Skin the company stops allowing falls back to the company default", async () => {
   // The Manager picked Dungeon earlier; the company file now allows only Plain, its default.
-  const settings = JSON.stringify({ introCompleted: "2026-10-01", company: MICROSOFT, seenVersion: "1.11.1", skin: "dungeon" });
+  const settings = JSON.stringify({ introCompleted: "2026-10-01", company: MICROSOFT, seenVersion: "1.12.0", skin: "dungeon" });
   const { app, page, ctx } = await open("?variant=raw", { files: { [SETTINGS]: settings }, sharePoint: { [KEY]: allowing(["plain"], "plain") } });
   await app.getByRole("heading", { name: "Org overview", level: 1 }).waitFor({ timeout: LOAD_MS });
   await settled(page);
