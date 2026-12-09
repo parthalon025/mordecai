@@ -56,7 +56,7 @@ export function localDay(iso: string): string {
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const weekday = (day: string) => WEEKDAY[new Date(`${day}T12:00:00`).getDay()] ?? "";
 
-/** "2 Legendary." with Dungeon's rarity names, "2 for several people." with plain ones (the Skin's rarityCount). */
+/** "2 Legendary." or "2 for several people.", as the Skin writes a count of its top rarity (its rarityCount). */
 function legendaryCount(n: number): string {
   const { rarities, rarityCount } = activeSkin().labels;
   return rarityCount.replace("{n}", String(n)).replace("{name}", rarities.legendary).replace("{lower}", rarities.legendary.toLowerCase());

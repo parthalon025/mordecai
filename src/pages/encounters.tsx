@@ -12,7 +12,7 @@ import { battleKitName } from "@/lib/boss-words";
 import { glossed, isPlainWord, labelWord, midWord } from "@/lib/skin";
 import type { Roster } from "@/lib/roster";
 
-/** The tab names in the Skin's words: "Boss Rooms (scenario voting)" and "Battle kit (meetings)" in Dungeon. */
+/** The tab names in the Skin's words, glossed where they are game words: "Boss Rooms (scenario voting)", "Battle kit (meetings)". */
 const tabLabel = (id: EncounterTabId) => (id === "boss" ? glossed("bossRoom", labelWord("bossRoom", true), "scenario voting") : battleKitName());
 
 function EncountersView({ roster }: { roster: Roster }) {

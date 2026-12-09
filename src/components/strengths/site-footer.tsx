@@ -72,7 +72,7 @@ function CreatorDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
           <p>
             {fill("Justin built {product} to help managers turn strengths reports into everyday leadership: better {duel:many,plain} and {battle:many,plain}, stronger partnerships and {party:many} where people do more of what they do best.")}
           </p>
-          {/* The games behind the Skin, from its flourishes: only with Dungeon extras on. */}
+          {/* The games behind the Skin, from its flourishes: only with the extras switch on. */}
           {lines && <p className="text-muted-foreground">{lines.story}</p>}
         </div>
         <div className="grid gap-2">
@@ -131,7 +131,7 @@ export function SiteFooter() {
           {lines && late && <span className="hidden text-xs text-muted-foreground md:inline">{lines.lateNight}</span>}
           <D20 />
           <SkinPicker />
-          {/* Dungeon extras switches a Skin's flourishes, so a Skin without them doesn't offer it. */}
+          {/* The extras switch turns a Skin's flourishes on and off, so a Skin without them doesn't offer it. */}
           {skin.flourishes && (
             <span className="flex items-center gap-2">
               <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label={fill("{DungeonExtras}")} />

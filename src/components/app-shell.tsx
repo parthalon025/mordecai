@@ -203,8 +203,8 @@ function Shell() {
 }
 
 /**
- * The app frame, once the company file has loaded, in the Manager's Skin (Dungeon until the company file
- * says otherwise, so the setup screen is Dungeon's). Guilds are worked out once here and shared with every page.
+ * The app frame, once the company file has loaded, in the Manager's Skin (the registry's start Skin until the
+ * company file says otherwise, so the setup screen is in the start Skin). Guilds are worked out once here and shared with every page.
  */
 export function AppShell() {
   useSettledSignal();

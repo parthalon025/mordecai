@@ -54,7 +54,7 @@ export function useLootActions() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ROSTER_KEY }),
   });
 
-  // The System's voice while Dungeon extras are on; plain words otherwise.
+  // The announcer's voice while the extras switch is on; plain words otherwise.
   const voice = () => useFun.getState().enabled;
   const claimed = (box: LootBox) => {
     decide.mutate({ id: box.id, claim: decided("claimed") });

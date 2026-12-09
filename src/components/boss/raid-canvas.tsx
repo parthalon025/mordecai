@@ -125,6 +125,7 @@ function Wide({ tree, lit, draw, idPrefix }: { tree: RaidTree; lit?: Set<string>
 
 function Stacked({ tree, lit, idPrefix }: { tree: RaidTree; lit?: Set<string>; idPrefix: string }) {
   const roots = useMemo(() => stackTree(tree), [tree]);
+  // wording-ok: a node's state ("plain": neither lit nor faint), not a Skin
   const state = (id: string): NodeState => (!lit || lit.size === 0 ? "plain" : lit.has(id) ? "lit" : "faint");
   return (
     <ul className="space-y-1.5 text-xs" aria-label={`${labelWord("raid")} tree branches`} aria-describedby={`${idPrefix}-help`}>

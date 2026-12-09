@@ -7,6 +7,11 @@
 // words, and no file may say another's). "except" lists the paths a rule skips. "case": true matches the word's
 // capitals exactly. "labels": true also checks a one-word string that starts with a capital ("Raid"), which the
 // id allow pattern would otherwise pass: there it reads as a label, while ids stay lower case ("raid").
+// It also checks that code names no Skin outside the Skin's own folder: a file outside src/lib/skins/ reaches the
+// Skins through the registry (src/lib/skins/index.ts) and the plain words (src/lib/skins/plain-words.ts), never a
+// Skin's folder, and holds no string that is a registered Skin's id (the registry's PLAIN, SKINS and START_SKIN,
+// and the company file's ids, name them); a Skin's folder reaches no other Skin's folder. A string that only looks
+// like an id (a ":plain" option) takes `// wording-ok: <reason>` too.
 // WORDING_ROOT scans another app folder instead of this one (tests/wording/check.test.mjs): the Skins come from
 // its registry (src/lib/skins/index.ts), or this repo's when it has none; company files always come from this repo.
 import fs from "node:fs";
@@ -25,6 +30,13 @@ const registry = [APP, REPO].map((d) => path.join(d, "src/lib/skins/index.ts")).
 const skins = skinWordFinder(await loadSkins(registry));
 /** The registered Skin whose folder holds this file, or null for any other file. */
 const folderOf = (rel) => skins.ids.find((id) => rel.startsWith(`src/lib/skins/${id}/`)) ?? null;
+const SKINS_DIR = "src/lib/skins/";
+/** The Skin folder (src/lib/skins/<id>/) an import from this file reaches, or null: the registry and the plain words are no Skin's. */
+const skinFolderImported = (rel, spec) => {
+  const to = spec.startsWith("@/") ? `src/${spec.slice(2)}` : spec.startsWith(".") ? path.posix.join(path.posix.dirname(rel), spec) : "";
+  const [, first] = to.match(/^src\/lib\/skins\/([^/]+)/) ?? [];
+  return first && !/^(index|plain-words)(\.ts)?$/.test(first) ? first : null;
+};
 const rules = cfg.rules.map((r) => {
   if (r.finder === "skins") return { ...r, findIn: (rel) => skins.foreignTo(folderOf(rel)) };
   const word = [r.word, r.names && principleNames(read(r.names))].filter(Boolean).join("|");
@@ -80,8 +92,20 @@ function scan(rel, text) {
   const lines = text.split("\n");
   const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const nouns = nounHelpersIn(sf);
+  const hit = (n, what) => {
+    const line = sf.getLineAndCharacterOfPosition(n.getStart()).line;
+    if (/wording-ok/.test(lines[line - 1] ?? "") || /wording-ok/.test(lines[line] ?? "")) return;
+    hits.push(`${rel}:${line + 1}  ${what}`);
+  };
+  const inSkins = rel.startsWith(SKINS_DIR);
   const visit = (n) => {
-    if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) return;
+    if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) {
+      const spec = n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier) ? n.moduleSpecifier.text : "";
+      const into = spec && skinFolderImported(rel, spec);
+      if (into && (!inSkins || (folderOf(rel) !== null && folderOf(rel) !== into)))
+        hit(n, `"${spec}" -> a Skin's folder: reach the Skins through the registry (@/lib/skins) or the plain words (@/lib/skins/plain-words)`);
+      return;
+    }
     const k = n.kind, S = ts.SyntaxKind;
     if (k === S.StringLiteral || k === S.NoSubstitutionTemplateLiteral || k === S.TemplateHead || k === S.TemplateMiddle || k === S.TemplateTail || k === S.JsxText) {
       // Skip property keys, type positions and className-ish attributes.
@@ -100,11 +124,9 @@ function scan(rel, text) {
           if (r.except?.some((dir) => rel.startsWith(dir))) continue;
           const find = r.findIn(rel);
           const m = find(s) || (r.labels && label ? find(label) : "");
-          if (!m) continue;
-          const line = sf.getLineAndCharacterOfPosition(n.getStart()).line;
-          if (/wording-ok/.test(lines[line - 1] ?? "") || /wording-ok/.test(lines[line] ?? "")) continue;
-          hits.push(`${rel}:${line + 1}  "${m}" -> use ${r.use}   | ${(n.text ?? "").trim().slice(0, 90)}`);
+          if (m) hit(n, `"${m}" -> use ${r.use}   | ${(n.text ?? "").trim().slice(0, 90)}`);
         }
+        if (!inSkins && skins.ids.includes(raw)) hit(n, `"${raw}" -> a Skin's id: name it through the registry (PLAIN, SKINS, START_SKIN in @/lib/skins) or the company file`);
       }
     }
     ts.forEachChild(n, visit);
@@ -119,5 +141,5 @@ for (const f of files) {
   if (cfg.skipFiles.some((s) => rel.includes(s))) continue;
   hits.push(...scan(rel, fs.readFileSync(f, "utf8")));
 }
-if (hits.length) { console.log(`Wording check: ${hits.length} banned word(s) in UI strings\n` + hits.join("\n")); process.exit(1); }
+if (hits.length) { console.log(`Wording check: ${hits.length} banned word(s) in UI strings or Skin(s) named outside their folders\n` + hits.join("\n")); process.exit(1); }
 console.log(`Wording check: ok (${files.length} files)`);

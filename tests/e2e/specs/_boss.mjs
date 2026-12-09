@@ -6,12 +6,9 @@ export const V1 = V2.map((b, i) => (i === 0 ? ["Restorative", "Communication", "
 export const MOSTS = ["A", "A", "A", "A", "B", "B", "C", "D"];
 export const vote = (page, voter, picks, why, want, most) => page.evaluate(([v, p, w, wl, m]) => window.__e2e.vote(v, p, w, wl, m), [voter, picks, why, want, most]);
 
-// The Boss Rooms specs run under both Skins (run.mjs: a spec that exports `skins` runs once per Skin).
-export const skins = ["dungeon", "plain"];
-
 /**
- * What the Boss Rooms screens say, per Skin: literal sentences, with the words from the Skin word lists
- * (src/lib/skins/dungeon.ts and plain-words.ts). Everything else a spec looks for is the same in both.
+ * What the Boss Rooms screens say, per Skin id: literal sentences, with the words from the Skins' word lists
+ * (src/lib/skins/dungeon/index.ts and plain-words.ts). Everything else a spec looks for is the same in each.
  */
 const SAYS = {
   dungeon: {
@@ -60,3 +57,6 @@ const SAYS = {
 };
 /** The table for the Skin this run is on (`skin` from the run's api). */
 export const says = (skin) => SAYS[skin];
+
+// The Boss Rooms specs run on every Skin this table gives words for (run.mjs: a spec that exports `skins` runs once per Skin).
+export const skins = Object.keys(SAYS);

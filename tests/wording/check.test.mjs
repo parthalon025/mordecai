@@ -196,6 +196,36 @@ r = run({ ...CASTLE, "src/lib/anything.ts": 'export const t = "We keep every not
 ok(r.code === 0, `its capital-only word in its ordinary sense passes (${r.out.trim()})`);
 r = run({ ...CASTLE, "src/lib/skins/castle/lines.ts": 'export const l = "The Raid starts at the moat.";\n' });
 ok(r.code === 1 && r.out.includes('"Raid"') && !r.out.includes('"moat"'), `another Skin's word in the new Skin's folder is flagged, its own isn't (${r.out.trim()})`);
+r = run({ ...CASTLE, "src/lib/anything.ts": 'export const start = "castle";\n' });
+ok(r.code === 1 && r.out.includes('"castle"'), `the new Skin's id outside its folder is flagged (${r.out.trim()})`);
+
+// Code outside src/lib/skins/ names no Skin: it reaches the Skins through the registry and the plain words, never
+// a Skin's folder, and holds no Skin's id. A Skin's folder holds its own id, and reaches no other Skin's folder.
+for (const [text, what] of [
+  ['import { skin } from "@/lib/skins/dungeon";', "@/lib/skins/dungeon"],
+  ['import { DUNGEON_FLOURISHES } from "./skins/dungeon/flourishes";', "./skins/dungeon/flourishes"],
+  ['export { skin } from "@/lib/skins/plain";', "@/lib/skins/plain"],
+  ['export const s = builtInSkin("plain");', '"plain"'],
+  ['export const on = (id: string) => id === "dungeon";', '"dungeon"'],
+]) {
+  r = run({ "src/lib/anything.ts": `${text}\n` });
+  ok(r.code === 1 && r.out.includes(what), `${what} outside the Skins' folders is flagged (${r.out.trim()})`);
+}
+r = run({ "src/lib/skins/dungeon/more.ts": 'import { skin } from "../plain";\nexport const s = skin;\n' });
+ok(r.code === 1 && r.out.includes("../plain"), `a Skin's folder reaching another Skin's folder is flagged (${r.out.trim()})`);
+r = run({
+  "src/lib/anything.ts": [
+    'import { PLAIN, SKINS } from "@/lib/skins";',
+    'import { PLAIN_WORDS } from "@/lib/skins/plain-words";',
+    'export type State = "plain" | "lit";',
+    "// wording-ok: the \":plain\" placeholder option, not a Skin",
+    'export const glossed = (opts: string[]) => opts.includes("plain");',
+    "export const all = [PLAIN, SKINS, PLAIN_WORDS];",
+    "",
+  ].join("\n"),
+  "src/lib/skins/dungeon/more.ts": 'import { PLAIN_WORDS } from "../plain-words";\nexport const id = "dungeon";\nexport const w = PLAIN_WORDS;\n',
+});
+ok(r.code === 0, `the registry, the plain words, a type, a marked string and a Skin's own id in its folder pass (${r.out.trim()})`);
 // A wording-ok comment waives a book name like any other dungeon word (it's a reasoned exception, in the line above).
 r = run({ "src/lib/anything.ts": '// wording-ok: contract text for Copilot\nexport const t = "Mordecai fills every placeholder.";\n' });
 ok(r.code === 0, `wording-ok waives a book name like any dungeon word (${r.out.trim()})`);

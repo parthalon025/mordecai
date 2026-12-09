@@ -18,8 +18,8 @@ import { fill, productName } from "@/lib/skin";
 import { useSkin } from "@/components/strengths/skin-frame";
 import { useExtraLines } from "@/lib/fun";
 
-// The handbook: one picture of how CliftonStrengths, Microsoft's
-// leadership principles and the dungeon fit together. Everything here is
+// The handbook: one picture of how CliftonStrengths, the company's
+// leadership principles and the Skin's game layer fit together. Everything here is
 // generated from the same lists the rest of the app uses, so it can't drift.
 
 /** The same rulebook as plain text, for Gestalt's instructions or knowledge. */

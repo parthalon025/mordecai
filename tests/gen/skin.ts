@@ -39,8 +39,9 @@ ok(new Set(ids).size === ids.length, `every Skin has its own id (${ids.join(", "
 ok(new Set(SKINS.map((s) => s.name)).size === SKINS.length, "and its own name");
 for (const s of SKINS) ok(builtInSkin(s.id) === s, `builtInSkin finds ${s.id}`);
 ok(builtInSkin("castle") === undefined, "builtInSkin finds no Skin the registry doesn't list");
-// The built-in Skins today, as literals: Dungeon first, then Plain; the app starts on Dungeon.
-eq(ids.join(", "), "dungeon, plain", "the registered Skins, in order");
+// The built-in Skins this suite's literals are about: Dungeon, before Plain, and the app starts on Dungeon. A Skin
+// added to the registry changes none of this: it is checked by conformance below, with no line here.
+eq(ids.filter((id) => id === "dungeon" || id === "plain").join(", "), "dungeon, plain", "Dungeon and Plain are registered, in that order");
 eq(`${START_SKIN.id} ${PLAIN_ROLE.id}`, "dungeon plain", "the start Skin and the plain Skin");
 
 /* ---------- Conformance: every registered Skin gives everything the app asks of a Skin ---------- */

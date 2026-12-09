@@ -6,7 +6,7 @@ import type { QuestDraft } from "@/lib/store";
 import { fill } from "@/lib/skin";
 
 // What claiming or tossing a Loot box does, and the note shown with it: the
-// System's voice while Dungeon extras are on, plain words otherwise. The
+// announcer's voice while the extras switch is on, plain words otherwise. The
 // useLootActions hook carries out the step (navigation, saves, toasts).
 
 export interface LootNote {

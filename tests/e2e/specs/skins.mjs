@@ -29,7 +29,7 @@ const RULEBOOK = "/Team Strengths Tracker/mordecai-rulebook.md";
 // which the default settings record.
 const MICROSOFT = { site: "https://microsoft.sharepoint.com/sites/mordecai", path: "/Shared Documents/microsoft.company.json" };
 const KEY = `${MICROSOFT.site}|${MICROSOFT.path}`;
-// The words each Skin gives the navigation (src/lib/skins/dungeon.ts and plain-words.ts; Tactics is no glossary term).
+// The words each Skin gives the navigation (src/lib/skins/dungeon/index.ts and plain-words.ts; Tactics is no glossary term).
 const DUNGEON_NAV = ["Party", "Guilds", "Crawlers", "Alliances", "Tactics", "Encounters"];
 const PLAIN_NAV = ["Org", "Groups", "People", "Partnerships", "Tactics", "Group exercises"];
 // The look: the app's dark tokens for Dungeon, its light ones for Plain (src/index.css).

@@ -3,7 +3,7 @@ import { useAppShortcut } from "@/components/shortcut-provider";
 import { achieve, useFun } from "@/lib/fun";
 import { fill } from "@/lib/skin";
 
-/** The secret code: Alt+Shift+D ("D for dungeon"). */
+/** The secret code for the extras' easter egg: Alt+Shift+D. */
 export const SECRET_SHORTCUT = "alt+shift+d";
 
 export function useSecretCode() {

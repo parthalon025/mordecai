@@ -41,7 +41,7 @@ const RELEASE_TEXT: Release[] = [
     version: "1.9.0",
     date: "2026-12-08",
     name: "Plain's own name",
-    // A getter, so Plain names the product in its own words and no other Skin says its words in Plain's note.
+    // A getter, so the note names the plain Skin's product as the registry gives it when the note is read.
     get summary() {
       return `Plain gives the app its own name: ${PLAIN.product}.`;
     },

@@ -237,7 +237,7 @@ export function campaign(p: Person, id: PathId): Floor[] {
 
 /**
  * "90-day campaign" ("90-day campaigns" with many), or the Skin's word alone when it already says how
- * long it runs (Plain's "90-day plan").
+ * long it runs (the plain word, "90-day plan").
  */
 export function campaignName(opts: { many?: boolean } = {}, skin: Skin = activeSkin()): string {
   const w = word("campaign", { many: opts.many, lower: true }, skin);

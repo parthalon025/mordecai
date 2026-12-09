@@ -14,7 +14,7 @@ export const COMPANY_FORMAT = "<product>.company/1";
 
 export interface CompanyFile {
   format: typeof COMPANY_FORMAT;
-  /** The Skin ids the company's Managers may pick from; Plain is always allowed as well. */
+  /** The Skin ids the company's Managers may pick from; the plain Skin is always allowed as well. */
   allowedSkins: string[];
   /** The Skin a Manager starts with. */
   defaultSkin: string;
@@ -246,7 +246,7 @@ export function readCompanyFile(raw: unknown): CompanyFileRead {
   });
   const skin = raw.defaultSkin;
   if (typeof skin === "string" && skin.trim() && skin !== PLAIN.id && !skins.includes(skin))
-    c.add(`The default Skin "${skin}" isn't one of "allowedSkins". Plain is always allowed too.`);
+    c.add(`The default Skin "${skin}" isn't one of "allowedSkins". ${PLAIN.name} is always allowed too.`);
   if (raw.model === undefined) c.add('The company file is missing "model".');
   else if (!isObj(raw.model)) c.add('"model" of the company file should be a JSON object.');
   else checkModel(c, raw.model);
