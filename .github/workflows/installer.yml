@@ -1,13 +1,14 @@
 name: Installer download
 
-# Keeps Get-Mordecai.cmd on the "installer" release, so the README can link to a file the browser
-# downloads (a link to the file in the repository only shows its text). The file itself fetches the
-# latest Mordecai from main each time it runs, so it only needs publishing again when it changes.
+# Keeps Get-Mordecai.cmd and Uninstall-Mordecai.cmd on the "installer" release, so INSTALL.md can link
+# to files the browser downloads (a link to a file in the repository only shows its text).
+# Get-Mordecai.cmd fetches the newest Mordecai release each time it runs (release.yml cuts them), so
+# these only need publishing again when they change.
 
 on:
   push:
     branches: [main]
-    paths: [Get-Mordecai.cmd, .github/workflows/installer.yml]
+    paths: [Get-Mordecai.cmd, Uninstall-Mordecai.cmd, .github/workflows/installer.yml]
   workflow_dispatch:
 
 permissions:
@@ -15,18 +16,20 @@ permissions:
 
 jobs:
   publish:
-    name: Publish Get-Mordecai.cmd
+    name: Publish the Windows download files
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5   # .gitattributes gives the .cmd its Windows line endings here
+      - uses: actions/checkout@v5   # .gitattributes gives the .cmd files their Windows line endings here
 
-      - name: Put it on the installer release
+      - name: Put them on the installer release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view installer >/dev/null 2>&1; then
-            gh release create installer --title "Mordecai installer" --latest=false \
-              --notes "Windows: download Get-Mordecai.cmd and double-click it. Mac and the full guide: see INSTALL.md."
+          NOTES="Windows: download Get-Mordecai.cmd and double-click it to install or update Mordecai. To remove it, download Uninstall-Mordecai.cmd and double-click it. Mac and the full guide: see INSTALL.md."
+          if gh release view installer >/dev/null 2>&1; then
+            gh release edit installer --notes "$NOTES"
+          else
+            gh release create installer --title "Mordecai installer" --latest=false --notes "$NOTES"
           fi
-          gh release upload installer Get-Mordecai.cmd --clobber
+          gh release upload installer Get-Mordecai.cmd Uninstall-Mordecai.cmd --clobber

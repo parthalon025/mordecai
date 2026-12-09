@@ -1,8 +1,11 @@
-# Windows: downloads the latest Mordecai and starts its installer. Get-Mordecai.cmd runs this, or paste
-# this line into PowerShell:
+# Windows: downloads the newest Mordecai release and starts its installer. Get-Mordecai.cmd runs this,
+# or paste this line into PowerShell:
 #   irm https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.ps1 | iex
 # First run: puts Mordecai in a Mordecai folder in your user folder. Later runs: update that folder,
 # keeping what makes the app yours (ms.config.json, generated, the Git history), then publish.
+# Which Mordecai: the newest release, tagged v<version> (such as v1.8.0). Before the first release
+# exists, or when GitHub doesn't answer, the branch the installer recorded (main). MORDECAI_BRANCH set
+# by hand (for testing) always downloads that branch.
 # Keep this file plain ASCII: Windows PowerShell 5.1 misreads other characters in a file without a BOM.
 
 $ErrorActionPreference = 'Stop'
@@ -23,12 +26,36 @@ $Dest = $env:MORDECAI_DIR; if (-not $Dest) { $Dest = Read-Setting 'app-dir' }
 # Not Documents: that is often kept in OneDrive, which would sync thousands of build files.
 if (-not $Dest -or -not (Test-Path $Dest)) { $Dest = Join-Path $env:USERPROFILE 'Mordecai' }
 
+# The newest release's tag, such as v1.8.0, or '' when there is none or GitHub didn't answer. GitHub's
+# releases/latest page sends you on to the newest release, so its tag is read from where that lands,
+# with none of the hourly limit GitHub puts on lookups. check-update-windows.ps1 and Get-Mordecai.cmd
+# follow the same rule.
+function Get-LatestRelease([string]$repo) {
+  try {
+    $request = [Net.WebRequest]::Create("https://github.com/$repo/releases/latest")
+    $request.Method = 'HEAD'
+    $request.Timeout = 30000
+    $response = $request.GetResponse()
+    try { $url = $response.ResponseUri.AbsoluteUri } finally { $response.Close() }
+    $m = [regex]::Match($url, '/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+)$')
+    if ($m.Success) { return $m.Groups[1].Value }
+  } catch { }
+  return ''
+}
+$Tag = if ($env:MORDECAI_BRANCH) { '' } else { Get-LatestRelease $Repo }
+
 $work = Join-Path ([IO.Path]::GetTempPath()) ('mordecai-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
-  Write-Host 'Downloading the latest Mordecai...'
+  if ($Tag) {
+    Write-Host "Downloading Mordecai $($Tag.Substring(1))..."
+    $url = "https://github.com/$Repo/archive/refs/tags/$Tag.zip"
+  } else {
+    Write-Host 'Downloading the latest Mordecai...'
+    $url = "https://github.com/$Repo/archive/refs/heads/$Branch.zip"
+  }
   $zip = Join-Path $work 'mordecai.zip'
-  Invoke-WebRequest -Uri "https://github.com/$Repo/archive/refs/heads/$Branch.zip" -OutFile $zip -UseBasicParsing
+  Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
   Expand-Archive -Path $zip -DestinationPath (Join-Path $work 'x')
   $src = (Get-ChildItem -Path (Join-Path $work 'x') -Directory | Select-Object -First 1).FullName
 

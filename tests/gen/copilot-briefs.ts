@@ -8,7 +8,7 @@ import { importRaid, exportRaid, commitImport, roomFromTree } from "@/lib/raid-t
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
-const root = process.cwd().replace(/tests[\\/]gen[\\/]?$/, "").replaceAll("\\", "/").replace(/([^/])$/, "$1/");
+const root = process.cwd().replace(/tests[\\/]gen[\\/]?$/, ""); // either separator: Windows runs the gate too
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /* ---------- Brief text matches the contract files ---------- */

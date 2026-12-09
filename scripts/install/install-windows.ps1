@@ -16,6 +16,8 @@ $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
 $Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')
 $Title = 'Mordecai setup'
 $Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
+# Updates download the newest release; this branch is where the updater script comes from, and what
+# they download before the first release exists.
 $Branch = if ($env:MORDECAI_BRANCH) { $env:MORDECAI_BRANCH } else { 'main' }
 $AppVersion = ''
 if (Test-Path 'src\lib\versions.ts') {
@@ -288,10 +290,13 @@ function Write-Setting([string]$name, [string]$value) {
   [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
 }
 
-# Writes the Update Mordecai icons and, if wanted, the weekly check. A problem here never undoes the publish.
+# Writes the Update and Uninstall Mordecai icons and, if wanted, the weekly check. A problem here never
+# undoes the publish.
 function Set-Updates {
   try {
     New-Item -ItemType Directory -Force -Path $Tools | Out-Null
+    # The version in this folder's versions.ts: exactly what was downloaded (a release's tag names the
+    # same version), so the weekly check compares like with like.
     Write-Setting 'installed-version' $AppVersion
     Write-Setting 'app-dir' $AppDir
     Write-Setting 'repo' $Repo
@@ -308,14 +313,24 @@ function Set-Updates {
       'pause')
     [IO.File]::WriteAllText($updater, (($lines -join "`r`n") + "`r`n"), (New-Object Text.ASCIIEncoding))
 
+    # A copy of the app's own uninstaller, so it still works after the app folder is gone. It runs from
+    # a temporary copy of itself, so it can remove the folder it's in.
+    $uninstaller = Join-Path $Tools 'Uninstall Mordecai.cmd'
+    Copy-Item -LiteralPath (Join-Path $AppDir 'Uninstall-Mordecai.cmd') -Destination $uninstaller -Force -ErrorAction Stop
+
     $shell = New-Object -ComObject WScript.Shell
+    $icons = @(
+      @{ Name = 'Update Mordecai'; Target = $updater; Description = 'Download the newest Mordecai and publish it' },
+      @{ Name = 'Uninstall Mordecai'; Target = $uninstaller; Description = 'Remove Mordecai from this computer' })
     foreach ($folder in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
       if (-not $folder) { continue }
-      $lnk = $shell.CreateShortcut((Join-Path $folder 'Update Mordecai.lnk'))
-      $lnk.TargetPath = $updater
-      $lnk.WorkingDirectory = $Tools
-      $lnk.Description = 'Download the newest Mordecai and publish it'
-      $lnk.Save()
+      foreach ($icon in $icons) {
+        $lnk = $shell.CreateShortcut((Join-Path $folder "$($icon.Name).lnk"))
+        $lnk.TargetPath = $icon.Target
+        $lnk.WorkingDirectory = $Tools
+        $lnk.Description = $icon.Description
+        $lnk.Save()
+      }
     }
 
     if (-not (Test-Path (Join-Path $Tools 'check-updates'))) {
@@ -345,7 +360,7 @@ function Read-Setting([string]$name) {
 
 Write-Step 'Setting up updates'
 if (-not (Set-Updates)) {
-  Show-Info "Mordecai is published, but the Update Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
+  Show-Info "Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
 }
 
 # ---- 8. Sharing ----
@@ -382,7 +397,7 @@ $v = if ($AppVersion) { " $AppVersion" } else { '' }
 $done = if ($Update) { "Mordecai$v is published. Everyone who uses it gets this version the next time they open it." } else { 'Mordecai is published.' }
 if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
 $done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
-  "`r`n`r`nTo update later, double-click Update Mordecai on your desktop or in the Start menu." +
+  "`r`n`r`nTo update later, double-click Update Mordecai on your desktop or in the Start menu. Uninstall Mordecai, next to it, removes Mordecai from this computer." +
   "`r`n`r`nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon."
 if (Confirm-Step $done 'Open Mordecai') {
   if ($url) { Start-Process $url } else { & $Ms app play }
