@@ -71,7 +71,9 @@ jobs:
             echo "::notice::$SHA isn't on main. Nothing to release."; exit 0
           fi
           if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
-            echo "::notice::v$VERSION is already released."; exit 0
+            # Released already: only the download package may still need attaching (the step at the end).
+            echo "::notice::v$VERSION is already released."
+            echo "released=$VERSION" >> "$GITHUB_OUTPUT"; exit 0
           fi
           NEWEST="$(git tag -l 'v*' | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1 || true)"
           if [ -n "$NEWEST" ] && [ "$(printf '%s\n%s\n' "${NEWEST#v}" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
@@ -113,6 +115,8 @@ jobs:
               "$GITHUB_REPOSITORY"
             printf -- '- **Mac:** paste this into Terminal and press Return:\n  `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install/get-mordecai.sh)"`\n' \
               "$GITHUB_REPOSITORY"
+            printf -- '- **Or unzip it:** download [Mordecai.zip](https://github.com/%s/releases/download/v%s/Mordecai.zip), unzip it, and double-click `Install-Mordecai.cmd` (Windows) or `Install-Mordecai.command` (Mac) in the folder.\n' \
+              "$GITHUB_REPOSITORY" "$VERSION"
             printf '\nThe installer always installs the newest release, and running it again updates Mordecai. '
             printf '[INSTALL.md](https://github.com/%s/blob/v%s/INSTALL.md) has the full guide, other ways to install, and what your IT admin needs to turn on first.\n' \
               "$GITHUB_REPOSITORY" "$VERSION"
@@ -122,3 +126,25 @@ jobs:
             gh release view "v$VERSION" >/dev/null && exit 0
             exit 1
           fi
+
+      # Mordecai.zip on every release: the whole release in a folder named Mordecai-<version>, to unzip
+      # and double-click the installer in. Its name never changes, so
+      # releases/latest/download/Mordecai.zip always downloads the newest one (INSTALL.md links it).
+      # The contents are the tag's files, the same as GitHub's Source code (zip). A release made before
+      # this step existed gets its package the next time this workflow runs.
+      - name: Attach the download package
+        if: steps.version.outputs.version != '' || steps.version.outputs.released != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version || steps.version.outputs.released }}
+        run: |
+          if gh release view "v$VERSION" --json assets --jq '.assets[].name' | grep -qx 'Mordecai.zip'; then
+            echo "::notice::v$VERSION already has Mordecai.zip."; exit 0
+          fi
+          git fetch -q --tags origin
+          ZIP="$RUNNER_TEMP/Mordecai.zip"
+          git archive --format=zip --prefix="Mordecai-$VERSION/" -o "$ZIP" "v$VERSION"
+          # Both double-click installers must be at the top of the folder, the Mac one executable.
+          unzip -l "$ZIP" | grep -q " Mordecai-$VERSION/Install-Mordecai.cmd$" || { echo "::error::Mordecai.zip has no Install-Mordecai.cmd."; exit 1; }
+          zipinfo "$ZIP" "Mordecai-$VERSION/Install-Mordecai.command" | grep -q '^-rwxr-xr-x' || { echo "::error::Install-Mordecai.command isn't executable in Mordecai.zip."; exit 1; }
+          gh release upload "v$VERSION" "$ZIP" --clobber
