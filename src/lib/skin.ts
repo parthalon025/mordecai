@@ -9,6 +9,7 @@ import { follow } from "@/lib/follow";
 import type { IconName } from "@/lib/skin-icons";
 import { SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
+import { capitalize } from "@/lib/text";
 
 // The Skin: the fiction a Manager sees, as data. A Skin gives its word for
 // every glossary term, the labels screens show for fixed sets (Paths, rapport,
@@ -434,7 +435,7 @@ function fillText(text: string, skin: Skin, strict = true): string {
 /** "a crawler", "an org"; with `capital`, "A crawler", "An org" to start a sentence. */
 export function withArticle(text: string, capital = false): string {
   const article = /^[aeiou]/i.test(text) ? "an" : "a";
-  return `${capital ? article.charAt(0).toUpperCase() + article.slice(1) : article} ${text}`;
+  return `${capital ? capitalize(article) : article} ${text}`;
 }
 
 /** Every string in a list or record of prose, filled in (see fill). */

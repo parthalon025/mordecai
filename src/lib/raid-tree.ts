@@ -1,3 +1,4 @@
+import { capitalize } from "./text";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { CATEGORY_IDS, CATEGORY_LABEL } from "@/lib/boss-content";
 import { fromSkin, labelWord, midWord, productName } from "@/lib/skin";
@@ -97,7 +98,7 @@ export function readablePath(root: unknown, path: string): string {
   const m = path.match(/^(\w+)(?:\[(\d+)\])?(?:\.(\w+))?/);
   if (!m) return path || "The file";
   const [, key, idx, field] = m;
-  const name = (k: string | undefined) => (k ? (FIELD_NAME[k] ?? k[0]!.toUpperCase() + k.slice(1)) : "");
+  const name = (k: string | undefined) => (k ? (FIELD_NAME[k] ?? capitalize(k)) : "");
   if (idx === undefined) return field ? `${name(key)}: ${name(field)}` : name(key);
   const list = (root as Record<string, unknown> | null)?.[key!];
   const id = Array.isArray(list) ? (list[Number(idx)] as { id?: unknown } | undefined)?.id : undefined;

@@ -6,7 +6,7 @@ import { PRACTICES, principleNames } from "@/lib/practices";
 import { expectationsFrame } from "@/lib/leadership";
 import { DOMAINS } from "@/lib/roster";
 import { activeSkin, fillAll, skinFlourishes } from "@/lib/skin";
-import { countWord, listOf } from "@/lib/text";
+import { countWord, listOf, capitalize } from "@/lib/text";
 
 // The handbook's content, shared by the handbook page and Gestalt's
 // rulebook so the two can never say different things. The company's optional
@@ -175,7 +175,7 @@ const terms = (): Term[] => [
       // "create clarity, generate energy or deliver success"; null when there are too many to name.
       const every = principleNames("or");
       return every
-        ? `${every.charAt(0).toUpperCase()}${every.slice(1)}: the one their practices add up to most.`
+        ? `${capitalize(every)}: the one their practices add up to most.`
         : `The one of the ${COMPANY_MODEL.principles.length} principles their practices add up to most.`;
     },
     where: "{Crawler:many}, {Party} and {Alliance:many}",
@@ -232,7 +232,7 @@ export function ruleStack(): { game: string; original: string; items: string[]; 
   const cv = COMPANY_MODEL.cultureAndValues;
   // The first Manager expectation is where the Manager models the culture (at Microsoft, Model).
   const first = COMPANY_MODEL.managerExpectations?.[0]?.label;
-  const where = (rest: string) => (first ? `${first}, ${rest}` : rest.charAt(0).toUpperCase() + rest.slice(1));
+  const where = (rest: string) => (first ? `${first}, ${rest}` : capitalize(rest));
   return [
     ...(cv?.culture?.length ? [{ game: stack.culture.game, original: stack.culture.plain, items: cv.culture, where: where("and the decision check's lenses") }] : []),
     ...(cv?.values?.length ? [{ game: stack.values.game, original: stack.values.plain, items: cv.values, where: where("feedback and friction") }] : []),

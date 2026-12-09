@@ -1,3 +1,4 @@
+import { capitalize } from "./text";
 import { THEME_DOMAIN, firstName, type Domain, type Person } from "@/lib/roster";
 import { weight } from "@/lib/playbook";
 import { fillAll, fromSkin } from "@/lib/skin";
@@ -143,7 +144,6 @@ const TOGETHER: Record<string, string> = {
 // Thinking comes before people, people before influence, influence before delivery.
 const FLOW: Domain[] = ["Strategic Thinking", "Relationship Building", "Influencing", "Executing"];
 
-const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 const domainKey = (a: Domain, b: Domain) => [a, b].sort().join("+");
 const withWho = (use: string, who: string) => use.replace("{who}", who);
 const dropCan = (risk: string) => (/^can't\b/.test(risk) ? risk : risk.replace(/^can /, ""));
@@ -167,12 +167,12 @@ export function synergyOf(a: string, b: string): { best: string; watch: string; 
   const [x, y] = ordered(a, b);
   const fx = THEME_FRAGMENTS[x]!;
   const fy = THEME_FRAGMENTS[y]!;
-  const use = `${cap(withWho(fx.use, "them"))}, then ${withWho(fy.use, "them")}.`;
+  const use = `${capitalize(withWho(fx.use, "them"))}, then ${withWho(fy.use, "them")}.`;
   const c = CURATED[key(a, b)];
   if (c) return { ...c, use, curated: true };
   const dp = DOMAIN_PAIR[domainKey(da, db)]!;
   return {
-    best: `${cap(fx.brings)}, with ${fy.brings}. ${dp.best}`,
+    best: `${capitalize(fx.brings)}, with ${fy.brings}. ${dp.best}`,
     watch: `Under pressure they ${fx.risk} and ${dropCan(fy.risk)}.`,
     use,
     curated: false,
@@ -241,7 +241,7 @@ export function comboOf(p: Person, q: Person): Combo | null {
         partners: { theme: y.theme, rank: y.rank },
         best: `${n1} brings ${f1.brings}; ${n2} brings ${f2.brings}. ${TOGETHER[domainKey(dx, dy)]!}`,
         watch: `${n1} ${f1.risk}, and ${n2} ${f2.risk}.`,
-        use: `${cap(withWho(f1.use, n1))}, then ${withWho(f2.use, n2)}.`,
+        use: `${capitalize(withWho(f1.use, n1))}, then ${withWho(f2.use, n2)}.`,
         score,
       };
     }

@@ -1,3 +1,4 @@
+import { capitalize } from "@/lib/text";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, CircleAlert, Lock, Pencil, Plus, Save, Trash2, TriangleAlert } from "lucide-react";
@@ -243,7 +244,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
                 <NativeSelect id={`raid-inject-${i}-purpose`} value={x.purpose} disabled={locked} onChange={(e) => setDraft({ ...draft, injects: draft.injects.map((y, k) => (k === i ? { ...y, purpose: e.target.value as InjectPurpose } : y)) })}>
                   {INJECT_PURPOSES.map((p) => (
                     <NativeSelectOption key={p} value={p}>
-                      {p[0]!.toUpperCase() + p.slice(1)}
+                      {capitalize(p)}
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>

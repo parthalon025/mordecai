@@ -7,7 +7,7 @@ import { COMPANY_MODEL, circleShortNames, circlesOfImpact, fromModel, performanc
 import { naturalPractices } from "@/lib/practices";
 import { circleName, pathById, pathName, type PathId } from "@/lib/paths";
 import { FIT_TOP, isNatural } from "@/lib/ranks";
-import { countWord } from "@/lib/text";
+import { countWord, capitalize } from "@/lib/text";
 
 // Leadership layer for managers: the company's Manager expectations (at
 // Microsoft, Model · Coach · Care), its leadership principles, the circles of
@@ -337,7 +337,7 @@ export function prepWords(p: Person): PrepWords | null {
     emailTitle: `Email yourself the ${title} for ${firstName(p.name)}`,
     emailSubject: `${title}: ${p.name}`,
     emailHeading: `${title} · ${p.name}`,
-    emailSubtitle: circles ? circles.charAt(0).toUpperCase() + circles.slice(1) : "Prompts and questions",
+    emailSubtitle: circles ? capitalize(circles) : "Prompts and questions",
     footer: `Use alongside their own ${perf.name}. These prompts help you find evidence and ask good questions; they don't rate anyone.${
       n ? " Recognition counts are private and stay out of the email." : ""
     }`,

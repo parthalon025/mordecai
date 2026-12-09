@@ -8,7 +8,7 @@ import { DOMAINS, THEME_DOMAIN, type Domain } from "@/lib/roster";
 import { MERGE, legacyPlan, walk, type RaidTree } from "@/lib/raid-tree";
 import { APPROACH_IDS, type ApproachId } from "@/lib/boss-types";
 import type { RawResponse, ReactionSet, Room, Session, SessionStatus, VoteWindow } from "@/lib/boss-types";
-import { plural } from "@/lib/text";
+import { plural, capitalize } from "@/lib/text";
 import { activeSkin, labelWord, lowerWord, midWord, productName, termCount } from "@/lib/skin";
 
 /** The window votes go into right now, if a vote is open. */
@@ -464,7 +464,7 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
   const controls = st !== "closed" && st !== "review";
   const raidControls = revealed && isRaid;
   const contingency = s.tree
-    ? s.tree.injects.map((x) => ({ id: x.id, label: x.purpose[0]!.toUpperCase() + x.purpose.slice(1), text: x.text }))
+    ? s.tree.injects.map((x) => ({ id: x.id, label: capitalize(x.purpose), text: x.text }))
     : (plan?.contingency ?? []).map((c) => ({ id: c.id, label: CONTINGENCY_LABEL[c.kind], text: c.text }));
   const walkPath = isRaid && !!s.tree && st !== "closed" && st !== "review" && st !== "draft";
   const priv = [...(walkPath ? ["Walk a path"] : []), "Who voted and held responses", "Why text and reason tags"];

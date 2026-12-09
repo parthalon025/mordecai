@@ -12,7 +12,7 @@ import { campaignLog, connectReadiness, connectSeason, inPeriod, logSummary, typ
 import { formatDate, todayIso } from "@/lib/development";
 import { notesFor } from "@/lib/manager-notes";
 import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
-import { countWord } from "@/lib/text";
+import { countWord, capitalize } from "@/lib/text";
 import { addDays } from "@/lib/this-week";
 import { firstName, personHref, type Pairing, type Person } from "@/lib/roster";
 import { cn } from "@/lib/utils";
@@ -35,7 +35,7 @@ export const SHEET_GROUPS = fromSkin(() => [
 function sheetGroups(): { id: (typeof SHEET_GROUPS)[number]["id"]; label: string; hint: string }[] {
   const perf = performanceConversation();
   const n = circlesOfImpact().length;
-  const hint = n ? fill`${countWord(n).replace(/^./, (c) => c.toUpperCase())} circles and the {adventureLog}` : perf ? fill("Prep and the {adventureLog}") : "Everything with them, newest first";
+  const hint = n ? fill`${capitalize(countWord(n))} circles and the {adventureLog}` : perf ? fill("Prep and the {adventureLog}") : "Everything with them, newest first";
   return SHEET_GROUPS.map((g) => (g.id === "connect" ? { ...g, label: perf?.name ?? fill("{AdventureLog}"), hint } : g));
 }
 

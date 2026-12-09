@@ -4,7 +4,7 @@ import { COMPANY_MODEL, circleInText, type Circle } from "@/lib/company-model";
 import { DOMAIN_CLASS } from "@/lib/fun";
 import { PATHS, circleName, pathName } from "@/lib/paths";
 import { DOMAINS, DOMAIN_THEMES } from "@/lib/roster";
-import { countWord } from "@/lib/text";
+import { countWord, capitalize } from "@/lib/text";
 import { weight } from "@/lib/playbook";
 import { glossary, loop, ruleStack } from "@/lib/handbook-content";
 import { DATA_FILES, FEATURES } from "@/lib/features";
@@ -27,7 +27,7 @@ import { activeSkin, fill, glossed, isPlainWord, labelWord, midWord, productName
 /** The Skin's word with what it means, unless the word already says it: "Crawler (a person)", "Person". */
 const defined = (t: TermId, means: string) => (means.replace(/^(a|an|the) /, "") === midWord(t) ? labelWord(t) : `${labelWord(t)} (${means})`);
 /** A heading for a term: "Co-op (how the party works together)", or just what it means where the Skin's word is the plain one. */
-const headed = (t: TermId, means: string, many = false) => (isPlainWord(t) ? `${means.charAt(0).toUpperCase()}${means.slice(1)}` : `${labelWord(t, many)} (${means})`);
+const headed = (t: TermId, means: string, many = false) => (isPlainWord(t) ? capitalize(means) : `${labelWord(t, many)} (${means})`);
 
 /** "Assist impact", or "contributing to others' success" in a Skin that names the circle by what it means. */
 const mentoringImpact = (c: Circle) => (c.name === c.label ? circleInText(c) : `${c.name} impact`);
@@ -123,7 +123,7 @@ function rulebookBody(): string {
 
   if (circles) {
     const count = countWord(circles.circles.length);
-    h(`${count.charAt(0).toUpperCase()}${count.slice(1)} circles of impact`);
+    h(`${capitalize(count)} circles of impact`);
     for (const c of circles.circles) lines.push(`- ${circleName(c.id)}: ${c.hint}`);
   }
 
@@ -157,7 +157,7 @@ function rulebookBody(): string {
 
   // A Loot box is a "box" or a "suggestion", as the Skin's word ends; in plain words, a box of one kind is named by its kind.
   const box = (many = false) => midWord("lootBox", many).split(" ").pop()!;
-  const Box = (many = false) => `${box(many).charAt(0).toUpperCase()}${box(many).slice(1)}`;
+  const Box = (many = false) => capitalize(box(many));
   const kindBox = (k: "alliance" | "quest") => (isPlainWord("lootBox") ? KIND[k].label.toLowerCase() : `${midWord(k)} ${box()}`);
   /** "crawler names", "people's names". */
   const names = isPlainWord("crawler") ? `${midWord("crawler", true)}'s names` : `${midWord("crawler")} names`;
@@ -203,7 +203,7 @@ function rulebookBody(): string {
   const vote2 = `${isPlainWord("vote2") ? "the " : ""}${word("vote2").toLowerCase()}`;
   h(labelWord("bossRoom", true));
   lines.push(
-    `- ${fill("{BossRoom:a}")} is a common work situation. The ${midWord("party")} reads it in silence, each ${midWord("crawler")} votes privately for the three strengths it calls on (#1 = 3 points, #2 = 2, #3 = 1), they talk it through with the manager speaking last, and vote again. ${room.charAt(0).toUpperCase()}${room.slice(1)} numbers come from ${vote2}.`,
+    `- ${fill("{BossRoom:a}")} is a common work situation. The ${midWord("party")} reads it in silence, each ${midWord("crawler")} votes privately for the three strengths it calls on (#1 = 3 points, #2 = 2, #3 = 1), they talk it through with the manager speaking last, and vote again. ${capitalize(room)} numbers come from ${vote2}.`,
     "- The reveal shows the top 3, the domain split (adds to 100), the shift between votes, agreement (Kendall's W: Strong 0.5 or more, Mixed 0.3 to 0.49, Scattered below 0.3, with a warning under 6 voters) and Contested (top two within 5% of the points).",
     `- ${isPlainWord("bestiary") ? labelWord("bestiary") : `The ${labelWord("bestiary")}`} is what the work calls on across sessions (older than two quarters counts half). The gap map compares demand with natural supply (Top 5): Covered, Critical gap, Untapped, Low priority. Developed cover (completed ${midWord("quest", true)}) never changes a zone.`,
     `- ${labelWord("matchup")} is private evidence for ${labelWord("lead")}, ${labelWord("support")} and ${labelWord("stretch")}, never a score and never "can't". It needs 6 votes and agreement that isn't Scattered. ${Rooms} data is not for performance reviews, hiring, promotion or pay.`,
