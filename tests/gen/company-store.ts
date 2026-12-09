@@ -558,6 +558,23 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   manager({ [`${SITE}|${PATH}`]: withSkins([{ ...structuredClone(outdated), name: "H".repeat(100) }]) });
   ok((await ready()).leftOut[0]!.name === "H".repeat(80), "a long name is cut to 80 characters");
 
+  // The notice speaks in the app's own voice, so it names a Skin only by words: a name with markup, a link, a
+  // placeholder or a built-in Skin's name is never repeated; the id is named instead when it is a plain id.
+  const named = async (over: Record<string, unknown>, allowed = ["dungeon", "harbor"]) => {
+    manager({ [`${SITE}|${PATH}`]: withSkins([{ ...structuredClone(outdated), ...over }], allowed) });
+    return left(await ready());
+  };
+  ok((await named({ name: "Fix it at www.example.test" })) === "harbor=harbor", "a name with a link is not repeated: the id is named");
+  ok((await named({ name: "Open https://example.test/x" })) === "harbor=harbor", "a name with an address is not repeated");
+  ok((await named({ name: "<b>Harbor</b>" })) === "harbor=harbor", "a name with markup is not repeated");
+  ok((await named({ name: "Harbor {party}" })) === "harbor=harbor", "a name with a placeholder is not repeated");
+  ok((await named({ name: "Dungeon" })) === "harbor=harbor", "a built-in Skin's name is not repeated");
+  ok((await named({ name: " plain " })) === "harbor=harbor", "nor is it with other case or spaces");
+  ok((await named({ name: "A".repeat(80) + "<b>" })) === `harbor=${"A".repeat(80)}`, "only the first 80 characters of a name are ever shown, and those are checked");
+  ok((await named({ id: "Not a plain id!", name: "<i>x</i>" }, ["dungeon", "Not a plain id!"])) === "Not a plain id!=null", "no name and no plain id: no name to repeat");
+  ok((await named({ id: "Not a plain id!", name: "Harbor" }, ["dungeon", "Not a plain id!"])) === "Not a plain id!=Harbor", "a usable name is named whatever the id is");
+  ok((await named({ name: "Harbor Line" })) === "harbor=Harbor Line", "a plain name is named as the file names it");
+
   // Never told: a Skin the company doesn't allow, a clean file, an unknown id, and a copy that is whole.
   manager({ [`${SITE}|${PATH}`]: withSkins([outdated], ["dungeon"]) });
   ok(left(await ready()) === "", "a broken Skin the company doesn't allow was never on offer");
@@ -583,6 +600,16 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
     "several Skins, in plain words",
   );
   ok(!/\bteams?\b/i.test(skinNoticeText(skinNotice(two, [])!, "Mordecai")), "and never the word team");
+  const unnamed = { ...one, leftOut: [{ id: "x y", name: null }] };
+  ok(
+    skinNoticeText(skinNotice(unnamed, [])!, "Mordecai") === "One of your company's Skins is out of date or has a problem, so Mordecai left it out. You're on Dungeon. Ask your Company admin to update it.",
+    `a Skin with no name to show: neutral words (got ${skinNoticeText(skinNotice(unnamed, [])!, "Mordecai")})`,
+  );
+  const mixed = { ...one, leftOut: [{ id: "a", name: "Alpha" }, { id: "x y", name: null }] };
+  ok(
+    skinNoticeText(skinNotice(mixed, [])!, "Mordecai").startsWith('The Skin "Alpha" and one of your company\'s Skins are out of date or have a problem, so Mordecai left them out.'),
+    "one named and one not: each in its own words",
+  );
   ok(skinNotice(one, notice!.keys) === null, "dismissed: nothing to show");
   ok(skinNotice({ ...one, fileVersion: "00000000" }, notice!.keys)?.skins.length === 1, "a dismissal is for one file version: another version tells again");
   const other = { ...one, leftOut: [{ id: "tide", name: "Tide" }] };

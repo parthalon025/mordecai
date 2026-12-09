@@ -8,8 +8,7 @@ import { NoticeLine } from "@/components/strengths/notice-line";
 import { useChooseSkin, useCompany } from "@/hooks/use-company";
 import { usePresenting } from "@/lib/presenting";
 import { activeSkin, productName, subscribeSkin, type Look, type Skin } from "@/lib/skin";
-import { dismissSkinNotice, dismissedSkinNotices, skinNotice, skinNoticeText } from "@/lib/skin-notice";
-import { listOf } from "@/lib/text";
+import { dismissSkinNotice, dismissedSkinNotices, skinNotice, skinNoticeText, skinsNamed } from "@/lib/skin-notice";
 import { browserStorage } from "@/lib/update-check";
 
 // The Skin on screen: its look on the page, its words in every screen below, the picker, and the notice that
@@ -92,7 +91,7 @@ export function SkinNotice() {
       {notice && !presenting && (
         <NoticeLine
           icon={Palette}
-          dismissLabel={`Dismiss the notice about the ${notice.skins.length > 1 ? "Skins" : "Skin"} ${listOf(notice.skins.map((s) => `"${s.name}"`))}`}
+          dismissLabel={`Dismiss the notice about ${skinsNamed(notice.skins, "the ")}`}
           onDismiss={() => {
             dismissSkinNotice(browserStorage(), notice.keys);
             setDismissed([...dismissed, ...notice.keys]);

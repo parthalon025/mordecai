@@ -86,6 +86,13 @@ function text(limit: number, braces: Braces = "none", own: readonly string[] = [
 }
 
 const NAME = text(TEXT_LIMIT.name);
+
+/** Whether a name is words only and fits (no markup, link or placeholder): the check a Skin's own name goes through, for text shown in the app's voice. */
+export function isSkinName(name: string): boolean {
+  const p = new Problems("");
+  NAME(name, "name", p);
+  return p.list.length === 0;
+}
 const LINE = text(TEXT_LIMIT.text, "terms");
 const TITLE = text(TEXT_LIMIT.name, "terms");
 

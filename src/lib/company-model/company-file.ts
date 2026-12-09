@@ -3,7 +3,7 @@ import type { CircleFocus, CompanyModelData } from "@/lib/company-model/types";
 import { TEXT_LIMIT, isObj, lengthProblems, placeholderProblems, problem, type Obj } from "@/lib/file-problems";
 import { THEME_DOMAIN } from "@/lib/roster";
 import { builtInSkin, hasPlaceholder, type Skin } from "@/lib/skin";
-import { readSkin } from "@/lib/skin-check";
+import { isSkinName, readSkin } from "@/lib/skin-check";
 import { PLAIN, SKINS } from "@/lib/skins";
 import { capitalize, listOf } from "@/lib/text";
 
@@ -29,10 +29,14 @@ export interface CompanyFile {
   skins?: Skin[];
 }
 
-/** A company Skin the app left out, as a Manager is told of it: its id (as the file allows it) and its name. */
+/**
+ * A company Skin the app left out, as a Manager is told of it: its id (as the file allows it) and the name to
+ * show. The app tells it in its own voice, so the name is only ever words: the Skin's own name when that passes a
+ * Skin's name check and isn't a built-in Skin's, else its id when that is a plain id, else null (no name to show).
+ */
 export interface LeftOutSkin {
   id: string;
-  name: string;
+  name: string | null;
 }
 
 export type CompanyFileRead =
@@ -233,8 +237,15 @@ const asShown = (name: string) => name.trim().toLowerCase();
  * with an id and a name no other Skin has, as the built-in Skins' are. Their problems go into `c`. Gives
  * the Skins with no problem (leaving out any two that would still share an id or a name), or undefined
  * when the file defines none, and the ones left out that have an id (in the file's order, one for each id,
- * named as the file names it, or by id when it has no name).
+ * named by shownName).
  */
+/** What to call a left-out Skin in the app's own voice: words only (see LeftOutSkin), cut to the limit a name may have. */
+function shownName(s: Obj, id: string): string | null {
+  const name = typeof s.name === "string" ? [...s.name].slice(0, TEXT_LIMIT.name).join("") : "";
+  if (name.trim() && isSkinName(name) && !SKINS.some((b) => asShown(b.name) === asShown(name))) return name;
+  return /^[a-z][a-z0-9-]*$/.test(id) ? id : null;
+}
+
 function checkSkins(c: Checker, raw: Obj): { skins: Skin[] | undefined; leftOut: LeftOutSkin[] } {
   const listed = c.list(raw, "skins", "the company file", false);
   const skins: Skin[] = [];
@@ -264,8 +275,7 @@ function checkSkins(c: Checker, raw: Obj): { skins: Skin[] | undefined; leftOut:
   for (const s of own) {
     const id = s.id;
     if (typeof id !== "string" || !id.trim() || kept?.some((k) => k.id === id) || leftOut.has(id)) continue;
-    const name = typeof s.name === "string" && s.name.trim() ? s.name : id;
-    leftOut.set(id, { id, name: [...name].slice(0, TEXT_LIMIT.name).join("") });
+    leftOut.set(id, { id, name: shownName(s, id) });
   }
   return { skins: kept, leftOut: [...leftOut.values()] };
 }

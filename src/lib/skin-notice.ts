@@ -33,11 +33,23 @@ export function skinNotice(load: Extract<CompanyLoad, { status: "ready" }>, dism
   return skins.length ? { skins, on: load.skin.name, keys: skins.map((s) => keyOf(load.fileVersion, s)) } : null;
 }
 
-/** The notice's sentence. Skin names are the company file's own text: shown as text, never as markup. */
+/**
+ * The Skins left out, as a sentence names them: `<lead>Skin "A"`, `<lead>Skins "A" and "B"`. A Skin with no name to
+ * show (see LeftOutSkin) is "one of your company's Skins"; with one of those in the list, each Skin is named in
+ * full and the lead is left off.
+ */
+export function skinsNamed(skins: readonly LeftOutSkin[], lead = ""): string {
+  const names = skins.map((s) => (s.name === null ? null : `"${s.name}"`));
+  if (names.every((n) => n !== null)) return `${lead}${skins.length > 1 ? "Skins" : "Skin"} ${listOf(names)}`;
+  return listOf(names.map((n) => (n === null ? "one of your company's Skins" : `the Skin ${n}`)));
+}
+
+/** The notice's sentence. Skin names are words only (see LeftOutSkin), and shown as text, never as markup. */
 export function skinNoticeText(notice: SkinNotice, product: string): string {
   const many = notice.skins.length > 1;
-  const names = listOf(notice.skins.map((s) => `"${s.name}"`));
-  return `Your company's ${many ? "Skins" : "Skin"} ${names} ${many ? "are" : "is"} out of date or ${many ? "have" : "has"} a problem, so ${product} left ${many ? "them" : "it"} out. You're on ${notice.on}. Ask your Company admin to update ${many ? "them" : "it"}.`;
+  const named = skinsNamed(notice.skins, "Your company's ");
+  const subject = named[0]!.toUpperCase() + named.slice(1);
+  return `${subject} ${many ? "are" : "is"} out of date or ${many ? "have" : "has"} a problem, so ${product} left ${many ? "them" : "it"} out. You're on ${notice.on}. Ask your Company admin to update ${many ? "them" : "it"}.`;
 }
 
 /** The dismissal keys this browser kept; none when storage is off or holds anything but a list of text. */
