@@ -11,7 +11,7 @@ import { FEATURES, DATA_FILES, ENCOUNTER_TABS, TACTICS_TABS } from "@/lib/featur
 import { glossary, loop, welcome } from "@/lib/handbook-content";
 import { PRINCIPLES, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal } from "./lib/company";
 import { onSkin } from "@/lib/skin";
-import { dungeonWords, bySkin, onCompanySkin, skinById } from "./lib/skin";
+import { leakedWord, bySkin, onCompanySkin, skinById } from "./lib/skin";
 
 // Loot boxes, features, release notes and the handbook speak through the Skin: under the test company, Plain.
 onCompanySkin();
@@ -357,8 +357,8 @@ for (const [what, text] of shown)
   for (const s of strings(text)) {
     if (/^[a-z0-9./?=#&:_-]+$/.test(s)) continue; // an id or a link, never shown as words
     ok(!/\{(?:[Aa] )?[A-Za-z0-9]+\+?\}/.test(s), `a placeholder that names no term in ${what}: "${s.slice(0, 120)}"`);
-    const w = dungeonWords(s.replace(/[\w-]+\.(json|md|csv|xlsx|pdf)\b/g, ""));
-    ok(!w, `a dungeon word (${w}) in ${what}: "${s.slice(0, 120)}"`);
+    const w = leakedWord(s.replace(/[\w-]+\.(json|md|csv|xlsx|pdf)\b/g, ""));
+    ok(!w, `another Skin's word (${w}) in ${what}: "${s.slice(0, 120)}"`);
   }
 // The words themselves, as each Skin writes them (GLOSSARY.md's terms and "Plain:" words).
 const pages = FEATURES.map((f) => f.page).join(", ");

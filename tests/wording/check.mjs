@@ -2,29 +2,35 @@
 // for words in banned.json. Comments, imports and identifiers are ignored. Exit 1 on any hit.
 // Exceptions: an allow pattern in banned.json, or `// wording-ok: <reason>` on the line above.
 // A rule names its words with "word" (a regex), "names" (a company file whose Principle and Proficiency
-// names it adds) or "finder": "dungeon" (every dungeon word in GLOSSARY.md, read by game-words.mjs, which
-// the logic suites and the e2e use too). "except" lists the paths a rule skips (the Skin word lists, where
-// game words live). "case": true matches the word's capitals exactly. "labels": true also checks a one-word
-// string that starts with a capital ("Raid"), which the id allow pattern would otherwise pass: there it
-// reads as a label, while ids stay lower case ("raid").
-// WORDING_ROOT scans another app folder instead of this one (tests/wording/check.test.mjs); the glossary and
-// company files always come from this repo.
+// names it adds) or "finder": "skins" (every registered Skin's own words, read by game-words.mjs, which the
+// logic suites and the e2e use too: a file in a Skin's folder, src/lib/skins/<id>/, may say that Skin's own
+// words, and no file may say another's). "except" lists the paths a rule skips. "case": true matches the word's
+// capitals exactly. "labels": true also checks a one-word string that starts with a capital ("Raid"), which the
+// id allow pattern would otherwise pass: there it reads as a label, while ids stay lower case ("raid").
+// WORDING_ROOT scans another app folder instead of this one (tests/wording/check.test.mjs): the Skins come from
+// its registry (src/lib/skins/index.ts), or this repo's when it has none; company files always come from this repo.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { dungeonWordFinder, principleNames } from "./game-words.mjs";
+import { principleNames, skinWordFinder } from "./game-words.mjs";
+import { loadSkins } from "./skin-registry.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
 const APP = path.resolve(process.env.WORDING_ROOT || REPO);
 const ts = createRequire(path.resolve(REPO, "package.json"))("typescript");
 const cfg = JSON.parse(fs.readFileSync(path.join(HERE, "banned.json"), "utf8"));
 const read = (rel) => fs.readFileSync(path.join(REPO, rel), "utf8");
+const registry = [APP, REPO].map((d) => path.join(d, "src/lib/skins/index.ts")).find((f) => fs.existsSync(f));
+const skins = skinWordFinder(await loadSkins(registry));
+/** The registered Skin whose folder holds this file, or null for any other file. */
+const folderOf = (rel) => skins.ids.find((id) => rel.startsWith(`src/lib/skins/${id}/`)) ?? null;
 const rules = cfg.rules.map((r) => {
-  if (r.finder === "dungeon") return { ...r, find: dungeonWordFinder(read("GLOSSARY.md")) };
+  if (r.finder === "skins") return { ...r, findIn: (rel) => skins.foreignTo(folderOf(rel)) };
   const word = [r.word, r.names && principleNames(read(r.names))].filter(Boolean).join("|");
   const re = new RegExp(`\\b(${word})\\b`, r.case ? "" : "i");
-  return { ...r, find: (s) => s.match(re)?.[0] ?? "" };
+  const find = (s) => s.match(re)?.[0] ?? "";
+  return { ...r, findIn: () => find };
 });
 const allow = cfg.allow.map((a) => new RegExp(a, "gi"));
 const files = [];
@@ -92,7 +98,8 @@ function scan(rel, text) {
         const label = one && (/^[A-Z]/.test(one) || onScreen(n, nouns)) ? one : "";
         for (const r of rules) {
           if (r.except?.some((dir) => rel.startsWith(dir))) continue;
-          const m = r.find(s) || (r.labels && label ? r.find(label) : "");
+          const find = r.findIn(rel);
+          const m = find(s) || (r.labels && label ? find(label) : "");
           if (!m) continue;
           const line = sf.getLineAndCharacterOfPosition(n.getStart()).line;
           if (/wording-ok/.test(lines[line - 1] ?? "") || /wording-ok/.test(lines[line] ?? "")) continue;

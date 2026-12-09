@@ -1,53 +1,107 @@
-// The words that belong to one fiction or one company, read from independent sources: the dungeon words
-// from GLOSSARY.md, Microsoft's Principle and Proficiency names from Microsoft's company file. One reading
-// for every check that looks for them: the wording check (literal strings in src/), the logic suites (view
-// models and prose, tests/gen/lib/skin.ts and company.ts) and the e2e smoke (every page's visible text).
-// Callers read the files their own way and pass the text in, so this module touches no file system.
+// The words that belong to one fiction or one company, read from independent sources: each Skin's own words
+// from the Skin registry (src/lib/skins/index.ts), Microsoft's Principle and Proficiency names from Microsoft's
+// company file. One reading for every check that looks for them: the wording check (literal strings in src/),
+// the logic suites (view models and prose, tests/gen/lib/skin.ts and company.ts) and the e2e smoke (every
+// page's visible text). Callers read the registry and the files their own way and pass them in
+// (skin-registry.mjs reads the registry under plain node), so this module touches no file system.
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const byLength = (a, b) => b.length - a.length;
 const alternatives = (list) => [...new Set(list)].sort(byLength).map(escape).join("|");
-
-// Dungeon words that are also ordinary English, used in their ordinary sense in plain prose ("a leader",
-// "lead the way", "support", "reference"), or whole inside a Plain word ("Stretch assignment"). Plain keeps them.
-const ORDINARY = new Set(["leader", "lead", "support", "reference", "stretch"]);
-// Ordinary English that is a dungeon word only with its capital, as a name: "the Merge", "Normal",
-// "The System", "the Guide path". "a merge", "the next level", "can flex" are plain English.
-const CAPITAL_ONLY = new Set(["the system", "flex", "normal", "merge", "level", "class", "path", "guide"]);
-/** The fiction's own words, which no glossary term names: the boss a Boss Room is named for, loot, the dungeon, a safe room, a Legendary box. */
-const FICTION = ["boss", "dungeon", "loot", "vignette", "safe room", "Legendary"];
-/**
- * The book's names that no glossary term carries: the product's name in the Dungeon Skin and the grades below
- * Legendary (the book itself, "Dungeon Crawler Carl", holds the dungeon word). Dungeon words like any other: only
- * the Dungeon Skin's data may say them. As names (with their capitals): "gold" and "silver" are ordinary English,
- * and saved ids ("mordecai.fun", "gold") are lower case.
- */
-const BOOK_NAMES = ["Mordecai", "MORDECAI", "Gold", "GOLD", "Silver", "SILVER", "Bronze", "BRONZE", "Platinum", "PLATINUM", "Celestial", "CELESTIAL", "THE SYSTEM"];
+/** Every string in a list or record, at any depth. */
+const strings = (o) => (typeof o === "string" ? [o] : o && typeof o === "object" ? Object.values(o).flatMap(strings) : []);
+/** True when `word` stands whole, in any case, in one of `texts`. */
+const inside = (word, texts) => {
+  const re = new RegExp(`(?<![\\w])${escape(word)}(?![\\w])`, "i");
+  return texts.some((t) => re.test(t));
+};
+/** A word and the ways its plural is written: "boss", "bosses"; "Rarity", "Rarities". */
+const forms = (w) => [w, `${w}s`, `${w}es`, w.replace(/y$/, "ies")];
 
 /**
- * The dungeon words in GLOSSARY.md (its text, passed in): each term whose "Plain:" word is a different
- * word, plus the fiction's own words. Gives a finder: the first dungeon word in a text, or "" when there is none.
+ * The Skins' own words, from the registry (its exports, passed in: `{ SKINS, PLAIN }`). Everyday wording is
+ * what the plain Skin says: its words (the plain words) and its labels. A Skin's own words are what it says
+ * besides: its word for each term whose plain word differs (unless everyday wording says it whole, as
+ * "Informal leader" says "leader"), its labels and classes, the fiction it lists (`Skin.wording`) and its
+ * product name. A name (the product's, or a fiction word with a capital: "The System") counts only as written
+ * or in capitals; a word the Skin lists as capital-only only as written ("Path": "a path forward" is ordinary
+ * English, and "MERGE" is an id); every other word in any case. Gives:
+ * - `foreignTo(id)`: a finder for text written for that Skin (a literal in its folder): every other Skin's own
+ *   words, except any the Skin says itself; with no id, every Skin's own words (for text that is no Skin's,
+ *   such as a literal elsewhere in src/);
+ * - `shownIn(id)`: a finder for text the app shows in that Skin: `foreignTo(id)`, except another Skin's name
+ *   for the app where the sentence names that Skin first, quoting it (a release note: "Plain calls the app …");
+ * - `own(id)`: a finder for that Skin's own words;
+ * - `ids`: the registered Skins' ids.
+ * A finder gives the first such word in a text, or "" when there is none.
  */
-export function dungeonWordFinder(glossary) {
-  const entries = [...glossary.matchAll(/^\*\*(.+)\*\*:\n[^\n]*\nPlain: ([^\n]+)$/gm)].map((m) => ({ terms: m[1], plain: m[2] }));
-  if (entries.length < 90) throw new Error(`GLOSSARY.md entries read: ${entries.length}`);
-  const dungeon = [];
-  for (const { terms, plain } of entries) {
-    const names = terms.replace(/\s*\([^)]*\)/g, "").split(/,\s*/);
-    const plains = plain.replace(/\s*\([^)]*\)/g, "").split(/,\s*/);
-    names.forEach((n, i) => {
-      const p = (plains[i] ?? plains[0]).toLowerCase();
-      if (n.toLowerCase() !== p && !ORDINARY.has(n.toLowerCase())) dungeon.push(n);
+export function skinWordFinder({ SKINS, PLAIN }) {
+  const everyday = [...strings(PLAIN.words), ...strings(PLAIN.labels)];
+  const classes = (skin) => Object.values(skin.flourishes?.classes ?? {}).map((c) => c.cls);
+  const says = (skin) => [...strings(skin.words), ...strings(skin.labels), ...classes(skin), skin.product, ...(skin.wording?.fiction ?? [])];
+  /** A Skin's own words, each `{ word, how }`: "any" case, "capital" (only as written) or "name" (as written or in capitals). */
+  const ownWords = (skin) => {
+    const lower = (list) => new Set((list ?? []).map((w) => w.toLowerCase()));
+    const names = lower([skin.product, ...(skin.wording?.fiction ?? []).filter((f) => /^[A-Z]/.test(f))]);
+    const capitalOnly = lower(skin.wording?.capitalOnly);
+    const how = (word) => (names.has(word.toLowerCase()) ? "name" : capitalOnly.has(word.toLowerCase()) ? "capital" : "any");
+    const out = [];
+    const add = (word, as = how(word)) => {
+      if (!inside(word, everyday)) out.push({ word, how: as });
+    };
+    for (const [term, w] of Object.entries(skin.words)) {
+      const p = PLAIN.words[term];
+      if (p && w.one.toLowerCase() === p.one.toLowerCase() && w.many.toLowerCase() === p.many.toLowerCase()) continue;
+      if (inside(w.one, everyday) || inside(w.many, everyday)) continue;
+      out.push({ word: w.one, how: how(w.one) }, { word: w.many, how: how(w.one) });
+    }
+    // rarityCount is how a count is written ("{n} {name}."), not a label.
+    for (const [set, l] of Object.entries(skin.labels)) if (set !== "rarityCount") for (const s of strings(l)) add(s);
+    for (const c of classes(skin)) add(c);
+    for (const f of skin.wording?.fiction ?? []) add(f);
+    add(skin.product);
+    return out;
+  };
+  const finder = (words) => {
+    const anyCase = words.filter((w) => w.how === "any").flatMap((w) => forms(w.word));
+    const named = words.filter((w) => w.how !== "any").flatMap(({ word, how }) => {
+      const f = forms(word);
+      // "the System" mid-sentence is the name too, where "the system" is ordinary English.
+      const mid = /^\S+ .*[A-Z]/.test(word) ? forms(word.charAt(0).toLowerCase() + word.slice(1)) : [];
+      return [...f, ...(how === "name" ? f.map((x) => x.toUpperCase()) : []), ...mid];
     });
-  }
-  const forms = (w) => [w, `${w}s`, `${w}es`, w.replace(/y$/, "ies")];
-  const capital = (w) => w.charAt(0).toUpperCase() + w.slice(1);
-  const anyCase = [...dungeon.filter((w) => !CAPITAL_ONLY.has(w.toLowerCase())), ...FICTION].flatMap(forms);
-  const named = [...dungeon.filter((w) => CAPITAL_ONLY.has(w.toLowerCase())).flatMap((w) => forms(capital(w))), ...BOOK_NAMES];
-  const any = new RegExp(`\\b(${alternatives(anyCase)})\\b`, "i");
-  // "the System" mid-sentence is the name too; "the system" is ordinary English.
-  const asName = new RegExp(`\\b(${alternatives(named)}|the System)\\b`);
-  return (s) => any.exec(s)?.[0] ?? asName.exec(s)?.[0] ?? "";
+    const re = (list, flags) => (list.length ? new RegExp(`(?<![\\w])(${alternatives(list)})(?![\\w])`, flags) : null);
+    const any = re(anyCase, "i");
+    const asName = re(named, "");
+    return (s) => any?.exec(s)?.[0] ?? asName?.exec(s)?.[0] ?? "";
+  };
+  const byId = new Map(SKINS.map((s) => [s.id, s]));
+  const skinOf = (id) => {
+    const skin = byId.get(id);
+    if (!skin) throw new Error(`No registered Skin "${id}".`);
+    return skin;
+  };
+  const foreign = new Map();
+  const foreignTo = (id = null) => {
+    if (!foreign.has(id)) {
+      const self = id === null ? null : skinOf(id);
+      const said = self ? says(self) : [];
+      foreign.set(id, finder(SKINS.filter((s) => s !== self).flatMap(ownWords).filter((w) => !inside(w.word, said))));
+    }
+    return foreign.get(id);
+  };
+  // A Skin's name for the app, after its Skin's name in the same sentence ("Plain calls the app Leader's
+  // Playbook."), quotes that Skin: the one own word another Skin's text may show.
+  const quotes = SKINS.map((s) => ({
+    re: new RegExp(`(?<![\\w])${escape(s.name)}(?![\\w])[^.!?\\n]*?(?<![\\w])${escape(s.product)}(?![\\w])`, "g"),
+    product: s.product,
+  }));
+  const unquoted = (t) => quotes.reduce((x, { re, product }) => x.replace(re, (m) => m.slice(0, -product.length)), t);
+  const shownIn = (id) => {
+    const find = foreignTo(id);
+    return (t) => find(unquoted(t));
+  };
+  return { foreignTo, shownIn, own: (id) => finder(ownWords(skinOf(id))), ids: SKINS.map((s) => s.id) };
 }
 
 /** A company file's Principle and Proficiency names (its text, passed in), as regex alternatives, longest first. */

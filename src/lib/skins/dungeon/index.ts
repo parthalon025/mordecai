@@ -200,4 +200,11 @@ export const skin: Skin = {
   labels: DUNGEON_LABELS,
   look: DUNGEON_LOOK,
   flourishes: DUNGEON_FLOURISHES,
+  wording: {
+    // The fiction's own words (the book itself, Dungeon Crawler Carl, holds "dungeon"), and the book's names, which
+    // the System shouts ("A GOLD BOX!") and which are ordinary English in lower case ("the system", "gold").
+    fiction: ["boss", "dungeon", "loot", "vignette", "safe room", "The System", "Gold", "Silver", "Bronze", "Platinum", "Celestial"],
+    // Ordinary English in lower case ("the next level", "a path forward", "at a crossroads"); its words only with their capital.
+    capitalOnly: ["Flex", "Normal", "Merge", "Level", "Class", "Path", "Guide", "Crossroads", "Spotlight", "The setting"],
+  },
 };

@@ -12,7 +12,7 @@ import { discussionPrompts } from "@/components/boss/reveal";
 import { reveal } from "@/lib/boss-engine";
 import { bossWeekItems, bossMoves, calledUponLines, guidingImpact } from "@/lib/boss-integrations";
 import type { CountedLoadout, Room } from "@/lib/boss-types";
-import { bySkin, dungeonWords, UNDER_PLAIN } from "./lib/skin";
+import { bySkin, leakedWord, UNDER_PLAIN } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -74,7 +74,7 @@ const ui = [...glossary().map((g) => g.means), ...v160.items.map((i) => i.text),
 ok(!TEAM.test(ui), "new copy never says team");
 // The classes are the Skin's flourishes, read when the rulebook is written: Plain's names none.
 ok(rb.includes("- Wizard: Strategic Thinking") === !UNDER_PLAIN(), "rulebook classes follow the Skin");
-if (UNDER_PLAIN()) ok(!dungeonWords(ui), `Plain's Boss Rooms copy holds no dungeon word (${dungeonWords(ui)})`);
+ok(!leakedWord(ui), `the Boss Rooms copy holds no other Skin's word (${leakedWord(ui)})`);
 
 // Loot parsing: untrusted, capped, never names a crawler
 const raw = { boxes: [

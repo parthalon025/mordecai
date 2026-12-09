@@ -20,7 +20,7 @@ import { DOMAIN_CLASS } from "@/lib/fun";
 import { KIND, LOOT_KINDS, RARITIES } from "@/lib/loot";
 import { DOMAINS } from "@/lib/roster";
 import { RELEASES } from "@/lib/versions";
-import { anyDungeonWord, skinById } from "./lib/skin";
+import { leakFinder, skinById } from "./lib/skin";
 import { done, ok } from "./lib/shapes";
 
 const eq = (got: string, want: string, what: string) => ok(got === want, `${what}: got "${got}", want "${want}"`);
@@ -160,9 +160,35 @@ eq(fill("{Product} keeps it in {crawler:many,own} folder.", PLAIN), "Leader's Pl
 eq(DUNGEON.voice ?? "", "a Dungeon Crawler Carl / D&D voice", "the Dungeon's voice, as Gestalt's rulebook names it");
 eq(PLAIN.voice ?? "", "", "Plain has no voice to name");
 eq(DUNGEON.labels.rarities.legendary + "|" + DUNGEON.labels.rarities.gold + "|" + DUNGEON.labels.rarities.silver + "|" + DUNGEON.labels.rarities.bronze, "Legendary|Gold|Silver|Bronze", "the Dungeon's grades");
-// Plain shows no Dungeon word and no book name: not in its product, words or labels (anyDungeonWord reads GLOSSARY.md and the fiction's names).
-const everyString = (o: unknown): string[] => (typeof o === "string" ? [o] : o && typeof o === "object" ? Object.values(o).flatMap(everyString) : []);
-for (const s of [PLAIN.product, ...everyString(PLAIN.words), ...everyString(PLAIN.labels)]) ok(!anyDungeonWord(s), `Plain says no dungeon word or book name (${anyDungeonWord(s)}): ${s}`);
+// What a Skin's text never shows: another Skin's own words (tests/gen/lib/skin.ts reads them from the registry).
+// In Plain, the Dungeon's words, labels and classes and the book's names, as written, in capitals or mid-sentence;
+// never ordinary English that shares a word with them.
+const inPlain = leakFinder(PLAIN);
+const inDungeon = leakFinder(DUNGEON);
+for (const [text, want] of [
+  ["Every Crawler levels up.", "Crawler"],
+  ["Ask your party.", "party"],
+  ["Mordecai keeps it.", "Mordecai"],
+  ["THE SYSTEM speaks.", "THE SYSTEM"],
+  ["Ask the System.", "the System"],
+  ["A Legendary box.", "Legendary"],
+  ["Natural allies", "Natural allies"],
+  ["Run session zero first.", "session zero"],
+  ["Wizard (Strategic Thinking)", "Wizard"],
+  ["Pick a Path.", "Path"],
+  ["the system works", ""],
+  ["a path forward", ""],
+  ["at the next level", ""],
+  ["Informal leader", ""],
+  ["a gold medal", ""],
+]) eq(inPlain(text), want, `Plain never shows "${want || "nothing here"}": ${text}`);
+// The company file's circle short names are its game words: a Skin without game words never shows them.
+eq(inPlain("Solo impact"), "Solo", "Plain never shows a circle's short name");
+eq(inDungeon("Solo impact"), "", "a Skin with game words shows the company's too");
+// A Skin's own words are its to show; another Skin's name for the app only where its text quotes that Skin.
+eq(inDungeon("Every Crawler levels up."), "", "Dungeon shows its own words");
+eq(inDungeon("Open Leader's Playbook."), "Leader's Playbook", "Dungeon never shows Plain's name for the app");
+eq(inDungeon("Plain calls the app Leader's Playbook."), "", "unless it quotes Plain");
 // Flourishes name the Skin's words the way prose does: {theSystem} and {crawler} are filled in when they're read.
 eq(flourishesOf(DUNGEON, true)?.achievements.konami.text ?? "", "The System noticed. It's… impressed?", "a flourish names the announcer in the Skin's word");
 eq(flourishesOf(DUNGEON, true)?.achievements["first-crawler"].text ?? "", "You recruited your first crawler.", "a flourish names a crawler in the Skin's word");
@@ -406,9 +432,10 @@ eq(
 eq(
   nameNote(PLAIN),
   "The app is called Leader's Playbook in Plain: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged.",
-  "What's new in Plain names no dungeon word and no book name",
+  "What's new in Plain names no Dungeon word and no book name",
 );
-ok(!anyDungeonWord(nameNote(PLAIN)) && !anyDungeonWord(onSkin(PLAIN, () => RELEASES[0]!.summary + RELEASES[0]!.name)), "the release's own words hold no dungeon word in Plain");
+ok(!inPlain(nameNote(PLAIN)) && !inPlain(onSkin(PLAIN, () => RELEASES[0]!.summary + RELEASES[0]!.name)), "the release's own words hold no other Skin's word in Plain");
+ok(!inDungeon(nameNote(DUNGEON)) && !inDungeon(onSkin(DUNGEON, () => RELEASES[0]!.summary + RELEASES[0]!.name)), "and in Dungeon, Plain's name for the app only where it quotes Plain");
 ok(!RELEASES.some((r) => r.items.some((i) => i.title === "A name of its own")), "no release claims the app got a name of its own");
 
 done("skin");

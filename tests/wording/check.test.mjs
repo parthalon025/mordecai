@@ -1,5 +1,6 @@
-// Self-test for the wording check's area rules: a literal game word in a migrated area's UI string is flagged,
-// the Skin's word (word(), fill()) is not, and the same literal outside the area is left to that area's own rules.
+// Self-test for the wording check: a Skin's own word (its game words, labels, fiction and product name, read from
+// the Skin registry) in a UI string is flagged anywhere in src/ but that Skin's folder, the Skin's word (word(),
+// fill()) is not, and a Skin added to the registry brings its own words with no other change.
 //   node tests/wording/check.test.mjs
 import fs from "node:fs";
 import os from "node:os";
@@ -49,9 +50,8 @@ r = run({
 });
 ok(r.code === 0, `the Skin's words, ids and ordinary words pass (${r.out.trim()})`);
 
-// Every file in src: a literal game word is flagged wherever it is, any glossary term whose Plain word
-// differs (GLOSSARY.md) and the fiction's own words, capital-only names only with their capital;
-// fill()'s placeholders pass.
+// Every file in src: a literal game word is flagged wherever it is, any Skin's word whose plain word
+// differs and the fiction's own words, capital-only words only with their capital; fill()'s placeholders pass.
 for (const [rel, text, word] of [
   ["src/lib/elsewhere.ts", 'export const s = "Start the Raid";\n', "Raid"],
   ["src/pages/guilds.tsx", 'export const t = "Form a guild";\n', "guild"],
@@ -99,9 +99,9 @@ r = run({
 });
 ok(r.code === 0, `ids pass (${r.out.trim()})`);
 
-// The Dungeon Skin's data is where the game words live.
-r = run({ "src/lib/skins/dungeon.ts": 'export const W = { raid: { one: "Raid", many: "Raids" }, loot: "Loot box", voice: "a dungeon voice" };\n' });
-ok(r.code === 0, `the Dungeon Skin's data holds game words (${r.out.trim()})`);
+// A Skin's own folder is where its words live.
+r = run({ "src/lib/skins/dungeon/index.ts": 'export const W = { raid: { one: "Raid", many: "Raids" }, loot: "Loot box", voice: "a dungeon voice" };\n' });
+ok(r.code === 0, `the Dungeon Skin's folder holds its game words (${r.out.trim()})`);
 
 // Microsoft's names and counts are flagged in every file: its Principle and Proficiency names (from Microsoft's
 // company file), its optional parts and its counts.
@@ -120,13 +120,14 @@ for (const [text, word] of [
   ok(r.code === 1 && r.out.includes(`"${word}"`), `"${word}" is flagged (${r.out.trim()})`);
 }
 // The book's names (the product's name in the Dungeon Skin, Crawler, the System, the Bronze to Legendary grades, a
-// safe room, the book itself) are dungeon words like any other: the Dungeon Skin's data (src/lib/skins/dungeon*.ts)
-// may say them, every other file in src/ is flagged, Plain's among them.
+// safe room, the book itself) are the Dungeon Skin's own words like any other: its folder (src/lib/skins/dungeon/)
+// may say them, every other file in src/ is flagged, the plain Skin's folder among them. So are its labels and classes.
 for (const [rel, text] of [
-  ["src/lib/skins/dungeon.ts", 'export const A = { product: "Mordecai" };\nexport const W = { crawler: { one: "Crawler", many: "Crawlers" }, theSystem: { one: "The System" } };\n'],
-  ["src/lib/skins/dungeon.ts", 'export const r = { legendary: "Legendary", gold: "Gold", silver: "Silver", bronze: "Bronze" };\n'],
-  ["src/lib/skins/dungeon-flourishes.ts", 'export const l = ["The System is TREMBLING!", "A GOLD BOX! {item}.", "Platinum Combo Box", "Celestial Pillow Box", "Mordecai here.", "The safe room is open."];\n'],
-  ["src/lib/skins/dungeon-flourishes.ts", 'export const story = "A nod to Dungeon Crawler Carl and tabletop RPGs.";\n'],
+  ["src/lib/skins/dungeon/index.ts", 'export const A = { product: "Mordecai" };\nexport const W = { crawler: { one: "Crawler", many: "Crawlers" }, theSystem: { one: "The System" } };\n'],
+  ["src/lib/skins/dungeon/index.ts", 'export const r = { legendary: "Legendary", gold: "Gold", silver: "Silver", bronze: "Bronze" };\n'],
+  ["src/lib/skins/dungeon/index.ts", 'export const t = { align: { game: "Session zero" } };\nexport const c = { cls: "Wizard" };\n'],
+  ["src/lib/skins/dungeon/flourishes.ts", 'export const l = ["The System is TREMBLING!", "A GOLD BOX! {item}.", "Platinum Combo Box", "Celestial Pillow Box", "Mordecai here.", "The safe room is open."];\n'],
+  ["src/lib/skins/dungeon/flourishes.ts", 'export const story = "A nod to Dungeon Crawler Carl and tabletop RPGs.";\n'],
 ]) {
   r = run({ [rel]: text });
   ok(r.code === 0, `the book's names in ${rel} pass (${r.out.trim()})`);
@@ -144,12 +145,57 @@ for (const [rel, text, word] of [
   ["src/lib/anything.ts", 'export const l = "Celestial Pillow Box";\n', "Celestial"],
   ["src/lib/anything.ts", 'export const l = "Head back to the safe room.";\n', "safe room"],
   ["src/components/strengths/site-footer.tsx", "export const X = () => <p>A nod to Dungeon Crawler Carl</p>;\n", "Dungeon"],
-  ["src/lib/skins/plain.ts", 'export const P = { product: "Mordecai" };\n', "Mordecai"],
+  ["src/lib/skins/plain/index.ts", 'export const P = { product: "Mordecai" };\n', "Mordecai"],
   ["src/lib/skins/plain-words.ts", 'export const W = { crawler: { one: "Crawler", many: "Crawlers" } };\n', "Crawler"],
+  ["src/lib/skins/dungeon-old.ts", 'export const W = { crawler: { one: "Crawler", many: "Crawlers" } };\n', "Crawler"],
+  ["src/lib/coaching.ts", 'export const t = { align: { game: "Session zero" } };\n', "Session zero"],
+  ["src/lib/anything.ts", 'export const c = { cls: "Wizard" };\n', "Wizard"],
 ]) {
   r = run({ [rel]: text });
-  ok(r.code === 1 && r.out.includes(`"${word}"`), `the book's "${word}" in ${rel} is flagged (${r.out.trim()})`);
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `the Dungeon Skin's "${word}" in ${rel} is flagged (${r.out.trim()})`);
 }
+// The plain Skin's own name for the app is its own word too: only its folder says it.
+r = run({ "src/lib/skins/plain/index.ts": 'export const P = { product: "Leader\'s Playbook" };\n' });
+ok(r.code === 0, `the plain Skin's folder names its product (${r.out.trim()})`);
+for (const rel of ["src/lib/versions.ts", "src/lib/skins/dungeon/index.ts"]) {
+  r = run({ [rel]: 'export const t = "Plain calls the app Leader\'s Playbook.";\n' });
+  ok(r.code === 1 && r.out.includes(`"Leader's Playbook"`), `the plain Skin's product name in ${rel} is flagged (${r.out.trim()})`);
+}
+// Its words and labels are everyday wording, never flagged.
+r = run({ "src/lib/anything.ts": 'export const t = ["This week", "Growth", "Values", "Informal leader", "People manager", "Still deciding"];\n' });
+ok(r.code === 0, `the plain Skin's words and labels pass anywhere (${r.out.trim()})`);
+
+// A new Skin is one folder and one registry line, and the check needs nothing else: registered here (the scanned
+// app's own registry, src/lib/skins/index.ts), its own words are flagged outside its folder and pass inside it,
+// where another Skin's own words are flagged. "Keep" is its word only with its capital: "keep" is ordinary English.
+const CASTLE = {
+  "src/lib/skins/index.ts": [
+    'import { PLAIN, SKINS as BUILT_IN, START_SKIN } from "@/lib/skins";',
+    'import { skin as castle } from "./castle";',
+    "export const SKINS = [...BUILT_IN, castle];",
+    "export { PLAIN, START_SKIN };",
+    "",
+  ].join("\n"),
+  "src/lib/skins/castle/index.ts": [
+    'import { PLAIN } from "@/lib/skins";',
+    'export const skin = { ...PLAIN, id: "castle", name: "Castle", product: "Keepwright", words: { ...PLAIN.words, party: { one: "Keep", many: "Keeps" } }, wording: { fiction: ["moat"], capitalOnly: ["Keep"] } };',
+    "",
+  ].join("\n"),
+};
+r = run(CASTLE);
+ok(r.code === 0, `a new Skin's folder holds its own words (${r.out.trim()})`);
+for (const [text, word] of [
+  ['export const t = "Welcome to Keepwright";', "Keepwright"],
+  ["export const X = () => <h1>Your Keep</h1>;", "Keep"],
+  ['export const t = "Cross the moat";', "moat"],
+]) {
+  r = run({ ...CASTLE, "src/lib/anything.tsx": `${text}\n` });
+  ok(r.code === 1 && r.out.includes(`"${word}"`), `the new Skin's "${word}" outside its folder is flagged (${r.out.trim()})`);
+}
+r = run({ ...CASTLE, "src/lib/anything.ts": 'export const t = "We keep every note.";\n' });
+ok(r.code === 0, `its capital-only word in its ordinary sense passes (${r.out.trim()})`);
+r = run({ ...CASTLE, "src/lib/skins/castle/lines.ts": 'export const l = "The Raid starts at the moat.";\n' });
+ok(r.code === 1 && r.out.includes('"Raid"') && !r.out.includes('"moat"'), `another Skin's word in the new Skin's folder is flagged, its own isn't (${r.out.trim()})`);
 // A wording-ok comment waives a book name like any other dungeon word (it's a reasoned exception, in the line above).
 r = run({ "src/lib/anything.ts": '// wording-ok: contract text for Copilot\nexport const t = "Mordecai fills every placeholder.";\n' });
 ok(r.code === 0, `wording-ok waives a book name like any dungeon word (${r.out.trim()})`);

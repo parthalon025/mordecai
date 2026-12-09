@@ -10,7 +10,7 @@ import { blankRoom } from "@/lib/boss-room";
 import type { ApproachResult } from "@/lib/boss-engine";
 import type { ApproachId, Room, Session, SessionStatus } from "@/lib/boss-types";
 import { done, ok } from "./lib/shapes";
-import { bySkin, dungeonTexts } from "./lib/skin";
+import { bySkin, leakedTexts } from "./lib/skin";
 
 const locked: RaidTree = lockTree(importRaid(JSON.stringify(OWNER)).tree!, []).tree!;
 const settings = { wantToLead: true, approachRound: true, managerVotes: false, excludeManager: true };
@@ -58,7 +58,7 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
       const s = at(base, status);
       const f = sessionFlow(s, input({ presenting }));
       const tag = `[${kind} ${status} presenting:${presenting}]`;
-      ok(dungeonTexts({ kicker: f.kicker, steps: f.steps, stepLabel: f.stepLabel, actions: f.actions }, "flow").length === 0, `no dungeon word in Plain: ${dungeonTexts({ kicker: f.kicker, steps: f.steps, stepLabel: f.stepLabel, actions: f.actions }, "flow").slice(0, 2)}`);
+      ok(leakedTexts({ kicker: f.kicker, steps: f.steps, stepLabel: f.stepLabel, actions: f.actions }, "flow").length === 0, `no other Skin's word: ${leakedTexts({ kicker: f.kicker, steps: f.steps, stepLabel: f.stepLabel, actions: f.actions }, "flow").slice(0, 2)}`);
       ok(f.step === status, `step${tag}`);
       ok(f.steps.filter((x) => x.current).length === (LIVE.includes(status) ? 1 : 0), `one current step on the bar${tag}`);
       ok(f.presentingOn === !["draft", "panel", "closed"].includes(status), `Presenting turns on during a live step${tag}`);

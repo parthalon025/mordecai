@@ -7,7 +7,7 @@ import * as T from "@/lib/thinking-map";
 import { withoutWhyText } from "@/lib/boss-why";
 import type { CountedLoadout, Pressure, Room, RoomCategory, Session } from "@/lib/boss-types";
 import { CATEGORY_IDS, formIntro } from "@/lib/boss-content";
-import { bySkin, dungeonTexts } from "./lib/skin";
+import { bySkin, leakedTexts } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const seen = new Set<string>();
@@ -45,7 +45,7 @@ ex[0].reasons = { [`a-2:ben@x`]: { tags: ["customer", "speed"], matches: true } 
   const m = T.crawlerMap("ben@x", "Ben", ex);
   ok(m.map((g) => g.label).join("|") === "rooms|conflict rooms|conflict and alignment rooms", `levels all → pressure → category: ${m.map((g) => g.label)}`);
   const all = m[0];
-  ok(dungeonTexts([m, T.partyMap(ex), T.duelPrep(m)], "thinking maps").length === 0, `no dungeon word in Plain: ${dungeonTexts([m, T.partyMap(ex), T.duelPrep(m)], "thinking maps").slice(0, 2)}`);
+  ok(leakedTexts([m, T.partyMap(ex), T.duelPrep(m)], "thinking maps").length === 0, `no other Skin's word: ${leakedTexts([m, T.partyMap(ex), T.duelPrep(m)], "thinking maps").slice(0, 2)}`);
   ok(!all.earlyRead && all.sessions === 3, "3 Sessions: not an early read");
   ok(all.statements.some((s) => s.startsWith(bySkin({ dungeon: "In the last 3 rooms (Aug to Oct 2026), Ben kept their first read in 3 of 3", plain: "In the last 3 rooms (Aug to Oct 2026), Ben kept their first take in 3 of 3" }))), `kept first read: ${all.statements.join(" / ")}`);
   ok(all.statements.some((s) => /expected the situation to test Influencing next in 3 of 3/.test(s)), "expectations");

@@ -14,7 +14,7 @@ import { CIRCLE_IDS, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal, wi
 import { flexFor, pairPrinciples } from "@/lib/flex";
 import { glossary, loop, ruleStack, welcome } from "@/lib/handbook-content";
 import { rulebookMarkdown } from "@/lib/rulebook";
-import { bySkin, dungeonWords, onCompanySkin } from "./lib/skin";
+import { bySkin, leakedWord, onCompanySkin } from "./lib/skin";
 import { eachString } from "./lib/walk";
 
 // The company file's default Skin: Dungeon under Microsoft's file, Plain under the test company's.
@@ -33,13 +33,13 @@ function mk(i: number): Person {
   return { name: `${FIRST[i % FIRST.length]} Test${i}`, themes, dominantDomains: dominantDomains(themes), consentDate: "2026-01-01" };
 }
 const rank = (p: Person, t: string) => p.themes.find((x) => x.theme === t)?.rank ?? 99;
-// Grammar rules for any generated sentence, which also has no dungeon word under Plain.
+// Grammar rules for any generated sentence, which also holds no other Skin's word.
 const grammar = (s: string, where: string) => {
   ok(!/\b1 (crawlers|people|follow-ups|themes|days|quests|guilds)\b/.test(s), `plural "1 Xs" in ${where}: ${s}`);
   ok(!/\b([02-9]|\d{2,}) (crawler|follow-up|theme|day|quest|guild)\b(?![-\w])(?! check-ins)/.test(s), `missing plural in ${where}: ${s}`);
   ok(!/ {2,}| ,| \.|\.\.(?!\.)|\(\s*\)|undefined|NaN|\[object/.test(s), `punctuation/undefined in ${where}: ${s}`);
   ok(!foreignWords(s), `another company's model (${foreignWords(s)}) in ${where}: ${s}`);
-  ok(!dungeonWords(s), `dungeon word under Plain (${dungeonWords(s)}) in ${where}: ${s}`);
+  ok(!leakedWord(s), `another Skin's word (${leakedWord(s)}) in ${where}: ${s}`);
 };
 const walk = (o: unknown, where: string) => eachString(o, grammar, where, ["person", "fit", "a", "b"]);
 

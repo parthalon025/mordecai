@@ -5,7 +5,7 @@ import { dominantDomains } from "@/lib/theme-parse";
 import * as E from "@/lib/boss-engine";
 import * as R from "@/lib/boss-record";
 import type { CountedLoadout, Room, Session } from "@/lib/boss-types";
-import { bySkin, dungeonTexts } from "./lib/skin";
+import { bySkin, leakedTexts } from "./lib/skin";
 
 const THEMES = E.ALL_THEMES;
 let fails = 0, checks = 0;
@@ -77,7 +77,7 @@ for (let iter = 0; iter < 1500; iter++) {
     const s = R.recordSummary(rec);
     ok(!/undefined|NaN|\bteam\b|score/i.test(s + qs.join(" ")), "copy is clean");
     const log = R.bossLogItems(group[i].name, sessions);
-    ok(dungeonTexts({ qs, s, log }, "record").length === 0, `no dungeon word in Plain: ${dungeonTexts({ qs, s, log }, "record").slice(0, 2)}`);
+    ok(leakedTexts({ qs, s, log }, "record").length === 0, `no other Skin's word: ${leakedTexts({ qs, s, log }, "record").slice(0, 2)}`);
     ok(log.every((l) => !THEMES.some((t) => l.title.includes(t) || l.detail.includes(t))), "log items carry no picks");
   }
   if (n > 2) {

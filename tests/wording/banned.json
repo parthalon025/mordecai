@@ -1,5 +1,5 @@
 {
-  "_doc": "Words the app UI never shows. Source of truth for the wording check (tests/wording/check.mjs). Add a rule when GLOSSARY.md bans a word; add an allow pattern for an agreed exception. Matching is case-insensitive on whole words, unless a rule says \"case\": true. A rule applies to every file in src/ except the paths in its \"except\"; \"finder\": \"dungeon\" is every dungeon word in GLOSSARY.md and the fiction's own names (the book's among them: tests/wording/game-words.mjs), \"names\" adds a company file's Principle and Proficiency names, \"labels\": true also checks one-word capitalized strings (see check.mjs).",
+  "_doc": "Words the app UI never shows. Source of truth for the wording check (tests/wording/check.mjs). Add a rule when GLOSSARY.md bans a word; add an allow pattern for an agreed exception. Matching is case-insensitive on whole words, unless a rule says \"case\": true. A rule applies to every file in src/ except the paths in its \"except\"; \"finder\": \"skins\" is every registered Skin's own words (src/lib/skins/index.ts, read by tests/wording/game-words.mjs), each allowed only in its Skin's folder, \"names\" adds a company file's Principle and Proficiency names, \"labels\": true also checks one-word capitalized strings (see check.mjs).",
   "rules": [
     {
       "word": "team|teams|teammate|teammates|team member|team members",
@@ -18,12 +18,9 @@
       "use": "reads situations"
     },
     {
-      "finder": "dungeon",
+      "finder": "skins",
       "labels": true,
-      "use": "the Skin's word: word(term) or fill(\"{term}\") (src/lib/skin.ts); game words and the book's names live only in the Dungeon Skin's data (src/lib/skins/dungeon*.ts)",
-      "except": [
-        "src/lib/skins/dungeon"
-      ]
+      "use": "the Skin's word: word(term) or fill(\"{term}\") (src/lib/skin.ts); a Skin's own words (its game words, labels, fiction and product name) live only in its folder (src/lib/skins/<id>/)"
     },
     {
       "word": "Microsoft CARES|One Microsoft|Microsoft|Model · Coach · Care|Connect (season|prep)|Solo|Assist|nine (practices|proficiencies)|three (principles|circles)",

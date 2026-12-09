@@ -2,16 +2,17 @@
 // tuned to Microsoft, AI, office and remote-work banter? Rules from the voice prompt.
 import { ALL_LINES, announceBox, claimLine, tossLine, shapeOf, whoOf } from "@/lib/loot-announcer";
 import { rarityOf, LOOT_KINDS, type LootBox, type LootKind, type Rarity } from "@/lib/loot";
-import { anyDungeonWord, skinById } from "./lib/skin";
+import { ownWordsOf, skinById } from "./lib/skin";
 const { HOOK, REVEAL, QUIP, KICKER, SINCERE, APPLAUSE, COUNTDOWN, BREAKING, LETDOWN, LETDOWN_END, SIGNOFF, CLAIM, TOSS, UNDO, ALREADY_ALLIES, EMPTY, CHECK_NONE, CHECK_SOME } = ALL_LINES;
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
 
 // What the voice is made of
 const OFFICE = /\b(Teams|Copilot|SharePoint|Excel|Outlook|OneDrive|Ctrl\+Z|Save button|Recycle Bin|version history|meeting|meetings|invite|calendar|calendars|inbox|email|emails|Reply All|reply|chat|thread|stand-up|all-hands|org chart|reorg|slide|slides|pre-read|doc|spreadsheet|backlog|tracker|ticket|IT|status updates?|out-of-office|conference room|whiteboard|budget code|quarter|leadership|channel|shared channel|cursor|cursors|intranet|tab|screen share|share your screen|mute|muted|unmute|on mute|camera|microphone|Wi-Fi|VPN|dongle|supply closet|call|calls|virtual hand|emoji|thumbs-up|AI|algorithm|cloud|buffering|summary|FINAL_v7|macro|recap|feature|offline|circle back|quick question|HIGH importance|follow-up emails|HDMI|3 o'clock|Friday|Tuesday|7 a\.m\.)\b/i;
-// The dungeon words (GLOSSARY.md, through tests/wording/game-words.mjs), plus the show's own words no glossary term names.
+// The Dungeon Skin's own words (from the Skin registry, through tests/gen/lib/skin.ts), plus the show's own words no Skin names.
 const SHOW = /\b(sponsors|audience|inventory|skill tree|ALLIES)\b/i;
-const dungeonFlavour = (l: string) => !!anyDungeonWord(l) || SHOW.test(l);
+const dungeonWord = ownWordsOf(skinById("dungeon"));
+const dungeonFlavour = (l: string) => !!dungeonWord(l) || SHOW.test(l);
 // The Dungeon Skin's grades as the System shouts them, by saved rarity id.
 const GRADE = (r: Rarity) => skinById("dungeon").labels.rarities[r].toUpperCase();
 const CAPS = /\b[A-Z]{3,}\b/; // emphatic capitals (3+ letters)

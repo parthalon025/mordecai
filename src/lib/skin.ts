@@ -168,6 +168,20 @@ export interface Skin {
   flourishes?: Flourishes;
   /** The fiction's voice, as Gestalt's rulebook names it ("a D&D voice"). Absent for a Skin in plain words. */
   voice?: string;
+  /**
+   * For the wording checks, which keep a Skin's own words (where it differs from the plain Skin's words and
+   * labels, its classes and its product name) out of every other Skin's text (tests/wording/game-words.mjs).
+   * They read those from the Skin itself; this says only what they can't tell. Absent for a Skin with nothing to add.
+   */
+  wording?: {
+    /**
+     * The fiction's words, said in its flourishes or anywhere else ("loot", "safe room"). One written with a
+     * capital is a name ("Platinum", "The System"): it counts only as written or in capitals ("PLATINUM"), like the product's name.
+     */
+    fiction?: string[];
+    /** Its words that are ordinary English in lower case, and its own only with their capital ("Path": "a path forward" is everyday English). */
+    capitalOnly?: string[];
+  };
 }
 
 /** The built-in Skin with this id (the registry's, skins/index.ts), or undefined when the app has none. */

@@ -1,13 +1,13 @@
 // Runs under every company file.
 // Gestalt's rulebook in the Manager's Skin: each line the rulebook writes itself, as a literal in Dungeon's
-// words (today's rulebook, unchanged) and in Plain's; and, under Plain, no dungeon word anywhere in the
-// rulebook, ids in its file-format examples aside: its own words, and what it quotes from the company file,
-// the glossary, features, release notes, data files and the other areas. The dungeon words come from
-// GLOSSARY.md (an independent source for what Plain must never say), never from the rulebook.
-import { PLAIN, activeSkin, runOnSkin, type Skin } from "@/lib/skin";
+// words (today's rulebook, unchanged) and in Plain's; and, in every registered Skin, no other Skin's word anywhere
+// in the rulebook, ids in its file-format examples aside: its own words, and what it quotes from the company file,
+// the glossary, features, release notes, data files and the other areas. The other Skins' words come from the
+// Skin registry (tests/gen/lib/skin.ts), never from the rulebook.
+import { PLAIN, SKINS, activeSkin, runOnSkin, type Skin } from "@/lib/skin";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { literal } from "./lib/company";
-import { anyDungeonWord, skinById } from "./lib/skin";
+import { leakFinder, skinById } from "./lib/skin";
 import { done, ok } from "./lib/shapes";
 
 /** The rulebook as a Manager on this Skin gets it. */
@@ -340,11 +340,11 @@ says(
   "sharing needs consent",
 );
 
-/* ---------- Under Plain, no dungeon word in the rulebook's own words ---------- */
+/* ---------- In every Skin, no other Skin's word in the rulebook's own words ---------- */
 
-// The dungeon words come from GLOSSARY.md, read by tests/wording/game-words.mjs as the wording check and the
-// e2e smoke read them; the book's names are among them (the Dungeon Skin keeps them, Plain shows none).
-const dungeonWord = anyDungeonWord;
+// Every other registered Skin's own words (its game words, labels, fiction and product name), read from the
+// registry by tests/wording/game-words.mjs as the wording check and the e2e smoke read them: the book's names
+// are the Dungeon Skin's, so Plain's rulebook shows none of them.
 
 // Saved ids in the rulebook's file formats, the same in every Skin: Loot kinds, and the Boss Rooms kinds.
 const LOOT_IDS = ["insight", "synergy", "tactic", "quest", "alliance", "duel", "recognition"];
@@ -361,9 +361,12 @@ const withoutIds = (line: string) =>
 /** A line of the rulebook in its own words, and the words it quotes from the company file and the other areas: its file-format ids left out. */
 const ownWords = withoutIds;
 
-const found = BOOK.Plain.map((l) => [l, dungeonWord(ownWords(l))] as const).filter(([, d]) => d);
-for (const [line, d] of found) ok(false, `a dungeon word (${d}) in the Plain rulebook: "${line.slice(0, 140)}"`);
-// The check sees dungeon words where there are some: the same lines in Dungeon have many.
-ok(BOOK.Dungeon.filter((l) => dungeonWord(ownWords(l))).length > 40, "the check finds dungeon words in the Dungeon rulebook's own words");
+for (const skin of SKINS) {
+  const leaked = leakFinder(skin);
+  const found = bookIn(skin).map((l) => [l, leaked(ownWords(l))] as const).filter(([, w]) => w);
+  for (const [line, w] of found) ok(false, `another Skin's word (${w}) in the ${skin.name} rulebook: "${line.slice(0, 140)}"`);
+}
+// The check sees other Skins' words where there are some: the Dungeon rulebook's own words, read as Plain's, have many.
+ok(BOOK.Dungeon.filter((l) => leakFinder(PLAIN)(ownWords(l))).length > 40, "the check finds the Dungeon's words in the Dungeon rulebook's own words");
 
 done("rulebook");
