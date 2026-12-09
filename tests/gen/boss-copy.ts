@@ -67,7 +67,7 @@ ok(v1100.items.length === 1 && v1100.items[0]!.title === "New version notice" &&
 ok(!v1100.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.10.0 wording");
 // 1.11.0: a company file can carry its own Skins.
 ok(APP_VERSION === "1.11.0" && RELEASES[0].version === "1.11.0" && RELEASES[0].name === "Your company's own Skins" && RELEASES[1] === v1100, `release 1.11.0 is the newest (got ${APP_VERSION}, ${RELEASES[0].name})`);
-ok(RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ") === "Company Skins /company", `1.11.0 items: company Skins, on the company file screen (got ${RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ") === "Company Skins /company; A logo and badge names for each Skin /company", `1.11.0 items: company Skins and the logo and badge names, on the company file screen (got ${RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.11.0 wording");
 ok(bySkin({ dungeon: ["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"], plain: ["Wargame tree", "Anchor scenario", "Branches not taken", "Focus mode", "Speaking order"] }).every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
 const bossTerms = bySkin({
