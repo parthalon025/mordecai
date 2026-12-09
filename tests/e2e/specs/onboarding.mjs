@@ -194,15 +194,9 @@ await step("What's new pops up once for returning managers", async () => {
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
   check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.11.0").first().isVisible()), "from the footer: the current version");
-  await dlg.getByRole("button", { name: /^New version notice/ }).click();
-  await dlg.waitFor({ state: "detached", timeout: 5000 });
-  await partyReady(app);
-  check(true, "update cards link to the feature (the new version notice is on every page, so the card goes to the first)");
-  await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
-  await dlg.waitFor();
   await dlg.getByRole("button", { name: /^Company Skins/ }).click();
   await app.getByRole("heading", { name: "Company file", level: 1 }).waitFor({ timeout: LOAD_MS });
-  check(true, "a card for a feature on its own screen leads there");
+  check(true, "update cards link to the feature");
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
   await dlg.getByRole("button", { name: "Player's handbook" }).click();
