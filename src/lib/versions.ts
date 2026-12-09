@@ -39,6 +39,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.11.0",
+    date: "2026-12-08",
+    name: "Your company's own Skins",
+    summary: "Your company can give {product} Skins of its own, which you pick like any other.",
+    items: [
+      {
+        title: "Company Skins",
+        text: "A company file can carry its own Skins, in the same shape as the ones built into {product}: a word for every term, the labels, a look from the allowed colours and icons, and optional extras. {product} checks each one whenever it reads the file and lists every problem in plain words; a file with a problem never replaces the last good copy. Once the company file allows one, it's in the Skin picker, and your choice of it is kept in your settings.",
+        to: "/company",
+      },
+    ],
+  },
+  {
     version: "1.10.0",
     date: "2026-12-08",
     name: "New version notice",

@@ -450,6 +450,7 @@ runOnSkin(DUNGEON);
 
 /* ---------- What's new: each Skin's own name for the app, and the Skin's own words ---------- */
 
+// Read inside onSkin: RELEASES follows the Skin in use, so an entry taken from it is in that Skin's words.
 const v190 = () => RELEASES.find((r) => r.version === "1.9.0")!;
 const nameNote = (skin: typeof DUNGEON) => onSkin(skin, () => v190().items.find((i) => i.title === "A name for each Skin")?.text ?? "");
 eq(
@@ -471,10 +472,19 @@ eq(
 eq(onSkin(DUNGEON, () => `${v190().name}. ${v190().summary}`), "Plain's own name. Plain gives the app its own name: Leader's Playbook.", "1.9.0's name and summary");
 ok(!inPlain(nameNote(PLAIN)) && !inPlain(onSkin(PLAIN, () => v190().summary + v190().name)), "the release's own words hold no other Skin's word in Plain");
 ok(!inDungeon(nameNote(DUNGEON)) && !inDungeon(onSkin(DUNGEON, () => v190().summary + v190().name)), "and in Dungeon, Plain's name for the app only where it quotes Plain");
-// 1.10.0 names the app by the Skin's own product, and holds no other Skin's word in either Skin.
-const newest = (skin: typeof DUNGEON) => onSkin(skin, () => [RELEASES[0]!.name, RELEASES[0]!.summary, ...RELEASES[0]!.items.map((i) => `${i.title} ${i.text}`)].join(" "));
-ok(RELEASES[0]!.version === "1.10.0" && newest(PLAIN).includes("Leader's Playbook") && newest(DUNGEON).includes("Mordecai"), "1.10.0 names the app by the Skin's own product");
-ok(!inPlain(newest(PLAIN)) && !inDungeon(newest(DUNGEON)), "1.10.0 holds no other Skin's word");
+// 1.10.0 and 1.11.0 name the app by the Skin's own product, and hold no other Skin's word in either Skin.
+const releaseText = (skin: typeof DUNGEON, version: string) =>
+  onSkin(skin, () => { const r = RELEASES.find((x) => x.version === version)!; return [r.name, r.summary, ...r.items.map((i) => `${i.title} ${i.text}`)].join(" "); });
+for (const version of ["1.10.0", "1.11.0"]) {
+  ok(releaseText(PLAIN, version).includes("Leader's Playbook") && releaseText(DUNGEON, version).includes("Mordecai"), `${version} names the app by the Skin's own product`);
+  ok(!inPlain(releaseText(PLAIN, version)) && !inDungeon(releaseText(DUNGEON, version)), `${version} holds no other Skin's word in either Skin`);
+}
+ok(RELEASES[0]!.version === "1.11.0", "1.11.0 is the newest release");
+eq(
+  releaseText(PLAIN, "1.11.0"),
+  "Your company's own Skins Your company can give Leader's Playbook Skins of its own, which you pick like any other. Company Skins A company file can carry its own Skins, in the same shape as the ones built into Leader's Playbook: a word for every term, the labels, a look from the allowed colours and icons, and optional extras. Leader's Playbook checks each one whenever it reads the file and lists every problem in plain words; a file with a problem never replaces the last good copy. Once the company file allows one, it's in the Skin picker, and your choice of it is kept in your settings.",
+  "1.11.0 in Plain",
+);
 // Released history doesn't change: 1.8.0's note on the app's name, as it shipped.
 const shipped = (skin: typeof DUNGEON) => onSkin(skin, () => RELEASES.find((r) => r.version === "1.8.0")!.items.find((i) => i.title === "A name of its own")?.text ?? "");
 eq(
