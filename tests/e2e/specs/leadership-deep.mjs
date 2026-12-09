@@ -1,7 +1,10 @@
 // Split from leadership.mjs to keep each spec short.
 import path from "node:path";
 
+import { pdfContent } from "../pdf-ink.mjs";
+
 export const covers = [
+  "tests/e2e/pdf-ink.mjs",
   "src/lib/party-data.ts",
   "src/lib/ranks.ts",
   "src/lib/leadership.ts",
@@ -262,6 +265,8 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   (await import("node:fs")).writeFileSync(path.join(OUT, "sheet-deep.pdf"), pdfBytes);
   check(pdfBytes.subarray(0, 5).toString() === "%PDF-", "sheet email carries a real PDF, even with long private sections");
   check(pdfPages >= 1 && pdfPages <= 6, "PDF holds only the shareable sheet, not the manager sections");
+  const sheetContent = pdfContent(pdfBytes);
+  check(sheetContent.ok, `sheet PDF shows the page, not a flat colour (${sheetContent.note})`);
   check(/How you tend to lead/.test(body) && /How your top themes work together/.test(body) && !/What you want next/.test(body), "sheet without the path by default");
   check(!/Crawler|Duel \(|Battle \(/.test(body.replace(/<[^>]+>/g, " ")), "plain wording to the crawler");
   await app.getByRole("button", { name: "Email Priya" }).click();
