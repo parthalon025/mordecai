@@ -40,21 +40,22 @@ const RELEASE_TEXT: Release[] = [
   {
     version: "1.9.0",
     date: "2026-12-08",
-    name: "Plain's own name",
-    // A getter, so the note names the plain Skin's product as the registry gives it when the note is read.
+    // Getters, so the note names the plain Skin and its product as the registry gives them when it's read.
+    get name() {
+      return `${PLAIN.name}'s own name`;
+    },
     get summary() {
-      return `Plain gives the app its own name: ${PLAIN.product}.`;
+      return `${PLAIN.name} gives the app its own name: ${PLAIN.product}.`;
     },
     items: [
       {
         title: "A name for each Skin",
         // Names the Skin's own words only in a Skin whose words aren't the plain ones.
         get text() {
-          const plainName = PLAIN.product;
           const r = activeSkin().labels.rarities;
           return isPlainWord("crawler")
-            ? "The app is called {product} in Plain: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged."
-            : `The app is called {product} in this Skin, which keeps its own names for the people you lead ({crawler:many}), the announcer ({theSystem}) and the grades of your {lootBox:many} (${r.bronze}, ${r.silver}, ${r.gold} and ${r.legendary}). Plain calls the app ${plainName}. Your saved files, settings and ids are unchanged.`;
+            ? "The app is called {product} in this Skin: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged."
+            : `The app is called {product} in this Skin, which keeps its own names for the people you lead ({crawler:many}), the announcer ({theSystem}) and the grades of your {lootBox:many} (${r.bronze}, ${r.silver}, ${r.gold} and ${r.legendary}). ${PLAIN.name} calls the app ${PLAIN.product}. Your saved files, settings and ids are unchanged.`;
         },
         to: "/handbook",
       },
@@ -98,6 +99,18 @@ const RELEASE_TEXT: Release[] = [
       {
         title: "Plain words on every page",
         text: "On Plain, the people pages, groups, partnerships, growth goals, career directions, 1:1 notes, the activity log, Gestalt's suggestions, this handbook and these release notes use everyday words too, down to the head counts, the career direction and adjustment labels and each branch of a wargame's review. Emails, strengths summary downloads and Copilot briefs stay in everyday words whatever Skin you pick, as before.",
+        to: "/handbook",
+      },
+      {
+        title: "A name of its own",
+        // Names the Skin's own words only in a Skin whose words aren't the plain ones.
+        get text() {
+          const r = activeSkin().labels.rarities;
+          const own = isPlainWord("crawler")
+            ? ""
+            : ` In this Skin, the people you lead are {crawler:many}, {theSystem} announces your {lootBox:many}, and each box is a ${r.bronze}, ${r.silver}, ${r.gold} or ${r.legendary}.`;
+          return `The app has a name of its own: {product}.${own} Your saved files, settings and ids are unchanged.`;
+        },
         to: "/handbook",
       },
     ],

@@ -438,11 +438,25 @@ eq(
 );
 eq(
   nameNote(PLAIN),
-  "The app is called Leader's Playbook in Plain: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged.",
+  "The app is called Leader's Playbook in this Skin: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged.",
   "What's new in Plain names no Dungeon word and no book name",
 );
+// A Skin in plain words that isn't Plain reads it about itself, never about Plain.
+eq(
+  nameNote({ ...PLAIN, id: "quiet", name: "Quiet", product: "Quietbook" }),
+  "The app is called Quietbook in this Skin: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged.",
+  "What's new in another Skin in plain words names that Skin's product",
+);
+eq(onSkin(DUNGEON, () => `${RELEASES[0]!.name}. ${RELEASES[0]!.summary}`), "Plain's own name. Plain gives the app its own name: Leader's Playbook.", "1.9.0's name and summary");
 ok(!inPlain(nameNote(PLAIN)) && !inPlain(onSkin(PLAIN, () => RELEASES[0]!.summary + RELEASES[0]!.name)), "the release's own words hold no other Skin's word in Plain");
 ok(!inDungeon(nameNote(DUNGEON)) && !inDungeon(onSkin(DUNGEON, () => RELEASES[0]!.summary + RELEASES[0]!.name)), "and in Dungeon, Plain's name for the app only where it quotes Plain");
-ok(!RELEASES.some((r) => r.items.some((i) => i.title === "A name of its own")), "no release claims the app got a name of its own");
+// Released history doesn't change: 1.8.0's note on the app's name, as it shipped.
+const shipped = (skin: typeof DUNGEON) => onSkin(skin, () => RELEASES.find((r) => r.version === "1.8.0")!.items.find((i) => i.title === "A name of its own")?.text ?? "");
+eq(
+  shipped(DUNGEON),
+  "The app has a name of its own: Mordecai. In this Skin, the people you lead are crawlers, the System announces your loot boxes, and each box is a Bronze, Silver, Gold or Legendary. Your saved files, settings and ids are unchanged.",
+  "1.8.0's name note in Dungeon, as shipped",
+);
+eq(shipped(PLAIN), "The app has a name of its own: Leader's Playbook. Your saved files, settings and ids are unchanged.", "1.8.0's name note in Plain, as shipped");
 
 done("skin");
