@@ -2,7 +2,7 @@
 
 A strengths-based leadership playbook for managers, built from each person's CliftonStrengths report and their company's leadership model, told in the language of a dungeon crawl. The game word comes first; the plain word follows in parentheses. Each entry's "Plain:" line gives that plain word (with an irregular plural in parentheses), and `src/lib/skins/plain-words.ts` matches it. _Avoid_ lists words to avoid as the term itself, not as its plain word.
 
-"Mordecai" is the product's name in the Dungeon Skin, one field of the Skin (`product`), and the book's names (Mordecai, Crawler, The System, the Bronze to Legendary grades, safe room, Dungeon Crawler Carl) are the Dungeon Skin's words, kept in its data (`src/lib/skins/dungeon*.ts`) and nowhere else in `src/`. Business terms live in additional Skins: the Plain Skin names the product "Leader's Playbook" and shows no Dungeon word and no book name. Saved ids, file names and format ids keep "mordecai" and "crawler". Decision: `docs/adr/0011-company-models-and-skins-are-data.md`.
+"Mordecai" is the product's name in the Dungeon Skin, one field of the Skin (`product`), and the book's names (Mordecai, Crawler, The System, the Bronze to Legendary grades, safe room, Dungeon Crawler Carl) are the Dungeon Skin's words, kept in its folder (`src/lib/skins/dungeon/`) and nowhere else in `src/`. Business terms live in additional Skins: the Plain Skin names the product "Leader's Playbook" and shows no Dungeon word and no book name. Saved ids, file names and format ids keep "mordecai" and "crawler". Decision: `docs/adr/0011-company-models-and-skins-are-data.md`.
 
 ## People and groups
 
