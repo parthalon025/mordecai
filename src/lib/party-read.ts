@@ -69,6 +69,14 @@ export interface PartyReadInput {
   tagsOf?: (l: CountedLoadout) => string[] | null;
 }
 
+/**
+ * The names a Party read keeps out of its packet and its briefs: everyone on the roster now and the Session's own members, who stay named after they
+ * leave the roster. The group's own name is never on the list: the literal "Party" would turn "third-party" into a name.
+ */
+export function scrubNames(o: { roster: readonly string[]; members: readonly string[] }): string[] {
+  return [...new Set([...o.members, ...o.roster].map((n) => n.trim()).filter(Boolean))];
+}
+
 const zero = (): DomainCounts => ({ executing: 0, influencing: 0, relationshipBuilding: 0, strategicThinking: 0 });
 const played = (s: Session) => !!s.revealedAt;
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 86400000);
