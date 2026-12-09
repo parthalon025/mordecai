@@ -269,6 +269,11 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   const s1 = (await fetchSessions()).find((s) => s.id === "s1")!;
   ok(s1.decisions.map((x) => x.name).join() === "José García" && (await fetchSessions()).find((s) => s.id === "s2")!.decisions.length === 1, "Matchup decisions naming them go, the Party's stay");
   ok(((await fetchRoster()).people.map((p) => p.name).join()) === "José García,Ama Mensah", "the roster's Profiles are untouched");
+  // A record is cleared because of the person who left, never because of a rostered one (ADR 0013): a record naming both goes whole (the
+  // other loses the partnership), and a rostered person's own records that name only the Party are never read as leftovers.
+  ok(!loot.boxes.some((b: { id: string }) => b.id === "b2"), "mixed: the Loot box about a leaver and a rostered person goes whole");
+  ok((await fetchRoster()).pairingHistory.every((a) => !a.names.some((n) => /ola\s+nord/i.test(n))), "mixed: every Alliance between a leaver and a rostered person goes");
+  ok((await fetchPlans()).some((p) => p.person === "José García" && p.goal === "Coach more"), "mixed: a rostered person's Quest stays, only the leaver's name as partner is blanked");
   const after = await planLeftovers();
   ok(after.files.length === 0 && Object.values(after.counts).every((n) => n === 0), "nothing left to clear afterwards");
   const again = await runLeftovers();
