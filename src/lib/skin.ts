@@ -321,7 +321,7 @@ const RENAMED: Record<string, TermId> = { dungeonExtras: "extras" };
 /** The term a placeholder's name means, its first letter lowered and an old id mapped to its new one. */
 const termOf = (name: string): string => {
   const t = name.charAt(0).toLowerCase() + name.slice(1);
-  return RENAMED[t] ?? t;
+  return Object.hasOwn(RENAMED, t) ? RENAMED[t]! : t;
 };
 
 /** Fills text in a Skin's words; `strict` throws on a placeholder that names no term, otherwise it's left as written. */
@@ -330,7 +330,8 @@ function fillText(text: string, skin: Skin, strict = true): string {
     const term = termOf(name) as TermId;
     const opts = mods.split(",");
     if ((term as string) === "product") return possessive(`${skin.product}${after}`, opts.includes("own"));
-    if (!(term in skin.words)) {
+    // The Skin's own words only: a name every object has ("{constructor}") is no term.
+    if (!Object.hasOwn(skin.words, term)) {
       if (!strict) return whole;
       throw new Error(`No glossary term "${name}" to fill in: ${text}`);
     }
@@ -360,7 +361,7 @@ export function fillAll<T>(o: T, skin: Skin = activeSkin()): T {
 export function unknownPlaceholders(text: string): string[] {
   return [...text.matchAll(PLACEHOLDER)].filter(([, name]) => {
     const term = termOf(name!);
-    return term !== "product" && !(term in PLAIN_WORDS);
+    return term !== "product" && !Object.hasOwn(PLAIN_WORDS, term);
   }).map((m) => m[0]);
 }
 

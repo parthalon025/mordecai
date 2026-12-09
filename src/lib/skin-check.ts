@@ -56,6 +56,15 @@ const every =
 /** What the text may hold in braces: nothing (it's shown as it is), the glossary's terms (filled in when it's read), or a count's own. */
 type Braces = "none" | "terms" | "count";
 
+/** What a count of the top rarity fills in (this-week's rarityCount): the count, the rarity's name, and it lower-cased. */
+const COUNT_OWN = ["{n}", "{name}", "{lower}"];
+
+// A Skin's text is untrusted (a company file's Skins), and every screen shows it as text. It is words only:
+// no tag (an angle bracket opens or closes one) and no link (a scheme's "//", a script or data address, a web address).
+const MARKUP = /[<>]/;
+const LINK = /\b[a-z][a-z0-9+.-]*:\/\/|\b(?:javascript|vbscript|data|file|blob|mailto|tel):(?=\S)|\bwww\.[a-z0-9]/i;
+const WORDS_ONLY = "A Skin's text is words only: no links, markup or code.";
+
 /** Text up to `limit` characters, holding `braces`; blank text is missing. */
 function text(limit: number, braces: Braces = "none", own: readonly string[] = []): Check {
   return (v, at, p) => {
@@ -63,12 +72,16 @@ function text(limit: number, braces: Braces = "none", own: readonly string[] = [
     if (!v.trim()) return p.missing(at);
     const n = [...v].length;
     if (n > limit) p.at(at, `is ${n} characters long. The most it can be is ${limit}.`);
+    if (MARKUP.test(v)) p.at(at, `has markup in it. ${WORDS_ONLY}`);
+    if (LINK.test(v)) p.at(at, `has a link in it. ${WORDS_ONLY}`);
     if (braces === "none" && hasPlaceholder(v)) p.at(at, "has a placeholder. A Skin's words and labels are shown as they are, so they hold none.");
     if (braces === "terms")
       for (const ph of unknownPlaceholders(v))
         if (!own.includes(ph)) p.at(at, `has ${ph}, which isn't a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.`);
     if (braces === "count") {
       if (!v.includes("{n}")) p.at(at, "doesn't say {n}, where the count goes.");
+      for (const [ph] of v.matchAll(/\{[^{}]*\}/g))
+        if (!COUNT_OWN.includes(ph)) p.at(at, `has ${ph}, which a count doesn't fill in. It can say ${andList(COUNT_OWN)}.`);
     }
   };
 }
@@ -99,8 +112,16 @@ const icon: Check = (v, at, p) => {
   if (typeof v !== "string" || !Object.hasOwn(SKIN_ICONS, v)) p.at(at, `isn't one of the icons a Skin may use: ${andList(ICON_NAMES)}.`);
 };
 
+// A colour is the one thing of a Skin that reaches the page's styles, so it is an oklch colour in range,
+// written the ways CSS writes one, and nothing else: no other function, no url(), no second declaration.
+const NUM = String.raw`(\d+(?:\.\d*)?|\.\d+)`;
+const OKLCH = new RegExp(String.raw`^oklch\(\s*${NUM}(%?)\s+${NUM}\s+${NUM}(?:deg)?\s*(?:\/\s*${NUM}(%?)\s*)?\)$`);
+/** A number up to `max`, or up to 100 when it's a percentage; one left out is fine. */
+const upTo = (n: string | undefined, max: number, percent = "") => n === undefined || Number(n) <= (percent ? 100 : max);
 const colour: Check = (v, at, p) => {
-  if (typeof v !== "string" || !/^oklch\(/.test(v)) p.at(at, "isn't an oklch colour.");
+  const m = typeof v === "string" ? OKLCH.exec(v) : null;
+  if (!m || !upTo(m[1], 1, m[2]) || !upTo(m[3], 0.5) || !upTo(m[4], 360) || !upTo(m[5], 1, m[6]))
+    p.at(at, "isn't an oklch colour like oklch(0.62 0.13 230): lightness 0 to 1 (or 0% to 100%), chroma 0 to 0.5, hue 0 to 360, and an opacity after a slash if it needs one.");
 };
 
 /** An object with exactly these fields; the ones in `optional` may be left out. */
@@ -223,8 +244,10 @@ const SKIN = obj(
  */
 export function readSkin(raw: unknown, place = "the Skin"): SkinRead {
   if (!isObj(raw)) return { ok: false, problems: [`${cap(place)} should be a JSON object.`] };
-  const named = typeof raw.name === "string" && raw.name.trim() && [...raw.name].length <= TEXT_LIMIT.name && !hasPlaceholder(raw.name);
-  const p = new Problems(named ? `the Skin "${raw.name}"` : place);
+  // Named by its name only when the name itself has no problem.
+  const name = new Problems(place);
+  NAME(raw.name, "name", name);
+  const p = new Problems(name.list.length ? place : `the Skin "${raw.name as string}"`);
   SKIN(raw, "", p);
   return p.list.length ? { ok: false, problems: p.list } : { ok: true, skin: structuredClone(raw) as unknown as Skin };
 }

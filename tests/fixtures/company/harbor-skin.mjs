@@ -20,7 +20,7 @@ export function harborSkin(plain) {
     id: "harbor",
     name: "Harbor",
     product: "Harborlight",
-    words: { ...base.words, ...HARBOR_WORDS },
+    words: { ...base.words, ...structuredClone(HARBOR_WORDS) },
     labels: base.labels,
     look: {
       scheme: "dark",

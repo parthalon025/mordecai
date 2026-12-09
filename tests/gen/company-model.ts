@@ -450,4 +450,87 @@ rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model
   rejects("a default Skin the file defines but doesn't allow", (f) => { f.skins = [HARBOR]; f.defaultSkin = "harbor"; }, ['The default Skin "harbor" isn\'t one of "allowedSkins". Plain is always allowed too.']);
 }
 
+/* ---------- A hostile company Skin: no URL, markup, CSS or script gets through ---------- */
+// A company Skin is untrusted: its text is only ever words, and its look reaches the page only as allow-listed
+// colour tokens holding oklch colours, the two schemes and type styles, and allow-listed icons. Read from JSON
+// text, as a file arrives, so a "__proto__" key is the file's own field.
+{
+  const WORDS_ONLY = "A Skin's text is words only: no links, markup or code.";
+  const OKLCH = "isn't an oklch colour like oklch(0.62 0.13 230): lightness 0 to 1 (or 0% to 100%), chroma 0 to 0.5, hue 0 to 360, and an opacity after a slash if it needs one.";
+  const hostile = harborSkin(PLAIN);
+  hostile.flourishes = structuredClone(SKINS.find((s) => s.flourishes)!.flourishes);
+  hostile.product = "Harborlight <script>alert(1)</script>";
+  hostile.voice = "an <iframe src=//evil.example> voice";
+  hostile.words.party.one = "<img src=x onerror=alert(1)>";
+  hostile.words.crawler.many = "Deckhands, see https://evil.example";
+  hostile.words.guild.html = "<b>Fleet</b>";
+  hostile.labels.branch = "javascript:alert(1)";
+  hostile.look.tokens.primary = "oklch(0.62 0.13 230); background-image: url(https://evil.example/x.png)";
+  hostile.look.tokens.background = "url(javascript:alert(1))";
+  hostile.look.tokens.ring = "expression(alert(1))";
+  hostile.look.tokens.radius = "0";
+  hostile.look.style = "body { display: none }";
+  hostile.look.announcer.font = "Comic Sans MS; color: red";
+  hostile.look.icons.party = "__proto__";
+  hostile.flourishes.quips[0] = 'Click <a href="https://evil.example">here</a>';
+  hostile.flourishes.dice[0] = "data:text/html,alert(1)";
+  hostile.flourishes.lines.start = "Set sail with {constructor}";
+  hostile.onload = "alert(1)";
+  const text = JSON.stringify({ ...structuredClone(MICROSOFT_FILE), allowedSkins: ["harbor"], defaultSkin: "harbor", skins: [hostile] }).replace(
+    '"words":{',
+    '"words":{"__proto__":{"polluted":true},',
+  );
+  const read = readCompanyFile(text);
+  const got = read.ok ? [] : read.problems;
+  const want = [
+    'The Skin "Harbor" has a field the format doesn\'t know: "onload".',
+    `"product" of the Skin "Harbor" has markup in it. ${WORDS_ONLY}`,
+    'The Skin "Harbor" has a field the format doesn\'t know: "words.__proto__".',
+    `"words.party.one" of the Skin "Harbor" has markup in it. ${WORDS_ONLY}`,
+    'The Skin "Harbor" has a field the format doesn\'t know: "words.guild.html".',
+    `"words.crawler.many" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,
+    `"labels.branch" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,
+    'The Skin "Harbor" has a field the format doesn\'t know: "look.style".',
+    'The Skin "Harbor" has a field the format doesn\'t know: "look.tokens.radius".',
+    `"look.tokens.background" of the Skin "Harbor" ${OKLCH}`,
+    `"look.tokens.primary" of the Skin "Harbor" ${OKLCH}`,
+    `"look.tokens.ring" of the Skin "Harbor" ${OKLCH}`,
+    '"look.announcer.font" of the Skin "Harbor" should be "mono" or "sans".',
+    '"look.icons.party" of the Skin "Harbor" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target and Puzzle.',
+    `"flourishes.quips[0]" of the Skin "Harbor" has markup in it. ${WORDS_ONLY}`,
+    `"flourishes.quips[0]" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,
+    `"flourishes.dice[0]" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,
+    '"flourishes.lines.start" of the Skin "Harbor" has {constructor}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+    `"voice" of the Skin "Harbor" has markup in it. ${WORDS_ONLY}`,
+  ];
+  ok(!read.ok, "a hostile company Skin makes the file one with problems: nothing of it is used");
+  for (const w of want) ok(got.includes(w), `the hostile Skin: lists "${w}"`);
+  ok(got.length === want.length, `the hostile Skin: lists ${want.length} problems (got ${got.length}: ${JSON.stringify(got.filter((g) => !want.includes(g)))})`);
+  ok(({} as { polluted?: unknown }).polluted === undefined, "a __proto__ field reaches no object");
+  // Its name is untrusted too: one with markup never names it; its place in the file does.
+  ok(
+    JSON.stringify((readCompanyFile({ ...structuredClone(MICROSOFT_FILE), skins: [{ ...harborSkin(PLAIN), name: "<b>Harbor</b>" }] }) as { problems: string[] }).problems) ===
+      JSON.stringify([`"name" of Skin 1 of "skins" has markup in it. ${WORDS_ONLY}`]),
+    "a Skin whose name has markup is named by its place in the file",
+  );
+  // Colours: oklch in range, written the ways CSS writes it, and nothing else.
+  const tokens = (primary: string) => {
+    const s = harborSkin(PLAIN);
+    s.look.tokens.primary = primary;
+    const r = readCompanyFile({ ...structuredClone(MICROSOFT_FILE), skins: [s] });
+    return r.ok ? "" : r.problems.join(" / ");
+  };
+  for (const good of ["oklch(0.62 0.13 230)", "oklch(.76 .15 70)", "oklch(62% 0.13 230deg)", "oklch(1 0 0 / 10%)", "oklch(0.5 0.1 70 / 0.5)", "oklch(0 0 360)"])
+    ok(tokens(good) === "", `${good} is an oklch colour (${tokens(good)})`);
+  for (const bad of ["oklch(1.2 0.1 70)", "oklch(101% 0.1 70)", "oklch(0.5 0.6 70)", "oklch(0.5 0.1 361)", "oklch(0.5 0.1 70 / 1.5)", "oklch(0.5 0.1 70 / 101%)", "oklch(-0.5 0.1 70)", "oklch(0.5, 0.1, 70)", "#ffcc00", "var(--primary)", "oklch(0.5 0.1 70)  ", "OKLCH(0.5 0.1 70)"])
+    ok(tokens(bad) === `"look.tokens.primary" of the Skin "Harbor" ${OKLCH}`, `${bad} isn't (${tokens(bad)})`);
+}
+// The model's text too: a placeholder only names a glossary term, never something every object has; a field
+// the format doesn't know is one, whatever it's called.
+rejects("a placeholder named like something every object has", (f) => (f.model.principles[0].check = "Ask {constructor} and {toString:many}."), [
+  '"check" of the Principle "Create clarity" has {constructor}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+  '"check" of the Principle "Create clarity" has {toString:many}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+]);
+rejects("a field named like something every object has", (f) => (f.model.supportReferral.constructor = "x"), ['The Support referral has a field the format doesn\'t know: "constructor".']);
+
 done("company-model");

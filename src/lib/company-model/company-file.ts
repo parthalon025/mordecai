@@ -75,7 +75,7 @@ class Checker {
   }
   /** Checks a part's fields against its shape: unknown fields, and each text field. */
   shape(o: Obj, owner: string, shape: Shape) {
-    for (const k of Object.keys(o)) if (!(k in shape)) this.add(`${cap(owner)} has a field the format doesn't know: "${k}".`);
+    for (const k of Object.keys(o)) if (!Object.hasOwn(shape, k)) this.add(`${cap(owner)} has a field the format doesn't know: "${k}".`);
     for (const [k, f] of Object.entries(shape)) {
       const required = !f.endsWith("?");
       const kind = f.replace("?", "") as Field;

@@ -120,6 +120,12 @@ eq(
     "a Skin missing a label set, with a scheme or type style of its own, or with too few lines doesn't conform",
   );
 }
+// A count fills in only its own three: any other brace would show as written.
+eq(
+  conformance({ ...CASTLE, labels: { ...CASTLE.labels, rarityCount: "{n} {crawler} {name}." } }).join("\n"),
+  '"labels.rarityCount" of the Skin "Castle" has {crawler}, which a count doesn\'t fill in. It can say {n}, {name} and {lower}.',
+  "a count with a placeholder it doesn't fill in doesn't conform",
+);
 ok(!readSkin("castle").ok && (readSkin("castle") as { problems: string[] }).problems.join() === "The Skin should be a JSON object.", "a Skin that isn't an object doesn't conform");
 eq(conformance({ ...CASTLE, name: "" }).join("\n"), 'The Skin is missing "name".', "a Skin with no name is named as the Skin");
 
