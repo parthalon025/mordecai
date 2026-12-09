@@ -237,6 +237,74 @@ ok(pollMode(session({ windows: [] })) === "once", "no window yet: read back once
   }
 }
 
+/* ---------- A closed Session keeps its counted votes (ticket 12a) ---------- */
+// The app's own "Delete all responses" step empties Forms. Votes already counted in a closed vote must stay counted.
+const SENT = "2026-10-28T10:05:00Z";
+const SEALED = "2026-10-28T10:30:00Z";
+const LATER = "2026-10-29T09:00:00Z";
+/** Forms with only these numbers left; each value is when that response was sent. */
+const formsSent = (sent: Record<number, string>): VoteSourceReader => formsBy(async (n) => (n in sent ? { ...record(n), submitDate: sent[n] } : null));
+/** A Session as it stands after its reveal, opened in a fresh tab: three counted loadouts (responses 11 to 13), every window closed, nothing in memory. */
+const sealed = async (o: Partial<Session> = {}): Promise<Session> => {
+  const live = (await read(session(), forms([11, 12, 13]))).changed!;
+  const done = { ...live, ...o, status: "closed", revealedAt: SEALED, windows: live.windows.map((w) => ({ ...w, close: SEALED })) } as unknown as Session;
+  useLive.getState().forget(done.id);
+  return done;
+};
+const refsOf = (s: Session) => s.loadouts.map((l) => l.ref).sort().join();
+{
+  // The verifier's repro: all three responses deleted in Forms, a later Session's 14 to 16 sent after the reveal.
+  const s = await sealed();
+  ok(refsOf(s) === "11,12,13", "set-up: three counted loadouts");
+  const r = await read(s, formsSent({ 14: LATER, 15: LATER, 16: LATER }), { fresh: s });
+  ok(refsOf(r.changed ?? s) === "11,12,13", `responses deleted in Forms: a closed Session keeps its counted loadouts: ${refsOf(r.changed ?? s)}`);
+}
+{
+  // One response deleted: the others are read back, the deleted one stays counted.
+  const s = await sealed();
+  const r = await read(s, formsSent({ 11: SENT, 13: SENT }), { fresh: s });
+  ok(refsOf(r.changed ?? s) === "11,12,13", `one response deleted in Forms: its loadout stays counted: ${refsOf(r.changed ?? s)}`);
+}
+{
+  // Leave out still removes a vote, and a vote the manager left out is not brought back.
+  const s = await sealed();
+  const out = { ...s, overrides: { ...s.overrides, ignore: ["12"] } } as Session;
+  const r = await read(out, formsSent({ 11: SENT, 13: SENT }), { fresh: out });
+  ok(refsOf(r.changed ?? out) === "11,13", `a response the manager left out is not kept: ${refsOf(r.changed ?? out)}`);
+}
+{
+  // Reload, then the source is down at the reveal: the votes already counted stay counted.
+  const room = { type: "single" } as Session["room"];
+  const live = (await read(session({ room, status: "vote2" }), forms([11, 12]))).changed!;
+  useLive.getState().forget(live.id);
+  const down = formsBy(async () => { throw new Error("Forms is busy."); });
+  const r = (await revealVotes({ session: live, fresh: () => live, source: down, group }, "2026-10-28T10:06:00Z"))!;
+  ok(r.status === "revealed" && refsOf(r) === "11,12", `a reveal after a reload with the source down keeps the counted votes: ${refsOf(r)}`);
+}
+{
+  // A newer response from the same Crawler replaces the kept one: a Crawler still has one counted vote per window.
+  const s = await sealed({ cursor: 15 });
+  const r = await read(s, formsSent({ 11: SENT, 13: SENT, 15: "2026-10-28T10:06:00Z" }), { fresh: s });
+  ok(refsOf(r.changed ?? s) === "11,13,15", `a newer response from the same Crawler replaces the kept loadout: ${refsOf(r.changed ?? s)}`);
+}
+{
+  // The debrief answers after the Merge are kept the same way once the debrief vote has closed.
+  const wd = { id: "wd", kind: "debrief", move: "merge", open: "2026-10-28T11:00:00Z", close: "2026-10-28T11:30:00Z" };
+  const w1 = { ...W, close: SEALED };
+  const answer = { voter: "a@x.com", useful: "Empathy", change: "Less reading time", ref: "15", submitted: "2026-10-28T11:01:00Z" };
+  const s = session({ windows: [w1, wd] as never, cursor: 20, revealedAt: SEALED, debrief: [answer] });
+  const r = await read(s, formsSent({ 11: SENT }), { fresh: s });
+  ok((r.changed ?? s).debrief?.map((d) => d.ref).join() === "15", `a deleted debrief response keeps its answer: ${JSON.stringify((r.changed ?? s).debrief)}`);
+}
+{
+  // While the Session is open, a recount still corrects: a response gone from the source stops counting.
+  const live = (await read(session(), forms([11, 12, 13]))).changed!;
+  ok(refsOf(live) === "11,12,13" && !live.revealedAt, "set-up: an open Session counts three loadouts");
+  useLive.getState().forget(live.id);
+  const r = await read(live, formsSent({ 11: SENT, 13: SENT }), { fresh: live });
+  ok(refsOf(r.changed ?? live) === "11,13", `an open Session drops a loadout whose response left Forms: ${refsOf(r.changed ?? live)}`);
+}
+
 /* ---------- Polling: the step and the loop ---------- */
 const status = (id: string) => useLive.getState().status[id];
 {
