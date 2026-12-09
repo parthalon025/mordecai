@@ -1,3 +1,4 @@
+import { namesMatch } from "@/lib/names";
 import { connectorErrorMessage } from "@/lib/connector-error";
 import { diagnosticsText, ingestText, type IngestResult } from "@/lib/ingest";
 import type { PersonInsights } from "@/lib/insights-store";
@@ -148,7 +149,6 @@ export interface IntakeView {
 }
 
 const NO_TYPED: TypedCheck = { unknown: [], duplicates: [] };
-const sameName = (a: string, b: string) => a.toLowerCase() === b.trim().toLowerCase();
 
 export function intakeView(d: IntakeDraft, ctx: IntakeContext): IntakeView {
   const { report, slots } = d;
@@ -156,7 +156,7 @@ export function intakeView(d: IntakeDraft, ctx: IntakeContext): IntakeView {
   const pasted = report || slots ? null : ingestText(d.text);
   const fixed = slots ? slotsComplete(slots) : null;
   const themes = slots ? (fixed ?? []) : report ? report.themes : (pasted?.themes ?? []);
-  const existing = ctx.people.find((p) => sameName(p.name, name))?.name ?? "";
+  const existing = ctx.people.find((p) => namesMatch(p.name, name))?.name ?? "";
   const sections = report ? Object.keys(report.sections).length : 0;
   return {
     pasted,

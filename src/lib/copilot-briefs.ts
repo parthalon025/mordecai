@@ -5,6 +5,7 @@ import { BRIEF_PATHS, BRIEF_TEXT } from "@/lib/copilot-brief-text";
 import type { PartyRead } from "@/lib/party-read";
 import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
 import { isObj } from "@/lib/file-problems";
+import { removeNames } from "@/lib/names";
 
 // Fills the Copilot briefs for the round trip (ADR 0007). Pure. Briefs carry
 // no names, votes or why text: Party names are replaced before anything leaves.
@@ -18,15 +19,6 @@ export const BRIEF_FILES: Record<string, string> = {
   [BRIEF_PATHS.draftCompanyFile]: BRIEF_TEXT.draftCompanyFile,
   [BRIEF_PATHS.companySchema]: BRIEF_TEXT.companySchema,
 };
-
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Replaces each name (whole words, any case) with "[person]". */
-export function removeNames(text: string, names: string[]): string {
-  const list = [...new Set(names.map((n) => n.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
-  if (!list.length) return text;
-  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${list.map(escape).join("|")})(?![\\p{L}\\p{N}])`, "giu"), "[person]");
-}
 
 const dropComments = (s: string) => s.replace(/<!--[\s\S]*?-->\n*/g, "");
 // Function replacers: no "$&"-style patterns in pasted text get expanded.

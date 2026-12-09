@@ -4,7 +4,7 @@
 import * as XLSX from "xlsx";
 import { importRaid, lockTree, type RaidTree } from "@/lib/raid-tree";
 import OWNER_RAID from "./lib/fixtures/example-raid-escalation-x1.0.json";
-import { chooseApproach, newSession } from "@/lib/boss-session";
+import { chooseApproach, forgetPeople, newSession } from "@/lib/boss-session";
 import { blankRoom } from "@/lib/boss-room";
 import { bestiary, reveal, roomLoadouts, totalsRow } from "@/lib/boss-engine";
 import { captureWhy, safeCopy, withoutWhyText, whyExportNote } from "@/lib/boss-why";
@@ -147,6 +147,17 @@ for (const d of DESTINATIONS)
   await deleteWhyText("all");
   raw = d.files.get(SESSIONS_PATH) ?? "";
   ok(TEXT.every((t) => !raw.includes(t)) && (await fetchSessions()).every((s) => Object.keys(s.reasons ?? {}).length === 6), "delete all: no text, tags kept");
+}
+
+// A Crawler who left (ADR 0013): their why text goes with them, the tags and everyone else's text stay, and no destination keeps their address.
+{
+  const gone = forgetPeople(playedOnce.s, { names: [NAMES[0]!], mails: [VOTERS[0]!] }, NAMES.slice(1));
+  ok(!flat(gone).includes(TEXT[0]!) && !flat(gone).includes(VOTERS[0]!), "after Remove: the store holds no text or address of the leaver");
+  ok(TEXT.slice(1).every((t) => flat(gone).includes(t)), "after Remove: everyone else's text stays");
+  ok(Object.keys(gone.reasons ?? {}).length === 6, "after Remove: all reason tags stay");
+  const priv = cellsOf(privateWorkbook({ today: "2026-10-29", sessions: [gone], nameOf, live: {}, includeWhy: true }, XLSX.utils.book_new()));
+  ok(!priv.includes(TEXT[0]!) && !priv.includes(VOTERS[0]!), "after Remove: the Private export carries nothing of the leaver's text or address");
+  ok(JSON.stringify(totals(gone)) === JSON.stringify(totals(playedOnce.s)), "after Remove: totals are the same");
 }
 
 console.log(`${checks - fails}/${checks} checks passed`);

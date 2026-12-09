@@ -1,20 +1,24 @@
 import { useId, useMemo, useState } from "react";
 import { Anchor, ClipboardCopy, ClipboardPaste, FileJson, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { HiddenPlaceholder, usePresentingOn } from "@/components/strengths/private";
-import { copyOrSave, download, MAX_PASTE } from "@/components/boss/copilot-round-trip";
-import { useBossChanges, useBossSessions, useBossSettings, useGroupContext } from "@/hooks/use-boss";
+import { MAX_PASTE } from "@/components/boss/copilot-round-trip";
+import { useBossChanges, useBossSessions, useBossSettings } from "@/hooks/use-boss";
+import { useScope } from "@/hooks/use-guilds";
+import { useRoster } from "@/hooks/use-team-data";
 import { CATEGORY_IDS, CATEGORY_LABEL } from "@/lib/boss-content";
 import { blankRoom } from "@/lib/boss-room";
 import type { RoomCategory, Session } from "@/lib/boss-types";
 import { fillNextBrief } from "@/lib/copilot-briefs";
-import { nextTarget, partyRead } from "@/lib/party-read";
+import { nextTarget, partyRead, scrubNames } from "@/lib/party-read";
 import { importRaid, roomFromTree } from "@/lib/raid-tree";
 import { saveImportedRaid } from "@/lib/raid-store";
+import { saveTextFile } from "@/lib/save-file";
 import { labelWord, midWord } from "@/lib/skin";
 
 // The feedback loop for one played Session (ADR 0008): the totals-only Party
@@ -27,15 +31,16 @@ export function PartyReadPanel({ s }: { s: Session }) {
   const presenting = usePresentingOn();
   const sessions = useBossSessions();
   const { boss, th, save } = useBossSettings();
-  const group = useGroupContext(s.group.key || undefined);
+  const roster = useRoster();
   const changes = useBossChanges();
   const [category, setCategory] = useState<RoomCategory | "">("");
   const [paste, setPaste] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const anchor = boss.anchors?.[s.group.key] ?? "";
-  const names = useMemo(() => [...group.people.map((p) => p.name), s.group.name], [group.people, s.group.name]);
-  const read = useMemo(() => partyRead(s, { sessions: sessions.data ?? [], anchorRoom: anchor, today: today(), names, th }), [s, sessions.data, anchor, names, th]);
+  const { guilds } = useScope();
+  const scrub = useMemo(() => scrubNames({ roster: (roster.data?.people ?? []).map((p) => p.name), members: s.group.members, group: s.group, guilds }), [roster.data, s.group, guilds]);
+  const read = useMemo(() => partyRead(s, { sessions: sessions.data ?? [], anchorRoom: anchor, today: today(), names: scrub.names, groups: scrub.groups, th }), [s, sessions.data, anchor, scrub, th]);
   const p = read.packet;
   const tooLong = paste.length > MAX_PASTE;
 
@@ -51,16 +56,14 @@ export function PartyReadPanel({ s }: { s: Session }) {
 
   const exportRead = () => {
     if (!p) return;
-    download(JSON.stringify(p, null, 2) + "\n", `party-read-${p.session.date}.json`);
+    saveTextFile(JSON.stringify(p, null, 2) + "\n", `party-read-${p.session.date}.json`);
     // wording-ok: party-read-<date>.json is the saved file name
     setStatus(`${labelWord("partyRead")} saved as party-read-${p.session.date}.json. Totals only.`);
   };
 
-  const copyBrief = async () => p && setStatus(await copyOrSave(fillNextBrief(p, category), `The ${midWord("nextVignette")} brief`, "copilot-brief-next-vignette.txt"));
-
   const importDraft = async () => {
     if (!paste.trim() || tooLong) return;
-    const res = importRaid(paste, { names });
+    const res = importRaid(paste, { names: scrub.names });
     if (!res.tree) {
       setStatus(`Not imported: ${res.errors.issues.length} problem${res.errors.issues.length === 1 ? "" : "s"} in the shape. Open the draft ${midWord("raid")} in the Library to fix it with Copilot.`);
       return;
@@ -128,9 +131,17 @@ export function PartyReadPanel({ s }: { s: Session }) {
                 ))}
               </NativeSelect>
             </div>
-            <Button type="button" size="sm" onClick={() => void copyBrief()} disabled={p.history.anchorDue}>
+            <CopyButton
+              size="sm"
+              text={() => fillNextBrief(p, category)}
+              what={`The ${midWord("nextVignette")} brief`}
+              hint="Paste it into Copilot."
+              file="copilot-brief-next-vignette.txt"
+              onOutcome={(_outcome, text) => setStatus(text)}
+              disabled={p.history.anchorDue}
+            >
               <ClipboardCopy aria-hidden="true" className="size-4" /> Draft {midWord("nextVignette")}
-            </Button>
+            </CopyButton>
           </div>
           <div className="space-y-1">
             <Label htmlFor={`${ids}-paste`}>Paste the {midWord("nextVignette")}</Label>

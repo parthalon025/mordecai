@@ -7,7 +7,6 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { format, parseISO } from "date-fns";
 import { toast } from "sonner";
 import { Bot, CalendarDays, ChevronDown, ClipboardList, Pencil, Save, Trash2, X } from "lucide-react";
-import { useConfirm } from "@/hooks/use-confirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -42,7 +41,8 @@ import { notesFor } from "@/lib/manager-notes";
 import { insightsFor, type PersonInsights } from "@/lib/insights-store";
 import { THEME_COACHING } from "@/lib/coaching";
 import { useDirectoryResolution, useSignOff } from "@/hooks/use-directory";
-import { useInsights, useNotes, useNotesChanges, usePlans, useRosterChanges, useSavePlan } from "@/hooks/use-team-data";
+import { useInsights, useNotes, useNotesChanges, usePlans, useSavePlan } from "@/hooks/use-team-data";
+import { RemoveCrawlerDialog } from "@/components/strengths/remove-crawler-dialog";
 import {
   PLAN_STATUSES,
   STATUS_LABEL,
@@ -67,7 +67,6 @@ import {
   questForm,
   questLogLine,
   questStart,
-  removeConfirm,
   sheetExtras,
   sheetHeader,
   signatureThemes,
@@ -676,33 +675,13 @@ function PersonView({ roster }: { roster: Roster }) {
   const dirPerson = resolution.data?.status === "found" ? resolution.data.person : undefined;
   const signOff = useSignOff();
   const recipient = plan?.email || dirPerson?.mail || "";
-  const confirm = useConfirm();
-  const { remove } = useRosterChanges();
+  const [removing, setRemoving] = useState(false);
   const notesQ = useNotes();
   const myPath = pathById(notesFor(notesQ.data, person.name).path?.id);
   const [includePath, setIncludePath] = useState(false);
   const header = sheetHeader(person, roster, resolution.data);
   const ask34 = askAll34Email(person, signOff);
   const summary = summaryEmail(person, signOff);
-  async function onRemove() {
-    const ok = await confirm({
-      ...removeConfirm(person),
-      confirmLabel: "Remove",
-      destructive: true,
-    });
-    if (!ok) return;
-    remove.mutate(person.name, {
-      onSuccess: () => {
-        toast.success(fill("{Crawler} removed"), { description: fill`${person.name} left the {party}.` });
-        navigate("/");
-      },
-      onError: (err) => {
-        console.error("remove profile failed", err);
-        toast.error("Couldn't update the roster in OneDrive. Try again.");
-      },
-    });
-  }
-
   return (
     <div className="p-4 lg:p-6">
       <div ref={reportRef} className="space-y-4 bg-background">
@@ -762,10 +741,11 @@ function PersonView({ roster }: { roster: Roster }) {
                 }}
               />
             )}
-            <Button variant="ghost" onClick={onRemove} disabled={remove.isPending}>
+            <Button variant="ghost" onClick={() => setRemoving(true)}>
               <Trash2 aria-hidden="true" className="size-4" />
               Remove
             </Button>
+            <RemoveCrawlerDialog person={person} open={removing} onOpenChange={setRemoving} onRemoved={() => { setRemoving(false); navigate("/"); }} />
             <Button variant="outline" onClick={() => openAgent(`How should I coach ${person.name} based on their strengths?`)}>
               <Bot aria-hidden="true" className="size-4" />
               Ask about {first}

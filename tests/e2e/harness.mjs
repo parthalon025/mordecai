@@ -284,7 +284,7 @@ const spKeyIn = (url) => [...spFiles.keys()].find((k) => { const [site, file] = 
 if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
 // Returning manager by default, already pointed to Microsoft's company file; ?firstRun=1 starts with no
 // settings file, ?beforeCompany=1 with settings from before company files (no location).
-if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.12.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.13.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
 // open(query, { files: { path: text } }) replaces OneDrive files before the app loads (a settings file from an earlier session).
 for (const [k, v] of Object.entries(window.__e2eFiles || {})) put(k, v);
 if (params.get("deep")) {
@@ -361,6 +361,8 @@ function handle(p) {
     if (op === "UpdateFile") {
       const id = fileIdFrom(p.url); const f = [...files.values()].find((x) => x.id === id);
       if (!f) return json(404, { message: "File not found" });
+      // A spec sets window.__e2e.fail.update to a path to refuse every save of that file (its reads still answer).
+      if (S.fail.update && f.path === S.fail.update) return json(500, { error: { message: "simulated save failure" } });
       f.content = typeof body === "string" ? body : JSON.stringify(body);
       return json(200, { Id: f.id, Path: f.path });
     }
@@ -490,6 +492,9 @@ window.addEventListener("message", (e) => {
     port.start();
   }
 });
+// ?clipAllow=1: the host hands the clipboard to the app frame (allow=...), as a host that delegates it would. Without it the frame is not
+// delegated, which is what the Cowork preview and the local host page are.
+if (params.get("clipAllow")) frame.setAttribute("allow", "clipboard-read; clipboard-write");
 frame.src = ${embed(appUrl.href)} + (params.get("route") || "");
 </script>`;
 }
@@ -522,6 +527,26 @@ export const navLabels = async (app) =>
   (await app.getByRole("navigation", { name: "Main" }).getByRole("link").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") || ""))).map((l) => l.replace(/, new features$/, ""));
 /** Snapshot of the page's mocked connectors (window.__e2e). */
 export const state = (page) => page.evaluate(() => ({ version: window.__e2e.version, events: window.__e2e.events || [], calls: window.__e2e.calls, emails: window.__e2e.emails, agent: window.__e2e.agent, forwarded: window.__e2e.forwarded, files: Object.fromEntries([...window.__e2e.files.entries()].map(([k, v]) => [k, v.content])), sharePoint: Object.fromEntries(window.__e2e.spFiles) }));
+/**
+ * The real clipboard belongs to the whole browser, which every parallel spec shares, so steps that use it take turns.
+ * fn gets { sentinel, text }: the clipboard held `sentinel` when fn started (so "still the sentinel" means nothing was copied),
+ * and text() reads it back from the TOP-LEVEL page. Never read it from the app frame: the frame is the thing under test.
+ * text() returns line breaks as LF only: Chromium on Windows hands back CRLF for text written by the async API.
+ */
+let clipboardTurn = Promise.resolve();
+export function withClipboard(page, fn) {
+  const turn = clipboardTurn.then(async () => {
+    const sentinel = `SENTINEL-${Math.random().toString(36).slice(2)}`;
+    await page.bringToFront();
+    await page.evaluate((t) => navigator.clipboard.writeText(t), sentinel);
+    const text = async () => (await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n");
+    if ((await text()) !== sentinel) throw new Error("the top-level page could not use the clipboard");
+    return fn({ sentinel, text });
+  });
+  clipboardTurn = turn.catch(() => {});
+  return turn;
+}
+
 /** Waits until pred(state) holds, re-checking on each change to the mocks (window.__e2e.version), not on a timer. */
 export const waitFor = async (page, pred, what, ms = 60000) => {
   const end = Date.now() + ms;
@@ -594,6 +619,7 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
   async function open(query = "", opts = {}) {
     const ctx = await h.browser.newContext({ viewport: opts.viewport || { width: 1440, height: 1000 }, colorScheme: opts.dark ? "dark" : "light", acceptDownloads: true, timezoneId: TEST_TZ });
     contexts.push(ctx);
+    for (const origin of [`http://localhost:${h.port}`, appUrl.origin]) await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     // Pinned clock: Date starts at TEST_NOW and keeps running. Only Date moves; timers, requestAnimationFrame
     // and performance.now stay real (Playwright's clock.install fakes those too and stalls the app's animations).
     await ctx.addInitScript((pin) => {
@@ -670,5 +696,7 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
     }
   }
   const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
-  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, navLabels, state, waitFor, settled, shot, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
+  // errorsIn(step): the console errors the browser logged while that step ran, without the step-name prefix.
+  const errorsIn = (name) => consoleErrors.filter((e) => e.startsWith(`[${name}] `)).map((e) => e.slice(name.length + 3));
+  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
 }

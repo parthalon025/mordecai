@@ -43,13 +43,15 @@ await step("Agent skills in the app: add, record pairing, remove", async () => {
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Jordan Park" }).click();
   await app.getByRole("heading", { name: "Jordan Park", level: 1 }).waitFor({ timeout: LOAD_MS });
+  const kept = roster.pairingHistory.filter((a) => !a.names.includes("Jordan Park"));
   await app.getByRole("button", { name: "Remove", exact: true }).click();
   await app.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await waitFor(page, (x) => !/Jordan Park/.test(x.files["/Team Strengths Tracker/roster.json"] || "Jordan Park"), "profile removed", LOAD_MS);
   await partyReady(app);
   s = await state(page);
   roster = JSON.parse(s.files["/Team Strengths Tracker/roster.json"]);
   check(!roster.people.some((p) => p.name === "Jordan Park") && roster.people.length === 4, "profile removed");
-  check(roster.pairingHistory.length === 2, "pairing history kept on removal");
+  check(JSON.stringify(roster.pairingHistory) === JSON.stringify(kept), "on removal, Alliances that name them go and the others stay");
 
   await app.getByRole("button", { name: "Ask Gestalt", exact: true }).click();
   const link = app.getByRole("link", { name: /Open in Microsoft 365 Copilot/ });

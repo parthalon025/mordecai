@@ -1,4 +1,5 @@
 import { mutateJson, readJson } from "@/lib/drive";
+import { namesMatch } from "@/lib/names";
 import { STARTER_ROOMS } from "@/lib/boss-content";
 import type { RawResponse, Room, RoleId, Session, TotalsRow } from "@/lib/boss-types";
 import { DEFAULT_THRESHOLDS, type Thresholds } from "@/lib/boss-engine";
@@ -98,6 +99,37 @@ export function patchSession(id: string, patch: Partial<Omit<Session, "whyText" 
 export function deleteSessions(ids: string[]): Promise<void> {
   const set = new Set(ids);
   return mutateJson<SessionsFile>(SESSIONS_PATH, EMPTY_SESSIONS, (cur) => ({ version: 1, sessions: (arr(obj(cur).sessions) as Session[]).filter((s) => !set.has(s.id)) }));
+}
+
+/** The people a Matchup decision or Outcome log result names, in any role: the one placed, and a decision's guide (the mentor of a stretch). */
+const peopleIn = (x: unknown): unknown[] => [obj(x).name, obj(x).guide];
+const namingAny = (names: readonly string[]) => (x: unknown) => peopleIn(x).some((n) => names.some((y) => namesMatch(y, n)));
+
+/** Every name the Sessions' Matchup decisions and Outcome log results hold, in any role. */
+export function matchupNames(sessions: Session[]): string[] {
+  return sessions.flatMap((s) => [...arr(s.decisions), ...arr(s.outcomes)].flatMap(peopleIn)).filter((n): n is string => typeof n === "string");
+}
+
+/** Remove (ADR 0013): how many Matchup decisions and Outcome log results name these people, in any role: what removeMatchupsOf takes. */
+export function matchupsNaming(sessions: Session[], names: readonly string[]): { matchups: number; results: number } {
+  const is = namingAny(names);
+  return { matchups: sessions.reduce((n, s) => n + arr(s.decisions).filter(is).length, 0), results: sessions.reduce((n, s) => n + arr(s.outcomes).filter(is).length, 0) };
+}
+
+/** Remove (ADR 0013): every Matchup decision and Outcome log result that names these people, in any role, leaves its Session; the rest of each Session is kept as saved. */
+export function removeMatchupsOf(names: readonly string[]): Promise<void> {
+  const leaving = namingAny(names);
+  const keep = (xs: unknown) => arr(xs).filter((x) => !leaving(x));
+  return mutateJson<SessionsFile>(SESSIONS_PATH, EMPTY_SESSIONS, (cur) => ({
+    ...obj(cur),
+    version: 1,
+    sessions: (arr(obj(cur).sessions) as Session[]).map((s) => (s && typeof s === "object" ? { ...s, decisions: keep(s.decisions) as Session["decisions"], outcomes: keep(s.outcomes) as Session["outcomes"] } : s)),
+  }));
+}
+
+/** Change every saved Session in one write (Remove makes a leaver's votes anonymous this way). Each Session goes through `change`; one it returns as it was is written as it was. */
+export function rewriteSessions(change: (s: Session) => Session): Promise<void> {
+  return mutateJson<SessionsFile>(SESSIONS_PATH, EMPTY_SESSIONS, (cur) => ({ ...obj(cur), version: 1, sessions: (arr(obj(cur).sessions) as Session[]).map((s) => (s && typeof s === "object" ? change(s) : s)) }));
 }
 
 /** Delete saved why text for some Sessions, or all; reason tags stay. */

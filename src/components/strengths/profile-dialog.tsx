@@ -1,9 +1,11 @@
+import { namesMatch } from "@/lib/names";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Bot, ClipboardCopy, FileText, FileUp, ListOrdered, UserPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,7 +17,7 @@ import { useRoster, useRosterChanges, useSaveInsights } from "@/hooks/use-team-d
 import { useGuildChanges, useScope } from "@/hooks/use-guilds";
 import { searchPeople } from "@/lib/directory";
 import { replaceToken } from "@/lib/theme-parse";
-import { ingest, type IngestResult } from "@/lib/ingest";
+import { ingest } from "@/lib/ingest";
 import { useAppStore } from "@/lib/store";
 import { RankFixer } from "@/components/strengths/rank-fixer";
 import {
@@ -79,7 +81,6 @@ export function ProfileForm({
   const { name, text, report, issue, slots, consent } = draft;
   const set = (patch: Partial<IntakeDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const [error, setError] = useState<string | null>(null);
-  const [details, setDetails] = useState("");
   const [reading, setReading] = useState(false);
   const openAgent = useAppStore((s) => s.openAgent);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -89,7 +90,6 @@ export function ProfileForm({
     e.target.value = ""; // allow picking the same file again
     if (!file) return;
     setDraft(startImport);
-    setDetails("");
     setReading(true);
     try {
       const r = await ingest({ kind: "pdf", fileName: file.name, mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
@@ -103,19 +103,6 @@ export function ProfileForm({
       setReading(false);
     }
   }
-  async function copyDetails(r: IngestResult) {
-    const details = importDetails(r);
-    // Embedded hosts can block the clipboard; then show the details to copy by hand.
-    const doc = document as Document & { permissionsPolicy?: { allowsFeature: (f: string) => boolean }; featurePolicy?: { allowsFeature: (f: string) => boolean } };
-    const policy = doc.permissionsPolicy ?? doc.featurePolicy;
-    if (!navigator.clipboard || policy?.allowsFeature("clipboard-write") === false) return setDetails(details);
-    try {
-      await navigator.clipboard.writeText(details);
-      toast.success("Details copied", { description: "File facts only: no names, themes or report text." });
-    } catch {
-      setDetails(details);
-    }
-  }
   const term = useDebounced(name.trim(), 300);
   const matches = useQuery({
     queryKey: ["dir", "search", term.toLowerCase()],
@@ -125,7 +112,7 @@ export function ProfileForm({
   });
   const { guild } = useScope();
   const guildChanges = useGuildChanges();
-  const exactPick = matches.data?.some((m) => m.displayName.toLowerCase() === name.trim().toLowerCase());
+  const exactPick = matches.data?.some((m) => namesMatch(m.displayName, name));
   const ctx = { people: roster.data?.people ?? [], guild, busy: upsert.isPending || reading };
   const view = intakeView(draft, ctx);
   const { pasted, themes, dominant, typed, existing, canSave } = view;
@@ -234,19 +221,18 @@ export function ProfileForm({
                   </Button>
                 </>
               )}
-              <Button type="button" size="sm" variant="ghost" className="h-7" onClick={() => void copyDetails(issue)}>
+              <CopyButton
+                size="sm"
+                variant="ghost"
+                className="h-7"
+                text={() => importDetails(issue)}
+                what="The details"
+                manualLabel="Copying is blocked here. Select the details below and press Ctrl+C (Cmd+C on a Mac). They hold file facts only, nothing personal and nothing from the report."
+              >
                 <ClipboardCopy aria-hidden="true" className="size-4" />
                 Copy details
-              </Button>
+              </CopyButton>
             </div>
-            {details && (
-              <div className="space-y-1">
-                <Label htmlFor="import-details" className="text-xs font-normal">
-                  Select and copy these details. They hold file facts only, nothing personal and nothing from the report.
-                </Label>
-                <Textarea id="import-details" readOnly rows={6} value={details} className="font-mono text-xs" onFocus={(e) => e.target.select()} />
-              </div>
-            )}
           </div>
         )}
         {slots && (

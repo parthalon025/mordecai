@@ -19,16 +19,40 @@ function canRead(session: Session | undefined, hasSource: boolean, directoryRead
   return !!session && hasSource && directoryReady;
 }
 
-/** Recompute counted loadouts and held responses from what's in memory. */
+/**
+ * Recompute counted loadouts and held responses from what's in memory. Once the vote is revealed, a counted loadout
+ * or debrief answer whose response has left the source stays counted (a closed vote does not shrink when Forms is
+ * cleared); only Leave out removes one. While the Session is open, memory alone decides, except for the votes of
+ * someone who has left: memory never reads those again, so they stay counted, revealed or not, until Left out.
+ */
 export function recount(s: Session, responses: RawResponse[], members: string[], manager: string): Session {
   // Voters saw shuffled letters: map each displayed letter back to its approach.
   const relabel = (a: RawResponse["most"]) => (a ? (s.approachOrder[APPROACH_IDS.indexOf(a)] ?? a) : null);
+  // A response of someone who has left is never read by name again (Remove kept its vote as an anonymous total, ADR 0013).
+  const anonymous = new Set(s.anonymousRefs ?? []);
   const inRange = responses
-    .filter((r) => r.source !== "forms" || (Number(r.ref) > s.startRef && Number(r.ref) <= s.cursor))
+    .filter((r) => !anonymous.has(r.ref) && (r.source !== "forms" || (Number(r.ref) > s.startRef && Number(r.ref) <= s.cursor)))
     .map((r) => ({ ...r, most: relabel(r.most), least: relabel(r.least) }));
   const { votes, debrief } = splitDebrief(s, inRange, members);
   const a = assignResponses({ windows: s.windows, members, manager, revealedAt: s.revealedAt, assign: s.overrides.assign, ignore: s.overrides.ignore }, votes);
-  return derive({ ...s, loadouts: a.counted, held: a.held, ...(debrief.length || s.debrief ? { debrief } : {}) });
+  // A Raid clears revealedAt for each move, so a leaver's votes on an earlier move must survive an unrevealed recount too.
+  const leavers = s.loadouts.filter((l) => l.flags?.left && !s.overrides.ignore.includes(l.ref));
+  if (!s.revealedAt) return derive({ ...s, loadouts: [...a.counted, ...leavers].sort((x, y) => x.submitted.localeCompare(y.submitted)), held: a.held, ...(debrief.length || s.debrief ? { debrief } : {}) });
+  const present = new Set(inRange.map((r) => r.ref));
+  const gone = (ref: string) => !present.has(ref) && !s.overrides.ignore.includes(ref);
+  const loadouts = latestOf([...a.counted, ...s.loadouts.filter((l) => gone(l.ref))], (l) => `${l.window}|${l.voter}`);
+  const answers = latestOf([...debrief, ...(s.debrief ?? []).filter((d) => gone(d.ref))], (d) => d.voter);
+  return derive({ ...s, loadouts, held: a.held, ...(answers.length || s.debrief ? { debrief: answers } : {}) });
+}
+
+/** One entry per key: the later `submitted`, the higher response number on a tie, ordered by `submitted` as `assignResponses` orders them. */
+function latestOf<T extends { ref: string; submitted: string }>(list: T[], key: (x: T) => string): T[] {
+  const latest = new Map<string, T>();
+  for (const x of list) {
+    const prev = latest.get(key(x));
+    if (!prev || x.submitted > prev.submitted || (x.submitted === prev.submitted && Number(x.ref) > Number(prev.ref))) latest.set(key(x), x);
+  }
+  return [...latest.values()].sort((a, b) => a.submitted.localeCompare(b.submitted));
 }
 
 interface ReaderState {

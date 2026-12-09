@@ -3,10 +3,10 @@ import { agreementBand, BLIND_SPOT_MIN_VOTERS, blindSpots, certaintyMedian, DEFA
 export { agreementBand, BLIND_SPOT_MIN_VOTERS, medianHalfUp };
 import { safeCopy } from "@/lib/boss-why";
 import { APPROACH_IDS, type ApproachId, type CountedLoadout, type Pressure, type RaidMove, type Room, type RoomCategory, type Session } from "@/lib/boss-types";
-import { removeNames } from "@/lib/copilot-briefs";
+import { nameKey, removeNames } from "@/lib/names";
 import { DOMAINS, THEME_DOMAIN, type Domain } from "@/lib/roster";
 import { legacyPlan, pressedBy, treePresses, type RaidTree } from "@/lib/raid-tree";
-import { lowerWord } from "@/lib/skin";
+import { knownSkins, lowerWord, word } from "@/lib/skin";
 
 // The Party read (ADR 0008): a totals-only packet for one played Session, the
 // anchor and pressure-variety history, and the local Duel prep pick. Pure.
@@ -62,11 +62,36 @@ export interface PartyReadInput {
   /** The Party's anchor room key, or "" when none is marked. */
   anchorRoom: string;
   today: string;
-  /** Names to remove from the Raid title. */
+  /** Names to remove from the Raid title (scrubNames). */
   names: string[];
+  /** Guild names to remove from it, whole (scrubNames). */
+  groups?: string[];
   th?: Thresholds;
   /** Reason tags on a vote 2 why line, or null when it has none. Default reads the Session's saved tags (`Session.reasons`, by response ref; kept after the text is deleted). */
   tagsOf?: (l: CountedLoadout) => string[] | null;
+}
+
+/** What a Party read keeps out of its packet and its briefs: people's names, and Guild names, which go whole. */
+export interface ScrubList {
+  names: string[];
+  groups: string[];
+}
+
+/**
+ * What a Party read keeps out of its packet and its briefs: everyone on the roster now, the Session's own members (who stay named after they
+ * leave the roster) and each org Guild's lead; and the Guild names, the Session's own and every Guild's ("Avery's Guild" names its lead). A
+ * Skin's own word for the Party or a Guild is never on the list, whatever the group was called: it would turn "third-party" into a name.
+ */
+export function scrubNames(o: { roster: readonly string[]; members: readonly string[]; group?: { key: string; name: string }; guilds?: readonly { name: string; lead?: string }[] }): ScrubList {
+  const words = new Set(knownSkins().flatMap((skin) => (["party", "guild"] as const).flatMap((t) => [word(t, {}, skin), word(t, { many: true }, skin)])).map(nameKey));
+  const once = (xs: (string | undefined)[]) => {
+    const seen = new Set<string>();
+    return xs.map((x) => (x ?? "").trim()).filter((x) => x && !words.has(nameKey(x)) && !seen.has(nameKey(x)) && !!seen.add(nameKey(x)));
+  };
+  return {
+    names: once([...o.members, ...o.roster, ...(o.guilds ?? []).map((g) => g.lead)]),
+    groups: once([o.group?.key ? o.group.name : undefined, ...(o.guilds ?? []).map((g) => g.name)]),
+  };
 }
 
 const zero = (): DomainCounts => ({ executing: 0, influencing: 0, relationshipBuilding: 0, strategicThinking: 0 });
@@ -186,7 +211,7 @@ export function partyRead(session: Session, input: PartyReadInput): { packet: Pa
     const t = themeFrom(d.useful);
     if (t) useful.set(t, (useful.get(t) ?? 0) + 1);
   }
-  const title = removeNames(s.room.title, input.names).replace(/\s+/g, " ").trim();
+  const title = removeNames(s.room.title, input.names, { groups: input.groups }).replace(/\s+/g, " ").trim();
   const turn1 = s.moves.find((m) => m.type === "counter");
   const history = partyHistory(input.sessions.some((x) => x.id === s.id) ? input.sessions : [...input.sessions, s], s.group.key, input.anchorRoom, input.today, s.room.category);
   return {

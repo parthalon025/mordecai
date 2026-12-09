@@ -3,6 +3,7 @@
 import type { DirectoryTeam } from "@/lib/directory-team";
 import type { DirectoryPerson, OrgMember, Resolution } from "@/lib/directory";
 import type { Guild } from "@/lib/guilds";
+import { nameKey } from "@/lib/names";
 import { isOverdue, type DevelopmentPlan } from "@/lib/development";
 import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, isPartialProfile, type Domain, type Person } from "@/lib/roster";
 import { COMPANY_MODEL, SHOWN_FIRST, type Principle } from "@/lib/company-model";
@@ -139,8 +140,6 @@ export function questLine(p: DevelopmentPlan): string {
 
 /* ---------- Coverage: Entra ID party vs. roster ---------- */
 
-const normName = (n: string) => n.toLowerCase().replace(/\s+/g, " ").trim();
-
 export interface Coverage {
   /** Directory id of the org guild's lead, when an org guild is open. */
   guildLead: string;
@@ -155,12 +154,12 @@ export interface Coverage {
 
 export function partyCoverage(people: Person[], team: DirectoryTeam | null, guild: Guild | undefined, resolved: Iterable<Resolution | undefined>): Coverage {
   const rosterIds = new Set<string>();
-  const rosterNames = new Set(people.map((p) => normName(p.name)));
+  const rosterNames = new Set(people.map((p) => nameKey(p.name)));
   for (const r of resolved) if (r?.status === "found") rosterIds.add(r.person.id);
   // An org guild covers its lead's organization; the whole party covers everyone.
   const guildLead = guild?.kind === "org" ? guild.key.slice(4) : "";
   const members = guildLead && team?.org ? team.org.filter((m) => m.leadId === guildLead) : (team?.members ?? []);
-  const covered = members.filter((m) => rosterIds.has(m.id) || rosterNames.has(normName(m.displayName)));
+  const covered = members.filter((m) => rosterIds.has(m.id) || rosterNames.has(nameKey(m.displayName)));
   const missing = members.filter((m) => !covered.includes(m));
   return {
     guildLead,

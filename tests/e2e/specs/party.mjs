@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { testDay } from "../harness.mjs";
+import { pdfContent } from "../pdf-ink.mjs";
 
 // The check-in is the 28th of the month after the pinned test clock (TEST_NOW).
 const CHECK_IN = (() => {
@@ -21,6 +22,8 @@ const CHECK_IN = (() => {
 })();
 
 export const covers = [
+  "src/index.css",
+  "tests/e2e/pdf-ink.mjs",
   "src/lib/party-data.ts",
   "src/lib/directory-team.ts",
   "src/lib/ranks.ts",
@@ -257,6 +260,8 @@ await step("Download PDF (individual and team)", async () => {
   const buf = fs.readFileSync(file);
   check(dl.suggestedFilename() === "Priya Shah strengths summary.pdf", `person PDF name (${dl.suggestedFilename()})`);
   check(buf.subarray(0, 5).toString() === "%PDF-" && buf.length > 20000, `person PDF valid (${buf.length} bytes)`);
+  const person = pdfContent(buf);
+  check(person.ok, `person PDF shows the page, not a flat colour (${person.note})`);
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
   await partyReady(app);
   await settled(page);
@@ -266,6 +271,8 @@ await step("Download PDF (individual and team)", async () => {
   const buf2 = fs.readFileSync(file2);
   check(dl2.suggestedFilename() === "Leader's Playbook org overview.pdf", `team PDF name (${dl2.suggestedFilename()})`);
   check(buf2.subarray(0, 5).toString() === "%PDF-" && buf2.length > 20000, `team PDF valid (${buf2.length} bytes)`);
+  const team = pdfContent(buf2);
+  check(team.ok, `team PDF shows the page, not a flat colour (${team.note})`);
   check(!(await app.getByText("PDF export failed.").count()), "no PDF export error shown");
 });
 
@@ -294,7 +301,10 @@ await step("Email a person their summary with the PDF attached", async () => {
   check(m && m.Body.includes("&lt;b&gt;&amp; more&lt;/b&gt;") && !m.Body.includes("<b>& more</b>"), "user text HTML-escaped in email");
   const att = m && m.Attachments && m.Attachments[0];
   check(att && att.Name === "Priya Shah strengths summary.pdf", "PDF attached by name");
-  check(att && Buffer.from(att.ContentBytes, "base64").subarray(0, 5).toString() === "%PDF-", "attachment is a real PDF");
+  const sent = att ? Buffer.from(att.ContentBytes, "base64") : Buffer.alloc(0);
+  check(sent.subarray(0, 5).toString() === "%PDF-", "attachment is a real PDF");
+  const sentContent = pdfContent(sent);
+  check(sentContent.ok, `emailed PDF shows the page, not a flat colour (${sentContent.note})`);
   fs.writeFileSync(path.join(OUT, "email-person.html"), m ? m.Body : "");
 });
 
@@ -329,6 +339,8 @@ await step("Email without attachment, team email, and send failure", async () =>
   s = await state(page);
   const t = s.emails[s.emails.length - 1];
   check(t.To === "team@contoso.com" && t.Body.includes("Team strengths summary") && t.Attachments?.[0]?.Name === "Leader's Playbook org overview.pdf", "team email with team PDF");
+  const teamSent = pdfContent(Buffer.from(t.Attachments?.[0]?.ContentBytes ?? "", "base64"));
+  check(teamSent.ok, `emailed team PDF shows the page, not a flat colour (${teamSent.note})`);
   fs.writeFileSync(path.join(OUT, "email-team.html"), t.Body);
 });
 

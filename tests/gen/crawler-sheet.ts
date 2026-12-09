@@ -102,6 +102,14 @@ for (let trial = 0; trial < 30; trial++)
   ok(sum.title === bySkin({ dungeon: "Email Ana their summary (character sheet)", plain: "Email Ana their summary (strengths summary)" }), `summary email: on-screen title in the Skin's words (${sum.title})`);
   const ex = C.sheetExtras(ana, roster([ana], 0), null);
   ok(!leakedWord(JSON.stringify(ex.synergies), true), `sheet download: theme pairings in plain words (${JSON.stringify(ex.synergies)})`);
+  // Remove deletes what names them (ADR 0013): the dialog no longer promises to keep past pairings.
+  const rm = C.removeConfirm(ana);
+  ok(rm.title === bySkin({ dungeon: "Remove Ana Reyes from the party?", plain: "Remove Ana Reyes from the org?" }), `remove: title in the Skin's words (${rm.title})`);
+  ok(rm.description === "Everything that names them is deleted from your files. It can't be undone.", `remove: says everything that names them goes (${rm.description})`);
+  ok(rm.smallPrint === bySkin({
+    dungeon: "Nothing is kept as an archive. Copies you already exported or emailed are outside Mordecai and stay where they are. If they come back, add them again with their consent.",
+    plain: "Nothing is kept as an archive. Copies you already exported or emailed are outside Leader's Playbook and stay where they are. If they come back, add them again with their consent.",
+  }), `remove: no archive, copies already sent are outside the app (${rm.smallPrint})`);
 }
 // How they lead, on the character sheet: the company's Proficiencies their strengths carry, worked by
 // hand from each company file (Focus #1 = 4, Achiever #2 = 3, Discipline #3 = 3).

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CheckCircle2, ClipboardCopy, ExternalLink, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useBossSettings } from "@/hooks/use-boss";
@@ -15,15 +16,6 @@ import { midWord, productName } from "@/lib/skin";
 
 const OPTIONS_TEXT = [...ALL_THEMES].sort((a, b) => a.localeCompare(b)).map(themeLabel).join("\n");
 
-async function copy(text: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success(`${what} copied.`);
-  } catch {
-    toast.error("Couldn't copy. Select the text and copy it instead.");
-  }
-}
-
 /** Steps to build the form by hand (plain wording: it's seen outside the app). */
 export function BuildSteps() {
   return (
@@ -32,16 +24,16 @@ export function BuildSteps() {
         {/* wording-ok: the form's name, which Mordecai looks for under every Skin */}
         In Microsoft Forms, create a new form named "Boss Rooms votes". Paste this as its description:
         <blockquote className="mt-1 rounded-md border-l-4 bg-muted/50 px-3 py-2 text-xs">{formIntro()}</blockquote>
-        <Button size="sm" variant="ghost" className="mt-1" onClick={() => void copy(formIntro(), "Description")}>
+        <CopyButton size="sm" variant="ghost" className="mt-1" text={formIntro} what="The description">
           <ClipboardCopy aria-hidden="true" className="size-4" /> Copy description
-        </Button>
+        </CopyButton>
       </li>
       <li>
         Add three <strong>Dropdown</strong> questions titled exactly "{FORM_QUESTIONS.first}", "{FORM_QUESTIONS.second}" and "{FORM_QUESTIONS.third}". Make them required. Paste the 34 options into each (Forms adds one option per line):
         <div>
-          <Button size="sm" variant="ghost" className="mt-1" onClick={() => void copy(OPTIONS_TEXT, "The 34 options")}>
+          <CopyButton size="sm" variant="ghost" className="mt-1" text={OPTIONS_TEXT} what="The 34 options">
             <ClipboardCopy aria-hidden="true" className="size-4" /> Copy the 34 options
-          </Button>
+          </CopyButton>
         </div>
       </li>
       <li>Add a required <strong>Text</strong> question titled exactly "{FORM_QUESTIONS.why}".</li>

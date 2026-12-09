@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { pdfContent } from "../pdf-ink.mjs";
+
 export const covers = [
+  "tests/e2e/pdf-ink.mjs",
   "src/lib/ranks.ts",
   "src/lib/report-import.ts",
   "src/lib/ingest/*.ts",
@@ -17,12 +20,14 @@ export const covers = [
   "src/components/strengths/team-insights.tsx",
   "src/components/strengths/crawler-depth.tsx",
   "src/pages/person.tsx",
+  "src/lib/close-out.ts",
+  "src/components/strengths/remove-crawler-dialog.tsx",
   "src/pages/home.tsx",
   "src/pages/partnerships.tsx",
   "src/pages/tactics.tsx",
 ];
 
-export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, OUT, HERE, LOAD_MS }) {
+export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, withClipboard, OUT, HERE, LOAD_MS, testDay }) {
 await step("Add crawler: import a Gallup report PDF", async () => {
   const r = await open("?variant=raw");
   const { app, page } = r;
@@ -139,7 +144,10 @@ await step("Insights: report text, 1:1 prep, team insights, team stage", async (
   const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), prep.getByRole("button", { name: "Download prep" }).click()]);
   const f = path.join(OUT, dl.suggestedFilename());
   await dl.saveAs(f);
-  check(fs.readFileSync(f).subarray(0, 5).toString() === "%PDF-" && dl.suggestedFilename() === "Duel prep (1-1) Sam Okafor.pdf", `prep PDF downloads (${dl.suggestedFilename()})`);
+  const prepPdf = fs.readFileSync(f);
+  check(prepPdf.subarray(0, 5).toString() === "%PDF-" && dl.suggestedFilename() === "Duel prep (1-1) Sam Okafor.pdf", `prep PDF downloads (${dl.suggestedFilename()})`);
+  const prepContent = pdfContent(prepPdf);
+  check(prepContent.ok, `prep PDF shows the page, not a flat colour (${prepContent.note})`);
   // You and them, not in roster yet
   const lens = app.locator("section", { has: app.getByRole("heading", { name: /You and Sam/ }) });
   check(await lens.getByRole("button", { name: "Add my profile" }).isVisible(), "prompt to add the manager's own profile");
@@ -178,8 +186,15 @@ await step("Add crawler: an image upload points to Gestalt", async () => {
   await alert.getByText(/can't read pictures of a report/).waitFor({ timeout: 20000 });
   check(await alert.getByText(/attach the image in a Gestalt chat/).isVisible(), "image: says what to ask Gestalt");
   check(!/team/i.test(await alert.innerText()), "image: never says team");
-  await alert.getByRole("button", { name: "Copy details" }).click();
-  const copied = await alert.getByLabel(/Select and copy these details/).inputValue();
+  // The real clipboard, read back from the top-level page (the host does not delegate it to the app frame, and the copy still works).
+  const copied = await withClipboard(page, async ({ sentinel, text }) => {
+    await alert.getByRole("button", { name: "Copy details" }).click();
+    await app.locator("[data-sonner-toast]").filter({ hasText: "The details copied." }).waitFor({ timeout: 10000 });
+    const got = await text();
+    check(got !== sentinel, "image: Copy details put the details on the clipboard");
+    return got;
+  });
+  check((await dlg.getByLabel(/Select the details below/).count()) === 0, "image: no hand-copy box when the copy worked");
   check(/"errorClass": "image"/.test(copied), "image: details name the class");
   check(!/iVBOR|PNG/.test(copied), "image: details hold no image content");
 });
@@ -197,9 +212,10 @@ await step("Add crawler: import issues never dead-end", async () => {
   check(await alert.getByText(/download the report again from Gallup's site/).isVisible(), "protected: suggests a fresh download from Gallup");
   check(!/remov|downgrad|your label/i.test(await alert.innerText()), "protected: never suggests changing the label");
   check(!(await dlg.getByText(/scan/i).count()), "protected is not called a scan");
-  // The preview host blocks the clipboard, so the details show for copying by hand.
+  // A browser that refuses the copy command too: the details show, selected, for copying by hand (inside the modal dialog).
+  await page.frame({ url: /\/v1\/dev\// }).evaluate(() => { document.execCommand = () => false; });
   await alert.getByRole("button", { name: "Copy details" }).click();
-  const details = alert.getByLabel(/Select and copy these details/);
+  const details = alert.getByLabel(/Select the details below/);
   await details.waitFor({ timeout: 10000 });
   const copied = await details.inputValue();
   check(/"errorClass": "protected"/.test(copied) && /"fileNamePattern": "x-x\.pdf"/.test(copied), "details name the class");
@@ -257,6 +273,132 @@ await step("Add crawler: typed themes are checked, not silently dropped", async 
   const r = JSON.parse((await state(page)).files["/Team Strengths Tracker/roster.json"]);
   const robin = r.people.find((p) => p.name === "Robin Typo");
   check(robin && robin.themes.map((t) => t.theme).join(",") === "Achiever,Strategic,Focus,Woo", `saved ranking matches the fixed list (${robin && robin.themes.map((t) => t.theme).join(",")})`);
+  await ctx.close();
+});
+
+// Remove (ADR 0013): Elena has a Quest, an ended Alliance with Avery, a Loot box, and is the partner on Avery's Quest.
+const ROSTER = "/Team Strengths Tracker/roster.json", PLANS = "/Team Strengths Tracker/development-plans.json", LOOT = "/Team Strengths Tracker/gestalt-loot.json";
+const leaver = () => ({
+  [ROSTER]: JSON.stringify({ people: [
+    { name: "Avery Brooks", themes: ["Achiever", "Focus", "Discipline", "Responsibility", "Learner"], dominantDomains: ["Executing"], sharedWithConsent: testDay(-60) },
+    { name: "Priya Shah", themes: ["Woo", "Communication", "Activator", "Relator", "Analytical"], dominantDomains: ["Influencing"], sharedWithConsent: testDay(-60) },
+    { name: "Elena Ruiz", themes: ["Strategic", "Ideation", "Futuristic", "Command", "Arranger"], dominantDomains: ["Strategic Thinking"], sharedWithConsent: testDay(-60) },
+  ], pairingHistory: [
+    { names: ["Avery Brooks", "Elena Ruiz"], date: testDay(-40), status: "ended", endedOn: testDay(-10) },
+    { names: ["Avery Brooks", "Priya Shah"], date: testDay(-5), status: "active" },
+  ] }),
+  [PLANS]: JSON.stringify({ version: 1, plans: [
+    { person: "Avery Brooks", goal: "Run the launch checklist", leadTheme: "Achiever", approach: "", partner: "Elena Ruiz", email: "", keyResult: "", checkIn: testDay(7), status: "in-progress", updatedAt: testDay(-3) },
+    { person: "Elena Ruiz", goal: "Map the partner roadmap", leadTheme: "Strategic", approach: "", partner: "", email: "", keyResult: "", checkIn: testDay(7), status: "in-progress", updatedAt: testDay(-3) },
+  ] }),
+  [LOOT]: JSON.stringify({ schemaVersion: 1, boxes: [
+    { id: "rm-1", created: testDay(-2), about: ["Elena Ruiz"], kind: "insight", title: "Ask Elena for the long view", text: "Her Futuristic pulls the room forward." },
+    { id: "rm-2", created: testDay(-2), about: ["Priya Shah"], kind: "insight", title: "Priya opens doors", text: "Her Woo brings new partners in." },
+  ] }),
+});
+const files = async (page) => (await state(page)).files;
+const names = (text, who) => new RegExp(who, "i").test(text);
+
+await step("Remove a crawler: counts first, then no Quest, ended Alliance or Loot box names them", async () => {
+  const { app, page, ctx } = await open("?variant=raw&route=" + encodeURIComponent("people/Elena%20Ruiz"), { files: leaver() });
+  await app.getByRole("heading", { name: "Elena Ruiz", level: 1 }).waitFor({ timeout: LOAD_MS });
+  const before = await files(page);
+  await app.getByRole("button", { name: "Remove", exact: true }).click();
+  const dlg = app.getByRole("alertdialog");
+  const list = dlg.getByRole("list", { name: "What this removes" });
+  await list.waitFor({ timeout: LOAD_MS });
+  const lines = await list.getByRole("listitem").allInnerTexts();
+  check(["Their profile", "1 quest", "Their name as partner on 1 other quest (the quest stays)", "1 alliance that names them", "1 loot box that names them"].every((l) => lines.includes(l)), `the dialog counts each kind from the files, in the Skin's words (${JSON.stringify(lines)})`);
+  check(!(await dlg.innerText()).includes("Past pairings"), "the dialog no longer says past pairings stay");
+  const now = await files(page);
+  check([ROSTER, PLANS, LOOT].every((p) => now[p] === before[p]), "nothing is deleted before the Manager confirms");
+  await dlg.getByRole("button", { name: "Remove", exact: true }).click();
+  await waitFor(page, (s) => !/Elena Ruiz/.test(s.files["/Team Strengths Tracker/roster.json"] || "Elena Ruiz"), "roster written last", LOAD_MS);
+  await partyReady(app);
+  const after = await files(page);
+  const roster = JSON.parse(after[ROSTER]);
+  check(roster.people.map((p) => p.name).join() === "Avery Brooks,Priya Shah", "the Profile leaves the roster");
+  check(roster.pairingHistory.length === 1 && roster.pairingHistory[0].names.join() === "Avery Brooks,Priya Shah", `the ended Alliance goes, the other stays (${JSON.stringify(roster.pairingHistory)})`);
+  const plans = JSON.parse(after[PLANS]).plans;
+  check(plans.length === 1 && plans[0].person === "Avery Brooks" && plans[0].partner === "" && plans[0].goal === "Run the launch checklist", `their Quest goes; Avery's stays without the partner name (${JSON.stringify(plans)})`);
+  check(JSON.parse(after[LOOT]).boxes.map((b) => b.id).join() === "rm-2", "their Loot box goes, Priya's stays");
+  check(!Object.values(after).some((t) => names(t, "Elena Ruiz")), "no file names them");
+  await ctx.close();
+});
+
+await step("Remove a crawler: a file that fails is named, the profile stays, and Remove again finishes", async () => {
+  const { app, page, ctx } = await open("?variant=raw&route=" + encodeURIComponent("people/Elena%20Ruiz"), { files: leaver() });
+  await app.getByRole("heading", { name: "Elena Ruiz", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await page.evaluate((p) => (window.__e2e.fail.update = p), LOOT);
+  await app.getByRole("button", { name: "Remove", exact: true }).click();
+  const dlg = app.getByRole("alertdialog");
+  await dlg.getByRole("list", { name: "What this removes" }).waitFor({ timeout: LOAD_MS });
+  await dlg.getByRole("button", { name: "Remove", exact: true }).click();
+  const alert = dlg.getByRole("alert");
+  await alert.waitFor({ timeout: LOAD_MS });
+  check((await alert.innerText()) === "Couldn't update your loot boxes in OneDrive. Their profile stays on the roster until everything else has gone. Remove again to finish.", `the failed file is named to the Manager (${await alert.innerText()})`);
+  let now = await files(page);
+  check(names(now[ROSTER], "Elena Ruiz") && names(now[LOOT], "Elena Ruiz") && !names(now[PLANS], "Elena Ruiz"), "the Profile and the failed file stay; the other files went");
+  await page.evaluate(() => (window.__e2e.fail.update = ""));
+  await dlg.getByRole("button", { name: "Remove", exact: true }).click();
+  await waitFor(page, (s) => !/Elena Ruiz/.test(s.files["/Team Strengths Tracker/roster.json"] || "Elena Ruiz"), "second Remove finishes", LOAD_MS);
+  await partyReady(app);
+  now = await files(page);
+  check(!Object.values(now).some((t) => names(t, "Elena Ruiz")), "after the second Remove no file names them");
+  await ctx.close();
+});
+
+await step("Remove a crawler the directory can't find: says their answers stay, removes anyway, and never claims everything went", async () => {
+  // The directory knows no one by this name, so their Boss Room answers can't be found by sign-in address.
+  const f = leaver();
+  const roster = JSON.parse(f[ROSTER]);
+  const kai = { name: "Kai Nowhere", themes: ["Learner", "Input", "Intellection", "Deliberative", "Restorative"], dominantDomains: ["Strategic Thinking"], sharedWithConsent: testDay(-60) };
+  const { app, page, ctx } = await open("?variant=raw&route=" + encodeURIComponent("people/Kai%20Nowhere"), { files: { ...f, [ROSTER]: JSON.stringify({ ...roster, people: [...roster.people, kai] }) } });
+  await app.getByRole("heading", { name: "Kai Nowhere", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await app.getByRole("button", { name: "Remove", exact: true }).click();
+  const dlg = app.getByRole("alertdialog");
+  await dlg.getByRole("list", { name: "What this removes" }).waitFor({ timeout: LOAD_MS });
+  check(/answers can't be found without their sign-in address, so any they gave stay in your files\./.test(await dlg.innerText()), "the dialog says their Boss Room answers can't be found");
+  const button = dlg.getByRole("button", { name: "Remove", exact: true });
+  check(await button.isEnabled(), "Remove is not blocked");
+  await button.click();
+  await waitFor(page, (s) => !/Kai Nowhere/.test(s.files[ROSTER] || "Kai Nowhere"), "the Profile leaves the roster", LOAD_MS);
+  const toast = await app.getByText(/Kai Nowhere left the/).innerText({ timeout: LOAD_MS });
+  check(!/Everything that named/.test(toast) && /except any/.test(toast), `the toast doesn't claim everything went (${toast})`);
+  await ctx.close();
+});
+
+// Clear leftovers (ADR 0013): Elena left before Remove deleted everything, so only her Profile is gone from the roster.
+const stranded = () => {
+  const f = leaver();
+  const roster = JSON.parse(f[ROSTER]);
+  return { ...f, [ROSTER]: JSON.stringify({ ...roster, people: roster.people.filter((p) => p.name !== "Elena Ruiz") }) };
+};
+
+await step("Clear leftovers: counts first, clears only what names someone off the roster", async () => {
+  const { app, page, ctx } = await open("?variant=raw", { files: stranded() });
+  await partyReady(app);
+  const before = await files(page);
+  await app.getByRole("button", { name: "Clear leftovers", exact: true }).click();
+  const dlg = app.getByRole("alertdialog");
+  const list = dlg.getByRole("list", { name: "What this clears" });
+  await list.waitFor({ timeout: LOAD_MS });
+  const lines = await list.getByRole("listitem").allInnerTexts();
+  check(["1 quest", "Their name as partner on 1 other quest (the quest stays)", "1 alliance that names them", "1 loot box that names them"].every((l) => lines.includes(l)), `the dialog counts each kind from the files (${JSON.stringify(lines)})`);
+  const now = await files(page);
+  check([ROSTER, PLANS, LOOT].every((p) => now[p] === before[p]), "nothing is deleted before the Manager confirms");
+  await dlg.getByRole("button", { name: "Clear", exact: true }).click();
+  await waitFor(page, (s) => !/Elena Ruiz/.test(s.files["/Team Strengths Tracker/roster.json"] || "Elena Ruiz"), "roster written last", LOAD_MS);
+  const after = await files(page);
+  const roster = JSON.parse(after[ROSTER]);
+  check(roster.people.map((p) => p.name).join() === "Avery Brooks,Priya Shah" && roster.pairingHistory.map((a) => a.names.join("+")).join() === "Avery Brooks+Priya Shah", "the Party's Profiles and Alliance stay, the ended Alliance goes");
+  const plans = JSON.parse(after[PLANS]).plans;
+  check(plans.length === 1 && plans[0].person === "Avery Brooks" && plans[0].goal === "Run the launch checklist", "Avery's Quest stays");
+  check(JSON.parse(after[LOOT]).boxes.map((b) => b.id).join() === "rm-2", "Priya's Loot box stays");
+  check(!Object.values(after).some((t) => names(t, "Elena Ruiz")), "no file names them");
+  await app.getByRole("button", { name: "Clear leftovers", exact: true }).click();
+  await app.getByRole("alertdialog").getByText("Nothing to clear.").waitFor({ timeout: LOAD_MS });
+  check(true, "with nothing left, the dialog says nothing to clear");
   await ctx.close();
 });
 }

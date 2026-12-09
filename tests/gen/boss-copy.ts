@@ -71,9 +71,14 @@ ok(v1110.name === "Your company's own Skins" && RELEASES[RELEASES.indexOf(v1110)
 ok(v1110.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Company Skins /company; A logo and badge names for each Skin /company", `1.11.0 items: company Skins and the logo and badge names, on the company file screen (got ${v1110.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(!v1110.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.11.0 wording");
 // 1.12.0: a Manager is told when a company Skin is left out.
-ok(APP_VERSION === "1.12.0" && RELEASES[0].version === "1.12.0" && RELEASES[0].name === "A notice when a Skin is left out" && RELEASES[1] === v1110, `release 1.12.0 is the newest (got ${APP_VERSION}, ${RELEASES[0].name})`);
-ok(RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ") === "Left-out Skin notice /company", `1.12.0 items: the left-out Skin notice, on the company file screen (got ${RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
-ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.12.0 wording");
+const v1120 = RELEASES.find((r) => r.version === "1.12.0")!;
+ok(RELEASES[1] === v1120 && v1120.name === "A notice when a Skin is left out" && RELEASES[2] === v1110, `release 1.12.0 follows 1.11.0 (got ${v1120.name})`);
+ok(v1120.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Left-out Skin notice /company", `1.12.0 items: the left-out Skin notice, on the company file screen (got ${v1120.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(!v1120.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.12.0 wording");
+// 1.13.0: a clean Remove and the fixes ported from the v1.7.0 workspace (#57-#65).
+ok(APP_VERSION === "1.13.0" && RELEASES[0].version === "1.13.0" && RELEASES[0].name === "A clean Remove, and fixes that keep your data", `release 1.13.0 is the newest (got ${APP_VERSION}, ${RELEASES[0].name})`);
+ok(RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ") === "Remove takes everything that names them /people; Clear leftovers /; Names stay out of Copilot /encounters; Fixes that keep your data /handbook", `1.13.0 items (got ${RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.0 wording");
 ok(bySkin({ dungeon: ["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"], plain: ["Wargame tree", "Anchor scenario", "Branches not taken", "Focus mode", "Speaking order"] }).every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
 const bossTerms = bySkin({
   dungeon: ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"],

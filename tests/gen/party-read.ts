@@ -11,7 +11,8 @@ import { blankRoom } from "@/lib/boss-room";
 import { ALL_THEMES } from "@/lib/boss-engine";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import type { CountedLoadout, Room, Session } from "@/lib/boss-types";
-import { duelNextVignette, medianHalfUp, nextTarget, partyHistory, partyRead } from "@/lib/party-read";
+import { labelWord } from "@/lib/skin";
+import { duelNextVignette, medianHalfUp, nextTarget, partyHistory, partyRead, scrubNames } from "@/lib/party-read";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -79,6 +80,24 @@ for (let n = 0; n < 40; n++) {
   ok(!text.includes("secret-why-marker") && !text.includes("less talk"), "no why or debrief free text leaves");
   ok(!/@example\.com|crawler\d/.test(text) && !text.includes(s.id) && !text.includes(s.group.key), "no Crawler IDs, Session or Party keys leave");
   ok(text.includes("[person]"), "a name in the Raid title is replaced");
+}
+
+/* ---------- Names: first names, former members, Guild names, never the Party's own word (#58) ---------- */
+{
+  const title = (t: string, scrub: { names: string[]; groups?: string[] }) => partyRead(played({ voters: 3, room: raidRoom(t) }), { sessions: [], anchorRoom: "", today: "2026-10-29", ...scrub }).packet!.raid.title;
+  ok(title("Avery asked twice about billing", { names: ["Avery Brooks"] }) === "[person] asked twice about billing", "a first name alone is scrubbed from the Raid title");
+  ok(title("The Avery-led review", { names: ["Avery Brooks"] }) === "The [person]-led review", "a name joined by a hyphen is scrubbed");
+  const whole = scrubNames({ roster: ["Avery Brooks"], members: ["Noor Haddad", "Avery Brooks"], group: { key: "", name: labelWord("party") } });
+  ok(whole.names.join() === "Noor Haddad,Avery Brooks", "the scrub list is the Session's members and the roster, once each");
+  ok(whole.groups.length === 0, `a whole-Party Session's group name, the Skin's own word, is never on the list: ${whole.groups}`);
+  ok(title("A third-party outage at the Party offsite", whole) === "A third-party outage at the Party offsite", "so a word like \"third-party\" stays");
+  ok(title("Noor escalated the outage", whole) === "[person] escalated the outage", "a former member, off the roster, is scrubbed");
+  const guilds = [{ name: "Jordan Lee's Guild", lead: "Jordan Lee" }, { name: "Night Shift" }, { name: labelWord("party") }, { name: labelWord("guild", true) }];
+  const org = scrubNames({ roster: ["Avery Brooks"], members: ["Avery Brooks"], group: { key: "org:1", name: "Avery Brooks's Guild" }, guilds });
+  ok(org.groups.join() === "Avery Brooks's Guild,Jordan Lee's Guild,Night Shift", `the Session's own Guild and every Guild by name, never a Skin's word: ${org.groups}`);
+  ok(org.names.includes("Jordan Lee"), "an org Guild's lead, named in its name, is a name to scrub");
+  ok(title("Avery Brooks's Guild and the Night Shift review", org) === "[person] and the [person] review", `Guild names reach no packet: ${title("Avery Brooks's Guild and the Night Shift review", org)}`);
+  ok(title("Night falls on Jordan's desk", org) === "Night falls on [person]'s desk", "a Guild name's first word alone stays; a lead's first name goes");
 }
 
 /* ---------- Debrief: Theme counts only (moved from the party-read e2e) ---------- */

@@ -125,20 +125,12 @@ export function useRefreshTeamData() {
     ]);
 }
 
+/** Profile, Alliance and pairing writes. Remove and Clear leftovers live in use-removal. */
 export function useRosterChanges() {
   const qc = useQueryClient();
   const done = () => qc.invalidateQueries({ queryKey: ROSTER_KEY });
   return {
     upsert: useMutation({ mutationFn: partyWrites.upsertProfile, onSuccess: done }),
-    remove: useMutation({
-      mutationFn: partyWrites.removeCrawler,
-      onSuccess: () => {
-        void done();
-        void qc.invalidateQueries({ queryKey: INSIGHTS_KEY });
-        void qc.invalidateQueries({ queryKey: NOTES_KEY });
-        void qc.invalidateQueries({ queryKey: ["guilds"] });
-      },
-    }),
     pair: useMutation({ mutationFn: partyWrites.pair, onSuccess: done }),
     alliance: useMutation({ mutationFn: partyWrites.alliance, onSuccess: done }),
   };

@@ -71,6 +71,7 @@ export function strainCues(pn: PersonNotes, today: string, withinDays = 45): { d
     const t = noteText(n);
     for (const { re } of STRAIN) {
       const m = re.exec(t);
+      // name-ok: a cue phrase found in a note, not a person
       const cue = m?.[0].toLowerCase().replace(/\s+/g, " ");
       if (cue && !out.some((o) => o.cue === cue)) out.push({ date: n.date, cue });
     }
@@ -92,6 +93,7 @@ export function pathHints(pn: PersonNotes): { path: Exclude<PathId, "crossroads"
     for (const n of pn.notes.slice(0, 10)) {
       const t = noteText(n);
       for (const re of PATH_CUES[path]) {
+        // name-ok: a cue phrase found in a note, not a person
         const cue = re.exec(t)?.[0].toLowerCase().replace(/\s+/g, " ");
         if (cue && !cues.some((x) => x.cue === cue)) cues.push({ cue, date: n.date });
       }

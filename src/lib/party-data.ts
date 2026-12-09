@@ -1,13 +1,12 @@
 import { achieve } from "@/lib/fun";
 import { savePlan, type DevelopmentPlan } from "@/lib/development";
-import { recordPairing, removeProfile, updateAlliance, upsertProfile, type AllianceRef } from "@/lib/roster-write";
+import { recordPairing, updateAlliance, upsertProfile, type AllianceRef } from "@/lib/roster-write";
 import type { Domain, RankedTheme } from "@/lib/roster";
 import {
   addNote,
   addRecognition,
   deleteNote,
   logQuest,
-  removePersonNotes,
   setFollowUp,
   setPath,
   setReadiness,
@@ -15,12 +14,9 @@ import {
   type ReadinessLevel,
   type Recognition,
 } from "@/lib/manager-notes";
-import { removeFromAllGuilds } from "@/lib/guilds";
-import { removeInsights } from "@/lib/insights-store";
 import { pathById, pathName, type PathId } from "@/lib/paths";
 import { READINESS } from "@/lib/leadership";
 import { syncRulebook, type RulebookSyncResult } from "@/lib/rulebook-sync";
-import { fill } from "@/lib/skin";
 
 // The Party-file writes the data hooks make, each with the achievement it
 // earns once it has landed. Every write goes through the Drive module, so the
@@ -55,17 +51,6 @@ export const partyWrites = {
   async upsertProfile(v: { name: string; themes: RankedTheme[]; dominant: Domain[]; consentDate: string }) {
     await upsertProfile(v.name, v.themes, v.dominant, v.consentDate);
     achieve("first-crawler");
-  },
-  /**
-   * The Profile leaves the roster first; if that fails nothing else is
-   * touched. Then their report text, notes and Guild places go, each one
-   * best effort: a failure is logged and the next still runs.
-   */
-  async removeCrawler(name: string) {
-    await removeProfile(name);
-    await removeInsights(name).catch((err) => console.error("remove report text failed", err));
-    await removePersonNotes(name).catch((err) => console.error("remove notes failed", err));
-    await removeFromAllGuilds(name).catch((err) => console.error(fill("remove from {guild:many} failed"), err));
   },
   async pair(v: { a: string; b: string; date: string }) {
     await recordPairing(v.a, v.b, v.date);

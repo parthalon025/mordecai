@@ -1,5 +1,6 @@
 import { format, isValid, parseISO } from "date-fns";
 import { isNotFound, mutateFile, readFile } from "@/lib/drive";
+import { namesMatch } from "@/lib/names";
 import { parseJsonPayload } from "@/lib/roster";
 import { fill } from "@/lib/skin";
 
@@ -119,6 +120,32 @@ export async function savePlan(plan: DevelopmentPlan): Promise<void> {
           a.person.localeCompare(b.person),
         ),
       };
+      return JSON.stringify(next, null, 2);
+    },
+    { label: "development plans " },
+  );
+}
+
+/** Every name the Quests file holds: each Quest's person and partner. */
+export async function questNames(): Promise<string[]> {
+  return (await fetchPlans()).flatMap((p) => [p.person, p.partner]).filter((n) => !!n.trim());
+}
+
+/** Remove (ADR 0013): how many Quests are these people's own, and how many others name them as partner. What removeQuestsOf takes. */
+export async function questsNaming(names: readonly string[]): Promise<{ quests: number; partnerLinks: number }> {
+  const plans = await fetchPlans();
+  const is = (n: string) => names.some((x) => namesMatch(x, n));
+  return { quests: plans.filter((p) => is(p.person)).length, partnerLinks: plans.filter((p) => !is(p.person) && is(p.partner)).length };
+}
+
+/** Remove (ADR 0013): the Quests of these people go, and their name leaves other Quests as partner; those Quests stay. */
+export function removeQuestsOf(names: readonly string[]): Promise<void> {
+  const leaving = (n: string) => names.some((x) => namesMatch(x, n));
+  return mutateFile(
+    DEV_PATH,
+    (raw) => {
+      const plans = raw === undefined ? [] : parseFile(raw);
+      const next: DevelopmentFile = { version: 1, plans: plans.filter((p) => !leaving(p.person)).map((p) => (leaving(p.partner) ? { ...p, partner: "" } : p)) };
       return JSON.stringify(next, null, 2);
     },
     { label: "development plans " },

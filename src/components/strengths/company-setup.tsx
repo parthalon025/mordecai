@@ -1,9 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Building2, ClipboardCopy, Loader2, TriangleAlert } from "lucide-react";
-import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorState, LoadingState } from "@/components/states";
@@ -37,13 +37,7 @@ function CompanySetup({ location, missing, problems }: { location: CompanyLocati
     e.preventDefault();
     record.mutate({ site, path });
   };
-  const copySteps = () => {
-    const text = `${ADMIN_STEPS.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n${POLICY_NOTE}`;
-    void navigator.clipboard
-      .writeText(text)
-      .then(() => toast.success("Steps copied."))
-      .catch(() => toast.error("Couldn't copy. Select the steps and copy them instead."));
-  };
+  const stepsText = `${ADMIN_STEPS.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n\n${POLICY_NOTE}`;
   return (
     <main className="mx-auto w-full max-w-2xl space-y-8 px-4 py-10">
       <div className="space-y-2">
@@ -93,9 +87,9 @@ function CompanySetup({ location, missing, problems }: { location: CompanyLocati
         title="For your Company admin"
         description={POLICY_NOTE}
         action={
-          <Button type="button" variant="outline" size="sm" onClick={copySteps}>
+          <CopyButton variant="outline" size="sm" text={stepsText} what="The steps">
             <ClipboardCopy aria-hidden="true" className="size-4" /> Copy the steps
-          </Button>
+          </CopyButton>
         }
       >
         <ol aria-label="Steps for your Company admin" className="list-decimal space-y-2 pl-5 text-sm">

@@ -1,7 +1,10 @@
 // Split from leadership.mjs to keep each spec short.
 import path from "node:path";
 
+import { pdfContent } from "../pdf-ink.mjs";
+
 export const covers = [
+  "tests/e2e/pdf-ink.mjs",
   "src/lib/party-data.ts",
   "src/lib/ranks.ts",
   "src/lib/leadership.ts",
@@ -262,6 +265,8 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   (await import("node:fs")).writeFileSync(path.join(OUT, "sheet-deep.pdf"), pdfBytes);
   check(pdfBytes.subarray(0, 5).toString() === "%PDF-", "sheet email carries a real PDF, even with long private sections");
   check(pdfPages >= 1 && pdfPages <= 6, "PDF holds only the shareable sheet, not the manager sections");
+  const sheetContent = pdfContent(pdfBytes);
+  check(sheetContent.ok, `sheet PDF shows the page, not a flat colour (${sheetContent.note})`);
   check(/How you tend to lead/.test(body) && /How your top themes work together/.test(body) && !/What you want next/.test(body), "sheet without the path by default");
   check(!/Crawler|Duel \(|Battle \(/.test(body.replace(/<[^>]+>/g, " ")), "plain wording to the crawler");
   await app.getByRole("button", { name: "Email Priya" }).click();
@@ -305,7 +310,7 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   await app.getByRole("heading", { name: "Rulebook for Gestalt" }).waitFor({ timeout: 15000 });
   const RB = "/Team Strengths Tracker/mordecai-rulebook.md";
   const auto = (await state(page)).files[RB] || "";
-  check(/^<!-- mordecai-rulebook 1\.12\.0\+[0-9a-f]{8} -->/.test(auto) && /## Loot boxes \(sending suggestions to Mordecai\)/.test(auto) && /## Features/.test(auto) && /### v1\.12\.0 · A notice when a Skin is left out/.test(auto) && /### v1\.11\.0 · Your company's own Skins/.test(auto) && /### v1\.10\.0 · New version notice/.test(auto) && /### v1\.9\.0 · Plain.s own name/.test(auto) && /### v1\.8\.0 · Plain/.test(auto) && /### v1\.7\.0 · Your company's model/.test(auto) && /### v1\.6\.0 · Raid trees/.test(auto) && /### v1\.5\.0/.test(auto) && /## Boss Rooms/.test(auto), "rulebook saved by itself, with version, features and loot format");
+  check(/^<!-- mordecai-rulebook 1\.13\.0\+[0-9a-f]{8} -->/.test(auto) && /## Loot boxes \(sending suggestions to Mordecai\)/.test(auto) && /## Features/.test(auto) && /### v1\.13\.0 · A clean Remove, and fixes that keep your data/.test(auto) && /### v1\.12\.0 · A notice when a Skin is left out/.test(auto) && /### v1\.11\.0 · Your company's own Skins/.test(auto) && /### v1\.10\.0 · New version notice/.test(auto) && /### v1\.9\.0 · Plain.s own name/.test(auto) && /### v1\.8\.0 · Plain/.test(auto) && /### v1\.7\.0 · Your company's model/.test(auto) && /### v1\.6\.0 · Raid trees/.test(auto) && /### v1\.5\.0/.test(auto) && /## Boss Rooms/.test(auto), "rulebook saved by itself, with version, features and loot format");
   check((await state(page)).calls.filter((c) => c.op === "CreateFile" && c.q.name === "mordecai-rulebook.md").length === 1, "written once per update, not on every page");
   await app.getByRole("button", { name: "Save to OneDrive" }).click();
   await waitFor(page, (x) => /# Mordecai rulebook/.test(x.files["/Team Strengths Tracker/mordecai-rulebook.md"] || ""), "rulebook saved next to the roster");
