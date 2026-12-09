@@ -4,7 +4,7 @@ import { isNotFound, lookupFile, mutateJson, readFile, readJson, readSharePointF
 import { SETTINGS_PATH } from "@/lib/insights-store";
 import { payloadText } from "@/lib/payload";
 import { ROSTER_PATH } from "@/lib/roster";
-import { builtInSkin, productName, runOnSkin, type Skin } from "@/lib/skin";
+import { builtInSkin, knowCompanySkins, productName, runOnSkin, type Skin } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
 
 // Where a Manager's company file comes from. The Company admin keeps it in a SharePoint location they
@@ -218,6 +218,7 @@ export async function chooseSkin(file: CompanyFile, id: string): Promise<Skin | 
 
 function ready(file: CompanyFile, model: CompanyModel, from: "SharePoint" | "last good copy", problems: string[], saved: unknown): CompanyLoad {
   runOnCompanyModel(model);
+  knowCompanySkins(file.skins ?? []);
   const skin = skinFor(file, saved);
   runOnSkin(skin);
   return { status: "ready", file, model, from, problems, skin, skins: skinChoices(file) };

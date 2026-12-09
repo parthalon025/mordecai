@@ -188,6 +188,21 @@ export function builtInSkin(id: string): Skin | undefined {
   return SKINS.find((s) => s.id === id);
 }
 
+let COMPANY_SKINS: readonly Skin[] = [];
+
+/** Records the company file's own Skins, as read (company-store, with each file it loads). */
+export function knowCompanySkins(skins: readonly Skin[]): void {
+  COMPANY_SKINS = skins;
+}
+
+/**
+ * Every Skin the app knows: the built-in ones, then the company file's own (none until it loads). Text
+ * saved in a Skin's words (a campaign's quest) may have been saved in any of them, not only the one in use.
+ */
+export function knownSkins(): readonly Skin[] {
+  return [...SKINS, ...COMPANY_SKINS];
+}
+
 let SKIN: Skin = START_SKIN;
 const listeners = new Set<() => void>();
 

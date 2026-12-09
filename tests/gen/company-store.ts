@@ -14,6 +14,7 @@ import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-
 import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import { activeSkin, runOnSkin, word } from "@/lib/skin";
+import { PATHS, campaignName, isCampaignQuest, pathName } from "@/lib/paths";
 import { SKINS, START_SKIN, PLAIN } from "@/lib/skins";
 import { HARBOR_PRIMARY, harborSkin } from "../fixtures/company/harbor-skin.mjs";
 import { done, ok } from "./lib/shapes";
@@ -418,6 +419,30 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   manager({ [`${SITE}|${PATH}`]: text(withHarbor({ defaultSkin: "harbor" })) });
   const harborDefault = await loadCompany();
   ok(skinOf(harborDefault) === "Harbor" && activeSkin().name === "Harbor", `a company whose default is its own Skin starts a new Manager on it (got ${skinOf(harborDefault)})`);
+  runOnSkin(START_SKIN);
+}
+
+/* ---------- A quest started from a campaign is known as one whichever of the company's Skins saved it ---------- */
+// A campaign's quest is saved with the campaign's name in the Skin in use ("90-day voyage: …"). A Manager who
+// switches between two company Skins, or to a built-in one, still sees earlier campaign quests as campaigns.
+{
+  const ownCampaign = (id: string, name: string, one: string) => ({ ...harborSkin(PLAIN), id, name, product: `${name} app`, words: { ...harborSkin(PLAIN).words, campaign: { one, many: `${one}s` } } });
+  const file = { ...structuredClone(MICROSOFT_FILE), allowedSkins: ["dungeon", "harbor", "tide"], skins: [ownCampaign("harbor", "Harbor", "Voyage"), ownCampaign("tide", "Tide", "Tour")] };
+  manager({ [`${SITE}|${PATH}`]: text(file) });
+  const r = await loadCompany();
+  if (r.status !== "ready") throw new Error(`not ready: ${r.status === "setup" ? r.problems.join(" / ") : ""}`);
+  const startedIn = async (id: string) => {
+    await chooseSkin(r.file, id);
+    return `${campaignName()}: ${pathName(PATHS[0]!)}`;
+  };
+  const voyage = await startedIn("harbor");
+  const tour = await startedIn("tide");
+  ok(voyage.startsWith("90-day voyage: ") && tour.startsWith("90-day tour: "), `each company Skin names its campaign in its own words (${voyage}; ${tour})`);
+  for (const id of ["tide", "harbor", "dungeon", PLAIN.id]) {
+    await chooseSkin(r.file, id);
+    ok(isCampaignQuest(voyage) && isCampaignQuest(tour), `on ${activeSkin().name}, the quests started on Harbor and on Tide are both campaigns' (${voyage}; ${tour})`);
+  }
+  ok(!isCampaignQuest("90-day sprint: Lead the review"), "a quest named like no Skin's campaign isn't one");
   runOnSkin(START_SKIN);
 }
 

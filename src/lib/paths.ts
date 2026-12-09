@@ -3,8 +3,7 @@ import { naturalPractices, practiceFits, principlesInWords } from "@/lib/practic
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { follow } from "@/lib/follow";
-import { activeSkin, pairName, fill, word, type Skin } from "@/lib/skin";
-import { SKINS } from "@/lib/skins";
+import { activeSkin, knownSkins, pairName, fill, word, type Skin } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
 // Leadership at every level, in the Skin's words. A crawler's path is what they
@@ -245,9 +244,12 @@ export function campaignName(opts: { many?: boolean } = {}, skin: Skin = activeS
   return /^90-day\b/i.test(w) ? w : `90-day ${w}`;
 }
 
-/** True when a quest was started from a path's 90-day campaign, in whichever Skin it was saved: a built-in one, or the one in use (a company's own). */
+/**
+ * True when a quest was started from a path's 90-day campaign, in any Skin it may have been saved in: a
+ * built-in one, any of the company file's own (not only the one in use), or the one in use.
+ */
 export function isCampaignQuest(goal: string): boolean {
-  return [activeSkin(), ...SKINS].some((skin) => goal.startsWith(`${campaignName({}, skin)}:`));
+  return [activeSkin(), ...knownSkins()].some((skin) => goal.startsWith(`${campaignName({}, skin)}:`));
 }
 
 /** A quest draft from a campaign: agree it with them before saving. */
