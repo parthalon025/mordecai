@@ -5,37 +5,39 @@ import type { Achievement, AchievementId } from "@/lib/fun";
 import type { LootKind, Rarity } from "@/lib/loot";
 import type { PathId } from "@/lib/paths";
 import type { Domain } from "@/lib/roster";
-import { COLOR_TOKENS, ICON_SLOTS, hasPlaceholder, unknownPlaceholders } from "@/lib/skin";
+import { TEXT_LIMIT, isObj, lengthProblems, placeholderProblems, problem } from "@/lib/file-problems";
+import { COLOR_TOKENS, ICON_SLOTS, hasPlaceholder } from "@/lib/skin";
 import type { AnnouncerLines, Flourishes, FlourishLines, Labels, Look, Pair, Skin, Word } from "@/lib/skin";
 import { SKIN_ICONS } from "@/lib/skin-icons";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
+import { listOf } from "@/lib/text";
 
 // The one check every Skin goes through: the built-in Skins (tests/gen/skin.ts runs it on each registered
 // one) and a company file's own Skins (readCompanyFile runs it on each). It walks the whole shape the app
 // reads (skin.ts's Skin) and lists every problem in plain words, naming each place by its path in the
-// Skin ("look.tokens.primary"); a Skin with any problem is never used.
-
-/** The most characters an id, a name and a sentence can have: in a company file, and in any Skin. */
-export const TEXT_LIMIT = { id: 40, name: 80, text: 300 } as const;
+// Skin ("look.tokens.primary"); a Skin with any problem is never used. The problems a company file has too
+// (a missing or unknown field, text that isn't text, too long or with a placeholder no Skin fills in) are
+// worded by file-problems.ts, the same as the company file's reader words them.
 
 export type SkinRead = { ok: true; skin: Skin } | { ok: false; problems: string[] };
-
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-/** "a", "a and b", "a, b and c" */
-const andList = (xs: readonly string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 /** Collects the problems of one Skin, named by `owner` ("the Skin "Castle"", or its place in a company file). */
 class Problems {
   list: string[] = [];
   constructor(readonly owner: string) {}
+  /** The value at `at`, as a sentence's subject: `"look.scheme" of the Skin "Castle"`. */
+  of(at: string) {
+    return `"${at}" of ${this.owner}`;
+  }
   /** A problem with the value at `at`, as the sentence's subject: `"look.scheme" of the Skin "Castle" …`. */
-  at(at: string, problem: string) {
-    this.list.push(`"${at}" of ${this.owner} ${problem}`);
+  at(at: string, rest: string) {
+    this.add(`${this.of(at)} ${rest}`);
   }
   missing(at: string) {
-    this.list.push(`${cap(this.owner)} is missing "${at}".`);
+    this.add(problem.missing(this.owner, at));
+  }
+  add(...problems: string[]) {
+    this.list.push(...problems);
   }
 }
 
@@ -68,20 +70,17 @@ const WORDS_ONLY = "A Skin's text is words only: no links, markup or code.";
 /** Text up to `limit` characters, holding `braces`; blank text is missing. */
 function text(limit: number, braces: Braces = "none", own: readonly string[] = []): Check {
   return (v, at, p) => {
-    if (typeof v !== "string") return p.at(at, "should be text.");
+    if (typeof v !== "string") return p.add(problem.notText(p.of(at)));
     if (!v.trim()) return p.missing(at);
-    const n = [...v].length;
-    if (n > limit) p.at(at, `is ${n} characters long. The most it can be is ${limit}.`);
+    p.add(...lengthProblems(v, p.of(at), limit));
     if (MARKUP.test(v)) p.at(at, `has markup in it. ${WORDS_ONLY}`);
     if (LINK.test(v)) p.at(at, `has a link in it. ${WORDS_ONLY}`);
     if (braces === "none" && hasPlaceholder(v)) p.at(at, "has a placeholder. A Skin's words and labels are shown as they are, so they hold none.");
-    if (braces === "terms")
-      for (const ph of unknownPlaceholders(v))
-        if (!own.includes(ph)) p.at(at, `has ${ph}, which isn't a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.`);
+    if (braces === "terms") p.add(...placeholderProblems(v, p.of(at), own));
     if (braces === "count") {
       if (!v.includes("{n}")) p.at(at, "doesn't say {n}, where the count goes.");
       for (const [ph] of v.matchAll(/\{[^{}]*\}/g))
-        if (!COUNT_OWN.includes(ph)) p.at(at, `has ${ph}, which a count doesn't fill in. It can say ${andList(COUNT_OWN)}.`);
+        if (!COUNT_OWN.includes(ph)) p.at(at, `has ${ph}, which a count doesn't fill in. It can say ${listOf(COUNT_OWN)}.`);
     }
   };
 }
@@ -96,12 +95,12 @@ const bool: Check = (v, at, p) => {
 
 function oneOf(values: readonly string[]): Check {
   return (v, at, p) => {
-    if (typeof v !== "string" || !values.includes(v)) p.at(at, `should be ${andList(values.map((x) => `"${x}"`)).replace(/ and (?=[^,]*$)/, " or ")}.`);
+    if (typeof v !== "string" || !values.includes(v)) p.at(at, `should be ${listOf(values.map((x) => `"${x}"`), "or")}.`);
   };
 }
 
 const id: Check = (v, at, p) => {
-  if (typeof v !== "string") return p.at(at, "should be text.");
+  if (typeof v !== "string") return p.add(problem.notText(p.of(at)));
   if (!v.trim()) return p.missing(at);
   if (!/^[a-z][a-z0-9-]*$/.test(v)) p.at(at, "should be a lower-case id: letters, digits and hyphens, starting with a letter.");
 };
@@ -109,7 +108,7 @@ const id: Check = (v, at, p) => {
 const ICON_NAMES = Object.keys(SKIN_ICONS);
 const icon: Check = (v, at, p) => {
   // The allow-list's own names only: a name the map inherits ("constructor") is no icon.
-  if (typeof v !== "string" || !Object.hasOwn(SKIN_ICONS, v)) p.at(at, `isn't one of the icons a Skin may use: ${andList(ICON_NAMES)}.`);
+  if (typeof v !== "string" || !Object.hasOwn(SKIN_ICONS, v)) p.at(at, `isn't one of the icons a Skin may use: ${listOf(ICON_NAMES)}.`);
 };
 
 // A colour is the one thing of a Skin that reaches the page's styles, so it is an oklch colour in range,
@@ -127,8 +126,8 @@ const colour: Check = (v, at, p) => {
 /** An object with exactly these fields; the ones in `optional` may be left out. */
 function obj(fields: Record<string, Check>, optional: readonly string[] = []): Check {
   return (v, at, p) => {
-    if (!isObj(v)) return p.at(at, "should be a JSON object.");
-    for (const k of Object.keys(v)) if (!Object.hasOwn(fields, k)) p.list.push(`${cap(p.owner)} has a field the format doesn't know: "${join(at, k)}".`);
+    if (!isObj(v)) return p.add(problem.notObject(p.of(at)));
+    for (const k of Object.keys(v)) if (!Object.hasOwn(fields, k)) p.add(problem.unknownField(p.owner, join(at, k)));
     for (const [k, check] of Object.entries(fields)) {
       if (v[k] === undefined) {
         if (!optional.includes(k)) p.missing(join(at, k));
@@ -143,7 +142,7 @@ const record = (keys: readonly string[], check: Check): Check => obj(Object.from
 /** A list of lines: at least one, or exactly `count`. */
 function lines(check: Check, count?: number): Check {
   return (v, at, p) => {
-    if (!Array.isArray(v)) return p.at(at, "should be a list.");
+    if (!Array.isArray(v)) return p.add(problem.notList(p.of(at)));
     if (count !== undefined && v.length !== count) p.at(at, `has ${v.length} lines. It needs ${count}, one for each face of the die.`);
     else if (!v.length) p.at(at, "has no lines. Give it at least one.");
     v.forEach((x, i) => check(x, `${at}[${i}]`, p));
@@ -243,7 +242,7 @@ const SKIN = obj(
  * ("Skin 2 of "skins""); a Skin with any problem gives none. The Skin it gives is a copy, all data.
  */
 export function readSkin(raw: unknown, place = "the Skin"): SkinRead {
-  if (!isObj(raw)) return { ok: false, problems: [`${cap(place)} should be a JSON object.`] };
+  if (!isObj(raw)) return { ok: false, problems: [problem.notObject(place)] };
   // Named by its name only when the name itself has no problem.
   const name = new Problems(place);
   NAME(raw.name, "name", name);

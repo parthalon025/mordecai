@@ -4,6 +4,7 @@ import { tolerantParse, type ImportErrors } from "@/lib/raid-tree";
 import { BRIEF_PATHS, BRIEF_TEXT } from "@/lib/copilot-brief-text";
 import type { PartyRead } from "@/lib/party-read";
 import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
+import { isObj } from "@/lib/file-problems";
 
 // Fills the Copilot briefs for the round trip (ADR 0007). Pure. Briefs carry
 // no names, votes or why text: Party names are replaced before anything leaves.
@@ -99,7 +100,7 @@ export function readCompanyDraft(text: string): CompanyDraft {
   if (parsed.error !== undefined) return { draft: null, problems: ["This isn't readable JSON. Paste only the company file, from { to }."] };
   const read = readCompanyFile(parsed.value);
   if (read.ok) return { draft: read.file, problems: [] };
-  const v = parsed.value as { model?: unknown } | null;
-  const reviewable = !!v && typeof v === "object" && !Array.isArray(v) && !!v.model && typeof v.model === "object" && !Array.isArray(v.model);
-  return { draft: reviewable ? (v as CompanyFile) : null, problems: read.problems };
+  const v = parsed.value;
+  const reviewable = isObj(v) && isObj(v.model);
+  return { draft: reviewable ? (v as unknown as CompanyFile) : null, problems: read.problems };
 }

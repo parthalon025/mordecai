@@ -12,6 +12,7 @@ import { useOpenCompanyFile, useRecordedCompanyLocation, useSaveCompanyFile } fr
 import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
 import type { CircleData, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model";
 import type { CompanyLocation } from "@/lib/company-store";
+import { isObj, type Obj } from "@/lib/file-problems";
 import { CompanyDraftCopilot } from "@/components/strengths/company-draft-copilot";
 import { productName, word } from "@/lib/skin";
 import { PLAIN, SKINS } from "@/lib/skins";
@@ -22,8 +23,6 @@ import { PLAIN, SKINS } from "@/lib/skins";
 // runs the same reader (readCompanyFile), and saveCompanyFile runs it again before writing. Ids are made
 // here and never shown. All file text is untrusted and rendered as text.
 
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const parseThemes = (s: string) => s.split(",").map((t) => t.trim()).filter(Boolean);
