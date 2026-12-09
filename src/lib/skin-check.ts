@@ -173,6 +173,7 @@ const LOOK = obj({
   scheme: oneOf(["light", "dark"]),
   tokens: record(COLOR_TOKENS, colour),
   announcer: obj({ font: oneOf(["mono", "sans"]), caps: bool } satisfies Record<keyof Look["announcer"], Check>),
+  logo: icon,
   icons: record(ICON_SLOTS, icon),
 } satisfies Record<keyof Look, Check>);
 

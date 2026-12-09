@@ -188,6 +188,7 @@ const DUNGEON_LOOK: Look = {
     "sidebar-ring": "oklch(.76 .15 70)",
   },
   announcer: { font: "mono", caps: true },
+  logo: "Swords",
   icons: { party: "Castle", guilds: "Flag", crawlers: "Shield", alliances: "Swords", tactics: "Crosshair", encounters: "Dices" },
 };
 

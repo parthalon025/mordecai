@@ -149,6 +149,8 @@ export interface Look {
   tokens: Record<ColorToken, string>;
   /** How the System's banners are set. */
   announcer: { font: "mono" | "sans"; caps: boolean };
+  /** The icon in the top bar's logo, beside the product's name. */
+  logo: IconName;
   icons: Record<IconSlot, IconName>;
 }
 

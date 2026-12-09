@@ -56,6 +56,8 @@ const allowing = (allowedSkins, defaultSkin) => {
   const file = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/companies/microsoft.company.json"), "utf8"));
   return JSON.stringify({ ...file, allowedSkins, defaultSkin }, null, 2);
 };
+/** The lucide name of the icon in the top bar's logo, from its class ("swords" for lucide-swords). */
+const logoIcon = async (app) => /\blucide-([\w-]+)/.exec((await app.getByRole("banner").locator("button").first().locator("svg").first().getAttribute("class")) ?? "")?.[1] ?? "none";
 let saved = "";
 await step("Skins: switch to Plain from the picker, words and look change, the choice is saved", async () => {
   const { app, page, ctx } = await open("?variant=raw");
@@ -66,6 +68,7 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   check(JSON.stringify(await navLabels(app)) === JSON.stringify(DUNGEON_NAV), `Dungeon's navigation names (${(await navLabels(app)).join(", ")})`);
   const extras = app.getByRole("switch", { name: "Dungeon extras" });
   check(await extras.isVisible(), "Dungeon extras is offered in Dungeon");
+  check((await logoIcon(app)) === "swords", `Dungeon's top bar logo is crossed swords (${await logoIcon(app)})`);
 
   // Gestalt's rulebook is saved in Dungeon's words.
   await waitFor(page, (s) => /Dungeon Crawler Carl/.test(s.files[RULEBOOK] || ""), "the rulebook in Dungeon's words", 15000);
@@ -90,6 +93,8 @@ await step("Skins: switch to Plain from the picker, words and look change, the c
   check(!(await app.getByRole("heading", { name: "Party overview" }).count()), "no Party overview heading left");
   const footer = app.getByRole("contentinfo");
   check(await footer.getByRole("link", { name: "Handbook", exact: true }).isVisible() && !/Player's handbook/.test(await footer.innerText()), "the footer's handbook link is Plain's Handbook");
+
+  check((await logoIcon(app)) === "briefcase", `Plain's top bar logo is a briefcase (${await logoIcon(app)})`);
 
   // Look: light, with Plain's primary.
   l = await look(page);
@@ -196,6 +201,7 @@ await step("Skins: a company's own Skin is offered, picked and shown, and a relo
   check(JSON.stringify(await navLabels(app)) === JSON.stringify(HARBOR_NAV), `Harbor's navigation names (${(await navLabels(app)).join(", ")})`);
   const l = await look(page);
   check(l.dark && l.primary === HARBOR_PRIMARY, `Harbor's look: dark, with its own primary (${JSON.stringify(l)})`);
+  check((await logoIcon(app)) === "flag", `Harbor's top bar logo is its own icon (${await logoIcon(app)})`);
   check(!(await app.getByRole("switch", { name: "Dungeon extras" }).count()), "a Skin without flourishes offers no extras");
   await waitFor(page, (s) => JSON.parse(s.files[SETTINGS] || "{}").skin === "harbor", "Harbor in the settings file", 15000);
   const settings = (await state(page)).files[SETTINGS];

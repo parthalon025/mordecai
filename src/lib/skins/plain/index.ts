@@ -80,6 +80,7 @@ const PLAIN_LOOK: Look = {
     "sidebar-ring": "oklch(.509 .11 70)",
   },
   announcer: { font: "sans", caps: false },
+  logo: "Briefcase",
   icons: { party: "House", guilds: "Users", crawlers: "User", alliances: "Handshake", tactics: "Target", encounters: "Puzzle" },
 };
 

@@ -443,6 +443,11 @@ rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model
     'The name "Harbor" is used by more than one Skin: "harbor" and "harbor". Give each its own name.',
     'The Skin "Harbor" is missing "words.party".',
   ]);
+  // The logo icon is the Skin's too: a company Skin without one, or with one off the allow-list, is refused like any other Skin.
+  rejects("a company Skin with no logo icon", (f) => { const s = harborSkin(PLAIN); delete s.look.logo; f.skins = [s]; }, ['The Skin "Harbor" is missing "look.logo".']);
+  rejects("a company Skin's logo icon off the allow-list", (f) => { const s = harborSkin(PLAIN); s.look.logo = "Skull"; f.skins = [s]; }, [
+    `"look.logo" of the Skin "Harbor" isn't one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.`,
+  ]);
   rejects("a company Skin with no name", (f) => (f.skins = [{ ...HARBOR, name: undefined }]), ['Skin 1 of "skins" is missing "name".']);
   // A Skin's id has the documented limit, as every id in the file does: 40 characters.
   ok(readCompanyFile({ ...structuredClone(MICROSOFT_FILE), skins: [{ ...HARBOR, id: "h".repeat(40) }] }).ok, "a company Skin's id at the limit loads");
@@ -515,7 +520,7 @@ rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model
     `"look.tokens.primary" of the Skin "Harbor" ${OKLCH}`,
     `"look.tokens.ring" of the Skin "Harbor" ${OKLCH}`,
     '"look.announcer.font" of the Skin "Harbor" should be "mono" or "sans".',
-    '"look.icons.party" of the Skin "Harbor" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target and Puzzle.',
+    '"look.icons.party" of the Skin "Harbor" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.',
     `"flourishes.quips[0]" of the Skin "Harbor" has markup in it. ${WORDS_ONLY}`,
     `"flourishes.quips[0]" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,
     `"flourishes.dice[0]" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,

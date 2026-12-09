@@ -65,7 +65,7 @@ const CASTLE: Skin = {
   product: "Keepwright",
   words: { ...PLAIN.words, party: { one: "Keep", many: "Keeps" }, crawler: { one: "Squire", many: "Squires" } },
   labels: { ...PLAIN.labels, rarities: { legendary: "Crown", gold: "Banner", silver: "Shield", bronze: "Pennant" }, rarityCount: "{n} {name}." },
-  look: { ...PLAIN.look, scheme: "dark", icons: { ...PLAIN.look.icons, party: "Castle" } },
+  look: { ...PLAIN.look, scheme: "dark", logo: "Castle", icons: { ...PLAIN.look.icons, party: "Castle" } },
 };
 eq(conformance(CASTLE).join("; "), "", "a new Skin conforms");
 onSkin(CASTLE, () => {
@@ -85,7 +85,7 @@ const broken = {
   id: "Castle two",
   product: "",
   words: { ...CASTLE.words, party: undefined },
-  look: { ...CASTLE.look, icons: { ...CASTLE.look.icons, party: "Dragon" } },
+  look: { ...CASTLE.look, logo: "Dragon", icons: { ...CASTLE.look.icons, party: "Dragon" } },
   flourishes: { ...skinById("dungeon").flourishes!, quips: ["The {dragon} roars."] },
 } as unknown as Skin;
 eq(
@@ -94,14 +94,15 @@ eq(
     '"id" of the Skin "Castle" should be a lower-case id: letters, digits and hyphens, starting with a letter.',
     'The Skin "Castle" is missing "product".',
     'The Skin "Castle" is missing "words.party".',
-    '"look.icons.party" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target and Puzzle.',
+    '"look.logo" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.',
+    '"look.icons.party" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.',
     '"flourishes.quips[0]" of the Skin "Castle" has {dragon}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
   ].join("\n"),
   "a Skin that lacks a product name or a word, or names an icon off the allow-list or an unknown placeholder, doesn't conform: each problem in plain words",
 );
 eq(
   conformance({ ...CASTLE, look: { ...CASTLE.look, icons: { ...CASTLE.look.icons, party: "constructor" } } }).join("\n"),
-  '"look.icons.party" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target and Puzzle.',
+  '"look.icons.party" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.',
   "an icon name the allow-list only inherits doesn't conform",
 );
 // Every part a screen reads: a label set, the look's scheme and type style, the flourishes' lists and the d20's faces.
@@ -381,6 +382,7 @@ eq(Object.keys(look.tokens).sort().join(" "), Object.keys(cssTokens).sort().join
 for (const [k, v] of Object.entries(cssTokens)) eq(look.tokens[k as keyof typeof look.tokens] ?? "", v, `token --${k}`);
 eq(look.tokens.primary, "oklch(.76 .15 70)", "the Dungeon's amber primary");
 eq(`${look.announcer.font} ${look.announcer.caps}`, "mono true", "the System's type style: monospace capitals");
+eq(look.logo, "Swords", "the Dungeon's top bar logo: crossed swords");
 eq(Object.entries(look.icons).map(([k, v]) => `${k}=${v}`).join(" "), "party=Castle guilds=Flag crawlers=Shield alliances=Swords tactics=Crosshair encounters=Dices", "navigation icons");
 // Plain is light: the app's light colour tokens, as src/index.css sets them under :root.
 const plain = PLAIN.look;
@@ -390,12 +392,19 @@ const lightTokens = Object.fromEntries([...rootBlock.matchAll(/--([\w-]+):\s*([^
 eq(Object.keys(plain.tokens).sort().join(" "), Object.keys(lightTokens).sort().join(" "), "the Plain look sets every colour token");
 for (const [k, v] of Object.entries(lightTokens)) eq(plain.tokens[k as keyof typeof plain.tokens] ?? "", v, `Plain token --${k}`);
 eq(`${plain.announcer.font} ${plain.announcer.caps}`, "sans false", "Plain's type style: ordinary type");
+eq(plain.logo, "Briefcase", "Plain's top bar logo: a neutral business icon");
 eq(Object.entries(plain.icons).map(([k, v]) => `${k}=${v}`).join(" "), "party=House guilds=Users crawlers=User alliances=Handshake tactics=Target encounters=Puzzle", "Plain's navigation icons");
 const lucide = fs.readFileSync(path.resolve(process.cwd(), "../../node_modules/lucide-react/dist/lucide-react.d.ts"), "utf8");
 // One allow-list: the names a Skin may give are the icons the navigation draws, each a lucide-react icon of that name.
-eq(Object.keys(SKIN_ICONS).join(" "), "Castle Flag Shield Swords Crosshair Dices House Users User Handshake Target Puzzle", "the icon allow-list");
+eq(Object.keys(SKIN_ICONS).join(" "), "Castle Flag Shield Swords Crosshair Dices House Users User Handshake Target Puzzle Briefcase", "the icon allow-list");
 for (const [name, icon] of Object.entries(SKIN_ICONS)) ok(lucide.includes(`declare const ${name}:`) && (typeof icon === "function" || typeof icon === "object"), `allow-listed icon ${name} is a lucide-react icon`);
 for (const skin of SKINS) for (const slot of ICON_SLOTS) ok(!!SKIN_ICONS[skin.look.icons[slot]], `the ${skin.name} Skin's ${slot} icon draws`);
+// The top bar logo is the Skin's too, from the same allow-list; a Skin that gives none doesn't conform.
+for (const skin of SKINS) ok(!!SKIN_ICONS[skin.look.logo], `the ${skin.name} Skin's logo icon draws`);
+{
+  const { logo: _logo, ...noLogo } = CASTLE.look;
+  eq(conformance({ ...CASTLE, look: noLogo }).join("\n"), 'The Skin "Castle" is missing "look.logo".', "a Skin with no logo icon doesn't conform");
+}
 
 /* ---------- The Skin in use is read when it's needed, so a switch reaches every screen ---------- */
 

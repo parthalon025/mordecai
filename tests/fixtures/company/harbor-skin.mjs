@@ -41,6 +41,7 @@ export function harborSkin(plain) {
         ring: HARBOR_PRIMARY,
       },
       announcer: { font: "sans", caps: true },
+      logo: "Flag",
       icons: { ...base.look.icons, party: "Flag", guilds: "Shield" },
     },
   };

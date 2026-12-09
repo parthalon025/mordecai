@@ -622,13 +622,14 @@
       }
     },
     "look": {
-      "description": "The look: light or dark, the colour tokens, the announcer's type style and the navigation's icons.",
+      "description": "The look: light or dark, the colour tokens, the announcer's type style, the top bar's logo icon and the navigation's icons.",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "scheme",
         "tokens",
         "announcer",
+        "logo",
         "icons"
       ],
       "properties": {
@@ -796,6 +797,10 @@
               "type": "boolean"
             }
           }
+        },
+        "logo": {
+          "description": "An icon from the allow-list (src/lib/skin-icons.ts) for the logo in the top bar, beside the product's name.",
+          "$ref": "#/$defs/icon"
         },
         "icons": {
           "description": "An icon from the allow-list (src/lib/skin-icons.ts) for each place the navigation shows one.",
@@ -1799,7 +1804,8 @@
         "User",
         "Handshake",
         "Target",
-        "Puzzle"
+        "Puzzle",
+        "Briefcase"
       ]
     }
   }
