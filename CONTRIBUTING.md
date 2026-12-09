@@ -67,6 +67,43 @@ running; see [tests/README.md](tests/README.md).
   `docs/adr/`.
 - Fixtures are invented people only. Never commit a real person's report.
 
+## Review
+
+Every pull request gets an independent review from the owner's local model, Qwen 4 (`qwen/qwen4-35b-a3b`),
+served by [LM Studio](https://lmstudio.ai) on the owner's PC. GitHub's runners can't reach it, and a
+self-hosted runner on a public repository would run a fork's code on that PC, so the owner runs the review
+by hand. It only reads the pull request as text.
+
+```bash
+node scripts/review-pr.mjs 123             # review pull request 123 and post the result
+node scripts/review-pr.mjs 123 --dry-run   # print the comment and the status, post nothing
+```
+
+It checks the diff against [CODING_STANDARDS.md](CODING_STANDARDS.md) and against what the pull request text
+and its linked issues ask for, then posts a `review/local` status on the pull request's last commit and one
+comment (re-running edits that comment). The status means:
+
+- `success`: no blocking findings. Nits can remain.
+- `failure`: at least one blocking finding, each with a line quoted from the diff. Fix it and push, then re-run.
+- `error`: the review didn't run (LM Studio not reachable, the model's answer unusable, not enough free memory to
+  load it, gh failed, the pull request changed while it was read, an empty diff, or a pull request that only
+  changes lockfiles, which the model doesn't read). This is never a pass: a human reviews it and says so on the pull request.
+
+The model doesn't read lockfiles (`bun.lock`, `package-lock.json` and the like). A rule checks them instead: a line
+added to one that points a package at a host other than the npm registry or GitHub is a blocking finding.
+
+A new push changes the last commit, so the status has to be posted again. It needs LM Studio's local server on
+`http://localhost:1234` with the model downloaded and about 24 GB of free memory when the model isn't loaded yet
+(it is ~37 GB). A review of a 34 KB diff takes about half a minute once the model is loaded, and loading it takes a
+few minutes. The model unloads after 10 idle minutes.
+
+The prompt has to fit the model's context. The script plans with the context LM Studio reports for the loaded model
+(or `REVIEW_CONTEXT`, else 32768, what LM Studio loads it with when nothing says otherwise), minus the answer
+(`REVIEW_MAX_TOKENS`, 8192) and the standards and pull request text, and splits the diff into as many requests as
+that takes. 32k is workable for small and medium pull requests; a bigger context in LM Studio means fewer requests.
+If LM Studio reports a prompt that fills the context, the review is an `error`. Settings are environment variables,
+listed at the top of `scripts/review-pr.mjs`.
+
 ## Agent skills
 
 `.claude/skills/` holds Matt Pocock's engineering skills from
