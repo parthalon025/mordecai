@@ -443,6 +443,9 @@ rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model
     'The Skin "Harbor" is missing "words.party".',
   ]);
   rejects("a company Skin with no name", (f) => (f.skins = [{ ...HARBOR, name: undefined }]), ['Skin 1 of "skins" is missing "name".']);
+  // A Skin's id has the documented limit, as every id in the file does: 40 characters.
+  ok(readCompanyFile({ ...structuredClone(MICROSOFT_FILE), skins: [{ ...HARBOR, id: "h".repeat(40) }] }).ok, "a company Skin's id at the limit loads");
+  rejects("a company Skin's id over the limit", (f) => (f.skins = [{ ...HARBOR, id: "h".repeat(41) }]), ['"id" of the Skin "Harbor" is 41 characters long. The most it can be is 40.']);
   // A company Skin never stands in for a built-in one: its id is its own.
   rejects("a company Skin with a built-in Skin's id", (f) => (f.skins = [{ ...HARBOR, id: PLAIN.id }]), [
     `The Skin "Harbor" has the id "${PLAIN.id}", which a Skin built into the app already has. Give it its own id.`,

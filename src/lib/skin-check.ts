@@ -99,9 +99,11 @@ function oneOf(values: readonly string[]): Check {
   };
 }
 
+/** An id, up to the limit every id in a company file has. */
 const id: Check = (v, at, p) => {
   if (typeof v !== "string") return p.add(problem.notText(p.of(at)));
   if (!v.trim()) return p.missing(at);
+  p.add(...lengthProblems(v, p.of(at), TEXT_LIMIT.id));
   if (!/^[a-z][a-z0-9-]*$/.test(v)) p.at(at, "should be a lower-case id: letters, digits and hyphens, starting with a letter.");
 };
 
