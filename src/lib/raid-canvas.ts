@@ -136,7 +136,6 @@ export function canvasLayout(tree: RaidTree, lit?: Set<string>): CanvasLayout {
     id: n.id, kind: n.kind, column: n.column, w: n.w, h: n.h, label: n.label, text: n.text,
     x: colX[n.column]!,
     y: n.y - top + PAD,
-    // wording-ok: a node's state ("plain": neither lit nor faint), not a Skin
     state: !lit || lit.size === 0 ? "plain" : lit.has(n.id) ? "lit" : "faint",
   }));
   const byId = new Map(out.map((n) => [n.id, n]));

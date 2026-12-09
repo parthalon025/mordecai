@@ -10,9 +10,9 @@
 // It also checks that code names no Skin outside the Skin's own folder: a file outside src/lib/skins/ reaches the
 // Skins through the registry (src/lib/skins/index.ts) and the plain words (src/lib/skins/plain-words.ts), never a
 // Skin's folder, passes none of the registry's members on (every caller imports them from @/lib/skins itself),
-// and holds no string that is a registered Skin's id (the registry's PLAIN, SKINS and START_SKIN,
-// and the company file's ids, name them); a Skin's folder reaches no other Skin's folder. A string that only looks
-// like an id (a ":plain" option) takes `// wording-ok: <reason>` too.
+// and uses no registered Skin's id as one (the registry's PLAIN, SKINS and START_SKIN, and the company file's ids,
+// name them): `usedAsSkinId` says where a string stands for a Skin, so the same letters elsewhere (the ":plain" fill
+// option, a canvas node's "plain" state) pass with no waiver. A Skin's folder reaches no other Skin's folder.
 // WORDING_ROOT scans another app folder instead of this one (tests/wording/check.test.mjs): the Skins come from
 // its registry (src/lib/skins/index.ts), or this repo's when it has none; company files always come from this repo.
 import fs from "node:fs";
@@ -39,6 +39,49 @@ const skinFolderImported = (rel, spec) => {
   const [, first] = importedPath(rel, spec).match(/^src\/lib\/skins\/([^/]+)/) ?? [];
   return first && !/^(index|plain-words)(\.ts)?$/.test(first) ? first : null;
 };
+const S = ts.SyntaxKind;
+const SKINNY = /skin/i;
+/** True when an expression or a name mentions a Skin: `skin.id`, `settings.skin`, `file.defaultSkin`, `builtInSkin`, `SKINS.find`. */
+const mentionsSkin = (e) => SKINNY.test(e.getText());
+/** True for `<p>.id` where <p> is a parameter of a callback given to a call that mentions a Skin (`SKINS.find((s) => s.id …)`). */
+function idInSkinCallback(e) {
+  if (!ts.isPropertyAccessExpression(e) || e.name.text !== "id" || !ts.isIdentifier(e.expression)) return false;
+  for (let f = e.parent; f; f = f.parent)
+    if ((ts.isArrowFunction(f) || ts.isFunctionExpression(f)) && f.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === e.expression.text))
+      return ts.isCallExpression(f.parent) && mentionsSkin(f.parent.expression);
+  return false;
+}
+const skinSide = (e) => mentionsSkin(e) || idInSkinCallback(e);
+const EQUALITY = [S.EqualsEqualsEqualsToken, S.ExclamationEqualsEqualsToken, S.EqualsEqualsToken, S.ExclamationEqualsToken];
+/**
+ * True when a string stands where a Skin's id goes: compared with or assigned to something that mentions a Skin
+ * (`skin.id === "dungeon"`, `settings.skin = "plain"`, an `.id` in a callback over the Skins), passed to a call that
+ * mentions one (`builtInSkin("plain")`, `allowedSkins.includes("plain")`), the value of a property, variable,
+ * parameter or JSX attribute named for one (`defaultSkin: "plain"`, `allowedSkins: ["dungeon"]`, `skin="dungeon"`),
+ * or a case of a switch on one. Elsewhere the same letters are another thing's: a fill option, a node's state.
+ */
+function usedAsSkinId(n) {
+  let c = n;
+  let p = c.parent;
+  const climb = () => { c = p; p = c.parent; };
+  while (p && (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isSatisfiesExpression(p) || (ts.isConditionalExpression(p) && p.condition !== c) || (ts.isBinaryExpression(p) && (p.operatorToken.kind === S.BarBarToken || p.operatorToken.kind === S.QuestionQuestionToken)))) climb();
+  if (p && ts.isArrayLiteralExpression(p)) {
+    climb();
+    while (p && (ts.isParenthesizedExpression(p) || ts.isAsExpression(p) || ts.isSatisfiesExpression(p))) climb();
+  }
+  if (!p) return false;
+  if (ts.isBinaryExpression(p)) {
+    const other = p.left === c ? p.right : p.left;
+    if (EQUALITY.includes(p.operatorToken.kind)) return skinSide(other);
+    return p.operatorToken.kind === S.EqualsToken && p.right === c && skinSide(p.left);
+  }
+  if (ts.isCallExpression(p) || ts.isNewExpression(p)) return !!p.arguments?.includes(c) && mentionsSkin(p.expression);
+  if ((ts.isPropertyAssignment(p) || ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isBindingElement(p)) && p.initializer === c) return SKINNY.test(p.name.getText());
+  if (ts.isJsxAttribute(p)) return SKINNY.test(p.name.getText());
+  if (ts.isJsxExpression(p) && p.parent && ts.isJsxAttribute(p.parent)) return SKINNY.test(p.parent.name.getText());
+  if (ts.isCaseClause(p) && p.expression === c) return skinSide(p.parent.parent.expression);
+  return false;
+}
 /** True when an import from this file is the registry itself (src/lib/skins/index.ts). */
 const registryImported = (rel, spec) => /^src\/lib\/skins(\/index(\.ts)?)?$/.test(importedPath(rel, spec));
 /** The local names this file gives the registry's members (`import { PLAIN as P } from "@/lib/skins"` gives "P" → "PLAIN"). */
@@ -130,7 +173,7 @@ function scan(rel, text) {
       }
       return;
     }
-    const k = n.kind, S = ts.SyntaxKind;
+    const k = n.kind;
     if (k === S.StringLiteral || k === S.NoSubstitutionTemplateLiteral || k === S.TemplateHead || k === S.TemplateMiddle || k === S.TemplateTail || k === S.JsxText) {
       // Skip property keys, type positions and className-ish attributes.
       const p = n.parent;
@@ -150,7 +193,7 @@ function scan(rel, text) {
           const m = find(s) || (r.labels && label ? find(label) : "");
           if (m) hit(n, `"${m}" -> use ${r.use}   | ${(n.text ?? "").trim().slice(0, 90)}`);
         }
-        if (!inSkins && skins.ids.includes(raw)) hit(n, `"${raw}" -> a Skin's id: name it through the registry (PLAIN, SKINS, START_SKIN in @/lib/skins) or the company file`);
+        if (!inSkins && skins.ids.includes(raw) && usedAsSkinId(n)) hit(n, `"${raw}" -> a Skin's id: name it through the registry (PLAIN, SKINS, START_SKIN in @/lib/skins) or the company file`);
       }
     }
     ts.forEachChild(n, visit);

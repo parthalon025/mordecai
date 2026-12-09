@@ -331,7 +331,6 @@ function fillText(text: string, skin: Skin, strict = true): string {
     const a = opts.includes("a");
     const how = { many: opts.includes("many"), lower: a || name === term };
     const shown = word(term, how, skin);
-    // wording-ok: the ":plain" placeholder option, not a Skin
     const both = word(term, { ...how, plain: opts.includes("plain") }, skin);
     // "Duel (1:1)" with "prep" after it reads "Duel prep (1:1)".
     const w = both === shown ? shown + after : `${shown}${after}${both.slice(shown.length)}`;
