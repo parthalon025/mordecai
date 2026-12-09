@@ -134,9 +134,9 @@ export function SiteFooter() {
           {/* The extras switch turns a Skin's flourishes on and off, so a Skin without them doesn't offer it. */}
           {skin.flourishes && (
             <span className="flex items-center gap-2">
-              <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label={fill("{DungeonExtras}")} />
+              <Switch id="fun-mode" checked={fun} onCheckedChange={setFun} aria-label={fill("{Extras}")} />
               <Label htmlFor="fun-mode" className="text-xs font-normal text-muted-foreground" title="Achievements, game-guide tips and a secret code (Alt+Shift+D)">
-                {fill("{DungeonExtras}")}
+                {fill("{Extras}")}
               </Label>
             </span>
           )}

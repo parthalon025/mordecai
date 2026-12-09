@@ -62,7 +62,7 @@ export const PLAIN_WORDS = {
   lootBox: { one: "Gestalt's suggestion", many: "Gestalt's suggestions", proper: true },
   rarity: { one: "Reach", many: "Reach" },
   theSystem: { one: "The announcer", many: "The announcers" },
-  dungeonExtras: { one: "Fun extras", many: "Fun extras" },
+  extras: { one: "Fun extras", many: "Fun extras" },
   handbook: { one: "Handbook", many: "Handbooks" },
   private: { one: "Private", many: "Private" },
   presentingMode: { one: "Presenting mode", many: "Presenting mode" },

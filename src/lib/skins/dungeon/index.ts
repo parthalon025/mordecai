@@ -60,7 +60,7 @@ const DUNGEON_WORDS: Record<TermId, Word> = {
   lootBox: { one: "Loot box", many: "Loot boxes" },
   rarity: { one: "Rarity", many: "Rarities" },
   theSystem: { one: "The System", many: "The System" },
-  dungeonExtras: { one: "Dungeon extras", many: "Dungeon extras" },
+  extras: { one: "Dungeon extras", many: "Dungeon extras" },
   handbook: { one: "Player's handbook", many: "Player's handbooks", proper: true },
   private: { one: "Private", many: "Private" },
   presentingMode: { one: "Presenting mode", many: "Presenting mode" },

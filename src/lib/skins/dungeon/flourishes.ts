@@ -415,6 +415,6 @@ export const DUNGEON_FLOURISHES: Flourishes = {
     newLoot: "New loot",
     noNewLoot: "No new loot",
     lootDrops: "Loot drops here and on each {characterSheet}.",
-    announcer: "The dungeon's smug announcer. It introduces each {lootBox} and comments on what you claim or toss. Turn off {DungeonExtras} for plain wording.",
+    announcer: "The dungeon's smug announcer. It introduces each {lootBox} and comments on what you claim or toss. Turn off {Extras} for plain wording.",
   },
 };

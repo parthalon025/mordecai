@@ -70,7 +70,7 @@ const RELEASE_TEXT: Release[] = [
     items: [
       {
         title: "Skin picker",
-        text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and {DungeonExtras} step aside. Your choice is saved with your settings, so it follows you to every device.",
+        text: "Switch between the Skins your company allows from the Skin picker at the bottom of every page. Plain is always there: the top bar, the navigation and the overview use everyday words (org, people, growth goals) in a light look, and {Extras} step aside. Your choice is saved with your settings, so it follows you to every device.",
         to: "/",
       },
       {
@@ -258,7 +258,7 @@ const RELEASE_TEXT: Release[] = [
       },
       {
         title: "{TheSystem} announces your {lootBox:many}",
-        text: "Every {lootBox} arrives with a smug, theatrical announcement about meetings, inboxes, AI and life on mute, mixed fresh each day. Claims and tosses get their own commentary. Turn off {DungeonExtras} for plain wording.",
+        text: "Every {lootBox} arrives with a smug, theatrical announcement about meetings, inboxes, AI and life on mute, mixed fresh each day. Claims and tosses get their own commentary. Turn off {Extras} for plain wording.",
         to: "/#loot",
       },
       {

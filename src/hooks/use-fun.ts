@@ -7,7 +7,7 @@ import { fill } from "@/lib/skin";
 export const SECRET_SHORTCUT = "alt+shift+d";
 
 export function useSecretCode() {
-  useAppShortcut(SECRET_SHORTCUT, () => achieve("konami"), { description: fill("{DungeonExtras}: the secret code") });
+  useAppShortcut(SECRET_SHORTCUT, () => achieve("konami"), { description: fill("{Extras}: the secret code") });
 }
 
 /** Clicking the logo summons the game guide; ten clicks earns his attention. */

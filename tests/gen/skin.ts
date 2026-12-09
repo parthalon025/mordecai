@@ -148,6 +148,11 @@ eq(word("bossRoom", { many: true, lower: true }, DUNGEON), "Boss Rooms", "Boss R
 eq(word("theSystem", { lower: true }, DUNGEON), "the System", "the announcer mid-sentence: the Dungeon's own name, not the book's");
 eq(word("manager", { plain: true }, DUNGEON), "Manager", "no parentheses when the plain word is the same word");
 eq(word("principle", { many: true, plain: true, lower: true }, DUNGEON), "principles", "company-neutral terms stay as they are");
+// The extras switch's name: a term like any other, named by no Skin in its id.
+eq(word("extras", {}, DUNGEON), "Dungeon extras", "the extras switch in Dungeon");
+eq(word("extras", {}, PLAIN), "Fun extras", "the extras switch in Plain");
+eq(onSkin(DUNGEON, () => fill("Turn off {Extras} for plain wording.")), "Turn off Dungeon extras for plain wording.", "the {Extras} placeholder");
+ok(!Object.keys(PLAIN_WORDS).some((id) => SKINS.some((s) => id.toLowerCase().includes(s.id))), "no term id names a Skin");
 // Plain words the owner approved (GLOSSARY.md "Plain:" lines).
 eq(word("party", { plain: true }, DUNGEON), "Party (org)", "party with plain: org, never team");
 eq(word("crawler", { many: true, plain: true, lower: true }, DUNGEON), "crawlers (people)", "crawlers with plain, mid-sentence");
