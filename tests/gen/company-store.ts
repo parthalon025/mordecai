@@ -17,6 +17,7 @@ import { activeSkin, runOnSkin, word } from "@/lib/skin";
 import { PATHS, campaignName, isCampaignQuest, pathName } from "@/lib/paths";
 import { SKINS, START_SKIN, PLAIN } from "@/lib/skins";
 import { HARBOR_PRIMARY, harborSkin } from "../fixtures/company/harbor-skin.mjs";
+import { dismissSkinNotice, dismissedSkinNotices, skinNotice, skinNoticeText } from "@/lib/skin-notice";
 import { done, ok } from "./lib/shapes";
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
@@ -511,6 +512,108 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
     describe(r6) === `setup: The company file's "format" is "acme.company/1". It should be "<product>.company/1". / ${lacking}`,
     `a file with a problem outside its Skins still gives no model (got ${describe(r6)})`,
   );
+  runOnSkin(START_SKIN);
+}
+
+/* ---------- A Manager is told which of the company's Skins was left out, so they know to ask the Company admin ---------- */
+// The load says which Skins the company offers (allowed by id) were left out, and a fingerprint of the file text it
+// ran on; a pure decision turns that and what the Manager dismissed into the notice. Nothing is told about a Skin
+// that was never on offer, nor when the app ran on a whole copy.
+{
+  const HARBOR = harborSkin(PLAIN);
+  const outdated = structuredClone(HARBOR);
+  delete (outdated.words as Record<string, unknown>).party;
+  const withSkins = (skins: unknown[], allowedSkins = ["dungeon", "harbor"], over: Record<string, unknown> = {}) => text({ ...structuredClone(MICROSOFT_FILE), allowedSkins, skins, ...over });
+  const ready = async () => {
+    const r = await loadCompany();
+    if (r.status !== "ready") throw new Error(`not ready: ${r.status}`);
+    return r;
+  };
+  const left = (r: Awaited<ReturnType<typeof ready>>) => r.leftOut.map((s) => `${s.id}=${s.name}`).join(", ");
+
+  // An out-of-date Skin the company allows: left out, by id and name.
+  manager({ [`${SITE}|${PATH}`]: withSkins([outdated]) });
+  const one = await ready();
+  ok(left(one) === "harbor=Harbor", `an allowed Skin that is out of date is left out (got ${left(one)})`);
+  ok(/^[0-9a-f]{8}$/.test(one.fileVersion), `the load carries a fingerprint of the file it ran on (got ${one.fileVersion})`);
+
+  // The last good copy alone says the same, with its own fingerprint.
+  const offline = manager({}, { [LAST_GOOD_PATH]: withSkins([outdated]) });
+  offline.sp.down = true;
+  const fromCopy = await ready();
+  ok(left(fromCopy) === "harbor=Harbor" && fromCopy.fileVersion === one.fileVersion, `SharePoint down: the same Skin, the same file version (got ${left(fromCopy)}, ${fromCopy.fileVersion})`);
+
+  // Another edit to the file is another file version.
+  manager({ [`${SITE}|${PATH}`]: withSkins([outdated], ["dungeon", "harbor"], { defaultSkin: "harbor" }) });
+  ok((await ready()).fileVersion !== one.fileVersion, "a changed file has another version");
+
+  // Two Skins with one name: both left out, in the file's order.
+  manager({ [`${SITE}|${PATH}`]: withSkins([HARBOR, { ...structuredClone(HARBOR), id: "harbor-2" }], ["dungeon", "harbor", "harbor-2"]) });
+  ok(left(await ready()) === "harbor=Harbor, harbor-2=Harbor", "two Skins that share a name are both left out");
+
+  // A Skin with no usable name is named by its id; a long name is cut to the limit a name may have.
+  const nameless = { ...structuredClone(outdated), name: 7 };
+  manager({ [`${SITE}|${PATH}`]: withSkins([nameless]) });
+  ok(left(await ready()) === "harbor=harbor", "a Skin whose name can't be read is named by its id");
+  manager({ [`${SITE}|${PATH}`]: withSkins([{ ...structuredClone(outdated), name: "H".repeat(100) }]) });
+  ok((await ready()).leftOut[0]!.name === "H".repeat(80), "a long name is cut to 80 characters");
+
+  // Never told: a Skin the company doesn't allow, a clean file, an unknown id, and a copy that is whole.
+  manager({ [`${SITE}|${PATH}`]: withSkins([outdated], ["dungeon"]) });
+  ok(left(await ready()) === "", "a broken Skin the company doesn't allow was never on offer");
+  manager({ [`${SITE}|${PATH}`]: withSkins([HARBOR]) });
+  const clean = await ready();
+  ok(left(clean) === "" && skinNotice(clean, []) === null, "a file with every Skin in order tells nothing");
+  manager({ [`${SITE}|${PATH}`]: withSkins([], ["dungeon", "castle"]) });
+  ok(left(await ready()) === "", "an allowed id the file doesn't define is not a Skin that was left out");
+  manager({ [`${SITE}|${PATH}`]: withSkins([outdated]) }, { [LAST_GOOD_PATH]: withSkins([HARBOR]) });
+  const whole = await ready();
+  ok(whole.from === "last good copy" && left(whole) === "" && whole.skins.some((s) => s.id === "harbor"), "a whole last good copy keeps the Skin, so nothing was left out");
+
+  // The decision: what to show, and what a dismissal covers.
+  const notice = skinNotice(one, []);
+  ok(notice?.skins.map((s) => s.name).join() === "Harbor" && notice.on === "Dungeon", `the notice names the Skin and the Skin the Manager is on (got ${JSON.stringify(notice)})`);
+  ok(
+    skinNoticeText(notice!, "Mordecai") === 'Your company\'s Skin "Harbor" is out of date or has a problem, so Mordecai left it out. You\'re on Dungeon. Ask your Company admin to update it.',
+    `one Skin, in plain words (got ${skinNoticeText(notice!, "Mordecai")})`,
+  );
+  const two = { ...one, leftOut: [{ id: "a", name: "Alpha" }, { id: "b", name: "Beta" }, { id: "c", name: "Gamma" }] };
+  ok(
+    skinNoticeText(skinNotice(two, [])!, "Mordecai") === 'Your company\'s Skins "Alpha", "Beta" and "Gamma" are out of date or have a problem, so Mordecai left them out. You\'re on Dungeon. Ask your Company admin to update them.',
+    "several Skins, in plain words",
+  );
+  ok(!/\bteams?\b/i.test(skinNoticeText(skinNotice(two, [])!, "Mordecai")), "and never the word team");
+  ok(skinNotice(one, notice!.keys) === null, "dismissed: nothing to show");
+  ok(skinNotice({ ...one, fileVersion: "00000000" }, notice!.keys)?.skins.length === 1, "a dismissal is for one file version: another version tells again");
+  const other = { ...one, leftOut: [{ id: "tide", name: "Tide" }] };
+  ok(skinNotice(other, notice!.keys)?.skins.map((s) => s.name).join() === "Tide", "a different Skin left out tells again");
+  const both = { ...one, leftOut: [{ id: "harbor", name: "Harbor" }, { id: "tide", name: "Tide" }] };
+  ok(skinNotice(both, notice!.keys)?.skins.map((s) => s.name).join() === "Tide", "with one of two dismissed, only the other is told");
+  ok(skinNotice(both, [])!.keys.length === 2, "and dismissing covers every Skin told");
+
+  // Dismissals are kept in this browser, and a storage that is off or garbled hides nothing.
+  const items: Record<string, string> = {};
+  const storage = { getItem: (k: string) => items[k] ?? null, setItem: (k: string, v: string) => void (items[k] = v) };
+  ok(dismissedSkinNotices(storage).length === 0, "nothing dismissed at first");
+  dismissSkinNotice(storage, notice!.keys);
+  ok(dismissedSkinNotices(storage).join() === notice!.keys.join(), "a dismissal is remembered in this browser");
+  dismissSkinNotice(storage, ["x:y"]);
+  ok(dismissedSkinNotices(storage).join() === [...notice!.keys, "x:y"].join(), "and adds to the earlier ones");
+  dismissSkinNotice(storage, Array.from({ length: 60 }, (_, i) => `k${i}`));
+  ok(dismissedSkinNotices(storage).length === 50 && dismissedSkinNotices(storage).at(-1) === "k59", "only the latest 50 are kept");
+  items["mordecai.skinNoticeDismissed"] = "<b>junk</b>";
+  ok(dismissedSkinNotices(storage).length === 0, "a stored value that isn't a list is ignored");
+  items["mordecai.skinNoticeDismissed"] = JSON.stringify(["a:b", 3, null]);
+  ok(dismissedSkinNotices(storage).join() === "a:b", "only text entries count");
+  ok(dismissedSkinNotices(null).length === 0, "storage off: nothing dismissed");
+  let threw = false;
+  try {
+    dismissSkinNotice(null, ["a:b"]);
+    dismissSkinNotice({ getItem: () => { throw new Error("off"); }, setItem: () => { throw new Error("full"); } }, ["a:b"]);
+  } catch {
+    threw = true;
+  }
+  ok(!threw, "a storage that refuses never throws");
   runOnSkin(START_SKIN);
 }
 

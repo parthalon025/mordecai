@@ -7,7 +7,7 @@ import { companyModel, type Circle, type CompanyModel, type PerformanceConversat
 // module asks it. The app bundles no company's model: each one comes from its company file, which the
 // Manager's app reads from the company's SharePoint location (company-store).
 
-export { COMPANY_FORMAT, readCompanyFile, type CompanyFile, type CompanyFileRead } from "@/lib/company-model/company-file";
+export { COMPANY_FORMAT, readCompanyFile, type CompanyFile, type CompanyFileRead, type LeftOutSkin } from "@/lib/company-model/company-file";
 export {
   SHOWN_FIRST,
   companyModel,

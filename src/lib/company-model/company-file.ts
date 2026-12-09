@@ -29,6 +29,12 @@ export interface CompanyFile {
   skins?: Skin[];
 }
 
+/** A company Skin the app left out, as a Manager is told of it: its id (as the file allows it) and its name. */
+export interface LeftOutSkin {
+  id: string;
+  name: string;
+}
+
 export type CompanyFileRead =
   | { ok: true; file: CompanyFile; model: CompanyModel }
   | {
@@ -37,9 +43,10 @@ export type CompanyFileRead =
       /**
        * Only when every problem is in the file's own Skins: the file without the Skins that have one, and its
        * model. A Manager's app runs on it rather than lose the company's model to a Skin (an app update can
-       * make a company Skin out of date); it is never saved, nor kept as the last good copy.
+       * make a company Skin out of date); it is never saved, nor kept as the last good copy. `leftOut` is the
+       * Skins the file allows by id that were left out, in the file's order: what a Manager is told.
        */
-      withoutBrokenSkins?: { file: CompanyFile; model: CompanyModel };
+      withoutBrokenSkins?: { file: CompanyFile; model: CompanyModel; leftOut: LeftOutSkin[] };
     };
 
 /**
@@ -225,9 +232,10 @@ const asShown = (name: string) => name.trim().toLowerCase();
  * The company's own Skins, each through the check every built-in Skin goes through (readSkin), and each
  * with an id and a name no other Skin has, as the built-in Skins' are. Their problems go into `c`. Gives
  * the Skins with no problem (leaving out any two that would still share an id or a name), or undefined
- * when the file defines none.
+ * when the file defines none, and the ones left out that have an id (in the file's order, one for each id,
+ * named as the file names it, or by id when it has no name).
  */
-function checkSkins(c: Checker, raw: Obj): Skin[] | undefined {
+function checkSkins(c: Checker, raw: Obj): { skins: Skin[] | undefined; leftOut: LeftOutSkin[] } {
   const listed = c.list(raw, "skins", "the company file", false);
   const skins: Skin[] = [];
   listed.forEach((v, i) => {
@@ -251,7 +259,15 @@ function checkSkins(c: Checker, raw: Obj): Skin[] | undefined {
   const shared = (key: (s: Skin) => string) => new Set(skins.map(key).filter((k, i, all) => all.indexOf(k) !== i));
   const ids = shared((s) => s.id);
   const names = shared((s) => asShown(s.name));
-  return raw.skins === undefined ? undefined : skins.filter((s) => !ids.has(s.id) && !names.has(asShown(s.name)));
+  const kept = raw.skins === undefined ? undefined : skins.filter((s) => !ids.has(s.id) && !names.has(asShown(s.name)));
+  const leftOut = new Map<string, LeftOutSkin>();
+  for (const s of own) {
+    const id = s.id;
+    if (typeof id !== "string" || !id.trim() || kept?.some((k) => k.id === id) || leftOut.has(id)) continue;
+    const name = typeof s.name === "string" && s.name.trim() ? s.name : id;
+    leftOut.set(id, { id, name: [...name].slice(0, TEXT_LIMIT.name).join("") });
+  }
+  return { skins: kept, leftOut: [...leftOut.values()] };
 }
 
 /**
@@ -290,11 +306,13 @@ export function readCompanyFile(raw: unknown): CompanyFileRead {
   else checkModel(c, raw.model);
   // The file's own Skins are checked apart, listed last: a problem in them alone still leaves the model.
   const inSkins = new Checker();
-  const own = checkSkins(inSkins, raw);
+  const { skins: own, leftOut } = checkSkins(inSkins, raw);
   const problems = [...c.problems, ...inSkins.problems];
   if (c.problems.length) return { ok: false, problems };
   // The company's Skins as read: copies, all data, so nothing else in the file's object reaches the Skin in use.
   const file = (own ? { ...raw, skins: own } : raw) as unknown as CompanyFile;
   const read = { file, model: companyModel(file.model) };
-  return problems.length ? { ok: false, problems, withoutBrokenSkins: read } : { ok: true, ...read };
+  // Told to a Manager: only a Skin the file allows by id that no Skin built into the app has, so it was on offer.
+  const told = leftOut.filter((s) => skins.includes(s.id) && !builtInSkin(s.id));
+  return problems.length ? { ok: false, problems, withoutBrokenSkins: { ...read, leftOut: told } } : { ok: true, ...read };
 }
