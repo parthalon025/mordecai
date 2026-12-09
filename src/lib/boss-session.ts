@@ -3,8 +3,8 @@ import { points, reactionFor, referenceLabel, reveal, roomLoadouts, rotatedDomai
 import { newId } from "@/lib/boss-store";
 import { derive } from "@/lib/boss-capture";
 import { MERGE, validate, type RaidTree, type TreeCounteraction } from "@/lib/raid-tree";
-import { fromSkin, labelWord, midWord } from "@/lib/skin";
-import { nameKey } from "@/lib/names";
+import { fromSkin, labelWord, mapStrings, midWord } from "@/lib/skin";
+import { mailKey, nameKey, removeNames } from "@/lib/names";
 import { withoutWhyOf } from "@/lib/boss-why";
 
 // The session state machine: pure steps from one status to the next.
@@ -247,54 +247,81 @@ export interface Leavers {
   mails?: readonly string[];
 }
 
-const lower = (x: string) => x.trim().toLowerCase();
-
 function isLeaver(who: Leavers) {
   const names = new Set(who.names.map(nameKey).filter(Boolean));
-  const mails = new Set((who.mails ?? []).map(lower).filter(Boolean));
-  return { name: (n: unknown) => typeof n === "string" && names.has(nameKey(n)), mail: (m: unknown) => typeof m === "string" && mails.has(lower(m)) };
+  const mails = new Set((who.mails ?? []).map(mailKey).filter(Boolean));
+  return { name: (n: unknown) => typeof n === "string" && names.has(nameKey(n)), mail: (m: unknown) => typeof m === "string" && mails.has(mailKey(m)) };
+}
+
+// The text the Manager wrote into a Session, by where it sits: the room copy (and a v1.5.0 plan in it), the Raid tree it played, injects, the
+// review and a result's note. Ids, links and set values (domains, sources, categories) are never text.
+const WRITTEN = /\.(?:title|happening|involved|stakes|success|constraints|text|normal|heroic|inject|reason|phaseNote|note|merge|planned|happened|why|sustain|improve|injects\[\d+\])$|^\.room\.raid\.reactions\[\d+\]\.(?:likely|dangerous)\.source$/;
+
+/** The Session with these names replaced by "[person]" in the text the Manager wrote and in its group's name, and whether any was there. */
+function withoutNamesIn(s: Session, names: readonly string[]): { session: Session; named: boolean } {
+  let named = false;
+  const text = (t: string) => {
+    const out = removeNames(t, names);
+    named ||= out !== t;
+    return out;
+  };
+  const scrub = <T>(o: T, at: string): T => mapStrings(o, (t, where) => (WRITTEN.test(where) ? text(t) : t), at);
+  const session = {
+    ...s,
+    ...(s.room ? { room: scrub(s.room, ".room") } : {}),
+    ...(s.tree ? { tree: scrub(s.tree, ".tree") } : {}),
+    ...(s.moves ? { moves: scrub(s.moves, ".moves") } : {}),
+    ...(s.review ? { review: scrub(s.review, ".review") } : {}),
+    ...(s.outcomes ? { outcomes: scrub(s.outcomes, ".outcomes") } : {}),
+    ...(s.group ? { group: { ...s.group, name: text(s.group.name) } } : {}),
+  };
+  return { session, named };
 }
 
 /**
- * What one Session holds of the leavers: votes (counted, held and debrief answers, found by sign-in address) and their place in the frozen
- * group, which holds display names and so is read by name or by address.
+ * What one Session holds of the leavers: votes (counted, held and debrief answers, found by sign-in address), their place in the frozen
+ * group, which holds display names and so is read by name or by address, and whether the text the Manager wrote into it names them.
  */
-export function sessionFootprint(s: Session, who: Leavers): { votes: number; listed: number } {
+export function sessionFootprint(s: Session, who: Leavers): { votes: number; listed: number; text: number } {
   const is = isLeaver(who);
   return {
     listed: (s.group?.members ?? []).filter((m) => is.name(m) || is.mail(m)).length,
     votes: (s.loadouts ?? []).filter((l) => !l.flags?.left && is.mail(l.voter)).length + (s.held ?? []).filter((h) => is.mail(h.voter)).length + (s.debrief ?? []).filter((d) => is.mail(d.voter)).length,
+    text: withoutNamesIn(s, who.names).named ? 1 : 0,
   };
 }
 
 /**
  * The Session after the leavers are gone from it: their counted votes stay as anonymous totals (flagged `left`, voter a label that means
  * one leaver in this Session only, so their Vote 1 and Vote 2 still pair and two leavers still count as two); their held responses,
- * debrief answers and why text are deleted (the reason tags stay); they leave the frozen group. Response numbers are remembered as numbers
- * only, so a recount never reads them by name again. The same Session comes back when it held nothing of theirs.
+ * debrief answers and why text are deleted (the reason tags stay); they leave the frozen group; their name in the text the Manager wrote
+ * (a Raid title, injects, the review, a Guild name) becomes "[person]", because once they leave the group nothing tells the Party read to
+ * scrub it. Response numbers are remembered as numbers only, so a recount never reads them by name again. The same Session comes back
+ * when it held nothing of theirs.
  */
 export function forgetPeople(s: Session, who: Leavers): Session {
   const f = sessionFootprint(s, who);
-  if (!f.votes && !f.listed) return s;
+  if (!f.votes && !f.listed && !f.text) return s;
   const is = isLeaver(who);
   const labels = new Map<string, string>();
   let top = (s.loadouts ?? []).reduce((n, l) => (l.flags?.left ? Math.max(n, Number(/^left:(\d+)$/.exec(l.voter)?.[1] ?? 0)) : n), 0);
   const label = (voter: string) => {
-    const v = lower(voter);
+    const v = mailKey(voter);
     if (!labels.has(v)) labels.set(v, `left:${++top}`);
     return labels.get(v)!;
   };
   const mine = (s.loadouts ?? []).filter((l) => !l.flags?.left && is.mail(l.voter));
   const loadouts = (s.loadouts ?? []).map((l) => (mine.includes(l) ? { ...l, voter: label(l.voter), flags: { ...l.flags, left: true } } : l));
   const gone = [...mine.map((l) => l.ref), ...(s.held ?? []).filter((h) => is.mail(h.voter)).map((h) => h.ref), ...(s.debrief ?? []).filter((d) => is.mail(d.voter)).map((d) => d.ref)];
+  const scrubbed = withoutNamesIn(s, who.names).session;
   return withoutWhyOf(
     {
-      ...s,
+      ...scrubbed,
       loadouts,
       held: (s.held ?? []).filter((h) => !is.mail(h.voter)),
       ...(s.debrief ? { debrief: s.debrief.filter((d) => !is.mail(d.voter)) } : {}),
       anonymousRefs: [...new Set([...(s.anonymousRefs ?? []), ...gone])],
-      ...(s.group ? { group: { ...s.group, members: s.group.members.filter((m) => !is.name(m) && !is.mail(m)) } } : {}),
+      ...(scrubbed.group ? { group: { ...scrubbed.group, members: scrubbed.group.members.filter((m) => !is.name(m) && !is.mail(m)) } } : {}),
     },
     gone,
   );

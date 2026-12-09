@@ -23,5 +23,5 @@ A Crawler consented to being in the Party, not to being kept after they leave, a
 ## Consequences
 
 - The roster, with the Profile, is written last and only once every other file succeeded. A failed file is named to the Manager, not only logged, and running Remove again finishes it.
-- A leftovers sweep clears what earlier removals left behind (a Quest, Alliance, Loot box or Matchup decision for someone no longer on the roster) under the same rule: counts first, then the Manager confirms.
+- A leftovers sweep clears what earlier removals left behind (a Quest, Alliance, Loot box or Matchup decision for someone no longer on the roster) under the same rule: counts first, then the Manager confirms. It covers their Boss Room answers too when the directory finds their sign-in address.
 - The deletion is final. Copies the Manager already exported or emailed are outside the app.

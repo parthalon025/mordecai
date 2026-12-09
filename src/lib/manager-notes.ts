@@ -194,6 +194,14 @@ export function setPath(name: string, id: PathId | "", date: string, label = "")
   return changePerson(name, (p) => withLog({ ...p, path: id ? { id, date } : null }, { date, kind: "path", text: id ? label || id : "Cleared" }));
 }
 
+/** Remove (ADR 0013): how many private notes these people have, each Duel note, recognition, and set Readiness and Path; anything on file counts at least once, so a person with only a log entry still shows. What removePersonNotes takes. */
+export async function notesNaming(names: readonly string[]): Promise<number> {
+  const keys = new Set(names.map(key));
+  return Object.entries(await fetchNotes())
+    .filter(([k]) => keys.has(key(k)))
+    .reduce((n, [, p]) => n + Math.max(1, p.notes.length + p.recognitions.length + (p.readiness ? 1 : 0) + (p.path ? 1 : 0)), 0);
+}
+
 export function removePersonNotes(name: string): Promise<void> {
   return mutateJson<unknown>(NOTES_PATH, EMPTY, (cur) => {
     const f = normalize(cur);

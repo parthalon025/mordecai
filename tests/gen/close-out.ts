@@ -2,7 +2,7 @@
 // leaver and nothing else, that a file that fails is named and holds the Profile back, and that running it again finishes the job.
 import { createMemoryDrive, setDriveAdapter, type MemoryDrive } from "@/lib/drive";
 import { partyWrites } from "@/lib/party-data";
-import { leftoversFailure, planLeftovers, planRemoval, removalFailure, runLeftovers, removalLines, runRemoval, type FileId } from "@/lib/close-out";
+import { leftoversFailure, leftoversWords, planLeftovers, planRemoval, removalFailure, removalWords, runLeftovers, removalLines, runRemoval, type FileId } from "@/lib/close-out";
 import { ROSTER_PATH, fetchRoster } from "@/lib/roster";
 import { NOTES_PATH, fetchNotes } from "@/lib/manager-notes";
 import { fetchInsights, saveInsights } from "@/lib/insights-store";
@@ -13,6 +13,7 @@ import { reveal, roomLoadouts, totalsRow } from "@/lib/boss-engine";
 import { recount } from "@/lib/boss-vote-reader";
 import type { CountedLoadout, RawResponse, Session } from "@/lib/boss-types";
 import { LOOT_PATH } from "@/lib/loot";
+import { partyRead, scrubNames } from "@/lib/party-read";
 import { useFun } from "@/lib/fun";
 import { activeSkin, runOnSkin } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
@@ -135,6 +136,25 @@ const snapshot = (d: MemoryDrive) => JSON.stringify([...d.files.entries()]);
   ok((await runRemoval(OLA)).done && !/ola\s+nord/i.test(d.files.get(path)!) && (await planRemoval(OLA)).files.length === 0, "both go, and nothing is left to remove");
 }
 
+{
+  // A Matchup decision names them in any role: as the one placed, or as the guide (the mentor) of a stretch. It is counted, and it goes.
+  const d = await seed();
+  const file = JSON.parse(d.files.get(SESSIONS_PATH)!);
+  file.sessions[1].decisions = [{ name: "José García", role: "stretch", guide: "ola  NORD", date: "2026-10-29" }, { name: "Ama Mensah", role: "stretch", guide: "José García", date: "2026-10-29" }];
+  d.files.set(SESSIONS_PATH, JSON.stringify(file));
+  ok((await planRemoval(OLA)).counts.matchups === 2, "the decision where they guide is counted with the one that places them");
+  await runRemoval(OLA);
+  ok(!/ola\s+nord/i.test(d.files.get(SESSIONS_PATH)!), "no decision names them as guide any more");
+  ok((await fetchSessions()).find((s) => s.id === "s2")!.decisions.map((x) => `${x.name}/${x.guide}`).join() === "Ama Mensah/José García", "a decision guided by someone else stays");
+  // Leftovers: a guide who left the roster earlier is someone who left.
+  const again = await seed();
+  const f2 = JSON.parse(again.files.get(SESSIONS_PATH)!);
+  f2.sessions[1].decisions = [{ name: "José García", role: "stretch", guide: "Kai Lee", date: "2026-10-29" }];
+  again.files.set(SESSIONS_PATH, JSON.stringify(f2));
+  const left = await planLeftovers();
+  ok(left.who.names.includes("Kai Lee") && left.counts.matchups === 1, `a decision guided by someone off the roster is a leftover: ${JSON.stringify(left.who)} ${JSON.stringify(left.counts)}`);
+}
+
 /* ---------- A file that fails: named, the Profile held back, and a second Remove finishes the job ---------- */
 const PATHS: Record<FileId, string> = {
   notes: NOTES_PATH,
@@ -233,6 +253,71 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   const again = recount(after, source, [MAIL.jose, MAIL.ola, MAIL.ama], "boss@contoso.com");
   ok(!JSON.stringify(again).includes(MAIL.ola) && again.loadouts.filter((l) => l.flags.left).length === 2 && again.held.length === 0, "a recount from the source keeps them anonymous");
 
+  {
+    // Mid-Raid: Remove runs while a counteraction is played, and a Raid clears revealedAt for each move, so the Session is not revealed. The
+    // leaver's counted votes on the earlier move stay through every recount after it, revealed or not (ADR 0013: counted votes stay in the totals).
+    const at = (hm: string) => `2026-10-27T${hm}:00Z`;
+    const res = (ref: string, voter: string, hm: string, i: number): RawResponse => ({ source: "forms", ref, voter, submitted: at(hm), picks: picks[i]!, want: null, most: "A", least: null });
+    const responses = [res("1", MAIL.ola, "10:01", 0), res("2", MAIL.ola, "10:11", 1), res("3", MAIL.jose, "10:01", 1), res("4", MAIL.jose, "10:11", 1), res("5", MAIL.ama, "10:01", 2), res("6", MAIL.ama, "10:11", 2)];
+    const raidMoves = [{ id: "action", turn: 1, type: "action", chosen: "A", tieBreak: false, injects: [] }, { id: "counter-1", turn: 1, type: "counter", chosen: null, tieBreak: false, injects: [] }];
+    const playing = {
+      ...bossSession(), room: { ...room, title: "Room", type: "raid" }, status: "read", revealedAt: "", currentMove: "counter-1", moves: raidMoves, held: [], debrief: [], whyText: {}, reasons: {},
+      windows: [{ id: "w1", kind: "vote1", move: "action", open: at("10:00"), close: at("10:05") }, { id: "w2", kind: "vote2", move: "action", open: at("10:10"), close: at("10:15") }, { id: "w3", kind: "vote1", move: "counter-1", open: at("10:40"), close: "" }],
+    } as unknown as Session;
+    const counted = recount(playing, responses, [MAIL.ola, MAIL.jose, MAIL.ama], "boss@contoso.com");
+    ok(counted.loadouts.length === 6, `the action's votes are counted from the source: ${counted.loadouts.length}`);
+    const d3 = createMemoryDrive();
+    setDriveAdapter(d3);
+    d3.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [counted] }));
+    await runRemoval({ names: ["Ola Nord"], mails: [MAIL.ola] });
+    const removed = (await fetchSessions())[0]!;
+    const next = recount(removed, responses, [MAIL.jose, MAIL.ama], "boss@contoso.com");
+    ok(next.loadouts.filter((l) => l.flags.left).length === 2 && !JSON.stringify(next).includes(MAIL.ola), `a recount mid-Raid keeps their anonymous votes: ${JSON.stringify(next.loadouts.map((l) => l.voter))}`);
+    ok(totalsOf(next) === totalsOf(counted), "the earlier move's totals are the same after the recount");
+    const twice = recount(next, responses, [MAIL.jose, MAIL.ama], "boss@contoso.com");
+    ok(twice.loadouts.filter((l) => l.flags.left).length === 2 && totalsOf(twice) === totalsOf(counted), "and after every recount after it");
+    const leftOut = recount({ ...next, overrides: { ...next.overrides, ignore: ["1"] } }, responses, [MAIL.jose, MAIL.ama], "boss@contoso.com");
+    ok(leftOut.loadouts.filter((l) => l.flags.left).map((l) => l.ref).join() === "2", "only Leave out takes one of them away");
+  }
+
+  {
+    // The Session's own text, which the Manager wrote: a Raid title, the situation, options, injects, the review, a result's note, a Guild
+    // name. Remove takes the leaver out of the Session's group, which is where the Party read finds the names it scrubs, so the name in the
+    // text is replaced with "[person]" at Remove, in every Session, also one they never joined. Nothing naming them is kept (ADR 0013).
+    const tree = { version: 1, locked: true, room: { title: "Ola's escalation", category: "customer-escalation", role: "general", pressures: ["time"], happening: "Ola Nord called twice.", involved: "Ola and Ama", stakes: "s", success: "s", constraints: "c" },
+      approaches: [{ id: "A", domain: "Executing", text: "Ask Ola first", goesTo: "R1" }], reactions: [{ id: "R1", turn: 1, presses: "Influencing", source: "Email", normal: "OLA NORD writes back.", heroic: "" }],
+      counteractions: [{ id: "C1", turn: 1, afterReaction: "R1", domain: "Executing", text: "Call Ola", goesTo: "MERGE" }], merge: { source: "Email", text: "Ola signs off." }, injects: [{ id: "I1", purpose: "redirect", source: "Email", text: "Ola is out" }] };
+    const written = {
+      ...bossSession(), id: "s1", group: { key: "org:x", name: "Ola Nord's Guild", members: ["Ola Nord", "José García", "Ama Mensah"] }, tree,
+      room: { ...room, title: "Ola's escalation with Ama", pressures: ["time"], happening: "Ola Nord called twice.", involved: "Ola", stakes: "s", success: "s", constraints: "c", approaches: [{ id: "A", text: "Ask Ola first", domain: "Executing" }] },
+      moves: [{ id: "main", turn: 1, type: "action", chosen: null, tieBreak: false, injects: ["Ola calls again", "The client calls"] }],
+      review: { planned: "Ola leads the call", happened: "José led", why: "", sustain: "", improve: "Brief Ola earlier" },
+      outcomes: [{ id: "o9", name: "José García", role: "lead", result: "well", date: "2026-11-01", note: "Ola helped José" }],
+    } as unknown as Session;
+    const other = { ...bossSession(), id: "s9", room: { ...room, title: "Retro after Ola's handover", pressures: ["time"] }, group: { key: "", name: "Party", members: ["José García"] }, loadouts: [], held: [], debrief: [], whyText: {}, reasons: {} } as unknown as Session;
+    const quiet3 = { ...bossSession(), id: "s8", room: { ...room, title: "Nobody named", pressures: ["time"] }, group: { key: "", name: "Party", members: ["José García"] }, loadouts: [], held: [], debrief: [], whyText: {}, reasons: {} } as unknown as Session;
+    const d4 = createMemoryDrive();
+    setDriveAdapter(d4);
+    d4.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [written, other, quiet3] }));
+    const leaver = { names: ["Ola Nord"], mails: [MAIL.ola] };
+    const plan = await planRemoval(leaver);
+    ok(plan.counts.texts === 2, `both Sessions whose text names them are counted, the one they never joined too: ${JSON.stringify(plan.counts)}`);
+    ok(removalLines(plan).includes("Their name in the text of 2 Boss Room sessions (the sessions stay)"), `the dialog says so: ${JSON.stringify(removalLines(plan))}`);
+    const quietBefore = JSON.stringify((await fetchSessions()).find((s) => s.id === "s8"));
+    ok((await runRemoval(leaver)).done, "the Session file went");
+    const file = d4.files.get(SESSIONS_PATH)!;
+    ok(!/\bola\b/i.test(file), `nothing in the file names them, first name included: ${file.match(/.{20}\bola\b.{20}/i)?.[0]}`);
+    const [s1, s9] = await fetchSessions();
+    ok(s1!.room.title === "[person]'s escalation with Ama" && s9!.room.title === "Retro after [person]'s handover", `titles: ${s1!.room.title} / ${s9!.room.title}`);
+    ok(s1!.moves[0]!.injects.join("|") === "[person] calls again|The client calls" && s1!.review.planned === "[person] leads the call" && s1!.review.happened === "José led" && s1!.outcomes[0]!.note === "[person] helped José", "injects, the review and a result's note");
+    ok(s1!.group.name === "[person]'s Guild" && s1!.tree!.room.title === "[person]'s escalation" && s1!.tree!.reactions[0]!.normal === "[person] writes back." && s1!.tree!.merge.text === "[person] signs off.", "the Guild name and the Raid tree it played");
+    ok(s1!.tree!.approaches[0]!.goesTo === "R1" && s1!.tree!.counteractions[0]!.goesTo === "MERGE" && s1!.room.category === "customer-escalation" && s1!.tree!.reactions[0]!.source === "Email", "ids, links and set values are untouched");
+    ok(JSON.stringify((await fetchSessions()).find((s) => s.id === "s8")) === quietBefore, "a Session that never names them is written as it was");
+    ok((await planRemoval(leaver)).files.length === 0, "nothing left to remove");
+    const read = partyRead(s1!, { sessions: [s1!], anchorRoom: "", today: "2026-11-02", ...scrubNames({ roster: ["José García", "Ama Mensah"], members: s1!.group.members, group: s1!.group }) });
+    ok(!!read.packet && !/\bola\b/i.test(JSON.stringify(read.packet)), `the Party read after Remove names no one: ${read.problem || read.packet?.raid.title}`);
+  }
+
   ({ d, who } = await start(["Ola Nord", "Ama Mensah"]));
   const b2 = (await fetchSessions())[0]!;
   await runRemoval(who);
@@ -299,7 +384,28 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   const two = { ...run, results: [result("notes", false), result("sessions", false), result("loot", false), result("roster", false, true)] };
   ok(removalFailure(two) === "Couldn't update your private notes, Boss Room sessions and loot boxes in OneDrive. Their profile stays on the roster until everything else has gone. Remove again to finish.", `several files: ${removalFailure(two)}`);
   const roster = { ...run, results: [result("loot", true), result("roster", false)] };
-  ok(removalFailure(roster) === "Couldn't update your roster in OneDrive. Remove again to finish.", `only the roster failed: ${removalFailure(roster)}`);
+  ok(removalFailure(roster) === "Couldn't update your party roster in OneDrive. Remove again to finish.", `only the roster failed: ${removalFailure(roster)}`);
+  runOnSkin(PLAIN);
+  ok(removalFailure(roster) === "Couldn't update your org roster in OneDrive. Remove again to finish.", `the roster in Plain's words: ${removalFailure(roster)}`);
+  runOnSkin(start);
+}
+{
+  // Without a sign-in address their Boss Room answers can't be found (the directory lookup failed, found no one or found several): the dialog
+  // says so before anything goes, Remove still runs, and once it went the toast never claims everything that named them is gone.
+  const start = activeSkin();
+  const known = removalWords("Ola Nord", { mailKnown: true });
+  ok(known.notice === "" && known.done.description === "Everything that named Ola Nord is gone, and they left the party.", `with their address: ${JSON.stringify(known)}`);
+  const unknown = removalWords("Ola Nord", { mailKnown: false });
+  ok(unknown.notice === "Their Boss Room answers can't be found without their sign-in address, so any they gave stay in your files.", `without it, the dialog says so: ${unknown.notice}`);
+  ok(unknown.done.description === "Ola Nord left the party. What named them in your files is gone, except any Boss Room answers, which can't be found without their sign-in address.", `and the toast does not claim everything went: ${unknown.done.description}`);
+  ok(unknown.action === "Remove" && unknown.done.title === "Crawler removed", "Remove still runs");
+  runOnSkin(PLAIN);
+  const plain = removalWords("Ola Nord", { mailKnown: false });
+  ok(plain.notice === "Their work scenario answers can't be found without their sign-in address, so any they gave stay in your files." && plain.done.title === "Person removed", `in Plain's words: ${JSON.stringify(plain)}`);
+  ok(leftoversWords().done.description === "Nothing in your files names anyone who has left the org.", "the leftovers toast in Plain's words");
+  runOnSkin(start);
+  const left = leftoversWords();
+  ok(left.done.title === "Leftovers cleared" && left.action === "Clear" && left.nothing === "Nothing to clear.", `the leftovers dialog: ${JSON.stringify(left)}`);
 }
 
 /* ---------- Leftovers: records naming people who are no longer on the roster, left by removals made before ADR 0013 ---------- */
@@ -357,6 +463,37 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   ok(!JSON.stringify(left).includes("ola@") && left.some((l: { voter: string }) => l.voter === "jose@contoso.com"), "their vote is anonymous now; a rostered person's vote is untouched");
 }
 {
+  // A Loot box about the whole Party names no one: the words Gestalt writes for everyone are never read as someone who left.
+  const d = await seed();
+  const wide = ["everyone", "Party", "all", "Whole  Party", "THE PARTY"].map((about, i) => ({ id: `pw${i}`, about: i === 1 ? about : [about], kind: "insight", text: "For everyone" }));
+  d.files.set(LOOT_PATH, JSON.stringify({ schemaVersion: 1, boxes: wide }));
+  const plan = await planLeftovers();
+  ok(plan.files.length === 0 && plan.who.names.length === 0, `Party-wide words are not names: nothing to clear: ${JSON.stringify(plan.who)} ${plan.files}`);
+  await runLeftovers();
+  ok(JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "pw0,pw1,pw2,pw3,pw4", "every Party-wide Loot box stays");
+}
+{
+  // A roster entry with no themes yet (Gestalt may write the name first) is still on the roster: the roster file is shared with Gestalt, and
+  // Clear leftovers reads every entry in it, not only the ones the app shows. What the dialog counts is what the run takes.
+  const d = await seed();
+  const roster = JSON.parse(d.files.get(ROSTER_PATH)!);
+  d.files.set(ROSTER_PATH, JSON.stringify({ ...roster, people: [...roster.people, { name: "Kai Lee", sharedWithConsent: "2026-11-01", note: "themes pending" }], pairingHistory: [...roster.pairingHistory, { names: ["José García", "kai  lee"], date: "2026-11-02", status: "active" }] }));
+  await savePlan({ ...emptyPlan("Kai Lee"), goal: "Get started", partner: "José García" });
+  const before = snapshot(d);
+  const plan = await planLeftovers();
+  ok(plan.files.length === 0 && plan.who.names.length === 0, `an entry without themes is not someone who left: ${JSON.stringify(plan.who)} ${plan.files}`);
+  ok((await runLeftovers()).results.length === 0 && snapshot(d) === before, "nothing is written");
+  const raw = JSON.parse(d.files.get(ROSTER_PATH)!);
+  ok(raw.people.some((p: { name: string }) => p.name === "Kai Lee") && raw.pairingHistory.length === 4, `their entry and Alliance stay in the file: ${raw.people.map((p: { name: string }) => p.name)}`);
+  // Ola leaves the roster file: only Ola's records are leftovers; Kai's stay.
+  d.files.set(ROSTER_PATH, JSON.stringify({ ...raw, people: raw.people.filter((p: { name: string }) => p.name !== "Ola Nord") }));
+  const ola = await planLeftovers();
+  ok(ola.who.names.every((n) => /ola\s+nord/i.test(n)) && ola.counts.alliances === 2, `only the one who left: ${JSON.stringify(ola.who)} ${JSON.stringify(ola.counts)}`);
+  const run = await runLeftovers();
+  ok(run.done && JSON.stringify(run.results.map((r) => r.counts)) === JSON.stringify(ola.files.map((f) => ola.byFile[f])), `the run takes what the dialog counted: ${JSON.stringify(run.results)}`);
+  ok(JSON.parse(d.files.get(ROSTER_PATH)!).people.some((p: { name: string }) => p.name === "Kai Lee") && (await fetchPlans()).some((p) => p.person === "Kai Lee"), "Kai's entry and Quest are still there");
+}
+{
   // Nothing to clear: a whole Party, and an empty roster (never read as everyone having left).
   const d = await seed();
   const none = await planLeftovers();
@@ -380,7 +517,7 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   const q = quiet();
   const run = await runLeftovers();
   q.restore();
-  ok(!run.done && leftoversFailure(run) === "Couldn't update your quests and roster in OneDrive. Clear leftovers again to finish.", `a failed file is named: ${leftoversFailure(run)}`);
+  ok(!run.done && leftoversFailure(run) === "Couldn't update your quests and party roster in OneDrive. Clear leftovers again to finish.", `a failed file is named: ${leftoversFailure(run)}`);
   setDriveAdapter(d);
   const second = await runLeftovers();
   ok(second.done && (await planLeftovers()).files.length === 0, "clearing again finishes");

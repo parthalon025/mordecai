@@ -1,4 +1,5 @@
 import { Office365UsersService } from "../../generated";
+import { namesMatch } from "@/lib/names";
 
 // Microsoft Entra ID directory lookups through the signed-in user's own
 // Office 365 Users connection. Results stay in session memory only.
@@ -51,8 +52,6 @@ function listOf(data: unknown): Record<string, unknown>[] {
   throw new Error("The directory returned an unexpected response.");
 }
 
-const norm = (n: string) => n.toLowerCase().replace(/\s+/g, " ").trim();
-
 export type Resolution =
   | { status: "found"; person: DirectoryPerson }
   | { status: "ambiguous"; candidates: number }
@@ -72,7 +71,7 @@ export async function resolvePerson(name: string): Promise<Resolution> {
   const people = listOf(result.data)
     .map(fromV1)
     .filter((p): p is DirectoryPerson => p !== null);
-  const exact = people.filter((p) => norm(p.displayName) === norm(name));
+  const exact = people.filter((p) => namesMatch(p.displayName, name));
   if (exact.length === 1) return { status: "found", person: exact[0]! };
   if (exact.length > 1) return { status: "ambiguous", candidates: exact.length };
   if (people.length === 1) return { status: "found", person: people[0]! };
