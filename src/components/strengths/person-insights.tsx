@@ -3,6 +3,7 @@ import { BossDuelQuestions } from "@/components/boss/record";
 import { HiddenPlaceholder, usePresentingOn } from "@/components/strengths/private";
 import { FileUp, Lightbulb, Lock, UserRound } from "lucide-react";
 import { PdfExportButton } from "@/components/pdf-export-button";
+import { ExportWhenSettled } from "@/components/export-when-settled";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { DomainDot } from "@/components/strengths/primitives";
 import { AddProfileButton } from "@/components/strengths/profile-dialog";
@@ -433,9 +434,11 @@ export function OneOnOnePrep({
           {fill("{Duel prep:plain}")}{" "}<span className="font-normal text-muted-foreground">· {when}</span>
         </h2>
         <div className="flex flex-wrap items-start gap-2" data-pdf-exclude>
-          <PdfExportButton targetRef={ref} fileName={fill`{Duel} prep (1-1) ${person.name}`}>
-            Download prep
-          </PdfExportButton>
+          <ExportWhenSettled>
+            <PdfExportButton targetRef={ref} fileName={fill`{Duel} prep (1-1) ${person.name}`}>
+              Download prep
+            </PdfExportButton>
+          </ExportWhenSettled>
           {me.data?.mail && (
             <EmailButton
               label="Email to me"

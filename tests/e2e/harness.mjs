@@ -5,8 +5,12 @@
 // email -> agent) run end to end without touching real tenant data.
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { spawn, execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The one test clock: every browser context starts at this instant (America/Chicago) and time runs on from it.
  *  Fixtures and checks derive dates from it. E2E_NOW (any Date-parsable string) moves it. */
@@ -21,22 +25,69 @@ export function testDay(n = 0) {
 }
 // Playwright helpers ship with the App Builder skill, whose folder moves between sessions:
 // CAPTURE_MJS wins, else search /opt/workspace-config/.github for app-generation/references/visual-qa/capture.mjs.
+// Without it (a plain clone, Windows) the harness starts the dev server and finds Playwright itself, below.
 const findCapture = () => {
+  if (process.env.CAPTURE_MJS) return process.env.CAPTURE_MJS;
   const root = "/opt/workspace-config/.github", tail = "app-generation/references/visual-qa/capture.mjs";
   const q = [root];
   for (let depth = 0; q.length && depth < 4; depth++) for (const d of q.splice(0)) {
-    if (fs.existsSync(path.join(d, tail))) return path.join(d, tail);
+    if (fs.existsSync(path.join(d, tail))) return pathToFileURL(path.join(d, tail)).href;
     try { for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) q.push(path.join(d, e.name)); } catch { /* unreadable */ }
   }
-  throw new Error("capture.mjs not found; set CAPTURE_MJS");
+  return null;
 };
-const { findDevServer, resolvePlaywright } = await import(process.env.CAPTURE_MJS || findCapture());
+const capturePath = findCapture();
+// A CAPTURE_MJS given as a plain path (not a file: URL) must still import on Windows.
+const capture = capturePath ? await import(/^[a-z]:[\\/]/i.test(capturePath) || capturePath.startsWith("/") ? pathToFileURL(capturePath).href : capturePath) : null;
 
 const APP = path.resolve(HERE, "../..");
 // Output lives OUTSIDE the app folder: any write inside it makes the dev server reload mid-test.
-const OUT = process.env.E2E_OUT || "/tmp/mordecai-e2e";
+const OUT = process.env.E2E_OUT || path.join(os.tmpdir(), "mordecai-e2e");
 fs.mkdirSync(OUT, { recursive: true });
-const appUrl = findDevServer(APP);
+let appUrl;
+
+/** Playwright: the App Builder skill's copy, else one installed in this app, else the global npm one. */
+function resolvePlaywright() {
+  if (capture) return capture.resolvePlaywright();
+  const tries = [APP];
+  try { tries.push(path.join(execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["root", "-g"], { encoding: "utf8", shell: process.platform === "win32" }).trim(), "/")); } catch { /* no npm */ }
+  for (const dir of tries) {
+    for (const name of ["playwright", "playwright-core"]) {
+      try { return createRequire(path.join(dir, "x.js"))(name); } catch { /* try the next */ }
+    }
+  }
+  throw new Error("Playwright not found: install it (npm i -g playwright) or set CAPTURE_MJS");
+}
+
+/**
+ * Chromium: E2E_CHROME wins, then the App Builder image's copy, else Playwright's own download
+ * (npx playwright install chromium), which is where Windows and macOS runs find it.
+ */
+function chromePath() {
+  if (process.env.E2E_CHROME) return process.env.E2E_CHROME;
+  const baked = `${process.env.AETHER_DOCGEN_BROWSERS_PATH || "/opt/docgen-browsers"}/chromium-1208/chrome-linux64/chrome`;
+  return fs.existsSync(baked) ? baked : undefined;
+}
+
+/** The app under the path the App Builder preview serves it at (/v1/dev/): the skill's server, E2E_URL, or a Vite we start. */
+async function startApp() {
+  if (capture) return { url: capture.findDevServer(APP), stop: async () => {} };
+  if (process.env.E2E_URL) return { url: new URL(process.env.E2E_URL), stop: async () => {} };
+  const port = await new Promise((ok) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const vite = spawn(process.execPath, [path.join(APP, "node_modules/vite/bin/vite.js"), "--port", String(port), "--host", "127.0.0.1", "--strictPort", "--base", "/v1/dev/"], { cwd: APP, stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  vite.stdout.on("data", (d) => { log += d; });
+  vite.stderr.on("data", (d) => { log += d; });
+  const url = new URL(`http://127.0.0.1:${port}/v1/dev/`);
+  for (let i = 0; i < 120; i++) {
+    if (vite.exitCode !== null) throw new Error(`dev server exited: ${log.slice(-400)}`);
+    try { if ((await fetch(url)).ok) break; } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 500));
+    if (i === 119) { vite.kill(); throw new Error(`dev server did not start: ${log.slice(-400)}`); }
+  }
+  process.on("exit", () => vite.kill());
+  return { url, stop: async () => { vite.kill(); } };
+}
 
 /* ---------------- Fictional test roster ---------------- */
 const DOMAINS = {
@@ -496,6 +547,8 @@ export async function shot(page, name) {
 /* ---------------- Browser + host page server ---------------- */
 /** Starts the host-page server and one Chromium. Shared by every spec run. */
 export async function startHarness() {
+  const app = await startApp();
+  appUrl = app.url;
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://localhost");
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -506,10 +559,10 @@ export async function startHarness() {
   const port = server.address().port;
   const { chromium } = resolvePlaywright();
   const browser = await chromium.launch({
-    executablePath: `${process.env.AETHER_DOCGEN_BROWSERS_PATH || "/opt/docgen-browsers"}/chromium-1208/chrome-linux64/chrome`,
+    executablePath: chromePath(),
     args: ["--no-sandbox"],
   });
-  return { browser, port, close: async () => { await browser.close(); server.close(); } };
+  return { browser, port, close: async () => { await browser.close(); server.close(); await app.stop(); } };
 }
 
 /**
