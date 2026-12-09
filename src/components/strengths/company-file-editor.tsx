@@ -104,8 +104,22 @@ function IconButton({ label, icon: Icon, onClick, disabled }: { label: string; i
   );
 }
 
-/** The Skins a company file may allow or leave out, in the registry's order: every built-in Skin but the plain one, which is always allowed. */
-const ALLOWABLE_SKINS = SKINS.filter((s) => s !== PLAIN);
+/** A Skin the Skins section lists: its id, and the name it's shown by. */
+type SkinOption = { id: string; name: string };
+
+/**
+ * The Skins a company file may allow or leave out: every built-in Skin but the plain one, which is always
+ * allowed, in the registry's order, then the file's own (`skins`), each listed once by its id. A Skin of the
+ * file's own is listed even while it has problems (the problems box says what); its name is file text.
+ */
+function allowableSkins(draft: Obj): SkinOption[] {
+  const options: SkinOption[] = SKINS.filter((s) => s !== PLAIN).map((s) => ({ id: s.id, name: s.name }));
+  for (const s of arr<unknown>(draft.skins)) {
+    if (!isObj(s) || typeof s.id !== "string" || !s.id.trim() || options.some((o) => o.id === s.id) || s.id === PLAIN.id) continue;
+    options.push({ id: s.id, name: str(s.name).trim() || s.id });
+  }
+  return options;
+}
 
 /** The optional parts a company may leave out, each with what an empty one starts as. */
 const OPTIONAL = [
@@ -225,6 +239,10 @@ export function CompanyFileEditor() {
   };
   const crawler = word("crawler", { lower: true });
   const party = word("party", { lower: true });
+  const allowable = draft ? allowableSkins(draft as unknown as Obj) : [];
+  /** What the default can be: the allowed Skins listed above, then the plain Skin. */
+  const defaults = [...allowable.filter((s) => arr<string>(draft?.allowedSkins).includes(s.id)), { id: PLAIN.id, name: PLAIN.name }];
+  const ownSkins = allowable.some((o) => !SKINS.some((s) => s.id === o.id));
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-8 px-4 py-8">
@@ -286,14 +304,17 @@ export function CompanyFileEditor() {
             <h2 id="cf-skins" className="text-lg font-semibold tracking-tight">
               Skins
             </h2>
-            <p className="text-sm text-muted-foreground">Which Skins your Managers may pick, and the one they start with. {PLAIN.name} is always allowed.</p>
+            <p className="text-sm text-muted-foreground">
+              Which Skins your Managers may pick, and the one they start with. {PLAIN.name} is always allowed.
+              {ownSkins && " Your company's own Skins, written into the file's \"skins\", follow the app's."}
+            </p>
             <div className="flex flex-wrap gap-x-6 gap-y-2">
-              {ALLOWABLE_SKINS.map((s) => {
+              {allowable.map((s, i) => {
                 const on = arr<string>(draft.allowedSkins).includes(s.id);
                 return (
-                  <span key={s.id} className="flex items-center gap-2">
+                  <span key={s.id} className="flex min-w-0 items-center gap-2">
                     <Checkbox
-                      id={`cf-skin-${s.id}`}
+                      id={`cf-skin-${i}`}
                       checked={on}
                       onCheckedChange={(c) =>
                         edit((d) => {
@@ -303,7 +324,7 @@ export function CompanyFileEditor() {
                         })
                       }
                     />
-                    <Label htmlFor={`cf-skin-${s.id}`} className="font-normal">
+                    <Label htmlFor={`cf-skin-${i}`} className="min-w-0 font-normal break-words">
                       {s.name}
                     </Label>
                   </span>
@@ -319,12 +340,13 @@ export function CompanyFileEditor() {
             <div className="space-y-1">
               <Label htmlFor="cf-default-skin">Default Skin</Label>
               <NativeSelect id="cf-default-skin" value={str(draft.defaultSkin)} onChange={(e) => edit((d) => void (d.defaultSkin = e.target.value))}>
-                {[...ALLOWABLE_SKINS.filter((s) => arr<string>(draft.allowedSkins).includes(s.id)), PLAIN].map((s) => (
+                {defaults.map((s) => (
                   <NativeSelectOption key={s.id} value={s.id}>
                     {s.name}
                   </NativeSelectOption>
                 ))}
-                {!SKINS.some((s) => s.id === draft.defaultSkin) && <NativeSelectOption value={str(draft.defaultSkin)}>Another Skin</NativeSelectOption>}
+                {/* A default the file names that isn't on offer (the reader lists it as a problem): shown, never silently swapped. */}
+                {!defaults.some((s) => s.id === draft.defaultSkin) && <NativeSelectOption value={str(draft.defaultSkin)}>Another Skin</NativeSelectOption>}
               </NativeSelect>
             </div>
           </section>
