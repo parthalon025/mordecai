@@ -182,6 +182,7 @@ await step("What's new pops up once for returning managers", async () => {
   const { app, page, ctx } = await open("?variant=raw&whatsNew=1");
   const dlg = app.getByRole("dialog", { name: "What's new in Mordecai" });
   await dlg.waitFor({ timeout: 25000 });
+  const homePath = await app.locator("body").evaluate(() => location.pathname);
   const dt = await dlg.innerText();
   check(new RegExp(`You're on v${esc(APP_VERSION)}\\. Here's everything since v1\\.1\\.0`).test(dt), "catches up on every version since the one last used");
   const heads = await dlg.getByRole("heading", { level: 3 }).allInnerTexts();
@@ -201,12 +202,16 @@ await step("What's new pops up once for returning managers", async () => {
   check(showsVersion(APP_VERSION).test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
-  check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText(`v${APP_VERSION}`).first().isVisible()), "from the footer: the current version");
+  // From the footer it shows the current release alone: one release heading, and it is APP_VERSION's (the dialog's header line also says v<APP_VERSION>, so the text alone proves nothing).
+  const footerHeads = await dlg.getByRole("heading", { level: 3 }).allInnerTexts();
+  check(!/Here's everything since/.test(await dlg.innerText()) && footerHeads.length === 1 && showsVersion(APP_VERSION).test(footerHeads[0]), `from the footer: the current version alone (${footerHeads.join(" | ")})`);
   // The newest release's first card closes What's new and opens the page its release entry names.
   await dlg.locator(`section[aria-labelledby="release-${APP_VERSION}"] button`).first().click();
   await dlg.waitFor({ state: "detached", timeout: 5000 });
   const cardPath = NEWEST_FIRST_TO.split(/[?#]/)[0].replace(/\/$/, "");
-  check((await app.locator("body").evaluate(() => location.pathname)).replace(/\/$/, "").endsWith(cardPath), `update cards link to the feature (${NEWEST_FIRST_TO})`);
+  // A card that leads to "/" has no path to end with: it must land exactly where the app started.
+  const landed = (await app.locator("body").evaluate(() => location.pathname)).replace(/\/$/, "");
+  check(cardPath ? landed.endsWith(cardPath) : landed === homePath.replace(/\/$/, ""), `update cards link to the feature (${NEWEST_FIRST_TO})`);
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
   await dlg.getByRole("button", { name: "Player's handbook" }).click();
@@ -215,7 +220,9 @@ await step("What's new pops up once for returning managers", async () => {
   const vh = app.locator("section#versions");
   await vh.waitFor({ timeout: LOAD_MS });
   const vt = await vh.innerText();
-  check(new RegExp(`you're on v${esc(APP_VERSION)}`, "i").test(vt) && RELEASE_VERSIONS.every((v) => vt.includes(`v${v}`)), "handbook lists every version");
+  // One row per release, newest first: a missing row (the newest too, whose version the title and summary also name) or a wrong version in a row fails this.
+  const rows = await vh.locator("ol > li > details > summary").allInnerTexts();
+  check(new RegExp(`you're on v${esc(APP_VERSION)}`, "i").test(vt) && rows.length === RELEASE_VERSIONS.length && RELEASE_VERSIONS.every((v, i) => showsVersion(v).test(rows[i])), `handbook lists every version (${rows.length} rows)`);
   await ctx.close();
   const again = await open("?variant=raw");
   await partyReady(again.app);

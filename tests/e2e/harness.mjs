@@ -51,7 +51,12 @@ const VERSIONS_TS = fs.readFileSync(path.join(APP, "src/lib/versions.ts"), "utf8
 export const RELEASE_VERSIONS = [...VERSIONS_TS.matchAll(/^\s*version: "(\d+\.\d+\.\d+)",/gm)].map((m) => m[1]);
 export const APP_VERSION = /version: "(\d+\.\d+\.\d+)"/.exec(VERSIONS_TS)?.[1];
 if (!APP_VERSION || RELEASE_VERSIONS[0] !== APP_VERSION) throw new Error("src/lib/versions.ts: the first release is not the first version: entry");
-export const NEWEST_FIRST_TO = /to: "(\/[^"]*)"/.exec(VERSIONS_TS.slice(VERSIONS_TS.indexOf(`version: "${APP_VERSION}"`)))?.[1];
+// The newest release's own block, so a missing target is never read from an older release.
+const NEWEST_START = VERSIONS_TS.indexOf(`version: "${APP_VERSION}"`);
+const NEXT_START = VERSIONS_TS.indexOf('version: "', NEWEST_START + 1);
+const NEWEST_BLOCK = VERSIONS_TS.slice(NEWEST_START, NEXT_START === -1 ? undefined : NEXT_START);
+export const NEWEST_FIRST_TO = /^"(\/[^"]*)"$/.exec(/^\s*to: (.+?),\s*$/m.exec(NEWEST_BLOCK)?.[1] ?? "")?.[1];
+if (NEWEST_FIRST_TO === undefined) throw new Error("src/lib/versions.ts: the newest release's first item needs a literal to: \"/path\" (the e2e follows its card)");
 /** Each release's name as written, for the ones written without {term} placeholders (the others are filled in by the Skin in use). */
 export const RELEASE_NAMES = Object.fromEntries(
   [...VERSIONS_TS.matchAll(/^\s*version: "(\d+\.\d+\.\d+)",\s*\n\s*date: "[^"]*",\s*\n\s*name: "((?:[^"\\]|\\.)*)",/gm)]

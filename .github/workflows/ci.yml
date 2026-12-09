@@ -73,6 +73,9 @@ jobs:
       - name: npm run build, as the installers run it
         run: npm run build
 
+      # Red here means npm rewrote the lock. If the diff is only "peer" or "libc" lines, the npm in
+      # node 24 differs from the npm that wrote the lock (no version changed): regenerate the lock
+      # with the runner's npm. Any changed "version" or "resolved" line is real drift.
       - name: package-lock.json is unchanged
         run: git diff --exit-code package-lock.json
 
