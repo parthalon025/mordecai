@@ -34,6 +34,8 @@ if ($List -or -not $Scenario) {
 }
 if (-not $Scenarios.ContainsKey($Scenario)) { Write-Host "VERDICT: error: no scenario '$Scenario' (-List shows them)"; exit 2 }
 $def = $Scenarios[$Scenario]
+# A scenario about the real npm install (company-feed) always builds for real.
+if ($def.RealBuild) { $RealBuild = [switch]$true }
 
 # At most two runs at once on this computer: each one builds, runs git and node, and shows dialogs.
 $slot = $null
@@ -107,11 +109,28 @@ try {
     }
     if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
     if (-not (Test-Path -LiteralPath $file)) { throw "The installer file isn't there: $file" }
+    # Before: what an earlier run left behind (a different setup tool, regenerated code), made just before this phase.
+    if ($ph.Before) {
+      & $ph.Before $sandbox $appDir
+      Log "Before this run: $($ph.Before.ToString().Trim() -replace '\s+', ' ')"
+    }
+    # Files in the setup folder this phase must leave as they were, read now.
+    $kept = @{}
+    foreach ($k in @($ph.SetupFilesKept | Where-Object { $_ })) {
+      $p = Join-Path $sandbox.Setup $k
+      $kept[$k] = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
+    }
+    # NpmCache = 'empty': a cache of the run's own, so every package comes from the registry (none from your cache).
+    $phaseCache = $npmCache
+    if ($ph.NpmCache -eq 'empty') {
+      $phaseCache = Join-Path $sandbox.Dir 'npm-cache-empty'
+      New-Item -ItemType Directory -Force -Path $phaseCache | Out-Null
+    }
     $extra = @{ MORDECAI_DIR = $appDir; MORDECAI_CLI_PACKAGE = $cliPackage }
     if ($ph.Entry -in 'get-mordecai', 'update-icon') { $extra['MORDECAI_ARCHIVE'] = $zip }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
-    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $npmCache
+    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache
 
     $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($blocked) { ', PowerShell blocked' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })"
     Write-Host ''
@@ -119,10 +138,12 @@ try {
     Write-Host "   $file"
     Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
+    $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
     $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $ConsoleAnswers -Titles $titles `
       -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
       -Say { param($line) Write-Host "   $line" }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
+    $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
 
     Log "`n### What happened ($($r.Seconds) s, cmd exit code $($r.ExitCode))"
     $r.Events | ForEach-Object { Log $_ }
@@ -136,11 +157,17 @@ try {
       $path = if ($blocked) { 'node' } else { 'ps' }
       $failures = switch ($ph.Check) {
         'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path }
-        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update }
+        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls }
         'uninstalled' { Test-Uninstalled -Sandbox $sandbox -AppDir $appDir }
         default { throw "Unknown check '$($ph.Check)'." }
       }
       $failures = @($failures)
+      foreach ($k in $kept.Keys) {
+        $p = Join-Path $sandbox.Setup $k
+        $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
+        if ($null -eq $now) { $failures += "the setup folder lost '$k'" }
+        elseif ($now -ne $kept[$k]) { $failures += "the setup folder's '$k' changed" }
+      }
       Log "`n### Checks ($($ph.Check))"
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_" } } else { Log 'all passed' }
       Write-Host "   checks ($($ph.Check)): $(if ($failures.Count) { "$($failures.Count) failed" } else { 'all passed' })"

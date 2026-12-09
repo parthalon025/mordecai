@@ -32,9 +32,28 @@ if (appInstall) {
   finish(0, true);
 }
 
+// What the real build does with code in generated/ that imports a package package.json doesn't depend on (the
+// renamed setup tool writes "@microsoft/cmr-apps/data"): Rollup can't resolve it and vite stops.
+function unresolvedImport() {
+  const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
+  const declared = { ...manifest.dependencies, ...manifest.devDependencies };
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+  for (const file of fs.existsSync("generated") ? walk("generated") : []) {
+    for (const m of fs.readFileSync(file, "utf8").matchAll(/from\s+['"]((@[^/'"]+\/)?[^/'"]+)([^'"]*)['"]/g)) {
+      if (!m[1].startsWith(".") && !(m[1] in declared)) return `[vite]: Rollup failed to resolve import "${m[1]}${m[3]}" from "${file}".`;
+    }
+  }
+  return null;
+}
+
 if (positional[0] === "run" && positional[1] === "build") {
   if (fails.has("build")) {
     console.error("error during build:\n[vite]: Rollup failed to resolve import (fake, FAKE_NPM_FAIL=build)");
+    finish(1, true);
+  }
+  const unresolved = unresolvedImport();
+  if (unresolved) {
+    console.error(`error during build:\n${unresolved} (fake)`);
     finish(1, true);
   }
   fs.mkdirSync("dist", { recursive: true });

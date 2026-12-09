@@ -502,10 +502,11 @@ function Get-MsVerb($call) {
   return ($call.argv -join ' ')
 }
 
-# The checks every finished install must pass. $Calls are the ms calls of this run only. Returns the failures.
+# The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls (logged
+# only with the fake build). Returns the failures.
 function Test-Install {
   param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Path,
-    [switch]$Update, [string]$ExpectName = 'Mordecai')
+    [switch]$Update, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @())
   $f = [Collections.Generic.List[string]]::new()
   $verbs = @($Calls | ForEach-Object { Get-MsVerb $_ })
   $status = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'auth status' })
@@ -518,6 +519,8 @@ function Test-Install {
   $adds = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app add data-source' -and $_.exit -eq 0 } | ForEach-Object { $_.connector })
   $deploys = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app deploy' })
   if ($Update) {
+    # The setup folder already holds the right tool: an update that installs it again misreads the folder.
+    if ($NpmCalls | Where-Object { $_.argv -contains '--prefix' -and $_.argv -contains 'install' }) { $f.Add("an update installed Microsoft's setup tool again") }
     if ($inits.Count) { $f.Add("an update ran 'ms app init' $($inits.Count) time(s); it must keep the app it registered") }
     if ($adds.Count) { $f.Add("an update added data sources again: $($adds -join ', ')") }
   } else {

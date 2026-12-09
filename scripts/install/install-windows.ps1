@@ -9,7 +9,10 @@ $AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $AppDir
 
 $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }
-$CliPackage = if ($env:MORDECAI_CLI_PACKAGE) { $env:MORDECAI_CLI_PACKAGE } else { '@microsoft/cmr-cli' }
+# Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
+# (tests/lint/installer.mjs checks all three installers name the same one).
+$CliPackage = if ($env:MORDECAI_CLI_PACKAGE) { $env:MORDECAI_CLI_PACKAGE } else { '@microsoft/managed-apps-cli@0.32.2' }
+$SetupCheck = Join-Path $PSScriptRoot 'setup-check.mjs'
 $Ms = Join-Path $Tools 'node_modules\.bin\ms.cmd'
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
@@ -137,6 +140,17 @@ function Update-Path {
 
 function Test-Command([string]$name) { return [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 
+# Why an npm install of $what failed, in plain words. Work computers often get packages from the
+# organization's own package source, which holds new versions back for about a week.
+function Get-NpmTrouble([string]$what) {
+  $registry = ((& npm config get registry 2>$null) | Out-String).Trim()
+  $source = try { ([Uri]$registry).Host } catch { '' }
+  if ($source -and $source -ne 'registry.npmjs.org') {
+    return "Couldn't download $what. Your organization's package source ($source) didn't have a part this version needs. Such sources often hold new versions back for about a week.`r`n`r`nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with ""npm error"" in the black window."
+  }
+  return "Couldn't download $what. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in the black window say what went wrong."
+}
+
 function Get-NodeMajor {
   if (-not (Test-Command 'node')) { return 0 }
   $v = (& node --version) 2>$null
@@ -189,10 +203,15 @@ if ((Get-NodeMajor) -lt 24) {
 }
 
 Write-Step "Getting Microsoft's setup tool"
-if (-not (Test-Path $Ms)) {
+# The tool already in the setup folder must be the one this version needs: a different one (an earlier
+# Mordecai installed Microsoft's renamed tool) is removed and the right one installed.
+& node $SetupCheck tool $Tools $CliPackage
+$toolCheck = $LASTEXITCODE
+if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $Tools. Close any other window that uses it, then double-click Install-Mordecai again." }
+if ($toolCheck -ne 0 -or -not (Test-Path $Ms)) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
   & npm install --prefix $Tools $CliPackage --no-fund --no-audit
-  if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't download Microsoft's setup tool ($CliPackage). Check your internet connection." }
+  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
 }
 & $Ms --version
 if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft's setup tool didn't start." }
@@ -261,8 +280,16 @@ if ($missing.Count -gt 0) {
 # ---- 6. Build and publish ----
 
 Write-Step 'Building the app (a few minutes)'
+# The connector code in generated must be written for the SDK in package.json. A copy that a different
+# version of Microsoft's setup tool connected can't be built, and running the installer again keeps
+# that code, so the only way on is a fresh start.
+& node $SetupCheck sdk $AppDir
+if ($LASTEXITCODE -ne 0) {
+  Stop-Setup ("This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.`r`n`r`n" +
+    "Delete this folder:`r`n$AppDir`r`nand the setup folder:`r`n$Tools`r`n`r`nThen download Get-Mordecai.cmd again and double-click it.")
+}
 & npm install --no-fund --no-audit
-if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't download the parts the app is built from. Check your internet connection." }
+if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble 'the parts the app is built from') }
 & npm run build
 if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 

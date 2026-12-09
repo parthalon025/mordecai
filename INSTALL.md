@@ -107,7 +107,7 @@ Then open a terminal (**Terminal** on a Mac, **PowerShell** on Windows) and inst
 command-line tool, called `ms`:
 
 ```bash
-npm install -g @microsoft/cmr-cli
+npm install -g @microsoft/managed-apps-cli@0.32.2
 ms --version
 ```
 
@@ -356,22 +356,21 @@ What stays:
 | The environment doesn't support these apps, or sign-in is refused | Copilot Managed Runtime isn't on for you yet. Ask IT (see "Before you start"). |
 | "Blocked by your organization's policy" banner in the app | A connector is blocked. Click **See more** for its name and ask IT to allow it. |
 | `ms app init` says the folder is already an app | You skipped deleting `ms.config.json` in Step 4. |
+| "Your organization's package source (...) didn't have a part this version needs" | Work computers often get packages from the organization's own package source, which holds new versions back for about a week. Download the newest [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) and double-click it (on a Mac, install the newest Mordecai the same way as before); if it stops at the same place, try again in a few days, or show your IT admin the lines starting with `npm error`. |
+| "Couldn't download ... Check your internet connection, or ask your IT admin whether a proxy is in the way" | The download itself failed. The lines starting with `npm error` say why; if they mention a proxy or a certificate, your IT admin can tell you the settings npm needs. |
+| "This folder was set up by a different version of Microsoft's setup tool" | An earlier installer used Microsoft's renamed setup tool, which writes the connector code for a different SDK, and that code stays when you update. Delete both folders the message names (your Mordecai app folder and the setup folder), then download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install Mordecai again the way you did the first time). It sets Mordecai up fresh and publishes it as a new app. |
 | "Access is denied" on Windows, then "Press any key to continue" | This is an older copy of Get-Mordecai.cmd or of the **Update Mordecai** icon: Microsoft Defender blocks the way they started PowerShell. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it. It also replaces the **Update Mordecai** icon with one that works. If your organization blocks PowerShell, it installs without it; if Git or Node.js can't be installed either, ask IT to install them. |
 | The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |
 | Uninstall says something couldn't be removed | A program is still using it, often a terminal or File Explorer window open in that folder. Close it, then delete what it listed yourself. |
 | Anything else | [Open an issue](../../issues/new/choose). Describe the problem without pasting anyone's real report, name or "why" text. |
 
-**About the tool's name:** Microsoft renamed these packages in November 2026, and this copy of
-Mordecai was built with the earlier SDK (`@microsoft/managed-apps`). If the `ms` commands above
-don't work with it, install the earlier tool instead, which also works as `ms`:
-
-```bash
-npm install -g @microsoft/managed-apps-cli
-```
-
-The installer uses the newer tool. To make it use the earlier one, set `MORDECAI_CLI_PACKAGE` to
-`@microsoft/managed-apps-cli` before you start it, and delete its tools folder first if it already
-ran once (`%LOCALAPPDATA%\MordecaiSetup` on Windows, `~/.mordecai-setup` on a Mac).
+**About the tool's name:** this copy of Mordecai is built on Microsoft's SDK `@microsoft/managed-apps`,
+and the installer uses the tool made for it, `@microsoft/managed-apps-cli` at a fixed version
+(0.32.2), which also works as `ms`. Microsoft renamed both in November 2026: the renamed tool,
+`@microsoft/cmr-cli`, writes the connector code for the renamed SDK (`@microsoft/cmr-apps`), which
+this copy doesn't use, so the app no longer builds after it connects a service. Use the tool in
+Step 1. If the setup folder (`%LOCALAPPDATA%\MordecaiSetup` on Windows, `~/.mordecai-setup` on a
+Mac) holds a different tool, the installer replaces it.
 
 Microsoft's own guides: [Copilot Managed Runtime quickstart](https://learn.microsoft.com/en-us/copilot/managed-runtime/developer/apps/quickstart-managed-apps-cli)
 and [command reference](https://learn.microsoft.com/en-us/microsoft-365/managed-apps/developer/ms-cli-command-reference?view=o365-worldwide).

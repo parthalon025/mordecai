@@ -12,9 +12,22 @@
 // the line runs: lower/upper-casing expansions, associative arrays, namerefs, mapfile and the like.
 // This rule flags those lines (each pattern was checked against bash:3.2 in Docker). A line that
 // is meant to stay carries "# bash4-ok: <reason>" and only after bash 3.2 ran it fine. Comment lines are exempt.
+//
+// Third rule: the three installers install one and the same default ms CLI, pinned to an exact version, and it is
+// the code-generating partner of the SDK package.json depends on (CODEGEN_PARTNER in scripts/install/setup-check.mjs).
+// Microsoft renamed the SDK and its CLI in November 2026; the renamed cmr-cli writes imports of @microsoft/cmr-apps,
+// which this app doesn't depend on, so every first install's npm run build would fail (1.13.2). An unpinned name
+// installs whatever npm finds newest on the day, and the installers' check of the setup folder can only compare an
+// exact version.
+// Fourth rule: no file in generated/ imports a Microsoft package package.json doesn't list. The installers run the
+// same check (setup-check.mjs sdk) before building a copy that an earlier setup tool regenerated.
+// Both are proven on fixtures every run, and so is the setup folder check the installers run (setup-check.mjs tool).
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
+import { CODEGEN_PARTNER, clearTool, foreignSdkImports, microsoftImports, parseSpec, toolState, wantedTool } from "../../scripts/install/setup-check.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RUNS = /\b(iex|invoke-expression)\b/i;
@@ -98,8 +111,130 @@ for (const rel of macFiles) {
     });
 }
 
+// ---- Third rule: one pinned default ms CLI, the partner of the app's SDK ----
+
+// Where each installer names its default CLI (MORDECAI_CLI_PACKAGE overrides it).
+const CLI_DEFAULTS = [
+  ["scripts/install/install-windows.ps1", /\$CliPackage = if \(\$env:MORDECAI_CLI_PACKAGE\) \{ \$env:MORDECAI_CLI_PACKAGE \} else \{ '([^']+)' \}/],
+  ["scripts/install/install-windows.mjs", /const cliPackage = env\.MORDECAI_CLI_PACKAGE \|\| "([^"]+)";/],
+  ["scripts/install/install-mac.sh", /CLI_PACKAGE="\$\{MORDECAI_CLI_PACKAGE:-([^}"]+)\}"/],
+];
+// The problems with the installers' default CLI specs (installer -> spec, undefined when not found) given the app's
+// package.json dependencies. Empty when they agree.
+function cliPinProblems(specs, dependencies) {
+  const problems = [];
+  for (const [file, spec] of Object.entries(specs)) if (!spec) problems.push(`${file}: no default ms CLI found (MORDECAI_CLI_PACKAGE's fallback).`);
+  const found = [...new Set(Object.values(specs).filter(Boolean))];
+  if (found.length > 1) problems.push(`The installers' default ms CLIs differ: ${found.join(", ")}. All three must install the same one.`);
+  const sdks = Object.keys(dependencies ?? {}).filter((d) => d in CODEGEN_PARTNER);
+  if (sdks.length !== 1) problems.push(`package.json must depend on exactly one of ${Object.keys(CODEGEN_PARTNER).join(", ")} (it depends on ${sdks.join(", ") || "neither"}).`);
+  for (const spec of found) {
+    const p = parseSpec(spec);
+    if (!p?.name || !p.version) problems.push(`The default ms CLI "${spec}" isn't pinned to an exact version (name@1.2.3).`);
+    if (p?.name && sdks.length === 1 && p.name !== CODEGEN_PARTNER[sdks[0]]) {
+      problems.push(`The default ms CLI ${p.name} writes code for a different SDK than package.json's ${sdks[0]}: use ${CODEGEN_PARTNER[sdks[0]]}.`);
+    }
+  }
+  return problems;
+}
+const MA = { "@microsoft/managed-apps": "0.5.11" };
+const PIN = "@microsoft/managed-apps-cli@0.32.2";
+const CLI_PIN_TESTS = [
+  [{ a: PIN, b: PIN, c: PIN }, MA, 0],
+  [{ a: "@microsoft/cmr-cli@1.1.0", b: "@microsoft/cmr-cli@1.1.0", c: "@microsoft/cmr-cli@1.1.0" }, { "@microsoft/cmr-apps": "1.0.0" }, 0],
+  [{ a: "@microsoft/cmr-cli", b: "@microsoft/cmr-cli", c: "@microsoft/cmr-cli" }, MA, 2], // main before 1.13.2: unpinned, wrong partner
+  [{ a: PIN, b: PIN, c: "@microsoft/managed-apps-cli@0.32.1" }, MA, 1],
+  [{ a: "@microsoft/managed-apps-cli@^0.32.2", b: "@microsoft/managed-apps-cli@^0.32.2", c: "@microsoft/managed-apps-cli@^0.32.2" }, MA, 1],
+  [{ a: "@microsoft/managed-apps-cli@latest", b: "@microsoft/managed-apps-cli@latest", c: "@microsoft/managed-apps-cli@latest" }, MA, 1],
+  [{ a: "@microsoft/cmr-cli@1.1.0", b: "@microsoft/cmr-cli@1.1.0", c: "@microsoft/cmr-cli@1.1.0" }, MA, 1],
+  [{ a: PIN, b: PIN, c: undefined }, MA, 1],
+  [{ a: PIN, b: PIN, c: PIN }, { ...MA, "@microsoft/cmr-apps": "1.0.0" }, 1],
+  [{ a: PIN, b: PIN, c: PIN }, { react: "19.0.0" }, 1],
+];
+for (const [specs, deps, want] of CLI_PIN_TESTS) {
+  const got = cliPinProblems(specs, deps).length;
+  if (got !== want) failures.push(`self-test: expected ${want} CLI pin problem(s), got ${got}, for ${JSON.stringify(specs)} with ${Object.keys(deps).join(", ")}`);
+}
+const appManifest = JSON.parse(fs.readFileSync(path.join(APP, "package.json"), "utf8"));
+const cliSpecs = Object.fromEntries(CLI_DEFAULTS.map(([rel, re]) => [rel, re.exec(fs.readFileSync(path.join(APP, rel), "utf8"))?.[1]]));
+failures.push(...cliPinProblems(cliSpecs, appManifest.dependencies));
+
+// ---- Fourth rule, and the setup folder check: proven on fixtures, then generated/ checked ----
+
+const IMPORT_TESTS = [
+  ["import { getClient } from '@microsoft/managed-apps/data';", ["@microsoft/managed-apps"]],
+  ['import type { IOperationResult } from "@microsoft/cmr-apps/data";', ["@microsoft/cmr-apps"]],
+  ["const m = await import('@microsoft/cmr-apps');", ["@microsoft/cmr-apps"]],
+  ["export * from '@microsoft/cmr-apps/data';", ["@microsoft/cmr-apps"]],
+  ["const r = require('@microsoft/cmr-apps')", ["@microsoft/cmr-apps"]],
+  ["import { x } from './models/Model';", []],
+  ["// generated with @microsoft/cmr-cli", []],
+];
+for (const [text, want] of IMPORT_TESTS) {
+  if (microsoftImports(text).join() !== want.join()) failures.push(`self-test: expected Microsoft imports [${want}] in: ${text}`);
+}
+// A file in an npm package file (a gzipped tar): 512-byte header, then the content in 512-byte blocks.
+const tarball = (files) => {
+  const parts = [];
+  for (const [name, text] of Object.entries(files)) {
+    const body = Buffer.from(text);
+    const header = Buffer.alloc(512);
+    header.write(name, 0);
+    header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124);
+    parts.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+  }
+  return gzipSync(Buffer.concat([...parts, Buffer.alloc(1024)]));
+};
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-installer-lint-"));
+try {
+  const put = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(fixture, rel)), { recursive: true });
+    fs.writeFileSync(path.join(fixture, rel), text);
+  };
+  const expect = (what, ok) => { if (!ok) failures.push(`self-test: ${what}`); };
+  // generated/ against package.json
+  put("app/package.json", JSON.stringify({ dependencies: MA }));
+  put("app/generated/services/A.ts", "import { getClient } from '@microsoft/managed-apps/data';\n");
+  expect("generated/ that imports the SDK package.json lists passes", foreignSdkImports(path.join(fixture, "app")).length === 0);
+  put("app/generated/services/B.ts", "import type { IOperationResult } from '@microsoft/cmr-apps/data';\nimport { getClient } from '@microsoft/cmr-apps/data';\n");
+  const hits = foreignSdkImports(path.join(fixture, "app"));
+  expect(`generated/ that imports @microsoft/cmr-apps is named once (got ${JSON.stringify(hits)})`, hits.length === 1 && hits[0].file === "generated/services/B.ts" && hits[0].pkg === "@microsoft/cmr-apps");
+  expect("no generated/ folder passes", foreignSdkImports(fixture).length === 0);
+  // The setup folder: which tool it holds, and what is cleared when it is the wrong one
+  const tools = path.join(fixture, "MordecaiSetup");
+  const want = wantedTool(PIN);
+  expect("an empty setup folder needs the tool", toolState(tools, want).state === "absent");
+  const install = (name, version) => {
+    put(`MordecaiSetup/package.json`, JSON.stringify({ dependencies: { [name]: `^${version}` } }));
+    put(`MordecaiSetup/node_modules/${name}/package.json`, JSON.stringify({ name, version }));
+  };
+  install("@microsoft/managed-apps-cli", "0.32.2");
+  expect("the pinned tool passes", toolState(tools, want).state === "ok");
+  expect("a bare name passes any version", toolState(tools, wantedTool("@microsoft/managed-apps-cli")).state === "ok");
+  expect("another version is different", toolState(tools, wantedTool("@microsoft/managed-apps-cli@0.33.0")).state === "different");
+  for (const f of ["app-dir", "installed-version", "Update Mordecai.cmd", "logs/setup.log"]) put(`MordecaiSetup/${f}`, "kept");
+  clearTool(tools);
+  install("@microsoft/cmr-cli", "1.1.0");
+  const now = toolState(tools, want);
+  expect(`cmr-cli 1.1.0 is different and named (got ${JSON.stringify(now)})`, now.state === "different" && now.found === "@microsoft/cmr-cli 1.1.0");
+  clearTool(tools);
+  expect("clearing removes the tool's node_modules, package.json and package-lock.json", ["node_modules", "package.json", "package-lock.json"].every((f) => !fs.existsSync(path.join(tools, f))));
+  expect("clearing keeps the installer's own files", ["app-dir", "installed-version", "Update Mordecai.cmd", "logs/setup.log"].every((f) => fs.existsSync(path.join(tools, f))));
+  // A package file on this computer (the installer harness's stand-in) is read for its name and version.
+  fs.writeFileSync(path.join(fixture, "fake.tgz"), tarball({ "package/README.md": "x".repeat(700), "package/package.json": JSON.stringify({ name: "mordecai-fake-ms", version: "1.1.0-fake" }) }));
+  const fromFile = wantedTool(path.join(fixture, "fake.tgz"));
+  expect(`a package file gives its name and version (got ${JSON.stringify(fromFile)})`, fromFile?.name === "mordecai-fake-ms" && fromFile.version === "1.1.0-fake");
+  install("mordecai-fake-ms", "1.1.0-fake");
+  expect("the stand-in from a package file passes", toolState(tools, fromFile).state === "ok");
+} finally {
+  fs.rmSync(fixture, { recursive: true, force: true });
+}
+for (const h of foreignSdkImports(APP)) {
+  failures.push(`${h.file} imports ${h.pkg}, which package.json doesn't list: it was generated by a setup tool for another SDK (the third rule names the right one).`);
+}
+
 if (failures.length) {
   console.error(failures.join("\n"));
   process.exit(1);
 }
-console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts)`);
+console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);

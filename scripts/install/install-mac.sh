@@ -8,7 +8,10 @@ APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$APP_DIR" || exit 1
 
 TOOLS="${MORDECAI_SETUP_DIR:-$HOME/.mordecai-setup}"   # where Microsoft's `ms` tool goes, outside the app
-CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/cmr-cli}"
+# Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
+# (tests/lint/installer.mjs checks all three installers name the same one).
+CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/managed-apps-cli@0.32.2}"
+SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 ORIGINAL_APP_ID="ae965b09-e8d9-4df7-838a-94b9628c18d7"
@@ -72,6 +75,18 @@ cancelled() { printf '\nSetup cancelled. Nothing more was changed.\n'; exit 0; }
 
 first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
 
+# npm_trouble "what": why an npm install of it failed, in plain words. Work computers often get packages
+# from the organization's own package source, which holds new versions back for about a week.
+npm_trouble() {
+  local source
+  source="$(npm config get registry 2>/dev/null | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+  if [ -n "$source" ] && [ "$source" != registry.npmjs.org ]; then
+    printf "Couldn't download %s. Your organization's package source (%s) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nInstall the newest Mordecai the way INSTALL.md says and try again, or show your IT admin the lines starting with \"npm error\" in the Terminal window." "$1" "$source"
+  else
+    printf "Couldn't download %s. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong." "$1"
+  fi
+}
+
 # ---- 1. Welcome ----
 
 if [ "$UPDATE" = yes ]; then
@@ -111,9 +126,14 @@ Click Open download page, download the LTS version for Mac and install it. Then 
 fi
 
 step "Getting Microsoft's setup tool"
-if [ ! -x "$MS" ]; then
+# The tool already in the setup folder must be the one this version needs: a different one (an earlier
+# Mordecai installed Microsoft's renamed tool) is removed and the right one installed.
+node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE"
+TOOL_CHECK=$?
+[ "$TOOL_CHECK" -ne 2 ] || stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again."
+if [ "$TOOL_CHECK" -ne 0 ] || [ ! -x "$MS" ]; then
   mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
-  npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "Couldn't download Microsoft's setup tool ($CLI_PACKAGE). Check your internet connection."
+  npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")"
 fi
 "$MS" --version || stop "Microsoft's setup tool didn't start."
 
@@ -176,7 +196,18 @@ fi
 # ---- 6. Build and publish ----
 
 step "Building the app (a few minutes)"
-npm install --no-fund --no-audit || stop "Couldn't download the parts the app is built from. Check your internet connection."
+# The connector code in generated must be written for the SDK in package.json. A copy that a different
+# version of Microsoft's setup tool connected can't be built, and running the installer again keeps
+# that code, so the only way on is a fresh start.
+node "$SETUP_CHECK" sdk "$APP_DIR" || stop "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.
+
+Delete this folder:
+$APP_DIR
+and the setup folder:
+$TOOLS
+
+Then install Mordecai again the way INSTALL.md says."
+npm install --no-fund --no-audit || stop "$(npm_trouble "the parts the app is built from")"
 npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 
 step "Saving your copy"
