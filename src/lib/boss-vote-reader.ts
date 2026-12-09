@@ -22,7 +22,8 @@ function canRead(session: Session | undefined, hasSource: boolean, directoryRead
 /**
  * Recompute counted loadouts and held responses from what's in memory. Once the vote is revealed, a counted loadout
  * or debrief answer whose response has left the source stays counted (a closed vote does not shrink when Forms is
- * cleared); only Leave out removes one. While the Session is open, memory alone decides.
+ * cleared); only Leave out removes one. While the Session is open, memory alone decides, except for the votes of
+ * someone who has left: memory never reads those again, so they stay counted, revealed or not, until Left out.
  */
 export function recount(s: Session, responses: RawResponse[], members: string[], manager: string): Session {
   // Voters saw shuffled letters: map each displayed letter back to its approach.
@@ -34,7 +35,9 @@ export function recount(s: Session, responses: RawResponse[], members: string[],
     .map((r) => ({ ...r, most: relabel(r.most), least: relabel(r.least) }));
   const { votes, debrief } = splitDebrief(s, inRange, members);
   const a = assignResponses({ windows: s.windows, members, manager, revealedAt: s.revealedAt, assign: s.overrides.assign, ignore: s.overrides.ignore }, votes);
-  if (!s.revealedAt) return derive({ ...s, loadouts: a.counted, held: a.held, ...(debrief.length || s.debrief ? { debrief } : {}) });
+  // A Raid clears revealedAt for each move, so a leaver's votes on an earlier move must survive an unrevealed recount too.
+  const leavers = s.loadouts.filter((l) => l.flags?.left && !s.overrides.ignore.includes(l.ref));
+  if (!s.revealedAt) return derive({ ...s, loadouts: [...a.counted, ...leavers].sort((x, y) => x.submitted.localeCompare(y.submitted)), held: a.held, ...(debrief.length || s.debrief ? { debrief } : {}) });
   const present = new Set(inRange.map((r) => r.ref));
   const gone = (ref: string) => !present.has(ref) && !s.overrides.ignore.includes(ref);
   const loadouts = latestOf([...a.counted, ...s.loadouts.filter((l) => gone(l.ref))], (l) => `${l.window}|${l.voter}`);

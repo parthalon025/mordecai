@@ -348,6 +348,26 @@ await step("Remove a crawler: a file that fails is named, the profile stays, and
   await ctx.close();
 });
 
+await step("Remove a crawler the directory can't find: says their answers stay, removes anyway, and never claims everything went", async () => {
+  // The directory knows no one by this name, so their Boss Room answers can't be found by sign-in address.
+  const f = leaver();
+  const roster = JSON.parse(f[ROSTER]);
+  const kai = { name: "Kai Nowhere", themes: ["Learner", "Input", "Intellection", "Deliberative", "Restorative"], dominantDomains: ["Strategic Thinking"], sharedWithConsent: testDay(-60) };
+  const { app, page, ctx } = await open("?variant=raw&route=" + encodeURIComponent("people/Kai%20Nowhere"), { files: { ...f, [ROSTER]: JSON.stringify({ ...roster, people: [...roster.people, kai] }) } });
+  await app.getByRole("heading", { name: "Kai Nowhere", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await app.getByRole("button", { name: "Remove", exact: true }).click();
+  const dlg = app.getByRole("alertdialog");
+  await dlg.getByRole("list", { name: "What this removes" }).waitFor({ timeout: LOAD_MS });
+  check(/answers can't be found without their sign-in address, so any they gave stay in your files\./.test(await dlg.innerText()), "the dialog says their Boss Room answers can't be found");
+  const button = dlg.getByRole("button", { name: "Remove", exact: true });
+  check(await button.isEnabled(), "Remove is not blocked");
+  await button.click();
+  await waitFor(page, (s) => !/Kai Nowhere/.test(s.files[ROSTER] || "Kai Nowhere"), "the Profile leaves the roster", LOAD_MS);
+  const toast = await app.getByText(/Kai Nowhere left the/).innerText({ timeout: LOAD_MS });
+  check(!/Everything that named/.test(toast) && /except any/.test(toast), `the toast doesn't claim everything went (${toast})`);
+  await ctx.close();
+});
+
 // Clear leftovers (ADR 0013): Elena left before Remove deleted everything, so only her Profile is gone from the roster.
 const stranded = () => {
   const f = leaver();

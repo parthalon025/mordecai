@@ -60,6 +60,12 @@ export function saveInsights(p: PersonInsights): Promise<void> {
   });
 }
 
+/** Remove (ADR 0013): how many report text entries name these people, under their key or in their name field. What removeInsights takes. */
+export async function insightsNaming(names: readonly string[]): Promise<number> {
+  const is = (n: unknown) => names.some((x) => namesMatch(x, n));
+  return Object.entries(await fetchInsights()).filter(([k, p]) => is(k) || is(p.name)).length;
+}
+
 /** Their report text goes: the entry kept under their name, and any other entry whose name field is theirs. */
 export function removeInsights(name: string): Promise<void> {
   return mutateJson<unknown>(INSIGHTS_PATH, EMPTY, (cur) => {

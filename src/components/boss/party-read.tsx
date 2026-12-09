@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { HiddenPlaceholder, usePresentingOn } from "@/components/strengths/private";
 import { MAX_PASTE } from "@/components/boss/copilot-round-trip";
 import { useBossChanges, useBossSessions, useBossSettings } from "@/hooks/use-boss";
+import { useScope } from "@/hooks/use-guilds";
 import { useRoster } from "@/hooks/use-team-data";
 import { CATEGORY_IDS, CATEGORY_LABEL } from "@/lib/boss-content";
 import { blankRoom } from "@/lib/boss-room";
@@ -37,8 +38,9 @@ export function PartyReadPanel({ s }: { s: Session }) {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const anchor = boss.anchors?.[s.group.key] ?? "";
-  const names = useMemo(() => scrubNames({ roster: (roster.data?.people ?? []).map((p) => p.name), members: s.group.members }), [roster.data, s.group.members]);
-  const read = useMemo(() => partyRead(s, { sessions: sessions.data ?? [], anchorRoom: anchor, today: today(), names, th }), [s, sessions.data, anchor, names, th]);
+  const { guilds } = useScope();
+  const scrub = useMemo(() => scrubNames({ roster: (roster.data?.people ?? []).map((p) => p.name), members: s.group.members, group: s.group, guilds }), [roster.data, s.group, guilds]);
+  const read = useMemo(() => partyRead(s, { sessions: sessions.data ?? [], anchorRoom: anchor, today: today(), names: scrub.names, groups: scrub.groups, th }), [s, sessions.data, anchor, scrub, th]);
   const p = read.packet;
   const tooLong = paste.length > MAX_PASTE;
 
@@ -61,7 +63,7 @@ export function PartyReadPanel({ s }: { s: Session }) {
 
   const importDraft = async () => {
     if (!paste.trim() || tooLong) return;
-    const res = importRaid(paste, { names });
+    const res = importRaid(paste, { names: scrub.names });
     if (!res.tree) {
       setStatus(`Not imported: ${res.errors.issues.length} problem${res.errors.issues.length === 1 ? "" : "s"} in the shape. Open the draft ${midWord("raid")} in the Library to fix it with Copilot.`);
       return;

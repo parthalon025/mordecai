@@ -1,4 +1,5 @@
 import { readFile } from "@/lib/drive";
+import { namesMatch } from "@/lib/names";
 import { parseJsonPayload } from "@/lib/payload";
 
 export { parseJsonPayload, payloadText } from "@/lib/payload";
@@ -183,7 +184,8 @@ function normalizePairing(p: unknown, i: number): Pairing | null {
   return { key: `${i}-${names.join("|")}`, names, date, note, status, checkIn: iso(o.checkIn), endedOn: iso(o.endedOn) };
 }
 
-export async function fetchRoster(): Promise<Roster> {
+/** The roster file's entries as saved, every one: the app's reader skips a Profile Gestalt wrote without themes yet. Throws when it can't be read. */
+export async function readRosterFile(): Promise<{ people: unknown[]; pairingHistory: unknown[] }> {
   const result = await readFile(ROSTER_PATH);
   if (!result.success) {
     const status = result.error && typeof result.error === "object" ? (result.error as { status?: unknown }).status : undefined;
@@ -203,11 +205,30 @@ export async function fetchRoster(): Promise<Roster> {
     console.error("roster has no people array", typeof result.data);
     throw new Error("The roster file is not in the expected format.");
   }
-  const people = obj.people.map(normalizePerson).filter((p): p is Person => p !== null);
-  const pairingHistory = Array.isArray(obj.pairingHistory)
-    ? obj.pairingHistory.map(normalizePairing).filter((p): p is Pairing => p !== null)
-    : [];
-  return { people, pairingHistory };
+  return { people: obj.people, pairingHistory: Array.isArray(obj.pairingHistory) ? obj.pairingHistory : [] };
+}
+
+const nameOf = (entry: unknown): unknown => (entry && typeof entry === "object" ? (entry as Record<string, unknown>).name : undefined);
+
+/** Who the roster file names, every entry read: each Profile's name, themes or not (everyone still on the roster), and the names in its Alliances. */
+export async function rosterNames(): Promise<{ people: string[]; alliances: string[] }> {
+  const file = await readRosterFile();
+  return { people: file.people.map(nameOf).filter((n): n is string => typeof n === "string" && !!n.trim()), alliances: file.pairingHistory.flatMap(allianceNames) };
+}
+
+/** Remove (ADR 0013): how many Profiles and Alliances (ended ones too) in the roster file name these people, every entry read: what removeFromRoster takes. */
+export async function rosterNaming(names: readonly string[]): Promise<{ profiles: number; alliances: number }> {
+  const file = await readRosterFile();
+  const leaving = (n: unknown) => names.some((x) => namesMatch(x, n));
+  return { profiles: file.people.filter((p) => leaving(nameOf(p))).length, alliances: file.pairingHistory.filter((a) => allianceNames(a).some(leaving)).length };
+}
+
+export async function fetchRoster(): Promise<Roster> {
+  const file = await readRosterFile();
+  return {
+    people: file.people.map(normalizePerson).filter((p): p is Person => p !== null),
+    pairingHistory: file.pairingHistory.map(normalizePairing).filter((p): p is Pairing => p !== null),
+  };
 }
 
 export function domainCounts(themes: RankedTheme[], topN: number): Record<Domain, number> {

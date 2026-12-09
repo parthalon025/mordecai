@@ -151,7 +151,7 @@ for (const d of DESTINATIONS)
 
 // A Crawler who left (ADR 0013): their why text goes with them, the tags and everyone else's text stay, and no destination keeps their address.
 {
-  const gone = forgetPeople(playedOnce.s, { names: [NAMES[0]!], mails: [VOTERS[0]!] });
+  const gone = forgetPeople(playedOnce.s, { names: [NAMES[0]!], mails: [VOTERS[0]!] }, NAMES.slice(1));
   ok(!flat(gone).includes(TEXT[0]!) && !flat(gone).includes(VOTERS[0]!), "after Remove: the store holds no text or address of the leaver");
   ok(TEXT.slice(1).every((t) => flat(gone).includes(t)), "after Remove: everyone else's text stays");
   ok(Object.keys(gone.reasons ?? {}).length === 6, "after Remove: all reason tags stay");

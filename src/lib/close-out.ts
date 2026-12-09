@@ -1,11 +1,11 @@
 import { nameKey, namesMatch } from "@/lib/names";
-import { allianceNames, fetchRoster } from "@/lib/roster";
+import { rosterNames, rosterNaming } from "@/lib/roster";
 import { removeFromRoster } from "@/lib/roster-write";
-import { fetchNotes, removePersonNotes } from "@/lib/manager-notes";
-import { fetchInsights, removeInsights } from "@/lib/insights-store";
-import { fetchGuilds, removeFromAllGuilds } from "@/lib/guilds";
-import { fetchPlans, removeQuestsOf } from "@/lib/development";
-import { fetchSessions, removeMatchupsOf, rewriteSessions } from "@/lib/boss-store";
+import { notesNaming, removePersonNotes } from "@/lib/manager-notes";
+import { insightsNaming, removeInsights } from "@/lib/insights-store";
+import { guildsNaming, removeFromAllGuilds } from "@/lib/guilds";
+import { questNames, questsNaming, removeQuestsOf } from "@/lib/development";
+import { fetchSessions, matchupNames, matchupsNaming, removeMatchupsOf, rewriteSessions } from "@/lib/boss-store";
 import { forgetPeople, sessionFootprint, type Leavers } from "@/lib/boss-session";
 import { fetchLootRaw, lootNamesIn, lootNaming, removeLootNaming } from "@/lib/loot";
 import { fill, midWord, termCount } from "@/lib/skin";
@@ -42,9 +42,11 @@ export interface Counts {
   votes: number;
   /** Boss Room sessions whose group lists them. */
   groupPlaces: number;
+  /** Boss Room sessions whose own text names them (a Raid title, injects, the review): their name becomes "[person]", the Session stays. */
+  texts: number;
 }
 
-const ZERO: Counts = { profiles: 0, reports: 0, notes: 0, guilds: 0, quests: 0, partnerLinks: 0, alliances: 0, lootBoxes: 0, matchups: 0, results: 0, votes: 0, groupPlaces: 0 };
+const ZERO: Counts = { profiles: 0, reports: 0, notes: 0, guilds: 0, quests: 0, partnerLinks: 0, alliances: 0, lootBoxes: 0, matchups: 0, results: 0, votes: 0, groupPlaces: 0, texts: 0 };
 
 /** A file a removal may change. */
 export type FileId = "notes" | "insights" | "guilds" | "quests" | "sessions" | "loot" | "roster";
@@ -52,80 +54,70 @@ export type FileId = "notes" | "insights" | "guilds" | "quests" | "sessions" | "
 /** One file's remover: counts what in its file names the leavers, from a fresh read, and takes it out. */
 interface Remover {
   file: FileId;
+  /** Clear leftovers sweeps this file too: it can still name people after the roster lost them (ADR 0013). */
+  leftover: boolean;
   /** Reads only. Throws when the file can't be read. */
   count(who: Leavers): Promise<Partial<Counts>>;
   /** Deletes what `count` found; called only when it found something. Throws when the file can't be written. */
   remove(who: Leavers): Promise<void>;
 }
 
-const naming = (who: Leavers) => (name: unknown) => who.names.some((n) => namesMatch(n, name));
 const eachName = (who: Leavers, fn: (name: string) => Promise<void>) => who.names.reduce((p, n) => p.then(() => fn(n)), Promise.resolve());
 
-/** In the order they run: the roster last, so the Profile stays while anything else is still to go. */
+/** Everyone on the roster file who stays, every entry read (themes or not): Session text never loses a name of theirs. */
+const staying = async (who: Leavers) => (await rosterNames()).people.filter((p) => !who.names.some((n) => namesMatch(n, p)));
+
+/** In the order they run: the roster last, so the Profile stays while anything else is still to go. Each file's module counts and removes its own records. */
 const REMOVERS: Remover[] = [
   {
     file: "notes",
-    async count(who) {
-      const mine = Object.entries(await fetchNotes()).filter(([key]) => naming(who)(key));
-      // Anything on file counts, so a person with only a log entry still shows.
-      return { notes: mine.reduce((n, [, p]) => n + Math.max(1, p.notes.length + p.recognitions.length + (p.readiness ? 1 : 0) + (p.path ? 1 : 0)), 0) };
-    },
+    leftover: false,
+    count: async (who) => ({ notes: await notesNaming(who.names) }),
     remove: (who) => eachName(who, removePersonNotes),
   },
   {
     file: "insights",
-    async count(who) {
-      return { reports: Object.entries(await fetchInsights()).filter(([key, p]) => naming(who)(key) || naming(who)(p.name)).length };
-    },
+    leftover: false,
+    count: async (who) => ({ reports: await insightsNaming(who.names) }),
     remove: (who) => eachName(who, removeInsights),
   },
   {
     file: "guilds",
-    async count(who) {
-      return { guilds: (await fetchGuilds()).guilds.filter((g) => g.members.some(naming(who))).length };
-    },
+    leftover: false,
+    count: async (who) => ({ guilds: await guildsNaming(who.names) }),
     remove: (who) => eachName(who, removeFromAllGuilds),
   },
   {
     file: "quests",
-    async count(who) {
-      const plans = await fetchPlans();
-      const is = naming(who);
-      return { quests: plans.filter((p) => is(p.person)).length, partnerLinks: plans.filter((p) => !is(p.person) && is(p.partner)).length };
-    },
+    leftover: true,
+    count: (who) => questsNaming(who.names),
     remove: (who) => removeQuestsOf(who.names),
   },
   {
     file: "sessions",
+    leftover: true,
     async count(who) {
-      const sessions = await fetchSessions();
-      const is = naming(who);
-      return {
-        matchups: sessions.reduce((n, s) => n + s.decisions.filter((d) => is(d.name)).length, 0),
-        results: sessions.reduce((n, s) => n + s.outcomes.filter((o) => is(o.name)).length, 0),
-        votes: sessions.reduce((n, s) => n + sessionFootprint(s, who).votes, 0),
-        groupPlaces: sessions.reduce((n, s) => n + sessionFootprint(s, who).listed, 0),
-      };
+      const [sessions, stay] = await Promise.all([fetchSessions(), staying(who)]);
+      const footprints = sessions.map((s) => sessionFootprint(s, who, stay));
+      const sum = (kind: "votes" | "listed" | "text") => footprints.reduce((n, f) => n + f[kind], 0);
+      return { ...matchupsNaming(sessions, who.names), votes: sum("votes"), groupPlaces: sum("listed"), texts: sum("text") };
     },
     remove: async (who) => {
+      const stay = await staying(who);
       await removeMatchupsOf(who.names);
-      await rewriteSessions((s) => forgetPeople(s, who));
+      await rewriteSessions((s) => forgetPeople(s, who, stay));
     },
   },
   {
     file: "loot",
-    async count(who) {
-      return { lootBoxes: lootNaming(await fetchLootRaw(), who.names) };
-    },
+    leftover: true,
+    count: async (who) => ({ lootBoxes: lootNaming(await fetchLootRaw(), who.names) }),
     remove: (who) => removeLootNaming(who.names),
   },
   {
     file: "roster",
-    async count(who) {
-      const roster = await fetchRoster();
-      const is = naming(who);
-      return { profiles: roster.people.filter((p) => is(p.name)).length, alliances: roster.pairingHistory.filter((a) => a.names.some(is)).length };
-    },
+    leftover: true,
+    count: (who) => rosterNaming(who.names),
     remove: (who) => removeFromRoster(who.names),
   },
 ];
@@ -198,21 +190,22 @@ async function runWith(removers: Remover[], who: Leavers): Promise<RemovalRun> {
 /* ---------- Leftovers: what removals made before ADR 0013 left behind ---------- */
 
 /** The files that can hold a leaver's name from an earlier removal: Quests, Alliances, Loot boxes, Matchup decisions. */
-const LEFTOVER_REMOVERS = REMOVERS.filter((r) => ["quests", "sessions", "loot", "roster"].includes(r.file));
+const LEFTOVER_REMOVERS = REMOVERS.filter((r) => r.leftover);
 
 /** Every name those files hold that no one on the roster matches, one spelling each. Throws when a file can't be read. */
 async function strayNames(): Promise<string[]> {
-  const [roster, plans, sessions, loot] = await Promise.all([fetchRoster(), fetchPlans(), fetchSessions(), fetchLootRaw()]);
+  // Everyone on the roster is every entry in the file, themes or not: the app's reader skips one Gestalt wrote without themes yet.
+  const [roster, quests, sessions, loot] = await Promise.all([rosterNames(), questNames(), fetchSessions(), fetchLootRaw()]);
   // With no one on the roster every name would look stray, and an empty roster must never wipe the files: nothing to clear.
   if (roster.people.length === 0) return [];
   const named: unknown[] = [
-    ...plans.flatMap((p) => [p.person, p.partner]),
-    ...sessions.flatMap((s) => [...s.decisions, ...s.outcomes].map((x) => x.name)),
+    ...quests,
+    ...matchupNames(sessions),
     ...lootNamesIn(loot),
-    ...roster.pairingHistory.flatMap(allianceNames),
+    ...roster.alliances,
   ];
   const seen = new Set<string>();
-  return named.filter((n): n is string => typeof n === "string" && !!n.trim() && !roster.people.some((p) => namesMatch(p.name, n)) && !seen.has(nameKey(n)) && !!seen.add(nameKey(n)));
+  return named.filter((n): n is string => typeof n === "string" && !!n.trim() && !roster.people.some((p) => namesMatch(p, n)) && !seen.has(nameKey(n)) && !!seen.add(nameKey(n)));
 }
 
 /** Looks up the sign-in address a person's Boss Room votes carry, or nothing when it isn't known (the app's directory lookup; this module does no lookups itself). */
@@ -250,6 +243,7 @@ export function removalLines(plan: RemovalPlan): string[] {
     c.lootBoxes ? `${termCount(c.lootBoxes, "lootBox")} that ${c.lootBoxes === 1 ? "names" : "name"} them` : "",
     c.votes ? `${plural(c.votes, fill("{bossRoom} vote"))}, kept only as anonymous totals` : "",
     c.groupPlaces ? `Their name listed in ${c.groupPlaces} ${fill(c.groupPlaces === 1 ? "{bossRoom} {session}" : "{bossRoom} {session:many}")}` : "",
+    c.texts ? `Their name in the text of ${c.texts} ${fill(c.texts === 1 ? "{bossRoom} {session} (the {session} stays)" : "{bossRoom} {session:many} (the {session:many} stay)")}` : "",
     listOf([c.matchups ? plural(c.matchups, fill("{matchup} decision"), fill("{matchup} decisions")) : "", c.results ? fill`${plural(c.results, "result")} in the {outcomeLog}` : ""].filter(Boolean)),
   ];
   return lines.filter(Boolean).map(capitalize);
@@ -263,19 +257,85 @@ const FILE_WORDS: Record<FileId, () => string> = {
   quests: () => midWord("quest", true),
   sessions: () => fill("{bossRoom} {session:many}"),
   loot: () => midWord("lootBox", true),
-  roster: () => "roster",
+  roster: () => fill("{party} roster"),
 };
+
+/** The failure line both dialogs open with: the files that failed, each named by what it holds. */
+const couldNotUpdate = (results: FileResult[]) => `Couldn't update your ${listOf(results.map((r) => FILE_WORDS[r.file]()))} in OneDrive.`;
 
 /** What the leftovers dialog says when a file failed: which ones (the roster too when it was held back), and that clearing again finishes it. */
 export function leftoversFailure(run: RemovalRun): string {
-  return `Couldn't update your ${listOf(run.results.filter((r) => !r.ok).map((r) => FILE_WORDS[r.file]()))} in OneDrive. Clear leftovers again to finish.`;
+  return `${couldNotUpdate(run.results.filter((r) => !r.ok))} ${fill("Clear leftovers again to finish.")}`;
 }
 
 /** What the dialog says when a file failed: which ones, that the Profile stays while anything else is left, and that Remove finishes it. */
 export function removalFailure(run: RemovalRun): string {
-  const failed = run.results.filter((r) => !r.ok && !r.held);
   const held = run.results.some((r) => r.held);
-  return [`Couldn't update your ${listOf(failed.map((r) => FILE_WORDS[r.file]()))} in OneDrive.`, held ? fill("Their {profile} stays on the roster until everything else has gone.") : "", "Remove again to finish."]
-    .filter(Boolean)
-    .join(" ");
+  return [couldNotUpdate(run.results.filter((r) => !r.ok && !r.held)), held ? fill("Their {profile} stays on the roster until everything else has gone.") : "", fill("Remove again to finish.")].filter(Boolean).join(" ");
+}
+
+/** What a removal dialog says around its list of what goes. Both dialogs share one body (removal-dialog.tsx); these are its words. */
+export interface RemovalWords {
+  /** Above the list, and the list's name. */
+  lead: string;
+  listName: string;
+  /** When nothing in the files names anyone it would take. */
+  nothing: string;
+  /** A note before anything goes, or "". */
+  notice: string;
+  action: string;
+  busy: string;
+  /** When a file couldn't be read: nothing was deleted. */
+  unread: string;
+  /** When a file failed: which ones, and how to finish. */
+  failure: (run: RemovalRun) => string;
+  /** The toast once every file went. */
+  done: { title: string; description: string };
+}
+
+/**
+ * Remove's words for one Crawler. `mailKnown`: the directory found exactly them, so their Boss Room answers are found by the sign-in address
+ * they carry. Without it (the lookup failed, found no one or found several) the dialog says so, Remove still runs, and the toast never says
+ * everything that named them is gone.
+ */
+export function removalWords(name: string, o: { mailKnown: boolean }): RemovalWords {
+  return {
+    lead: "This removes:",
+    listName: "What this removes",
+    nothing: "Nothing in your files names them.",
+    notice: o.mailKnown ? "" : fill("Their {bossRoom} answers can't be found without their sign-in address, so any they gave stay in your files."),
+    action: "Remove",
+    busy: "Removing…",
+    unread: "Couldn't read your files in OneDrive. Nothing was removed. Try again.",
+    failure: removalFailure,
+    done: {
+      title: fill("{Crawler} removed"),
+      description: o.mailKnown
+        ? fill`Everything that named ${name} is gone, and they left the {party}.`
+        : fill`${name} left the {party}. What named them in your files is gone, except any {bossRoom} answers, which can't be found without their sign-in address.`,
+    },
+  };
+}
+
+/** The leftovers dialog's title and description, before its counts. */
+export function leftoversConfirm(): { title: string; description: string } {
+  return {
+    title: "Clear leftovers from earlier removals?",
+    description: fill("Records that still name someone who is no longer on the {party} are deleted from your files. It can't be undone. Anything that names only people still on it stays."),
+  };
+}
+
+/** Clear leftovers' words. */
+export function leftoversWords(): RemovalWords {
+  return {
+    lead: "This clears:",
+    listName: "What this clears",
+    nothing: "Nothing to clear.",
+    notice: "",
+    action: "Clear",
+    busy: "Clearing…",
+    unread: "Couldn't read your files in OneDrive. Nothing was cleared. Try again.",
+    failure: leftoversFailure,
+    done: { title: fill("Leftovers cleared"), description: fill("Nothing in your files names anyone who has left the {party}.") },
+  };
 }

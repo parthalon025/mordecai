@@ -1,4 +1,4 @@
-import { namesMatch } from "@/lib/names";
+import { nameKey, namesMatch } from "@/lib/names";
 import { mutateJson, readJson } from "@/lib/drive";
 import { isPhotoId, isSafeBadgeImage } from "@/lib/badge-image";
 import { newId } from "@/lib/manager-notes";
@@ -153,6 +153,11 @@ export function setOrgBadge(leadId: string, badge: string): Promise<void> {
   return change((f) => ({ ...f, orgBadges: { ...f.orgBadges, [leadId]: badge } }));
 }
 
+/** Remove (ADR 0013): how many tag guilds these people have a place in. What removeFromAllGuilds takes them out of. */
+export async function guildsNaming(names: readonly string[]): Promise<number> {
+  return (await fetchGuilds()).guilds.filter((g) => g.members.some((m) => names.some((x) => namesMatch(x, m)))).length;
+}
+
 /** Drop a removed crawler from every tag guild. */
 export function removeFromAllGuilds(name: string): Promise<void> {
   return change((f) => ({ ...f, guilds: f.guilds.map((g) => ({ ...g, members: g.members.filter((m) => !namesMatch(m, name)) })) }));
@@ -174,8 +179,6 @@ export interface Guild {
   orgSize?: number;
 }
 
-const norm = (n: string) => n.toLowerCase().replace(/\s+/g, " ").trim();
-
 /**
  * Org guilds: one per direct report who manages people. Members are the lead
  * plus everyone under them who has a profile.
@@ -195,11 +198,11 @@ export function orgGuilds(
     if (!managers.has(lead.id)) continue;
     const inOrg = org.filter((m) => m.leadId === lead.id);
     const ids = new Set(inOrg.map((m) => m.id));
-    const names = new Set(inOrg.map((m) => norm(m.displayName)));
+    const names = new Set(inOrg.map((m) => nameKey(m.displayName)));
     const members = people
       .filter((p) => {
         const id = idByName.get(p.name);
-        return id ? ids.has(id) && byId.has(id) : names.has(norm(p.name));
+        return id ? ids.has(id) && byId.has(id) : names.has(nameKey(p.name));
       })
       .map((p) => p.name);
     out.push({
@@ -230,9 +233,9 @@ export function tagGuilds(people: Person[], guilds: TagGuild[]): Guild[] {
 /** The roster seen through a guild: its members, and alliances made entirely inside it. */
 export function scopeRoster(roster: Roster, guild: Guild | undefined, keepName?: string): Roster {
   if (!guild) return roster;
-  const inGuild = new Set(guild.members.map(norm));
-  if (keepName) inGuild.add(norm(keepName));
-  const people = roster.people.filter((p) => inGuild.has(norm(p.name)));
-  const pairingHistory = roster.pairingHistory.filter((h: Pairing) => h.names.every((n) => inGuild.has(norm(n))));
+  const inGuild = new Set(guild.members.map(nameKey));
+  if (keepName) inGuild.add(nameKey(keepName));
+  const people = roster.people.filter((p) => inGuild.has(nameKey(p.name)));
+  const pairingHistory = roster.pairingHistory.filter((h: Pairing) => h.names.every((n) => inGuild.has(nameKey(n))));
   return { ...roster, people, pairingHistory };
 }

@@ -99,6 +99,8 @@ export interface LootFile {
 
 // wording-ok: words Gestalt may write for "everyone", read and never shown
 const PARTY_WORDS = new Set(["party", "everyone", "all", "whole party", "the party"]);
+/** A word Gestalt writes for the whole Party ("everyone", "Party"), in any case and spacing: never a person's name. */
+const isPartyWord = (n: string) => PARTY_WORDS.has(nameKey(n));
 
 const KIND_ALIASES: Record<string, LootKind> = {
   insight: "insight",
@@ -182,9 +184,9 @@ function askedNames(o: Record<string, unknown>): string[] {
 const aboutAnyOf = (entry: unknown, names: readonly string[]) =>
   !!entry && typeof entry === "object" && askedNames(entry as Record<string, unknown>).some((n) => names.some((x) => namesMatch(x, n)));
 
-/** Every name Gestalt's file (read raw, any shape) says its boxes are about. */
+/** Every person Gestalt's file (read raw, any shape) says its boxes are about: names only, never the words it writes for the whole Party. */
 export function lootNamesIn(raw: unknown): string[] {
-  return entriesOf(raw).flatMap((e) => (e && typeof e === "object" ? askedNames(e as Record<string, unknown>) : []));
+  return entriesOf(raw).flatMap((e) => (e && typeof e === "object" ? askedNames(e as Record<string, unknown>).filter((n) => !isPartyWord(n)) : []));
 }
 
 /** How many boxes in Gestalt's file (read raw, any shape) name any of these people. */
@@ -228,7 +230,7 @@ export function parseLoot(raw: unknown, people: Person[]): LootFile {
     const kind: LootKind = KIND_ALIASES[kindRaw] ?? "insight";
 
     const asked = askedNames(o);
-    const partyWide = asked.length === 0 || asked.some((n) => PARTY_WORDS.has(n.trim().toLowerCase()));
+    const partyWide = asked.length === 0 || asked.some(isPartyWord);
     const about = partyWide ? [] : [...new Set(asked.map((n) => names.get(nameKey(n))).filter((n): n is string => !!n))];
     // Boxes about people who aren't in the party (any more) stay out.
     if (!partyWide && about.length === 0) {

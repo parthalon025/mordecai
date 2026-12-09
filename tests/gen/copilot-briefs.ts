@@ -44,7 +44,8 @@ type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
   ok(nb("Avery asked twice.").includes("[person] asked twice.") && !nb("Avery asked twice.").includes("Avery"), "a first name alone is scrubbed when the roster has the full name");
   ok(nb("NOOR and Avery's idea").includes("[person] and [person]'s idea"), "a first name in capitals and a possessive are scrubbed");
   ok(nb("Averyville is far").includes("Averyville") && nb("Noorish").includes("Noorish"), "a first name inside a longer word stays");
-  ok(nb("A third-party tool, said Avery.").includes("third-party") && nb("Our third-party tool", ["Party"]).includes("third-party"), "a word that contains a name across a hyphen stays");
+  ok(nb("A third-party tool, said Avery.").includes("A third-party tool, said [person]."), "a hyphenated word that names no one stays");
+  ok(nb("An Avery-led review").includes("An [person]-led review"), "a name joined by a hyphen is scrubbed (privacy first)");
   ok(nb("will Wait", ["Will Tran"]).includes("will Wait"), "a lower-case ordinary word is not a first name");
   ok(!nb("avery brooks left").includes("avery"), "a full name is scrubbed in any case");
 }
