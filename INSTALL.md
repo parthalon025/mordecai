@@ -57,15 +57,17 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
 
 ## The easy way: double-click the installer
 
-1. Open Mordecai's [newest release](https://github.com/parthalon025/mordecai/releases/latest),
-   click **Source code (zip)** under **Assets**, and unzip it.
-2. In the unzipped folder, double-click the installer for your computer:
+1. Download [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip).
+   The link always gets the newest release.
+2. Unzip it where you want Mordecai to live, such as your Documents folder. That makes a folder named
+   for the version, such as `Mordecai-1.13.0`. Keep it: it is your app folder, and you update from it.
+3. In that folder, double-click the installer for your computer:
    - **Windows:** `Install-Mordecai.cmd`. If Windows says "Windows protected your PC", click
      **More info**, then **Run anyway**.
    - **Mac:** `Install-Mordecai.command`. If your Mac says it can't verify the file, open
      **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Or open
      **Terminal**, type `bash ` (with a space), drag the file into the window and press Return.
-3. Answer the questions in the windows that pop up:
+4. Answer the questions in the windows that pop up:
 
    | It asks | What to answer |
    |---|---|
@@ -77,7 +79,7 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
    | Who else should be able to open it? | Just you, specific people by email, or anyone in your organization with the link |
    | Check for new versions each week? | **Check weekly** to be asked when there's a new version (see [Updating](#updating-to-a-newer-version)) |
 
-4. At the end, the installer copies Mordecai's link for you and offers to open it. Then go to
+5. At the end, the installer copies Mordecai's link for you and offers to open it. Then go to
    [Step 7](#step-7-first-time-in-the-app-the-company-file) for the company file.
 
 If something stops it, the window says what went wrong. Fix that and double-click the installer
@@ -122,13 +124,13 @@ A browser window opens. Sign in with your work or school account. You only do th
 
 ## Step 3: Get a copy of Mordecai
 
-1. Open Mordecai's [newest release](https://github.com/parthalon025/mordecai/releases/latest) and
-   click **Source code (zip)** under **Assets**.
+1. Download [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip),
+   the newest release.
 2. Unzip it somewhere easy to find, such as your Documents folder.
 3. In the terminal, go into the unzipped folder. Its name ends in the version number. For example:
 
    ```bash
-   cd ~/Documents/mordecai-1.8.0
+   cd ~/Documents/Mordecai-1.13.0
    ```
 
 Download the ZIP rather than cloning or forking. Microsoft keeps its own copy of your app's code, and it
@@ -313,8 +315,8 @@ page names it, links to its release notes and says that whoever set up Mordecai 
 it. Anyone can dismiss it; it comes back for the next version. It stays hidden in Presenting mode.
 
 **Without the icon.** The one-file installer does the same thing: run it again and it updates the
-copy it installed before. If you installed from the ZIP and have no icon, download the
-[newest release](https://github.com/parthalon025/mordecai/releases/latest)'s **Source code (zip)**,
+copy it installed before. If you installed from the ZIP and have no icon, download the newest
+[Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip), unzip it,
 copy everything into your app folder **except** `ms.config.json` and the `generated` folder, and
 double-click the installer in your app folder again.
 
