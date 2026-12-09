@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { pdfContent } from "../pdf-ink.mjs";
+
 export const covers = [
+  "tests/e2e/pdf-ink.mjs",
   "src/lib/ranks.ts",
   "src/lib/report-import.ts",
   "src/lib/ingest/*.ts",
@@ -139,7 +142,10 @@ await step("Insights: report text, 1:1 prep, team insights, team stage", async (
   const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), prep.getByRole("button", { name: "Download prep" }).click()]);
   const f = path.join(OUT, dl.suggestedFilename());
   await dl.saveAs(f);
-  check(fs.readFileSync(f).subarray(0, 5).toString() === "%PDF-" && dl.suggestedFilename() === "Duel prep (1-1) Sam Okafor.pdf", `prep PDF downloads (${dl.suggestedFilename()})`);
+  const prepPdf = fs.readFileSync(f);
+  check(prepPdf.subarray(0, 5).toString() === "%PDF-" && dl.suggestedFilename() === "Duel prep (1-1) Sam Okafor.pdf", `prep PDF downloads (${dl.suggestedFilename()})`);
+  const prepContent = pdfContent(prepPdf);
+  check(prepContent.ok, `prep PDF shows the page, not a flat colour (${prepContent.note})`);
   // You and them, not in roster yet
   const lens = app.locator("section", { has: app.getByRole("heading", { name: /You and Sam/ }) });
   check(await lens.getByRole("button", { name: "Add my profile" }).isVisible(), "prompt to add the manager's own profile");

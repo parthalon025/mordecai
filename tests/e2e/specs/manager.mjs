@@ -1,4 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import { pdfContent } from "../pdf-ink.mjs";
+
 export const covers = [
+  "tests/e2e/pdf-ink.mjs",
   "src/lib/this-week.ts",
   "src/components/strengths/this-week.tsx",
   "src/lib/manager-notes.ts",
@@ -91,6 +97,10 @@ await step("Handoff guide: consent only, no private notes", async () => {
   await settled(page);
   const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), app.getByRole("button", { name: "Download PDF" }).click()]);
   check(dl.suggestedFilename() === "Mordecai handoff guide.pdf", `guide downloads as PDF (${dl.suggestedFilename()})`);
+  const guideFile = path.join(OUT, dl.suggestedFilename());
+  await dl.saveAs(guideFile);
+  const guideContent = pdfContent(fs.readFileSync(guideFile));
+  check(guideContent.ok, `guide PDF shows the page, not a flat colour (${guideContent.note})`);
   await page.screenshot({ path: `${OUT}/31-handoff.png`, fullPage: false });
   await ctx.close();
 });
