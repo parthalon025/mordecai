@@ -26,7 +26,7 @@ const ID = "bs-e2e-read";
 
 /** Seeds a closed Raid Session (played 120 days ago) before the app reads Boss Rooms, then routes inside the app. */
 async function openSession(open, route, viewport, S) {
-  const r = await open("?bossRaid=1&route=handbook", viewport ? { viewport } : {});
+  const r = await open("?clipAllow=1&bossRaid=1&route=handbook", viewport ? { viewport } : {});
   await r.app.getByRole("heading", { name: S.handbook, level: 1 }).waitFor({ timeout: 45000 });
   await r.page.evaluate(([R, S, id, voters, v1, v2, mosts, why, debrief, names, playedOn]) => {
     const rooms = JSON.parse(window.__e2e.files.get(R).content);

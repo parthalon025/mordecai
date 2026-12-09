@@ -6,6 +6,7 @@ import { DOMAINS } from "@/lib/roster";
 import { PRIVATE_NOTE, privateWhyHead, safeCopy } from "@/lib/boss-why";
 import { labelWord, midWord, onSkin } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
+import { saveBlob } from "@/lib/save-file";
 
 // Two exports, both downloads, so both in plain words whatever the Manager's
 // Skin. Share: totals, demand, gap map and plan, with no names, answers or
@@ -121,15 +122,7 @@ function privateSheets(i: PrivateInput, share: XLSX.WorkBook): XLSX.WorkBook {
 export function downloadWorkbook(wb: XLSX.WorkBook, fileName: string) {
   const data = XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
   const blob = new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  link.style.display = "none";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 40_000);
+  saveBlob(blob, fileName);
 }
 
 /** The Share workbook's file name, in plain words whatever Skin the Manager is on: "Work scenarios summary 2026-10-29.xlsx". */

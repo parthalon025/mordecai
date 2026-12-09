@@ -22,7 +22,7 @@ export const covers = [
   "src/pages/tactics.tsx",
 ];
 
-export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, OUT, HERE, LOAD_MS }) {
+export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, withClipboard, OUT, HERE, LOAD_MS }) {
 await step("Add crawler: import a Gallup report PDF", async () => {
   const r = await open("?variant=raw");
   const { app, page } = r;
@@ -178,8 +178,15 @@ await step("Add crawler: an image upload points to Gestalt", async () => {
   await alert.getByText(/can't read pictures of a report/).waitFor({ timeout: 20000 });
   check(await alert.getByText(/attach the image in a Gestalt chat/).isVisible(), "image: says what to ask Gestalt");
   check(!/team/i.test(await alert.innerText()), "image: never says team");
-  await alert.getByRole("button", { name: "Copy details" }).click();
-  const copied = await alert.getByLabel(/Select and copy these details/).inputValue();
+  // The real clipboard, read back from the top-level page (the host does not delegate it to the app frame, and the copy still works).
+  const copied = await withClipboard(page, async ({ sentinel, text }) => {
+    await alert.getByRole("button", { name: "Copy details" }).click();
+    await app.locator("[data-sonner-toast]").filter({ hasText: "The details copied." }).waitFor({ timeout: 10000 });
+    const got = await text();
+    check(got !== sentinel, "image: Copy details put the details on the clipboard");
+    return got;
+  });
+  check((await dlg.getByLabel(/Select the details below/).count()) === 0, "image: no hand-copy box when the copy worked");
   check(/"errorClass": "image"/.test(copied), "image: details name the class");
   check(!/iVBOR|PNG/.test(copied), "image: details hold no image content");
 });
@@ -197,9 +204,10 @@ await step("Add crawler: import issues never dead-end", async () => {
   check(await alert.getByText(/download the report again from Gallup's site/).isVisible(), "protected: suggests a fresh download from Gallup");
   check(!/remov|downgrad|your label/i.test(await alert.innerText()), "protected: never suggests changing the label");
   check(!(await dlg.getByText(/scan/i).count()), "protected is not called a scan");
-  // The preview host blocks the clipboard, so the details show for copying by hand.
+  // A browser that refuses the copy command too: the details show, selected, for copying by hand (inside the modal dialog).
+  await page.frame({ url: /\/v1\/dev\// }).evaluate(() => { document.execCommand = () => false; });
   await alert.getByRole("button", { name: "Copy details" }).click();
-  const details = alert.getByLabel(/Select and copy these details/);
+  const details = alert.getByLabel(/Select the details below/);
   await details.waitFor({ timeout: 10000 });
   const copied = await details.inputValue();
   check(/"errorClass": "protected"/.test(copied) && /"fileNamePattern": "x-x\.pdf"/.test(copied), "details name the class");
