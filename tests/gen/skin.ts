@@ -6,7 +6,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SKIN_ICONS } from "@/lib/skin-icons";
-import { COLOR_TOKENS, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, mapStrings, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { readSkin } from "@/lib/skin-check";
 import { PLAIN, SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, extraLines, useFun } from "@/lib/fun";
@@ -47,49 +48,12 @@ eq(`${START_SKIN.id} ${PLAIN.id}`, "dungeon plain", "the start Skin and the plai
 
 /* ---------- Conformance: every registered Skin gives everything the app asks of a Skin ---------- */
 
-// Saved ids, as the app's files store them: the label sets a Skin names.
-const LABEL_IDS: Record<string, string[]> = {
-  paths: ["specialist", "lead", "guide", "crossroads"],
-  rapport: ["natural", "complement", "flex"],
-  stages: ["forming", "storming", "norming", "performing"],
-  teaming: ["align", "act", "adapt"],
-  ruleStack: ["culture", "values"],
-  lootKinds: ["insight", "synergy", "tactic", "quest", "alliance", "duel", "recognition"],
-  rarities: ["legendary", "gold", "silver", "bronze"],
+// The one check every Skin goes through, built in or a company's own (src/lib/skin-check.ts, which readCompanyFile
+// runs on a company file's Skins): what a Skin lacks or holds that it mustn't, in the sentences a Company admin reads.
+const conformance = (skin: unknown) => {
+  const read = readSkin(skin);
+  return read.ok ? [] : read.problems;
 };
-// The placeholders the System's Loot lines fill in themselves (loot-announcer), besides the glossary's terms.
-const ANNOUNCER_OWN = ["{item}", "{who}", "{boxes}", "{RARITY}"];
-const isText = (s: unknown) => typeof s === "string" && s.trim() !== "";
-
-/** What a Skin lacks for the app to run on it; none when it conforms. */
-function conformance(skin: Skin): string[] {
-  const problems: string[] = [];
-  if (!/^[a-z][a-z0-9-]*$/.test(skin.id)) problems.push(`id "${skin.id}" isn't a lower-case id`);
-  if (!isText(skin.name)) problems.push("no name");
-  if (!isText(skin.product)) problems.push("no product name");
-  for (const t of Object.keys(PLAIN_WORDS) as TermId[]) if (!isText(skin.words[t]?.one) || !isText(skin.words[t]?.many)) problems.push(`no word for ${t}`);
-  for (const [set, keys] of Object.entries(LABEL_IDS))
-    for (const k of keys) {
-      const l = (skin.labels as unknown as Record<string, Record<string, string | { game: string; plain: string }>>)[set]?.[k];
-      if (!(typeof l === "string" ? isText(l) : isText(l?.game) && isText(l?.plain))) problems.push(`no label for ${set}.${k}`);
-    }
-  if (!isText(skin.labels.branch)) problems.push("no label for branch");
-  if (!skin.labels.rarityCount?.includes("{n}")) problems.push("rarityCount doesn't say {n}");
-  if (skin.look.scheme !== "light" && skin.look.scheme !== "dark") problems.push(`scheme "${skin.look.scheme}" is neither light nor dark`);
-  for (const k of COLOR_TOKENS) if (!/^oklch\(/.test(skin.look.tokens[k] ?? "")) problems.push(`no colour for --${k}`);
-  for (const k of Object.keys(skin.look.tokens)) if (!(COLOR_TOKENS as readonly string[]).includes(k)) problems.push(`--${k} isn't a colour token`);
-  // The allow-list's own names only: a name the map inherits ("constructor") is no icon.
-  for (const slot of ICON_SLOTS) if (!Object.hasOwn(SKIN_ICONS, skin.look.icons[slot])) problems.push(`the ${slot} icon "${skin.look.icons[slot]}" isn't from the allow-list`);
-  if (!["mono", "sans"].includes(skin.look.announcer.font) || typeof skin.look.announcer.caps !== "boolean") problems.push("the announcer's type style isn't mono or sans, with caps or without");
-  if (skin.flourishes) {
-    if (skin.flourishes.dice.length !== 20) problems.push(`${skin.flourishes.dice.length} dice lines, not one per face of a d20`);
-    mapStrings(skin.flourishes, (s, where) => {
-      for (const p of unknownPlaceholders(s)) if (!(where.startsWith(".announcer") && ANNOUNCER_OWN.includes(p))) problems.push(`the flourish at ${where} names no term: ${p}`);
-      return s;
-    });
-  }
-  return problems;
-}
 
 for (const skin of SKINS) eq(conformance(skin).join("; "), "", `the ${skin.name} Skin conforms`);
 
@@ -121,15 +85,43 @@ const broken = {
   flourishes: { ...skinById("dungeon").flourishes!, quips: ["The {dragon} roars."] },
 } as unknown as Skin;
 eq(
-  conformance(broken).join("; "),
-  'id "Castle two" isn\'t a lower-case id; no product name; no word for party; the party icon "Dragon" isn\'t from the allow-list; the flourish at .quips[0] names no term: {dragon}',
-  "a Skin that lacks a product name, a word, an allowed icon or a known placeholder doesn't conform",
+  conformance(broken).join("\n"),
+  [
+    '"id" of the Skin "Castle" should be a lower-case id: letters, digits and hyphens, starting with a letter.',
+    'The Skin "Castle" is missing "product".',
+    'The Skin "Castle" is missing "words.party".',
+    '"look.icons.party" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target and Puzzle.',
+    '"flourishes.quips[0]" of the Skin "Castle" has {dragon}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+  ].join("\n"),
+  "a Skin that lacks a product name or a word, or names an icon off the allow-list or an unknown placeholder, doesn't conform: each problem in plain words",
 );
 eq(
-  conformance({ ...CASTLE, look: { ...CASTLE.look, icons: { ...CASTLE.look.icons, party: "constructor" } } } as unknown as Skin).join("; "),
-  'the party icon "constructor" isn\'t from the allow-list',
+  conformance({ ...CASTLE, look: { ...CASTLE.look, icons: { ...CASTLE.look.icons, party: "constructor" } } }).join("\n"),
+  '"look.icons.party" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target and Puzzle.',
   "an icon name the allow-list only inherits doesn't conform",
 );
+// Every part a screen reads: a label set, the look's scheme and type style, the flourishes' lists and the d20's faces.
+{
+  const flourishes = structuredClone(skinById("dungeon").flourishes!);
+  flourishes.dice = flourishes.dice.slice(0, 3);
+  flourishes.boss.vote = [];
+  const { paths: _paths, ...labels } = CASTLE.labels;
+  eq(
+    conformance({ ...CASTLE, labels: { ...labels, rarityCount: "{name} boxes." }, look: { ...CASTLE.look, scheme: "dusk", announcer: { font: "serif", caps: "yes" } }, flourishes }).join("\n"),
+    [
+      'The Skin "Castle" is missing "labels.paths".',
+      '"labels.rarityCount" of the Skin "Castle" doesn\'t say {n}, where the count goes.',
+      '"look.scheme" of the Skin "Castle" should be "light" or "dark".',
+      '"look.announcer.font" of the Skin "Castle" should be "mono" or "sans".',
+      '"look.announcer.caps" of the Skin "Castle" should be true or false.',
+      '"flourishes.dice" of the Skin "Castle" has 3 lines. It needs 20, one for each face of the die.',
+      '"flourishes.boss.vote" of the Skin "Castle" has no lines. Give it at least one.',
+    ].join("\n"),
+    "a Skin missing a label set, with a scheme or type style of its own, or with too few lines doesn't conform",
+  );
+}
+ok(!readSkin("castle").ok && (readSkin("castle") as { problems: string[] }).problems.join() === "The Skin should be a JSON object.", "a Skin that isn't an object doesn't conform");
+eq(conformance({ ...CASTLE, name: "" }).join("\n"), 'The Skin is missing "name".', "a Skin with no name is named as the Skin");
 
 /* ---------- Words: singular, plural, with the plain word ---------- */
 
