@@ -1,6 +1,6 @@
 // Runs the e2e specs in tests/e2e/specs on one browser with N parallel workers.
 //   node tests/e2e/run.mjs ["step a|step b"] [--changed]
-// E2E_WORKERS (default: CPU count, max 4), E2E_OUT (default <tmpdir>/mordecai-e2e; keep it outside the app folder).
+// E2E_WORKERS (default: CPU count, max 4), E2E_OUT (default <tmpdir>/mordecai-e2e-<8 hex of this checkout's path>; keep it outside the app folder).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

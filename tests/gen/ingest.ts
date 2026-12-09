@@ -9,7 +9,7 @@ import { ingest, ingestText, maskFileName, diagnosticsText, ISSUE_MESSAGES, type
 import { isProtectedPdf } from "@/lib/ingest/read";
 
 const THEMES = Object.keys(THEME_DOMAIN);
-const OUT = path.join(process.env.GEN_OUT || "/tmp/mordecai-gen", "ingest-pdfs");
+const OUT = path.join(process.env.GEN_OUT || "/tmp/mordecai-gen" /* run.sh always exports GEN_OUT */, "ingest-pdfs");
 fs.mkdirSync(OUT, { recursive: true });
 
 let seed = 7;
