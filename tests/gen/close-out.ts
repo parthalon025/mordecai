@@ -9,6 +9,9 @@ import { fetchInsights, saveInsights } from "@/lib/insights-store";
 import { GUILDS_PATH, createGuild, fetchGuilds } from "@/lib/guilds";
 import { emptyPlan, fetchPlans, savePlan } from "@/lib/development";
 import { SESSIONS_PATH, fetchSessions } from "@/lib/boss-store";
+import { reveal, roomLoadouts, totalsRow } from "@/lib/boss-engine";
+import { recount } from "@/lib/boss-vote-reader";
+import type { CountedLoadout, RawResponse, Session } from "@/lib/boss-types";
 import { LOOT_PATH } from "@/lib/loot";
 import { useFun } from "@/lib/fun";
 import { activeSkin, runOnSkin } from "@/lib/skin";
@@ -184,6 +187,61 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   ok(threw && snapshot(d) === before, "a file that can't be read: nothing is deleted");
 }
 
+/* ---------- Boss Rooms: their votes stay only as anonymous totals; what names them goes ---------- */
+{
+  const MAIL = { ola: "ola@contoso.com", jose: "jose@contoso.com", ama: "ama@contoso.com" };
+  const flags = { guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false };
+  const picks: [string, string, string][] = [["Analytical", "Input", "Learner"], ["Empathy", "Harmony", "Includer"], ["Command", "Woo", "Focus"]];
+  const vote = (window: string, voter: string, i: number, ref: string): CountedLoadout => ({ window, voter, picks: picks[i % 3]!, want: null, most: null, least: null, ref, submitted: "2026-10-27T10:01:00Z", flags: { ...flags } });
+  const bossSession = (): Session => ({
+    id: "s1", roomKey: "r", room: { ...room, title: "Room" }, group: { key: "", name: "Party", members: ["Ola Nord", "José García", "Ama Mensah"] }, date: "2026-10-27",
+    settings: { wantToLead: false, approachRound: false, managerVotes: false, excludeManager: true },
+    windows: [{ id: "w1", kind: "vote1", move: "main", open: "2026-10-27T10:00:00Z", close: "2026-10-27T10:05:00Z" }, { id: "w2", kind: "vote2", move: "main", open: "2026-10-27T10:10:00Z", close: "2026-10-27T10:15:00Z" }],
+    status: "closed", approachOrder: ["A", "B", "C", "D"], chosen: null, tieBreak: false, moves: [], endedEarly: false, revealedAt: "2026-10-27T10:20:00Z",
+    loadouts: [vote("w1", MAIL.ola, 0, "1"), vote("w2", MAIL.ola, 1, "2"), vote("w1", MAIL.jose, 1, "3"), vote("w2", MAIL.jose, 1, "4"), vote("w1", MAIL.ama, 2, "5"), vote("w2", MAIL.ama, 2, "6")],
+    held: [{ source: "forms", ref: "7", voter: MAIL.ola, submitted: "2026-10-27T10:07:00Z", picks: picks[0]!, why: "late", want: null, most: null, least: null }],
+    debrief: [{ voter: MAIL.ola, useful: "the pause", change: "more time", ref: "8", submitted: "2026-10-27T10:30:00Z" }, { voter: MAIL.jose, useful: "the case", change: "none", ref: "9", submitted: "2026-10-27T10:31:00Z" }],
+    decisions: [], outcomes: [], cursor: 9, startRef: 0, overrides: { assign: {}, ignore: [] }, currentMove: "main", stepAt: "", stepSeconds: 0, source: "forms", totalsKey: "t1",
+    whyText: { "1": "Ola's reason", "3": "José's reason" }, reasons: { "1": { tags: ["people"], matches: true }, "3": { tags: ["data"], matches: null } },
+  } as unknown as Session);
+  const totalsOf = (s: Session) => JSON.stringify(totalsRow(s, "k", reveal(roomLoadouts(s.loadouts, "w1", true), roomLoadouts(s.loadouts, "w2", true))));
+  const start = async (names: string[]) => {
+    const d = createMemoryDrive();
+    setDriveAdapter(d);
+    d.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [bossSession()] }));
+    return { d, who: { names, mails: names.map((n) => MAIL[n.toLowerCase().split(" ")[0] as keyof typeof MAIL]) } };
+  };
+
+  let { d, who } = await start(["Ola Nord"]);
+  const before = (await fetchSessions())[0]!;
+  const plan = await planRemoval(who);
+  ok(plan.counts.votes === 4 && plan.counts.groupPlaces === 1 && plan.files.join() === "sessions", `votes counted first (two counted, a held one, a debrief answer) and their place in the group: ${JSON.stringify(plan.counts)} ${plan.files}`);
+  ok(removalLines(plan).join(" | ") === "4 Boss Room votes, kept only as anonymous totals | Their name listed in 1 Boss Room session", `the dialog says so: ${JSON.stringify(removalLines(plan))}`);
+  ok((await planRemoval({ names: ["Ola Nord"], mails: [] })).counts.votes === 0, "without an address only names are read");
+  const run = await runRemoval(who);
+  const after = (await fetchSessions())[0]!;
+  ok(run.done, "the Session file went");
+  ok(totalsOf(after) === totalsOf(before), "a closed Session's totals are the same before and after");
+  ok(!/ola/i.test(d.files.get(SESSIONS_PATH)!), "nothing names them in the file");
+  const mine = after.loadouts.filter((l) => l.flags.left);
+  ok(mine.length === 2 && new Set(mine.map((l) => l.voter)).size === 1 && mine[0]!.voter !== MAIL.ola, "Vote 1 and Vote 2 keep one label");
+  ok(after.held.length === 0 && (after.debrief ?? []).map((x) => x.voter).join() === MAIL.jose, "held response and debrief answer are gone, others stay");
+  ok(!after.whyText?.["1"] && after.whyText?.["3"] === "José's reason" && !!after.reasons?.["1"], "why text goes, tags and others' text stay");
+  ok(after.group.members.join() === "José García,Ama Mensah", "name leaves the group");
+  ok((await planRemoval(who)).files.length === 0, "nothing left to remove");
+  const source: RawResponse[] = [1, 2, 7].map((n) => ({ source: "forms", ref: String(n), voter: MAIL.ola, submitted: "2026-10-27T10:01:00Z", picks: picks[0]!, want: null, most: null, least: null }));
+  const again = recount(after, source, [MAIL.jose, MAIL.ola, MAIL.ama], "boss@contoso.com");
+  ok(!JSON.stringify(again).includes(MAIL.ola) && again.loadouts.filter((l) => l.flags.left).length === 2 && again.held.length === 0, "a recount from the source keeps them anonymous");
+
+  ({ d, who } = await start(["Ola Nord", "Ama Mensah"]));
+  const b2 = (await fetchSessions())[0]!;
+  await runRemoval(who);
+  const a2 = (await fetchSessions())[0]!;
+  ok(new Set(a2.loadouts.filter((l) => l.flags.left).map((l) => l.voter)).size === 2 && a2.loadouts.filter((l) => l.flags.left).length === 4, "two leavers count as two");
+  ok(totalsOf(a2) === totalsOf(b2), "totals unchanged with two leavers");
+  void d;
+}
+
 /* ---------- What the dialog says, in the Skin's words ---------- */
 {
   await seed();
@@ -278,6 +336,25 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   ok(after.files.length === 0 && Object.values(after.counts).every((n) => n === 0), "nothing left to clear afterwards");
   const again = await runLeftovers();
   ok(again.done && again.results.length === 0, "running it again does nothing");
+}
+{
+  // Boss Room votes carry a sign-in address: a leftover person's votes are cleared when the lookup knows it, never anyone else's.
+  const d = await seed();
+  const roster = JSON.parse(d.files.get(ROSTER_PATH)!);
+  d.files.set(ROSTER_PATH, JSON.stringify({ ...roster, people: roster.people.filter((p: { name: string }) => p.name !== "Ola Nord") }));
+  const file = JSON.parse(d.files.get(SESSIONS_PATH)!);
+  const flags = { guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false };
+  const loadout = (voter: string, ref: string) => ({ window: "w1", voter, picks: ["A", "B", "C"], want: null, most: null, least: null, ref, submitted: "2026-10-27T10:01:00Z", flags: { ...flags } });
+  file.sessions[0] = { ...file.sessions[0], loadouts: [loadout("ola@contoso.com", "1"), loadout("jose@contoso.com", "2")], held: [], debrief: [] };
+  d.files.set(SESSIONS_PATH, JSON.stringify(file));
+  const mailOf = async (name: string) => (/^ola nord$/i.test(name) ? "OLA@contoso.com" : undefined);
+  ok((await planLeftovers()).counts.votes === 0, "without a known address only names are read");
+  ok((await planLeftovers(async () => { throw new Error("directory down"); })).counts.votes === 0, "a lookup that fails falls back to names only");
+  const plan = await planLeftovers(mailOf);
+  ok(plan.counts.votes === 1, `their vote is found by the address, in any case: ${JSON.stringify(plan.counts)}`);
+  ok((await runLeftovers(mailOf)).done, "cleared");
+  const left = JSON.parse(d.files.get(SESSIONS_PATH)!).sessions[0].loadouts;
+  ok(!JSON.stringify(left).includes("ola@") && left.some((l: { voter: string }) => l.voter === "jose@contoso.com"), "their vote is anonymous now; a rostered person's vote is untouched");
 }
 {
   // Nothing to clear: a whole Party, and an empty roster (never read as everyone having left).

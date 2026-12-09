@@ -5,7 +5,8 @@ import { fetchNotes, removePersonNotes } from "@/lib/manager-notes";
 import { fetchInsights, removeInsights } from "@/lib/insights-store";
 import { fetchGuilds, removeFromAllGuilds } from "@/lib/guilds";
 import { fetchPlans, removeQuestsOf } from "@/lib/development";
-import { fetchSessions, removeMatchupsOf } from "@/lib/boss-store";
+import { fetchSessions, removeMatchupsOf, rewriteSessions } from "@/lib/boss-store";
+import { forgetPeople, sessionFootprint, type Leavers } from "@/lib/boss-session";
 import { fetchLootRaw, lootNamesIn, lootNaming, removeLootNaming } from "@/lib/loot";
 import { fill, midWord, termCount } from "@/lib/skin";
 import { capitalize, listOf, plural } from "@/lib/text";
@@ -15,10 +16,8 @@ import { capitalize, listOf, plural } from "@/lib/text";
 // remover per file counts the records that name the leaver and takes them out, and each file's own module owns how its records are read
 // and written. The roster, which holds the Profile, goes last and only once every other file went, so running Remove again finishes it.
 
-/** The people a removal takes out, by the names the files hold them under. */
-export interface Leavers {
-  names: readonly string[];
-}
+/** The people a removal takes out: the names the files hold them under, and the sign-in addresses their Boss Room votes carry. */
+export type { Leavers };
 
 /** One count per kind of record that names a leaver. */
 export interface Counts {
@@ -39,9 +38,13 @@ export interface Counts {
   matchups: number;
   /** Outcome log results. */
   results: number;
+  /** Boss Room votes: counted, held, and debrief answers. Their counted votes stay as anonymous totals. */
+  votes: number;
+  /** Boss Room sessions whose group lists them. */
+  groupPlaces: number;
 }
 
-const ZERO: Counts = { profiles: 0, reports: 0, notes: 0, guilds: 0, quests: 0, partnerLinks: 0, alliances: 0, lootBoxes: 0, matchups: 0, results: 0 };
+const ZERO: Counts = { profiles: 0, reports: 0, notes: 0, guilds: 0, quests: 0, partnerLinks: 0, alliances: 0, lootBoxes: 0, matchups: 0, results: 0, votes: 0, groupPlaces: 0 };
 
 /** A file a removal may change. */
 export type FileId = "notes" | "insights" | "guilds" | "quests" | "sessions" | "loot" | "roster";
@@ -100,9 +103,14 @@ const REMOVERS: Remover[] = [
       return {
         matchups: sessions.reduce((n, s) => n + s.decisions.filter((d) => is(d.name)).length, 0),
         results: sessions.reduce((n, s) => n + s.outcomes.filter((o) => is(o.name)).length, 0),
+        votes: sessions.reduce((n, s) => n + sessionFootprint(s, who).votes, 0),
+        groupPlaces: sessions.reduce((n, s) => n + sessionFootprint(s, who).listed, 0),
       };
     },
-    remove: (who) => removeMatchupsOf(who.names),
+    remove: async (who) => {
+      await removeMatchupsOf(who.names);
+      await rewriteSessions((s) => forgetPeople(s, who));
+    },
   },
   {
     file: "loot",
@@ -207,14 +215,24 @@ async function strayNames(): Promise<string[]> {
   return named.filter((n): n is string => typeof n === "string" && !!n.trim() && !roster.people.some((p) => namesMatch(p.name, n)) && !seen.has(nameKey(n)) && !!seen.add(nameKey(n)));
 }
 
+/** Looks up the sign-in address a person's Boss Room votes carry, or nothing when it isn't known (the app's directory lookup; this module does no lookups itself). */
+export type MailOf = (name: string) => Promise<string | undefined>;
+
+/** The people off the roster, each with the sign-in address the lookup knows for them (names only where it knows none). */
+async function strays(mailOf?: MailOf): Promise<Leavers> {
+  const names = await strayNames();
+  const mails = mailOf ? (await Promise.all(names.map((n) => mailOf(n).catch(() => undefined)))).filter((m): m is string => !!m) : [];
+  return { names, mails };
+}
+
 /** What clearing the leftovers would take, counted from a fresh read of the files. Nothing is written. `files` is empty when there is nothing to clear. */
-export async function planLeftovers(): Promise<RemovalPlan> {
-  return planWith(LEFTOVER_REMOVERS, { names: await strayNames() });
+export async function planLeftovers(mailOf?: MailOf): Promise<RemovalPlan> {
+  return planWith(LEFTOVER_REMOVERS, await strays(mailOf));
 }
 
 /** Clears them with Remove's own removers after a fresh read: records that name someone off the roster. Throws, deleting nothing, when a file can't be read. */
-export async function runLeftovers(): Promise<RemovalRun> {
-  return runWith(LEFTOVER_REMOVERS, { names: await strayNames() });
+export async function runLeftovers(mailOf?: MailOf): Promise<RemovalRun> {
+  return runWith(LEFTOVER_REMOVERS, await strays(mailOf));
 }
 
 /* ---------- Words: read when shown, in the Skin in use ---------- */
@@ -230,6 +248,8 @@ export function removalLines(plan: RemovalPlan): string[] {
     c.partnerLinks ? `Their name as partner on ${c.partnerLinks} other ${midWord("quest", c.partnerLinks !== 1)} (${c.partnerLinks === 1 ? fill("the {quest} stays") : fill("the {quest:many} stay")})` : "",
     c.alliances ? `${termCount(c.alliances, "alliance")} that ${c.alliances === 1 ? "names" : "name"} them` : "",
     c.lootBoxes ? `${termCount(c.lootBoxes, "lootBox")} that ${c.lootBoxes === 1 ? "names" : "name"} them` : "",
+    c.votes ? `${plural(c.votes, fill("{bossRoom} vote"))}, kept only as anonymous totals` : "",
+    c.groupPlaces ? `Their name listed in ${c.groupPlaces} ${fill(c.groupPlaces === 1 ? "{bossRoom} {session}" : "{bossRoom} {session:many}")}` : "",
     listOf([c.matchups ? plural(c.matchups, fill("{matchup} decision"), fill("{matchup} decisions")) : "", c.results ? fill`${plural(c.results, "result")} in the {outcomeLog}` : ""].filter(Boolean)),
   ];
   return lines.filter(Boolean).map(capitalize);

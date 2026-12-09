@@ -5,7 +5,9 @@ import { fetchRoster } from "@/lib/roster";
 import { fetchPlans, type DevelopmentPlan } from "@/lib/development";
 import { fetchNotes } from "@/lib/manager-notes";
 import { partyWrites } from "@/lib/party-data";
-import { planLeftovers, planRemoval, runLeftovers, runRemoval } from "@/lib/close-out";
+import { planLeftovers, planRemoval, runLeftovers, runRemoval, type Leavers, type MailOf } from "@/lib/close-out";
+import { resolvePerson } from "@/lib/directory";
+import { namesMatch } from "@/lib/names";
 import { fetchInsights, fetchTeamSettings, saveInsights, saveTeamSettings, type PersonInsights, type TeamSettings } from "@/lib/insights-store";
 
 export const INSIGHTS_KEY = ["report-insights"] as const;
@@ -127,23 +129,30 @@ export function useRefreshTeamData() {
 }
 
 /** What Remove would take for this Crawler, counted from a fresh read of the files each time the dialog opens. */
-export function useRemovalPlan(name: string, enabled: boolean) {
-  return useQuery({ queryKey: ["removal-plan", name], queryFn: () => planRemoval({ names: [name] }), enabled, gcTime: 0, staleTime: 0 });
+export function useRemovalPlan(who: Leavers, enabled: boolean) {
+  return useQuery({ queryKey: ["removal-plan", who.names, who.mails], queryFn: () => planRemoval(who), enabled, gcTime: 0, staleTime: 0 });
 }
 
 /** Every file a removal may change is read again after it. */
 const REMOVAL_KEYS = [PLANS_KEY, INSIGHTS_KEY, NOTES_KEY, ["guilds"], ["gestalt-loot"], ["boss-sessions"], ["removal-plan"], ["leftovers"]];
 
+/** A leftover person's sign-in address from the directory, when it finds exactly them; their Boss Room votes carry it. */
+const mailOf: MailOf = async (name) => {
+  const r = await resolvePerson(name);
+  // Only the same name counts: a lookup's one fuzzy hit must never hand over someone else's address.
+  return r.status === "found" && namesMatch(r.person.displayName, name) ? r.person.mail : undefined;
+};
+
 /** What clearing leftovers from earlier removals would take (ADR 0013), counted from a fresh read each time the dialog opens. */
 export function useLeftovers(enabled: boolean) {
-  return useQuery({ queryKey: ["leftovers"], queryFn: planLeftovers, enabled, gcTime: 0, staleTime: 0 });
+  return useQuery({ queryKey: ["leftovers"], queryFn: () => planLeftovers(mailOf), enabled, gcTime: 0, staleTime: 0 });
 }
 
 /** Clears them; resolves with every file's result, also when one failed. */
 export function useClearLeftovers() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: runLeftovers,
+    mutationFn: () => runLeftovers(mailOf),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ROSTER_KEY });
       for (const queryKey of REMOVAL_KEYS) void qc.invalidateQueries({ queryKey });
@@ -158,7 +167,7 @@ export function useRosterChanges() {
     upsert: useMutation({ mutationFn: partyWrites.upsertProfile, onSuccess: done }),
     /** Remove (ADR 0013): resolves with every file's result, also when one failed; every file it may have changed is read again. */
     remove: useMutation({
-      mutationFn: (name: string) => runRemoval({ names: [name] }),
+      mutationFn: (who: Leavers) => runRemoval(who),
       onSettled: () => {
         void done();
         for (const queryKey of REMOVAL_KEYS) void qc.invalidateQueries({ queryKey });

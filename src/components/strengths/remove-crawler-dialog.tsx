@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { ConnectorErrorState, LoadingState } from "@/components/states";
+import { useDirectoryResolution } from "@/hooks/use-directory";
 import { useRemovalPlan, useRosterChanges } from "@/hooks/use-team-data";
 import { removalFailure, removalLines, type RemovalRun } from "@/lib/close-out";
 import { removeConfirm } from "@/lib/crawler-sheet";
@@ -22,7 +23,10 @@ import { fill } from "@/lib/skin";
 
 function RemoveBody({ person, onClose, onRemoved }: { person: Person; onClose: () => void; onRemoved: () => void }) {
   const words = removeConfirm(person);
-  const plan = useRemovalPlan(person.name, true);
+  // Boss Room votes carry a sign-in address, so the lookup answers first: a vote of theirs is never mistaken for someone else's.
+  const lookup = useDirectoryResolution(person.name);
+  const who = { names: [person.name], mails: lookup.data?.status === "found" ? [lookup.data.person.mail] : [] };
+  const plan = useRemovalPlan(who, !lookup.isPending);
   const { remove } = useRosterChanges();
   const [last, setLast] = useState<RemovalRun | null>(null);
   const [unread, setUnread] = useState(false);
@@ -31,7 +35,7 @@ function RemoveBody({ person, onClose, onRemoved }: { person: Person; onClose: (
 
   function confirm() {
     setUnread(false);
-    remove.mutate(person.name, {
+    remove.mutate(who, {
       onSuccess: (run) => {
         setLast(run);
         if (!run.done) return;
