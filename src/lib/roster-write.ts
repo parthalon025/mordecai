@@ -38,7 +38,7 @@ function mutate(change: (r: RawRoster) => RawRoster): Promise<void> {
   );
 }
 
-/** Add a profile, or replace the existing one with the same name. Pairing history is untouched. */
+/** Add a profile, or merge into the existing one with the same name (fields the app doesn't set survive). Pairing history is untouched. */
 export function upsertProfile(
   name: string,
   themes: RankedTheme[],
@@ -56,7 +56,7 @@ export function upsertProfile(
   return mutate((r) => {
     const i = r.people.findIndex((p) => same(p.name, name));
     const people = [...r.people];
-    if (i >= 0) people[i] = entry;
+    if (i >= 0) people[i] = { ...people[i], ...entry }; // merge: fields the app didn't set (Gestalt's) survive
     else people.push(entry);
     return { ...r, people };
   });
