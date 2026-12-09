@@ -246,10 +246,14 @@ export function campaignName(opts: { many?: boolean } = {}, skin: Skin = activeS
 
 /**
  * True when a quest was started from a path's 90-day campaign, in any Skin it may have been saved in: a
- * built-in one, any of the company file's own (not only the one in use), or the one in use.
+ * built-in one, any of the company file's own (not only the one in use), the one in use, or one the app no
+ * longer knows (removed from the company file, or left out after an app update). campaignQuest names it
+ * "90-day <campaign word>: <path name>", and path names don't change with the Skin, so that shape is enough.
  */
 export function isCampaignQuest(goal: string): boolean {
-  return [activeSkin(), ...knownSkins()].some((skin) => goal.startsWith(`${campaignName({}, skin)}:`));
+  if ([activeSkin(), ...knownSkins()].some((skin) => goal.startsWith(`${campaignName({}, skin)}:`))) return true;
+  const m = /^90-day [^:\n]+: (.+)$/.exec(goal);
+  return !!m && PATHS.some((p) => pathName(p) === m[1]);
 }
 
 /** A quest draft from a campaign: agree it with them before saving. */

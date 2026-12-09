@@ -444,6 +444,11 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
     ok(isCampaignQuest(voyage) && isCampaignQuest(tour), `on ${activeSkin().name}, the quests started on Harbor and on Tide are both campaigns' (${voyage}; ${tour})`);
   }
   ok(!isCampaignQuest("90-day sprint: Lead the review"), "a quest named like no Skin's campaign isn't one");
+  // A Skin the app no longer knows (removed from the file, or left out after an app update) still started a campaign:
+  // the quest is "90-day <its word>: <a path>", and the path names don't change with the Skin (#45).
+  const gone = `90-day expedition: ${pathName(PATHS[0]!)}`;
+  ok(isCampaignQuest(gone), `a quest from a Skin the app no longer knows is still a campaign's (${gone})`);
+  ok(!isCampaignQuest(`Expedition: ${pathName(PATHS[0]!)}`) && !isCampaignQuest(`90-day expedition: ${pathName(PATHS[0]!)} and more`), "only the campaign's own shape counts");
   runOnSkin(START_SKIN);
 }
 
