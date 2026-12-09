@@ -2,7 +2,7 @@
 # asks Task Scheduler to run it each Monday. When the newest Mordecai release on GitHub is newer than the
 # version this computer published, it asks whether to update; it never updates without that click.
 # Before the first release exists, it reads the version on the branch the installer recorded (main),
-# the same way the Update Mordecai icon chooses what to download (get-mordecai.ps1).
+# the same way the Update Mordecai icon chooses what to download (Get-Mordecai.cmd).
 # Keep this file plain ASCII: Windows PowerShell 5.1 misreads other characters in a file without a BOM.
 
 $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }

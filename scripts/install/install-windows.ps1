@@ -302,14 +302,25 @@ function Set-Updates {
     Write-Setting 'repo' $Repo
     Write-Setting 'branch' $Branch
 
-    # Fetches the newest downloader each time, so an update never runs a script while replacing it.
-    # It names no folder: the downloader reads app-dir from the setup folder.
+    # Runs a copy of the app's own Get-Mordecai.cmd, the same updater install-windows.mjs writes. Each
+    # update refreshes that file, and the copy means an update never rewrites the script it is running.
+    # It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder.
     $updater = Join-Path $Tools 'Update Mordecai.cmd'
     $lines = @(
       '@echo off',
       'rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.',
-      ("powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ""[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; iex ((New-Object Net.WebClient).DownloadString('https://raw.githubusercontent.com/$Repo/$Branch/scripts/install/get-mordecai.ps1'))"""),
-      'echo.',
+      'rem It runs a copy of Get-Mordecai.cmd, so the update never changes a file while it runs.',
+      'setlocal',
+      'if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\MordecaiSetup")',
+      'set /p APPDIR=<"%TOOLS%\app-dir"',
+      'set "RUN=%TEMP%\mordecai-update-%RANDOM%.cmd"',
+      'copy /y "%APPDIR%\Get-Mordecai.cmd" "%RUN%" >nul',
+      'if errorlevel 1 goto missing',
+      'call "%RUN%"',
+      'del "%RUN%" 2>nul',
+      'exit /b',
+      ':missing',
+      'echo Mordecai isn''t in "%APPDIR%" any more. Download Get-Mordecai.cmd again: see INSTALL.md.',
       'pause')
     [IO.File]::WriteAllText($updater, (($lines -join "`r`n") + "`r`n"), (New-Object Text.ASCIIEncoding))
 

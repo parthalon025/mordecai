@@ -8,6 +8,7 @@ node tests/wording/check.mjs
 node tests/wording/check.test.mjs
 node tests/lint/check.mjs
 node tests/lint/names.mjs
+node tests/lint/installer.mjs
 node tests/tools/default-out.test.mjs
 node tests/tools/release-notes.test.mjs
 node tests/e2e/boss-says.test.mjs

@@ -39,6 +39,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.13.1",
+    date: "2026-12-09",
+    name: "The Windows installer works again",
+    summary: "The Windows installer and its Update icon no longer stop with \"Access is denied\".",
+    items: [
+      {
+        title: "Install and update on Windows",
+        text: "Windows' built-in antivirus blocked the way the Windows installer and its Update icon started PowerShell, so on most Windows computers they stopped with \"Access is denied\". They now download with Windows' own tools first. Whoever set up {product} on Windows: download the one-file installer again from the install guide and double-click it, which also fixes the Update icon.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.13.0",
     date: "2026-12-09",
     name: "A clean Remove, and fixes that keep your data",
