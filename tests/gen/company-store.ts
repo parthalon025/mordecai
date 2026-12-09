@@ -14,7 +14,7 @@ import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-
 import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import { PLAIN, activeSkin, runOnSkin, word } from "@/lib/skin";
-import { START_SKIN } from "@/lib/skins";
+import { SKINS, START_SKIN } from "@/lib/skins";
 import { done, ok } from "./lib/shapes";
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
@@ -327,6 +327,28 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   ok((await saveCompanyFile(LOCATION, { ...structuredClone(MICROSOFT_FILE), allowedSkins: ["plain"], defaultSkin: "plain" })).saved, "saves a file that allows only Plain");
   const after = await loadCompany();
   ok(after.status === "ready" && after.skin.name === "Plain" && activeSkin().name === "Plain", "and the next load runs on the company default");
+  runOnSkin(START_SKIN);
+}
+
+/* ---------- Every registered Skin: a company file offers it and starts on it, and a Manager's choice of it is kept ---------- */
+{
+  // Read from the registry, so a Skin added there is offered, started on, picked and kept with no change here.
+  const allowing = (allowedSkins: string[], defaultSkin: string) => ({ [`${SITE}|${PATH}`]: text({ ...structuredClone(MICROSOFT_FILE), allowedSkins, defaultSkin }) });
+  for (const skin of SKINS) {
+    manager(allowing([skin.id], skin.id));
+    const only = await loadCompany();
+    ok(only.status === "ready" && only.skin === skin && activeSkin() === skin, `a company that allows only ${skin.name}, its default, starts a new Manager on it`);
+    ok(only.status === "ready" && only.skins.includes(skin) && only.skins.includes(PLAIN), `and offers ${skin.name} and ${PLAIN.name}`);
+
+    const { drive } = manager(allowing(SKINS.map((s) => s.id), START_SKIN.id));
+    const all = await loadCompany();
+    if (all.status !== "ready") throw new Error("not ready");
+    ok(all.skins.length === SKINS.length && SKINS.every((s) => all.skins.includes(s)), "a company that allows every Skin offers each one once");
+    ok((await chooseSkin(all.file, skin.id)) === skin && JSON.parse(drive.files.get(SETTINGS)!).skin === skin.id, `the Manager picks ${skin.name}, saved by its id`);
+    runOnSkin(START_SKIN);
+    const reload = await loadCompany();
+    ok(reload.status === "ready" && reload.skin === skin && activeSkin() === skin, `a reload starts on ${skin.name}`);
+  }
   runOnSkin(START_SKIN);
 }
 
