@@ -1,6 +1,6 @@
 import { nameKey, namesMatch } from "@/lib/names";
 import { isStatus404, mutateFile } from "@/lib/drive";
-import { ROSTER_PATH, parseJsonPayload, type Domain, type RankedTheme } from "@/lib/roster";
+import { ROSTER_PATH, allianceNames, parseJsonPayload, type Domain, type RankedTheme } from "@/lib/roster";
 import { fill } from "@/lib/skin";
 
 // Writes the roster file the same way Gestalt (the agent) does:
@@ -62,9 +62,14 @@ export function upsertProfile(
   });
 }
 
-/** Remove one person's profile. Their past pairings stay as a record, as the agent does by default. */
-export function removeProfile(name: string): Promise<void> {
-  return mutate((r) => ({ ...r, people: r.people.filter((p) => !namesMatch(p.name, name)) }));
+/** Remove (ADR 0013): these people's Profiles and every Alliance that names them, ended ones too, in one write. Everything else is kept. */
+export function removeFromRoster(names: readonly string[]): Promise<void> {
+  const leaving = (n: unknown) => names.some((x) => namesMatch(x, n));
+  return mutate((r) => ({
+    ...r,
+    people: r.people.filter((p) => !leaving(p.name)),
+    pairingHistory: r.pairingHistory.filter((a) => !allianceNames(a).some(leaving)),
+  }));
 }
 
 /** Record a formed alliance with today's date. */
@@ -78,7 +83,7 @@ export interface AllianceRef {
 }
 
 const sameAlliance = (e: Record<string, unknown>, ref: AllianceRef) => {
-  const names = Array.isArray(e.names) ? (e.names as unknown[]).filter((n): n is string => typeof n === "string") : [];
+  const names = allianceNames(e);
   const key = (xs: string[]) => [...xs].map(nameKey).sort().join("|");
   return key(names) === key(ref.names) && (e.date ?? undefined) === (ref.date ?? undefined);
 };

@@ -1,17 +1,14 @@
 // Party-file writes behind the data hooks, on the in-memory drive: what each write leaves in the files,
-// the achievement it earns, the order a Crawler's removal runs in, and when the rulebook check starts.
+// the achievement it earns, and when the rulebook check starts. A Crawler's removal is close-out's (tests/gen/close-out.ts).
 import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { partyWrites, createRulebookSync } from "@/lib/party-data";
 import { useFun } from "@/lib/fun";
-import { NOTES_PATH, fetchNotes } from "@/lib/manager-notes";
-import { fetchInsights, saveInsights } from "@/lib/insights-store";
-import { fetchGuilds, createGuild } from "@/lib/guilds";
+import { fetchNotes } from "@/lib/manager-notes";
 import { fetchRoster, ROSTER_PATH } from "@/lib/roster";
 import { fetchPlans, emptyPlan } from "@/lib/development";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
-const quiet = () => { const e = console.error; const logged: unknown[][] = []; console.error = (...a: unknown[]) => { logged.push(a); }; return { logged, restore: () => { console.error = e; } }; };
 const earned = () => [...useFun.getState().seen];
 const fresh = () => { useFun.setState({ enabled: true, seen: [], banners: [] }); const d = createMemoryDrive(); setDriveAdapter(d); return d; };
 const themes = [{ rank: 1, theme: "Empathy", domain: "Relationship Building" as const }];
@@ -75,49 +72,6 @@ const note = (id: string) => ({ id, date: "2026-10-14", talked: "Kickoff", quest
   await partyWrites.alliance({ ref: { names: ["Ola", "José García"], date: "2026-10-02" }, patch: { status: "ended", endedOn: "2026-10-10" } });
   const h = JSON.parse(d.files.get(ROSTER_PATH)!).pairingHistory;
   ok(h.length === 1 && h[0].status === "ended" && h[0].endedOn === "2026-10-10", `Alliance ended in the roster: ${JSON.stringify(h)}`);
-}
-
-/* ---------- Removing a Crawler ---------- */
-const seedParty = async () => {
-  await partyWrites.upsertProfile({ name: "José García", themes, dominant: [], consentDate: "2026-10-01" });
-  await partyWrites.upsertProfile({ name: "Ola", themes, dominant: [], consentDate: "2026-10-01" });
-  await partyWrites.addNote({ name: "Ola", note: note("n1") });
-  await partyWrites.addNote({ name: "José García", note: note("n2") });
-  await saveInsights({ name: "Ola", source: "report.pdf", importedOn: "2026-10-01", themes: {} });
-  await createGuild("Night Shift", ["Ola", "José García"], "2026-10-01");
-};
-{
-  fresh();
-  await seedParty();
-  await partyWrites.removeCrawler("ola");
-  ok((await fetchRoster()).people.map((p) => p.name).join() === "José García", "the Profile leaves the roster");
-  ok(!(await fetchNotes())["ola"] && !!(await fetchNotes())["josé garcía"], "their notes go, everyone else's stay");
-  ok(!(await fetchInsights())["ola"], "their report text goes");
-  ok((await fetchGuilds()).guilds[0]?.members.join() === "José García", "they leave every Guild");
-}
-{
-  // A later file failing doesn't stop the rest: each clean-up is logged and the next one still runs.
-  const d = fresh();
-  await seedParty();
-  d.failures.set(NOTES_PATH, { status: 500, message: "boom" });
-  const q = quiet();
-  await partyWrites.removeCrawler("Ola");
-  q.restore();
-  d.failures.clear();
-  ok((await fetchRoster()).people.length === 1 && (await fetchGuilds()).guilds[0]?.members.length === 1, "notes failing: roster and Guilds still cleaned");
-  ok(!(await fetchInsights())["ola"], "notes failing: report text still removed");
-  ok(q.logged.some((a) => a[0] === "remove notes failed"), `notes failure logged: ${JSON.stringify(q.logged.map((a) => a[0]))}`);
-}
-{
-  // The roster write failing stops everything: no file is cleaned for a Crawler still on the roster.
-  const d = fresh();
-  await seedParty();
-  d.failures.set(ROSTER_PATH, { status: 500, message: "boom" });
-  let threw = false;
-  try { await partyWrites.removeCrawler("Ola"); } catch { threw = true; }
-  d.failures.clear();
-  ok(threw, "roster failure surfaces");
-  ok(!!(await fetchNotes())["ola"] && !!(await fetchInsights())["ola"] && (await fetchGuilds()).guilds[0]?.members.length === 2, "roster failure: nothing else touched");
 }
 
 /* ---------- Rulebook check: once per app load, only after setup ---------- */

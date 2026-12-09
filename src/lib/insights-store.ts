@@ -1,4 +1,4 @@
-import { nameKey } from "@/lib/names";
+import { nameKey, namesMatch } from "@/lib/names";
 import { mutateJson, readJson } from "@/lib/drive";
 import { parseFocusSetting } from "@/lib/focus-mode";
 import { parseBossSettings, type BossSettings } from "@/lib/boss-store";
@@ -60,11 +60,11 @@ export function saveInsights(p: PersonInsights): Promise<void> {
   });
 }
 
+/** Their report text goes: the entry kept under their name, and any other entry whose name field is theirs. */
 export function removeInsights(name: string): Promise<void> {
   return mutateJson<unknown>(INSIGHTS_PATH, EMPTY, (cur) => {
     const f = normalize(cur);
-    const people = { ...f.people };
-    delete people[key(name)];
+    const people = Object.fromEntries(Object.entries(f.people).filter(([k, p]) => !namesMatch(k, name) && !namesMatch(p.name, name)));
     return { ...f, people };
   });
 }

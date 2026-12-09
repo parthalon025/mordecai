@@ -1,4 +1,5 @@
 import { mutateJson, readJson } from "@/lib/drive";
+import { namesMatch } from "@/lib/names";
 import { STARTER_ROOMS } from "@/lib/boss-content";
 import type { RawResponse, Room, RoleId, Session, TotalsRow } from "@/lib/boss-types";
 import { DEFAULT_THRESHOLDS, type Thresholds } from "@/lib/boss-engine";
@@ -98,6 +99,17 @@ export function patchSession(id: string, patch: Partial<Omit<Session, "whyText" 
 export function deleteSessions(ids: string[]): Promise<void> {
   const set = new Set(ids);
   return mutateJson<SessionsFile>(SESSIONS_PATH, EMPTY_SESSIONS, (cur) => ({ version: 1, sessions: (arr(obj(cur).sessions) as Session[]).filter((s) => !set.has(s.id)) }));
+}
+
+/** Remove (ADR 0013): every Matchup decision and Outcome log result that names these people leaves its Session; the rest of each Session is kept as saved. */
+export function removeMatchupsOf(names: readonly string[]): Promise<void> {
+  const leaving = (n: unknown) => names.some((x) => namesMatch(x, n));
+  const keep = (xs: unknown) => arr(xs).filter((x) => !leaving(obj(x).name));
+  return mutateJson<SessionsFile>(SESSIONS_PATH, EMPTY_SESSIONS, (cur) => ({
+    ...obj(cur),
+    version: 1,
+    sessions: (arr(obj(cur).sessions) as Session[]).map((s) => (s && typeof s === "object" ? { ...s, decisions: keep(s.decisions) as Session["decisions"], outcomes: keep(s.outcomes) as Session["outcomes"] } : s)),
+  }));
 }
 
 /** Delete saved why text for some Sessions, or all; reason tags stay. */

@@ -243,7 +243,7 @@ const DATA_FILE_TEXT: DataFile[] = [
     name: "gestalt-loot.json",
     holds: "{LootBox:many}: Gestalt's suggestions for {crawler:many} or the whole {party}.",
     gestalt: "read and write",
-    rule: "Only Gestalt writes it. Re-read it right before writing, keep existing boxes and add new ones at the end.",
+    rule: "Only Gestalt adds to it; {product} only deletes the boxes that name a {crawler} the manager removes. Re-read it right before writing, keep existing boxes and add new ones at the end.",
   },
   {
     name: "loot-claims.json",
