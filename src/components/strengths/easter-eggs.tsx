@@ -4,7 +4,7 @@ import { Dices, Gift, HeartPulse, MessageCircleMore, Music, Sword, Wand2 } from 
 import { useRoster } from "@/hooks/use-team-data";
 import { Button } from "@/components/ui/button";
 import { ACHIEVEMENTS, DICE_LINES, DOMAIN_CLASS, achieve, useFun } from "@/lib/fun";
-import { fill } from "@/lib/skin";
+import { DIE_FACES, fill } from "@/lib/skin";
 
 const SHOW_MS = 5500;
 
@@ -60,11 +60,11 @@ export function D20() {
   const [roll, setRoll] = useState<number | null>(null);
   if (!enabled) return null;
   function onRoll() {
-    const n = 1 + Math.floor(Math.random() * 20);
+    const n = 1 + Math.floor(Math.random() * DIE_FACES);
     setRoll(n);
     const seen = useFun.getState().seen;
     // First time it's an achievement; after that, just the announcement.
-    if (n === 20) {
+    if (n === DIE_FACES) {
       if (seen.includes("nat-20")) announce(ACHIEVEMENTS["nat-20"]);
       else achieve("nat-20");
     } else if (n === 1) {
@@ -81,7 +81,7 @@ export function D20() {
         d20
       </Button>
       <span aria-live="polite" className="min-w-[4.5rem] font-mono text-xs text-muted-foreground">
-        {roll === null ? "" : roll === 20 ? "20! Crit!" : roll === 1 ? "1. Oof." : `Rolled ${roll}`}
+        {roll === null ? "" : roll === DIE_FACES ? `${DIE_FACES}! Crit!` : roll === 1 ? "1. Oof." : `Rolled ${roll}`}
       </span>
     </span>
   );

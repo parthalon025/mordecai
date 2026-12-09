@@ -111,13 +111,16 @@ export interface FlourishLines {
   announcer: string;
 }
 
+/** The faces of the d20 the extras switch rolls: a Skin with flourishes gives a dice line for each. */
+export const DIE_FACES = 20;
+
 /** The game layer's extras, heard only while the extras switch is on. */
 export interface Flourishes {
   /** A light-hearted class for the Domain someone leads with. */
   classes: Record<Domain, { cls: string; why: string }>;
   achievements: Record<AchievementId, Achievement>;
   quips: string[];
-  /** A comment for every face of the d20 (index 0 = a roll of 1). */
+  /** A comment for every face of the d20, DIE_FACES of them (index 0 = a roll of 1). */
   dice: string[];
   /** The System on Loot boxes. */
   announcer: AnnouncerLines;

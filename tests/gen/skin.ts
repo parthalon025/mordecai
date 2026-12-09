@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SKIN_ICONS } from "@/lib/skin-icons";
-import { ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { DIE_FACES, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
 import { readSkin } from "@/lib/skin-check";
 import { PLAIN, SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
@@ -118,7 +118,7 @@ eq(
       '"look.scheme" of the Skin "Castle" should be "light" or "dark".',
       '"look.announcer.font" of the Skin "Castle" should be "mono" or "sans".',
       '"look.announcer.caps" of the Skin "Castle" should be true or false.',
-      '"flourishes.dice" of the Skin "Castle" has 3 lines. It needs 20, one for each face of the die.',
+      `"flourishes.dice" of the Skin "Castle" has 3 lines. It needs ${DIE_FACES}, one for each face of the die.`,
       '"flourishes.boss.vote" of the Skin "Castle" has no lines. Give it at least one.',
     ].join("\n"),
     "a Skin missing a label set, with a scheme or type style of its own, or with too few lines doesn't conform",
@@ -344,7 +344,7 @@ ok(flourishesOf(DUNGEON, false) === null, "no flourishes while Dungeon extras ar
 ok(flourishesOf({ ...DUNGEON, flourishes: undefined }, true) === null, "no flourishes in a Skin without them, switch or not");
 eq(F?.achievements["first-crawler"].title ?? "", "Party Starter", "an achievement");
 eq(F?.quips[1] ?? "", "Pro tip from your game guide: recognition is a free buff. Use it often.", "a quip");
-eq(F?.dice[19] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the d20's top face");
+eq(F?.dice[DIE_FACES - 1] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the d20's top face");
 eq(F?.announcer.hook.bronze[0] ?? "", "HOLD YOUR CALLS!", "an announcer line");
 eq(F?.boss.contested[2] ?? "", "A photo finish! This is a real tradeoff, not a typo. Debate responsibly.", "a Boss Room line");
 // The one-off lines screens show only with Dungeon extras on, filled in with the Skin's words and the product's name.
@@ -357,7 +357,7 @@ eq(F?.lines.announcer ?? "", "The dungeon's smug announcer. It introduces each l
 // The extras switch and the System read them from the Skin.
 eq(ACHIEVEMENTS["first-crawler"].title, "Party Starter", "the extras switch's achievement");
 eq(QUIPS[1] ?? "", "Pro tip from your game guide: recognition is a free buff. Use it often.", "the extras switch's quip");
-eq(DICE_LINES[19] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the extras switch's d20");
+eq(DICE_LINES[DIE_FACES - 1] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the extras switch's d20");
 eq(ALL_LINES.HOOK.bronze[0] ?? "", "HOLD YOUR CALLS!", "the System's Loot line");
 eq(BOSS_LINES.contested[2] ?? "", "A photo finish! This is a real tradeoff, not a typo. Debate responsibly.", "the System's Boss Room line");
 ok(useFun.getState().enabled, "Dungeon extras are on by default for a Skin with flourishes");

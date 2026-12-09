@@ -4,9 +4,9 @@ import type { Rapport } from "@/lib/flex";
 import type { Achievement, AchievementId } from "@/lib/fun";
 import type { LootKind, Rarity } from "@/lib/loot";
 import type { PathId } from "@/lib/paths";
-import type { Domain } from "@/lib/roster";
+import { DOMAINS } from "@/lib/roster";
 import { TEXT_LIMIT, isObj, lengthProblems, placeholderProblems, problem } from "@/lib/file-problems";
-import { COLOR_TOKENS, ICON_SLOTS, hasPlaceholder } from "@/lib/skin";
+import { COLOR_TOKENS, DIE_FACES, ICON_SLOTS, hasPlaceholder } from "@/lib/skin";
 import type { AnnouncerLines, Flourishes, FlourishLines, Labels, Look, Pair, Skin, Word } from "@/lib/skin";
 import { SKIN_ICONS } from "@/lib/skin-icons";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
@@ -203,7 +203,7 @@ const ANNOUNCER = obj({
 
 const ACHIEVEMENT = obj({ title: TITLE, text: LINE, reward: TITLE } satisfies Record<keyof Achievement, Check>);
 const FLOURISHES = obj({
-  classes: record(every<Domain>()(["Strategic Thinking", "Executing", "Relationship Building", "Influencing"]), obj({ cls: TITLE, why: LINE })),
+  classes: record(DOMAINS, obj({ cls: TITLE, why: LINE })),
   achievements: record(
     every<AchievementId>()([
       "first-crawler", "first-quest", "first-alliance", "first-guild", "first-note", "first-recognition", "first-path", "first-campaign", "full-combo", "loot-goblin",
@@ -212,7 +212,7 @@ const FLOURISHES = obj({
     ACHIEVEMENT,
   ),
   quips: lines(LINE),
-  dice: lines(LINE, 20),
+  dice: lines(LINE, DIE_FACES),
   announcer: ANNOUNCER,
   boss: record(every<BossMoment>()(["open", "vote", "countdown", "reveal", "close", "contested", "scattered", "reaction", "moved"]), lines(LINE)),
   lines: record(
