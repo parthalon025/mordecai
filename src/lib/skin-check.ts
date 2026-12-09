@@ -6,7 +6,7 @@ import type { LootKind, Rarity } from "@/lib/loot";
 import type { PathId } from "@/lib/paths";
 import { DOMAINS } from "@/lib/roster";
 import { TEXT_LIMIT, isObj, lengthProblems, placeholderProblems, problem } from "@/lib/file-problems";
-import { BADGE_NAMES, COLOR_TOKENS, DIE_FACES, ICON_SLOTS, hasPlaceholder } from "@/lib/skin";
+import { BADGE_NAMES, COLOR_TOKENS, DIE_FACES, FIXED_BADGE_LABELS, ICON_SLOTS, hasPlaceholder } from "@/lib/skin";
 import type { AnnouncerLines, Flourishes, FlourishLines, Labels, Look, Pair, Skin, Word } from "@/lib/skin";
 import { SKIN_ICONS } from "@/lib/skin-icons";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
@@ -157,7 +157,10 @@ const PAIR = obj({ game: NAME, plain: NAME } satisfies Record<keyof Pair, Check>
 const RARITIES = every<Rarity>()(["legendary", "gold", "silver", "bronze"]);
 const LOOT_KINDS = every<LootKind>()(["insight", "synergy", "tactic", "quest", "alliance", "duel", "recognition"]);
 
-/** A name for each badge icon the Skin words. Each is its own: two with one name would show one choice twice in the picker. */
+/** The names the picker gives its other icons, lower-cased: a Skin's own name for an icon can't be one of them. */
+const FIXED_NAMES = new Set(Object.values(FIXED_BADGE_LABELS).map((n) => n.toLowerCase()));
+
+/** A name for each badge icon the Skin words. Each is its own, and none is a fixed icon's: two with one name would show one choice twice in the picker. */
 const BADGES: Check = (v, at, p) => {
   const before = p.list.length;
   record(BADGE_NAMES, NAME)(v, at, p);
@@ -166,6 +169,7 @@ const BADGES: Check = (v, at, p) => {
   const byName = new Map<string, string[]>();
   for (const k of BADGE_NAMES) {
     const name = (v[k] as string).trim();
+    if (FIXED_NAMES.has(name.toLowerCase())) p.at(join(at, k), `is "${name}", which the picker already gives another icon. Give each badge its own name.`);
     byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), name]);
   }
   for (const [first, ...more] of byName.values()) if (more.length) p.at(at, `gives more than one badge the name "${first}". Give each badge its own name.`);

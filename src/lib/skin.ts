@@ -44,6 +44,62 @@ export interface Pair {
 export const BADGE_NAMES = ["flag", "shield", "crown", "castle"] as const;
 export type BadgeName = (typeof BADGE_NAMES)[number];
 
+/** The picker's other icons, by id, with the one name each has in every Skin. */
+export const FIXED_BADGE_LABELS = {
+  swords: "Crossed swords",
+  axe: "Axe",
+  hammer: "Hammer",
+  skull: "Skull",
+  ghost: "Ghost",
+  bomb: "Bomb",
+  flame: "Flame",
+  zap: "Lightning",
+  wand: "Wand",
+  sparkles: "Sparkles",
+  gem: "Gem",
+  diamond: "Diamond",
+  key: "Key",
+  trophy: "Trophy",
+  star: "Star",
+  target: "Target",
+  rocket: "Rocket",
+  compass: "Compass",
+  map: "Map",
+  mountain: "Mountain",
+  anchor: "Anchor",
+  globe: "Globe",
+  sun: "Sun",
+  moon: "Moon",
+  snowflake: "Snowflake",
+  leaf: "Leaf",
+  feather: "Feather",
+  bird: "Bird",
+  heart: "Heart",
+  handshake: "Handshake",
+  brain: "Brain",
+  lightbulb: "Lightbulb",
+  flask: "Flask",
+  briefcase: "Briefcase",
+  building: "Building",
+  network: "Org chart",
+} as const;
+export type FixedBadge = keyof typeof FIXED_BADGE_LABELS;
+export type BadgeKey = BadgeName | FixedBadge;
+
+/**
+ * Every icon the Guild badge picker offers, in its order: the Skin's four named icons and the fixed ones.
+ * The picker (guild-badge.tsx) lists these and shows an icon for each; readSkin keeps a Skin's names off
+ * the fixed ones, so no two radios share an accessible name. tests/gen/skin.ts pins that this lists each key once.
+ */
+export const BADGE_KEYS: readonly BadgeKey[] = [
+  "flag", "shield", "swords", "axe", "hammer", "crown", "castle", "skull", "ghost", "bomb", "flame", "zap", "wand", "sparkles", "gem", "diamond",
+  "key", "trophy", "star", "target", "rocket", "compass", "map", "mountain", "anchor", "globe", "sun", "moon", "snowflake", "leaf", "feather",
+  "bird", "heart", "handshake", "brain", "lightbulb", "flask", "briefcase", "building", "network",
+];
+
+/** The name the picker gives an icon: the Skin's word for one it words, else the fixed one. */
+export const badgeLabel = (key: BadgeKey, badges: Labels["badges"]): string => (key in FIXED_BADGE_LABELS ? FIXED_BADGE_LABELS[key as FixedBadge] : badges[key as BadgeName]);
+
 /** The labels screens show for fixed sets of things, in this Skin's words. */
 export interface Labels {
   // Circles of impact are named by the Company model, not the Skin.

@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SKIN_ICONS } from "@/lib/skin-icons";
-import { BADGE_NAMES, DIE_FACES, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { BADGE_KEYS, BADGE_NAMES, DIE_FACES, FIXED_BADGE_LABELS, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
 import { readSkin } from "@/lib/skin-check";
 import { PLAIN, SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
@@ -413,8 +413,14 @@ eq(BADGE_NAMES.join(" "), "flag shield crown castle", "the badge icons a Skin na
 const badgeNames = (skin: Skin) => BADGE_NAMES.map((k) => `${k}=${skin.labels.badges[k]}`).join(" ");
 eq(badgeNames(DUNGEON), "flag=Banner shield=Shield crown=Crown castle=Castle", "the Dungeon's badge names");
 eq(badgeNames(PLAIN), "flag=Flag shield=Security crown=Award castle=Headquarters", "Plain's badge names: business ones");
+// The picker's whole list is one list: every icon a Skin words and every icon with a fixed name, once each.
+const fixedKeys = Object.keys(FIXED_BADGE_LABELS);
+eq([...BADGE_KEYS].sort().join(" "), [...BADGE_NAMES, ...fixedKeys].sort().join(" "), "the picker lists every badge icon a Skin words and every one with a fixed name, once");
+ok(new Set(BADGE_KEYS).size === BADGE_KEYS.length, "and no icon twice");
+const pickerNames = (skin: Skin) => BADGE_KEYS.map((k) => (k in FIXED_BADGE_LABELS ? FIXED_BADGE_LABELS[k as keyof typeof FIXED_BADGE_LABELS] : skin.labels.badges[k as keyof Skin["labels"]["badges"]]));
 for (const skin of SKINS) {
-  ok(new Set(BADGE_NAMES.map((k) => skin.labels.badges[k].toLowerCase())).size === BADGE_NAMES.length, `the ${skin.name} Skin names each badge differently, so the picker's choices tell apart`);
+  const names = pickerNames(skin).map((n) => n.toLowerCase());
+  ok(new Set(names).size === names.length, `the ${skin.name} Skin's picker names every icon differently, the ones it words and the fixed ones (accessible names of its radios)`);
 }
 {
   // A Skin gives all of them: the set, and each one, each named in words only and told apart.
@@ -435,6 +441,14 @@ for (const skin of SKINS) {
     '"labels.badges" of the Skin "Castle" gives more than one badge the name "Flag". Give each badge its own name.',
     "nor one that gives two badges the same name, in any case",
   );
+  // A badge named like one of the picker's fixed icons shows one choice twice in the picker (two radios, one accessible name).
+  const clash = (badges: Record<string, string>) => conformance({ ...CASTLE, labels: { ...CASTLE.labels, badges: { ...CASTLE.labels.badges, ...badges } } }).join("\n");
+  const clashes = (key: string, name: string) => `"labels.badges.${key}" of the Skin "Castle" is "${name}", which the picker already gives another icon. Give each badge its own name.`;
+  eq(clash({ crown: "Trophy" }), clashes("crown", "Trophy"), "nor one that names a badge like a fixed icon (Trophy)");
+  eq(clash({ flag: "star" }), clashes("flag", "star"), "in any case (star)");
+  eq(clash({ shield: " Key " }), clashes("shield", "Key"), "and around a space (Key)");
+  eq(clash({ castle: "Building", flag: "Org chart" }), [clashes("flag", "Org chart"), clashes("castle", "Building")].join("\n"), "and each one that does");
+  eq(clash({ castle: "Stronghold" }), "", "a name no icon has is fine");
 }
 
 /* ---------- The Skin in use is read when it's needed, so a switch reaches every screen ---------- */
