@@ -16,16 +16,16 @@ something with them.
 
 ## What you can do
 
-| Page | What it's for |
+| Page | What you get as a leader |
 |---|---|
-| **Party** | The whole Party at a glance, or one Guild: what needs you this week, Connect season readiness, the Party's strengths and blind spots, the strongest pairings, and a PDF of it all. |
-| **Crawlers** | A character sheet for each person: their ranked themes, how to lead and coach them, their growth path and Quest (growth goal), Duel (1:1) prep and private notes, and Connect prep. Email a person their own sheet in plain words. |
-| **Tactics** | Help for one leadership moment: who should take this work, a coaching conversation, feedback, friction between two people, a decision check, rolling out a change, a care check, welcoming someone new, and your own leadership. |
-| **Encounters** | Exercises the whole Party does together. **Boss Rooms (scenario voting)**: everyone votes privately on the strengths a common situation calls on, talks it through and votes again. **Battle kit (meetings)**: meeting exercises with a facilitator and suggested pairs. |
-| **Guilds** | Groups inside your Party, from your org chart or formed by you for an account, pod or project. Pick a Guild to focus the whole app on it. |
-| **Alliances** | Pairs whose strengths complement each other, with an email to introduce them and a log to check in on how it's going. |
-| **Handoff guide** | A guide to your Party for a new manager or a partner. It includes only people who agreed to share, and never your private notes. |
-| **Player's handbook** | How CliftonStrengths, Microsoft's leadership principles and the dungeon fit together, plus the glossary and version history. |
+| **Party** | Where to spend your week. What needs you now (Duels, notes, Quest check-ins, people to recognize), who is ready for Connect season, where the Party is strong and where it has blind spots, and which pairs work best together. Share it all as a PDF. |
+| **Crawlers** | How to lead each person as the individual they are: what they do best, how to lead, coach and recognize them, where they want to grow, and what to cover in your next Duel (1:1) and at Connect. Send them their own sheet in plain words, so you talk about it together. |
+| **Tactics** | A plan for the moment in front of you, built from each person's strengths: who should take a piece of work, how to coach or give feedback so it lands, how to settle friction between two people, how to check a decision, roll out a change, notice who needs care and welcome someone new, and how to grow as a leader yourself. |
+| **Encounters** | A shared language for how the Party works. In **Boss Rooms (scenario voting)** everyone votes privately on the strengths a common situation calls on, talks it through and votes again, so you learn what your work calls on, where the gaps are and who could lead, mentor or grow. The **Battle kit (meetings)** gives you ready-made meeting exercises with a facilitator and suggested pairs. |
+| **Guilds** | A way to lead each group on its own terms: an account, a pod, a project, or each of your leads' groups from your org chart. Pick a Guild and every page focuses on it. |
+| **Alliances** | People who make each other better: pairs whose strengths complement each other, an email to introduce them, and a log to check in on how it's going. |
+| **Handoff guide** | A clean handover. A new manager or a partner learns how to lead your Party, from the people who agreed to share, never from your private notes. |
+| **Player's handbook** | The reasoning behind every suggestion: how CliftonStrengths, Microsoft's leadership principles and the dungeon fit together, plus the glossary and version history. |
 
 [Every feature, in pictures](docs/features.md) walks through each of these pages in detail.
 
@@ -37,57 +37,60 @@ tag for two weeks after an update.
 The pictures below show an invented Party, not real people. For every feature, each with a picture,
 see [Every feature, in pictures](docs/features.md).
 
-### Party: what needs you this week
+### Party: know where to spend your week
 
-*This week* sorts what needs you into **Do now**, **This week** and **Keep growing**: upcoming Duels
-(1:1s), notes that are due, Quest check-ins, people to recognize and new Loot boxes from Gestalt.
-Further down are the Party's strengths wheel, its strongest pairings and its blind spots.
+*This week* tells you what needs you, sorted into **Do now**, **This week** and **Keep growing**:
+Duels (1:1s) to prepare for, notes to log, Quest check-ins, people to recognize and new suggestions
+from Gestalt. Further down, see where the Party is strong, where it has blind spots and which pairs
+bring out the best in each other.
 
 ![The Party page, with This week open: a Duel to prepare for tomorrow, Duels to log and people to recognize](docs/images/party.png)
 
-### Crawlers: a character sheet for each person
+### Crawlers: lead each person as they are
 
-The wheel shows all 34 themes, with the person's top ten lit up and colored by domain. Their
-signature themes sit beside it. The **Lead**, **Grow**, **Duel** and **Connect** tabs hold how to lead
-them, their growth path and Quest, your Duel (1:1) prep and notes, and Connect prep.
-The picture at the top of this page is one.
+Each person's character sheet shows what they naturally do best: all 34 themes on the wheel, their
+top ten lit up, and their signature themes beside it. The **Lead**, **Grow**, **Duel** and
+**Connect** tabs turn that into how to lead and coach them, where they want to grow, what to talk
+about in your next Duel (1:1) and how to prepare for Connect. The picture at the top of this page
+is one.
 
-### Tactics: who should take this work?
+### Tactics: give the work to the right person
 
-Describe the work or pick up to three things it needs. Mordecai suggests natural fits, a partner who
-covers the gaps and someone it would stretch, with a kickoff brief and an email to offer it to
-them. The other tabs cover coaching, feedback, friction, decisions, change, care checks, welcoming
-someone new and your own leadership.
+Describe the work, or pick up to three things it needs, and see who would do it naturally, a partner
+who covers the gaps, and someone it would stretch, with a kickoff brief and an email to offer it.
+The other tabs help with the rest of leading: coaching, feedback, friction, decisions, change, care
+checks, welcoming someone new and your own leadership.
 
 ![Tactics, Who should take this?, with three needs picked and three people suggested as natural fits](docs/images/tactics.png)
 
-### Alliances: pairs that complement each other
+### Alliances: pair people who make each other better
 
-Each suggestion says what each person brings, where they may pull apart, and which of their
-themes balance each other. **Introduce** writes the email; the **Alliance log** keeps track of
-partnerships you form.
+See which pairs complement each other, what each person brings, where they may pull apart and which
+of their themes balance each other. **Introduce** writes the email, and the **Alliance log** reminds
+you to check in on the partnerships you form.
 
 ![Alliances: suggested pairs with what each person brings and the possible friction, beside the dominant domains map and the Alliance log](docs/images/alliances.png)
 
-### Encounters: Boss Rooms
+### Encounters: learn what your work calls on
 
-After a few Boss Room Sessions, the **Bestiary** shows what your work calls on: the strengths the
-Party picked most, the split by domain, and how confident the numbers are. It shows totals only,
-never who voted what.
+After a few Boss Room Sessions, the **Bestiary** shows which strengths your Party's work calls on
+most and how sure you can be of it, so you know which gaps to close and whom to grow. It shows
+totals only, never who voted what.
 
 ![The Bestiary in Boss Rooms: points for each strength across four Sessions and the split by domain](docs/images/encounters.png)
 
-### Guilds: groups inside your Party
+### Guilds: lead each group on its own terms
 
-Take Guilds from your org chart, or form your own for an account, a pod or a project. Opening a
-Guild focuses the whole app on it.
+Take Guilds from your org chart, or form your own for an account, a pod or a project. Open a Guild
+and the whole app focuses on that group: its week, its strengths and its pairs.
 
 ![The Guilds page with one Guild of two Crawlers and its domain mix](docs/images/guilds.png)
 
-### Player's handbook: how it fits together
+### Player's handbook: see why it suggests what it does
 
-The campaign loop: know the Party, see how they lead, lead them, grow them, play as a Party and
-count every kind of impact. Below it are the leadership model, the glossary and the version history.
+The campaign loop shows how the pieces add up: know the Party, see how they lead, lead them, grow
+them, play as a Party and count every kind of impact. Below it are the leadership model, the
+glossary and the version history.
 
 ![The Player's handbook: the six steps of the campaign loop and how the rules stack](docs/images/handbook.png)
 
