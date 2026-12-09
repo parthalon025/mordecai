@@ -12,7 +12,8 @@ import { capitalize, listOf } from "@/lib/text";
 // Skin and, optionally, the company's own Skins (each checked by readSkin, as every built-in Skin is).
 // Every file is read through readCompanyFile, which lists every problem in plain words,
 // naming each part by its label (or its place when it has none), in the sentences the Skin check uses too
-// (file-problems.ts); a file with any problem gives no model. All file text is untrusted data, rendered as text.
+// (file-problems.ts). A file with any problem is never saved or kept; one with a problem outside its own Skins
+// gives no model at all. All file text is untrusted data, rendered as text.
 
 /** The format id. `<product>` stands in for the product's new name until it is chosen. */
 export const COMPANY_FORMAT = "<product>.company/1";
@@ -28,7 +29,18 @@ export interface CompanyFile {
   skins?: Skin[];
 }
 
-export type CompanyFileRead = { ok: true; file: CompanyFile; model: CompanyModel } | { ok: false; problems: string[] };
+export type CompanyFileRead =
+  | { ok: true; file: CompanyFile; model: CompanyModel }
+  | {
+      ok: false;
+      problems: string[];
+      /**
+       * Only when every problem is in the file's own Skins: the file without the Skins that have one, and its
+       * model. A Manager's app runs on it rather than lose the company's model to a Skin (an app update can
+       * make a company Skin out of date); it is never saved, nor kept as the last good copy.
+       */
+      withoutBrokenSkins?: { file: CompanyFile; model: CompanyModel };
+    };
 
 /**
  * What each part of the file may hold. Text fields are checked by Checker.shape; lists and parts are
@@ -211,8 +223,9 @@ const asShown = (name: string) => name.trim().toLowerCase();
 
 /**
  * The company's own Skins, each through the check every built-in Skin goes through (readSkin), and each
- * with an id and a name no other Skin has, as the built-in Skins' are; undefined when the file defines
- * none. Their problems go into `c`.
+ * with an id and a name no other Skin has, as the built-in Skins' are. Their problems go into `c`. Gives
+ * the Skins with no problem (leaving out any two that would still share an id or a name), or undefined
+ * when the file defines none.
  */
 function checkSkins(c: Checker, raw: Obj): Skin[] | undefined {
   const listed = c.list(raw, "skins", "the company file", false);
@@ -235,10 +248,16 @@ function checkSkins(c: Checker, raw: Obj): Skin[] | undefined {
   for (const s of own) if (typeof s.name === "string" && s.name.trim()) byName.set(asShown(s.name), [...(byName.get(asShown(s.name)) ?? []), s]);
   for (const same of byName.values())
     if (same.length > 1) c.add(`The name "${String(same[0]!.name)}" is used by more than one Skin: ${listOf(same.map((s) => `"${String(s.id ?? "")}"`))}. Give each its own name.`);
-  return raw.skins === undefined ? undefined : skins;
+  const shared = (key: (s: Skin) => string) => new Set(skins.map(key).filter((k, i, all) => all.indexOf(k) !== i));
+  const ids = shared((s) => s.id);
+  const names = shared((s) => asShown(s.name));
+  return raw.skins === undefined ? undefined : skins.filter((s) => !ids.has(s.id) && !names.has(asShown(s.name)));
 }
 
-/** Reads a company file (its JSON text, or the parsed value) and lists every problem in plain words. */
+/**
+ * Reads a company file (its JSON text, or the parsed value) and lists every problem in plain words. When
+ * every problem is in the file's own Skins, it also gives the file without them (`withoutBrokenSkins`).
+ */
 export function readCompanyFile(raw: unknown): CompanyFileRead {
   if (typeof raw === "string") {
     try {
@@ -269,9 +288,13 @@ export function readCompanyFile(raw: unknown): CompanyFileRead {
   if (raw.model === undefined) c.add('The company file is missing "model".');
   else if (!isObj(raw.model)) c.add('"model" of the company file should be a JSON object.');
   else checkModel(c, raw.model);
-  const own = checkSkins(c, raw);
-  if (c.problems.length) return { ok: false, problems: c.problems };
+  // The file's own Skins are checked apart, listed last: a problem in them alone still leaves the model.
+  const inSkins = new Checker();
+  const own = checkSkins(inSkins, raw);
+  const problems = [...c.problems, ...inSkins.problems];
+  if (c.problems.length) return { ok: false, problems };
   // The company's Skins as read: copies, all data, so nothing else in the file's object reaches the Skin in use.
   const file = (own ? { ...raw, skins: own } : raw) as unknown as CompanyFile;
-  return { ok: true, file, model: companyModel(file.model) };
+  const read = { file, model: companyModel(file.model) };
+  return problems.length ? { ok: false, problems, withoutBrokenSkins: read } : { ok: true, ...read };
 }

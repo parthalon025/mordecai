@@ -421,4 +421,72 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   runOnSkin(START_SKIN);
 }
 
+/* ---------- An app update that makes a company Skin out of date leaves the Skin out, never the model ---------- */
+// A term, label or colour token the app adds, or a built-in Skin with a company Skin's id or name, makes that
+// Skin a problem in SharePoint's copy and the last good copy alike. The Managers keep their company's model:
+// the Skin is left out of the choices with its problem listed, and they are on the default Skin, or Plain.
+{
+  const HARBOR = harborSkin(PLAIN);
+  const MS_LABELS = labels(MICROSOFT_FILE);
+  const outdated = structuredClone(HARBOR);
+  delete (outdated.words as Record<string, unknown>).party; // as if the app had added the term since the file was written
+  const withSkin = (skin: unknown, over: Record<string, unknown> = {}) => text({ ...structuredClone(MICROSOFT_FILE), allowedSkins: ["dungeon", "harbor"], skins: [skin], ...over });
+  const harborChosen = { [SETTINGS]: { introCompleted: "2026-10-01", company: LOCATION, skin: "harbor" } };
+  const lacking = 'The Skin "Harbor" is missing "words.party".';
+  const describe = (r: Awaited<ReturnType<typeof loadCompany>>) =>
+    r.status === "ready" ? `${r.from}; ${labels({ model: { principles: r.model.principles } })}; ${r.skins.map((x) => x.name).join(", ")}; on ${r.skin.name}; ${r.problems.join(" / ")}` : `${r.status}: ${r.problems.join(" / ")}`;
+
+  // SharePoint's copy and the last good copy carry the same Skin, now out of date.
+  const { drive } = manager({ [`${SITE}|${PATH}`]: withSkin(outdated) }, { ...harborChosen, [LAST_GOOD_PATH]: withSkin(outdated) });
+  const r = await loadCompany();
+  ok(describe(r) === `SharePoint; ${MS_LABELS}; Dungeon, Plain; on Dungeon; ${lacking}`, `the model stays, the Skin is left out and listed, and the Manager is on the default (got ${describe(r)})`);
+  ok(COMPANY_MODEL.principles.map((p) => p.label).join(" | ") === MS_LABELS && activeSkin().name === "Dungeon", "the app runs on the company's model, on the default Skin");
+  ok(drive.files.get(LAST_GOOD_PATH) === withSkin(outdated), "the last good copy is untouched");
+  ok(JSON.parse(drive.files.get(SETTINGS)!).skin === "harbor", "the Manager's choice is kept, for when the Company admin brings the Skin up to date");
+
+  // SharePoint down: the last good copy alone does the same.
+  const offline = manager({}, { ...harborChosen, [LAST_GOOD_PATH]: withSkin(outdated) });
+  offline.sp.down = true;
+  const r2 = await loadCompany();
+  ok(describe(r2) === `last good copy; ${MS_LABELS}; Dungeon, Plain; on Dungeon; ${lacking}`, `SharePoint down: the last good copy runs without the Skin (got ${describe(r2)})`);
+
+  // The out-of-date Skin was the default: the Manager is on Plain.
+  manager({ [`${SITE}|${PATH}`]: withSkin(outdated, { allowedSkins: ["harbor"], defaultSkin: "harbor" }) });
+  const r3 = await loadCompany();
+  ok(describe(r3) === `SharePoint; ${MS_LABELS}; Plain; on Plain; ${lacking}`, `the default Skin left out: the Manager is on Plain (got ${describe(r3)})`);
+
+  // A release adds a built-in Skin with the company Skin's id: the company's Skin is left out, never the model.
+  const clash = { ...structuredClone(HARBOR), id: PLAIN.id };
+  manager({ [`${SITE}|${PATH}`]: withSkin(clash) }, { [LAST_GOOD_PATH]: withSkin(clash) });
+  const r4 = await loadCompany();
+  ok(
+    describe(r4) === `SharePoint; ${MS_LABELS}; Dungeon, Plain; on Dungeon; The Skin "Harbor" has the id "${PLAIN.id}", which a Skin built into the app already has. Give it its own id.`,
+    `a company Skin whose id a built-in Skin now has is left out (got ${describe(r4)})`,
+  );
+
+  // Two of the file's Skins with one name: the picker couldn't tell them apart, so neither is on offer.
+  manager({ [`${SITE}|${PATH}`]: withSkin(HARBOR, { allowedSkins: ["dungeon", "harbor", "harbor-2"], skins: [HARBOR, { ...structuredClone(HARBOR), id: "harbor-2" }] }) });
+  const twins = await loadCompany();
+  ok(
+    describe(twins) === `SharePoint; ${MS_LABELS}; Dungeon, Plain; on Dungeon; The name "Harbor" is used by more than one Skin: "harbor" and "harbor-2". Give each its own name.`,
+    `two Skins with one name are both left out (got ${describe(twins)})`,
+  );
+
+  // A file whose only problem is a Skin, and no last good copy yet: the Managers start on its model without the
+  // Skin, and the file is never kept as the last good copy.
+  const first = manager({ [`${SITE}|${PATH}`]: withSkin(outdated) });
+  const r5 = await loadCompany();
+  ok(describe(r5) === `SharePoint; ${MS_LABELS}; Dungeon, Plain; on Dungeon; ${lacking}`, `a first run on a file whose only problem is a Skin (got ${describe(r5)})`);
+  ok(!first.drive.files.has(LAST_GOOD_PATH), "nothing is kept as a last good copy");
+
+  // A problem in the model still gives no model: the setup screen, every problem listed.
+  manager({ [`${SITE}|${PATH}`]: withSkin(outdated, { format: "acme.company/1" }) });
+  const r6 = await loadCompany();
+  ok(
+    describe(r6) === `setup: The company file's "format" is "acme.company/1". It should be "<product>.company/1". / ${lacking}`,
+    `a file with a problem outside its Skins still gives no model (got ${describe(r6)})`,
+  );
+  runOnSkin(START_SKIN);
+}
+
 done("company-store");

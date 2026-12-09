@@ -46,7 +46,7 @@ const RELEASE_TEXT: Release[] = [
     items: [
       {
         title: "Company Skins",
-        text: "A company file can carry its own Skins, in the same shape as the ones built into {product}: a word for every term, the labels, a look from the allowed colours and icons, and optional extras. {product} checks each one whenever it reads the file and lists every problem in plain words; a file with a problem never replaces the last good copy. Once the company file allows one, it's in the Skin picker, and your choice of it is kept in your settings.",
+        text: "A company file can carry its own Skins, in the same shape as the ones built into {product}: a word for every term, the labels, a look from the allowed colours and icons, and optional extras. {product} checks each one whenever it reads the file and lists every problem in plain words: a file with a problem never replaces the last good copy, and a Skin with a problem is left out of the picker, so it never keeps your company's model from you. Once the company file allows one, it's in the Skin picker, and your choice of it is kept in your settings.",
         to: "/company",
       },
     ],

@@ -482,7 +482,7 @@ for (const version of ["1.10.0", "1.11.0"]) {
 ok(RELEASES[0]!.version === "1.11.0", "1.11.0 is the newest release");
 eq(
   releaseText(PLAIN, "1.11.0"),
-  "Your company's own Skins Your company can give Leader's Playbook Skins of its own, which you pick like any other. Company Skins A company file can carry its own Skins, in the same shape as the ones built into Leader's Playbook: a word for every term, the labels, a look from the allowed colours and icons, and optional extras. Leader's Playbook checks each one whenever it reads the file and lists every problem in plain words; a file with a problem never replaces the last good copy. Once the company file allows one, it's in the Skin picker, and your choice of it is kept in your settings.",
+  "Your company's own Skins Your company can give Leader's Playbook Skins of its own, which you pick like any other. Company Skins A company file can carry its own Skins, in the same shape as the ones built into Leader's Playbook: a word for every term, the labels, a look from the allowed colours and icons, and optional extras. Leader's Playbook checks each one whenever it reads the file and lists every problem in plain words: a file with a problem never replaces the last good copy, and a Skin with a problem is left out of the picker, so it never keeps your company's model from you. Once the company file allows one, it's in the Skin picker, and your choice of it is kept in your settings.",
   "1.11.0 in Plain",
 );
 // Released history doesn't change: 1.8.0's note on the app's name, as it shipped.
