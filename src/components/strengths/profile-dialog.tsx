@@ -1,3 +1,4 @@
+import { namesMatch } from "@/lib/names";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -125,7 +126,7 @@ export function ProfileForm({
   });
   const { guild } = useScope();
   const guildChanges = useGuildChanges();
-  const exactPick = matches.data?.some((m) => m.displayName.toLowerCase() === name.trim().toLowerCase());
+  const exactPick = matches.data?.some((m) => namesMatch(m.displayName, name));
   const ctx = { people: roster.data?.people ?? [], guild, busy: upsert.isPending || reading };
   const view = intakeView(draft, ctx);
   const { pasted, themes, dominant, typed, existing, canSave } = view;

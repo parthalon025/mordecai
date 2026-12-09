@@ -17,6 +17,7 @@ export function useMe() {
 export function useDirectoryPeople(names: string[]) {
   const results = useQueries({
     queries: names.map((name) => ({
+    // name-ok: a cache key for a directory search, not a match against the roster
       queryKey: ["dir", "person", name.toLowerCase()],
       queryFn: () => resolvePerson(name),
       ...DIRECTORY,

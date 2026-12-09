@@ -1,3 +1,4 @@
+import { nameKey } from "@/lib/names";
 import { mutateJson, readJson } from "@/lib/drive";
 import type { CircleId, PathId } from "@/lib/paths";
 
@@ -60,7 +61,7 @@ const LEVELS: ReadinessLevel[] = ["new", "struggling", "capable", "ready"];
 /** Any saved circle id is kept, even one the current Company model doesn't have, so a model change loses nothing. */
 const isCircle = (id: unknown): id is CircleId => typeof id === "string" && !!id.trim() && id.length <= 40;
 const PATH_OK: PathId[] = ["specialist", "lead", "guide", "crossroads"];
-const key = (name: string) => name.trim().toLowerCase();
+const key = nameKey;
 
 export function newId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;

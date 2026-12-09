@@ -1,3 +1,4 @@
+import { nameKey } from "@/lib/names";
 import { mutateJson, readJson } from "@/lib/drive";
 import { parseFocusSetting } from "@/lib/focus-mode";
 import { parseBossSettings, type BossSettings } from "@/lib/boss-store";
@@ -22,7 +23,7 @@ interface InsightsFile {
 }
 
 const EMPTY: InsightsFile = { version: 1, people: {} };
-const key = (name: string) => name.trim().toLowerCase();
+const key = nameKey;
 
 function normalize(raw: unknown): InsightsFile {
   const o = raw as Partial<InsightsFile> | null;
