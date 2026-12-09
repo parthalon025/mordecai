@@ -1,5 +1,5 @@
 ---
-status: proposed (spec #6, from recommendations the owner hasn't confirmed yet)
+status: accepted (owner, 2026-12-08; spec #6, shipped in 1.9.0 to 1.11.0)
 ---
 
 # Company models and Skins are data, chosen per company
