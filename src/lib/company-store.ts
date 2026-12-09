@@ -174,9 +174,14 @@ export async function saveCompanyFile(location: CompanyLocation, draft: unknown)
   return { saved: false, problems: [`${productName()} couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.`] };
 }
 
-/** The Skins a company's Managers may pick from: its allowed Skins the app knows, in order, and the plain Skin. */
+/**
+ * The Skins a company's Managers may pick from: its allowed Skins, in order, each one built into the app or
+ * one the file defines (its `skins`, checked when the file was read), and the plain Skin. An allowed id with
+ * neither is never offered.
+ */
 export function skinChoices(file: CompanyFile): Skin[] {
-  const allowed = file.allowedSkins.map(builtInSkin).filter((s): s is Skin => !!s);
+  const skin = (id: string) => builtInSkin(id) ?? file.skins?.find((s) => s.id === id);
+  const allowed = file.allowedSkins.map(skin).filter((s): s is Skin => !!s);
   return allowed.includes(PLAIN) ? allowed : [...allowed, PLAIN];
 }
 

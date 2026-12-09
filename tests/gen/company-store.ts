@@ -15,6 +15,7 @@ import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import { activeSkin, runOnSkin, word } from "@/lib/skin";
 import { SKINS, START_SKIN, PLAIN } from "@/lib/skins";
+import { HARBOR_PRIMARY, harborSkin } from "../fixtures/company/harbor-skin.mjs";
 import { done, ok } from "./lib/shapes";
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
@@ -349,6 +350,74 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
     const reload = await loadCompany();
     ok(reload.status === "ready" && reload.skin === skin && activeSkin() === skin, `a reload starts on ${skin.name}`);
   }
+  runOnSkin(START_SKIN);
+}
+
+/* ---------- A company's own Skin: offered, picked and kept like a built-in one ---------- */
+{
+  const HARBOR = harborSkin(PLAIN);
+  const withHarbor = (over: Record<string, unknown> = {}) => ({ ...structuredClone(MICROSOFT_FILE), allowedSkins: ["dungeon", "harbor"], skins: [HARBOR], ...over });
+  const names = (r: Awaited<ReturnType<typeof loadCompany>>) => (r.status === "ready" ? r.skins.map((s) => s.name).join(", ") : r.status);
+  const skinOf = (r: Awaited<ReturnType<typeof loadCompany>>) => (r.status === "ready" ? r.skin.name : r.status);
+
+  // Microsoft's file with Harbor allowed: a new Manager starts on the default, and Harbor is on offer between the built-in ones.
+  const { drive, sp } = manager({ [`${SITE}|${PATH}`]: text(withHarbor()) });
+  const r = await loadCompany();
+  ok(names(r) === "Dungeon, Harbor, Plain", `the company's own Skin is on offer in the file's order (got ${names(r)})`);
+  ok(skinOf(r) === "Dungeon", `a new Manager starts on the default, Dungeon (got ${skinOf(r)})`);
+  if (r.status !== "ready") throw new Error("not ready");
+
+  // The Manager picks Harbor: kept by its id in the settings file, and the app runs on its words and look at once.
+  ok((await chooseSkin(r.file, "harbor"))?.name === "Harbor", "the Manager picks Harbor");
+  ok(JSON.parse(drive.files.get(SETTINGS)!).skin === "harbor", `the choice is in the settings file (got ${JSON.parse(drive.files.get(SETTINGS)!).skin})`);
+  ok(activeSkin().name === "Harbor" && word("party") === "Crew" && word("guild", { many: true }) === "Fleets", `every word is Harbor's (got ${word("party")}, ${word("guild", { many: true })})`);
+  ok(activeSkin().look.scheme === "dark" && activeSkin().look.tokens.primary === HARBOR_PRIMARY, "and so is the look");
+
+  // A reload keeps it, from SharePoint and from the last good copy alike.
+  runOnSkin(START_SKIN);
+  const again = await loadCompany();
+  ok(skinOf(again) === "Harbor" && activeSkin().name === "Harbor", `a reload starts on Harbor (got ${skinOf(again)})`);
+  ok(drive.files.get(LAST_GOOD_PATH) === text(withHarbor()), "the last good copy holds the company's Skin");
+  sp.down = true;
+  runOnSkin(START_SKIN);
+  const offline = await loadCompany();
+  ok(offline.status === "ready" && offline.from === "last good copy" && skinOf(offline) === "Harbor" && word("party") === "Crew", `SharePoint down: the last good copy still starts on Harbor (got ${skinOf(offline)})`);
+  sp.down = false;
+
+  // A company Skin with a problem never replaces the last good copy: the Manager stays on Harbor as it was, and the problem is listed.
+  const bad = structuredClone(HARBOR);
+  bad.look.tokens.primary = "url(https://evil.example/x.png)";
+  bad.words.party.one = "<b>Crew</b>";
+  setSharePointAdapter(createMemorySharePoint({ [`${SITE}|${PATH}`]: text(withHarbor({ skins: [bad] })) }));
+  runOnSkin(START_SKIN);
+  const broken = await loadCompany();
+  ok(broken.status === "ready" && broken.from === "last good copy", `a file whose Skin has problems: the app runs on the last good copy (got ${broken.status === "ready" ? broken.from : broken.status})`);
+  ok(drive.files.get(LAST_GOOD_PATH) === text(withHarbor()), "the last good copy is untouched");
+  ok(
+    broken.status === "ready" &&
+      broken.problems.join(" / ") ===
+        [
+          '"words.party.one" of the Skin "Harbor" has markup in it. A Skin\'s text is words only: no links, markup or code.',
+          '"look.tokens.primary" of the Skin "Harbor" isn\'t an oklch colour like oklch(0.62 0.13 230): lightness 0 to 1 (or 0% to 100%), chroma 0 to 0.5, hue 0 to 360, and an opacity after a slash if it needs one.',
+        ].join(" / "),
+    `its problems are listed in plain words (got ${broken.status === "ready" ? broken.problems.join(" / ") : broken.status})`,
+  );
+  ok(activeSkin().name === "Harbor" && word("party") === "Crew" && activeSkin().look.tokens.primary === HARBOR_PRIMARY, "and the Manager is on the good copy's Harbor");
+
+  // The company stops allowing Harbor, or stops defining it: the Manager falls back to the default; their choice is kept.
+  setSharePointAdapter(createMemorySharePoint({ [`${SITE}|${PATH}`]: text(withHarbor({ allowedSkins: ["dungeon"] })) }));
+  const notAllowed = await loadCompany();
+  ok(names(notAllowed) === "Dungeon, Plain" && skinOf(notAllowed) === "Dungeon", `a company Skin the file defines but doesn't allow isn't on offer (got ${names(notAllowed)}; ${skinOf(notAllowed)})`);
+  ok(notAllowed.status === "ready" && (await chooseSkin(notAllowed.file, "harbor")) === null, "nor can it be picked");
+  setSharePointAdapter(createMemorySharePoint({ [`${SITE}|${PATH}`]: text(withHarbor({ skins: undefined })) }));
+  const undefinedSkin = await loadCompany();
+  ok(names(undefinedSkin) === "Dungeon, Plain" && skinOf(undefinedSkin) === "Dungeon", `a Skin the file allows but no longer defines isn't on offer (got ${names(undefinedSkin)}; ${skinOf(undefinedSkin)})`);
+  ok(JSON.parse(drive.files.get(SETTINGS)!).skin === "harbor", "the Manager's saved choice is kept in the settings file");
+
+  // Harbor as the company's default: a new Manager starts on it.
+  manager({ [`${SITE}|${PATH}`]: text(withHarbor({ defaultSkin: "harbor" })) });
+  const harborDefault = await loadCompany();
+  ok(skinOf(harborDefault) === "Harbor" && activeSkin().name === "Harbor", `a company whose default is its own Skin starts a new Manager on it (got ${skinOf(harborDefault)})`);
   runOnSkin(START_SKIN);
 }
 
