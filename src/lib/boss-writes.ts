@@ -19,7 +19,7 @@ export const connectorLists: SharedLists = { deleteItems: deleteListItems, addRo
 
 /** Forms response numbers the manager should delete in Forms, for these Sessions. */
 export function formsResponsesToDelete(sessions: Session[]): number[] {
-  return [...new Set(sessions.filter((s) => s.source !== "list").flatMap((s) => [...s.loadouts.map((l) => Number(l.ref)), ...s.held.map((h) => Number(h.ref))]).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b);
+  return [...new Set(sessions.filter((s) => s.source !== "list").flatMap((s) => [...s.loadouts.map((l) => Number(l.ref)), ...s.held.map((h) => Number(h.ref)), ...(s.anonymousRefs ?? []).map(Number)]).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b);
 }
 
 /**

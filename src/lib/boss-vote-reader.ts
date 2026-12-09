@@ -27,8 +27,10 @@ function canRead(session: Session | undefined, hasSource: boolean, directoryRead
 export function recount(s: Session, responses: RawResponse[], members: string[], manager: string): Session {
   // Voters saw shuffled letters: map each displayed letter back to its approach.
   const relabel = (a: RawResponse["most"]) => (a ? (s.approachOrder[APPROACH_IDS.indexOf(a)] ?? a) : null);
+  // A response of someone who has left is never read by name again (Remove kept its vote as an anonymous total, ADR 0013).
+  const anonymous = new Set(s.anonymousRefs ?? []);
   const inRange = responses
-    .filter((r) => r.source !== "forms" || (Number(r.ref) > s.startRef && Number(r.ref) <= s.cursor))
+    .filter((r) => !anonymous.has(r.ref) && (r.source !== "forms" || (Number(r.ref) > s.startRef && Number(r.ref) <= s.cursor)))
     .map((r) => ({ ...r, most: relabel(r.most), least: relabel(r.least) }));
   const { votes, debrief } = splitDebrief(s, inRange, members);
   const a = assignResponses({ windows: s.windows, members, manager, revealedAt: s.revealedAt, assign: s.overrides.assign, ignore: s.overrides.ignore }, votes);

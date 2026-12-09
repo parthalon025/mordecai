@@ -112,6 +112,11 @@ export function removeMatchupsOf(names: readonly string[]): Promise<void> {
   }));
 }
 
+/** Change every saved Session in one write (Remove makes a leaver's votes anonymous this way). Each Session goes through `change`; one it returns as it was is written as it was. */
+export function rewriteSessions(change: (s: Session) => Session): Promise<void> {
+  return mutateJson<SessionsFile>(SESSIONS_PATH, EMPTY_SESSIONS, (cur) => ({ ...obj(cur), version: 1, sessions: (arr(obj(cur).sessions) as Session[]).map((s) => (s && typeof s === "object" ? change(s) : s)) }));
+}
+
 /** Delete saved why text for some Sessions, or all; reason tags stay. */
 export function deleteWhyText(ids: string[] | "all"): Promise<void> {
   return mutateJson<SessionsFile>(SESSIONS_PATH, EMPTY_SESSIONS, (cur) => ({ version: 1, sessions: deleteWhyIn(arr(obj(cur).sessions) as Session[], ids) }));

@@ -83,6 +83,15 @@ export function withoutWhyText(s: Session): Session {
   return rest;
 }
 
+/** Delete the saved why text of some responses (a Crawler who left, ADR 0013); their reason tags stay. */
+export function withoutWhyOf(s: Session, refs: readonly string[]): Session {
+  if (!s.whyText || !refs.some((r) => r in s.whyText!)) return s;
+  const kept = Object.fromEntries(Object.entries(s.whyText).filter(([ref]) => !refs.includes(ref)));
+  const { whyText: _w, ...rest } = s;
+  void _w;
+  return Object.keys(kept).length ? { ...rest, whyText: kept } : rest;
+}
+
 /** Delete saved why text for some Sessions, or all; tags stay. Deleting a Session deletes its text with it. */
 export function deleteWhyIn(list: Session[], ids: string[] | "all"): Session[] {
   return list.map((s) => (ids === "all" || ids.includes(s.id) ? withoutWhyText(s) : s));

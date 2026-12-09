@@ -4,6 +4,8 @@ import { newId } from "@/lib/boss-store";
 import { derive } from "@/lib/boss-capture";
 import { MERGE, validate, type RaidTree, type TreeCounteraction } from "@/lib/raid-tree";
 import { fromSkin, labelWord, midWord } from "@/lib/skin";
+import { nameKey } from "@/lib/names";
+import { withoutWhyOf } from "@/lib/boss-why";
 
 // The session state machine: pure steps from one status to the next.
 
@@ -235,4 +237,65 @@ function startTreeCounter(s: Session, tree: RaidTree, rerun: boolean, at: string
     { id, turn, type: "counter" as const, chosen: null, tieBreak: false, reaction: r.id, version, injects: [] },
   ];
   return goTo({ ...s, moves, currentMove: id, revealedAt: "" }, "read", at);
+}
+
+/* ---------- A Crawler who leaves (ADR 0013) ---------- */
+
+/** Who Remove takes out of the Boss Rooms file: roster names, and the sign-in addresses their votes carry (any case). */
+export interface Leavers {
+  names: readonly string[];
+  mails?: readonly string[];
+}
+
+const lower = (x: string) => x.trim().toLowerCase();
+
+function isLeaver(who: Leavers) {
+  const names = new Set(who.names.map(nameKey).filter(Boolean));
+  const mails = new Set((who.mails ?? []).map(lower).filter(Boolean));
+  return { name: (n: unknown) => typeof n === "string" && names.has(nameKey(n)), mail: (m: unknown) => typeof m === "string" && mails.has(lower(m)) };
+}
+
+/**
+ * What one Session holds of the leavers: votes (counted, held and debrief answers, found by sign-in address) and their place in the frozen
+ * group, which holds display names and so is read by name or by address.
+ */
+export function sessionFootprint(s: Session, who: Leavers): { votes: number; listed: number } {
+  const is = isLeaver(who);
+  return {
+    listed: (s.group?.members ?? []).filter((m) => is.name(m) || is.mail(m)).length,
+    votes: (s.loadouts ?? []).filter((l) => !l.flags?.left && is.mail(l.voter)).length + (s.held ?? []).filter((h) => is.mail(h.voter)).length + (s.debrief ?? []).filter((d) => is.mail(d.voter)).length,
+  };
+}
+
+/**
+ * The Session after the leavers are gone from it: their counted votes stay as anonymous totals (flagged `left`, voter a label that means
+ * one leaver in this Session only, so their Vote 1 and Vote 2 still pair and two leavers still count as two); their held responses,
+ * debrief answers and why text are deleted (the reason tags stay); they leave the frozen group. Response numbers are remembered as numbers
+ * only, so a recount never reads them by name again. The same Session comes back when it held nothing of theirs.
+ */
+export function forgetPeople(s: Session, who: Leavers): Session {
+  const f = sessionFootprint(s, who);
+  if (!f.votes && !f.listed) return s;
+  const is = isLeaver(who);
+  const labels = new Map<string, string>();
+  let top = (s.loadouts ?? []).reduce((n, l) => (l.flags?.left ? Math.max(n, Number(/^left:(\d+)$/.exec(l.voter)?.[1] ?? 0)) : n), 0);
+  const label = (voter: string) => {
+    const v = lower(voter);
+    if (!labels.has(v)) labels.set(v, `left:${++top}`);
+    return labels.get(v)!;
+  };
+  const mine = (s.loadouts ?? []).filter((l) => !l.flags?.left && is.mail(l.voter));
+  const loadouts = (s.loadouts ?? []).map((l) => (mine.includes(l) ? { ...l, voter: label(l.voter), flags: { ...l.flags, left: true } } : l));
+  const gone = [...mine.map((l) => l.ref), ...(s.held ?? []).filter((h) => is.mail(h.voter)).map((h) => h.ref), ...(s.debrief ?? []).filter((d) => is.mail(d.voter)).map((d) => d.ref)];
+  return withoutWhyOf(
+    {
+      ...s,
+      loadouts,
+      held: (s.held ?? []).filter((h) => !is.mail(h.voter)),
+      ...(s.debrief ? { debrief: s.debrief.filter((d) => !is.mail(d.voter)) } : {}),
+      anonymousRefs: [...new Set([...(s.anonymousRefs ?? []), ...gone])],
+      ...(s.group ? { group: { ...s.group, members: s.group.members.filter((m) => !is.name(m) && !is.mail(m)) } } : {}),
+    },
+    gone,
+  );
 }

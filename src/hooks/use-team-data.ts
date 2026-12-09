@@ -5,7 +5,7 @@ import { fetchRoster } from "@/lib/roster";
 import { fetchPlans, type DevelopmentPlan } from "@/lib/development";
 import { fetchNotes } from "@/lib/manager-notes";
 import { partyWrites } from "@/lib/party-data";
-import { planRemoval, runRemoval } from "@/lib/close-out";
+import { planRemoval, runRemoval, type Leavers } from "@/lib/close-out";
 import { fetchInsights, fetchTeamSettings, saveInsights, saveTeamSettings, type PersonInsights, type TeamSettings } from "@/lib/insights-store";
 
 export const INSIGHTS_KEY = ["report-insights"] as const;
@@ -127,8 +127,8 @@ export function useRefreshTeamData() {
 }
 
 /** What Remove would take for this Crawler, counted from a fresh read of the files each time the dialog opens. */
-export function useRemovalPlan(name: string, enabled: boolean) {
-  return useQuery({ queryKey: ["removal-plan", name], queryFn: () => planRemoval({ names: [name] }), enabled, gcTime: 0, staleTime: 0 });
+export function useRemovalPlan(who: Leavers, enabled: boolean) {
+  return useQuery({ queryKey: ["removal-plan", who.names, who.mails], queryFn: () => planRemoval(who), enabled, gcTime: 0, staleTime: 0 });
 }
 
 export function useRosterChanges() {
@@ -138,7 +138,7 @@ export function useRosterChanges() {
     upsert: useMutation({ mutationFn: partyWrites.upsertProfile, onSuccess: done }),
     /** Remove (ADR 0013): resolves with every file's result, also when one failed; every file it may have changed is read again. */
     remove: useMutation({
-      mutationFn: (name: string) => runRemoval({ names: [name] }),
+      mutationFn: (who: Leavers) => runRemoval(who),
       onSettled: () => {
         void done();
         for (const queryKey of [PLANS_KEY, INSIGHTS_KEY, NOTES_KEY, ["guilds"], ["gestalt-loot"], ["boss-sessions"], ["removal-plan"]]) void qc.invalidateQueries({ queryKey });
