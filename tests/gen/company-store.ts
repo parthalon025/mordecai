@@ -444,6 +444,16 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
     ok(isCampaignQuest(voyage) && isCampaignQuest(tour), `on ${activeSkin().name}, the quests started on Harbor and on Tide are both campaigns' (${voyage}; ${tour})`);
   }
   ok(!isCampaignQuest("90-day sprint: Lead the review"), "a quest named like no Skin's campaign isn't one");
+  // A Skin the app no longer knows (removed from the file, or left out after an app update) still started a campaign:
+  // the quest is "90-day <its word>: <a path>", with a path name a known Skin gives (#45).
+  const gone = `90-day expedition: ${pathName(PATHS[0]!)}`;
+  ok(isCampaignQuest(gone), `a quest from a Skin the app no longer knows is still a campaign's (${gone})`);
+  ok(!isCampaignQuest(`Expedition: ${pathName(PATHS[0]!)}`) && !isCampaignQuest(`90-day expedition: ${pathName(PATHS[0]!)} and more`), "only the campaign's own shape counts");
+  // That Skin may have renamed the path too: then the approach, whose floor headings never follow the Skin, says so.
+  const renamed = "90-day expedition: Lone wolf (deepen senior-IC leadership)";
+  const approach = "Floor 1 · Days 1–30 · Establish a baseline\n- Pick one important live outcome.";
+  ok(isCampaignQuest(renamed, approach), `a quest from a gone Skin that renamed its paths is a campaign's by its approach (${renamed})`);
+  ok(!isCampaignQuest(renamed) && !isCampaignQuest(renamed, "Floor 2 · Days 31–60 · elsewhere"), "without the first floor's heading, an unknown path name isn't a campaign's");
   runOnSkin(START_SKIN);
 }
 

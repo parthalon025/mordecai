@@ -161,7 +161,7 @@ export function PathCard({ person }: { person: Person }) {
               <h3 className="font-mono text-xs font-semibold tracking-[0.2em] text-primary uppercase">{`${campaignName()} · three floors`}</h3>
               {active ? (
                 <span className="text-xs text-muted-foreground">
-                  {isCampaignQuest(active.goal) ? fill`This {campaign} is ${first}'s {quest}. ` : fill`${first} already has {quest:a}. Finish it first, or fold this into it. `}
+                  {isCampaignQuest(active.goal, active.approach) ? fill`This {campaign} is ${first}'s {quest}. ` : fill`${first} already has {quest:a}. Finish it first, or fold this into it. `}
                   <button type="button" className="text-primary underline-offset-4 hover:underline" onClick={() => jump("aim-heading")}>
                     {fill("Open their {quest}")}
                   </button>
