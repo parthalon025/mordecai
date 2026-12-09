@@ -21,11 +21,30 @@ export const BRIEF_FILES: Record<string, string> = {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Replaces each name (whole words, any case) with "[person]". */
+// A name is a whole word: not inside a longer word, and not one half of a hyphenated word ("third-party").
+const WORD = "\\p{L}\\p{N}";
+const BEFORE = `(?<![${WORD}]|[${WORD}]-)`;
+const AFTER = `(?![${WORD}]|-[${WORD}])`;
+
+/**
+ * Replaces each name with "[person]": a full name in any case and spacing, and the first name of a name of two words or more, as written
+ * or in capitals, so "Avery asked twice" goes when "Avery Brooks" is on the list while the ordinary word "will" stays for a "Will". Whole words only.
+ */
 export function removeNames(text: string, names: string[]): string {
-  const list = [...new Set(names.map((n) => n.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
-  if (!list.length) return text;
-  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${list.map(escape).join("|")})(?![\\p{L}\\p{N}])`, "giu"), "[person]");
+  const full = new Set<string>();
+  const firsts = new Set<string>();
+  for (const n of names) {
+    const tokens = n.trim().split(/\s+/).filter(Boolean);
+    if (!tokens.length) continue;
+    full.add(tokens.map(escape).join("\\s+"));
+    if (tokens.length > 1 && [...tokens[0]!].length >= 2) for (const f of new Set([tokens[0]!, tokens[0]!.toLocaleUpperCase()])) firsts.add(escape(f));
+  }
+  const replace = (t: string, set: Set<string>, flags: string) => {
+    if (!set.size) return t;
+    const list = [...set].sort((a, b) => b.length - a.length);
+    return t.replace(new RegExp(`${BEFORE}(?:${list.join("|")})${AFTER}`, `${flags}gu`), "[person]");
+  };
+  return replace(replace(text, full, "i"), firsts, "");
 }
 
 const dropComments = (s: string) => s.replace(/<!--[\s\S]*?-->\n*/g, "");

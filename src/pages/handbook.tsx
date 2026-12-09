@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowRight, BookOpen, Bot, Copy, History, Layers, Repeat, Save, ScrollText } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
 import { RULEBOOK_PATH, rulebookMarkdown } from "@/lib/rulebook";
 import { glossary, loop, ruleStack } from "@/lib/handbook-content";
 import { writeText } from "@/lib/onedrive-json";
@@ -25,17 +26,7 @@ import { useExtraLines } from "@/lib/fun";
 /** The same rulebook as plain text, for Gestalt's instructions or knowledge. */
 function GestaltRulebook() {
   const text = useMemo(() => rulebookMarkdown(), []);
-  const area = useRef<HTMLTextAreaElement>(null);
   const [saving, setSaving] = useState(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success("Rulebook copied", { description: "Paste it into Gestalt's instructions in Copilot Studio." });
-    } catch {
-      area.current?.select();
-      toast.message("Select all and copy", { description: "Your browser blocked automatic copying, so the text is selected for you." });
-    }
-  }
   async function saveToOneDrive() {
     setSaving(true);
     try {
@@ -58,18 +49,19 @@ function GestaltRulebook() {
         next to the roster automatically whenever its rules or features change. Save it yourself any time, or copy it to paste somewhere else.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={copy}>
-          <Copy aria-hidden="true" className="size-4" />
-          Copy rulebook
-        </Button>
         <Button size="sm" variant="outline" onClick={saveToOneDrive} disabled={saving}>
           <Save aria-hidden="true" className="size-4" />
           {saving ? "Saving…" : "Save to OneDrive"}
         </Button>
+        {/* Last in the row: when the host refuses, the box with the text selected takes the line below instead of pushing the buttons apart. */}
+        <CopyButton size="sm" variant="outline" text={text} what="The rulebook" hint="Paste it into Gestalt's instructions in Copilot Studio.">
+          <Copy aria-hidden="true" className="size-4" />
+          Copy rulebook
+        </CopyButton>
       </div>
       <details className="mt-2">
         <summary className="cursor-pointer text-sm font-medium">Show the rulebook</summary>
-        <textarea ref={area} readOnly value={text} aria-label="Rulebook for Gestalt" className="mt-2 h-64 w-full rounded-md border bg-background p-2 font-mono text-xs" />
+        <textarea readOnly value={text} aria-label="Rulebook for Gestalt" className="mt-2 h-64 w-full rounded-md border bg-background p-2 font-mono text-xs" />
       </details>
     </section>
   );

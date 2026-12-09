@@ -37,6 +37,18 @@ type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
   ok(!/\bBo\b/.test(fillDraftBrief({ category: "customer-escalation", pressures: [], notes: "Bo and Bob" }, ["Bo"]).split("## Before")[0]!.replace("Bob", "")), "short names removed on word boundaries only");
 }
 
+/* ---------- Names: first names alone, whole words only (#58) ---------- */
+{
+  const roster = ["Avery Brooks", "Noor Haddad"];
+  const nb = (notes: string, names = roster) => fillDraftBrief({ category: "customer-escalation", pressures: [], notes }, names).split("My notes on the situation:")[1]!.split("\n")[0]!;
+  ok(nb("Avery asked twice.").includes("[person] asked twice.") && !nb("Avery asked twice.").includes("Avery"), "a first name alone is scrubbed when the roster has the full name");
+  ok(nb("NOOR and Avery's idea").includes("[person] and [person]'s idea"), "a first name in capitals and a possessive are scrubbed");
+  ok(nb("Averyville is far").includes("Averyville") && nb("Noorish").includes("Noorish"), "a first name inside a longer word stays");
+  ok(nb("A third-party tool, said Avery.").includes("third-party") && nb("Our third-party tool", ["Party"]).includes("third-party"), "a word that contains a name across a hyphen stays");
+  ok(nb("will Wait", ["Will Tran"]).includes("will Wait"), "a lower-case ordinary word is not a first name");
+  ok(!nb("avery brooks left").includes("avery"), "a full name is scrubbed in any case");
+}
+
 /* ---------- Exit: 3 seeded errors fixed through one fix loop ---------- */
 {
   const o: Json = JSON.parse(JSON.stringify(OWNER));

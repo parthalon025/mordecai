@@ -2,8 +2,10 @@ import { useId, useState } from "react";
 import { ClipboardCopy, ClipboardPaste } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import type { CopyOutcome } from "@/lib/copy-text";
 import type { Room } from "@/lib/boss-types";
 import { fillDraftBrief, fillFixBrief } from "@/lib/copilot-briefs";
 import { importRaid, type ImportErrors, type RaidTree } from "@/lib/raid-tree";
@@ -16,28 +18,6 @@ import { labelWord, midWord } from "@/lib/skin";
 /** Longest paste read; a Raid in the x1.1 format is far shorter. */
 export const MAX_PASTE = 60000;
 
-export function download(text: string, file: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = file;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-export async function copyOrSave(text: string, what: string, file: string): Promise<string> {
-  try {
-    if (!navigator.clipboard) throw new Error("no clipboard");
-    await navigator.clipboard.writeText(text);
-    toast.success(`${what} copied. Paste it into Copilot.`);
-    return `${what} copied.`;
-  } catch {
-    download(text, file);
-    toast.message(`Copying is blocked here, so ${what.toLowerCase()} was saved as ${file}.`);
-    return `${what} saved as ${file}.`;
-  }
-}
-
 export function CopilotRoundTrip({ room, names, onImported }: { room: Room; names: string[]; onImported: (history: RaidTree[]) => void }) {
   const ids = useId();
   const [notes, setNotes] = useState("");
@@ -49,8 +29,7 @@ export function CopilotRoundTrip({ room, names, onImported }: { room: Room; name
   const errs = last?.errors.issues.filter((i) => i.severity === "error").length ?? 0;
   const warns = (last?.errors.issues.length ?? 0) - errs;
 
-  const copyBrief = async () => setStatus(await copyOrSave(fillDraftBrief({ category: room.category, pressures: room.pressures, notes }, names), "The Copilot brief", "copilot-brief-draft-raid.txt"));
-  const copyErrors = async () => last && setStatus(await copyOrSave(fillFixBrief(last.errors, last.text, names), "The fix brief", "copilot-brief-fix-errors.txt"));
+  const onOutcome = (_outcome: CopyOutcome, text: string) => setStatus(text);
 
   const read = async () => {
     if (!paste.trim() || tooLong) return;
@@ -87,9 +66,16 @@ export function CopilotRoundTrip({ room, names, onImported }: { room: Room; name
           <p id={`${ids}-notes-help`} className="text-xs text-muted-foreground">
             The brief carries the category, pressures, these notes and the {midWord("raid")} format. {labelWord("party")} names are removed; no votes or why text go in.
           </p>
-          <Button type="button" size="sm" onClick={() => void copyBrief()}>
+          <CopyButton
+            size="sm"
+            text={() => fillDraftBrief({ category: room.category, pressures: room.pressures, notes }, names)}
+            what="The Copilot brief"
+            hint="Paste it into Copilot."
+            file="copilot-brief-draft-raid.txt"
+            onOutcome={onOutcome}
+          >
             <ClipboardCopy aria-hidden="true" className="size-4" /> Copy for Copilot
-          </Button>
+          </CopyButton>
         </div>
         <div className="min-w-0 space-y-2">
           <Label htmlFor={`${ids}-paste`}>Paste {midWord("raid")}</Label>
@@ -110,9 +96,18 @@ export function CopilotRoundTrip({ room, names, onImported }: { room: Room; name
             <Button type="button" size="sm" variant="outline" onClick={() => void read()} disabled={!paste.trim() || tooLong || busy}>
               <ClipboardPaste aria-hidden="true" className="size-4" /> Check and import
             </Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => void copyErrors()} disabled={!last || last.errors.issues.length === 0}>
+            <CopyButton
+              size="sm"
+              variant="outline"
+              text={() => (last ? fillFixBrief(last.errors, last.text, names) : "")}
+              what="The fix brief"
+              hint="Paste it into Copilot."
+              file="copilot-brief-fix-errors.txt"
+              onOutcome={onOutcome}
+              disabled={!last || last.errors.issues.length === 0}
+            >
               <ClipboardCopy aria-hidden="true" className="size-4" /> Copy errors for Copilot
-            </Button>
+            </CopyButton>
           </div>
           {last && !last.errors.ok && errs + warns > 0 && (
             <ul className="max-h-40 space-y-1 overflow-auto text-xs" aria-label="Problems in the last paste">
