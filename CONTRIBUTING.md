@@ -49,6 +49,7 @@ running; see [tests/README.md](tests/README.md).
 | Release notes and version | `src/lib/versions.ts` |
 | Rules for coding agents | [AGENTS.md](AGENTS.md) |
 | Template stack, scripts and layout | [docs/app-builder-template.md](docs/app-builder-template.md) |
+| The feature tour and README pictures (retake with `node scripts/readme-shots.mjs`) | [docs/features.md](docs/features.md), [docs/images/](docs/images/) |
 
 ## Making a change
 
