@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SKIN_ICONS } from "@/lib/skin-icons";
-import { DIE_FACES, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { BADGE_NAMES, DIE_FACES, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
 import { readSkin } from "@/lib/skin-check";
 import { PLAIN, SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
@@ -404,6 +404,37 @@ for (const skin of SKINS) ok(!!SKIN_ICONS[skin.look.logo], `the ${skin.name} Ski
 {
   const { logo: _logo, ...noLogo } = CASTLE.look;
   eq(conformance({ ...CASTLE, look: noLogo }).join("\n"), 'The Skin "Castle" is missing "look.logo".', "a Skin with no logo icon doesn't conform");
+}
+
+/* ---------- Guild badge labels: the Skin names the badge icons it words, the saved ids stay ---------- */
+
+// The picker's saved ids ("icon:flag") are the keys: they name the icon, never the Skin's word for it.
+eq(BADGE_NAMES.join(" "), "flag shield crown castle", "the badge icons a Skin names, by their saved ids");
+const badgeNames = (skin: Skin) => BADGE_NAMES.map((k) => `${k}=${skin.labels.badges[k]}`).join(" ");
+eq(badgeNames(DUNGEON), "flag=Banner shield=Shield crown=Crown castle=Castle", "the Dungeon's badge names");
+eq(badgeNames(PLAIN), "flag=Flag shield=Security crown=Award castle=Headquarters", "Plain's badge names: business ones");
+for (const skin of SKINS) {
+  ok(new Set(BADGE_NAMES.map((k) => skin.labels.badges[k].toLowerCase())).size === BADGE_NAMES.length, `the ${skin.name} Skin names each badge differently, so the picker's choices tell apart`);
+}
+{
+  // A Skin gives all of them: the set, and each one, each named in words only and told apart.
+  const { badges: _badges, ...labels } = CASTLE.labels;
+  eq(conformance({ ...CASTLE, labels }).join("\n"), 'The Skin "Castle" is missing "labels.badges".', "a Skin with no badge names doesn't conform");
+  const { crown: _crown, ...some } = CASTLE.labels.badges;
+  eq(conformance({ ...CASTLE, labels: { ...CASTLE.labels, badges: some } }).join("\n"), 'The Skin "Castle" is missing "labels.badges.crown".', "nor one that leaves a badge unnamed");
+  eq(
+    conformance({ ...CASTLE, labels: { ...CASTLE.labels, badges: { ...CASTLE.labels.badges, castle: "{party}", crown: "a <b>" } } }).join("\n"),
+    [
+      `"labels.badges.crown" of the Skin "Castle" has markup in it. A Skin's text is words only: no links, markup or code.`,
+      `"labels.badges.castle" of the Skin "Castle" has a placeholder. A Skin's words and labels are shown as they are, so they hold none.`,
+    ].join("\n"),
+    "nor one that names a badge with markup or a placeholder",
+  );
+  eq(
+    conformance({ ...CASTLE, labels: { ...CASTLE.labels, badges: { ...CASTLE.labels.badges, shield: "Flag", castle: "flag" } } }).join("\n"),
+    '"labels.badges" of the Skin "Castle" gives more than one badge the name "Flag". Give each badge its own name.',
+    "nor one that gives two badges the same name, in any case",
+  );
 }
 
 /* ---------- The Skin in use is read when it's needed, so a switch reaches every screen ---------- */

@@ -37,6 +37,13 @@ export interface Pair {
   plain: string;
 }
 
+/**
+ * The Guild badge icons a Skin names, by the id a badge is saved under ("icon:flag"). The id names the icon and
+ * never changes; the Skin gives the name the picker shows. The picker's other icons keep one name in every Skin.
+ */
+export const BADGE_NAMES = ["flag", "shield", "crown", "castle"] as const;
+export type BadgeName = (typeof BADGE_NAMES)[number];
+
 /** The labels screens show for fixed sets of things, in this Skin's words. */
 export interface Labels {
   // Circles of impact are named by the Company model, not the Skin.
@@ -50,6 +57,8 @@ export interface Labels {
   ruleStack: { culture: Pair; values: Pair };
   lootKinds: Record<LootKind, string>;
   rarities: Record<Rarity, string>;
+  /** What the Guild badge picker calls the icons a Skin names, each its own. */
+  badges: Record<BadgeName, string>;
   /** One branch of a Raid walked in its after-action review, as Paths not taken name them. */
   branch: string;
   /** How This week counts fresh boxes of the top rarity: {n} the count, {name} the rarity's label as it is, {lower} in lower case. */

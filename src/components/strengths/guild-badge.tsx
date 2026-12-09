@@ -48,17 +48,19 @@ import { cn } from "@/lib/utils";
 import { BADGE_ACCEPT, BadgeImageError, readPhoto } from "@/lib/badge-image";
 import { useBadgePhoto } from "@/hooks/use-guilds";
 import { parseBadge, type Guild } from "@/lib/guilds";
-import { fill } from "@/lib/skin";
+import { fill, type BadgeName } from "@/lib/skin";
+import { useSkin } from "@/components/strengths/skin-frame";
 
-// Badge icons a manager can pick for a guild. Keys are stored in guilds.json.
-const BADGE_ICONS: { key: string; label: string; icon: LucideIcon }[] = [
-  { key: "flag", label: "Banner", icon: Flag },
-  { key: "shield", label: "Shield", icon: Shield },
+// Badge icons a manager can pick for a guild. Keys are stored in guilds.json. The Skin words the four that
+// name no label here (labels.badges); the others have one name in every Skin.
+const BADGE_ICONS: ({ key: string; label: string; icon: LucideIcon } | { key: BadgeName; label?: undefined; icon: LucideIcon })[] = [
+  { key: "flag", icon: Flag },
+  { key: "shield", icon: Shield },
   { key: "swords", label: "Crossed swords", icon: Swords },
   { key: "axe", label: "Axe", icon: Axe },
   { key: "hammer", label: "Hammer", icon: Hammer },
-  { key: "crown", label: "Crown", icon: Crown },
-  { key: "castle", label: "Castle", icon: Castle },
+  { key: "crown", icon: Crown },
+  { key: "castle", icon: Castle },
   { key: "skull", label: "Skull", icon: Skull },
   { key: "ghost", label: "Ghost", icon: Ghost },
   { key: "bomb", label: "Bomb", icon: Bomb },
@@ -177,6 +179,7 @@ export function GuildLabel({ guild, size = "sm" }: { guild: Guild; size?: keyof 
 /** Pick one of the icons, or upload a photo (cropped to a circle). */
 export function BadgePicker({ value, onChange, idPrefix = "badge" }: { value: string; onChange: (badge: string) => void; idPrefix?: string }) {
   const { parsed } = useBadgeImage(value);
+  const { badges } = useSkin().labels;
   const isPhoto = parsed.kind === "img" || parsed.kind === "file";
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -203,14 +206,15 @@ export function BadgePicker({ value, onChange, idPrefix = "badge" }: { value: st
       <div role="radiogroup" aria-label="Badge icon" className="grid max-h-40 grid-cols-8 gap-1 overflow-y-auto rounded-md border p-2 sm:grid-cols-10">
         {BADGE_ICONS.map((b) => {
           const on = parsed.kind === "icon" && parsed.value === b.key;
+          const label = b.label ?? badges[b.key];
           return (
             <button
               key={b.key}
               type="button"
               role="radio"
               aria-checked={on}
-              aria-label={b.label}
-              title={b.label}
+              aria-label={label}
+              title={label}
               onClick={() => onChange(`icon:${b.key}`)}
               className={cn(
                 "flex aspect-square items-center justify-center rounded-md border border-transparent text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",

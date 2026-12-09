@@ -168,36 +168,36 @@ ok(r.code === 0, `the plain Skin's words and labels pass anywhere (${r.out.trim(
 // A new Skin is one folder and one registry line, and the check needs nothing else: registered here (the scanned
 // app's own registry, src/lib/skins/index.ts), its own words are flagged outside its folder and pass inside it,
 // where another Skin's own words are flagged. "Keep" is its word only with its capital: "keep" is ordinary English.
-const CASTLE = {
+const FORTRESS = {
   "src/lib/skins/index.ts": [
     'import { PLAIN, SKINS as BUILT_IN, START_SKIN } from "@/lib/skins";',
-    'import { skin as castle } from "./castle";',
-    "export const SKINS = [...BUILT_IN, castle];",
+    'import { skin as fortress } from "./fortress";',
+    "export const SKINS = [...BUILT_IN, fortress];",
     "export { PLAIN, START_SKIN };",
     "",
   ].join("\n"),
-  "src/lib/skins/castle/index.ts": [
+  "src/lib/skins/fortress/index.ts": [
     'import { PLAIN } from "@/lib/skins";',
-    'export const skin = { ...PLAIN, id: "castle", name: "Castle", product: "Keepwright", words: { ...PLAIN.words, party: { one: "Keep", many: "Keeps" } }, wording: { fiction: ["moat"], capitalOnly: ["Keep"] } };',
+    'export const skin = { ...PLAIN, id: "fortress", name: "Fortress", product: "Keepwright", words: { ...PLAIN.words, party: { one: "Keep", many: "Keeps" } }, wording: { fiction: ["moat"], capitalOnly: ["Keep"] } };',
     "",
   ].join("\n"),
 };
-r = run(CASTLE);
+r = run(FORTRESS);
 ok(r.code === 0, `a new Skin's folder holds its own words (${r.out.trim()})`);
 for (const [text, word] of [
   ['export const t = "Welcome to Keepwright";', "Keepwright"],
   ["export const X = () => <h1>Your Keep</h1>;", "Keep"],
   ['export const t = "Cross the moat";', "moat"],
 ]) {
-  r = run({ ...CASTLE, "src/lib/anything.tsx": `${text}\n` });
+  r = run({ ...FORTRESS, "src/lib/anything.tsx": `${text}\n` });
   ok(r.code === 1 && r.out.includes(`"${word}"`), `the new Skin's "${word}" outside its folder is flagged (${r.out.trim()})`);
 }
-r = run({ ...CASTLE, "src/lib/anything.ts": 'export const t = "We keep every note.";\n' });
+r = run({ ...FORTRESS, "src/lib/anything.ts": 'export const t = "We keep every note.";\n' });
 ok(r.code === 0, `its capital-only word in its ordinary sense passes (${r.out.trim()})`);
-r = run({ ...CASTLE, "src/lib/skins/castle/lines.ts": 'export const l = "The Raid starts at the moat.";\n' });
+r = run({ ...FORTRESS, "src/lib/skins/fortress/lines.ts": 'export const l = "The Raid starts at the moat.";\n' });
 ok(r.code === 1 && r.out.includes('"Raid"') && !r.out.includes('"moat"'), `another Skin's word in the new Skin's folder is flagged, its own isn't (${r.out.trim()})`);
-r = run({ ...CASTLE, "src/lib/anything.ts": 'export const start = builtInSkin("castle");\n' });
-ok(r.code === 1 && r.out.includes('"castle"'), `the new Skin's id used as a Skin id outside its folder is flagged (${r.out.trim()})`);
+r = run({ ...FORTRESS, "src/lib/anything.ts": 'export const start = builtInSkin("fortress");\n' });
+ok(r.code === 1 && r.out.includes('"fortress"'), `the new Skin's id used as a Skin id outside its folder is flagged (${r.out.trim()})`);
 
 // Code outside src/lib/skins/ names no Skin: it reaches the Skins through the registry and the plain words, never
 // a Skin's folder, and uses no Skin's id as one. A Skin's folder holds its own id, and reaches no other Skin's folder.

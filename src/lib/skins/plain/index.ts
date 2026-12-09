@@ -38,6 +38,7 @@ const PLAIN_LABELS: Labels = {
     recognition: "Recognition idea",
   },
   rarities: { legendary: "Several people", gold: "Growth", silver: "This week", bronze: "Good to know" },
+  badges: { flag: "Flag", shield: "Security", crown: "Award", castle: "Headquarters" },
   branch: "Branch",
   rarityCount: "{n} for {lower}.",
 };

@@ -6,7 +6,7 @@ import type { LootKind, Rarity } from "@/lib/loot";
 import type { PathId } from "@/lib/paths";
 import { DOMAINS } from "@/lib/roster";
 import { TEXT_LIMIT, isObj, lengthProblems, placeholderProblems, problem } from "@/lib/file-problems";
-import { COLOR_TOKENS, DIE_FACES, ICON_SLOTS, hasPlaceholder } from "@/lib/skin";
+import { BADGE_NAMES, COLOR_TOKENS, DIE_FACES, ICON_SLOTS, hasPlaceholder } from "@/lib/skin";
 import type { AnnouncerLines, Flourishes, FlourishLines, Labels, Look, Pair, Skin, Word } from "@/lib/skin";
 import { SKIN_ICONS } from "@/lib/skin-icons";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
@@ -157,6 +157,20 @@ const PAIR = obj({ game: NAME, plain: NAME } satisfies Record<keyof Pair, Check>
 const RARITIES = every<Rarity>()(["legendary", "gold", "silver", "bronze"]);
 const LOOT_KINDS = every<LootKind>()(["insight", "synergy", "tactic", "quest", "alliance", "duel", "recognition"]);
 
+/** A name for each badge icon the Skin words. Each is its own: two with one name would show one choice twice in the picker. */
+const BADGES: Check = (v, at, p) => {
+  const before = p.list.length;
+  record(BADGE_NAMES, NAME)(v, at, p);
+  if (p.list.length > before || !isObj(v)) return;
+  // Told apart in any case, so "Flag" and "flag" are one name; the first spelling is the one reported.
+  const byName = new Map<string, string[]>();
+  for (const k of BADGE_NAMES) {
+    const name = (v[k] as string).trim();
+    byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), name]);
+  }
+  for (const [first, ...more] of byName.values()) if (more.length) p.at(at, `gives more than one badge the name "${first}". Give each badge its own name.`);
+};
+
 const LABELS = obj({
   paths: record(every<PathId>()(["specialist", "lead", "guide", "crossroads"]), PAIR),
   rapport: record(every<Rapport>()(["natural", "complement", "flex"]), PAIR),
@@ -165,6 +179,7 @@ const LABELS = obj({
   ruleStack: obj({ culture: PAIR, values: PAIR } satisfies Record<keyof Labels["ruleStack"], Check>),
   lootKinds: record(LOOT_KINDS, NAME),
   rarities: record(RARITIES, NAME),
+  badges: BADGES,
   branch: NAME,
   rarityCount: text(TEXT_LIMIT.name, "count"),
 } satisfies Record<keyof Labels, Check>);

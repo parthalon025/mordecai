@@ -442,6 +442,7 @@
         "ruleStack",
         "lootKinds",
         "rarities",
+        "badges",
         "branch",
         "rarityCount"
       ],
@@ -607,6 +608,31 @@
               "$ref": "#/$defs/name"
             },
             "bronze": {
+              "$ref": "#/$defs/name"
+            }
+          }
+        },
+        "badges": {
+          "description": "What the Guild badge picker calls the four icons a Skin names, by the id a badge is saved under (never changes). Each name is its own, whatever its case.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "flag",
+            "shield",
+            "crown",
+            "castle"
+          ],
+          "properties": {
+            "flag": {
+              "$ref": "#/$defs/name"
+            },
+            "shield": {
+              "$ref": "#/$defs/name"
+            },
+            "crown": {
+              "$ref": "#/$defs/name"
+            },
+            "castle": {
               "$ref": "#/$defs/name"
             }
           }

@@ -32,7 +32,7 @@ The schema states shape only. The reader (`src/lib/company-model/company-file.ts
 
 - `id` (lower-case letters, digits and hyphens; never the id of a Skin built into the app, never another of the file's), `name` (what the picker lists; never the name of a Skin built into the app, never another of the file's, whatever its case or spaces) and `product` (the app's name in it).
 - `words`: a word for every glossary term, by its id (`one`, `many`, and `proper: true` for a word that keeps its capital mid-sentence). The plain Skin's words (`src/lib/skins/plain-words.ts`) are a starting point.
-- `labels`: the names of the fixed sets screens show (`paths`, `rapport`, `stages`, `teaming`, `ruleStack`, `lootKinds`, `rarities`, `branch`, `rarityCount`).
+- `labels`: the names of the fixed sets screens show (`paths`, `rapport`, `stages`, `teaming`, `ruleStack`, `lootKinds`, `rarities`, `badges`, `branch`, `rarityCount`). `badges` names the four Guild badge icons the picker lets a Skin word (`flag`, `shield`, `crown`, `castle`: the ids a badge is saved under), each with a name of its own.
 - `look`: `scheme` (`light` or `dark`), a value for every colour token the app defines (`tokens`, each an oklch colour such as `oklch(0.62 0.13 230)`, with an opacity after a slash if needed), the announcer's type style (`font` `mono` or `sans`, `caps`), the top bar's logo icon (`logo`) and an icon for each navigation place (`icons`), each from the allow-list (`src/lib/skin-icons.ts`).
 - Optional: `flourishes` (the extras a game layer offers: classes, achievements, quips, twenty dice lines, the announcer's lines, the Boss Rooms host's lines, one-off lines), `voice` (Gestalt's voice in it) and `wording`.
 

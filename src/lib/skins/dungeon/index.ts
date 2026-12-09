@@ -146,6 +146,7 @@ const DUNGEON_LABELS: Labels = {
     recognition: "Recognition idea",
   },
   rarities: { legendary: "Legendary", gold: "Gold", silver: "Silver", bronze: "Bronze" },
+  badges: { flag: "Banner", shield: "Shield", crown: "Crown", castle: "Castle" },
   branch: "Path",
   rarityCount: "{n} {name}.",
 };
