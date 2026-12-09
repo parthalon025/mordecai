@@ -526,14 +526,14 @@ eq(
 eq(onSkin(DUNGEON, () => `${v190().name}. ${v190().summary}`), "Plain's own name. Plain gives the app its own name: Leader's Playbook.", "1.9.0's name and summary");
 ok(!inPlain(nameNote(PLAIN)) && !inPlain(onSkin(PLAIN, () => v190().summary + v190().name)), "the release's own words hold no other Skin's word in Plain");
 ok(!inDungeon(nameNote(DUNGEON)) && !inDungeon(onSkin(DUNGEON, () => v190().summary + v190().name)), "and in Dungeon, Plain's name for the app only where it quotes Plain");
-// 1.10.0 and 1.11.0 name the app by the Skin's own product, and hold no other Skin's word in either Skin.
+// 1.10.0, 1.11.0 and 1.12.0 name the app by the Skin's own product, and hold no other Skin's word in either Skin.
 const releaseText = (skin: typeof DUNGEON, version: string) =>
   onSkin(skin, () => { const r = RELEASES.find((x) => x.version === version)!; return [r.name, r.summary, ...r.items.map((i) => `${i.title} ${i.text}`)].join(" "); });
-for (const version of ["1.10.0", "1.11.0"]) {
+for (const version of ["1.10.0", "1.11.0", "1.12.0"]) {
   ok(releaseText(PLAIN, version).includes("Leader's Playbook") && releaseText(DUNGEON, version).includes("Mordecai"), `${version} names the app by the Skin's own product`);
   ok(!inPlain(releaseText(PLAIN, version)) && !inDungeon(releaseText(DUNGEON, version)), `${version} holds no other Skin's word in either Skin`);
 }
-ok(RELEASES[0]!.version === "1.11.0", "1.11.0 is the newest release");
+ok(RELEASES[0]!.version === "1.12.0" && RELEASES[1]!.version === "1.11.0", "1.12.0 is the newest release, after 1.11.0");
 eq(
   releaseText(PLAIN, "1.11.0"),
   "Your company's own Skins Your company can give Leader's Playbook Skins of its own, which you pick like any other. Company Skins A company file can carry its own Skins, in the same shape as the ones built into Leader's Playbook: a word for every term, the labels (with a name for each of the four icons the group badge picker leaves to a Skin), a look from the allowed colours and icons (the top bar's logo is one), and optional extras. Leader's Playbook checks each one whenever it reads the file and lists every problem in plain words: a file with a problem never replaces the last good copy, and a Skin with a problem is left out of the picker, so it never keeps your company's model from you. Once the company file allows one, it's in the Skin picker, and your choice of it is kept in your settings. A logo and badge names for each Skin Each Skin now chooses the icon beside the app's name in the top bar, and words four of the icons in the group badge picker in its own terms. Plain's top bar shows a briefcase and its four icons take business names. A company's own Skin needs both, or Leader's Playbook leaves it out of the Skin picker as out of date; the badge a group already has is unchanged.",

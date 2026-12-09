@@ -39,6 +39,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.12.0",
+    date: "2026-12-09",
+    name: "A notice when a Skin is left out",
+    summary: "When {product} leaves out one of your company's Skins, a line at the top of the page tells you.",
+    items: [
+      {
+        title: "Left-out Skin notice",
+        text: "When {product} leaves out a Skin your company offers, because it's out of date after an update or has a problem, a line at the top of every page names the Skin, says which Skin you're on instead and tells you to ask your Company admin to update it. Dismiss it and it stays away for that Skin until your company changes the file; it never shows in Presenting mode.",
+        to: "/company",
+      },
+    ],
+  },
+  {
     version: "1.11.0",
     date: "2026-12-08",
     name: "Your company's own Skins",

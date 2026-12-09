@@ -26,3 +26,13 @@ export function listOf(items: readonly string[], conj: "and" | "or" = "and"): st
 export function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+/** FNV-1a as eight hex digits: enough to tell one version of a text from another, not to keep anything secret. */
+export function fingerprint(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}

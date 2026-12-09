@@ -27,6 +27,9 @@ export const covers = [
   "src/lib/rulebook*.ts",
   "src/hooks/use-rulebook-sync.ts",
   "src/lib/skin-check.ts",
+  "src/lib/skin-notice.ts",
+  "src/components/strengths/notice-line.tsx",
+  "src/lib/company-model/company-file.ts",
 ];
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
@@ -174,7 +177,7 @@ await step("Skins: the picker lists only the company's allowed Skins, plus Plain
 
 await step("Skins: a Skin the company stops allowing falls back to the company default", async () => {
   // The Manager picked Dungeon earlier; the company file now allows only Plain, its default.
-  const settings = JSON.stringify({ introCompleted: "2026-10-01", company: MICROSOFT, seenVersion: "1.11.0", skin: "dungeon" });
+  const settings = JSON.stringify({ introCompleted: "2026-10-01", company: MICROSOFT, seenVersion: "1.12.0", skin: "dungeon" });
   const { app, page, ctx } = await open("?variant=raw", { files: { [SETTINGS]: settings }, sharePoint: { [KEY]: allowing(["plain"], "plain") } });
   await app.getByRole("heading", { name: "Org overview", level: 1 }).waitFor({ timeout: LOAD_MS });
   await settled(page);
@@ -218,5 +221,63 @@ await step("Skins: a company's own Skin is offered, picked and shown, and a relo
   check(l2.dark && l2.primary === HARBOR_PRIMARY, "a reload starts on Harbor, its look included");
   check((await again.app.getByRole("combobox", { name: "Skin" }).inputValue()) === "harbor", "and the picker shows Harbor");
   await again.ctx.close();
+});
+
+await step("Skins: a company Skin the app left out is named in a notice that says to ask the Company admin", async () => {
+  // Harbor is allowed but out of date (the app has added a word to Skins since the file was written), so the
+  // Manager keeps the company's model and is on Dungeon, the company's default, with no Harbor to pick.
+  const file = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/companies/microsoft.company.json"), "utf8"));
+  const outdated = harborSkin(PLAIN);
+  delete outdated.words.party;
+  const serve = (skins, allowedSkins) => ({ [KEY]: JSON.stringify({ ...file, allowedSkins, skins }, null, 2) });
+  const { app, page, ctx } = await open("?variant=raw", { sharePoint: serve([outdated], ["dungeon", "harbor"]) });
+  await partyReady(app);
+  const line = app.locator("p", { hasText: /^Your company's Skins? .* (is|are) out of date/ });
+  await line.waitFor({ timeout: 15000 });
+  const text = await line.innerText();
+  check(
+    text === `Your company's Skin "Harbor" is out of date or has a problem, so Mordecai left it out. You're on Dungeon. Ask your Company admin to update it.`,
+    `names the Skin, the Skin the Manager is on, and who to ask (${text})`,
+  );
+  check(!/\bteams?\b/i.test(text), "and never says team");
+  check(!(await app.getByRole("dialog").count()), "a line on the page, not a pop-up");
+  check((await app.getByRole("combobox", { name: "Skin" }).locator("option").allInnerTexts()).join(", ") === "Dungeon, Plain", "Harbor isn't on offer in the picker");
+  await shot(page, "skins-left-out-notice");
+
+  // Never on a shared screen.
+  await app.getByRole("button", { name: "Presenting" }).click();
+  await line.waitFor({ state: "detached", timeout: 5000 });
+  check(!(await line.count()), "hidden while Presenting");
+  await app.getByRole("button", { name: "Presenting" }).click();
+  await app.getByRole("button", { name: "Show private sections" }).click();
+  await line.waitFor({ timeout: 5000 });
+  check(await line.isVisible(), "back once Presenting is off");
+
+  // Dismissed, it stays away for this Skin in this version of the file, through a reload.
+  await app.getByRole("button", { name: 'Dismiss the notice about the Skin "Harbor"' }).click();
+  await line.waitFor({ state: "detached", timeout: 5000 });
+  const kept = await app.locator("html").evaluate(() => JSON.parse(localStorage.getItem("mordecai.skinNoticeDismissed") || "[]"));
+  check(kept.length === 1 && /^[0-9a-f]{8}:harbor$/.test(kept[0]), `dismissing remembers the Skin and the file version (${JSON.stringify(kept)})`);
+  await page.reload();
+  await partyReady(app);
+  await settled(page);
+  check(!(await line.count()), "a reload keeps it dismissed");
+
+  // The Company admin changes the file and another Skin is left out too: the notice returns, naming both.
+  const tide = { ...structuredClone(outdated), id: "tide", name: "Tide" };
+  await ctx.addInitScript((files) => { window.__e2eSharePoint = files; }, serve([outdated, tide], ["dungeon", "harbor", "tide"]));
+  await page.reload();
+  await partyReady(app);
+  const again = app.locator("p", { hasText: /^Your company's Skins "Harbor" and "Tide" are out of date or have a problem/ });
+  await again.waitFor({ timeout: 15000 });
+  check((await again.innerText()).endsWith("Ask your Company admin to update them."), "a changed file, with a different Skin left out, tells again");
+
+  // The Company admin brings them up to date: nothing to tell.
+  await ctx.addInitScript((files) => { window.__e2eSharePoint = files; }, serve([harborSkin(PLAIN)], ["dungeon", "harbor"]));
+  await page.reload();
+  await partyReady(app);
+  await settled(page);
+  check(!(await app.locator("p", { hasText: /is out of date or has a problem|are out of date or have a problem/ }).count()), "a Skin that is in order is never reported");
+  await ctx.close();
 });
 }

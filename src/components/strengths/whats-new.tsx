@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowRight, CircleArrowUp, Sparkles, X } from "lucide-react";
+import { ArrowRight, CircleArrowUp, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
@@ -12,6 +12,7 @@ import { todayIso } from "@/lib/development";
 import { useAppStore } from "@/lib/store";
 import { usePresenting } from "@/lib/presenting";
 import { safeUrl } from "@/lib/safe-url";
+import { NoticeLine } from "@/components/strengths/notice-line";
 import { useSkin } from "@/components/strengths/skin-frame";
 import { useExtraLines } from "@/lib/fun";
 import { fill, productName } from "@/lib/skin";
@@ -38,36 +39,28 @@ export function UpdateNotice() {
     // An empty live region from the first render, so the line is announced when it appears.
     <div role="status" aria-live="polite">
       {release && !presenting && (
-        <div className="relative z-10 flex items-center gap-2 border-b bg-muted px-4 py-1.5 text-xs lg:px-6" data-pdf-exclude>
-          <CircleArrowUp aria-hidden="true" className="size-4 shrink-0 text-primary" />
-          <p className="min-w-0 flex-1">
-            {product} {formatVersion(release.version)} is out. Whoever set up {product} for your organization can update it with the{" "}
-            {/* wording-ok: the name of the icon the installer puts on their computer (scripts/install/), the same in every Skin */}
-            <span className="font-semibold">Update Mordecai</span> icon on their computer.{" "}
-            {notes && (
-              <a
-                href={notes}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="font-medium underline underline-offset-2 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
-              >
-                Release notes<span className="sr-only"> (opens in a new tab)</span>
-              </a>
-            )}
-          </p>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`Dismiss the notice about ${formatVersion(release.version)}`}
-            title="Dismiss"
-            onClick={() => {
-              dismissVersion(browserStorage(), release.version);
-              setDismissed(release.version);
-            }}
-          >
-            <X aria-hidden="true" className="size-4" />
-          </Button>
-        </div>
+        <NoticeLine
+          icon={CircleArrowUp}
+          dismissLabel={`Dismiss the notice about ${formatVersion(release.version)}`}
+          onDismiss={() => {
+            dismissVersion(browserStorage(), release.version);
+            setDismissed(release.version);
+          }}
+        >
+          {product} {formatVersion(release.version)} is out. Whoever set up {product} for your organization can update it with the{" "}
+          {/* wording-ok: the name of the icon the installer puts on their computer (scripts/install/), the same in every Skin */}
+          <span className="font-semibold">Update Mordecai</span> icon on their computer.{" "}
+          {notes && (
+            <a
+              href={notes}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="font-medium underline underline-offset-2 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              Release notes<span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
+        </NoticeLine>
       )}
     </div>
   );

@@ -4,7 +4,7 @@ import { COMPANY_MODEL, circleInText, type Circle } from "@/lib/company-model";
 import { DOMAIN_CLASS } from "@/lib/fun";
 import { PATHS, circleName, pathName } from "@/lib/paths";
 import { DOMAINS, DOMAIN_THEMES } from "@/lib/roster";
-import { countWord, capitalize } from "@/lib/text";
+import { countWord, capitalize, fingerprint } from "@/lib/text";
 import { weight } from "@/lib/playbook";
 import { glossary, loop, ruleStack } from "@/lib/handbook-content";
 import { DATA_FILES, FEATURES } from "@/lib/features";
@@ -36,16 +36,6 @@ export const RULEBOOK_PATH = "/Team Strengths Tracker/mordecai-rulebook.md";
 
 /** Marks the first line so the app can tell which version is saved. */
 export const RULEBOOK_MARKER = "mordecai-rulebook";
-
-// FNV-1a, enough to tell one version of the text from another.
-function fingerprint(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
-}
 
 function rulebookBody(): string {
   const lines: string[] = [];
