@@ -23,7 +23,7 @@
     },
     "name": {
       "$ref": "#/$defs/name",
-      "description": "The Skin's name, as the Skin picker lists it."
+      "description": "The Skin's name, as the Skin picker lists it. A company's own Skin never has the name of a Skin built into the app or of another of the file's Skins, whatever its case or spaces."
     },
     "product": {
       "$ref": "#/$defs/name",

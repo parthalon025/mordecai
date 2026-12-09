@@ -4,7 +4,7 @@ import { TEXT_LIMIT, isObj, lengthProblems, placeholderProblems, problem, type O
 import { THEME_DOMAIN } from "@/lib/roster";
 import { builtInSkin, hasPlaceholder, type Skin } from "@/lib/skin";
 import { readSkin } from "@/lib/skin-check";
-import { PLAIN } from "@/lib/skins";
+import { PLAIN, SKINS } from "@/lib/skins";
 import { capitalize, listOf } from "@/lib/text";
 
 // The company file (`<product>.company/1`, documented in docs/specs/schemas/README.md): one org-wide,
@@ -206,20 +206,35 @@ function checkModel(c: Checker, m: Obj) {
   }
 }
 
+/** A Skin's name as the picker shows it to a Manager: two that differ only in case or spaces look the same. */
+const asShown = (name: string) => name.trim().toLowerCase();
+
 /**
- * The company's own Skins, each through the check every built-in Skin goes through (readSkin) and with
- * an id no other Skin has; undefined when the file defines none. Their problems go into `c`.
+ * The company's own Skins, each through the check every built-in Skin goes through (readSkin), and each
+ * with an id and a name no other Skin has, as the built-in Skins' are; undefined when the file defines
+ * none. Their problems go into `c`.
  */
 function checkSkins(c: Checker, raw: Obj): Skin[] | undefined {
   const listed = c.list(raw, "skins", "the company file", false);
   const skins: Skin[] = [];
   listed.forEach((v, i) => {
     const read = readSkin(v, `Skin ${i + 1} of "skins"`);
-    if (!read.ok) return read.problems.forEach((p) => c.add(p));
-    if (builtInSkin(read.skin.id)) return c.add(`The Skin "${read.skin.name}" has the id "${read.skin.id}", which a Skin built into the app already has. Give it its own id.`);
+    if (!read.ok) return c.add(...read.problems);
+    const { id, name } = read.skin;
+    const clashes = [
+      builtInSkin(id) && `The Skin "${name}" has the id "${id}", which a Skin built into the app already has. Give it its own id.`,
+      SKINS.some((s) => asShown(s.name) === asShown(name)) &&
+        `The Skin "${name}" has the name of a Skin built into the app, so Managers couldn't tell the two apart. Give it its own name.`,
+    ].filter((p): p is string => !!p);
+    if (clashes.length) return c.add(...clashes);
     skins.push(read.skin);
   });
-  c.uniqueIds("Skin", listed.filter(isObj), "name");
+  const own = listed.filter(isObj);
+  c.uniqueIds("Skin", own, "name");
+  const byName = new Map<string, Obj[]>();
+  for (const s of own) if (typeof s.name === "string" && s.name.trim()) byName.set(asShown(s.name), [...(byName.get(asShown(s.name)) ?? []), s]);
+  for (const same of byName.values())
+    if (same.length > 1) c.add(`The name "${String(same[0]!.name)}" is used by more than one Skin: ${listOf(same.map((s) => `"${String(s.id ?? "")}"`))}. Give each its own name.`);
   return raw.skins === undefined ? undefined : skins;
 }
 

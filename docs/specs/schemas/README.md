@@ -30,7 +30,7 @@ The schema states shape only. The reader (`src/lib/company-model/company-file.ts
 
 `skin-1.x1.0.schema.json` is the shape of one Skin, the same shape as the Skins built into the app (`src/lib/skins/<id>/`), so a company can copy one and change it. A company file lists its own in `skins`, and offers one by naming its `id` in `allowedSkins` (and `defaultSkin`); the Skin picker lists it, and a Manager's choice of it is kept in their settings file like any other. A Skin holds:
 
-- `id` (lower-case letters, digits and hyphens; never the id of a Skin built into the app, never another of the file's), `name` (what the picker lists) and `product` (the app's name in it).
+- `id` (lower-case letters, digits and hyphens; never the id of a Skin built into the app, never another of the file's), `name` (what the picker lists; never the name of a Skin built into the app, never another of the file's, whatever its case or spaces) and `product` (the app's name in it).
 - `words`: a word for every glossary term, by its id (`one`, `many`, and `proper: true` for a word that keeps its capital mid-sentence). The plain Skin's words (`src/lib/skins/plain-words.ts`) are a starting point.
 - `labels`: the names of the fixed sets screens show (`paths`, `rapport`, `stages`, `teaming`, `ruleStack`, `lootKinds`, `rarities`, `branch`, `rarityCount`).
 - `look`: `scheme` (`light` or `dark`), a value for every colour token the app defines (`tokens`, each an oklch colour such as `oklch(0.62 0.13 230)`, with an opacity after a slash if needed), the announcer's type style (`font` `mono` or `sans`, `caps`) and an icon for each navigation place from the allow-list (`src/lib/skin-icons.ts`).

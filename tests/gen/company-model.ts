@@ -440,6 +440,7 @@ rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model
   // The built-in Skins' check: a company Skin lacking a word is refused, in the same sentence.
   rejects("a company Skin missing a word", (f) => { const s = harborSkin(PLAIN); delete s.words.party; f.skins = [HARBOR, s]; }, [
     'The id "harbor" is used by more than one Skin: "Harbor" and "Harbor". Give each its own id.',
+    'The name "Harbor" is used by more than one Skin: "harbor" and "harbor". Give each its own name.',
     'The Skin "Harbor" is missing "words.party".',
   ]);
   rejects("a company Skin with no name", (f) => (f.skins = [{ ...HARBOR, name: undefined }]), ['Skin 1 of "skins" is missing "name".']);
@@ -449,6 +450,21 @@ rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model
   // A company Skin never stands in for a built-in one: its id is its own.
   rejects("a company Skin with a built-in Skin's id", (f) => (f.skins = [{ ...HARBOR, id: PLAIN.id }]), [
     `The Skin "Harbor" has the id "${PLAIN.id}", which a Skin built into the app already has. Give it its own id.`,
+  ]);
+  // Nor by its name: the Skin picker lists Skins by name, so each is its own, as every built-in Skin's is (in any case).
+  for (const builtIn of SKINS)
+    rejects(`a company Skin named like the built-in ${builtIn.name} Skin`, (f) => (f.skins = [{ ...HARBOR, id: "copy", name: builtIn.name }]), [
+      `The Skin "${builtIn.name}" has the name of a Skin built into the app, so Managers couldn't tell the two apart. Give it its own name.`,
+    ]);
+  rejects("a company Skin named like a built-in one in other letters", (f) => (f.skins = [{ ...HARBOR, id: "copy", name: ` ${PLAIN.name.toUpperCase()}` }]), [
+    `The Skin " ${PLAIN.name.toUpperCase()}" has the name of a Skin built into the app, so Managers couldn't tell the two apart. Give it its own name.`,
+  ]);
+  rejects("a company Skin with a built-in Skin's id and name", (f) => (f.skins = [{ ...structuredClone(PLAIN) }]), [
+    `The Skin "${PLAIN.name}" has the id "${PLAIN.id}", which a Skin built into the app already has. Give it its own id.`,
+    `The Skin "${PLAIN.name}" has the name of a Skin built into the app, so Managers couldn't tell the two apart. Give it its own name.`,
+  ]);
+  rejects("two company Skins with one name", (f) => (f.skins = [HARBOR, { ...HARBOR, id: "harbor-2", name: "harbor" }]), [
+    'The name "Harbor" is used by more than one Skin: "harbor" and "harbor-2". Give each its own name.',
   ]);
   rejects("a default Skin the file defines but doesn't allow", (f) => { f.skins = [HARBOR]; f.defaultSkin = "harbor"; }, ['The default Skin "harbor" isn\'t one of "allowedSkins". Plain is always allowed too.']);
 }
