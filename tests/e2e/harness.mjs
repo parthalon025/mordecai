@@ -6,11 +6,11 @@
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { defaultOut } from "../tools/default-out.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The one test clock: every browser context starts at this instant (America/Chicago) and time runs on from it.
  *  Fixtures and checks derive dates from it. E2E_NOW (any Date-parsable string) moves it. */
@@ -42,7 +42,7 @@ const capture = capturePath ? await import(/^[a-z]:[\\/]/i.test(capturePath) || 
 
 const APP = path.resolve(HERE, "../..");
 // Output lives OUTSIDE the app folder: any write inside it makes the dev server reload mid-test.
-const OUT = process.env.E2E_OUT || path.join(os.tmpdir(), "mordecai-e2e");
+const OUT = process.env.E2E_OUT || defaultOut("e2e");
 fs.mkdirSync(OUT, { recursive: true });
 let appUrl;
 

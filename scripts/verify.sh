@@ -7,4 +7,5 @@ node node_modules/eslint/bin/eslint.js . --quiet --ignore-pattern '.claude/**'
 node tests/wording/check.mjs
 node tests/wording/check.test.mjs
 node tests/lint/check.mjs
+node tests/tools/default-out.test.mjs
 bash tests/gen/run.sh

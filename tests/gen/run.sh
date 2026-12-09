@@ -13,7 +13,8 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; APP="$(cd "$HERE/../.." && pwd)"
 ESB="$APP/node_modules/@esbuild/linux-x64/bin/esbuild"; [ -x "$ESB" ] || ESB="$APP/node_modules/.bin/esbuild"
 # Output lives outside the app folder: writes inside it reload the dev server.
-OUT="${GEN_OUT:-/tmp/mordecai-gen}"; mkdir -p "$OUT/test-company" "$OUT/plain"; for d in "$OUT" "$OUT/test-company" "$OUT/plain"; do cp "$HERE/stub/generated.mjs" "$d/"; done
+# Default is per checkout (tests/tools/default-out.mjs), so concurrent runs from two worktrees never share it; GEN_OUT wins.
+OUT="${GEN_OUT:-$(node "$APP/tests/tools/default-out.mjs" gen)}"; export GEN_OUT="$OUT"; mkdir -p "$OUT/test-company" "$OUT/plain"; for d in "$OUT" "$OUT/test-company" "$OUT/plain"; do cp "$HERE/stub/generated.mjs" "$d/"; done
 cd "$HERE"; ASKED="$*"; [ -n "$ASKED" ] || ASKED=$(ls *.ts | sed 's/\.ts$//')
 everyCompany() { grep -qx "// Runs under every company file." "$1.ts"; }
 everySkin() { grep -qx "// Runs under every Skin." "$1.ts"; }
