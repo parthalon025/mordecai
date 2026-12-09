@@ -4,7 +4,8 @@ import { claimStep, tossNote, restoreNote, questNote, decided, withClaim } from 
 import { alreadyAlliesLine, claimLine, tossLine, undoLine } from "@/lib/loot-announcer";
 import type { LootBox } from "@/lib/loot";
 import type { Roster } from "@/lib/roster";
-import { DUNGEON, PLAIN, runOnSkin } from "@/lib/skin";
+import { PLAIN, runOnSkin } from "@/lib/skin";
+import { skinById } from "./lib/skin";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -96,7 +97,7 @@ const roster: Roster = {
   ok(already.kind === "already-allies" && already.note.description === "Zoë Nguyễn and D'Angelo have an active partnership.", "Plain: already partners");
   const formed = claimStep({ ...a, about: ["Ola", "Zoë Nguyễn"] }, roster, false);
   ok(formed.kind === "ally" && formed.formed.title === "Partnership formed" && formed.failed === "Couldn't save the partnership to OneDrive. Try again.", "Plain: a partnership formed, or not saved");
-  runOnSkin(DUNGEON);
+  runOnSkin(skinById("dungeon"));
 }
 
 console.log(`${checks - fails}/${checks} checks passed`);

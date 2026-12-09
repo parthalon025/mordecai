@@ -1,7 +1,7 @@
 import type { Flourishes } from "@/lib/skin";
 
 // The Dungeon Skin's flourishes: the game layer's extras, shown only while
-// Dungeon extras are on.
+// its extras switch (Dungeon extras) is on.
 
 export const DUNGEON_FLOURISHES: Flourishes = {
   classes: {

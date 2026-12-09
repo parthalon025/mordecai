@@ -3,10 +3,10 @@ import { naturalPractices, practiceFits, principlesInWords } from "@/lib/practic
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { follow } from "@/lib/follow";
-import { BUILT_IN_SKINS, PLAIN, activeSkin, pairName, fill, word, type Skin } from "@/lib/skin";
+import { SKINS, activeSkin, pairName, fill, word, type Skin } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
-// Leadership at every level, in dungeon terms. A crawler's path is what they
+// Leadership at every level, in the Skin's words. A crawler's path is what they
 // want next (deeper expertise, informal leadership, or people management),
 // recorded privately by the manager after a career conversation. It's a
 // development conversation, never a rating, and no path promises a role.
@@ -24,7 +24,7 @@ export interface PathMove {
 
 export interface LeadPath {
   id: PathId;
-  /** The dungeon name. */
+  /** The Skin's name for it. */
   game: string;
   /** What it means at work. */
   label: string;
@@ -246,7 +246,7 @@ export function campaignName(opts: { many?: boolean } = {}, skin: Skin = activeS
 
 /** True when a quest was started from a path's 90-day campaign, in whichever Skin it was saved. */
 export function isCampaignQuest(goal: string): boolean {
-  return [...BUILT_IN_SKINS, PLAIN].some((skin) => goal.startsWith(`${campaignName({}, skin)}:`));
+  return SKINS.some((skin) => goal.startsWith(`${campaignName({}, skin)}:`));
 }
 
 /** A quest draft from a campaign: agree it with them before saving. */

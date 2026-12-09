@@ -1,10 +1,12 @@
-import type { Labels, Look } from "@/lib/skin";
+import type { Labels, Look, Skin } from "@/lib/skin";
+import { PLAIN_WORDS } from "../plain-words";
 
-// The Plain Skin: no game layer. Its words are the plain words (skins/plain-words.ts), its labels
-// say what each thing is at work, and its look is light and quiet. It has no flourishes, so the
-// Dungeon extras switch has nothing to offer.
+// The Plain Skin, the business-terms one: no game layer. Its words are the plain words (../plain-words.ts,
+// the reference vocabulary every Skin's words are glossed with), its labels say what each thing is at work,
+// its look is light and quiet, and the app is called Leader's Playbook in it. It has no flourishes, so the
+// extras switch has nothing to offer. The registry (../index.ts) gives it the plain role.
 
-export const PLAIN_LABELS: Labels = {
+const PLAIN_LABELS: Labels = {
   paths: {
     specialist: { game: "Specialist", plain: "Deepen senior-IC leadership" },
     lead: { game: "Informal leader", plain: "Expand informal leadership" },
@@ -41,7 +43,7 @@ export const PLAIN_LABELS: Labels = {
 };
 
 /** Light, the app's own light palette; banners in ordinary type. */
-export const PLAIN_LOOK: Look = {
+const PLAIN_LOOK: Look = {
   scheme: "light",
   tokens: {
     background: "oklch(1 0 0)",
@@ -80,3 +82,5 @@ export const PLAIN_LOOK: Look = {
   announcer: { font: "sans", caps: false },
   icons: { party: "House", guilds: "Users", crawlers: "User", alliances: "Handshake", tactics: "Target", encounters: "Puzzle" },
 };
+
+export const skin: Skin = { id: "plain", name: "Plain", product: "Leader's Playbook", words: PLAIN_WORDS, labels: PLAIN_LABELS, look: PLAIN_LOOK };

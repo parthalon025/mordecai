@@ -13,7 +13,7 @@ import { follow } from "@/lib/follow";
 import { expectationsFrame } from "@/lib/leadership";
 import { PATHS, campaignName } from "@/lib/paths";
 import { principlesInWords } from "@/lib/practices";
-import { activeSkin, builtInSkin, fillAll, isPlainWord, word } from "@/lib/skin";
+import { PLAIN, activeSkin, fillAll, isPlainWord, word } from "@/lib/skin";
 import { countWord, listOf } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
@@ -43,14 +43,14 @@ const RELEASE_TEXT: Release[] = [
     name: "Plain's own name",
     // A getter, so Plain names the product in its own words and no other Skin says its words in Plain's note.
     get summary() {
-      return `Plain gives the app its own name: ${builtInSkin("plain")?.product ?? ""}.`;
+      return `Plain gives the app its own name: ${PLAIN.product}.`;
     },
     items: [
       {
         title: "A name for each Skin",
         // Names the Skin's own words only in a Skin whose words aren't the plain ones.
         get text() {
-          const plainName = builtInSkin("plain")?.product ?? "";
+          const plainName = PLAIN.product;
           const r = activeSkin().labels.rarities;
           return isPlainWord("crawler")
             ? "The app is called {product} in Plain: in the top bar, the page title, What's new, your PDFs and Gestalt's rulebook. Your saved files, settings and ids are unchanged."

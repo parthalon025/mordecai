@@ -7,9 +7,13 @@ import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import SIXTEEN_FILE from "../fixtures/company/sixteen-principles.company.json";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
-import { DUNGEON, PLAIN, onSkin } from "@/lib/skin";
+import { PLAIN, onSkin } from "@/lib/skin";
+import { skinById } from "./lib/skin";
 import { schemaErrors } from "./lib/schema";
 import { done, ok } from "./lib/shapes";
+
+// The Dungeon Skin, for the literal checks of company text in its words.
+const DUNGEON = skinById("dungeon");
 
 function load(file: unknown, name: string): CompanyModel {
   const read = readCompanyFile(file);

@@ -13,7 +13,8 @@ import { ROSTER_PATH } from "@/lib/roster";
 import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-notes";
 import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
-import { DUNGEON, PLAIN, activeSkin, runOnSkin, word } from "@/lib/skin";
+import { PLAIN, activeSkin, runOnSkin, word } from "@/lib/skin";
+import { START_SKIN } from "@/lib/skins";
 import { done, ok } from "./lib/shapes";
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";
@@ -246,8 +247,8 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   ok(settings.introCompleted === "2026-10-01" && settings.company?.site === SITE, "and the rest of the settings are kept");
   ok(activeSkin().name === "Plain" && word("party") === "Org", `every word is now Plain's (got ${word("party")})`);
 
-  // The next start (a reload, or another device reading the same folder) keeps it.
-  runOnSkin(DUNGEON);
+  // The next start (a reload, or another device reading the same folder: the app starts on the registry's start Skin) keeps it.
+  runOnSkin(START_SKIN);
   const again = await loadCompany();
   ok(again.status === "ready" && again.skin.name === "Plain" && activeSkin().name === "Plain", "a reload starts on the Manager's choice");
 
@@ -263,7 +264,7 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   manager({ [`${SITE}|${PATH}`]: text(TEST_COMPANY_FILE) });
   const t = await loadCompany();
   ok(t.status === "ready" && t.skins.map((s) => s.name).join(", ") === "Plain" && activeSkin().name === "Plain", "a company that allows only Plain starts its Managers on Plain");
-  runOnSkin(DUNGEON);
+  runOnSkin(START_SKIN);
 }
 
 /* ---------- The company file decides which Skins are on offer, and the default ---------- */
@@ -293,7 +294,7 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   manager({ [`${SITE}|${PATH}`]: allowing(["dungeon", "plain"], "plain") });
   const plainDefault = await loadCompany();
   ok(plainDefault.status === "ready" && plainDefault.skin.name === "Plain" && names(plainDefault) === "Dungeon, Plain", "a new Manager starts on the company's default, Plain, with Dungeon on offer");
-  runOnSkin(DUNGEON);
+  runOnSkin(START_SKIN);
 }
 
 /* ---------- A Skin the company stops allowing falls back to the company default ---------- */
@@ -326,7 +327,7 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   ok((await saveCompanyFile(LOCATION, { ...structuredClone(MICROSOFT_FILE), allowedSkins: ["plain"], defaultSkin: "plain" })).saved, "saves a file that allows only Plain");
   const after = await loadCompany();
   ok(after.status === "ready" && after.skin.name === "Plain" && activeSkin().name === "Plain", "and the next load runs on the company default");
-  runOnSkin(DUNGEON);
+  runOnSkin(START_SKIN);
 }
 
 done("company-store");

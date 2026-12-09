@@ -10,8 +10,8 @@ import { rulebookMarkdown, rulebookVersion, savedRulebookVersion } from "@/lib/r
 import { FEATURES, DATA_FILES, ENCOUNTER_TABS, TACTICS_TABS } from "@/lib/features";
 import { glossary, loop, welcome } from "@/lib/handbook-content";
 import { PRINCIPLES, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal } from "./lib/company";
-import { DUNGEON, onSkin } from "@/lib/skin";
-import { dungeonWords, bySkin, onCompanySkin } from "./lib/skin";
+import { onSkin } from "@/lib/skin";
+import { dungeonWords, bySkin, onCompanySkin, skinById } from "./lib/skin";
 
 // Loot boxes, features, release notes and the handbook speak through the Skin: under the test company, Plain.
 onCompanySkin();
@@ -248,7 +248,7 @@ for (const line of rb.split("\n")) {
 }
 /* ---------- The rulebook follows the Company model ---------- */
 // Its company parts, read in Dungeon's words: tests/gen/rulebook.ts checks how each Skin words it.
-const rbDungeon = onSkin(DUNGEON, () => rulebookMarkdown());
+const rbDungeon = onSkin(skinById("dungeon"), () => rulebookMarkdown());
 /** The lines under one "## " heading, up to the next one, without the blank lines around them; null when the rulebook has no such heading. */
 const section = (heading: string): string | null => {
   const lines = rbDungeon.split("\n");

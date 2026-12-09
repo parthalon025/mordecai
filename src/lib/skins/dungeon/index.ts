@@ -1,12 +1,11 @@
-import type { Labels, Look, TermId, Word } from "@/lib/skin";
+import type { Labels, Look, Skin, TermId, Word } from "@/lib/skin";
+import { DUNGEON_FLOURISHES } from "./flourishes";
 
-// The Dungeon Skin: the game word for every glossary term, as GLOSSARY.md
-// names it, the labels screens show, and its look.
+// The Dungeon Skin, after Dungeon Crawler Carl: the game word for every glossary term, as GLOSSARY.md
+// names it, the labels screens show, its look and its flourishes (./flourishes.ts). Registered in
+// ../index.ts; nothing outside this folder names it.
 
-/** The Dungeon Skin's name, the product's name as it shows it, and its voice as Gestalt's rulebook names it. */
-export const DUNGEON_ABOUT = { id: "dungeon", name: "Dungeon", product: "Mordecai", voice: "a Dungeon Crawler Carl / D&D voice" };
-
-export const DUNGEON_WORDS: Record<TermId, Word> = {
+const DUNGEON_WORDS: Record<TermId, Word> = {
   // People and groups
   manager: { one: "Manager", many: "Managers" },
   party: { one: "Party", many: "Parties" },
@@ -115,7 +114,7 @@ export const DUNGEON_WORDS: Record<TermId, Word> = {
   outcomeLog: { one: "Outcome log", many: "Outcome logs" },
 };
 
-export const DUNGEON_LABELS: Labels = {
+const DUNGEON_LABELS: Labels = {
   paths: {
     specialist: { game: "Specialist", plain: "Deepen senior-IC leadership" },
     lead: { game: "Leader", plain: "Expand informal leadership" },
@@ -152,7 +151,7 @@ export const DUNGEON_LABELS: Labels = {
 };
 
 /** Dark, with an amber primary; the System speaks in monospace capitals. */
-export const DUNGEON_LOOK: Look = {
+const DUNGEON_LOOK: Look = {
   scheme: "dark",
   tokens: {
     background: "oklch(0.145 0 0)",
@@ -190,4 +189,15 @@ export const DUNGEON_LOOK: Look = {
   },
   announcer: { font: "mono", caps: true },
   icons: { party: "Castle", guilds: "Flag", crawlers: "Shield", alliances: "Swords", tactics: "Crosshair", encounters: "Dices" },
+};
+
+export const skin: Skin = {
+  id: "dungeon",
+  name: "Dungeon",
+  product: "Mordecai",
+  voice: "a Dungeon Crawler Carl / D&D voice",
+  words: DUNGEON_WORDS,
+  labels: DUNGEON_LABELS,
+  look: DUNGEON_LOOK,
+  flourishes: DUNGEON_FLOURISHES,
 };

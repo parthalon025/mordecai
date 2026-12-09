@@ -2,8 +2,7 @@
 // tuned to Microsoft, AI, office and remote-work banter? Rules from the voice prompt.
 import { ALL_LINES, announceBox, claimLine, tossLine, shapeOf, whoOf } from "@/lib/loot-announcer";
 import { rarityOf, LOOT_KINDS, type LootBox, type LootKind, type Rarity } from "@/lib/loot";
-import { DUNGEON as DUNGEON_SKIN } from "@/lib/skin";
-import { anyDungeonWord } from "./lib/skin";
+import { anyDungeonWord, skinById } from "./lib/skin";
 const { HOOK, REVEAL, QUIP, KICKER, SINCERE, APPLAUSE, COUNTDOWN, BREAKING, LETDOWN, LETDOWN_END, SIGNOFF, CLAIM, TOSS, UNDO, ALREADY_ALLIES, EMPTY, CHECK_NONE, CHECK_SOME } = ALL_LINES;
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -14,7 +13,7 @@ const OFFICE = /\b(Teams|Copilot|SharePoint|Excel|Outlook|OneDrive|Ctrl\+Z|Save 
 const SHOW = /\b(sponsors|audience|inventory|skill tree|ALLIES)\b/i;
 const dungeonFlavour = (l: string) => !!anyDungeonWord(l) || SHOW.test(l);
 // The Dungeon Skin's grades as the System shouts them, by saved rarity id.
-const GRADE = (r: Rarity) => DUNGEON_SKIN.labels.rarities[r].toUpperCase();
+const GRADE = (r: Rarity) => skinById("dungeon").labels.rarities[r].toUpperCase();
 const CAPS = /\b[A-Z]{3,}\b/; // emphatic capitals (3+ letters)
 const ACRONYM = /^(VPN|FINAL_v7)$/;
 const emphatic = (t: string) => (t.match(/\b[A-Z][A-Z'-]{2,}\b/g) || []).some((w) => !ACRONYM.test(w)) || /!/.test(t);

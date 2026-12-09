@@ -5,20 +5,21 @@ import type { Rapport } from "@/lib/flex";
 import type { LootKind, Rarity } from "@/lib/loot";
 import type { PathId } from "@/lib/paths";
 import type { Domain } from "@/lib/roster";
-import { DUNGEON_ABOUT, DUNGEON_LABELS, DUNGEON_LOOK, DUNGEON_WORDS } from "@/lib/skins/dungeon";
-import { DUNGEON_FLOURISHES } from "@/lib/skins/dungeon-flourishes";
 import { follow } from "@/lib/follow";
-import { PLAIN_LABELS, PLAIN_LOOK } from "@/lib/skins/plain";
+import { PLAIN, SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 
 // The Skin: the fiction a Manager sees, as data. A Skin gives its word for
 // every glossary term, the labels screens show for fixed sets (Paths, rapport,
 // stages, Co-op phases, the rule stack, Loot labels), its look, and
-// optionally its flourishes (classes, achievements, quips, the System's lines).
-// Callers ask here and never write a game word themselves. The plain words
-// live in skins/plain-words.ts, the Plain Skin's labels and look in
-// skins/plain.ts, the Dungeon Skin in skins/dungeon*.ts. The Skin in use can
-// switch while the app runs (runOnSkin), so read it when it's needed.
+// optionally its flourishes (classes, achievements, quips, the announcer's lines).
+// Callers ask here and never write a game word themselves. Each Skin is one
+// folder in skins/, listed by the registry (skins/index.ts); this module names
+// none of them. The plain words (skins/plain-words.ts) are the reference
+// vocabulary: the term ids, and the meaning a Skin's word is glossed with. The
+// Skin in use can switch while the app runs (runOnSkin), so read it when it's needed.
+
+export { PLAIN, SKINS };
 
 /** A Skin's word for one term, as it starts a sentence. */
 export interface Word {
@@ -140,8 +141,9 @@ export type ColorToken = (typeof COLOR_TOKENS)[number];
 export const ICONS = ["Castle", "Flag", "Shield", "Swords", "Crosshair", "Dices", "House", "Users", "User", "Handshake", "Target", "Puzzle"] as const;
 export type IconName = (typeof ICONS)[number];
 
-/** Where the navigation shows an icon. */
-export type IconSlot = "party" | "guilds" | "crawlers" | "alliances" | "tactics" | "encounters";
+/** Where the navigation shows an icon; a Skin names one for each. */
+export const ICON_SLOTS = ["party", "guilds", "crawlers", "alliances", "tactics", "encounters"] as const;
+export type IconSlot = (typeof ICON_SLOTS)[number];
 
 export interface Look {
   scheme: "light" | "dark";
@@ -168,32 +170,18 @@ export interface Skin {
   voice?: string;
 }
 
-export const DUNGEON: Skin = {
-  ...DUNGEON_ABOUT,
-  words: DUNGEON_WORDS,
-  labels: DUNGEON_LABELS,
-  look: DUNGEON_LOOK,
-  flourishes: DUNGEON_FLOURISHES,
-};
-
-/** Every Skin built into the app, besides Plain. */
-export const BUILT_IN_SKINS: readonly Skin[] = [DUNGEON];
-
-/** Plain, the Skin with no game layer: always allowed, whatever the company file lists. */
-export const PLAIN: Skin = { id: "plain", name: "Plain", product: "Leader's Playbook", words: PLAIN_WORDS, labels: PLAIN_LABELS, look: PLAIN_LOOK };
-
-/** Every built-in Skin, Plain included, by id. */
+/** The built-in Skin with this id (the registry's, skins/index.ts), or undefined when the app has none. */
 export function builtInSkin(id: string): Skin | undefined {
-  return [...BUILT_IN_SKINS, PLAIN].find((s) => s.id === id);
+  return SKINS.find((s) => s.id === id);
 }
 
-let SKIN: Skin = DUNGEON;
+let SKIN: Skin = START_SKIN;
 const listeners = new Set<() => void>();
 
 /**
- * The Skin the Manager sees: Dungeon until their choice is read with the company file (company-store),
- * then whatever runOnSkin last set. Read it when it's needed; a value kept from when a module first
- * loaded wouldn't follow a switch (use fromSkin).
+ * The Skin the Manager sees: the registry's start Skin until their choice is read with the company file
+ * (company-store), then whatever runOnSkin last set. Read it when it's needed; a value kept from when a
+ * module first loaded wouldn't follow a switch (use fromSkin).
  */
 export function activeSkin(): Skin {
   return SKIN;

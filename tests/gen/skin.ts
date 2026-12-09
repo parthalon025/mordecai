@@ -5,7 +5,9 @@
 // src/index.css, never rebuilt the way the module builds them.
 import fs from "node:fs";
 import path from "node:path";
-import { DUNGEON, ICONS, PLAIN, activeSkin, fill, flourishesOf, glossed, onSkin, runOnSkin, subscribeSkin, word, type TermId } from "@/lib/skin";
+import { COLOR_TOKENS, ICONS, ICON_SLOTS, PLAIN, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, mapStrings, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { PLAIN as PLAIN_ROLE, SKINS, START_SKIN } from "@/lib/skins";
+import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, extraLines, useFun } from "@/lib/fun";
 import { thisWeek } from "@/lib/this-week";
 import { ALL_LINES } from "@/lib/loot-announcer";
@@ -18,10 +20,108 @@ import { DOMAIN_CLASS } from "@/lib/fun";
 import { KIND, LOOT_KINDS, RARITIES } from "@/lib/loot";
 import { DOMAINS } from "@/lib/roster";
 import { RELEASES } from "@/lib/versions";
-import { anyDungeonWord } from "./lib/skin";
+import { anyDungeonWord, skinById } from "./lib/skin";
 import { done, ok } from "./lib/shapes";
 
 const eq = (got: string, want: string, what: string) => ok(got === want, `${what}: got "${got}", want "${want}"`);
+// The Dungeon Skin, for the literal checks of its words below.
+const DUNGEON = skinById("dungeon");
+
+/* ---------- The registry: every Skin the app has, and the roles two of them play ---------- */
+
+// Read first, before anything switches: the app runs on the registry's start Skin until the company file says otherwise.
+ok(activeSkin() === START_SKIN, `before the company file loads, the app is on the registry's start Skin (got ${activeSkin().id})`);
+ok(SKINS.includes(START_SKIN), "the start Skin is a registered Skin");
+ok(SKINS.includes(PLAIN_ROLE) && PLAIN === PLAIN_ROLE, "the plain Skin (always allowed, and what text that leaves the app is read on) is registered, and it's the one callers get");
+ok(!hasGameWords(PLAIN_ROLE), "the plain Skin's words are the plain words");
+const ids = SKINS.map((s) => s.id);
+ok(new Set(ids).size === ids.length, `every Skin has its own id (${ids.join(", ")})`);
+ok(new Set(SKINS.map((s) => s.name)).size === SKINS.length, "and its own name");
+for (const s of SKINS) ok(builtInSkin(s.id) === s, `builtInSkin finds ${s.id}`);
+ok(builtInSkin("castle") === undefined, "builtInSkin finds no Skin the registry doesn't list");
+// The built-in Skins today, as literals: Dungeon first, then Plain; the app starts on Dungeon.
+eq(ids.join(", "), "dungeon, plain", "the registered Skins, in order");
+eq(`${START_SKIN.id} ${PLAIN_ROLE.id}`, "dungeon plain", "the start Skin and the plain Skin");
+
+/* ---------- Conformance: every registered Skin gives everything the app asks of a Skin ---------- */
+
+// Saved ids, as the app's files store them: the label sets a Skin names.
+const LABEL_IDS: Record<string, string[]> = {
+  paths: ["specialist", "lead", "guide", "crossroads"],
+  rapport: ["natural", "complement", "flex"],
+  stages: ["forming", "storming", "norming", "performing"],
+  teaming: ["align", "act", "adapt"],
+  ruleStack: ["culture", "values"],
+  lootKinds: ["insight", "synergy", "tactic", "quest", "alliance", "duel", "recognition"],
+  rarities: ["legendary", "gold", "silver", "bronze"],
+};
+// The placeholders the System's Loot lines fill in themselves (loot-announcer), besides the glossary's terms.
+const ANNOUNCER_OWN = ["{item}", "{who}", "{boxes}", "{RARITY}"];
+const isText = (s: unknown) => typeof s === "string" && s.trim() !== "";
+
+/** What a Skin lacks for the app to run on it; none when it conforms. */
+function conformance(skin: Skin): string[] {
+  const problems: string[] = [];
+  if (!/^[a-z][a-z0-9-]*$/.test(skin.id)) problems.push(`id "${skin.id}" isn't a lower-case id`);
+  if (!isText(skin.name)) problems.push("no name");
+  if (!isText(skin.product)) problems.push("no product name");
+  for (const t of Object.keys(PLAIN_WORDS) as TermId[]) if (!isText(skin.words[t]?.one) || !isText(skin.words[t]?.many)) problems.push(`no word for ${t}`);
+  for (const [set, keys] of Object.entries(LABEL_IDS))
+    for (const k of keys) {
+      const l = (skin.labels as unknown as Record<string, Record<string, string | { game: string; plain: string }>>)[set]?.[k];
+      if (!(typeof l === "string" ? isText(l) : isText(l?.game) && isText(l?.plain))) problems.push(`no label for ${set}.${k}`);
+    }
+  if (!isText(skin.labels.branch)) problems.push("no label for branch");
+  if (!skin.labels.rarityCount?.includes("{n}")) problems.push("rarityCount doesn't say {n}");
+  if (skin.look.scheme !== "light" && skin.look.scheme !== "dark") problems.push(`scheme "${skin.look.scheme}" is neither light nor dark`);
+  for (const k of COLOR_TOKENS) if (!/^oklch\(/.test(skin.look.tokens[k] ?? "")) problems.push(`no colour for --${k}`);
+  for (const k of Object.keys(skin.look.tokens)) if (!(COLOR_TOKENS as readonly string[]).includes(k)) problems.push(`--${k} isn't a colour token`);
+  for (const slot of ICON_SLOTS) if (!(ICONS as readonly string[]).includes(skin.look.icons[slot])) problems.push(`the ${slot} icon "${skin.look.icons[slot]}" isn't from the allow-list`);
+  if (!["mono", "sans"].includes(skin.look.announcer.font) || typeof skin.look.announcer.caps !== "boolean") problems.push("the announcer's type style isn't mono or sans, with caps or without");
+  if (skin.flourishes) {
+    if (skin.flourishes.dice.length !== 20) problems.push(`${skin.flourishes.dice.length} dice lines, not one per face of a d20`);
+    mapStrings(skin.flourishes, (s, where) => {
+      for (const p of unknownPlaceholders(s)) if (!(where.startsWith(".announcer") && ANNOUNCER_OWN.includes(p))) problems.push(`the flourish at ${where} names no term: ${p}`);
+      return s;
+    });
+  }
+  return problems;
+}
+
+for (const skin of SKINS) eq(conformance(skin).join("; "), "", `the ${skin.name} Skin conforms`);
+
+// A new Skin is one folder and one registry line: one made here, registered nowhere, conforms, and every
+// lookup answers in its words with nothing else changed.
+const CASTLE: Skin = {
+  id: "castle",
+  name: "Castle",
+  product: "Keepwright",
+  words: { ...PLAIN.words, party: { one: "Keep", many: "Keeps" }, crawler: { one: "Squire", many: "Squires" } },
+  labels: { ...PLAIN.labels, rarities: { legendary: "Crown", gold: "Banner", silver: "Shield", bronze: "Pennant" }, rarityCount: "{n} {name}." },
+  look: { ...PLAIN.look, scheme: "dark", icons: { ...PLAIN.look.icons, party: "Castle" } },
+};
+eq(conformance(CASTLE).join("; "), "", "a new Skin conforms");
+onSkin(CASTLE, () => {
+  eq(fill("{Product} keeps every {crawler} in the {party}."), "Keepwright keeps every squire in the keep.", "a new Skin's words and product name fill prose");
+  eq(word("party", { many: true, plain: true }), "Keeps (orgs)", "and its words carry their plain meaning");
+  eq(productName(), "Keepwright", "and the product is called by its name");
+  eq(RARITIES.map((r) => r.label).join(", "), "Crown, Banner, Shield, Pennant", "and its labels reach the lists taken from the Skin");
+});
+ok(flourishesOf(CASTLE, true) === null, "a new Skin without flourishes offers no extras");
+// Conformance catches what a Skin lacks.
+const broken = {
+  ...CASTLE,
+  id: "Castle two",
+  product: "",
+  words: { ...CASTLE.words, party: undefined },
+  look: { ...CASTLE.look, icons: { ...CASTLE.look.icons, party: "Dragon" } },
+  flourishes: { ...skinById("dungeon").flourishes!, quips: ["The {dragon} roars."] },
+} as unknown as Skin;
+eq(
+  conformance(broken).join("; "),
+  'id "Castle two" isn\'t a lower-case id; no product name; no word for party; the party icon "Dragon" isn\'t from the allow-list; the flourish at .quips[0] names no term: {dragon}',
+  "a Skin that lacks a product name, a word, an allowed icon or a known placeholder doesn't conform",
+);
 
 /* ---------- Words: singular, plural, with the plain word ---------- */
 
@@ -155,8 +255,6 @@ eq(word("alliance", { many: true }, PLAIN), "Partnerships", "Plain's Alliances")
 eq(word("encounters", {}, PLAIN), "Group exercises", "Plain's Encounters");
 eq(word("lootBox", { many: true }, PLAIN), "Gestalt's suggestions", "Plain's Loot boxes");
 eq(word("gestalt", {}, PLAIN), "Gestalt", "Gestalt keeps its name in Plain");
-// Every term's Plain word is its GLOSSARY.md "Plain:" line (checked against the Dungeon Skin's parentheses below).
-for (const [id, w] of Object.entries(DUNGEON.words)) ok(word(id as TermId, {}, PLAIN) !== "" && word(id as TermId, {}, PLAIN) !== undefined, `Plain has a word for ${w.one}`);
 // Plain has no game layer: no flourishes, so Dungeon extras has nothing to switch.
 ok(PLAIN.flourishes === undefined, "Plain has no flourishes");
 ok(flourishesOf(PLAIN, true) === null, "Dungeon extras give nothing in Plain, switch or not");
@@ -234,7 +332,6 @@ for (const [k, v] of Object.entries(cssTokens)) eq(look.tokens[k as keyof typeof
 eq(look.tokens.primary, "oklch(.76 .15 70)", "the Dungeon's amber primary");
 eq(`${look.announcer.font} ${look.announcer.caps}`, "mono true", "the System's type style: monospace capitals");
 eq(Object.entries(look.icons).map(([k, v]) => `${k}=${v}`).join(" "), "party=Castle guilds=Flag crawlers=Shield alliances=Swords tactics=Crosshair encounters=Dices", "navigation icons");
-ok(Object.values(look.icons).every((i) => (ICONS as readonly string[]).includes(i)), "every icon is from the allow-list");
 // Plain is light: the app's light colour tokens, as src/index.css sets them under :root.
 const plain = PLAIN.look;
 eq(plain.scheme, "light", "Plain is light");
@@ -244,7 +341,6 @@ eq(Object.keys(plain.tokens).sort().join(" "), Object.keys(lightTokens).sort().j
 for (const [k, v] of Object.entries(lightTokens)) eq(plain.tokens[k as keyof typeof plain.tokens] ?? "", v, `Plain token --${k}`);
 eq(`${plain.announcer.font} ${plain.announcer.caps}`, "sans false", "Plain's type style: ordinary type");
 eq(Object.entries(plain.icons).map(([k, v]) => `${k}=${v}`).join(" "), "party=House guilds=Users crawlers=User alliances=Handshake tactics=Target encounters=Puzzle", "Plain's navigation icons");
-ok(Object.values(plain.icons).every((i) => (ICONS as readonly string[]).includes(i)), "every Plain icon is from the allow-list");
 const lucide = fs.readFileSync(path.resolve(process.cwd(), "../../node_modules/lucide-react/dist/lucide-react.d.ts"), "utf8");
 for (const i of ICONS) ok(lucide.includes(`declare const ${i}:`), `allow-listed icon ${i} is a lucide-react icon`);
 

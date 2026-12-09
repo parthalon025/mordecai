@@ -11,10 +11,7 @@
 // is checked in every Skin: it stays in plain words, as it always has.
 import fs from "node:fs";
 import path from "node:path";
-import { activeSkin, builtInSkin, runOnSkin } from "@/lib/skin";
-import { DUNGEON_LABELS } from "@/lib/skins/dungeon";
-import { DUNGEON_FLOURISHES } from "@/lib/skins/dungeon-flourishes";
-import { PLAIN_LABELS } from "@/lib/skins/plain";
+import { PLAIN, activeSkin, builtInSkin, runOnSkin, type Skin } from "@/lib/skin";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 import IN_EFFECT from "company-file-in-effect";
 import { dungeonWordFinder } from "../../wording/game-words.mjs";
@@ -30,6 +27,13 @@ export function onCompanySkin(): void {
 
 export const UNDER_PLAIN = (): boolean => activeSkin().id === "plain";
 
+/** The registered Skin with this id, for a suite's literal checks of one Skin's words; throws when there's none. */
+export function skinById(id: string): Skin {
+  const skin = builtInSkin(id);
+  if (!skin) throw new Error(`No registered Skin "${id}".`);
+  return skin;
+}
+
 /** A literal per Skin: the expected value in Dungeon's words and in Plain's. */
 export const bySkin = <T,>(bySkinId: { dungeon: T; plain: T }): T => (UNDER_PLAIN() ? bySkinId.plain : bySkinId.dungeon);
 
@@ -38,6 +42,9 @@ const glossaryWord: (s: string) => string = dungeonWordFinder(fs.readFileSync(pa
 // The Dungeon Skin's labels and classes that no glossary term names ("Session zero", "Natural allies",
 // "Wizard"), unless Plain says the same word somewhere; ordinary English among them only with its capital.
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const PLAIN_LABELS = PLAIN.labels;
+const DUNGEON_LABELS = skinById("dungeon").labels;
+const DUNGEON_FLOURISHES = skinById("dungeon").flourishes!;
 const plainSays = [
   ...Object.values(PLAIN_WORDS).flatMap((x) => [x.one, x.many]),
   ...[PLAIN_LABELS.paths, PLAIN_LABELS.rapport, PLAIN_LABELS.teaming, PLAIN_LABELS.ruleStack].flatMap((r) => Object.values(r).flatMap((p) => [p.game, p.plain])),

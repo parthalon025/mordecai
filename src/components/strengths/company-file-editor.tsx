@@ -13,7 +13,7 @@ import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
 import type { CircleData, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model";
 import type { CompanyLocation } from "@/lib/company-store";
 import { CompanyDraftCopilot } from "@/components/strengths/company-draft-copilot";
-import { BUILT_IN_SKINS, PLAIN, productName, word } from "@/lib/skin";
+import { PLAIN, SKINS, productName, word } from "@/lib/skin";
 
 // The Company admin's editor for the company file: open it from its SharePoint location, edit Principles,
 // Proficiencies, Themes, the optional parts and the allowed Skins, see every problem in plain words as
@@ -102,6 +102,9 @@ function IconButton({ label, icon: Icon, onClick, disabled }: { label: string; i
     </Button>
   );
 }
+
+/** The Skins a company file may allow or leave out, in the registry's order: every built-in Skin but the plain one, which is always allowed. */
+const ALLOWABLE_SKINS = SKINS.filter((s) => s !== PLAIN);
 
 /** The optional parts a company may leave out, each with what an empty one starts as. */
 const OPTIONAL = [
@@ -282,9 +285,9 @@ export function CompanyFileEditor() {
             <h2 id="cf-skins" className="text-lg font-semibold tracking-tight">
               Skins
             </h2>
-            <p className="text-sm text-muted-foreground">Which Skins your Managers may pick, and the one they start with. Plain is always allowed.</p>
+            <p className="text-sm text-muted-foreground">Which Skins your Managers may pick, and the one they start with. {PLAIN.name} is always allowed.</p>
             <div className="flex flex-wrap gap-x-6 gap-y-2">
-              {BUILT_IN_SKINS.map((s) => {
+              {ALLOWABLE_SKINS.map((s) => {
                 const on = arr<string>(draft.allowedSkins).includes(s.id);
                 return (
                   <span key={s.id} className="flex items-center gap-2">
@@ -306,8 +309,8 @@ export function CompanyFileEditor() {
                 );
               })}
               <span className="flex items-center gap-2">
-                <Checkbox id="cf-skin-plain" checked disabled />
-                <Label htmlFor="cf-skin-plain" className="font-normal">
+                <Checkbox id={`cf-skin-${PLAIN.id}`} checked disabled />
+                <Label htmlFor={`cf-skin-${PLAIN.id}`} className="font-normal">
                   {PLAIN.name} (always allowed)
                 </Label>
               </span>
@@ -315,12 +318,12 @@ export function CompanyFileEditor() {
             <div className="space-y-1">
               <Label htmlFor="cf-default-skin">Default Skin</Label>
               <NativeSelect id="cf-default-skin" value={str(draft.defaultSkin)} onChange={(e) => edit((d) => void (d.defaultSkin = e.target.value))}>
-                {[...BUILT_IN_SKINS.filter((s) => arr<string>(draft.allowedSkins).includes(s.id)), PLAIN].map((s) => (
+                {[...ALLOWABLE_SKINS.filter((s) => arr<string>(draft.allowedSkins).includes(s.id)), PLAIN].map((s) => (
                   <NativeSelectOption key={s.id} value={s.id}>
                     {s.name}
                   </NativeSelectOption>
                 ))}
-                {![...BUILT_IN_SKINS, PLAIN].some((s) => s.id === draft.defaultSkin) && <NativeSelectOption value={str(draft.defaultSkin)}>Another Skin</NativeSelectOption>}
+                {!SKINS.some((s) => s.id === draft.defaultSkin) && <NativeSelectOption value={str(draft.defaultSkin)}>Another Skin</NativeSelectOption>}
               </NativeSelect>
             </div>
           </section>

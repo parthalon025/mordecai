@@ -9,7 +9,8 @@ import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { ROSTER_PATH, THEME_DOMAIN } from "@/lib/roster";
 import { upsertProfile } from "@/lib/roster-write";
 import { LENGTHS, THEMES, done, ok, shuffle } from "./lib/shapes";
-import { DUNGEON, PLAIN, runOnSkin } from "@/lib/skin";
+import { PLAIN, runOnSkin } from "@/lib/skin";
+import { skinById } from "./lib/skin";
 import { ISSUE_MESSAGES } from "@/lib/ingest";
 
 // run.sh runs suites from tests/gen; the e2e fixtures are invented reports.
@@ -203,7 +204,7 @@ runOnSkin(PLAIN);
   ok(I.imageAsk() === "Add this person's strengths from the image I'm attaching", "Plain: what Gestalt is asked");
   ok(ISSUE_MESSAGES.image.includes("ask it to add this person's strengths"), "Plain: the image message");
 }
-runOnSkin(DUNGEON);
+runOnSkin(skinById("dungeon"));
 ok(ISSUE_MESSAGES.image.includes("ask it to add this crawler's strengths"), "back on Dungeon: the image message");
 
 done("crawler-intake");

@@ -4,22 +4,23 @@
 // rulebook, ids in its file-format examples aside: its own words, and what it quotes from the company file,
 // the glossary, features, release notes, data files and the other areas. The dungeon words come from
 // GLOSSARY.md (an independent source for what Plain must never say), never from the rulebook.
-import { DUNGEON, PLAIN, runOnSkin, type Skin } from "@/lib/skin";
+import { PLAIN, activeSkin, runOnSkin, type Skin } from "@/lib/skin";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { literal } from "./lib/company";
-import { anyDungeonWord } from "./lib/skin";
+import { anyDungeonWord, skinById } from "./lib/skin";
 import { done, ok } from "./lib/shapes";
 
 /** The rulebook as a Manager on this Skin gets it. */
 function bookIn(skin: Skin): string[] {
+  const was = activeSkin();
   runOnSkin(skin);
   try {
     return rulebookMarkdown().split("\n");
   } finally {
-    runOnSkin(DUNGEON);
+    runOnSkin(was);
   }
 }
-const BOOK = { Dungeon: bookIn(DUNGEON), Plain: bookIn(PLAIN) };
+const BOOK = { Dungeon: bookIn(skinById("dungeon")), Plain: bookIn(PLAIN) };
 
 /** One line as the rulebook writes it in each Skin; null where that Skin's rulebook leaves it out. */
 function says(want: { dungeon: string | null; plain: string | null }, what: string) {
