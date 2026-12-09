@@ -195,8 +195,8 @@ await step("What's new pops up once for returning managers", async () => {
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
   check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.13.0").first().isVisible()), "from the footer: the current version");
-  await dlg.getByRole("button", { name: /^Left-out Skin notice/ }).click();
-  await app.getByRole("heading", { name: "Company file", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await dlg.getByRole("button", { name: /^Fixes that keep your data/ }).click();
+  await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
   check(true, "update cards link to the feature");
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
