@@ -8,7 +8,8 @@ import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import SIXTEEN_FILE from "../fixtures/company/sixteen-principles.company.json";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
 import { onSkin } from "@/lib/skin";
-import { PLAIN } from "@/lib/skins";
+import { PLAIN, SKINS } from "@/lib/skins";
+import { harborSkin } from "../fixtures/company/harbor-skin.mjs";
 import { skinById } from "./lib/skin";
 import { schemaErrors } from "./lib/schema";
 import { done, ok } from "./lib/shapes";
@@ -276,13 +277,25 @@ checkFirst(
   const fs = await import("node:fs");
   const path = await import("node:path");
   const DOCS = path.resolve(process.cwd(), "../../docs/specs/schemas");
-  const schema = JSON.parse(fs.readFileSync(path.join(DOCS, "company-1.x1.0.schema.json"), "utf8"));
+  const schema = JSON.parse(fs.readFileSync(path.join(DOCS, "company-1.x1.1.schema.json"), "utf8"));
   ok(schema.$id === COMPANY_FORMAT && schema.properties.format.enum.join() === COMPANY_FORMAT, "the schema's format id is the one the reader checks");
   for (const [name, file] of [["Microsoft", MICROSOFT_FILE], ["test company", TEST_COMPANY_FILE], ["sixteen-Principle", SIXTEEN_FILE]] as const) {
     const errs = schemaErrors(schema, file);
     ok(errs.length === 0, `the ${name} file matches the documented schema (${errs.join("; ")})`);
   }
-  ok(fs.readFileSync(path.join(DOCS, "README.md"), "utf8").includes("company-1.x1.0.schema.json"), "the schemas README documents the company file");
+  ok(fs.readFileSync(path.join(DOCS, "README.md"), "utf8").includes("company-1.x1.1.schema.json"), "the schemas README documents the company file");
+  // A company's own Skins are documented in the Skin schema the company schema refers to: a file carrying one matches
+  // both, and so does every built-in Skin, so the documented shape is the one the app reads.
+  const skinSchema = JSON.parse(fs.readFileSync(path.join(DOCS, "skin-1.x1.0.schema.json"), "utf8"));
+  const withHarbor = { ...structuredClone(MICROSOFT_FILE), allowedSkins: ["dungeon", "harbor"], skins: [harborSkin(PLAIN)] };
+  const harborErrs = schemaErrors(schema, withHarbor);
+  ok(harborErrs.length === 0, `a file carrying its own Skin matches the documented schema (${harborErrs.join("; ")})`);
+  ok(schemaErrors(schema, { ...withHarbor, skins: [{ ...harborSkin(PLAIN), style: "body{}" }] }).join() === "$.skins[0].style: unknown field", "and the schema documents a Skin's every field");
+  for (const skin of SKINS) {
+    const errs = schemaErrors(skinSchema, skin);
+    ok(errs.length === 0, `the built-in ${skin.name} Skin matches the documented Skin schema (${errs.join("; ")})`);
+  }
+  ok(fs.readFileSync(path.join(DOCS, "README.md"), "utf8").includes("skin-1.x1.0.schema.json"), "the schemas README documents a company's own Skins");
   // The test company and the sixteen-Principle file are for tests only: nothing in the app reads them.
   const SRC = path.resolve(process.cwd(), "../../src");
   const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
@@ -408,5 +421,140 @@ rejects("a placeholder that names no term", (f) => { f.model.principles[0].check
 ]);
 rejects("a placeholder in an id", (f) => (f.model.circlesOfImpact.circles[0].id = "{crawler}-solo"), ['"id" of the circle of impact "Solo" has a placeholder. Ids stay the same in every Skin, so they hold none.']);
 rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model.callsOn["coop.align"] = ["shared", "vision"]), ['The activity "coop.align" calls on "vision", which isn\'t the id of a Proficiency.']);
+
+/* ---------- A company's own Skins: in the file, through the same check as the built-in Skins ---------- */
+{
+  const HARBOR = harborSkin(PLAIN);
+  const file = { ...structuredClone(MICROSOFT_FILE), allowedSkins: ["dungeon", "harbor"], defaultSkin: "harbor", skins: [HARBOR] };
+  const read = readCompanyFile(JSON.stringify(file));
+  ok(read.ok, `a company file can carry its own Skin, which it may allow and start on (${read.ok ? "" : read.problems.join(" / ")})`);
+  const harbor = read.ok ? read.file.skins?.[0] : undefined;
+  ok(harbor?.name === "Harbor" && harbor.product === "Harborlight" && harbor.words.party.one === "Crew" && harbor.look.tokens.primary === "oklch(0.62 0.13 230)", "the Skin is read with its words and look");
+  ok(read.ok && read.file.allowedSkins.join() === "dungeon,harbor" && read.file.defaultSkin === "harbor", "the file allows it by its id, and may make it the default");
+  ok(readCompanyFile(MICROSOFT_FILE).ok && !("skins" in MICROSOFT_FILE), "a file with no Skins of its own still reads: they're optional");
+}
+{
+  const HARBOR = harborSkin(PLAIN);
+  rejects("Skins that aren't a list", (f) => (f.skins = HARBOR), ['"skins" of the company file should be a list.']);
+  rejects("a Skin that isn't an object", (f) => (f.skins = ["harbor"]), ['Skin 1 of "skins" should be a JSON object.']);
+  // The built-in Skins' check: a company Skin lacking a word is refused, in the same sentence.
+  rejects("a company Skin missing a word", (f) => { const s = harborSkin(PLAIN); delete s.words.party; f.skins = [HARBOR, s]; }, [
+    'The id "harbor" is used by more than one Skin: "Harbor" and "Harbor". Give each its own id.',
+    'The name "Harbor" is used by more than one Skin: "harbor" and "harbor". Give each its own name.',
+    'The Skin "Harbor" is missing "words.party".',
+  ]);
+  // The logo icon is the Skin's too: a company Skin without one, or with one off the allow-list, is refused like any other Skin.
+  rejects("a company Skin with no logo icon", (f) => { const s = harborSkin(PLAIN); delete s.look.logo; f.skins = [s]; }, ['The Skin "Harbor" is missing "look.logo".']);
+  rejects("a company Skin's logo icon off the allow-list", (f) => { const s = harborSkin(PLAIN); s.look.logo = "Skull"; f.skins = [s]; }, [
+    `"look.logo" of the Skin "Harbor" isn't one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.`,
+  ]);
+  rejects("a company Skin with no name", (f) => (f.skins = [{ ...HARBOR, name: undefined }]), ['Skin 1 of "skins" is missing "name".']);
+  // A Skin's id has the documented limit, as every id in the file does: 40 characters.
+  ok(readCompanyFile({ ...structuredClone(MICROSOFT_FILE), skins: [{ ...HARBOR, id: "h".repeat(40) }] }).ok, "a company Skin's id at the limit loads");
+  rejects("a company Skin's id over the limit", (f) => (f.skins = [{ ...HARBOR, id: "h".repeat(41) }]), ['"id" of the Skin "Harbor" is 41 characters long. The most it can be is 40.']);
+  // A company Skin never stands in for a built-in one: its id is its own.
+  rejects("a company Skin with a built-in Skin's id", (f) => (f.skins = [{ ...HARBOR, id: PLAIN.id }]), [
+    `The Skin "Harbor" has the id "${PLAIN.id}", which a Skin built into the app already has. Give it its own id.`,
+  ]);
+  // Nor by its name: the Skin picker lists Skins by name, so each is its own, as every built-in Skin's is (in any case).
+  for (const builtIn of SKINS)
+    rejects(`a company Skin named like the built-in ${builtIn.name} Skin`, (f) => (f.skins = [{ ...HARBOR, id: "copy", name: builtIn.name }]), [
+      `The Skin "${builtIn.name}" has the name of a Skin built into the app, so Managers couldn't tell the two apart. Give it its own name.`,
+    ]);
+  rejects("a company Skin named like a built-in one in other letters", (f) => (f.skins = [{ ...HARBOR, id: "copy", name: ` ${PLAIN.name.toUpperCase()}` }]), [
+    `The Skin " ${PLAIN.name.toUpperCase()}" has the name of a Skin built into the app, so Managers couldn't tell the two apart. Give it its own name.`,
+  ]);
+  rejects("a company Skin with a built-in Skin's id and name", (f) => (f.skins = [{ ...structuredClone(PLAIN) }]), [
+    `The Skin "${PLAIN.name}" has the id "${PLAIN.id}", which a Skin built into the app already has. Give it its own id.`,
+    `The Skin "${PLAIN.name}" has the name of a Skin built into the app, so Managers couldn't tell the two apart. Give it its own name.`,
+  ]);
+  rejects("two company Skins with one name", (f) => (f.skins = [HARBOR, { ...HARBOR, id: "harbor-2", name: "harbor" }]), [
+    'The name "Harbor" is used by more than one Skin: "harbor" and "harbor-2". Give each its own name.',
+  ]);
+  rejects("a default Skin the file defines but doesn't allow", (f) => { f.skins = [HARBOR]; f.defaultSkin = "harbor"; }, ['The default Skin "harbor" isn\'t one of "allowedSkins". Plain is always allowed too.']);
+}
+
+/* ---------- A hostile company Skin: no URL, markup, CSS or script gets through ---------- */
+// A company Skin is untrusted: its text is only ever words, and its look reaches the page only as allow-listed
+// colour tokens holding oklch colours, the two schemes and type styles, and allow-listed icons. Read from JSON
+// text, as a file arrives, so a "__proto__" key is the file's own field.
+{
+  const WORDS_ONLY = "A Skin's text is words only: no links, markup or code.";
+  const OKLCH = "isn't an oklch colour like oklch(0.62 0.13 230): lightness 0 to 1 (or 0% to 100%), chroma 0 to 0.5, hue 0 to 360, and an opacity after a slash if it needs one.";
+  const hostile = harborSkin(PLAIN);
+  hostile.flourishes = structuredClone(SKINS.find((s) => s.flourishes)!.flourishes);
+  hostile.product = "Harborlight <script>alert(1)</script>";
+  hostile.voice = "an <iframe src=//evil.example> voice";
+  hostile.words.party.one = "<img src=x onerror=alert(1)>";
+  hostile.words.crawler.many = "Deckhands, see https://evil.example";
+  hostile.words.guild.html = "<b>Fleet</b>";
+  hostile.labels.branch = "javascript:alert(1)";
+  hostile.look.tokens.primary = "oklch(0.62 0.13 230); background-image: url(https://evil.example/x.png)";
+  hostile.look.tokens.background = "url(javascript:alert(1))";
+  hostile.look.tokens.ring = "expression(alert(1))";
+  hostile.look.tokens.radius = "0";
+  hostile.look.style = "body { display: none }";
+  hostile.look.announcer.font = "Comic Sans MS; color: red";
+  hostile.look.icons.party = "__proto__";
+  hostile.flourishes.quips[0] = 'Click <a href="https://evil.example">here</a>';
+  hostile.flourishes.dice[0] = "data:text/html,alert(1)";
+  hostile.flourishes.lines.start = "Set sail with {constructor}";
+  hostile.onload = "alert(1)";
+  const text = JSON.stringify({ ...structuredClone(MICROSOFT_FILE), allowedSkins: ["harbor"], defaultSkin: "harbor", skins: [hostile] }).replace(
+    '"words":{',
+    '"words":{"__proto__":{"polluted":true},',
+  );
+  const read = readCompanyFile(text);
+  const got = read.ok ? [] : read.problems;
+  const want = [
+    'The Skin "Harbor" has a field the format doesn\'t know: "onload".',
+    `"product" of the Skin "Harbor" has markup in it. ${WORDS_ONLY}`,
+    'The Skin "Harbor" has a field the format doesn\'t know: "words.__proto__".',
+    `"words.party.one" of the Skin "Harbor" has markup in it. ${WORDS_ONLY}`,
+    'The Skin "Harbor" has a field the format doesn\'t know: "words.guild.html".',
+    `"words.crawler.many" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,
+    `"labels.branch" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,
+    'The Skin "Harbor" has a field the format doesn\'t know: "look.style".',
+    'The Skin "Harbor" has a field the format doesn\'t know: "look.tokens.radius".',
+    `"look.tokens.background" of the Skin "Harbor" ${OKLCH}`,
+    `"look.tokens.primary" of the Skin "Harbor" ${OKLCH}`,
+    `"look.tokens.ring" of the Skin "Harbor" ${OKLCH}`,
+    '"look.announcer.font" of the Skin "Harbor" should be "mono" or "sans".',
+    '"look.icons.party" of the Skin "Harbor" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.',
+    `"flourishes.quips[0]" of the Skin "Harbor" has markup in it. ${WORDS_ONLY}`,
+    `"flourishes.quips[0]" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,
+    `"flourishes.dice[0]" of the Skin "Harbor" has a link in it. ${WORDS_ONLY}`,
+    '"flourishes.lines.start" of the Skin "Harbor" has {constructor}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+    `"voice" of the Skin "Harbor" has markup in it. ${WORDS_ONLY}`,
+  ];
+  ok(!read.ok, "a hostile company Skin makes the file one with problems: nothing of it is used");
+  for (const w of want) ok(got.includes(w), `the hostile Skin: lists "${w}"`);
+  ok(got.length === want.length, `the hostile Skin: lists ${want.length} problems (got ${got.length}: ${JSON.stringify(got.filter((g) => !want.includes(g)))})`);
+  ok(({} as { polluted?: unknown }).polluted === undefined, "a __proto__ field reaches no object");
+  // Its name is untrusted too: one with markup never names it; its place in the file does.
+  ok(
+    JSON.stringify((readCompanyFile({ ...structuredClone(MICROSOFT_FILE), skins: [{ ...harborSkin(PLAIN), name: "<b>Harbor</b>" }] }) as { problems: string[] }).problems) ===
+      JSON.stringify([`"name" of Skin 1 of "skins" has markup in it. ${WORDS_ONLY}`]),
+    "a Skin whose name has markup is named by its place in the file",
+  );
+  // Colours: oklch in range, written the ways CSS writes it, and nothing else.
+  const tokens = (primary: string) => {
+    const s = harborSkin(PLAIN);
+    s.look.tokens.primary = primary;
+    const r = readCompanyFile({ ...structuredClone(MICROSOFT_FILE), skins: [s] });
+    return r.ok ? "" : r.problems.join(" / ");
+  };
+  for (const good of ["oklch(0.62 0.13 230)", "oklch(.76 .15 70)", "oklch(62% 0.13 230deg)", "oklch(1 0 0 / 10%)", "oklch(0.5 0.1 70 / 0.5)", "oklch(0 0 360)"])
+    ok(tokens(good) === "", `${good} is an oklch colour (${tokens(good)})`);
+  for (const bad of ["oklch(1.2 0.1 70)", "oklch(101% 0.1 70)", "oklch(0.5 0.6 70)", "oklch(0.5 0.1 361)", "oklch(0.5 0.1 70 / 1.5)", "oklch(0.5 0.1 70 / 101%)", "oklch(-0.5 0.1 70)", "oklch(0.5, 0.1, 70)", "#ffcc00", "var(--primary)", "oklch(0.5 0.1 70)  ", "OKLCH(0.5 0.1 70)"])
+    ok(tokens(bad) === `"look.tokens.primary" of the Skin "Harbor" ${OKLCH}`, `${bad} isn't (${tokens(bad)})`);
+}
+// The model's text too: a placeholder only names a glossary term, never something every object has; a field
+// the format doesn't know is one, whatever it's called.
+rejects("a placeholder named like something every object has", (f) => (f.model.principles[0].check = "Ask {constructor} and {toString:many}."), [
+  '"check" of the Principle "Create clarity" has {constructor}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+  '"check" of the Principle "Create clarity" has {toString:many}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+]);
+rejects("a field named like something every object has", (f) => (f.model.supportReferral.constructor = "x"), ['The Support referral has a field the format doesn\'t know: "constructor".']);
 
 done("company-model");

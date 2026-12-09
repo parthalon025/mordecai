@@ -1,0 +1,1838 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "<product>.company/1/skin",
+  "title": "Skin (in a <product>.company/1 company file) x1.0",
+  "description": "One Skin: the words, labels, look and optional flourishes a Manager sees. A company file's own Skins (its \"skins\") take the shape of the Skins built into the app, and the app checks both the same way (src/lib/skin-check.ts, readSkin). The schema states shape only; the reader also checks the length of every text, its placeholders, each colour and that every list has its lines. All text is data, shown as text, and holds no links, markup or code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "product",
+    "words",
+    "labels",
+    "look"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40,
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "Lower-case letters, digits and hyphens, starting with a letter. Saved in Managers' settings files. A company's own Skin never has the id of a Skin built into the app."
+    },
+    "name": {
+      "$ref": "#/$defs/name",
+      "description": "The Skin's name, as the Skin picker lists it. A company's own Skin never has the name of a Skin built into the app or of another of the file's Skins, whatever its case or spaces."
+    },
+    "product": {
+      "$ref": "#/$defs/name",
+      "description": "The app's name in this Skin: the top bar, the page title and {product} in text."
+    },
+    "words": {
+      "description": "The Skin's word for every glossary term, by the term's id. The plain Skin's words are the plain ones.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manager",
+        "party",
+        "guild",
+        "crawler",
+        "profile",
+        "partialProfile",
+        "level",
+        "theme",
+        "domain",
+        "class",
+        "top5",
+        "growthZone",
+        "synergy",
+        "allianceSynergy",
+        "buff",
+        "debuff",
+        "comboMove",
+        "principle",
+        "proficiency",
+        "strongestPrinciple",
+        "managerExpectations",
+        "flex",
+        "readiness",
+        "stage",
+        "coop",
+        "quest",
+        "alliance",
+        "path",
+        "leader",
+        "guide",
+        "campaign",
+        "stretch",
+        "mentor",
+        "learner",
+        "duel",
+        "battle",
+        "circlesOfImpact",
+        "combo",
+        "performanceConversation",
+        "performanceSeason",
+        "supportReferral",
+        "cultureAndValues",
+        "adventureLog",
+        "characterSheet",
+        "gestalt",
+        "lootBox",
+        "rarity",
+        "theSystem",
+        "extras",
+        "handbook",
+        "private",
+        "presentingMode",
+        "focusMode",
+        "encounters",
+        "bossRoom",
+        "starterPack",
+        "session",
+        "loadout",
+        "vote1",
+        "vote2",
+        "reveal",
+        "agreement",
+        "contested",
+        "approachRound",
+        "reference",
+        "panel",
+        "raid",
+        "reaction",
+        "decisionPoint",
+        "merge",
+        "treePicture",
+        "normal",
+        "heroic",
+        "movedUnderPressure",
+        "problemSet",
+        "firstRead",
+        "vote1Spread",
+        "speakingOrder",
+        "pathsNotTaken",
+        "settledView",
+        "reasonTags",
+        "thinkingMap",
+        "partyRead",
+        "anchorRoom",
+        "nextVignette",
+        "bestiary",
+        "underPressure",
+        "gapMap",
+        "naturalSupply",
+        "developedCover",
+        "matchup",
+        "lead",
+        "support",
+        "growthPlan",
+        "loadRisk",
+        "bossRoomsRecord",
+        "pathFit",
+        "outcomeLog"
+      ],
+      "properties": {
+        "manager": {
+          "$ref": "#/$defs/word"
+        },
+        "party": {
+          "$ref": "#/$defs/word"
+        },
+        "guild": {
+          "$ref": "#/$defs/word"
+        },
+        "crawler": {
+          "$ref": "#/$defs/word"
+        },
+        "profile": {
+          "$ref": "#/$defs/word"
+        },
+        "partialProfile": {
+          "$ref": "#/$defs/word"
+        },
+        "level": {
+          "$ref": "#/$defs/word"
+        },
+        "theme": {
+          "$ref": "#/$defs/word"
+        },
+        "domain": {
+          "$ref": "#/$defs/word"
+        },
+        "class": {
+          "$ref": "#/$defs/word"
+        },
+        "top5": {
+          "$ref": "#/$defs/word"
+        },
+        "growthZone": {
+          "$ref": "#/$defs/word"
+        },
+        "synergy": {
+          "$ref": "#/$defs/word"
+        },
+        "allianceSynergy": {
+          "$ref": "#/$defs/word"
+        },
+        "buff": {
+          "$ref": "#/$defs/word"
+        },
+        "debuff": {
+          "$ref": "#/$defs/word"
+        },
+        "comboMove": {
+          "$ref": "#/$defs/word"
+        },
+        "principle": {
+          "$ref": "#/$defs/word"
+        },
+        "proficiency": {
+          "$ref": "#/$defs/word"
+        },
+        "strongestPrinciple": {
+          "$ref": "#/$defs/word"
+        },
+        "managerExpectations": {
+          "$ref": "#/$defs/word"
+        },
+        "flex": {
+          "$ref": "#/$defs/word"
+        },
+        "readiness": {
+          "$ref": "#/$defs/word"
+        },
+        "stage": {
+          "$ref": "#/$defs/word"
+        },
+        "coop": {
+          "$ref": "#/$defs/word"
+        },
+        "quest": {
+          "$ref": "#/$defs/word"
+        },
+        "alliance": {
+          "$ref": "#/$defs/word"
+        },
+        "path": {
+          "$ref": "#/$defs/word"
+        },
+        "leader": {
+          "$ref": "#/$defs/word"
+        },
+        "guide": {
+          "$ref": "#/$defs/word"
+        },
+        "campaign": {
+          "$ref": "#/$defs/word"
+        },
+        "stretch": {
+          "$ref": "#/$defs/word"
+        },
+        "mentor": {
+          "$ref": "#/$defs/word"
+        },
+        "learner": {
+          "$ref": "#/$defs/word"
+        },
+        "duel": {
+          "$ref": "#/$defs/word"
+        },
+        "battle": {
+          "$ref": "#/$defs/word"
+        },
+        "circlesOfImpact": {
+          "$ref": "#/$defs/word"
+        },
+        "combo": {
+          "$ref": "#/$defs/word"
+        },
+        "performanceConversation": {
+          "$ref": "#/$defs/word"
+        },
+        "performanceSeason": {
+          "$ref": "#/$defs/word"
+        },
+        "supportReferral": {
+          "$ref": "#/$defs/word"
+        },
+        "cultureAndValues": {
+          "$ref": "#/$defs/word"
+        },
+        "adventureLog": {
+          "$ref": "#/$defs/word"
+        },
+        "characterSheet": {
+          "$ref": "#/$defs/word"
+        },
+        "gestalt": {
+          "$ref": "#/$defs/word"
+        },
+        "lootBox": {
+          "$ref": "#/$defs/word"
+        },
+        "rarity": {
+          "$ref": "#/$defs/word"
+        },
+        "theSystem": {
+          "$ref": "#/$defs/word"
+        },
+        "extras": {
+          "$ref": "#/$defs/word"
+        },
+        "handbook": {
+          "$ref": "#/$defs/word"
+        },
+        "private": {
+          "$ref": "#/$defs/word"
+        },
+        "presentingMode": {
+          "$ref": "#/$defs/word"
+        },
+        "focusMode": {
+          "$ref": "#/$defs/word"
+        },
+        "encounters": {
+          "$ref": "#/$defs/word"
+        },
+        "bossRoom": {
+          "$ref": "#/$defs/word"
+        },
+        "starterPack": {
+          "$ref": "#/$defs/word"
+        },
+        "session": {
+          "$ref": "#/$defs/word"
+        },
+        "loadout": {
+          "$ref": "#/$defs/word"
+        },
+        "vote1": {
+          "$ref": "#/$defs/word"
+        },
+        "vote2": {
+          "$ref": "#/$defs/word"
+        },
+        "reveal": {
+          "$ref": "#/$defs/word"
+        },
+        "agreement": {
+          "$ref": "#/$defs/word"
+        },
+        "contested": {
+          "$ref": "#/$defs/word"
+        },
+        "approachRound": {
+          "$ref": "#/$defs/word"
+        },
+        "reference": {
+          "$ref": "#/$defs/word"
+        },
+        "panel": {
+          "$ref": "#/$defs/word"
+        },
+        "raid": {
+          "$ref": "#/$defs/word"
+        },
+        "reaction": {
+          "$ref": "#/$defs/word"
+        },
+        "decisionPoint": {
+          "$ref": "#/$defs/word"
+        },
+        "merge": {
+          "$ref": "#/$defs/word"
+        },
+        "treePicture": {
+          "$ref": "#/$defs/word"
+        },
+        "normal": {
+          "$ref": "#/$defs/word"
+        },
+        "heroic": {
+          "$ref": "#/$defs/word"
+        },
+        "movedUnderPressure": {
+          "$ref": "#/$defs/word"
+        },
+        "problemSet": {
+          "$ref": "#/$defs/word"
+        },
+        "firstRead": {
+          "$ref": "#/$defs/word"
+        },
+        "vote1Spread": {
+          "$ref": "#/$defs/word"
+        },
+        "speakingOrder": {
+          "$ref": "#/$defs/word"
+        },
+        "pathsNotTaken": {
+          "$ref": "#/$defs/word"
+        },
+        "settledView": {
+          "$ref": "#/$defs/word"
+        },
+        "reasonTags": {
+          "$ref": "#/$defs/word"
+        },
+        "thinkingMap": {
+          "$ref": "#/$defs/word"
+        },
+        "partyRead": {
+          "$ref": "#/$defs/word"
+        },
+        "anchorRoom": {
+          "$ref": "#/$defs/word"
+        },
+        "nextVignette": {
+          "$ref": "#/$defs/word"
+        },
+        "bestiary": {
+          "$ref": "#/$defs/word"
+        },
+        "underPressure": {
+          "$ref": "#/$defs/word"
+        },
+        "gapMap": {
+          "$ref": "#/$defs/word"
+        },
+        "naturalSupply": {
+          "$ref": "#/$defs/word"
+        },
+        "developedCover": {
+          "$ref": "#/$defs/word"
+        },
+        "matchup": {
+          "$ref": "#/$defs/word"
+        },
+        "lead": {
+          "$ref": "#/$defs/word"
+        },
+        "support": {
+          "$ref": "#/$defs/word"
+        },
+        "growthPlan": {
+          "$ref": "#/$defs/word"
+        },
+        "loadRisk": {
+          "$ref": "#/$defs/word"
+        },
+        "bossRoomsRecord": {
+          "$ref": "#/$defs/word"
+        },
+        "pathFit": {
+          "$ref": "#/$defs/word"
+        },
+        "outcomeLog": {
+          "$ref": "#/$defs/word"
+        }
+      }
+    },
+    "labels": {
+      "description": "The labels screens show for fixed sets of things.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "paths",
+        "rapport",
+        "stages",
+        "teaming",
+        "ruleStack",
+        "lootKinds",
+        "rarities",
+        "badges",
+        "branch",
+        "rarityCount"
+      ],
+      "properties": {
+        "paths": {
+          "description": "Each career direction: its name in this Skin (game) and what it means at work (plain).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "specialist",
+            "lead",
+            "guide",
+            "crossroads"
+          ],
+          "properties": {
+            "specialist": {
+              "$ref": "#/$defs/pair"
+            },
+            "lead": {
+              "$ref": "#/$defs/pair"
+            },
+            "guide": {
+              "$ref": "#/$defs/pair"
+            },
+            "crossroads": {
+              "$ref": "#/$defs/pair"
+            }
+          }
+        },
+        "rapport": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "natural",
+            "complement",
+            "flex"
+          ],
+          "properties": {
+            "natural": {
+              "$ref": "#/$defs/pair"
+            },
+            "complement": {
+              "$ref": "#/$defs/pair"
+            },
+            "flex": {
+              "$ref": "#/$defs/pair"
+            }
+          }
+        },
+        "stages": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "forming",
+            "storming",
+            "norming",
+            "performing"
+          ],
+          "properties": {
+            "forming": {
+              "$ref": "#/$defs/name"
+            },
+            "storming": {
+              "$ref": "#/$defs/name"
+            },
+            "norming": {
+              "$ref": "#/$defs/name"
+            },
+            "performing": {
+              "$ref": "#/$defs/name"
+            }
+          }
+        },
+        "teaming": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "align",
+            "act",
+            "adapt"
+          ],
+          "properties": {
+            "align": {
+              "$ref": "#/$defs/pair"
+            },
+            "act": {
+              "$ref": "#/$defs/pair"
+            },
+            "adapt": {
+              "$ref": "#/$defs/pair"
+            }
+          }
+        },
+        "ruleStack": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "culture",
+            "values"
+          ],
+          "properties": {
+            "culture": {
+              "$ref": "#/$defs/pair"
+            },
+            "values": {
+              "$ref": "#/$defs/pair"
+            }
+          }
+        },
+        "lootKinds": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "insight",
+            "synergy",
+            "tactic",
+            "quest",
+            "alliance",
+            "duel",
+            "recognition"
+          ],
+          "properties": {
+            "insight": {
+              "$ref": "#/$defs/name"
+            },
+            "synergy": {
+              "$ref": "#/$defs/name"
+            },
+            "tactic": {
+              "$ref": "#/$defs/name"
+            },
+            "quest": {
+              "$ref": "#/$defs/name"
+            },
+            "alliance": {
+              "$ref": "#/$defs/name"
+            },
+            "duel": {
+              "$ref": "#/$defs/name"
+            },
+            "recognition": {
+              "$ref": "#/$defs/name"
+            }
+          }
+        },
+        "rarities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "legendary",
+            "gold",
+            "silver",
+            "bronze"
+          ],
+          "properties": {
+            "legendary": {
+              "$ref": "#/$defs/name"
+            },
+            "gold": {
+              "$ref": "#/$defs/name"
+            },
+            "silver": {
+              "$ref": "#/$defs/name"
+            },
+            "bronze": {
+              "$ref": "#/$defs/name"
+            }
+          }
+        },
+        "badges": {
+          "description": "What the Guild badge picker calls the four icons a Skin names, by the id a badge is saved under (never changes). Each name is its own, whatever its case.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "flag",
+            "shield",
+            "crown",
+            "castle"
+          ],
+          "properties": {
+            "flag": {
+              "$ref": "#/$defs/name"
+            },
+            "shield": {
+              "$ref": "#/$defs/name"
+            },
+            "crown": {
+              "$ref": "#/$defs/name"
+            },
+            "castle": {
+              "$ref": "#/$defs/name"
+            }
+          }
+        },
+        "branch": {
+          "$ref": "#/$defs/name",
+          "description": "One branch of a scenario walked in its review."
+        },
+        "rarityCount": {
+          "$ref": "#/$defs/name",
+          "description": "How a count of the top reach is written: {n} the count, {name} its label as it is, {lower} in lower case. Must say {n}."
+        }
+      }
+    },
+    "look": {
+      "description": "The look: light or dark, the colour tokens, the announcer's type style, the top bar's logo icon and the navigation's icons.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scheme",
+        "tokens",
+        "announcer",
+        "logo",
+        "icons"
+      ],
+      "properties": {
+        "scheme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        },
+        "tokens": {
+          "description": "A value for every colour token the app defines (src/index.css), and no other.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "background",
+            "foreground",
+            "card",
+            "card-foreground",
+            "popover",
+            "popover-foreground",
+            "primary",
+            "primary-foreground",
+            "secondary",
+            "secondary-foreground",
+            "muted",
+            "muted-foreground",
+            "accent",
+            "accent-foreground",
+            "destructive",
+            "destructive-foreground",
+            "border",
+            "input",
+            "ring",
+            "chart-1",
+            "chart-2",
+            "chart-3",
+            "chart-4",
+            "chart-5",
+            "sidebar",
+            "sidebar-foreground",
+            "sidebar-primary",
+            "sidebar-primary-foreground",
+            "sidebar-accent",
+            "sidebar-accent-foreground",
+            "sidebar-border",
+            "sidebar-ring"
+          ],
+          "properties": {
+            "background": {
+              "$ref": "#/$defs/colour"
+            },
+            "foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "card": {
+              "$ref": "#/$defs/colour"
+            },
+            "card-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "popover": {
+              "$ref": "#/$defs/colour"
+            },
+            "popover-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "primary": {
+              "$ref": "#/$defs/colour"
+            },
+            "primary-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "secondary": {
+              "$ref": "#/$defs/colour"
+            },
+            "secondary-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "muted": {
+              "$ref": "#/$defs/colour"
+            },
+            "muted-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "accent": {
+              "$ref": "#/$defs/colour"
+            },
+            "accent-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "destructive": {
+              "$ref": "#/$defs/colour"
+            },
+            "destructive-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "border": {
+              "$ref": "#/$defs/colour"
+            },
+            "input": {
+              "$ref": "#/$defs/colour"
+            },
+            "ring": {
+              "$ref": "#/$defs/colour"
+            },
+            "chart-1": {
+              "$ref": "#/$defs/colour"
+            },
+            "chart-2": {
+              "$ref": "#/$defs/colour"
+            },
+            "chart-3": {
+              "$ref": "#/$defs/colour"
+            },
+            "chart-4": {
+              "$ref": "#/$defs/colour"
+            },
+            "chart-5": {
+              "$ref": "#/$defs/colour"
+            },
+            "sidebar": {
+              "$ref": "#/$defs/colour"
+            },
+            "sidebar-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "sidebar-primary": {
+              "$ref": "#/$defs/colour"
+            },
+            "sidebar-primary-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "sidebar-accent": {
+              "$ref": "#/$defs/colour"
+            },
+            "sidebar-accent-foreground": {
+              "$ref": "#/$defs/colour"
+            },
+            "sidebar-border": {
+              "$ref": "#/$defs/colour"
+            },
+            "sidebar-ring": {
+              "$ref": "#/$defs/colour"
+            }
+          }
+        },
+        "announcer": {
+          "description": "How the announcer's banners are set.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "font",
+            "caps"
+          ],
+          "properties": {
+            "font": {
+              "type": "string",
+              "enum": [
+                "mono",
+                "sans"
+              ]
+            },
+            "caps": {
+              "type": "boolean"
+            }
+          }
+        },
+        "logo": {
+          "description": "An icon from the allow-list (src/lib/skin-icons.ts) for the logo in the top bar, beside the product's name.",
+          "$ref": "#/$defs/icon"
+        },
+        "icons": {
+          "description": "An icon from the allow-list (src/lib/skin-icons.ts) for each place the navigation shows one.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "party",
+            "guilds",
+            "crawlers",
+            "alliances",
+            "tactics",
+            "encounters"
+          ],
+          "properties": {
+            "party": {
+              "$ref": "#/$defs/icon"
+            },
+            "guilds": {
+              "$ref": "#/$defs/icon"
+            },
+            "crawlers": {
+              "$ref": "#/$defs/icon"
+            },
+            "alliances": {
+              "$ref": "#/$defs/icon"
+            },
+            "tactics": {
+              "$ref": "#/$defs/icon"
+            },
+            "encounters": {
+              "$ref": "#/$defs/icon"
+            }
+          }
+        }
+      }
+    },
+    "flourishes": {
+      "description": "Optional: the extras a Skin with a game layer offers while its extras switch is on. Leave out for a Skin in plain words.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "classes",
+        "achievements",
+        "quips",
+        "dice",
+        "announcer",
+        "boss",
+        "lines"
+      ],
+      "properties": {
+        "classes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "Strategic Thinking",
+            "Executing",
+            "Influencing",
+            "Relationship Building"
+          ],
+          "properties": {
+            "Strategic Thinking": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cls",
+                "why"
+              ],
+              "properties": {
+                "cls": {
+                  "$ref": "#/$defs/name"
+                },
+                "why": {
+                  "$ref": "#/$defs/line"
+                }
+              }
+            },
+            "Executing": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cls",
+                "why"
+              ],
+              "properties": {
+                "cls": {
+                  "$ref": "#/$defs/name"
+                },
+                "why": {
+                  "$ref": "#/$defs/line"
+                }
+              }
+            },
+            "Influencing": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cls",
+                "why"
+              ],
+              "properties": {
+                "cls": {
+                  "$ref": "#/$defs/name"
+                },
+                "why": {
+                  "$ref": "#/$defs/line"
+                }
+              }
+            },
+            "Relationship Building": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cls",
+                "why"
+              ],
+              "properties": {
+                "cls": {
+                  "$ref": "#/$defs/name"
+                },
+                "why": {
+                  "$ref": "#/$defs/line"
+                }
+              }
+            }
+          }
+        },
+        "achievements": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "first-crawler",
+            "first-quest",
+            "first-alliance",
+            "first-guild",
+            "first-note",
+            "first-recognition",
+            "first-path",
+            "first-campaign",
+            "full-combo",
+            "loot-goblin",
+            "konami",
+            "nat-20",
+            "nat-1",
+            "annoy-guide",
+            "off-the-map",
+            "first-boss-room",
+            "hive-mind",
+            "full-clear",
+            "called-shot",
+            "counterpunch",
+            "night-shift"
+          ],
+          "properties": {
+            "first-crawler": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "first-quest": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "first-alliance": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "first-guild": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "first-note": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "first-recognition": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "first-path": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "first-campaign": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "full-combo": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "loot-goblin": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "konami": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "nat-20": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "nat-1": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "annoy-guide": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "off-the-map": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "first-boss-room": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "hive-mind": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "full-clear": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "called-shot": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "counterpunch": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            },
+            "night-shift": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "text",
+                "reward"
+              ],
+              "properties": {
+                "title": {
+                  "$ref": "#/$defs/name"
+                },
+                "text": {
+                  "$ref": "#/$defs/line"
+                },
+                "reward": {
+                  "$ref": "#/$defs/name"
+                }
+              }
+            }
+          }
+        },
+        "quips": {
+          "$ref": "#/$defs/lines"
+        },
+        "dice": {
+          "type": "array",
+          "minItems": 20,
+          "maxItems": 20,
+          "description": "One line for each face of a 20-sided die, the first for a roll of 1.",
+          "items": {
+            "$ref": "#/$defs/line"
+          }
+        },
+        "announcer": {
+          "description": "The announcer's lines. Besides glossary terms, they may say {item}, {who}, {boxes} and {RARITY}.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "hook",
+            "reveal",
+            "quip",
+            "kicker",
+            "sincere",
+            "applause",
+            "countdown",
+            "breaking",
+            "letdown",
+            "letdownEnd",
+            "discovered",
+            "signoff",
+            "claim",
+            "toss",
+            "undo",
+            "alreadyAllies",
+            "empty",
+            "checkNone",
+            "checkSome"
+          ],
+          "properties": {
+            "hook": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "bronze",
+                "silver",
+                "gold",
+                "legendary"
+              ],
+              "properties": {
+                "bronze": {
+                  "$ref": "#/$defs/lines"
+                },
+                "silver": {
+                  "$ref": "#/$defs/lines"
+                },
+                "gold": {
+                  "$ref": "#/$defs/lines"
+                },
+                "legendary": {
+                  "$ref": "#/$defs/lines"
+                }
+              }
+            },
+            "reveal": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "bronze",
+                "silver",
+                "gold",
+                "legendary"
+              ],
+              "properties": {
+                "bronze": {
+                  "$ref": "#/$defs/lines"
+                },
+                "silver": {
+                  "$ref": "#/$defs/lines"
+                },
+                "gold": {
+                  "$ref": "#/$defs/lines"
+                },
+                "legendary": {
+                  "$ref": "#/$defs/lines"
+                }
+              }
+            },
+            "quip": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "insight",
+                "synergy",
+                "tactic",
+                "quest",
+                "alliance",
+                "duel",
+                "recognition"
+              ],
+              "properties": {
+                "insight": {
+                  "$ref": "#/$defs/lines"
+                },
+                "synergy": {
+                  "$ref": "#/$defs/lines"
+                },
+                "tactic": {
+                  "$ref": "#/$defs/lines"
+                },
+                "quest": {
+                  "$ref": "#/$defs/lines"
+                },
+                "alliance": {
+                  "$ref": "#/$defs/lines"
+                },
+                "duel": {
+                  "$ref": "#/$defs/lines"
+                },
+                "recognition": {
+                  "$ref": "#/$defs/lines"
+                }
+              }
+            },
+            "kicker": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "bronze",
+                "silver",
+                "gold",
+                "legendary"
+              ],
+              "properties": {
+                "bronze": {
+                  "$ref": "#/$defs/lines"
+                },
+                "silver": {
+                  "$ref": "#/$defs/lines"
+                },
+                "gold": {
+                  "$ref": "#/$defs/lines"
+                },
+                "legendary": {
+                  "$ref": "#/$defs/lines"
+                }
+              }
+            },
+            "sincere": {
+              "$ref": "#/$defs/lines"
+            },
+            "applause": {
+              "$ref": "#/$defs/lines"
+            },
+            "countdown": {
+              "$ref": "#/$defs/lines"
+            },
+            "breaking": {
+              "$ref": "#/$defs/lines"
+            },
+            "letdown": {
+              "$ref": "#/$defs/lines"
+            },
+            "letdownEnd": {
+              "$ref": "#/$defs/lines"
+            },
+            "discovered": {
+              "$ref": "#/$defs/lines"
+            },
+            "signoff": {
+              "$ref": "#/$defs/lines"
+            },
+            "claim": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "insight",
+                "synergy",
+                "tactic",
+                "quest",
+                "alliance",
+                "duel",
+                "recognition"
+              ],
+              "properties": {
+                "insight": {
+                  "$ref": "#/$defs/lines"
+                },
+                "synergy": {
+                  "$ref": "#/$defs/lines"
+                },
+                "tactic": {
+                  "$ref": "#/$defs/lines"
+                },
+                "quest": {
+                  "$ref": "#/$defs/lines"
+                },
+                "alliance": {
+                  "$ref": "#/$defs/lines"
+                },
+                "duel": {
+                  "$ref": "#/$defs/lines"
+                },
+                "recognition": {
+                  "$ref": "#/$defs/lines"
+                }
+              }
+            },
+            "toss": {
+              "$ref": "#/$defs/lines"
+            },
+            "undo": {
+              "$ref": "#/$defs/lines"
+            },
+            "alreadyAllies": {
+              "$ref": "#/$defs/lines"
+            },
+            "empty": {
+              "$ref": "#/$defs/lines"
+            },
+            "checkNone": {
+              "$ref": "#/$defs/lines"
+            },
+            "checkSome": {
+              "$ref": "#/$defs/lines"
+            }
+          }
+        },
+        "boss": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "open",
+            "vote",
+            "countdown",
+            "reveal",
+            "close",
+            "contested",
+            "scattered",
+            "reaction",
+            "moved"
+          ],
+          "properties": {
+            "open": {
+              "$ref": "#/$defs/lines"
+            },
+            "vote": {
+              "$ref": "#/$defs/lines"
+            },
+            "countdown": {
+              "$ref": "#/$defs/lines"
+            },
+            "reveal": {
+              "$ref": "#/$defs/lines"
+            },
+            "close": {
+              "$ref": "#/$defs/lines"
+            },
+            "contested": {
+              "$ref": "#/$defs/lines"
+            },
+            "scattered": {
+              "$ref": "#/$defs/lines"
+            },
+            "reaction": {
+              "$ref": "#/$defs/lines"
+            },
+            "moved": {
+              "$ref": "#/$defs/lines"
+            }
+          }
+        },
+        "lines": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "start",
+            "back",
+            "world",
+            "quietWeek",
+            "story",
+            "lateNight",
+            "loading",
+            "logoTitle",
+            "newLoot",
+            "noNewLoot",
+            "lootDrops",
+            "announcer"
+          ],
+          "properties": {
+            "start": {
+              "$ref": "#/$defs/line"
+            },
+            "back": {
+              "$ref": "#/$defs/line"
+            },
+            "world": {
+              "$ref": "#/$defs/line"
+            },
+            "quietWeek": {
+              "$ref": "#/$defs/line"
+            },
+            "story": {
+              "$ref": "#/$defs/line"
+            },
+            "lateNight": {
+              "$ref": "#/$defs/line"
+            },
+            "loading": {
+              "$ref": "#/$defs/line"
+            },
+            "logoTitle": {
+              "$ref": "#/$defs/line"
+            },
+            "newLoot": {
+              "$ref": "#/$defs/line"
+            },
+            "noNewLoot": {
+              "$ref": "#/$defs/line"
+            },
+            "lootDrops": {
+              "$ref": "#/$defs/line"
+            },
+            "announcer": {
+              "$ref": "#/$defs/line"
+            }
+          }
+        }
+      }
+    },
+    "voice": {
+      "$ref": "#/$defs/name",
+      "description": "Optional: the voice Gestalt's rulebook asks for in this Skin."
+    },
+    "wording": {
+      "description": "Optional: for the built-in Skins' wording checks. The Skin's other words of its fiction, and its words that are ordinary English in lower case.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "fiction": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        },
+        "capitalOnly": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "line": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "May name glossary terms with {term} placeholders, filled in from the Skin's own words."
+    },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/line"
+      }
+    },
+    "word": {
+      "description": "The word as it starts a sentence, and its plural.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "one",
+        "many"
+      ],
+      "properties": {
+        "one": {
+          "$ref": "#/$defs/name"
+        },
+        "many": {
+          "$ref": "#/$defs/name"
+        },
+        "proper": {
+          "type": "boolean",
+          "description": "Keeps its capital letter mid-sentence."
+        }
+      }
+    },
+    "pair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "game",
+        "plain"
+      ],
+      "properties": {
+        "game": {
+          "$ref": "#/$defs/name"
+        },
+        "plain": {
+          "$ref": "#/$defs/name"
+        }
+      }
+    },
+    "colour": {
+      "type": "string",
+      "pattern": "^oklch\\(\\s*(\\d+(\\.\\d*)?|\\.\\d+)%?\\s+(\\d+(\\.\\d*)?|\\.\\d+)\\s+(\\d+(\\.\\d*)?|\\.\\d+)(deg)?\\s*(\\/\\s*(\\d+(\\.\\d*)?|\\.\\d+)%?\\s*)?\\)$",
+      "description": "An oklch colour: lightness 0 to 1 (or 0% to 100%), chroma 0 to 0.5, hue 0 to 360, and an opacity after a slash if needed, as in oklch(0.62 0.13 230) or oklch(1 0 0 / 10%)."
+    },
+    "icon": {
+      "type": "string",
+      "enum": [
+        "Castle",
+        "Flag",
+        "Shield",
+        "Swords",
+        "Crosshair",
+        "Dices",
+        "House",
+        "Users",
+        "User",
+        "Handshake",
+        "Target",
+        "Puzzle",
+        "Briefcase"
+      ]
+    }
+  }
+}

@@ -1,14 +1,19 @@
 import { companyModel, type CompanyModel } from "@/lib/company-model/model";
 import type { CircleFocus, CompanyModelData } from "@/lib/company-model/types";
+import { TEXT_LIMIT, isObj, lengthProblems, placeholderProblems, problem, type Obj } from "@/lib/file-problems";
 import { THEME_DOMAIN } from "@/lib/roster";
-import { hasPlaceholder, unknownPlaceholders } from "@/lib/skin";
-import { PLAIN } from "@/lib/skins";
+import { builtInSkin, hasPlaceholder, type Skin } from "@/lib/skin";
+import { readSkin } from "@/lib/skin-check";
+import { PLAIN, SKINS } from "@/lib/skins";
+import { capitalize, listOf } from "@/lib/text";
 
 // The company file (`<product>.company/1`, documented in docs/specs/schemas/README.md): one org-wide,
-// read-only JSON document holding the Company model, the Skins a company's Managers may use and the
-// default Skin. Every file is read through readCompanyFile, which lists every problem in plain words,
-// naming each part by its label (or its place when it has none); a file with any problem gives no
-// model. All file text is untrusted data, rendered as text.
+// read-only JSON document holding the Company model, the Skins a company's Managers may use, the default
+// Skin and, optionally, the company's own Skins (each checked by readSkin, as every built-in Skin is).
+// Every file is read through readCompanyFile, which lists every problem in plain words,
+// naming each part by its label (or its place when it has none), in the sentences the Skin check uses too
+// (file-problems.ts). A file with any problem is never saved or kept; one with a problem outside its own Skins
+// gives no model at all. All file text is untrusted data, rendered as text.
 
 /** The format id. `<product>` stands in for the product's new name until it is chosen. */
 export const COMPANY_FORMAT = "<product>.company/1";
@@ -20,15 +25,22 @@ export interface CompanyFile {
   /** The Skin a Manager starts with. */
   defaultSkin: string;
   model: CompanyModelData;
+  /** The company's own Skins, in the shape of the built-in ones, each with an id no built-in Skin has. */
+  skins?: Skin[];
 }
 
-export type CompanyFileRead = { ok: true; file: CompanyFile; model: CompanyModel } | { ok: false; problems: string[] };
-
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-/** "a", "a and b", "a, b and c" */
-const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+export type CompanyFileRead =
+  | { ok: true; file: CompanyFile; model: CompanyModel }
+  | {
+      ok: false;
+      problems: string[];
+      /**
+       * Only when every problem is in the file's own Skins: the file without the Skins that have one, and its
+       * model. A Manager's app runs on it rather than lose the company's model to a Skin (an app update can
+       * make a company Skin out of date); it is never saved, nor kept as the last good copy.
+       */
+      withoutBrokenSkins?: { file: CompanyFile; model: CompanyModel };
+    };
 
 /**
  * What each part of the file may hold. Text fields are checked by Checker.shape; lists and parts are
@@ -37,10 +49,8 @@ const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, 
 type Field = "id" | "name" | "text" | "names" | "themes" | "list" | "part" | "other";
 type Shape = Record<string, Field | `${Field}?`>;
 const FOCUS: string[] = ["own", "others", "reuse"] satisfies CircleFocus[];
-/** The most characters an id, a name and a sentence can have. */
-const LIMIT = { id: 40, name: 80, text: 300 } as const;
 
-const FILE: Shape = { format: "other", allowedSkins: "list", defaultSkin: "id", model: "part" };
+const FILE: Shape = { format: "other", allowedSkins: "list", defaultSkin: "id", model: "part", skins: "list?" };
 const MODEL: Shape = {
   principles: "list",
   managerExpectations: "list?",
@@ -66,28 +76,26 @@ const LENS: Shape = { label: "name", text: "text" };
 /** Collects every problem in one file. `owner` is a noun phrase naming the part being checked. */
 class Checker {
   problems: string[] = [];
-  add(p: string) {
-    this.problems.push(p);
+  add(...ps: string[]) {
+    this.problems.push(...ps);
   }
   /** Checks a part's fields against its shape: unknown fields, and each text field. */
   shape(o: Obj, owner: string, shape: Shape) {
-    for (const k of Object.keys(o)) if (!(k in shape)) this.add(`${cap(owner)} has a field the format doesn't know: "${k}".`);
+    for (const k of Object.keys(o)) if (!Object.hasOwn(shape, k)) this.add(problem.unknownField(owner, k));
     for (const [k, f] of Object.entries(shape)) {
       const required = !f.endsWith("?");
       const kind = f.replace("?", "") as Field;
       if (kind === "id" || kind === "name" || kind === "text") {
-        this.text(o, k, owner, required, LIMIT[kind]);
+        this.text(o, k, owner, required, TEXT_LIMIT[kind]);
         const v = o[k];
         if (typeof v === "string" && kind === "id" && hasPlaceholder(v)) this.add(`"${k}" of ${owner} has a placeholder. Ids stay the same in every Skin, so they hold none.`);
-        else if (typeof v === "string" && kind !== "id") this.placeholders(v, `"${k}" of ${owner}`);
+        else if (typeof v === "string" && kind !== "id") this.add(...placeholderProblems(v, `"${k}" of ${owner}`));
       }
       else if (kind === "names")
         this.list(o, k, owner, required).forEach((v, i) => {
-          if (typeof v !== "string" || !v.trim()) this.add(`Item ${i + 1} of "${k}" of ${owner} should be text.`);
-          else {
-            this.length(v, `item ${i + 1} of "${k}" of ${owner}`, LIMIT.name);
-            this.placeholders(v, `item ${i + 1} of "${k}" of ${owner}`);
-          }
+          const what = `item ${i + 1} of "${k}" of ${owner}`;
+          if (typeof v !== "string" || !v.trim()) this.add(problem.notText(what));
+          else this.add(...lengthProblems(v, what, TEXT_LIMIT.name), ...placeholderProblems(v, what));
         });
       else if (kind === "themes")
         for (const t of this.list(o, k, owner, required))
@@ -97,29 +105,19 @@ class Checker {
   text(o: Obj, key: string, owner: string, required: boolean, limit: number) {
     const v = o[key];
     if (v === undefined || (typeof v === "string" && !v.trim())) {
-      if (required) this.add(`${cap(owner)} is missing "${key}".`);
-    } else if (typeof v !== "string") this.add(`"${key}" of ${owner} should be text.`);
-    else this.length(v, `"${key}" of ${owner}`, limit);
-  }
-  /** Placeholders a Skin can't fill in: each must name a glossary term ({crawler}, {battle:plain}). `what` names the text. */
-  placeholders(v: string, what: string) {
-    for (const p of unknownPlaceholders(v))
-      this.add(`${cap(what)} has ${p}, which isn't a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.`);
-  }
-  /** Text over its limit, counted in characters. `what` names it, ready to start a sentence. */
-  length(v: string, what: string, limit: number) {
-    const n = [...v].length;
-    if (n > limit) this.add(`${cap(what)} is ${n} characters long. The most it can be is ${limit}.`);
+      if (required) this.add(problem.missing(owner, key));
+    } else if (typeof v !== "string") this.add(problem.notText(`"${key}" of ${owner}`));
+    else this.add(...lengthProblems(v, `"${key}" of ${owner}`, limit));
   }
   /** A list's items; none when it's left out (a problem when required) or isn't a list (always a problem). */
   list(o: Obj, key: string, owner: string, required: boolean): unknown[] {
     const v = o[key];
     if (v === undefined) {
-      if (required) this.add(`${cap(owner)} is missing "${key}".`);
+      if (required) this.add(problem.missing(owner, key));
       return [];
     }
     if (Array.isArray(v)) return v;
-    this.add(`"${key}" of ${owner} should be a list.`);
+    this.add(problem.notList(`"${key}" of ${owner}`));
     return [];
   }
   /** A list of parts, each checked against its shape: the ones that are objects, with their names. */
@@ -127,7 +125,7 @@ class Checker {
     return this.list(o, key, owner, required).flatMap((v, i): [Obj, string][] => {
       const n = name(isObj(v) ? v : {}, i);
       if (!isObj(v)) {
-        this.add(`${cap(n)} should be a JSON object.`);
+        this.add(problem.notObject(n));
         return [];
       }
       this.shape(v, n, shape);
@@ -139,7 +137,7 @@ class Checker {
     const v = o[key];
     if (v === undefined) return null;
     if (!isObj(v)) {
-      this.add(`${cap(owner)} should be a JSON object.`);
+      this.add(problem.notObject(owner));
       return null;
     }
     this.shape(v, owner, shape);
@@ -150,7 +148,7 @@ class Checker {
     const by = new Map<string, Obj[]>();
     for (const x of items) if (typeof x.id === "string" && x.id.trim()) by.set(x.id, [...(by.get(x.id) ?? []), x]);
     for (const [id, xs] of by)
-      if (xs.length > 1) this.add(`The id "${id}" is used by more than one ${kind}: ${andList(xs.map((x) => `"${String(x[key] ?? "")}"`))}. Give each its own id.`);
+      if (xs.length > 1) this.add(`The id "${id}" is used by more than one ${kind}: ${listOf(xs.map((x) => `"${String(x[key] ?? "")}"`))}. Give each its own id.`);
   }
 }
 
@@ -169,11 +167,11 @@ function checkModel(c: Checker, m: Obj) {
     proficiencies.push(...profs.map(([x]) => x));
     for (const [x, name] of profs)
       if (x.proficiencies !== undefined)
-        c.add(`${cap(name)} has Proficiencies of its own. A company file has at most two levels: Principles, and the Proficiencies under them.`);
+        c.add(`${capitalize(name)} has Proficiencies of its own. A company file has at most two levels: Principles, and the Proficiencies under them.`);
     const own = Array.isArray(pr.themes) ? pr.themes : [];
-    if (profs.length && own.length) c.add(`${cap(owner)} has Proficiencies, so its Themes go on its Proficiencies, not on the Principle.`);
+    if (profs.length && own.length) c.add(`${capitalize(owner)} has Proficiencies, so its Themes go on its Proficiencies, not on the Principle.`);
     else if (!own.length && !profs.some(([x]) => Array.isArray(x.themes) && x.themes.length))
-      c.add(`${cap(owner)} has no Themes, either its own or through its Proficiencies. Name at least one Theme that carries it.`);
+      c.add(`${capitalize(owner)} has no Themes, either its own or through its Proficiencies. Name at least one Theme that carries it.`);
   }
   c.uniqueIds("Proficiency", proficiencies);
 
@@ -220,7 +218,46 @@ function checkModel(c: Checker, m: Obj) {
   }
 }
 
-/** Reads a company file (its JSON text, or the parsed value) and lists every problem in plain words. */
+/** A Skin's name as the picker shows it to a Manager: two that differ only in case or spaces look the same. */
+const asShown = (name: string) => name.trim().toLowerCase();
+
+/**
+ * The company's own Skins, each through the check every built-in Skin goes through (readSkin), and each
+ * with an id and a name no other Skin has, as the built-in Skins' are. Their problems go into `c`. Gives
+ * the Skins with no problem (leaving out any two that would still share an id or a name), or undefined
+ * when the file defines none.
+ */
+function checkSkins(c: Checker, raw: Obj): Skin[] | undefined {
+  const listed = c.list(raw, "skins", "the company file", false);
+  const skins: Skin[] = [];
+  listed.forEach((v, i) => {
+    const read = readSkin(v, `Skin ${i + 1} of "skins"`);
+    if (!read.ok) return c.add(...read.problems);
+    const { id, name } = read.skin;
+    const clashes = [
+      builtInSkin(id) && `The Skin "${name}" has the id "${id}", which a Skin built into the app already has. Give it its own id.`,
+      SKINS.some((s) => asShown(s.name) === asShown(name)) &&
+        `The Skin "${name}" has the name of a Skin built into the app, so Managers couldn't tell the two apart. Give it its own name.`,
+    ].filter((p): p is string => !!p);
+    if (clashes.length) return c.add(...clashes);
+    skins.push(read.skin);
+  });
+  const own = listed.filter(isObj);
+  c.uniqueIds("Skin", own, "name");
+  const byName = new Map<string, Obj[]>();
+  for (const s of own) if (typeof s.name === "string" && s.name.trim()) byName.set(asShown(s.name), [...(byName.get(asShown(s.name)) ?? []), s]);
+  for (const same of byName.values())
+    if (same.length > 1) c.add(`The name "${String(same[0]!.name)}" is used by more than one Skin: ${listOf(same.map((s) => `"${String(s.id ?? "")}"`))}. Give each its own name.`);
+  const shared = (key: (s: Skin) => string) => new Set(skins.map(key).filter((k, i, all) => all.indexOf(k) !== i));
+  const ids = shared((s) => s.id);
+  const names = shared((s) => asShown(s.name));
+  return raw.skins === undefined ? undefined : skins.filter((s) => !ids.has(s.id) && !names.has(asShown(s.name)));
+}
+
+/**
+ * Reads a company file (its JSON text, or the parsed value) and lists every problem in plain words. When
+ * every problem is in the file's own Skins, it also gives the file without them (`withoutBrokenSkins`).
+ */
 export function readCompanyFile(raw: unknown): CompanyFileRead {
   if (typeof raw === "string") {
     try {
@@ -239,7 +276,7 @@ export function readCompanyFile(raw: unknown): CompanyFileRead {
   const twice = new Set<string>();
   skins.forEach((s, i) => {
     if (typeof s !== "string" || !s.trim()) c.add(`Skin ${i + 1} of "allowedSkins" should be a Skin id.`);
-    else if (skins.indexOf(s) === i) c.length(s, `Skin ${i + 1} of "allowedSkins"`, LIMIT.id);
+    else if (skins.indexOf(s) === i) c.add(...lengthProblems(s, `Skin ${i + 1} of "allowedSkins"`, TEXT_LIMIT.id));
     else if (!twice.has(s)) {
       twice.add(s);
       c.add(`The Skin "${s}" is allowed more than once. List each Skin once.`);
@@ -251,7 +288,13 @@ export function readCompanyFile(raw: unknown): CompanyFileRead {
   if (raw.model === undefined) c.add('The company file is missing "model".');
   else if (!isObj(raw.model)) c.add('"model" of the company file should be a JSON object.');
   else checkModel(c, raw.model);
-  if (c.problems.length) return { ok: false, problems: c.problems };
-  const file = raw as unknown as CompanyFile;
-  return { ok: true, file, model: companyModel(file.model) };
+  // The file's own Skins are checked apart, listed last: a problem in them alone still leaves the model.
+  const inSkins = new Checker();
+  const own = checkSkins(inSkins, raw);
+  const problems = [...c.problems, ...inSkins.problems];
+  if (c.problems.length) return { ok: false, problems };
+  // The company's Skins as read: copies, all data, so nothing else in the file's object reaches the Skin in use.
+  const file = (own ? { ...raw, skins: own } : raw) as unknown as CompanyFile;
+  const read = { file, model: companyModel(file.model) };
+  return problems.length ? { ok: false, problems, withoutBrokenSkins: read } : { ok: true, ...read };
 }

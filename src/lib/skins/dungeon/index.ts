@@ -146,6 +146,7 @@ const DUNGEON_LABELS: Labels = {
     recognition: "Recognition idea",
   },
   rarities: { legendary: "Legendary", gold: "Gold", silver: "Silver", bronze: "Bronze" },
+  badges: { flag: "Banner", shield: "Shield", crown: "Crown", castle: "Castle" },
   branch: "Path",
   rarityCount: "{n} {name}.",
 };
@@ -188,6 +189,7 @@ const DUNGEON_LOOK: Look = {
     "sidebar-ring": "oklch(.76 .15 70)",
   },
   announcer: { font: "mono", caps: true },
+  logo: "Swords",
   icons: { party: "Castle", guilds: "Flag", crawlers: "Shield", alliances: "Swords", tactics: "Crosshair", encounters: "Dices" },
 };
 

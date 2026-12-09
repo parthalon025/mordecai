@@ -1,18 +1,18 @@
-import { readCompanyFile, runOnCompanyModel, type CompanyFile, type CompanyModel } from "@/lib/company-model";
+import { readCompanyFile, runOnCompanyModel, type CompanyFile, type CompanyFileRead, type CompanyModel } from "@/lib/company-model";
 import { siteUrl } from "@/lib/boss-sources";
 import { isNotFound, lookupFile, mutateJson, readFile, readJson, readSharePointFile, writeSharePointFile, writeText } from "@/lib/drive";
 import { SETTINGS_PATH } from "@/lib/insights-store";
 import { payloadText } from "@/lib/payload";
 import { ROSTER_PATH } from "@/lib/roster";
-import { builtInSkin, productName, runOnSkin, type Skin } from "@/lib/skin";
+import { builtInSkin, knowCompanySkins, productName, runOnSkin, type Skin } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
 
 // Where a Manager's company file comes from. The Company admin keeps it in a SharePoint location they
 // own, read-only for Managers (set up by hand, ADR 0005). Each Manager's settings file records that
 // location once; the last good copy is kept in the Manager's own folder, so the app still starts when
-// SharePoint can't be reached. A file with problems never replaces the last good copy. The Manager's
-// Skin is read with it: their choice, kept in the same settings file so it follows them, among the
-// Skins the company file offers.
+// SharePoint can't be reached. A file with problems never replaces the last good copy, and a problem in a
+// company's own Skin costs the Manager that Skin, never the company's model. The Manager's Skin is read with
+// it: their choice, kept in the same settings file so it follows them, among the Skins the company file offers.
 
 export interface CompanyLocation {
   /** The SharePoint site's address, like https://contoso.sharepoint.com/sites/leadership. */
@@ -31,7 +31,10 @@ export type CompanyLoad =
       model: CompanyModel;
       /** Where the model came from: SharePoint, or the last good copy when SharePoint's can't be used. */
       from: "SharePoint" | "last good copy";
-      /** The problems in SharePoint's copy, in plain words, when it has any. */
+      /**
+       * In plain words, the problems that kept SharePoint's copy, or some of the company's own Skins, from
+       * being used; none when the app runs on all of SharePoint's copy.
+       */
       problems: string[];
       /** The Skin the Manager sees: their choice when the company offers it, else the company's default. */
       skin: Skin;
@@ -91,8 +94,10 @@ const setup = (location: CompanyLocation | null, missing: string, problems: stri
 
 /**
  * Loads the company file and makes its model the one the app runs on: SharePoint's copy when it can be
- * read and has no problems (kept as the new last good copy), else the last good copy. With neither, the
- * Manager gets the setup screen, saying what's missing.
+ * read and has no problems (kept as the new last good copy), else the last good copy. When neither reads
+ * whole, a copy whose only problems are in the company's own Skins runs without those Skins (SharePoint's
+ * first), so an app update that makes a company Skin out of date never locks its Managers out; that copy
+ * is never kept. With none, the Manager gets the setup screen, saying what's missing.
  */
 export async function loadCompany(): Promise<CompanyLoad> {
   const settings = await readJson<Record<string, unknown> | null>(SETTINGS_PATH, null);
@@ -107,17 +112,24 @@ export async function loadCompany(): Promise<CompanyLoad> {
   const [res, saved] = await Promise.all([readSharePointFile(location.site, location.path), readFile(LAST_GOOD_PATH)]);
   const savedText = saved.success ? asText(saved.data) : "";
   let problems: string[] = [];
+  let fresh: CompanyFileRead | null = null;
   if (res.success) {
     const text = asText(res.data);
-    const read = readCompanyFile(text);
-    if (read.ok) {
+    fresh = readCompanyFile(text);
+    if (fresh.ok) {
       if (text !== savedText) await writeText(LAST_GOOD_PATH, text);
-      return ready(read.file, read.model, "SharePoint", [], settings?.skin);
+      return ready(fresh.file, fresh.model, "SharePoint", [], settings?.skin);
     }
-    problems = read.problems;
+    problems = fresh.problems;
   }
   const copy = readCompanyFile(savedText);
   if (copy.ok) return ready(copy.file, copy.model, "last good copy", problems, settings?.skin);
+  // Neither copy reads whole. A Skin is never worth the company's model: a copy whose only problems are in its
+  // own Skins runs without them, its problems listed, and is never kept as the last good copy.
+  const sharePoints = fresh?.ok === false ? fresh.withoutBrokenSkins : undefined;
+  if (sharePoints) return ready(sharePoints.file, sharePoints.model, "SharePoint", problems, settings?.skin);
+  if (copy.withoutBrokenSkins)
+    return ready(copy.withoutBrokenSkins.file, copy.withoutBrokenSkins.model, "last good copy", [...new Set([...problems, ...copy.problems])], settings?.skin);
   if (problems.length) return setup(location, `Your company file has problems, so ${productName()} can't start from it yet. Send these to your Company admin:`, problems);
   if (isNotFound(res.error)) return setup(location, `There's no company file at ${location.path} on ${location.site}. Check the site and path with your Company admin.`);
   return setup(location, `${productName()} couldn't reach SharePoint to read your company file, and has no earlier copy to start from. Try again in a moment.`);
@@ -174,9 +186,14 @@ export async function saveCompanyFile(location: CompanyLocation, draft: unknown)
   return { saved: false, problems: [`${productName()} couldn't save the company file to SharePoint. Check that you can edit the file there, then try again.`] };
 }
 
-/** The Skins a company's Managers may pick from: its allowed Skins the app knows, in order, and the plain Skin. */
+/**
+ * The Skins a company's Managers may pick from: its allowed Skins, in order, each one built into the app or
+ * one the file defines (its `skins`, checked when the file was read), and the plain Skin. An allowed id with
+ * neither is never offered.
+ */
 export function skinChoices(file: CompanyFile): Skin[] {
-  const allowed = file.allowedSkins.map(builtInSkin).filter((s): s is Skin => !!s);
+  const skin = (id: string) => builtInSkin(id) ?? file.skins?.find((s) => s.id === id);
+  const allowed = file.allowedSkins.map(skin).filter((s): s is Skin => !!s);
   return allowed.includes(PLAIN) ? allowed : [...allowed, PLAIN];
 }
 
@@ -201,6 +218,7 @@ export async function chooseSkin(file: CompanyFile, id: string): Promise<Skin | 
 
 function ready(file: CompanyFile, model: CompanyModel, from: "SharePoint" | "last good copy", problems: string[], saved: unknown): CompanyLoad {
   runOnCompanyModel(model);
+  knowCompanySkins(file.skins ?? []);
   const skin = skinFor(file, saved);
   runOnSkin(skin);
   return { status: "ready", file, model, from, problems, skin, skins: skinChoices(file) };

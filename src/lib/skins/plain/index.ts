@@ -38,6 +38,7 @@ const PLAIN_LABELS: Labels = {
     recognition: "Recognition idea",
   },
   rarities: { legendary: "Several people", gold: "Growth", silver: "This week", bronze: "Good to know" },
+  badges: { flag: "Flag", shield: "Security", crown: "Award", castle: "Headquarters" },
   branch: "Branch",
   rarityCount: "{n} for {lower}.",
 };
@@ -80,6 +81,7 @@ const PLAIN_LOOK: Look = {
     "sidebar-ring": "oklch(.509 .11 70)",
   },
   announcer: { font: "sans", caps: false },
+  logo: "Briefcase",
   icons: { party: "House", guilds: "Users", crawlers: "User", alliances: "Handshake", tactics: "Target", encounters: "Puzzle" },
 };
 

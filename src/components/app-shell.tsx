@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { Bot, CircleHelp, RefreshCw, Swords } from "lucide-react";
+import { Bot, CircleHelp, RefreshCw } from "lucide-react";
 import { useIsFetching } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -68,6 +68,7 @@ function Shell() {
   }, [pathname]);
   const focusScope = useFocusModeScope();
   const skin = useSkin();
+  const Logo = SKIN_ICONS[skin.look.logo];
   const lines = useExtraLines();
   const caps = skin.look.announcer.caps;
   return (
@@ -87,7 +88,7 @@ function Shell() {
           className="flex items-center gap-2.5 rounded-md focus-visible:outline-2 focus-visible:outline-ring"
         >
           <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-            <Swords className="size-4" />
+            <Logo className="size-4" />
           </span>
           <span className={cn("text-lg font-black", caps && "tracking-[0.18em] uppercase")}>{skin.product}</span>
         </button>

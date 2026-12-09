@@ -39,6 +39,24 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.11.0",
+    date: "2026-12-08",
+    name: "Your company's own Skins",
+    summary: "Your company can give {product} Skins of its own, which you pick like any other.",
+    items: [
+      {
+        title: "Company Skins",
+        text: "A company file can carry its own Skins, in the same shape as the ones built into {product}: a word for every term, the labels (with a name for each of the four icons the {guild} badge picker leaves to a Skin), a look from the allowed colours and icons (the top bar's logo is one), and optional extras. {product} checks each one whenever it reads the file and lists every problem in plain words: a file with a problem never replaces the last good copy, and a Skin with a problem is left out of the picker, so it never keeps your company's model from you. Once the company file allows one, it's in the Skin picker, and your choice of it is kept in your settings.",
+        to: "/company",
+      },
+      {
+        title: "A logo and badge names for each Skin",
+        text: "Each Skin now chooses the icon beside the app's name in the top bar, and words four of the icons in the {guild} badge picker in its own terms. Plain's top bar shows a briefcase and its four icons take business names. A company's own Skin needs both, or {product} leaves it out of the Skin picker as out of date; the badge a {guild} already has is unchanged.",
+        to: "/company",
+      },
+    ],
+  },
+  {
     version: "1.10.0",
     date: "2026-12-08",
     name: "New version notice",

@@ -6,7 +6,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { SKIN_ICONS } from "@/lib/skin-icons";
-import { COLOR_TOKENS, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, mapStrings, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { BADGE_KEYS, BADGE_NAMES, DIE_FACES, FIXED_BADGE_LABELS, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { readSkin } from "@/lib/skin-check";
 import { PLAIN, SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, extraLines, useFun } from "@/lib/fun";
@@ -47,49 +48,12 @@ eq(`${START_SKIN.id} ${PLAIN.id}`, "dungeon plain", "the start Skin and the plai
 
 /* ---------- Conformance: every registered Skin gives everything the app asks of a Skin ---------- */
 
-// Saved ids, as the app's files store them: the label sets a Skin names.
-const LABEL_IDS: Record<string, string[]> = {
-  paths: ["specialist", "lead", "guide", "crossroads"],
-  rapport: ["natural", "complement", "flex"],
-  stages: ["forming", "storming", "norming", "performing"],
-  teaming: ["align", "act", "adapt"],
-  ruleStack: ["culture", "values"],
-  lootKinds: ["insight", "synergy", "tactic", "quest", "alliance", "duel", "recognition"],
-  rarities: ["legendary", "gold", "silver", "bronze"],
+// The one check every Skin goes through, built in or a company's own (src/lib/skin-check.ts, which readCompanyFile
+// runs on a company file's Skins): what a Skin lacks or holds that it mustn't, in the sentences a Company admin reads.
+const conformance = (skin: unknown) => {
+  const read = readSkin(skin);
+  return read.ok ? [] : read.problems;
 };
-// The placeholders the System's Loot lines fill in themselves (loot-announcer), besides the glossary's terms.
-const ANNOUNCER_OWN = ["{item}", "{who}", "{boxes}", "{RARITY}"];
-const isText = (s: unknown) => typeof s === "string" && s.trim() !== "";
-
-/** What a Skin lacks for the app to run on it; none when it conforms. */
-function conformance(skin: Skin): string[] {
-  const problems: string[] = [];
-  if (!/^[a-z][a-z0-9-]*$/.test(skin.id)) problems.push(`id "${skin.id}" isn't a lower-case id`);
-  if (!isText(skin.name)) problems.push("no name");
-  if (!isText(skin.product)) problems.push("no product name");
-  for (const t of Object.keys(PLAIN_WORDS) as TermId[]) if (!isText(skin.words[t]?.one) || !isText(skin.words[t]?.many)) problems.push(`no word for ${t}`);
-  for (const [set, keys] of Object.entries(LABEL_IDS))
-    for (const k of keys) {
-      const l = (skin.labels as unknown as Record<string, Record<string, string | { game: string; plain: string }>>)[set]?.[k];
-      if (!(typeof l === "string" ? isText(l) : isText(l?.game) && isText(l?.plain))) problems.push(`no label for ${set}.${k}`);
-    }
-  if (!isText(skin.labels.branch)) problems.push("no label for branch");
-  if (!skin.labels.rarityCount?.includes("{n}")) problems.push("rarityCount doesn't say {n}");
-  if (skin.look.scheme !== "light" && skin.look.scheme !== "dark") problems.push(`scheme "${skin.look.scheme}" is neither light nor dark`);
-  for (const k of COLOR_TOKENS) if (!/^oklch\(/.test(skin.look.tokens[k] ?? "")) problems.push(`no colour for --${k}`);
-  for (const k of Object.keys(skin.look.tokens)) if (!(COLOR_TOKENS as readonly string[]).includes(k)) problems.push(`--${k} isn't a colour token`);
-  // The allow-list's own names only: a name the map inherits ("constructor") is no icon.
-  for (const slot of ICON_SLOTS) if (!Object.hasOwn(SKIN_ICONS, skin.look.icons[slot])) problems.push(`the ${slot} icon "${skin.look.icons[slot]}" isn't from the allow-list`);
-  if (!["mono", "sans"].includes(skin.look.announcer.font) || typeof skin.look.announcer.caps !== "boolean") problems.push("the announcer's type style isn't mono or sans, with caps or without");
-  if (skin.flourishes) {
-    if (skin.flourishes.dice.length !== 20) problems.push(`${skin.flourishes.dice.length} dice lines, not one per face of a d20`);
-    mapStrings(skin.flourishes, (s, where) => {
-      for (const p of unknownPlaceholders(s)) if (!(where.startsWith(".announcer") && ANNOUNCER_OWN.includes(p))) problems.push(`the flourish at ${where} names no term: ${p}`);
-      return s;
-    });
-  }
-  return problems;
-}
 
 for (const skin of SKINS) eq(conformance(skin).join("; "), "", `the ${skin.name} Skin conforms`);
 
@@ -101,7 +65,7 @@ const CASTLE: Skin = {
   product: "Keepwright",
   words: { ...PLAIN.words, party: { one: "Keep", many: "Keeps" }, crawler: { one: "Squire", many: "Squires" } },
   labels: { ...PLAIN.labels, rarities: { legendary: "Crown", gold: "Banner", silver: "Shield", bronze: "Pennant" }, rarityCount: "{n} {name}." },
-  look: { ...PLAIN.look, scheme: "dark", icons: { ...PLAIN.look.icons, party: "Castle" } },
+  look: { ...PLAIN.look, scheme: "dark", logo: "Castle", icons: { ...PLAIN.look.icons, party: "Castle" } },
 };
 eq(conformance(CASTLE).join("; "), "", "a new Skin conforms");
 onSkin(CASTLE, () => {
@@ -111,25 +75,64 @@ onSkin(CASTLE, () => {
   eq(RARITIES.map((r) => r.label).join(", "), "Crown, Banner, Shield, Pennant", "and its labels reach the lists taken from the Skin");
 });
 ok(flourishesOf(CASTLE, true) === null, "a new Skin without flourishes offers no extras");
+// A Skin the registry doesn't list (a company's own) knows the quests its campaigns start while it's the Skin in use.
+onSkin({ ...CASTLE, words: { ...CASTLE.words, campaign: { one: "Siege", many: "Sieges" } } }, () =>
+  ok(isCampaignQuest("90-day siege: People manager"), "a quest from a campaign in a Skin the registry doesn't list is known"),
+);
 // Conformance catches what a Skin lacks.
 const broken = {
   ...CASTLE,
   id: "Castle two",
   product: "",
   words: { ...CASTLE.words, party: undefined },
-  look: { ...CASTLE.look, icons: { ...CASTLE.look.icons, party: "Dragon" } },
+  look: { ...CASTLE.look, logo: "Dragon", icons: { ...CASTLE.look.icons, party: "Dragon" } },
   flourishes: { ...skinById("dungeon").flourishes!, quips: ["The {dragon} roars."] },
 } as unknown as Skin;
 eq(
-  conformance(broken).join("; "),
-  'id "Castle two" isn\'t a lower-case id; no product name; no word for party; the party icon "Dragon" isn\'t from the allow-list; the flourish at .quips[0] names no term: {dragon}',
-  "a Skin that lacks a product name, a word, an allowed icon or a known placeholder doesn't conform",
+  conformance(broken).join("\n"),
+  [
+    '"id" of the Skin "Castle" should be a lower-case id: letters, digits and hyphens, starting with a letter.',
+    'The Skin "Castle" is missing "product".',
+    'The Skin "Castle" is missing "words.party".',
+    '"look.logo" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.',
+    '"look.icons.party" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.',
+    '"flourishes.quips[0]" of the Skin "Castle" has {dragon}, which isn\'t a placeholder a Skin fills in. A placeholder names a glossary term, such as {crawler} or {party}.',
+  ].join("\n"),
+  "a Skin that lacks a product name or a word, or names an icon off the allow-list or an unknown placeholder, doesn't conform: each problem in plain words",
 );
 eq(
-  conformance({ ...CASTLE, look: { ...CASTLE.look, icons: { ...CASTLE.look.icons, party: "constructor" } } } as unknown as Skin).join("; "),
-  'the party icon "constructor" isn\'t from the allow-list',
+  conformance({ ...CASTLE, look: { ...CASTLE.look, icons: { ...CASTLE.look.icons, party: "constructor" } } }).join("\n"),
+  '"look.icons.party" of the Skin "Castle" isn\'t one of the icons a Skin may use: Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle and Briefcase.',
   "an icon name the allow-list only inherits doesn't conform",
 );
+// Every part a screen reads: a label set, the look's scheme and type style, the flourishes' lists and the d20's faces.
+{
+  const flourishes = structuredClone(skinById("dungeon").flourishes!);
+  flourishes.dice = flourishes.dice.slice(0, 3);
+  flourishes.boss.vote = [];
+  const { paths: _paths, ...labels } = CASTLE.labels;
+  eq(
+    conformance({ ...CASTLE, labels: { ...labels, rarityCount: "{name} boxes." }, look: { ...CASTLE.look, scheme: "dusk", announcer: { font: "serif", caps: "yes" } }, flourishes }).join("\n"),
+    [
+      'The Skin "Castle" is missing "labels.paths".',
+      '"labels.rarityCount" of the Skin "Castle" doesn\'t say {n}, where the count goes.',
+      '"look.scheme" of the Skin "Castle" should be "light" or "dark".',
+      '"look.announcer.font" of the Skin "Castle" should be "mono" or "sans".',
+      '"look.announcer.caps" of the Skin "Castle" should be true or false.',
+      `"flourishes.dice" of the Skin "Castle" has 3 lines. It needs ${DIE_FACES}, one for each face of the die.`,
+      '"flourishes.boss.vote" of the Skin "Castle" has no lines. Give it at least one.',
+    ].join("\n"),
+    "a Skin missing a label set, with a scheme or type style of its own, or with too few lines doesn't conform",
+  );
+}
+// A count fills in only its own three: any other brace would show as written.
+eq(
+  conformance({ ...CASTLE, labels: { ...CASTLE.labels, rarityCount: "{n} {crawler} {name}." } }).join("\n"),
+  '"labels.rarityCount" of the Skin "Castle" has {crawler}, which a count doesn\'t fill in. It can say {n}, {name} and {lower}.',
+  "a count with a placeholder it doesn't fill in doesn't conform",
+);
+ok(!readSkin("castle").ok && (readSkin("castle") as { problems: string[] }).problems.join() === "The Skin should be a JSON object.", "a Skin that isn't an object doesn't conform");
+eq(conformance({ ...CASTLE, name: "" }).join("\n"), 'The Skin is missing "name".', "a Skin with no name is named as the Skin");
 
 /* ---------- Words: singular, plural, with the plain word ---------- */
 
@@ -342,7 +345,7 @@ ok(flourishesOf(DUNGEON, false) === null, "no flourishes while Dungeon extras ar
 ok(flourishesOf({ ...DUNGEON, flourishes: undefined }, true) === null, "no flourishes in a Skin without them, switch or not");
 eq(F?.achievements["first-crawler"].title ?? "", "Party Starter", "an achievement");
 eq(F?.quips[1] ?? "", "Pro tip from your game guide: recognition is a free buff. Use it often.", "a quip");
-eq(F?.dice[19] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the d20's top face");
+eq(F?.dice[DIE_FACES - 1] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the d20's top face");
 eq(F?.announcer.hook.bronze[0] ?? "", "HOLD YOUR CALLS!", "an announcer line");
 eq(F?.boss.contested[2] ?? "", "A photo finish! This is a real tradeoff, not a typo. Debate responsibly.", "a Boss Room line");
 // The one-off lines screens show only with Dungeon extras on, filled in with the Skin's words and the product's name.
@@ -355,7 +358,7 @@ eq(F?.lines.announcer ?? "", "The dungeon's smug announcer. It introduces each l
 // The extras switch and the System read them from the Skin.
 eq(ACHIEVEMENTS["first-crawler"].title, "Party Starter", "the extras switch's achievement");
 eq(QUIPS[1] ?? "", "Pro tip from your game guide: recognition is a free buff. Use it often.", "the extras switch's quip");
-eq(DICE_LINES[19] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the extras switch's d20");
+eq(DICE_LINES[DIE_FACES - 1] ?? "", "Natural 20! Critical success. Your next duel (1:1) goes perfectly.", "the extras switch's d20");
 eq(ALL_LINES.HOOK.bronze[0] ?? "", "HOLD YOUR CALLS!", "the System's Loot line");
 eq(BOSS_LINES.contested[2] ?? "", "A photo finish! This is a real tradeoff, not a typo. Debate responsibly.", "the System's Boss Room line");
 ok(useFun.getState().enabled, "Dungeon extras are on by default for a Skin with flourishes");
@@ -379,6 +382,7 @@ eq(Object.keys(look.tokens).sort().join(" "), Object.keys(cssTokens).sort().join
 for (const [k, v] of Object.entries(cssTokens)) eq(look.tokens[k as keyof typeof look.tokens] ?? "", v, `token --${k}`);
 eq(look.tokens.primary, "oklch(.76 .15 70)", "the Dungeon's amber primary");
 eq(`${look.announcer.font} ${look.announcer.caps}`, "mono true", "the System's type style: monospace capitals");
+eq(look.logo, "Swords", "the Dungeon's top bar logo: crossed swords");
 eq(Object.entries(look.icons).map(([k, v]) => `${k}=${v}`).join(" "), "party=Castle guilds=Flag crawlers=Shield alliances=Swords tactics=Crosshair encounters=Dices", "navigation icons");
 // Plain is light: the app's light colour tokens, as src/index.css sets them under :root.
 const plain = PLAIN.look;
@@ -388,12 +392,64 @@ const lightTokens = Object.fromEntries([...rootBlock.matchAll(/--([\w-]+):\s*([^
 eq(Object.keys(plain.tokens).sort().join(" "), Object.keys(lightTokens).sort().join(" "), "the Plain look sets every colour token");
 for (const [k, v] of Object.entries(lightTokens)) eq(plain.tokens[k as keyof typeof plain.tokens] ?? "", v, `Plain token --${k}`);
 eq(`${plain.announcer.font} ${plain.announcer.caps}`, "sans false", "Plain's type style: ordinary type");
+eq(plain.logo, "Briefcase", "Plain's top bar logo: a neutral business icon");
 eq(Object.entries(plain.icons).map(([k, v]) => `${k}=${v}`).join(" "), "party=House guilds=Users crawlers=User alliances=Handshake tactics=Target encounters=Puzzle", "Plain's navigation icons");
 const lucide = fs.readFileSync(path.resolve(process.cwd(), "../../node_modules/lucide-react/dist/lucide-react.d.ts"), "utf8");
 // One allow-list: the names a Skin may give are the icons the navigation draws, each a lucide-react icon of that name.
-eq(Object.keys(SKIN_ICONS).join(" "), "Castle Flag Shield Swords Crosshair Dices House Users User Handshake Target Puzzle", "the icon allow-list");
+eq(Object.keys(SKIN_ICONS).join(" "), "Castle Flag Shield Swords Crosshair Dices House Users User Handshake Target Puzzle Briefcase", "the icon allow-list");
 for (const [name, icon] of Object.entries(SKIN_ICONS)) ok(lucide.includes(`declare const ${name}:`) && (typeof icon === "function" || typeof icon === "object"), `allow-listed icon ${name} is a lucide-react icon`);
 for (const skin of SKINS) for (const slot of ICON_SLOTS) ok(!!SKIN_ICONS[skin.look.icons[slot]], `the ${skin.name} Skin's ${slot} icon draws`);
+// The top bar logo is the Skin's too, from the same allow-list; a Skin that gives none doesn't conform.
+for (const skin of SKINS) ok(!!SKIN_ICONS[skin.look.logo], `the ${skin.name} Skin's logo icon draws`);
+{
+  const { logo: _logo, ...noLogo } = CASTLE.look;
+  eq(conformance({ ...CASTLE, look: noLogo }).join("\n"), 'The Skin "Castle" is missing "look.logo".', "a Skin with no logo icon doesn't conform");
+}
+
+/* ---------- Guild badge labels: the Skin names the badge icons it words, the saved ids stay ---------- */
+
+// The picker's saved ids ("icon:flag") are the keys: they name the icon, never the Skin's word for it.
+eq(BADGE_NAMES.join(" "), "flag shield crown castle", "the badge icons a Skin names, by their saved ids");
+const badgeNames = (skin: Skin) => BADGE_NAMES.map((k) => `${k}=${skin.labels.badges[k]}`).join(" ");
+eq(badgeNames(DUNGEON), "flag=Banner shield=Shield crown=Crown castle=Castle", "the Dungeon's badge names");
+eq(badgeNames(PLAIN), "flag=Flag shield=Security crown=Award castle=Headquarters", "Plain's badge names: business ones");
+// The picker's whole list is one list: every icon a Skin words and every icon with a fixed name, once each.
+const fixedKeys = Object.keys(FIXED_BADGE_LABELS);
+eq([...BADGE_KEYS].sort().join(" "), [...BADGE_NAMES, ...fixedKeys].sort().join(" "), "the picker lists every badge icon a Skin words and every one with a fixed name, once");
+ok(new Set(BADGE_KEYS).size === BADGE_KEYS.length, "and no icon twice");
+const pickerNames = (skin: Skin) => BADGE_KEYS.map((k) => (k in FIXED_BADGE_LABELS ? FIXED_BADGE_LABELS[k as keyof typeof FIXED_BADGE_LABELS] : skin.labels.badges[k as keyof Skin["labels"]["badges"]]));
+for (const skin of SKINS) {
+  const names = pickerNames(skin).map((n) => n.toLowerCase());
+  ok(new Set(names).size === names.length, `the ${skin.name} Skin's picker names every icon differently, the ones it words and the fixed ones (accessible names of its radios)`);
+}
+{
+  // A Skin gives all of them: the set, and each one, each named in words only and told apart.
+  const { badges: _badges, ...labels } = CASTLE.labels;
+  eq(conformance({ ...CASTLE, labels }).join("\n"), 'The Skin "Castle" is missing "labels.badges".', "a Skin with no badge names doesn't conform");
+  const { crown: _crown, ...some } = CASTLE.labels.badges;
+  eq(conformance({ ...CASTLE, labels: { ...CASTLE.labels, badges: some } }).join("\n"), 'The Skin "Castle" is missing "labels.badges.crown".', "nor one that leaves a badge unnamed");
+  eq(
+    conformance({ ...CASTLE, labels: { ...CASTLE.labels, badges: { ...CASTLE.labels.badges, castle: "{party}", crown: "a <b>" } } }).join("\n"),
+    [
+      `"labels.badges.crown" of the Skin "Castle" has markup in it. A Skin's text is words only: no links, markup or code.`,
+      `"labels.badges.castle" of the Skin "Castle" has a placeholder. A Skin's words and labels are shown as they are, so they hold none.`,
+    ].join("\n"),
+    "nor one that names a badge with markup or a placeholder",
+  );
+  eq(
+    conformance({ ...CASTLE, labels: { ...CASTLE.labels, badges: { ...CASTLE.labels.badges, shield: "Flag", castle: "flag" } } }).join("\n"),
+    '"labels.badges" of the Skin "Castle" gives more than one badge the name "Flag". Give each badge its own name.',
+    "nor one that gives two badges the same name, in any case",
+  );
+  // A badge named like one of the picker's fixed icons shows one choice twice in the picker (two radios, one accessible name).
+  const clash = (badges: Record<string, string>) => conformance({ ...CASTLE, labels: { ...CASTLE.labels, badges: { ...CASTLE.labels.badges, ...badges } } }).join("\n");
+  const clashes = (key: string, name: string) => `"labels.badges.${key}" of the Skin "Castle" is "${name}", which the picker already gives another icon. Give each badge its own name.`;
+  eq(clash({ crown: "Trophy" }), clashes("crown", "Trophy"), "nor one that names a badge like a fixed icon (Trophy)");
+  eq(clash({ flag: "star" }), clashes("flag", "star"), "in any case (star)");
+  eq(clash({ shield: " Key " }), clashes("shield", "Key"), "and around a space (Key)");
+  eq(clash({ castle: "Building", flag: "Org chart" }), [clashes("flag", "Org chart"), clashes("castle", "Building")].join("\n"), "and each one that does");
+  eq(clash({ castle: "Stronghold" }), "", "a name no icon has is fine");
+}
 
 /* ---------- The Skin in use is read when it's needed, so a switch reaches every screen ---------- */
 
@@ -448,6 +504,7 @@ runOnSkin(DUNGEON);
 
 /* ---------- What's new: each Skin's own name for the app, and the Skin's own words ---------- */
 
+// Read inside onSkin: RELEASES follows the Skin in use, so an entry taken from it is in that Skin's words.
 const v190 = () => RELEASES.find((r) => r.version === "1.9.0")!;
 const nameNote = (skin: typeof DUNGEON) => onSkin(skin, () => v190().items.find((i) => i.title === "A name for each Skin")?.text ?? "");
 eq(
@@ -469,10 +526,19 @@ eq(
 eq(onSkin(DUNGEON, () => `${v190().name}. ${v190().summary}`), "Plain's own name. Plain gives the app its own name: Leader's Playbook.", "1.9.0's name and summary");
 ok(!inPlain(nameNote(PLAIN)) && !inPlain(onSkin(PLAIN, () => v190().summary + v190().name)), "the release's own words hold no other Skin's word in Plain");
 ok(!inDungeon(nameNote(DUNGEON)) && !inDungeon(onSkin(DUNGEON, () => v190().summary + v190().name)), "and in Dungeon, Plain's name for the app only where it quotes Plain");
-// 1.10.0 names the app by the Skin's own product, and holds no other Skin's word in either Skin.
-const newest = (skin: typeof DUNGEON) => onSkin(skin, () => [RELEASES[0]!.name, RELEASES[0]!.summary, ...RELEASES[0]!.items.map((i) => `${i.title} ${i.text}`)].join(" "));
-ok(RELEASES[0]!.version === "1.10.0" && newest(PLAIN).includes("Leader's Playbook") && newest(DUNGEON).includes("Mordecai"), "1.10.0 names the app by the Skin's own product");
-ok(!inPlain(newest(PLAIN)) && !inDungeon(newest(DUNGEON)), "1.10.0 holds no other Skin's word");
+// 1.10.0 and 1.11.0 name the app by the Skin's own product, and hold no other Skin's word in either Skin.
+const releaseText = (skin: typeof DUNGEON, version: string) =>
+  onSkin(skin, () => { const r = RELEASES.find((x) => x.version === version)!; return [r.name, r.summary, ...r.items.map((i) => `${i.title} ${i.text}`)].join(" "); });
+for (const version of ["1.10.0", "1.11.0"]) {
+  ok(releaseText(PLAIN, version).includes("Leader's Playbook") && releaseText(DUNGEON, version).includes("Mordecai"), `${version} names the app by the Skin's own product`);
+  ok(!inPlain(releaseText(PLAIN, version)) && !inDungeon(releaseText(DUNGEON, version)), `${version} holds no other Skin's word in either Skin`);
+}
+ok(RELEASES[0]!.version === "1.11.0", "1.11.0 is the newest release");
+eq(
+  releaseText(PLAIN, "1.11.0"),
+  "Your company's own Skins Your company can give Leader's Playbook Skins of its own, which you pick like any other. Company Skins A company file can carry its own Skins, in the same shape as the ones built into Leader's Playbook: a word for every term, the labels (with a name for each of the four icons the group badge picker leaves to a Skin), a look from the allowed colours and icons (the top bar's logo is one), and optional extras. Leader's Playbook checks each one whenever it reads the file and lists every problem in plain words: a file with a problem never replaces the last good copy, and a Skin with a problem is left out of the picker, so it never keeps your company's model from you. Once the company file allows one, it's in the Skin picker, and your choice of it is kept in your settings. A logo and badge names for each Skin Each Skin now chooses the icon beside the app's name in the top bar, and words four of the icons in the group badge picker in its own terms. Plain's top bar shows a briefcase and its four icons take business names. A company's own Skin needs both, or Leader's Playbook leaves it out of the Skin picker as out of date; the badge a group already has is unchanged.",
+  "1.11.0 in Plain",
+);
 // Released history doesn't change: 1.8.0's note on the app's name, as it shipped.
 const shipped = (skin: typeof DUNGEON) => onSkin(skin, () => RELEASES.find((r) => r.version === "1.8.0")!.items.find((i) => i.title === "A name of its own")?.text ?? "");
 eq(

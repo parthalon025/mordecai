@@ -37,6 +37,69 @@ export interface Pair {
   plain: string;
 }
 
+/**
+ * The Guild badge icons a Skin names, by the id a badge is saved under ("icon:flag"). The id names the icon and
+ * never changes; the Skin gives the name the picker shows. The picker's other icons keep one name in every Skin.
+ */
+export const BADGE_NAMES = ["flag", "shield", "crown", "castle"] as const;
+export type BadgeName = (typeof BADGE_NAMES)[number];
+
+/** The picker's other icons, by id, with the one name each has in every Skin. */
+export const FIXED_BADGE_LABELS = {
+  swords: "Crossed swords",
+  axe: "Axe",
+  hammer: "Hammer",
+  skull: "Skull",
+  ghost: "Ghost",
+  bomb: "Bomb",
+  flame: "Flame",
+  zap: "Lightning",
+  wand: "Wand",
+  sparkles: "Sparkles",
+  gem: "Gem",
+  diamond: "Diamond",
+  key: "Key",
+  trophy: "Trophy",
+  star: "Star",
+  target: "Target",
+  rocket: "Rocket",
+  compass: "Compass",
+  map: "Map",
+  mountain: "Mountain",
+  anchor: "Anchor",
+  globe: "Globe",
+  sun: "Sun",
+  moon: "Moon",
+  snowflake: "Snowflake",
+  leaf: "Leaf",
+  feather: "Feather",
+  bird: "Bird",
+  heart: "Heart",
+  handshake: "Handshake",
+  brain: "Brain",
+  lightbulb: "Lightbulb",
+  flask: "Flask",
+  briefcase: "Briefcase",
+  building: "Building",
+  network: "Org chart",
+} as const;
+export type FixedBadge = keyof typeof FIXED_BADGE_LABELS;
+export type BadgeKey = BadgeName | FixedBadge;
+
+/**
+ * Every icon the Guild badge picker offers, in its order: the Skin's four named icons and the fixed ones.
+ * The picker (guild-badge.tsx) lists these and shows an icon for each; readSkin keeps a Skin's names off
+ * the fixed ones, so no two radios share an accessible name. tests/gen/skin.ts pins that this lists each key once.
+ */
+export const BADGE_KEYS: readonly BadgeKey[] = [
+  "flag", "shield", "swords", "axe", "hammer", "crown", "castle", "skull", "ghost", "bomb", "flame", "zap", "wand", "sparkles", "gem", "diamond",
+  "key", "trophy", "star", "target", "rocket", "compass", "map", "mountain", "anchor", "globe", "sun", "moon", "snowflake", "leaf", "feather",
+  "bird", "heart", "handshake", "brain", "lightbulb", "flask", "briefcase", "building", "network",
+];
+
+/** The name the picker gives an icon: the Skin's word for one it words, else the fixed one. */
+export const badgeLabel = (key: BadgeKey, badges: Labels["badges"]): string => (key in FIXED_BADGE_LABELS ? FIXED_BADGE_LABELS[key as FixedBadge] : badges[key as BadgeName]);
+
 /** The labels screens show for fixed sets of things, in this Skin's words. */
 export interface Labels {
   // Circles of impact are named by the Company model, not the Skin.
@@ -50,6 +113,8 @@ export interface Labels {
   ruleStack: { culture: Pair; values: Pair };
   lootKinds: Record<LootKind, string>;
   rarities: Record<Rarity, string>;
+  /** What the Guild badge picker calls the icons a Skin names, each its own. */
+  badges: Record<BadgeName, string>;
   /** One branch of a Raid walked in its after-action review, as Paths not taken name them. */
   branch: string;
   /** How This week counts fresh boxes of the top rarity: {n} the count, {name} the rarity's label as it is, {lower} in lower case. */
@@ -111,13 +176,16 @@ export interface FlourishLines {
   announcer: string;
 }
 
+/** The faces of the d20 the extras switch rolls: a Skin with flourishes gives a dice line for each. */
+export const DIE_FACES = 20;
+
 /** The game layer's extras, heard only while the extras switch is on. */
 export interface Flourishes {
   /** A light-hearted class for the Domain someone leads with. */
   classes: Record<Domain, { cls: string; why: string }>;
   achievements: Record<AchievementId, Achievement>;
   quips: string[];
-  /** A comment for every face of the d20 (index 0 = a roll of 1). */
+  /** A comment for every face of the d20, DIE_FACES of them (index 0 = a roll of 1). */
   dice: string[];
   /** The System on Loot boxes. */
   announcer: AnnouncerLines;
@@ -146,6 +214,8 @@ export interface Look {
   tokens: Record<ColorToken, string>;
   /** How the System's banners are set. */
   announcer: { font: "mono" | "sans"; caps: boolean };
+  /** The icon in the top bar's logo, beside the product's name. */
+  logo: IconName;
   icons: Record<IconSlot, IconName>;
 }
 
@@ -183,6 +253,21 @@ export interface Skin {
 /** The built-in Skin with this id (the registry's, skins/index.ts), or undefined when the app has none. */
 export function builtInSkin(id: string): Skin | undefined {
   return SKINS.find((s) => s.id === id);
+}
+
+let COMPANY_SKINS: readonly Skin[] = [];
+
+/** Records the company file's own Skins, as read (company-store, with each file it loads). */
+export function knowCompanySkins(skins: readonly Skin[]): void {
+  COMPANY_SKINS = skins;
+}
+
+/**
+ * Every Skin the app knows: the built-in ones, then the company file's own (none until it loads). Text
+ * saved in a Skin's words (a campaign's quest) may have been saved in any of them, not only the one in use.
+ */
+export function knownSkins(): readonly Skin[] {
+  return [...SKINS, ...COMPANY_SKINS];
 }
 
 let SKIN: Skin = START_SKIN;
@@ -321,7 +406,7 @@ const RENAMED: Record<string, TermId> = { dungeonExtras: "extras" };
 /** The term a placeholder's name means, its first letter lowered and an old id mapped to its new one. */
 const termOf = (name: string): string => {
   const t = name.charAt(0).toLowerCase() + name.slice(1);
-  return RENAMED[t] ?? t;
+  return Object.hasOwn(RENAMED, t) ? RENAMED[t]! : t;
 };
 
 /** Fills text in a Skin's words; `strict` throws on a placeholder that names no term, otherwise it's left as written. */
@@ -330,7 +415,8 @@ function fillText(text: string, skin: Skin, strict = true): string {
     const term = termOf(name) as TermId;
     const opts = mods.split(",");
     if ((term as string) === "product") return possessive(`${skin.product}${after}`, opts.includes("own"));
-    if (!(term in skin.words)) {
+    // The Skin's own words only: a name every object has ("{constructor}") is no term.
+    if (!Object.hasOwn(skin.words, term)) {
       if (!strict) return whole;
       throw new Error(`No glossary term "${name}" to fill in: ${text}`);
     }
@@ -360,7 +446,7 @@ export function fillAll<T>(o: T, skin: Skin = activeSkin()): T {
 export function unknownPlaceholders(text: string): string[] {
   return [...text.matchAll(PLACEHOLDER)].filter(([, name]) => {
     const term = termOf(name!);
-    return term !== "product" && !(term in PLAIN_WORDS);
+    return term !== "product" && !Object.hasOwn(PLAIN_WORDS, term);
   }).map((m) => m[0]);
 }
 

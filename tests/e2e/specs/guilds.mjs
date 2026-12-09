@@ -188,6 +188,32 @@ await step("Guilds: form, open, add crawler into it, edit, delete", async () => 
   await ctx.close();
 });
 
+await step("Guilds: the badge picker names the icons a Skin words in that Skin's words, and saves the same ids", async () => {
+  // Dungeon keeps Banner, Shield, Crown and Castle; Plain, the test company's default, words them for business.
+  const skins = [
+    { query: "?variant=raw", guilds: "Guilds", names: ["Banner", "Shield", "Crown", "Castle"], gone: ["Flag", "Security", "Award", "Headquarters"] },
+    { query: "?variant=raw&company=test-company", guilds: "Groups", names: ["Flag", "Security", "Award", "Headquarters"], gone: ["Banner", "Crown", "Castle"] },
+  ];
+  for (const { query, guilds, names, gone } of skins) {
+    const { app, page, ctx } = await open(query);
+    await go(app, guilds);
+    await app.getByRole("button", { name: /^Form an? /i }).first().click();
+    const dlg = app.getByRole("dialog", { name: /^Form an? /i });
+    const picker = dlg.getByRole("radiogroup", { name: "Badge icon" });
+    for (const name of names) check((await picker.getByRole("radio", { name, exact: true }).count()) === 1, `${guilds}: the picker offers "${name}"`);
+    for (const name of gone) check(!(await picker.getByRole("radio", { name, exact: true }).count()), `${guilds}: the picker doesn't offer "${name}"`);
+    const radios = await picker.getByRole("radio").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
+    check(new Set(radios).size === radios.length, `${guilds}: every icon in the picker has a name of its own`);
+    // The second named icon is saved under its id, whatever it's called.
+    await picker.getByRole("radio", { name: names[2], exact: true }).click();
+    await dlg.getByLabel(/name$/i).first().fill("Contoso account");
+    await dlg.getByLabel("Priya Shah").click();
+    await dlg.getByRole("button", { name: /^Form / }).last().click();
+    await waitFor(page, (s) => JSON.parse(s.files["/Team Strengths Tracker/guilds.json"] || "{}").guilds?.[0]?.badge === "icon:crown", `${guilds}: the badge saved as icon:crown`, 15000);
+    await ctx.close();
+  }
+});
+
 await step("Party overview shows each member's guilds", async () => {
   const { app, page, ctx } = await open("?variant=raw&guilds=1");
   await partyReady(app);

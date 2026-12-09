@@ -18,6 +18,11 @@ export function countWord(n: number): string {
 }
 
 /** "a, b and c", or "a, b or c". */
-export function listOf(items: string[], conj: "and" | "or" = "and"): string {
+export function listOf(items: readonly string[], conj: "and" | "or" = "and"): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} ${conj} ${items[items.length - 1]}`;
+}
+
+/** The text with its first letter in upper case, to start a sentence. */
+export function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
