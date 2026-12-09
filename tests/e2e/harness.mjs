@@ -44,6 +44,27 @@ const capture = capturePath ? await import(/^[a-z]:[\\/]/i.test(capturePath) || 
 export const { SKINS, START_SKIN } = await loadSkins();
 
 const APP = path.resolve(HERE, "../..");
+// The releases, read from src/lib/versions.ts the way the installers read it (the first version: "x.y.z" is the
+// current one), so a new release needs no edit in the e2e. RELEASE_VERSIONS is every release, newest first;
+// NEWEST_FIRST_TO is the page the newest release's first card leads to.
+const VERSIONS_TS = fs.readFileSync(path.join(APP, "src/lib/versions.ts"), "utf8");
+export const RELEASE_VERSIONS = [...VERSIONS_TS.matchAll(/^\s*version: "(\d+\.\d+\.\d+)",/gm)].map((m) => m[1]);
+export const APP_VERSION = /version: "(\d+\.\d+\.\d+)"/.exec(VERSIONS_TS)?.[1];
+if (!APP_VERSION || RELEASE_VERSIONS[0] !== APP_VERSION) throw new Error("src/lib/versions.ts: the first release is not the first version: entry");
+// The newest release's own block, so a missing target is never read from an older release.
+const NEWEST_START = VERSIONS_TS.indexOf(`version: "${APP_VERSION}"`);
+const NEXT_START = VERSIONS_TS.indexOf('version: "', NEWEST_START + 1);
+const NEWEST_BLOCK = VERSIONS_TS.slice(NEWEST_START, NEXT_START === -1 ? undefined : NEXT_START);
+export const NEWEST_FIRST_TO = /^"(\/[^"]*)"$/.exec(/^\s*to: (.+?),\s*$/m.exec(NEWEST_BLOCK)?.[1] ?? "")?.[1];
+if (NEWEST_FIRST_TO === undefined) throw new Error("src/lib/versions.ts: the newest release's first item needs a literal to: \"/path\" (the e2e follows its card)");
+/** Each release's name as written, for the ones written without {term} placeholders (the others are filled in by the Skin in use). */
+export const RELEASE_NAMES = Object.fromEntries(
+  [...VERSIONS_TS.matchAll(/^\s*version: "(\d+\.\d+\.\d+)",\s*\n\s*date: "[^"]*",\s*\n\s*name: "((?:[^"\\]|\\.)*)",/gm)]
+    .map((m) => [m[1], JSON.parse(`"${m[2]}"`)])
+    .filter(([, name]) => !name.includes("{")),
+);
+/** Negative when a is older than b (MAJOR.MINOR.PATCH). */
+export const compareVersions = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
 // Output lives OUTSIDE the app folder: any write inside it makes the dev server reload mid-test.
 const OUT = process.env.E2E_OUT || defaultOut("e2e");
 fs.mkdirSync(OUT, { recursive: true });
@@ -284,7 +305,7 @@ const spKeyIn = (url) => [...spFiles.keys()].find((k) => { const [site, file] = 
 if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
 // Returning manager by default, already pointed to Microsoft's company file; ?firstRun=1 starts with no
 // settings file, ?beforeCompany=1 with settings from before company files (no location).
-if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.13.1" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: ${embed(APP_VERSION)} }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
 // open(query, { files: { path: text } }) replaces OneDrive files before the app loads (a settings file from an earlier session).
 for (const [k, v] of Object.entries(window.__e2eFiles || {})) put(k, v);
 if (params.get("deep")) {

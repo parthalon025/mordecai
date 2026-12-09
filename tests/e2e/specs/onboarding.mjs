@@ -1,3 +1,9 @@
+import { APP_VERSION, RELEASE_VERSIONS, NEWEST_FIRST_TO, compareVersions } from "../harness.mjs";
+
+// The versions come from src/lib/versions.ts through the harness: a new release needs no edit here.
+const esc = (v) => v.replaceAll(".", "\\.");
+const showsVersion = (v) => new RegExp(`v${esc(v)}(?!\\d)`);
+
 export const covers = [
   "src/components/strengths/intake-wizard.tsx",
   "src/components/strengths/whats-new.tsx",
@@ -63,7 +69,7 @@ await step("Company file on first run: an existing Microsoft Manager sees no cha
   const s = await state(page);
   const settings = JSON.parse(s.files[SETTINGS]);
   check(settings.company.site === MICROSOFT.site && settings.company.path === MICROSOFT.path, "pointed to Microsoft's company file, recorded in their settings");
-  check(settings.introCompleted === "2026-10-01" && settings.seenVersion === "1.13.1", "the rest of their settings are untouched");
+  check(settings.introCompleted === "2026-10-01" && settings.seenVersion === APP_VERSION, "the rest of their settings are untouched");
   check(spRead(s, MICROSOFT), "Microsoft's file is read from SharePoint");
   check(JSON.parse(s.files[LAST_GOOD] || "{}").defaultSkin === "dungeon", "its last good copy is kept, with Dungeon as the default Skin");
   await settled(page);
@@ -133,7 +139,7 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
   await waitFor(page, (s) => /"stage":\s*"norming"/.test(s.files["/Team Strengths Tracker/team-settings.json"] || ""), "walkthrough settings saved", 15000).catch(() => {});
   const settings = JSON.parse((await state(page)).files["/Team Strengths Tracker/team-settings.json"] || "{}");
   check(/^\d{4}-\d{2}-\d{2}$/.test(settings.introCompleted || "") && settings.stage === "norming", "completion and stage saved");
-  check(settings.seenVersion === "1.13.1", "walkthrough counts as seeing this version (no extra pop-up)");
+  check(settings.seenVersion === APP_VERSION, "walkthrough counts as seeing this version (no extra pop-up)");
   check(!(await app.getByRole("dialog").count()), "walkthrough closed");
   // You and them now works for the manager
   await page.screenshot({ path: `${OUT}/20-after-walkthrough.png` }).catch(() => {});
@@ -176,28 +182,36 @@ await step("What's new pops up once for returning managers", async () => {
   const { app, page, ctx } = await open("?variant=raw&whatsNew=1");
   const dlg = app.getByRole("dialog", { name: "What's new in Mordecai" });
   await dlg.waitFor({ timeout: 25000 });
+  const homePath = await app.locator("body").evaluate(() => location.pathname);
   const dt = await dlg.innerText();
-  check(/You're on v1\.13\.1\. Here's everything since v1\.1\.0/.test(dt), "catches up on every version since the one last used");
+  check(new RegExp(`You're on v${esc(APP_VERSION)}\\. Here's everything since v1\\.1\\.0`).test(dt), "catches up on every version since the one last used");
   const heads = await dlg.getByRole("heading", { level: 3 }).allInnerTexts();
-  const missed = ["1.13.1", "1.13.0", "1.12.0", "1.11.0", "1.10.0", "1.9.0", "1.8.0", "1.7.0", "1.6.0", "1.5.0", "1.4.0", "1.3.0", "1.2.0"];
-  check(heads.length === missed.length && missed.every((v, i) => new RegExp(`v${v.replaceAll(".", "\\.")}(?!\\d)`).test(heads[i])), `lists each missed version and none older (${heads.join(" | ")})`);
+  // Every release newer than the one last used (1.1.0), newest first: a release the screen misses or a wrong version fails this.
+  const missed = RELEASE_VERSIONS.filter((v) => compareVersions(v, "1.1.0") > 0);
+  check(heads.length === missed.length && missed.every((v, i) => showsVersion(v).test(heads[i])), `lists each missed version and none older (${heads.join(" | ")})`);
   check(dt.indexOf("v1.4.0") < dt.indexOf("v1.3.0") && dt.indexOf("v1.3.0") < dt.indexOf("v1.2.0"), "newest first");
   check(await dlg.getByText("Loot boxes from Gestalt").isVisible() && (await dlg.getByText("Flex for every crawler").isVisible()), "features from each version");
   await dlg.getByRole("button", { name: "Back to the dungeon" }).click();
-  await waitFor(page, (st) => { const x = JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}"); return x.seenVersion === "1.13.1" && x.updatedFrom === "1.1.0" && /^\d{4}-\d{2}-\d{2}$/.test(x.updatedOn || ""); }, "version marked seen");
+  await waitFor(page, (st) => { const x = JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}"); return x.seenVersion === APP_VERSION && x.updatedFrom === "1.1.0" && /^\d{4}-\d{2}-\d{2}$/.test(x.updatedOn || ""); }, "version marked seen");
   check(true, "dismissing saves the version, and where you came from");
   await dlg.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   check(!(await app.getByRole("dialog").count()), "closed");
   const nav = app.getByRole("navigation", { name: "Main" });
   await nav.getByRole("link", { name: /Tactics, new features/ }).waitFor({ timeout: 10000 });
   check(await nav.getByRole("link", { name: /Crawlers, new features/ }).isVisible() && !(await nav.getByRole("link", { name: /Alliances, new features/ }).count()), "nav tags pages with new features, and only those");
-  check(/v1\.13\.1/.test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
+  check(showsVersion(APP_VERSION).test(await app.getByRole("contentinfo").innerText()), "footer shows the version");
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
-  check(!/Here's everything since/.test(await dlg.innerText()) && (await dlg.getByText("v1.13.1").first().isVisible()), "from the footer: the current version");
-  await dlg.getByRole("button", { name: /^Install and update on Windows/ }).click();
-  await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
-  check(true, "update cards link to the feature");
+  // From the footer it shows the current release alone: one release heading, and it is APP_VERSION's (the dialog's header line also says v<APP_VERSION>, so the text alone proves nothing).
+  const footerHeads = await dlg.getByRole("heading", { level: 3 }).allInnerTexts();
+  check(!/Here's everything since/.test(await dlg.innerText()) && footerHeads.length === 1 && showsVersion(APP_VERSION).test(footerHeads[0]), `from the footer: the current version alone (${footerHeads.join(" | ")})`);
+  // The newest release's first card closes What's new and opens the page its release entry names.
+  await dlg.locator(`section[aria-labelledby="release-${APP_VERSION}"] button`).first().click();
+  await dlg.waitFor({ state: "detached", timeout: 5000 });
+  const cardPath = NEWEST_FIRST_TO.split(/[?#]/)[0].replace(/\/$/, "");
+  // A card that leads to "/" has no path to end with: it must land exactly where the app started.
+  const landed = (await app.locator("body").evaluate(() => location.pathname)).replace(/\/$/, "");
+  check(cardPath ? landed.endsWith(cardPath) : landed === homePath.replace(/\/$/, ""), `update cards link to the feature (${NEWEST_FIRST_TO})`);
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
   await dlg.getByRole("button", { name: "Player's handbook" }).click();
@@ -206,7 +220,9 @@ await step("What's new pops up once for returning managers", async () => {
   const vh = app.locator("section#versions");
   await vh.waitFor({ timeout: LOAD_MS });
   const vt = await vh.innerText();
-  check(/you're on v1\.13\.1/i.test(vt) && ["v1.13.1", "v1.13.0", "v1.12.0", "v1.11.0", "v1.10.0", "v1.9.0", "v1.8.0", "v1.7.0", "v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"].every((v) => vt.includes(v)), "handbook lists every version");
+  // One row per release, newest first: a missing row (the newest too, whose version the title and summary also name) or a wrong version in a row fails this.
+  const rows = await vh.locator("ol > li > details > summary").allInnerTexts();
+  check(new RegExp(`you're on v${esc(APP_VERSION)}`, "i").test(vt) && rows.length === RELEASE_VERSIONS.length && RELEASE_VERSIONS.every((v, i) => showsVersion(v).test(rows[i])), `handbook lists every version (${rows.length} rows)`);
   await ctx.close();
   const again = await open("?variant=raw");
   await partyReady(again.app);
@@ -219,7 +235,7 @@ await step("What's new pops up once for returning managers", async () => {
   const ld = legacy.app.getByRole("dialog", { name: "What's new in Mordecai" });
   await ld.waitFor({ timeout: 25000 });
   const lt = await ld.innerText();
-  check(lt.includes("v1.13.1") && lt.includes("v1.4.0") && /since v1\.3\.0/.test(lt) && !lt.includes("v1.2.0"), "an old release name maps to its version");
+  check(lt.includes(`v${APP_VERSION}`) && lt.includes("v1.4.0") && /since v1\.3\.0/.test(lt) && !lt.includes("v1.2.0"), "an old release name maps to its version");
   await ld.getByRole("button", { name: "Back to the dungeon" }).click();
   await waitFor(legacy.page, (st) => JSON.parse(st.files["/Team Strengths Tracker/team-settings.json"] || "{}").updatedFrom === "1.3.0", "legacy update recorded");
   check(true, "update from 1.3.0 recorded");
