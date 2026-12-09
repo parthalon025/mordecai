@@ -1,0 +1,115 @@
+name: Release
+
+# Cuts the GitHub release v<version>, marked Latest, once main carries a version in src/lib/versions.ts
+# that has no tag yet and CI passed on that commit. Installs and updates download the newest release
+# (INSTALL.md), so a version reaches people only after CI passed on it. The notes come from that
+# version's entry in versions.ts (scripts/release-notes.mjs).
+# Running it again changes nothing: a version whose tag exists is skipped, and so is one older than the
+# newest release (CI on an earlier commit finishing late).
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Cut the release
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Find the commit CI passed on
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            SHA="$RUN_SHA"
+          else
+            # Run by hand: main's newest commit, and only once CI passed on it.
+            SHA="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+            PASSED="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success" --jq .total_count)"
+            if [ "$PASSED" = 0 ]; then
+              echo "::notice::CI hasn't passed on main's newest commit ($SHA). Nothing to release."
+              exit 0
+            fi
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        if: steps.commit.outputs.sha != ''
+        with:
+          ref: ${{ steps.commit.outputs.sha }}
+          fetch-depth: 0   # every branch and tag, for the checks below
+
+      - name: Decide whether this version is new
+        id: version
+        if: steps.commit.outputs.sha != ''
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          # The same rule the installers use to read the version (scripts/install/).
+          VERSION="$(grep -Eo 'version: "[0-9]+\.[0-9]+\.[0-9]+"' src/lib/versions.ts | head -1 | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' || true)"
+          if [ -z "$VERSION" ]; then echo "::error::src/lib/versions.ts has no version."; exit 1; fi
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "::notice::$SHA isn't on main. Nothing to release."; exit 0
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "::notice::v$VERSION is already released."; exit 0
+          fi
+          NEWEST="$(git tag -l 'v*' | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1 || true)"
+          if [ -n "$NEWEST" ] && [ "$(printf '%s\n%s\n' "${NEWEST#v}" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+            echo "::notice::$VERSION is older than the newest release, $NEWEST. Nothing to release."; exit 0
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # The same tools as CI: release-notes.mjs bundles versions.ts with the app's esbuild.
+      - uses: oven-sh/setup-bun@v2
+        if: steps.version.outputs.version != ''
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/setup-node@v5
+        if: steps.version.outputs.version != ''
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        if: steps.version.outputs.version != ''
+        run: bun install --frozen-lockfile
+
+      - name: Cut the release
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          NOTES="$RUNNER_TEMP/notes.md"
+          if ! node scripts/release-notes.mjs "$VERSION" > "$NOTES"; then
+            echo "::warning::Couldn't write the notes from src/lib/versions.ts; the release says only what it is."
+            echo "Mordecai $VERSION. What's new is in the app's release notes." > "$NOTES"
+          fi
+          printf '\nTo install or update Mordecai, see [INSTALL.md](https://github.com/%s/blob/v%s/INSTALL.md).\n' \
+            "$GITHUB_REPOSITORY" "$VERSION" >> "$NOTES"
+          if ! gh release create "v$VERSION" --target "$SHA" --title "Mordecai $VERSION" --notes-file "$NOTES" --latest; then
+            # Another run made it first: nothing left to do.
+            gh release view "v$VERSION" >/dev/null && exit 0
+            exit 1
+          fi

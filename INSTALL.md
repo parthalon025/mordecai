@@ -39,14 +39,16 @@ press Return:
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"
 ```
 
-Either one downloads the latest Mordecai into a **Mordecai** folder in your user folder, then starts
-the installer, which asks its questions in pop-up windows (see the table below). At the end, it can
-also set up an **Update Mordecai** icon and a weekly check for new versions (see
-[Updating](#updating-to-a-newer-version)).
+Either one downloads the newest Mordecai release into a **Mordecai** folder in your user folder,
+then starts the installer, which asks its questions in pop-up windows (see the table below). At the
+end, it can also set up an **Update Mordecai** icon and a weekly check for new versions (see
+[Updating](#updating-to-a-newer-version)), and it puts an **Uninstall Mordecai** icon next to
+Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
 
 ## The easy way: double-click the installer
 
-1. On Mordecai's GitHub page, click **Code**, then **Download ZIP**, and unzip it.
+1. Open Mordecai's [newest release](https://github.com/parthalon025/mordecai/releases/latest),
+   click **Source code (zip)** under **Assets**, and unzip it.
 2. In the unzipped folder, double-click the installer for your computer:
    - **Windows:** `Install-Mordecai.cmd`. If Windows says "Windows protected your PC", click
      **More info**, then **Run anyway**.
@@ -110,12 +112,13 @@ A browser window opens. Sign in with your work or school account. You only do th
 
 ## Step 3: Get a copy of Mordecai
 
-1. On Mordecai's GitHub page, click **Code**, then **Download ZIP**.
+1. Open Mordecai's [newest release](https://github.com/parthalon025/mordecai/releases/latest) and
+   click **Source code (zip)** under **Assets**.
 2. Unzip it somewhere easy to find, such as your Documents folder.
-3. In the terminal, go into the unzipped folder. For example:
+3. In the terminal, go into the unzipped folder. Its name ends in the version number. For example:
 
    ```bash
-   cd ~/Documents/mordecai-main
+   cd ~/Documents/mordecai-1.8.0
    ```
 
 Download the ZIP rather than cloning or forking. Microsoft keeps its own copy of your app's code, and it
@@ -265,16 +268,22 @@ Give `--access edit` only to someone who will help you publish updates.
 Only the person who published Mordecai updates it. Everyone else gets the new version the next time
 they open the app.
 
+**Where new versions come from.** Each new version of Mordecai is a
+[release on GitHub](https://github.com/parthalon025/mordecai/releases), named by its version
+number, such as 1.8.0. A release is made only once the version passed Mordecai's automatic checks.
+Installing and updating always take the newest release. If GitHub doesn't answer about releases,
+they take the latest code instead, so an update still works.
+
 **Click to update.** The installer puts an **Update Mordecai** icon on your desktop (and in the Start
-menu on Windows). Double-click it, click **Update**, and it downloads the newest Mordecai and
+menu on Windows). Double-click it, click **Update**, and it downloads the newest Mordecai release and
 publishes it. It keeps what makes the app yours and doesn't ask the setup questions again.
 
 **The weekly check.** At the end of the first install, the installer asks whether to check for new
-versions each week. If you say yes, then on Monday mornings your computer checks GitHub for a new
-version number. When there is one, a window says which version is out and asks whether to update
-now; say no and it asks again next week. Nothing updates without your click. If your computer is
-off on Monday, Windows checks the next time it's on. A Mac checks when it next wakes, but not after
-it was shut down.
+versions each week. If you say yes, then on Monday mornings your computer checks GitHub for a
+release newer than the version you have. When there is one, a window says which version is out and
+asks whether to update now; say no and it asks again next week. Nothing updates without your click,
+and it never offers an older version. If your computer is off on Monday, Windows checks the next
+time it's on. A Mac checks when it next wakes, but not after it was shut down.
 
 On a Mac, the first time the check is set up, macOS may show a "Background Items Added" notice. That
 is the weekly check.
@@ -285,10 +294,41 @@ To stop the weekly check:
 |---|---|
 | Open **Task Scheduler**, find **Mordecai update check**, and choose **Disable** or **Delete**. | In Terminal: `launchctl bootout gui/$(id -u)/com.mordecai.update-check` then `rm ~/Library/LaunchAgents/com.mordecai.update-check.plist` |
 
+Uninstalling Mordecai removes the weekly check too (see [Uninstalling](#uninstalling-mordecai)).
+
 **Without the icon.** The one-file installer does the same thing: run it again and it updates the
-copy it installed before. If you installed from the ZIP and have no icon, download the new ZIP,
+copy it installed before. If you installed from the ZIP and have no icon, download the
+[newest release](https://github.com/parthalon025/mordecai/releases/latest)'s **Source code (zip)**,
 copy everything into your app folder **except** `ms.config.json` and the `generated` folder, and
 double-click the installer in your app folder again.
+
+## Uninstalling Mordecai
+
+This removes Mordecai from your computer: the weekly check, the **Update Mordecai** and
+**Uninstall Mordecai** icons, your Mordecai app folder and the installer's setup folder
+(`%LOCALAPPDATA%\MordecaiSetup` on Windows, `~/.mordecai-setup` on a Mac). It asks once first,
+listing what it will remove, and removes nothing if you say no.
+
+- **Windows:** double-click **Uninstall Mordecai** on your desktop or in the Start menu. No icon?
+  Download [Uninstall-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Uninstall-Mordecai.cmd)
+  and double-click it. Where your organization blocks PowerShell, it asks in the black window
+  instead of a pop-up.
+- **Mac:** double-click **Uninstall Mordecai** on your desktop. No icon? Paste this line into
+  Terminal and press Return:
+
+  ```bash
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh)"
+  ```
+
+What stays:
+
+- **Your data.** The *Team Strengths Tracker* folder in your OneDrive isn't touched.
+- **The published app.** Mordecai stays published in Microsoft 365, and the people you shared it
+  with can still open it. This computer can't update it any more: installing Mordecai again later
+  publishes a new copy of the app instead of updating this one.
+- **Anything that isn't Mordecai's.** It removes only folders it can tell are Mordecai's, and never
+  your user folder, Desktop, Documents or OneDrive. If the setup folder also holds files Mordecai
+  didn't put there, it keeps those files and says so.
 
 ## If something goes wrong
 
@@ -300,6 +340,7 @@ double-click the installer in your app folder again.
 | `ms app init` says the folder is already an app | You skipped deleting `ms.config.json` in Step 4. |
 | "Access is denied" on Windows, then "Press any key to continue" | Your organization blocks PowerShell, and this is an older copy of the installer. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again: it installs without PowerShell. If Git or Node.js can't be installed either, ask IT to install them. |
 | The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |
+| Uninstall says something couldn't be removed | A program is still using it, often a terminal or File Explorer window open in that folder. Close it, then delete what it listed yourself. |
 | Anything else | [Open an issue](../../issues/new/choose). Describe the problem without pasting anyone's real report, name or "why" text. |
 
 **About the tool's name:** Microsoft renamed these packages in November 2026, and this copy of
