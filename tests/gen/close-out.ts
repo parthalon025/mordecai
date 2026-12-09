@@ -2,7 +2,7 @@
 // leaver and nothing else, that a file that fails is named and holds the Profile back, and that running it again finishes the job.
 import { createMemoryDrive, setDriveAdapter, type MemoryDrive } from "@/lib/drive";
 import { partyWrites } from "@/lib/party-data";
-import { planRemoval, removalFailure, removalLines, runRemoval, type FileId } from "@/lib/close-out";
+import { leftoversFailure, planLeftovers, planRemoval, removalFailure, runLeftovers, removalLines, runRemoval, type FileId } from "@/lib/close-out";
 import { ROSTER_PATH, fetchRoster } from "@/lib/roster";
 import { NOTES_PATH, fetchNotes } from "@/lib/manager-notes";
 import { fetchInsights, saveInsights } from "@/lib/insights-store";
@@ -300,6 +300,90 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   ok(removalFailure(two) === "Couldn't update your private notes, Boss Room sessions and loot boxes in OneDrive. Their profile stays on the roster until everything else has gone. Remove again to finish.", `several files: ${removalFailure(two)}`);
   const roster = { ...run, results: [result("loot", true), result("roster", false)] };
   ok(removalFailure(roster) === "Couldn't update your roster in OneDrive. Remove again to finish.", `only the roster failed: ${removalFailure(roster)}`);
+}
+
+/* ---------- Leftovers: records naming people who are no longer on the roster, left by removals made before ADR 0013 ---------- */
+{
+  // Ola left the roster earlier and only the Profile went; Ama and José are still in the Party.
+  const d = await seed();
+  const roster = JSON.parse(d.files.get(ROSTER_PATH)!);
+  d.files.set(ROSTER_PATH, JSON.stringify({ ...roster, people: roster.people.filter((p: { name: string }) => p.name !== "Ola Nord") }));
+  const stays = JSON.stringify([await fetchNotes(), await fetchInsights(), await fetchGuilds()]);
+  const plan = await planLeftovers();
+  const c = plan.counts;
+  ok(c.quests === 1 && c.partnerLinks === 1 && c.alliances === 2 && c.lootBoxes === 2 && c.matchups === 1 && c.results === 1, `counts per kind: ${JSON.stringify(c)}`);
+  ok(c.profiles === 0 && c.reports === 0 && c.notes === 0 && c.guilds === 0, `only the four kinds are counted: ${JSON.stringify(c)}`);
+  ok(plan.files.join() === "quests,sessions,loot,roster", `the files with leftovers: ${plan.files}`);
+  const before = snapshot(d);
+  await planLeftovers();
+  ok(snapshot(d) === before, "counting deletes nothing");
+  const run = await runLeftovers();
+  ok(run.done, `cleared: ${JSON.stringify(run.results)}`);
+  ok(JSON.stringify([await fetchNotes(), await fetchInsights(), await fetchGuilds()]) === stays, "files holding no Quest, Alliance, Loot box or decision are not written");
+  ok((await fetchRoster()).pairingHistory.map((a) => a.names.join("+")).join() === "José García+Ama Mensah", "Alliances with someone off the roster go; the ones among the Party stay");
+  ok((await fetchPlans()).map((p) => `${p.person}:${p.partner}`).sort().join() === "Ama Mensah:José García,José García:", "their Quest goes; the Party's Quests stay, with the gone partner's name blanked");
+  const loot = JSON.parse(d.files.get(LOOT_PATH)!);
+  ok(loot.boxes.map((b: { id: string }) => b.id).join() === "b3,b4", "Loot boxes naming them go, the Party's stay");
+  const s1 = (await fetchSessions()).find((s) => s.id === "s1")!;
+  ok(s1.decisions.map((x) => x.name).join() === "José García" && (await fetchSessions()).find((s) => s.id === "s2")!.decisions.length === 1, "Matchup decisions naming them go, the Party's stay");
+  ok(((await fetchRoster()).people.map((p) => p.name).join()) === "José García,Ama Mensah", "the roster's Profiles are untouched");
+  // A record is cleared because of the person who left, never because of a rostered one (ADR 0013): a record naming both goes whole (the
+  // other loses the partnership), and a rostered person's own records that name only the Party are never read as leftovers.
+  ok(!loot.boxes.some((b: { id: string }) => b.id === "b2"), "mixed: the Loot box about a leaver and a rostered person goes whole");
+  ok((await fetchRoster()).pairingHistory.every((a) => !a.names.some((n) => /ola\s+nord/i.test(n))), "mixed: every Alliance between a leaver and a rostered person goes");
+  ok((await fetchPlans()).some((p) => p.person === "José García" && p.goal === "Coach more"), "mixed: a rostered person's Quest stays, only the leaver's name as partner is blanked");
+  const after = await planLeftovers();
+  ok(after.files.length === 0 && Object.values(after.counts).every((n) => n === 0), "nothing left to clear afterwards");
+  const again = await runLeftovers();
+  ok(again.done && again.results.length === 0, "running it again does nothing");
+}
+{
+  // Boss Room votes carry a sign-in address: a leftover person's votes are cleared when the lookup knows it, never anyone else's.
+  const d = await seed();
+  const roster = JSON.parse(d.files.get(ROSTER_PATH)!);
+  d.files.set(ROSTER_PATH, JSON.stringify({ ...roster, people: roster.people.filter((p: { name: string }) => p.name !== "Ola Nord") }));
+  const file = JSON.parse(d.files.get(SESSIONS_PATH)!);
+  const flags = { guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false };
+  const loadout = (voter: string, ref: string) => ({ window: "w1", voter, picks: ["A", "B", "C"], want: null, most: null, least: null, ref, submitted: "2026-10-27T10:01:00Z", flags: { ...flags } });
+  file.sessions[0] = { ...file.sessions[0], loadouts: [loadout("ola@contoso.com", "1"), loadout("jose@contoso.com", "2")], held: [], debrief: [] };
+  d.files.set(SESSIONS_PATH, JSON.stringify(file));
+  const mailOf = async (name: string) => (/^ola nord$/i.test(name) ? "OLA@contoso.com" : undefined);
+  ok((await planLeftovers()).counts.votes === 0, "without a known address only names are read");
+  ok((await planLeftovers(async () => { throw new Error("directory down"); })).counts.votes === 0, "a lookup that fails falls back to names only");
+  const plan = await planLeftovers(mailOf);
+  ok(plan.counts.votes === 1, `their vote is found by the address, in any case: ${JSON.stringify(plan.counts)}`);
+  ok((await runLeftovers(mailOf)).done, "cleared");
+  const left = JSON.parse(d.files.get(SESSIONS_PATH)!).sessions[0].loadouts;
+  ok(!JSON.stringify(left).includes("ola@") && left.some((l: { voter: string }) => l.voter === "jose@contoso.com"), "their vote is anonymous now; a rostered person's vote is untouched");
+}
+{
+  // Nothing to clear: a whole Party, and an empty roster (never read as everyone having left).
+  const d = await seed();
+  const none = await planLeftovers();
+  ok(none.files.length === 0 && Object.values(none.counts).every((n) => n === 0), `everyone named is on the roster: ${JSON.stringify(none)}`);
+  const before = snapshot(d);
+  ok((await runLeftovers()).results.length === 0 && snapshot(d) === before, "nothing is written when there is nothing to clear");
+  const roster = JSON.parse(d.files.get(ROSTER_PATH)!);
+  d.files.set(ROSTER_PATH, JSON.stringify({ ...roster, people: [] }));
+  const empty = snapshot(d);
+  ok((await planLeftovers()).files.length === 0 && (await runLeftovers()).results.length === 0 && snapshot(d) === empty, "an empty roster clears nothing");
+}
+{
+  // A name with other case or spacing is still on the roster; a failed file is named, and clearing again finishes.
+  const d = await seed();
+  const roster = JSON.parse(d.files.get(ROSTER_PATH)!);
+  d.files.set(ROSTER_PATH, JSON.stringify({ ...roster, people: roster.people.filter((p: { name: string }) => p.name !== "Ola Nord") }));
+  d.files.set(LOOT_PATH, JSON.stringify({ schemaVersion: 1, boxes: [{ id: "x", about: ["josé  GARCÍA"], kind: "insight", text: "Spelled differently" }, { id: "y", about: ["Ola Nord"], kind: "insight", text: "Gone" }] }));
+  const plan = await planLeftovers();
+  ok(plan.counts.lootBoxes === 1, `case and spacing match the roster: ${JSON.stringify(plan.counts)}`);
+  await refuseWrites(d, PATHS.quests);
+  const q = quiet();
+  const run = await runLeftovers();
+  q.restore();
+  ok(!run.done && leftoversFailure(run) === "Couldn't update your quests and roster in OneDrive. Clear leftovers again to finish.", `a failed file is named: ${leftoversFailure(run)}`);
+  setDriveAdapter(d);
+  const second = await runLeftovers();
+  ok(second.done && (await planLeftovers()).files.length === 0, "clearing again finishes");
 }
 
 console.log(`${checks - fails}/${checks} checks passed`);

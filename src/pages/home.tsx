@@ -18,6 +18,7 @@ import { GuildBadge } from "@/components/strengths/guild-badge";
 import { TeamWheel, WheelLegend } from "@/components/strengths/strength-wheel";
 import { EmailButton, ShareActions } from "@/components/strengths/share-actions";
 import { AddProfileButton } from "@/components/strengths/profile-dialog";
+import { ClearLeftoversButton } from "@/components/strengths/clear-leftovers-dialog";
 import { Avatar, DomainDot, OverdueBadge, StatusBadge } from "@/components/strengths/primitives";
 import { WithRoster } from "@/components/strengths/with-roster";
 import { useDirectoryPeople, useDirectoryTeam, useSignOff } from "@/hooks/use-directory";
@@ -622,6 +623,7 @@ function TeamOverview({ people, pairings, roster }: { people: Person[]; pairings
         )}
         <div className="flex flex-wrap items-start gap-2" data-pdf-exclude>
         <AddProfileButton />
+        <ClearLeftoversButton />
         <ShareActions
           emailLabel={share.label}
           draft={{

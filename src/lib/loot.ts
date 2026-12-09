@@ -182,6 +182,11 @@ function askedNames(o: Record<string, unknown>): string[] {
 const aboutAnyOf = (entry: unknown, names: readonly string[]) =>
   !!entry && typeof entry === "object" && askedNames(entry as Record<string, unknown>).some((n) => names.some((x) => namesMatch(x, n)));
 
+/** Every name Gestalt's file (read raw, any shape) says its boxes are about. */
+export function lootNamesIn(raw: unknown): string[] {
+  return entriesOf(raw).flatMap((e) => (e && typeof e === "object" ? askedNames(e as Record<string, unknown>) : []));
+}
+
 /** How many boxes in Gestalt's file (read raw, any shape) name any of these people. */
 export function lootNaming(raw: unknown, names: readonly string[]): number {
   return entriesOf(raw).filter((e) => aboutAnyOf(e, names)).length;

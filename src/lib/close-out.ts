@@ -1,5 +1,5 @@
-import { namesMatch } from "@/lib/names";
-import { fetchRoster } from "@/lib/roster";
+import { nameKey, namesMatch } from "@/lib/names";
+import { allianceNames, fetchRoster } from "@/lib/roster";
 import { removeFromRoster } from "@/lib/roster-write";
 import { fetchNotes, removePersonNotes } from "@/lib/manager-notes";
 import { fetchInsights, removeInsights } from "@/lib/insights-store";
@@ -7,7 +7,7 @@ import { fetchGuilds, removeFromAllGuilds } from "@/lib/guilds";
 import { fetchPlans, removeQuestsOf } from "@/lib/development";
 import { fetchSessions, removeMatchupsOf, rewriteSessions } from "@/lib/boss-store";
 import { forgetPeople, sessionFootprint, type Leavers } from "@/lib/boss-session";
-import { fetchLootRaw, lootNaming, removeLootNaming } from "@/lib/loot";
+import { fetchLootRaw, lootNamesIn, lootNaming, removeLootNaming } from "@/lib/loot";
 import { fill, midWord, termCount } from "@/lib/skin";
 import { capitalize, listOf, plural } from "@/lib/text";
 
@@ -141,8 +141,10 @@ export interface RemovalPlan {
 }
 
 /** What a removal of these people would take, counted from a fresh read of every file. Nothing is written. Throws when a file can't be read. */
-export async function planRemoval(who: Leavers): Promise<RemovalPlan> {
-  const found = (await Promise.all(REMOVERS.map(async (r) => ({ file: r.file, counts: await r.count(who) })))).filter((f) => Object.values(f.counts).some((n) => n > 0));
+export const planRemoval = (who: Leavers): Promise<RemovalPlan> => planWith(REMOVERS, who);
+
+async function planWith(removers: Remover[], who: Leavers): Promise<RemovalPlan> {
+  const found = (await Promise.all(removers.map(async (r) => ({ file: r.file, counts: await r.count(who) })))).filter((f) => Object.values(f.counts).some((n) => n > 0));
   const counts = { ...ZERO };
   for (const f of found) for (const [kind, n] of Object.entries(f.counts) as [keyof Counts, number][]) counts[kind] += n;
   return { who, counts, files: found.map((f) => f.file), byFile: Object.fromEntries(found.map((f) => [f.file, f.counts])) };
@@ -171,8 +173,10 @@ export interface RemovalRun {
  * others, but the roster goes last and only when every other file went; until then the Profile stays, so running it again finishes the
  * rest (a file already done has nothing left, so it is not written again). Throws, having deleted nothing, when a file can't be read.
  */
-export async function runRemoval(who: Leavers): Promise<RemovalRun> {
-  const plan = await planRemoval(who);
+export const runRemoval = (who: Leavers): Promise<RemovalRun> => runWith(REMOVERS, who);
+
+async function runWith(removers: Remover[], who: Leavers): Promise<RemovalRun> {
+  const plan = await planWith(removers, who);
   const results: FileResult[] = [];
   for (const file of plan.files) {
     const counts = plan.byFile[file] ?? {};
@@ -181,7 +185,7 @@ export async function runRemoval(who: Leavers): Promise<RemovalRun> {
       continue;
     }
     try {
-      await REMOVERS.find((r) => r.file === file)!.remove(who);
+      await removers.find((r) => r.file === file)!.remove(who);
       results.push({ file, ok: true, counts });
     } catch (err) {
       console.error(`remove from ${file} failed`, err);
@@ -189,6 +193,46 @@ export async function runRemoval(who: Leavers): Promise<RemovalRun> {
     }
   }
   return { plan, results, done: results.every((r) => r.ok) };
+}
+
+/* ---------- Leftovers: what removals made before ADR 0013 left behind ---------- */
+
+/** The files that can hold a leaver's name from an earlier removal: Quests, Alliances, Loot boxes, Matchup decisions. */
+const LEFTOVER_REMOVERS = REMOVERS.filter((r) => ["quests", "sessions", "loot", "roster"].includes(r.file));
+
+/** Every name those files hold that no one on the roster matches, one spelling each. Throws when a file can't be read. */
+async function strayNames(): Promise<string[]> {
+  const [roster, plans, sessions, loot] = await Promise.all([fetchRoster(), fetchPlans(), fetchSessions(), fetchLootRaw()]);
+  // With no one on the roster every name would look stray, and an empty roster must never wipe the files: nothing to clear.
+  if (roster.people.length === 0) return [];
+  const named: unknown[] = [
+    ...plans.flatMap((p) => [p.person, p.partner]),
+    ...sessions.flatMap((s) => [...s.decisions, ...s.outcomes].map((x) => x.name)),
+    ...lootNamesIn(loot),
+    ...roster.pairingHistory.flatMap(allianceNames),
+  ];
+  const seen = new Set<string>();
+  return named.filter((n): n is string => typeof n === "string" && !!n.trim() && !roster.people.some((p) => namesMatch(p.name, n)) && !seen.has(nameKey(n)) && !!seen.add(nameKey(n)));
+}
+
+/** Looks up the sign-in address a person's Boss Room votes carry, or nothing when it isn't known (the app's directory lookup; this module does no lookups itself). */
+export type MailOf = (name: string) => Promise<string | undefined>;
+
+/** The people off the roster, each with the sign-in address the lookup knows for them (names only where it knows none). */
+async function strays(mailOf?: MailOf): Promise<Leavers> {
+  const names = await strayNames();
+  const mails = mailOf ? (await Promise.all(names.map((n) => mailOf(n).catch(() => undefined)))).filter((m): m is string => !!m) : [];
+  return { names, mails };
+}
+
+/** What clearing the leftovers would take, counted from a fresh read of the files. Nothing is written. `files` is empty when there is nothing to clear. */
+export async function planLeftovers(mailOf?: MailOf): Promise<RemovalPlan> {
+  return planWith(LEFTOVER_REMOVERS, await strays(mailOf));
+}
+
+/** Clears them with Remove's own removers after a fresh read: records that name someone off the roster. Throws, deleting nothing, when a file can't be read. */
+export async function runLeftovers(mailOf?: MailOf): Promise<RemovalRun> {
+  return runWith(LEFTOVER_REMOVERS, await strays(mailOf));
 }
 
 /* ---------- Words: read when shown, in the Skin in use ---------- */
@@ -221,6 +265,11 @@ const FILE_WORDS: Record<FileId, () => string> = {
   loot: () => midWord("lootBox", true),
   roster: () => "roster",
 };
+
+/** What the leftovers dialog says when a file failed: which ones (the roster too when it was held back), and that clearing again finishes it. */
+export function leftoversFailure(run: RemovalRun): string {
+  return `Couldn't update your ${listOf(run.results.filter((r) => !r.ok).map((r) => FILE_WORDS[r.file]()))} in OneDrive. Clear leftovers again to finish.`;
+}
 
 /** What the dialog says when a file failed: which ones, that the Profile stays while anything else is left, and that Remove finishes it. */
 export function removalFailure(run: RemovalRun): string {
