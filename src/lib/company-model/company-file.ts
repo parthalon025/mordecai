@@ -1,12 +1,14 @@
 import { companyModel, type CompanyModel } from "@/lib/company-model/model";
 import type { CircleFocus, CompanyModelData } from "@/lib/company-model/types";
 import { THEME_DOMAIN } from "@/lib/roster";
-import { hasPlaceholder, unknownPlaceholders } from "@/lib/skin";
+import { builtInSkin, hasPlaceholder, unknownPlaceholders, type Skin } from "@/lib/skin";
+import { TEXT_LIMIT, readSkin } from "@/lib/skin-check";
 import { PLAIN } from "@/lib/skins";
 
 // The company file (`<product>.company/1`, documented in docs/specs/schemas/README.md): one org-wide,
-// read-only JSON document holding the Company model, the Skins a company's Managers may use and the
-// default Skin. Every file is read through readCompanyFile, which lists every problem in plain words,
+// read-only JSON document holding the Company model, the Skins a company's Managers may use, the default
+// Skin and, optionally, the company's own Skins (each checked by readSkin, as every built-in Skin is).
+// Every file is read through readCompanyFile, which lists every problem in plain words,
 // naming each part by its label (or its place when it has none); a file with any problem gives no
 // model. All file text is untrusted data, rendered as text.
 
@@ -20,6 +22,8 @@ export interface CompanyFile {
   /** The Skin a Manager starts with. */
   defaultSkin: string;
   model: CompanyModelData;
+  /** The company's own Skins, in the shape of the built-in ones, each with an id no built-in Skin has. */
+  skins?: Skin[];
 }
 
 export type CompanyFileRead = { ok: true; file: CompanyFile; model: CompanyModel } | { ok: false; problems: string[] };
@@ -37,10 +41,10 @@ const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, 
 type Field = "id" | "name" | "text" | "names" | "themes" | "list" | "part" | "other";
 type Shape = Record<string, Field | `${Field}?`>;
 const FOCUS: string[] = ["own", "others", "reuse"] satisfies CircleFocus[];
-/** The most characters an id, a name and a sentence can have. */
-const LIMIT = { id: 40, name: 80, text: 300 } as const;
+/** The most characters an id, a name and a sentence can have: the same as in any Skin. */
+const LIMIT = TEXT_LIMIT;
 
-const FILE: Shape = { format: "other", allowedSkins: "list", defaultSkin: "id", model: "part" };
+const FILE: Shape = { format: "other", allowedSkins: "list", defaultSkin: "id", model: "part", skins: "list?" };
 const MODEL: Shape = {
   principles: "list",
   managerExpectations: "list?",
@@ -220,6 +224,23 @@ function checkModel(c: Checker, m: Obj) {
   }
 }
 
+/**
+ * The company's own Skins, each through the check every built-in Skin goes through (readSkin) and with
+ * an id no other Skin has; undefined when the file defines none. Their problems go into `c`.
+ */
+function checkSkins(c: Checker, raw: Obj): Skin[] | undefined {
+  const listed = c.list(raw, "skins", "the company file", false);
+  const skins: Skin[] = [];
+  listed.forEach((v, i) => {
+    const read = readSkin(v, `Skin ${i + 1} of "skins"`);
+    if (!read.ok) return read.problems.forEach((p) => c.add(p));
+    if (builtInSkin(read.skin.id)) return c.add(`The Skin "${read.skin.name}" has the id "${read.skin.id}", which a Skin built into the app already has. Give it its own id.`);
+    skins.push(read.skin);
+  });
+  c.uniqueIds("Skin", listed.filter(isObj), "name");
+  return raw.skins === undefined ? undefined : skins;
+}
+
 /** Reads a company file (its JSON text, or the parsed value) and lists every problem in plain words. */
 export function readCompanyFile(raw: unknown): CompanyFileRead {
   if (typeof raw === "string") {
@@ -251,7 +272,9 @@ export function readCompanyFile(raw: unknown): CompanyFileRead {
   if (raw.model === undefined) c.add('The company file is missing "model".');
   else if (!isObj(raw.model)) c.add('"model" of the company file should be a JSON object.');
   else checkModel(c, raw.model);
+  const own = checkSkins(c, raw);
   if (c.problems.length) return { ok: false, problems: c.problems };
-  const file = raw as unknown as CompanyFile;
+  // The company's Skins as read: copies, all data, so nothing else in the file's object reaches the Skin in use.
+  const file = (own ? { ...raw, skins: own } : raw) as unknown as CompanyFile;
   return { ok: true, file, model: companyModel(file.model) };
 }

@@ -8,7 +8,8 @@ import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
 import SIXTEEN_FILE from "../fixtures/company/sixteen-principles.company.json";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
 import { onSkin } from "@/lib/skin";
-import { PLAIN } from "@/lib/skins";
+import { PLAIN, SKINS } from "@/lib/skins";
+import { harborSkin } from "../fixtures/company/harbor-skin.mjs";
 import { skinById } from "./lib/skin";
 import { schemaErrors } from "./lib/schema";
 import { done, ok } from "./lib/shapes";
@@ -283,6 +284,18 @@ checkFirst(
     ok(errs.length === 0, `the ${name} file matches the documented schema (${errs.join("; ")})`);
   }
   ok(fs.readFileSync(path.join(DOCS, "README.md"), "utf8").includes("company-1.x1.0.schema.json"), "the schemas README documents the company file");
+  // A company's own Skins are documented in the Skin schema the company schema refers to: a file carrying one matches
+  // both, and so does every built-in Skin, so the documented shape is the one the app reads.
+  const skinSchema = JSON.parse(fs.readFileSync(path.join(DOCS, "skin-1.x1.0.schema.json"), "utf8"));
+  const withHarbor = { ...structuredClone(MICROSOFT_FILE), allowedSkins: ["dungeon", "harbor"], skins: [harborSkin(PLAIN)] };
+  const harborErrs = schemaErrors(schema, withHarbor);
+  ok(harborErrs.length === 0, `a file carrying its own Skin matches the documented schema (${harborErrs.join("; ")})`);
+  ok(schemaErrors(schema, { ...withHarbor, skins: [{ ...harborSkin(PLAIN), style: "body{}" }] }).join() === "$.skins[0].style: unknown field", "and the schema documents a Skin's every field");
+  for (const skin of SKINS) {
+    const errs = schemaErrors(skinSchema, skin);
+    ok(errs.length === 0, `the built-in ${skin.name} Skin matches the documented Skin schema (${errs.join("; ")})`);
+  }
+  ok(fs.readFileSync(path.join(DOCS, "README.md"), "utf8").includes("skin-1.x1.0.schema.json"), "the schemas README documents a company's own Skins");
   // The test company and the sixteen-Principle file are for tests only: nothing in the app reads them.
   const SRC = path.resolve(process.cwd(), "../../src");
   const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
@@ -408,5 +421,33 @@ rejects("a placeholder that names no term", (f) => { f.model.principles[0].check
 ]);
 rejects("a placeholder in an id", (f) => (f.model.circlesOfImpact.circles[0].id = "{crawler}-solo"), ['"id" of the circle of impact "Solo" has a placeholder. Ids stay the same in every Skin, so they hold none.']);
 rejects("an activity calling on a Proficiency that isn't there", (f) => (f.model.callsOn["coop.align"] = ["shared", "vision"]), ['The activity "coop.align" calls on "vision", which isn\'t the id of a Proficiency.']);
+
+/* ---------- A company's own Skins: in the file, through the same check as the built-in Skins ---------- */
+{
+  const HARBOR = harborSkin(PLAIN);
+  const file = { ...structuredClone(MICROSOFT_FILE), allowedSkins: ["dungeon", "harbor"], defaultSkin: "harbor", skins: [HARBOR] };
+  const read = readCompanyFile(JSON.stringify(file));
+  ok(read.ok, `a company file can carry its own Skin, which it may allow and start on (${read.ok ? "" : read.problems.join(" / ")})`);
+  const harbor = read.ok ? read.file.skins?.[0] : undefined;
+  ok(harbor?.name === "Harbor" && harbor.product === "Harborlight" && harbor.words.party.one === "Crew" && harbor.look.tokens.primary === "oklch(0.62 0.13 230)", "the Skin is read with its words and look");
+  ok(read.ok && read.file.allowedSkins.join() === "dungeon,harbor" && read.file.defaultSkin === "harbor", "the file allows it by its id, and may make it the default");
+  ok(readCompanyFile(MICROSOFT_FILE).ok && !("skins" in MICROSOFT_FILE), "a file with no Skins of its own still reads: they're optional");
+}
+{
+  const HARBOR = harborSkin(PLAIN);
+  rejects("Skins that aren't a list", (f) => (f.skins = HARBOR), ['"skins" of the company file should be a list.']);
+  rejects("a Skin that isn't an object", (f) => (f.skins = ["harbor"]), ['Skin 1 of "skins" should be a JSON object.']);
+  // The built-in Skins' check: a company Skin lacking a word is refused, in the same sentence.
+  rejects("a company Skin missing a word", (f) => { const s = harborSkin(PLAIN); delete s.words.party; f.skins = [HARBOR, s]; }, [
+    'The id "harbor" is used by more than one Skin: "Harbor" and "Harbor". Give each its own id.',
+    'The Skin "Harbor" is missing "words.party".',
+  ]);
+  rejects("a company Skin with no name", (f) => (f.skins = [{ ...HARBOR, name: undefined }]), ['Skin 1 of "skins" is missing "name".']);
+  // A company Skin never stands in for a built-in one: its id is its own.
+  rejects("a company Skin with a built-in Skin's id", (f) => (f.skins = [{ ...HARBOR, id: PLAIN.id }]), [
+    `The Skin "Harbor" has the id "${PLAIN.id}", which a Skin built into the app already has. Give it its own id.`,
+  ]);
+  rejects("a default Skin the file defines but doesn't allow", (f) => { f.skins = [HARBOR]; f.defaultSkin = "harbor"; }, ['The default Skin "harbor" isn\'t one of "allowedSkins". Plain is always allowed too.']);
+}
 
 done("company-model");

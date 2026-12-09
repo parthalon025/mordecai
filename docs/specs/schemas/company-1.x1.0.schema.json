@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "<product>.company/1",
   "title": "Company file (<product>.company/1) x1.0",
-  "description": "One org-wide, read-only file: the Company model, the Skins a company's Managers may use and the default Skin. <product> stands in for the product's new name. The schema states shape only; the reader (src/lib/company-model/company-file.ts) also checks unique ids, carrier Themes, that a Principle with Proficiencies has no Themes of its own, and every reference. All text is data, shown as text.",
+  "description": "One org-wide, read-only file: the Company model, the Skins a company's Managers may use, the default Skin and, optionally, the company's own Skins. <product> stands in for the product's new name. The schema states shape only; the reader (src/lib/company-model/company-file.ts) also checks unique ids, carrier Themes, that a Principle with Proficiencies has no Themes of its own, and every reference. All text is data, shown as text.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -20,7 +20,7 @@
     },
     "allowedSkins": {
       "type": "array",
-      "description": "Skin ids the company's Managers may pick. Plain is always allowed as well.",
+      "description": "Skin ids the company's Managers may pick: built into the app, or the company's own (skins). Plain is always allowed as well.",
       "uniqueItems": true,
       "items": {
         "type": "string",
@@ -569,6 +569,13 @@
           "type": "object",
           "description": "Optional. Which Proficiencies each activity in the app calls on, most important first: activity key to a list of Proficiency ids."
         }
+      }
+    },
+    "skins": {
+      "type": "array",
+      "description": "Optional. The company's own Skins, each in the shape of the Skins built into the app (skin-1.x1.0.schema.json) and checked the same way. Each id is its own: never a built-in Skin's, never another of these. A Skin here is offered only when allowedSkins lists its id. Leave out when the company uses only the built-in Skins.",
+      "items": {
+        "$ref": "skin-1.x1.0.schema.json"
       }
     }
   }
