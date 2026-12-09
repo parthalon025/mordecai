@@ -106,8 +106,17 @@ jobs:
             echo "::warning::Couldn't write the notes from src/lib/versions.ts; the release says only what it is."
             echo "Mordecai $VERSION. What's new is in the app's release notes." > "$NOTES"
           fi
-          printf '\nTo install or update Mordecai, see [INSTALL.md](https://github.com/%s/blob/v%s/INSTALL.md).\n' \
-            "$GITHUB_REPOSITORY" "$VERSION" >> "$NOTES"
+          # How to get it, on every release page. The installers always fetch the newest release.
+          {
+            printf '\n## Install or update\n\n'
+            printf -- '- **Windows:** download [Get-Mordecai.cmd](https://github.com/%s/releases/download/installer/Get-Mordecai.cmd) and double-click it.\n' \
+              "$GITHUB_REPOSITORY"
+            printf -- '- **Mac:** paste this into Terminal and press Return:\n  `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install/get-mordecai.sh)"`\n' \
+              "$GITHUB_REPOSITORY"
+            printf '\nThe installer always installs the newest release, and running it again updates Mordecai. '
+            printf '[INSTALL.md](https://github.com/%s/blob/v%s/INSTALL.md) has the full guide, other ways to install, and what your IT admin needs to turn on first.\n' \
+              "$GITHUB_REPOSITORY" "$VERSION"
+          } >> "$NOTES"
           if ! gh release create "v$VERSION" --target "$SHA" --title "Mordecai $VERSION" --notes-file "$NOTES" --latest; then
             # Another run made it first: nothing left to do.
             gh release view "v$VERSION" >/dev/null && exit 0

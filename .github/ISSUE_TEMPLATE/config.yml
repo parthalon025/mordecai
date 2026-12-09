@@ -1,1 +1,8 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/parthalon025/mordecai/security/advisories/new
+    about: Report security problems privately here, never in a public issue.
+  - name: Install help
+    url: https://github.com/parthalon025/mordecai/blob/main/INSTALL.md
+    about: Steps for installing, other ways to install, and what your IT admin needs to turn on first.
