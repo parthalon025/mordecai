@@ -28,7 +28,8 @@ import { useRulebookSync } from "@/hooks/use-rulebook-sync";
 import { newPagePaths } from "@/lib/versions";
 import { PresentingBanner, PresentingToggle } from "@/components/strengths/private";
 import { FocusModeLayer, FocusModeToggle, useFocusModeScope } from "@/components/strengths/focus-mode";
-import { SKIN_ICONS, SkinFrame, useSkin } from "@/components/strengths/skin-frame";
+import { SkinFrame, useSkin } from "@/components/strengths/skin-frame";
+import { SKIN_ICONS } from "@/lib/skin-icons";
 import { useExtraLines } from "@/lib/fun";
 import { productName, word } from "@/lib/skin";
 

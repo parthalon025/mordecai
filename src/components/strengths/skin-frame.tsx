@@ -1,11 +1,10 @@
 import { Fragment, useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
-import { Castle, Crosshair, Dices, Flag, Handshake, House, Puzzle, Shield, Swords, Target, User, Users, type LucideIcon } from "lucide-react";
 import { useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useChooseSkin, useCompany } from "@/hooks/use-company";
-import { activeSkin, productName, subscribeSkin, type IconName, type Look, type Skin } from "@/lib/skin";
+import { activeSkin, productName, subscribeSkin, type Look, type Skin } from "@/lib/skin";
 
 // The Skin on screen: its look on the page, its words in every screen below, and the picker.
 
@@ -13,9 +12,6 @@ import { activeSkin, productName, subscribeSkin, type IconName, type Look, type 
 export function useSkin(): Skin {
   return useSyncExternalStore(subscribeSkin, activeSkin);
 }
-
-/** The lucide icon for each icon name a Skin may choose. */
-export const SKIN_ICONS: Record<IconName, LucideIcon> = { Castle, Flag, Shield, Swords, Crosshair, Dices, House, Users, User, Handshake, Target, Puzzle };
 
 /** Puts a Skin's look on the page: light or dark, its colour tokens, and how announcer text is set. */
 function applyLook(look: Look) {

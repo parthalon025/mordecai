@@ -6,6 +6,7 @@ import type { LootKind, Rarity } from "@/lib/loot";
 import type { PathId } from "@/lib/paths";
 import type { Domain } from "@/lib/roster";
 import { follow } from "@/lib/follow";
+import type { IconName } from "@/lib/skin-icons";
 import { SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 
@@ -135,10 +136,6 @@ export const COLOR_TOKENS = [
   "sidebar-accent", "sidebar-accent-foreground", "sidebar-border", "sidebar-ring",
 ] as const;
 export type ColorToken = (typeof COLOR_TOKENS)[number];
-
-/** The icons a Skin may choose from. A Skin names an icon; it never supplies one. */
-export const ICONS = ["Castle", "Flag", "Shield", "Swords", "Crosshair", "Dices", "House", "Users", "User", "Handshake", "Target", "Puzzle"] as const;
-export type IconName = (typeof ICONS)[number];
 
 /** Where the navigation shows an icon; a Skin names one for each. */
 export const ICON_SLOTS = ["party", "guilds", "crawlers", "alliances", "tactics", "encounters"] as const;

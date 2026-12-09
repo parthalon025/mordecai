@@ -5,7 +5,8 @@
 // src/index.css, never rebuilt the way the module builds them.
 import fs from "node:fs";
 import path from "node:path";
-import { COLOR_TOKENS, ICONS, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, mapStrings, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { SKIN_ICONS } from "@/lib/skin-icons";
+import { COLOR_TOKENS, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, mapStrings, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
 import { PLAIN, SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, extraLines, useFun } from "@/lib/fun";
@@ -77,7 +78,8 @@ function conformance(skin: Skin): string[] {
   if (skin.look.scheme !== "light" && skin.look.scheme !== "dark") problems.push(`scheme "${skin.look.scheme}" is neither light nor dark`);
   for (const k of COLOR_TOKENS) if (!/^oklch\(/.test(skin.look.tokens[k] ?? "")) problems.push(`no colour for --${k}`);
   for (const k of Object.keys(skin.look.tokens)) if (!(COLOR_TOKENS as readonly string[]).includes(k)) problems.push(`--${k} isn't a colour token`);
-  for (const slot of ICON_SLOTS) if (!(ICONS as readonly string[]).includes(skin.look.icons[slot])) problems.push(`the ${slot} icon "${skin.look.icons[slot]}" isn't from the allow-list`);
+  // The allow-list's own names only: a name the map inherits ("constructor") is no icon.
+  for (const slot of ICON_SLOTS) if (!Object.hasOwn(SKIN_ICONS, skin.look.icons[slot])) problems.push(`the ${slot} icon "${skin.look.icons[slot]}" isn't from the allow-list`);
   if (!["mono", "sans"].includes(skin.look.announcer.font) || typeof skin.look.announcer.caps !== "boolean") problems.push("the announcer's type style isn't mono or sans, with caps or without");
   if (skin.flourishes) {
     if (skin.flourishes.dice.length !== 20) problems.push(`${skin.flourishes.dice.length} dice lines, not one per face of a d20`);
@@ -122,6 +124,11 @@ eq(
   conformance(broken).join("; "),
   'id "Castle two" isn\'t a lower-case id; no product name; no word for party; the party icon "Dragon" isn\'t from the allow-list; the flourish at .quips[0] names no term: {dragon}',
   "a Skin that lacks a product name, a word, an allowed icon or a known placeholder doesn't conform",
+);
+eq(
+  conformance({ ...CASTLE, look: { ...CASTLE.look, icons: { ...CASTLE.look.icons, party: "constructor" } } } as unknown as Skin).join("; "),
+  'the party icon "constructor" isn\'t from the allow-list',
+  "an icon name the allow-list only inherits doesn't conform",
 );
 
 /* ---------- Words: singular, plural, with the plain word ---------- */
@@ -375,7 +382,10 @@ for (const [k, v] of Object.entries(lightTokens)) eq(plain.tokens[k as keyof typ
 eq(`${plain.announcer.font} ${plain.announcer.caps}`, "sans false", "Plain's type style: ordinary type");
 eq(Object.entries(plain.icons).map(([k, v]) => `${k}=${v}`).join(" "), "party=House guilds=Users crawlers=User alliances=Handshake tactics=Target encounters=Puzzle", "Plain's navigation icons");
 const lucide = fs.readFileSync(path.resolve(process.cwd(), "../../node_modules/lucide-react/dist/lucide-react.d.ts"), "utf8");
-for (const i of ICONS) ok(lucide.includes(`declare const ${i}:`), `allow-listed icon ${i} is a lucide-react icon`);
+// One allow-list: the names a Skin may give are the icons the navigation draws, each a lucide-react icon of that name.
+eq(Object.keys(SKIN_ICONS).join(" "), "Castle Flag Shield Swords Crosshair Dices House Users User Handshake Target Puzzle", "the icon allow-list");
+for (const [name, icon] of Object.entries(SKIN_ICONS)) ok(lucide.includes(`declare const ${name}:`) && (typeof icon === "function" || typeof icon === "object"), `allow-listed icon ${name} is a lucide-react icon`);
+for (const skin of SKINS) for (const slot of ICON_SLOTS) ok(!!SKIN_ICONS[skin.look.icons[slot]], `the ${skin.name} Skin's ${slot} icon draws`);
 
 /* ---------- The Skin in use is read when it's needed, so a switch reaches every screen ---------- */
 
