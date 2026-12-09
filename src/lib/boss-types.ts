@@ -125,6 +125,8 @@ export interface LoadoutFlags {
   duplicate: boolean;
   late: boolean;
   changed: boolean;
+  /** Set by Remove (ADR 0013): the Crawler who cast this vote has left, so it is kept as an anonymous total and its voter is a label for this Session only. Never part of anyone's baseline. */
+  left?: boolean;
 }
 
 export interface CountedLoadout {
@@ -228,6 +230,8 @@ export interface Session {
   held: RawResponse[];
   /** The debrief vote after the Merge, latest per Crawler. */
   debrief?: DebriefAnswer[];
+  /** Response numbers whose voter has left the Party (Remove, ADR 0013): kept as anonymous totals, or dropped (a held response, a debrief answer). A recount never reads them by name again, and deleting the Session still lists them. Numbers only. */
+  anonymousRefs?: string[];
   decisions: Decision[];
   outcomes: Outcome[];
   /** Highest response number already read, for the Forms path (or rows read, for Excel). */
