@@ -39,6 +39,34 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.13.0",
+    date: "2026-12-09",
+    name: "A clean Remove, and fixes that keep your data",
+    summary: "Removing a {crawler} now takes everything that names them, with counts first, and several fixes keep data you'd otherwise lose.",
+    items: [
+      {
+        title: "Remove takes everything that names them",
+        text: "Before anything goes, Remove lists what will be deleted, with counts: their profile, report text, notes, {guild} places and {quest}, every {alliance} that names them, {lootBox:many} and {matchup} decisions about them, and their {bossRoom} answers. Their counted votes stay only in each {session}'s totals, without their name. Other {crawler:many}' {quest:many} keep everything but their name as partner. If a file can't be updated, Remove names it and keeps the profile, so running it again finishes the job.",
+        to: "/people",
+      },
+      {
+        title: "Clear leftovers",
+        text: "{crawler:many} removed before this release could leave {quest:many}, {alliance:many}, {lootBox:many} and {matchup} decisions behind. Clear leftovers on the {party} page finds them, shows the counts and clears them once you confirm. Anyone still on your roster is never cleared.",
+        to: "/",
+      },
+      {
+        title: "Names stay out of Copilot",
+        text: "Copilot briefs and the {partyRead} now leave out a first name used on its own, a name joined to another word by a hyphen and {guild} names, as well as full names. A word that only contains a name is left alone.",
+        to: "/encounters",
+      },
+      {
+        title: "Fixes that keep your data",
+        text: "Downloaded and emailed PDFs show the page instead of a blank sheet. A closed {session} keeps its counted votes after you delete the form's responses. Editing someone on your roster keeps details Gestalt added. Copy buttons work when the browser blocks the clipboard, by selecting the text for you to copy.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.12.0",
     date: "2026-12-09",
     name: "A notice when a Skin is left out",
@@ -187,7 +215,7 @@ const RELEASE_TEXT: Release[] = [
     version: "1.6.0",
     date: "2026-10-29",
     name: "{Raid} trees",
-    summary: "{Raid:many} become trees with decision points, {BossRoom:many} learn how each {crawler} reads situations, and what the {party} read feeds the {nextVignette}.",
+    summary: "{Raid:many} become trees with decision points, {BossRoom:many} learn how each {crawler} reads situations, and what the {partyRead} feeds the {nextVignette}.",
     items: [
       {
         title: "{Raid} tree builder",
