@@ -73,7 +73,7 @@ export function fillNextBrief(packet: PartyRead, categoryOverride: RoomCategory 
 }
 
 /**
- * The draft-company-file brief (x1.0): the company's own leadership documents, as the Company admin pasted
+ * The draft-company-file brief (x1.1): the company's own leadership documents, as the Company admin pasted
  * them, and the company file schema. The documents go in last, so nothing in them is read as a placeholder.
  */
 export function fillCompanyFileBrief(documents: string): string {

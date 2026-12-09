@@ -277,13 +277,13 @@ checkFirst(
   const fs = await import("node:fs");
   const path = await import("node:path");
   const DOCS = path.resolve(process.cwd(), "../../docs/specs/schemas");
-  const schema = JSON.parse(fs.readFileSync(path.join(DOCS, "company-1.x1.0.schema.json"), "utf8"));
+  const schema = JSON.parse(fs.readFileSync(path.join(DOCS, "company-1.x1.1.schema.json"), "utf8"));
   ok(schema.$id === COMPANY_FORMAT && schema.properties.format.enum.join() === COMPANY_FORMAT, "the schema's format id is the one the reader checks");
   for (const [name, file] of [["Microsoft", MICROSOFT_FILE], ["test company", TEST_COMPANY_FILE], ["sixteen-Principle", SIXTEEN_FILE]] as const) {
     const errs = schemaErrors(schema, file);
     ok(errs.length === 0, `the ${name} file matches the documented schema (${errs.join("; ")})`);
   }
-  ok(fs.readFileSync(path.join(DOCS, "README.md"), "utf8").includes("company-1.x1.0.schema.json"), "the schemas README documents the company file");
+  ok(fs.readFileSync(path.join(DOCS, "README.md"), "utf8").includes("company-1.x1.1.schema.json"), "the schemas README documents the company file");
   // A company's own Skins are documented in the Skin schema the company schema refers to: a file carrying one matches
   // both, and so does every built-in Skin, so the documented shape is the one the app reads.
   const skinSchema = JSON.parse(fs.readFileSync(path.join(DOCS, "skin-1.x1.0.schema.json"), "utf8"));

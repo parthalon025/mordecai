@@ -16,6 +16,9 @@ type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
   for (const [file, text] of Object.entries(BRIEF_FILES)) {
     const p = `${root}docs/specs/${file}`;
     ok(fs.existsSync(p) && fs.readFileSync(p, "utf8") === text, `embedded copy of ${file} matches the docs file`);
+    // A contract file is frozen at its version (ADR 0007): a change is a new file, its title naming the version its name does.
+    const version = file.match(/[-.](x\d+\.\d+)\./)?.[1];
+    ok(!!version && text.match(/\bx\d+\.\d+\b/)?.[0] === version, `${file} names its own version, ${version}, in its title (got ${text.match(/\bx\d+\.\d+\b/)?.[0]})`);
   }
 }
 
@@ -82,6 +85,12 @@ type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
   for (const t of ["Achiever", "Self-Assurance", "Woo", "Includer", "Strategic"]) ok(b.includes(t), `the Theme list names ${t}`);
   ok(b.includes('"$id": "<product>.company/1"'), "the company file schema is appended");
   ok(b.includes('"format": "<product>.company/1"'), "says which format to write");
+  // The schema refers to the Skin schema for a company's own Skins, which the brief doesn't carry. Copilot leaves
+  // `skins` out (the Company admin adds a company's own Skins afterwards), so it never drafts a Skin whose shape it
+  // can't see; every other reference resolves inside the brief.
+  const external = [...b.matchAll(/"\$ref": "([^"#][^"]*)"/g)].map((m) => m[1]);
+  ok(external.join() === "skin-1.x1.0.schema.json", `the only reference the brief can't resolve is the Skin schema (got ${external.join()})`);
+  ok(b.includes("Leave out `callsOn` and `skins`"), "and Copilot is told to leave out `skins`, the company's own Skins");
   ok(!/\{\{/.test(b) && !b.includes("<!--"), "every placeholder filled; Mordecai comment dropped");
   ok(!/\b(Party|Crawlers?|Guilds?|Raids?|Loot|Duels?|Battles?|Quests?)\b/.test(b), `the brief leaves the app, so it uses plain words (found ${b.match(/\b(Party|Crawlers?|Guilds?|Raids?|Loot|Duels?|Battles?|Quests?)\b/)?.[0]})`);
   // Pasted text is data: a placeholder or a replacement pattern inside it stays as typed.

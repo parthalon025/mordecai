@@ -9,7 +9,7 @@
 
 # Company file
 
-`company-1.x1.0.schema.json` is the company file format, `<product>.company/1` (`<product>` stands in for the product's new name until it is chosen). One org-wide, read-only file per company holds:
+`company-1.x1.1.schema.json` is the company file format, `<product>.company/1` (`<product>` stands in for the product's new name until it is chosen). One org-wide, read-only file per company holds:
 
 - `format`: always `<product>.company/1`.
 - `allowedSkins`: the Skin ids the company's Managers may pick, built into the app or the company's own (`skins`). Plain (`plain`) is always allowed as well. An id the app has no Skin for is never offered.
@@ -42,7 +42,9 @@ All of a Skin's text is untrusted and shown as text, never as markup, and holds 
 
 Where it lives (ADR 0012): a SharePoint location the Company admin owns, Read for Managers. Each Manager's `team-settings.json` records it once as `company: { site, path }`, and `src/lib/company-store.ts` (`loadCompany`) reads it on every app start, keeping the last good copy as `company-file.json` in the Manager's folder. A file with problems never replaces that copy.
 
-Three ways to make it, all giving the same file: by hand in this format; the Company admin's company file screen (`/company`, `src/components/strengths/company-file-editor.tsx`), which opens the file from its location (`openCompanyFile`), lists every problem as the reader words it while you edit, and saves it back only when it has none (`saveCompanyFile`); and an AI draft through the Copilot round trip (ADR 0007): on the same screen, "Draft with Copilot" copies `../briefs/copilot-brief-draft-company-file-x1.0.md` filled with the company's own leadership documents and this schema (`fillCompanyFileBrief`), and Copilot's pasted draft is read tolerantly (code fences, smart quotes, trailing commas) and checked by the same reader (`readCompanyDraft`). A draft with a model opens in the screen for review, its problems listed; one with no model doesn't open. Saving writes it to the location in the screen, and never while it has problems. Mordecai calls no AI itself.
+Three ways to make it, all giving the same file: by hand in this format; the Company admin's company file screen (`/company`, `src/components/strengths/company-file-editor.tsx`), which opens the file from its location (`openCompanyFile`), lists every problem as the reader words it while you edit, and saves it back only when it has none (`saveCompanyFile`); and an AI draft through the Copilot round trip (ADR 0007): on the same screen, "Draft with Copilot" copies `../briefs/copilot-brief-draft-company-file-x1.1.md` filled with the company's own leadership documents and this schema (`fillCompanyFileBrief`), and Copilot's pasted draft is read tolerantly (code fences, smart quotes, trailing commas) and checked by the same reader (`readCompanyDraft`). A draft with a model opens in the screen for review, its problems listed; one with no model doesn't open. Saving writes it to the location in the screen, and never while it has problems. Mordecai calls no AI itself.
+
+Versions (ADR 0007: a contract file is frozen at the version its name carries): `company-1.x1.0.schema.json` and `../briefs/copilot-brief-draft-company-file-x1.0.md` stay as they shipped in 1.8.0. `x1.1` (1.10.0) adds the optional `skins`, and its brief tells Copilot to leave `skins` out: the Skin schema it refers to isn't in the brief, and the Company admin adds a company's own Skins afterwards. The format id is still `<product>.company/1`: a file without `skins` matches both, and the app reads every file with the one reader.
 
 Files:
 
