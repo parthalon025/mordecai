@@ -245,9 +245,9 @@ export function campaignName(opts: { many?: boolean } = {}, skin: Skin = activeS
   return /^90-day\b/i.test(w) ? w : `90-day ${w}`;
 }
 
-/** True when a quest was started from a path's 90-day campaign, in whichever Skin it was saved. */
+/** True when a quest was started from a path's 90-day campaign, in whichever Skin it was saved: a built-in one, or the one in use (a company's own). */
 export function isCampaignQuest(goal: string): boolean {
-  return SKINS.some((skin) => goal.startsWith(`${campaignName({}, skin)}:`));
+  return [activeSkin(), ...SKINS].some((skin) => goal.startsWith(`${campaignName({}, skin)}:`));
 }
 
 /** A quest draft from a campaign: agree it with them before saving. */

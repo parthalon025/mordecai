@@ -75,6 +75,10 @@ onSkin(CASTLE, () => {
   eq(RARITIES.map((r) => r.label).join(", "), "Crown, Banner, Shield, Pennant", "and its labels reach the lists taken from the Skin");
 });
 ok(flourishesOf(CASTLE, true) === null, "a new Skin without flourishes offers no extras");
+// A Skin the registry doesn't list (a company's own) knows the quests its campaigns start while it's the Skin in use.
+onSkin({ ...CASTLE, words: { ...CASTLE.words, campaign: { one: "Siege", many: "Sieges" } } }, () =>
+  ok(isCampaignQuest("90-day siege: People manager"), "a quest from a campaign in a Skin the registry doesn't list is known"),
+);
 // Conformance catches what a Skin lacks.
 const broken = {
   ...CASTLE,
