@@ -1,3 +1,4 @@
+import { capitalize } from "./text";
 import type { Table } from "@tanstack/react-table";
 import { format as formatDate, formatISO, startOfDay } from "date-fns";
 
@@ -455,7 +456,7 @@ export function trendInsights(
     }
     if (parts.length > 0) {
       const sentence = parts.join("; ");
-      out.push(sentence.charAt(0).toUpperCase() + sentence.slice(1) + ".");
+      out.push(capitalize(sentence) + ".");
     }
   }
 

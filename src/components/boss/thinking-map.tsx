@@ -1,3 +1,4 @@
+import { capitalize } from "@/lib/text";
 import { useMemo, useState } from "react";
 import { Lock, Map as MapIcon } from "lucide-react";
 import { Disclosure } from "@/components/strengths/disclosure";
@@ -14,7 +15,7 @@ function MapLevels({ maps, idPrefix }: { maps: ProblemSetMap[]; idPrefix: string
   const [key, setKey] = useState(maps[0]?.key ?? "all");
   const cur = maps.find((m) => m.key === key) ?? maps[0];
   if (!cur) return null;
-  const heading = (m: ProblemSetMap) => (m.level === "all" ? "All rooms" : m.label.charAt(0).toUpperCase() + m.label.slice(1));
+  const heading = (m: ProblemSetMap) => (m.level === "all" ? "All rooms" : capitalize(m.label));
   return (
     <div className="space-y-2">
       <label className="flex flex-wrap items-center gap-2 text-sm">

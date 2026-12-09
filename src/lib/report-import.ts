@@ -1,3 +1,4 @@
+import { capitalize } from "./text";
 
 // Name helpers for report import (the pipeline itself is src/lib/ingest).
 
@@ -53,6 +54,6 @@ export function titleCase(name: string): string {
   return name
     .toLowerCase()
     .split(/\s+/)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .map(capitalize)
     .join(" ");
 }

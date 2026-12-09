@@ -1,3 +1,4 @@
+import { capitalize } from "./text";
 import {
   addDays,
   addMonths,
@@ -565,7 +566,7 @@ export function toolLabel(raw: string | null | undefined): string {
   const [prefix, server, ...rest] = name.split("__");
   if (prefix !== "mcp" || !server || rest.length === 0) return name;
   const readable = server.replace(/[-_]+/g, " ");
-  return `${readable.charAt(0).toUpperCase()}${readable.slice(1)} · ${rest.join("__")}`;
+  return `${capitalize(readable)} · ${rest.join("__")}`;
 }
 
 function severityNumber(severity: number | string | null | undefined): number {

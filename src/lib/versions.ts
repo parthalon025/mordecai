@@ -15,7 +15,7 @@ import { PATHS, campaignName } from "@/lib/paths";
 import { principlesInWords } from "@/lib/practices";
 import { activeSkin, fillAll, isPlainWord, word } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
-import { countWord, listOf } from "@/lib/text";
+import { countWord, listOf, capitalize } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
 const everyPrinciple = () => principlesInWords("or", "one of");
@@ -397,7 +397,7 @@ const RELEASE_TEXT: Release[] = [
       {
         get title() {
           const n = countWord(circlesOfImpact().length);
-          return circlesOfImpact().length ? `${n.charAt(0).toUpperCase()}${n.slice(1)} circles of impact` : "Recognition";
+          return circlesOfImpact().length ? `${capitalize(n)} circles of impact` : "Recognition";
         },
         get text() {
           const n = circlesOfImpact().length;
