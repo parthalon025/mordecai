@@ -12,6 +12,8 @@ word follows in parentheses, so you never have to guess.
 Mordecai is private to you, the Manager. Your Crawlers don't see it unless you choose to share
 something with them.
 
+![A Crawler's character sheet in Mordecai: their strengths wheel, their Class and their top five themes](docs/images/crawler.png)
+
 ## What you can do
 
 | Page | What it's for |
@@ -25,8 +27,69 @@ something with them.
 | **Handoff guide** | A guide to your Party for a new manager or a partner. It includes only people who agreed to share, and never your private notes. |
 | **Player's handbook** | How CliftonStrengths, Microsoft's leadership principles and the dungeon fit together, plus the glossary and version history. |
 
+[Every feature, in pictures](docs/features.md) walks through each of these pages in detail.
+
 The footer of every page shows the version and **What's new**. Pages with new features carry a **New**
 tag for two weeks after an update.
+
+## A look around
+
+The pictures below show an invented Party, not real people. For every feature, each with a picture,
+see [Every feature, in pictures](docs/features.md).
+
+### Party: what needs you this week
+
+*This week* sorts what needs you into **Do now**, **This week** and **Keep growing**: upcoming Duels
+(1:1s), notes that are due, Quest check-ins, people to recognize and new Loot boxes from Gestalt.
+Further down are the Party's strengths wheel, its strongest pairings and its blind spots.
+
+![The Party page, with This week open: a Duel to prepare for tomorrow, Duels to log and people to recognize](docs/images/party.png)
+
+### Crawlers: a character sheet for each person
+
+The wheel shows all 34 themes, with the person's top ten lit up and colored by domain. Their
+signature themes sit beside it. The **Lead**, **Grow**, **Duel** and **Connect** tabs hold how to lead
+them, their growth path and Quest, your Duel (1:1) prep and notes, and Connect prep.
+The picture at the top of this page is one.
+
+### Tactics: who should take this work?
+
+Describe the work or pick up to three things it needs. Mordecai suggests natural fits, a partner who
+covers the gaps and someone it would stretch, with a kickoff brief and an email to offer it to
+them. The other tabs cover coaching, feedback, friction, decisions, change, care checks, welcoming
+someone new and your own leadership.
+
+![Tactics, Who should take this?, with three needs picked and three people suggested as natural fits](docs/images/tactics.png)
+
+### Alliances: pairs that complement each other
+
+Each suggestion says what each person brings, where they may pull apart, and which of their
+themes balance each other. **Introduce** writes the email; the **Alliance log** keeps track of
+partnerships you form.
+
+![Alliances: suggested pairs with what each person brings and the possible friction, beside the dominant domains map and the Alliance log](docs/images/alliances.png)
+
+### Encounters: Boss Rooms
+
+After a few Boss Room Sessions, the **Bestiary** shows what your work calls on: the strengths the
+Party picked most, the split by domain, and how confident the numbers are. It shows totals only,
+never who voted what.
+
+![The Bestiary in Boss Rooms: points for each strength across four Sessions and the split by domain](docs/images/encounters.png)
+
+### Guilds: groups inside your Party
+
+Take Guilds from your org chart, or form your own for an account, a pod or a project. Opening a
+Guild focuses the whole app on it.
+
+![The Guilds page with one Guild of two Crawlers and its domain mix](docs/images/guilds.png)
+
+### Player's handbook: how it fits together
+
+The campaign loop: know the Party, see how they lead, lead them, grow them, play as a Party and
+count every kind of impact. Below it are the leadership model, the glossary and the version history.
+
+![The Player's handbook: the six steps of the campaign loop and how the rules stack](docs/images/handbook.png)
 
 ## What you need
 
