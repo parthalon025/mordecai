@@ -347,4 +347,38 @@ await step("Remove a crawler: a file that fails is named, the profile stays, and
   check(!Object.values(now).some((t) => names(t, "Elena Ruiz")), "after the second Remove no file names them");
   await ctx.close();
 });
+
+// Clear leftovers (ADR 0013): Elena left before Remove deleted everything, so only her Profile is gone from the roster.
+const stranded = () => {
+  const f = leaver();
+  const roster = JSON.parse(f[ROSTER]);
+  return { ...f, [ROSTER]: JSON.stringify({ ...roster, people: roster.people.filter((p) => p.name !== "Elena Ruiz") }) };
+};
+
+await step("Clear leftovers: counts first, clears only what names someone off the roster", async () => {
+  const { app, page, ctx } = await open("?variant=raw", { files: stranded() });
+  await partyReady(app);
+  const before = await files(page);
+  await app.getByRole("button", { name: "Clear leftovers", exact: true }).click();
+  const dlg = app.getByRole("alertdialog");
+  const list = dlg.getByRole("list", { name: "What this clears" });
+  await list.waitFor({ timeout: LOAD_MS });
+  const lines = await list.getByRole("listitem").allInnerTexts();
+  check(["1 quest", "Their name as partner on 1 other quest (the quest stays)", "1 alliance that names them", "1 loot box that names them"].every((l) => lines.includes(l)), `the dialog counts each kind from the files (${JSON.stringify(lines)})`);
+  const now = await files(page);
+  check([ROSTER, PLANS, LOOT].every((p) => now[p] === before[p]), "nothing is deleted before the Manager confirms");
+  await dlg.getByRole("button", { name: "Clear", exact: true }).click();
+  await waitFor(page, (s) => !/Elena Ruiz/.test(s.files["/Team Strengths Tracker/roster.json"] || "Elena Ruiz"), "roster written last", LOAD_MS);
+  const after = await files(page);
+  const roster = JSON.parse(after[ROSTER]);
+  check(roster.people.map((p) => p.name).join() === "Avery Brooks,Priya Shah" && roster.pairingHistory.map((a) => a.names.join("+")).join() === "Avery Brooks+Priya Shah", "the Party's Profiles and Alliance stay, the ended Alliance goes");
+  const plans = JSON.parse(after[PLANS]).plans;
+  check(plans.length === 1 && plans[0].person === "Avery Brooks" && plans[0].goal === "Run the launch checklist", "Avery's Quest stays");
+  check(JSON.parse(after[LOOT]).boxes.map((b) => b.id).join() === "rm-2", "Priya's Loot box stays");
+  check(!Object.values(after).some((t) => names(t, "Elena Ruiz")), "no file names them");
+  await app.getByRole("button", { name: "Clear leftovers", exact: true }).click();
+  await app.getByRole("alertdialog").getByText("Nothing to clear.").waitFor({ timeout: LOAD_MS });
+  check(true, "with nothing left, the dialog says nothing to clear");
+  await ctx.close();
+});
 }
