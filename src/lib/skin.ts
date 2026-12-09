@@ -315,10 +315,19 @@ export function fill(text: string | TemplateStringsArray, ...rest: unknown[]): s
 
 const possessive = (w: string, own: boolean) => (own ? `${w}${w.endsWith("s") ? "'" : "'s"}` : w);
 
+/** Term ids renamed since company files could use them, by old id: a file written before a rename still reads. */
+const RENAMED: Record<string, TermId> = { dungeonExtras: "extras" };
+
+/** The term a placeholder's name means, its first letter lowered and an old id mapped to its new one. */
+const termOf = (name: string): string => {
+  const t = name.charAt(0).toLowerCase() + name.slice(1);
+  return RENAMED[t] ?? t;
+};
+
 /** Fills text in a Skin's words; `strict` throws on a placeholder that names no term, otherwise it's left as written. */
 function fillText(text: string, skin: Skin, strict = true): string {
   return text.replace(PLACEHOLDER, (whole: string, name: string, after: string, mods = "") => {
-    const term = (name.charAt(0).toLowerCase() + name.slice(1)) as TermId;
+    const term = termOf(name) as TermId;
     const opts = mods.split(",");
     if ((term as string) === "product") return possessive(`${skin.product}${after}`, opts.includes("own"));
     if (!(term in skin.words)) {
@@ -326,13 +335,13 @@ function fillText(text: string, skin: Skin, strict = true): string {
       throw new Error(`No glossary term "${name}" to fill in: ${text}`);
     }
     const a = opts.includes("a");
-    const how = { many: opts.includes("many"), lower: a || name === term };
+    const how = { many: opts.includes("many"), lower: a || name.charAt(0) === name.charAt(0).toLowerCase() };
     const shown = word(term, how, skin);
     const both = word(term, { ...how, plain: opts.includes("plain") }, skin);
     // "Duel (1:1)" with "prep" after it reads "Duel prep (1:1)".
     const w = both === shown ? shown + after : `${shown}${after}${both.slice(shown.length)}`;
     const own = possessive(w, opts.includes("own"));
-    return a ? withArticle(own, name !== term) : own;
+    return a ? withArticle(own, name.charAt(0) !== name.charAt(0).toLowerCase()) : own;
   });
 }
 
@@ -350,7 +359,7 @@ export function fillAll<T>(o: T, skin: Skin = activeSkin()): T {
 /** The placeholders in this text that name no glossary term ("{player}"), which fill would refuse; none when every one is known. */
 export function unknownPlaceholders(text: string): string[] {
   return [...text.matchAll(PLACEHOLDER)].filter(([, name]) => {
-    const term = name!.charAt(0).toLowerCase() + name!.slice(1);
+    const term = termOf(name!);
     return term !== "product" && !(term in PLAIN_WORDS);
   }).map((m) => m[0]);
 }

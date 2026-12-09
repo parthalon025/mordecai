@@ -152,6 +152,9 @@ eq(word("principle", { many: true, plain: true, lower: true }, DUNGEON), "princi
 eq(word("extras", {}, DUNGEON), "Dungeon extras", "the extras switch in Dungeon");
 eq(word("extras", {}, PLAIN), "Fun extras", "the extras switch in Plain");
 eq(onSkin(DUNGEON, () => fill("Turn off {Extras} for plain wording.")), "Turn off Dungeon extras for plain wording.", "the {Extras} placeholder");
+// A company file written before the rename still reads: {DungeonExtras} is the old id of {Extras}.
+eq(onSkin(DUNGEON, () => fill("Turn off {DungeonExtras} for plain wording.")), "Turn off Dungeon extras for plain wording.", "the renamed {DungeonExtras} placeholder still fills");
+eq(unknownPlaceholders("Turn off {DungeonExtras}.").length, 0, "a company file using the renamed {DungeonExtras} is not rejected");
 ok(!Object.keys(PLAIN_WORDS).some((id) => SKINS.some((s) => id.toLowerCase().includes(s.id))), "no term id names a Skin");
 // Plain words the owner approved (GLOSSARY.md "Plain:" lines).
 eq(word("party", { plain: true }, DUNGEON), "Party (org)", "party with plain: org, never team");
