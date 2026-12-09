@@ -5,7 +5,9 @@ Microsoft 365 connectors (OneDrive, Excel, Forms, SharePoint, Outlook, Office 36
 
 ## How to contribute
 
-Anyone can contribute; you don't need to ask for access first.
+Anyone can contribute; you don't need to ask for access first. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md), and security problems are reported privately as
+[SECURITY.md](SECURITY.md) describes.
 
 1. For anything bigger than a small fix, open an issue first so we can agree on the approach.
 2. Fork the repository, make a branch in your fork, and follow "Set up and check" below.

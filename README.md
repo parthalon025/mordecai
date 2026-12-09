@@ -1,5 +1,14 @@
 # Mordecai
 
+[![CI](https://github.com/parthalon025/mordecai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/parthalon025/mordecai/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/parthalon025/mordecai?sort=semver&filter=v*&label=release)](https://github.com/parthalon025/mordecai/releases/latest)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+![Runs on Microsoft 365](https://img.shields.io/badge/runs%20on-Microsoft%20365-0078D4.svg)
+
+[Features](docs/features.md) · [Install](INSTALL.md) · [Privacy](#your-data-and-privacy) ·
+[Release notes](https://github.com/parthalon025/mordecai/releases) · [Contributing](CONTRIBUTING.md) ·
+[Security](SECURITY.md)
+
 **A strengths-based leadership playbook for managers.** Mordecai reads each person's CliftonStrengths
 report and Microsoft's leadership model, and turns them into help for the moments you lead in: who
 should take a piece of work, how to give feedback that lands, where two people pull apart, and who
@@ -209,7 +218,10 @@ The full glossary is in the app's **Player's handbook** and in [GLOSSARY.md](GLO
 ## Help and feedback
 
 Found something wrong, or have an idea? [Open an issue](../../issues/new/choose). Please describe
-the problem without pasting anyone's real report, name or "why" text.
+the problem without pasting anyone's real report, name or "why" text. To report a security problem,
+follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
+
+Everyone taking part in this project is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## For developers
 
