@@ -6,7 +6,7 @@ import type { LootKind, Rarity } from "@/lib/loot";
 import type { PathId } from "@/lib/paths";
 import type { Domain } from "@/lib/roster";
 import { follow } from "@/lib/follow";
-import { PLAIN, SKINS, START_SKIN } from "@/lib/skins";
+import { SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 
 // The Skin: the fiction a Manager sees, as data. A Skin gives its word for
@@ -19,7 +19,6 @@ import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 // vocabulary: the term ids, and the meaning a Skin's word is glossed with. The
 // Skin in use can switch while the app runs (runOnSkin), so read it when it's needed.
 
-export { PLAIN, SKINS };
 
 /** A Skin's word for one term, as it starts a sentence. */
 export interface Word {

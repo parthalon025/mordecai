@@ -9,7 +9,8 @@ import { useFun } from "@/lib/fun";
 import type { DirectoryPerson, OrgTree } from "@/lib/directory";
 import type { Person } from "@/lib/roster";
 import type { TeamSettings } from "@/lib/insights-store";
-import { PLAIN, runOnSkin } from "@/lib/skin";
+import { runOnSkin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 import { skinById } from "./lib/skin";
 
 let fails = 0, checks = 0;

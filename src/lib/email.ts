@@ -3,7 +3,8 @@ import { STATUS_LABEL, formatDate, type DevelopmentPlan } from "@/lib/developmen
 import { DOMAINS, DOMAIN_HEX, domainCounts, type Person } from "@/lib/roster";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { isNatural } from "@/lib/ranks";
-import { PLAIN, onSkin, fill } from "@/lib/skin";
+import { onSkin, fill } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 
 /* ---------- Recipients ---------- */
 

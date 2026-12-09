@@ -10,7 +10,8 @@
 // name), read from the Skin registry by tests/wording/game-words.mjs as the wording check and the e2e smoke read
 // them; a Skin without game words also never shows the company file's circle short names. Text that leaves the
 // app (emails, downloads, Copilot briefs) is read on the plain Skin, whatever Skin is in use.
-import { PLAIN, SKINS, activeSkin, builtInSkin, hasGameWords, runOnSkin, type Skin } from "@/lib/skin";
+import { activeSkin, builtInSkin, hasGameWords, runOnSkin, type Skin } from "@/lib/skin";
+import { PLAIN, SKINS } from "@/lib/skins";
 import IN_EFFECT from "company-file-in-effect";
 import { skinWordFinder } from "../../wording/game-words.mjs";
 import { eachString } from "./walk";

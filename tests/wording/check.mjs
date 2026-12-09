@@ -9,7 +9,8 @@
 // id allow pattern would otherwise pass: there it reads as a label, while ids stay lower case ("raid").
 // It also checks that code names no Skin outside the Skin's own folder: a file outside src/lib/skins/ reaches the
 // Skins through the registry (src/lib/skins/index.ts) and the plain words (src/lib/skins/plain-words.ts), never a
-// Skin's folder, and holds no string that is a registered Skin's id (the registry's PLAIN, SKINS and START_SKIN,
+// Skin's folder, passes none of the registry's members on (every caller imports them from @/lib/skins itself),
+// and holds no string that is a registered Skin's id (the registry's PLAIN, SKINS and START_SKIN,
 // and the company file's ids, name them); a Skin's folder reaches no other Skin's folder. A string that only looks
 // like an id (a ":plain" option) takes `// wording-ok: <reason>` too.
 // WORDING_ROOT scans another app folder instead of this one (tests/wording/check.test.mjs): the Skins come from
@@ -31,12 +32,24 @@ const skins = skinWordFinder(await loadSkins(registry));
 /** The registered Skin whose folder holds this file, or null for any other file. */
 const folderOf = (rel) => skins.ids.find((id) => rel.startsWith(`src/lib/skins/${id}/`)) ?? null;
 const SKINS_DIR = "src/lib/skins/";
+/** The src/ path an import from this file names ("@/lib/skins" and "./skins" from src/lib both give "src/lib/skins"). */
+const importedPath = (rel, spec) => (spec.startsWith("@/") ? `src/${spec.slice(2)}` : spec.startsWith(".") ? path.posix.join(path.posix.dirname(rel), spec) : "");
 /** The Skin folder (src/lib/skins/<id>/) an import from this file reaches, or null: the registry and the plain words are no Skin's. */
 const skinFolderImported = (rel, spec) => {
-  const to = spec.startsWith("@/") ? `src/${spec.slice(2)}` : spec.startsWith(".") ? path.posix.join(path.posix.dirname(rel), spec) : "";
-  const [, first] = to.match(/^src\/lib\/skins\/([^/]+)/) ?? [];
+  const [, first] = importedPath(rel, spec).match(/^src\/lib\/skins\/([^/]+)/) ?? [];
   return first && !/^(index|plain-words)(\.ts)?$/.test(first) ? first : null;
 };
+/** True when an import from this file is the registry itself (src/lib/skins/index.ts). */
+const registryImported = (rel, spec) => /^src\/lib\/skins(\/index(\.ts)?)?$/.test(importedPath(rel, spec));
+/** The local names this file gives the registry's members (`import { PLAIN as P } from "@/lib/skins"` gives "P" → "PLAIN"). */
+function registryNamesIn(sf, rel) {
+  const names = new Map();
+  for (const s of sf.statements) {
+    if (!ts.isImportDeclaration(s) || !registryImported(rel, s.moduleSpecifier.text) || !s.importClause?.namedBindings || !ts.isNamedImports(s.importClause.namedBindings)) continue;
+    for (const el of s.importClause.namedBindings.elements) names.set(el.name.text, (el.propertyName ?? el.name).text);
+  }
+  return names;
+}
 const rules = cfg.rules.map((r) => {
   if (r.finder === "skins") return { ...r, findIn: (rel) => skins.foreignTo(folderOf(rel)) };
   const word = [r.word, r.names && principleNames(read(r.names))].filter(Boolean).join("|");
@@ -98,12 +111,23 @@ function scan(rel, text) {
     hits.push(`${rel}:${line + 1}  ${what}`);
   };
   const inSkins = rel.startsWith(SKINS_DIR);
+  const fromRegistry = inSkins ? new Map() : registryNamesIn(sf, rel);
+  const reexport = (n, what) => hit(n, `${what} -> a re-export of the registry: import it from @/lib/skins where it's used`);
   const visit = (n) => {
     if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) {
       const spec = n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier) ? n.moduleSpecifier.text : "";
       const into = spec && skinFolderImported(rel, spec);
       if (into && (!inSkins || (folderOf(rel) !== null && folderOf(rel) !== into)))
         hit(n, `"${spec}" -> a Skin's folder: reach the Skins through the registry (@/lib/skins) or the plain words (@/lib/skins/plain-words)`);
+      // The registry is the one way in: outside src/lib/skins/ nothing passes its members on.
+      if (!inSkins && ts.isExportDeclaration(n) && !n.isTypeOnly) {
+        if (spec && registryImported(rel, spec)) reexport(n, n.exportClause && ts.isNamedExports(n.exportClause) ? n.exportClause.elements.map((e) => (e.propertyName ?? e.name).text).join(", ") : `"${spec}"`);
+        else if (!spec && n.exportClause && ts.isNamedExports(n.exportClause))
+          for (const e of n.exportClause.elements) {
+            const member = fromRegistry.get((e.propertyName ?? e.name).text);
+            if (member && !e.isTypeOnly) reexport(e, member);
+          }
+      }
       return;
     }
     const k = n.kind, S = ts.SyntaxKind;

@@ -4,7 +4,8 @@
 // in the rulebook, ids in its file-format examples aside: its own words, and what it quotes from the company file,
 // the glossary, features, release notes, data files and the other areas. The other Skins' words come from the
 // Skin registry (tests/gen/lib/skin.ts), never from the rulebook.
-import { PLAIN, SKINS, activeSkin, runOnSkin, type Skin } from "@/lib/skin";
+import { activeSkin, runOnSkin, type Skin } from "@/lib/skin";
+import { PLAIN, SKINS } from "@/lib/skins";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { literal } from "./lib/company";
 import { leakFinder, skinById } from "./lib/skin";

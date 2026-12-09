@@ -7,7 +7,8 @@ import { fetchRoster, ROSTER_PATH } from "@/lib/roster";
 import { upsertProfile, recordPairing, removeProfile } from "@/lib/roster-write";
 import { syncRulebook } from "@/lib/rulebook-sync";
 import { RULEBOOK_PATH } from "@/lib/rulebook";
-import { PLAIN, runOnSkin } from "@/lib/skin";
+import { runOnSkin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 import { skinById } from "./lib/skin";
 import type { Session } from "@/lib/boss-types";
 

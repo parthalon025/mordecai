@@ -1,7 +1,8 @@
 import { companyModel, type CompanyModel } from "@/lib/company-model/model";
 import type { CircleFocus, CompanyModelData } from "@/lib/company-model/types";
 import { THEME_DOMAIN } from "@/lib/roster";
-import { PLAIN, hasPlaceholder, unknownPlaceholders } from "@/lib/skin";
+import { hasPlaceholder, unknownPlaceholders } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 
 // The company file (`<product>.company/1`, documented in docs/specs/schemas/README.md): one org-wide,
 // read-only JSON document holding the Company model, the Skins a company's Managers may use and the

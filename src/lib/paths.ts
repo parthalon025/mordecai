@@ -3,7 +3,8 @@ import { naturalPractices, practiceFits, principlesInWords } from "@/lib/practic
 import type { Recognition } from "@/lib/manager-notes";
 import type { Person } from "@/lib/roster";
 import { follow } from "@/lib/follow";
-import { SKINS, activeSkin, pairName, fill, word, type Skin } from "@/lib/skin";
+import { activeSkin, pairName, fill, word, type Skin } from "@/lib/skin";
+import { SKINS } from "@/lib/skins";
 import { countWord, listOf } from "@/lib/text";
 
 // Leadership at every level, in the Skin's words. A crawler's path is what they

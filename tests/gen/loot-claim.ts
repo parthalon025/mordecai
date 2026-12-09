@@ -4,7 +4,8 @@ import { claimStep, tossNote, restoreNote, questNote, decided, withClaim } from 
 import { alreadyAlliesLine, claimLine, tossLine, undoLine } from "@/lib/loot-announcer";
 import type { LootBox } from "@/lib/loot";
 import type { Roster } from "@/lib/roster";
-import { PLAIN, runOnSkin } from "@/lib/skin";
+import { runOnSkin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 import { skinById } from "./lib/skin";
 
 let fails = 0, checks = 0;

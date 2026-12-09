@@ -5,8 +5,8 @@
 // src/index.css, never rebuilt the way the module builds them.
 import fs from "node:fs";
 import path from "node:path";
-import { COLOR_TOKENS, ICONS, ICON_SLOTS, PLAIN, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, mapStrings, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
-import { PLAIN as PLAIN_ROLE, SKINS, START_SKIN } from "@/lib/skins";
+import { COLOR_TOKENS, ICONS, ICON_SLOTS, activeSkin, builtInSkin, fill, flourishesOf, glossed, hasGameWords, mapStrings, onSkin, productName, runOnSkin, subscribeSkin, unknownPlaceholders, word, type Skin, type TermId } from "@/lib/skin";
+import { PLAIN, SKINS, START_SKIN } from "@/lib/skins";
 import { PLAIN_WORDS } from "@/lib/skins/plain-words";
 import { ACHIEVEMENTS, DICE_LINES, QUIPS, extraLines, useFun } from "@/lib/fun";
 import { thisWeek } from "@/lib/this-week";
@@ -32,8 +32,8 @@ const DUNGEON = skinById("dungeon");
 // Read first, before anything switches: the app runs on the registry's start Skin until the company file says otherwise.
 ok(activeSkin() === START_SKIN, `before the company file loads, the app is on the registry's start Skin (got ${activeSkin().id})`);
 ok(SKINS.includes(START_SKIN), "the start Skin is a registered Skin");
-ok(SKINS.includes(PLAIN_ROLE) && PLAIN === PLAIN_ROLE, "the plain Skin (always allowed, and what text that leaves the app is read on) is registered, and it's the one callers get");
-ok(!hasGameWords(PLAIN_ROLE), "the plain Skin's words are the plain words");
+ok(SKINS.includes(PLAIN), "the plain Skin (always allowed, and what text that leaves the app is read on) is registered");
+ok(!hasGameWords(PLAIN), "the plain Skin's words are the plain words");
 const ids = SKINS.map((s) => s.id);
 ok(new Set(ids).size === ids.length, `every Skin has its own id (${ids.join(", ")})`);
 ok(new Set(SKINS.map((s) => s.name)).size === SKINS.length, "and its own name");
@@ -42,7 +42,7 @@ ok(builtInSkin("castle") === undefined, "builtInSkin finds no Skin the registry 
 // The built-in Skins this suite's literals are about: Dungeon, before Plain, and the app starts on Dungeon. A Skin
 // added to the registry changes none of this: it is checked by conformance below, with no line here.
 eq(ids.filter((id) => id === "dungeon" || id === "plain").join(", "), "dungeon, plain", "Dungeon and Plain are registered, in that order");
-eq(`${START_SKIN.id} ${PLAIN_ROLE.id}`, "dungeon plain", "the start Skin and the plain Skin");
+eq(`${START_SKIN.id} ${PLAIN.id}`, "dungeon plain", "the start Skin and the plain Skin");
 
 /* ---------- Conformance: every registered Skin gives everything the app asks of a Skin ---------- */
 

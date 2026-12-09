@@ -13,7 +13,8 @@ import { readCompanyFile, type CompanyFile } from "@/lib/company-model";
 import type { CircleData, CompanyModelData, ManagerExpectationData, PrincipleData, ProficiencyData } from "@/lib/company-model";
 import type { CompanyLocation } from "@/lib/company-store";
 import { CompanyDraftCopilot } from "@/components/strengths/company-draft-copilot";
-import { PLAIN, SKINS, productName, word } from "@/lib/skin";
+import { productName, word } from "@/lib/skin";
+import { PLAIN, SKINS } from "@/lib/skins";
 
 // The Company admin's editor for the company file: open it from its SharePoint location, edit Principles,
 // Proficiencies, Themes, the optional parts and the allowed Skins, see every problem in plain words as

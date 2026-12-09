@@ -9,7 +9,8 @@ import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
 import { ROSTER_PATH, THEME_DOMAIN } from "@/lib/roster";
 import { upsertProfile } from "@/lib/roster-write";
 import { LENGTHS, THEMES, done, ok, shuffle } from "./lib/shapes";
-import { PLAIN, runOnSkin } from "@/lib/skin";
+import { runOnSkin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 import { skinById } from "./lib/skin";
 import { ISSUE_MESSAGES } from "@/lib/ingest";
 

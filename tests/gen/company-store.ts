@@ -13,8 +13,8 @@ import { ROSTER_PATH } from "@/lib/roster";
 import { addRecognition, fetchNotes, notesFor, NOTES_PATH } from "@/lib/manager-notes";
 import MICROSOFT_FILE from "../../docs/specs/companies/microsoft.company.json";
 import TEST_COMPANY_FILE from "../fixtures/company/test-company.company.json";
-import { PLAIN, activeSkin, runOnSkin, word } from "@/lib/skin";
-import { SKINS, START_SKIN } from "@/lib/skins";
+import { activeSkin, runOnSkin, word } from "@/lib/skin";
+import { SKINS, START_SKIN, PLAIN } from "@/lib/skins";
 import { done, ok } from "./lib/shapes";
 
 const SETTINGS = "/Team Strengths Tracker/team-settings.json";

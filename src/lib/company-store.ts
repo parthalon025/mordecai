@@ -4,7 +4,8 @@ import { isNotFound, lookupFile, mutateJson, readFile, readJson, readSharePointF
 import { SETTINGS_PATH } from "@/lib/insights-store";
 import { payloadText } from "@/lib/payload";
 import { ROSTER_PATH } from "@/lib/roster";
-import { builtInSkin, PLAIN, productName, runOnSkin, type Skin } from "@/lib/skin";
+import { builtInSkin, productName, runOnSkin, type Skin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 
 // Where a Manager's company file comes from. The Company admin keeps it in a SharePoint location they
 // own, read-only for Managers (set up by hand, ADR 0005). Each Manager's settings file records that

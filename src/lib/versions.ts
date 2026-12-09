@@ -13,7 +13,8 @@ import { follow } from "@/lib/follow";
 import { expectationsFrame } from "@/lib/leadership";
 import { PATHS, campaignName } from "@/lib/paths";
 import { principlesInWords } from "@/lib/practices";
-import { PLAIN, activeSkin, fillAll, isPlainWord, word } from "@/lib/skin";
+import { activeSkin, fillAll, isPlainWord, word } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 import { countWord, listOf } from "@/lib/text";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */

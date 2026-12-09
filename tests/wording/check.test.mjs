@@ -213,6 +213,16 @@ for (const [text, what] of [
 }
 r = run({ "src/lib/skins/dungeon/more.ts": 'import { skin } from "../plain";\nexport const s = skin;\n' });
 ok(r.code === 1 && r.out.includes("../plain"), `a Skin's folder reaching another Skin's folder is flagged (${r.out.trim()})`);
+// The registry is the one way in: no module outside it passes its members on, so every caller imports them from it.
+for (const [rel, text, what] of [
+  ["src/lib/skin.ts", 'import { PLAIN, SKINS } from "@/lib/skins";\nexport { PLAIN, SKINS };\n', "PLAIN"],
+  ["src/lib/skin.ts", 'import { START_SKIN as START } from "./skins";\nexport { START as START_SKIN };\n', "START_SKIN"],
+  ["src/lib/anything.ts", 'export { PLAIN } from "@/lib/skins";\n', "PLAIN"],
+  ["src/lib/anything.ts", 'export * from "./skins/index";\n', "./skins/index"],
+]) {
+  r = run({ [rel]: text });
+  ok(r.code === 1 && r.out.includes(what) && r.out.includes("re-export"), `a re-export of the registry's ${what} from ${rel} is flagged (${r.out.trim()})`);
+}
 r = run({
   "src/lib/anything.ts": [
     'import { PLAIN, SKINS } from "@/lib/skins";',

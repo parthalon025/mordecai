@@ -8,7 +8,8 @@ import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, isPartialProfile, type 
 import { COMPANY_MODEL, SHOWN_FIRST, type Principle } from "@/lib/company-model";
 import { principleShares } from "@/lib/leadership";
 import { PRINCIPLE_DOT, partyPractices } from "@/lib/practices";
-import { fill, PLAIN, productName } from "@/lib/skin";
+import { fill, productName } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 
 /** Natural themes (Top 5) and the "top 10" window the common-strengths table counts. */
 export const TOP_FIVE = 5;

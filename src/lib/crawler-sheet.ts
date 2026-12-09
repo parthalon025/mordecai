@@ -12,7 +12,8 @@ import { pairInsights } from "@/lib/partners";
 import type { Resolution } from "@/lib/directory";
 import type { QuestDraft } from "@/lib/store";
 import { domainCounts, firstName, isPartialProfile, type Domain, type Person, type RankedTheme, type Roster } from "@/lib/roster";
-import { PLAIN, onSkin, fill } from "@/lib/skin";
+import { onSkin, fill } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 
 /** Signature themes: the natural Top 5. */
 export const SIGNATURE = 5;
