@@ -1,6 +1,7 @@
-# Windows: downloads the newest Mordecai release and starts its installer. Get-Mordecai.cmd runs this,
-# or paste this line into PowerShell:
-#   irm https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.ps1 | iex
+# Windows: downloads the newest Mordecai release and starts its installer, like Get-Mordecai.cmd.
+# Nothing new runs this: Update Mordecai icons made before 1.13.1 do, and running the installer then
+# replaces such an icon with one that runs Get-Mordecai.cmd. Get-Mordecai.cmd never starts this script,
+# because Defender blocks the PowerShell command line that downloads and runs it (tests/lint/installer.mjs).
 # First run: puts Mordecai in a Mordecai folder in your user folder. Later runs: update that folder,
 # keeping what makes the app yours (ms.config.json, generated, the Git history), then publish.
 # Which Mordecai: the newest release, tagged v<version> (such as v1.8.0). Before the first release
