@@ -156,10 +156,12 @@ export function leadershipView(person: Person): LeadershipView {
   return { natural, principles: { first: first.map((p) => row(p.id)), rest: rest.map((p) => row(p.id)) } };
 }
 
+/** The Remove dialog's own words (ADR 0013); what will go, counted from the files, comes from close-out. */
 export function removeConfirm(person: Person) {
   return {
     title: fill`Remove ${person.name} from the {party}?`,
-    description: "Their profile leaves the roster and future pairing suggestions. Past pairings stay in the history.",
+    description: "Everything that names them is deleted from your files. It can't be undone.",
+    smallPrint: fill("Nothing is kept as an archive. Copies you already exported or emailed are outside {product} and stay where they are. If they come back, add them again with their consent."),
   };
 }
 

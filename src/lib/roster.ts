@@ -152,9 +152,10 @@ function normalizePerson(p: unknown): Person | null {
   };
 }
 
-function normalizePairing(p: unknown, i: number): Pairing | null {
-  if (!p || typeof p !== "object") return null;
-  const o = p as Record<string, unknown>;
+/** The names one saved Alliance entry holds, under any of the field names Gestalt has used for them. */
+export function allianceNames(entry: unknown): string[] {
+  if (!entry || typeof entry !== "object") return [];
+  const o = entry as Record<string, unknown>;
   const names: string[] = [];
   for (const k of ["names", "pair", "people", "members"]) {
     const v = o[k];
@@ -163,6 +164,13 @@ function normalizePairing(p: unknown, i: number): Pairing | null {
   for (const k of ["person1", "person2", "personA", "personB", "a", "b"]) {
     if (typeof o[k] === "string") names.push(o[k] as string);
   }
+  return names;
+}
+
+function normalizePairing(p: unknown, i: number): Pairing | null {
+  if (!p || typeof p !== "object") return null;
+  const o = p as Record<string, unknown>;
+  const names = allianceNames(o);
   if (names.length === 0) return null;
   const date = ["date", "suggestedOn", "suggestedDate", "createdOn"]
     .map((k) => o[k])

@@ -361,6 +361,8 @@ function handle(p) {
     if (op === "UpdateFile") {
       const id = fileIdFrom(p.url); const f = [...files.values()].find((x) => x.id === id);
       if (!f) return json(404, { message: "File not found" });
+      // A spec sets window.__e2e.fail.update to a path to refuse every save of that file (its reads still answer).
+      if (S.fail.update && f.path === S.fail.update) return json(500, { error: { message: "simulated save failure" } });
       f.content = typeof body === "string" ? body : JSON.stringify(body);
       return json(200, { Id: f.id, Path: f.path });
     }

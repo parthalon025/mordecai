@@ -4,7 +4,7 @@ import { fetchPlans, savePlan, emptyPlan } from "@/lib/development";
 import { fetchGuilds, createGuild, setGuildMember, deleteGuild, GUILDS_PATH } from "@/lib/guilds";
 import { fetchSessions, saveSession, patchSession, deleteSessions, writeTotals, fetchTotals, SESSIONS_PATH } from "@/lib/boss-store";
 import { fetchRoster, ROSTER_PATH } from "@/lib/roster";
-import { upsertProfile, recordPairing, removeProfile, updateAlliance } from "@/lib/roster-write";
+import { upsertProfile, recordPairing, removeFromRoster, updateAlliance } from "@/lib/roster-write";
 import { syncRulebook } from "@/lib/rulebook-sync";
 import { RULEBOOK_PATH } from "@/lib/rulebook";
 import { runOnSkin } from "@/lib/skin";
@@ -108,10 +108,10 @@ const quiet = () => { const e = console.error, w = console.warn; console.error =
   await upsertProfile("José García", themes, ["Relationship Building"], "2026-10-01");
   await upsertProfile("Ola", themes, ["Relationship Building"], "2026-10-01");
   await recordPairing("José García", "Ola", "2026-10-02");
-  await removeProfile("ola");
+  await removeFromRoster(["ola"]);
   const raw = JSON.parse(d.files.get(ROSTER_PATH)!);
   ok(raw.schemaVersion === 1 && /Z$/.test(raw.lastUpdatedUtc), "roster keeps Gestalt's header fields");
-  ok(raw.people.length === 1 && raw.pairingHistory.length === 1, "removing a profile keeps its pairings");
+  ok(raw.people.length === 1 && raw.pairingHistory.length === 0, "removing a Crawler takes their Profile and the Alliances that name them (ADR 0013)");
   ok((await fetchRoster()).people[0]?.name === "José García", "roster round-trips");
   // Gestalt shares the roster (ADR 0001): an edit merges, and alliances never touch people.
   {

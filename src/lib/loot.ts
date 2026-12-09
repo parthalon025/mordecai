@@ -1,4 +1,4 @@
-import { nameKey } from "@/lib/names";
+import { nameKey, namesMatch } from "@/lib/names";
 import { fromModel } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
@@ -8,7 +8,9 @@ import { fromSkin, fill } from "@/lib/skin";
 // suggestions into gestalt-loot.json in the manager's OneDrive. Mordecai shows
 // them where they belong; the manager claims or tosses each one, and those
 // decisions go to loot-claims.json. Each side writes only its own file, so the
-// two never overwrite each other. Everything here is private to the manager.
+// two never overwrite each other; the one exception is Remove, which deletes
+// the boxes that name a Crawler who leaves (ADR 0013). Everything here is
+// private to the manager.
 //
 // Gestalt's file is untrusted input: every field is checked, trimmed and
 // capped, names must match the roster, and the text only ever shows as text.
@@ -158,13 +160,50 @@ function derivedId(parts: string[]): string {
 
 const THEME_BY_LOWER: Record<string, string> = Object.fromEntries(Object.keys(THEME_DOMAIN).map((t) => [t.toLowerCase(), t]));
 
+const LIST_KEYS = ["boxes", "loot", "suggestions", "items"];
+
+/** The key an object-shaped file keeps its boxes under: the first of LIST_KEYS that holds a list. */
+const listKey = (raw: unknown): string | undefined =>
+  raw && typeof raw === "object" && !Array.isArray(raw) ? LIST_KEYS.find((k) => Array.isArray((raw as Record<string, unknown>)[k])) : undefined;
+
+/** The entries of Gestalt's file, whatever shape it took: a bare list, or an object holding one. */
+function entriesOf(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  const key = listKey(raw);
+  return key ? ((raw as Record<string, unknown>)[key] as unknown[]) : [];
+}
+
+/** The names a box says it is about, as Gestalt wrote them, under any of the field names it has used. */
+function askedNames(o: Record<string, unknown>): string[] {
+  const aboutRaw = o.about ?? o.crawlers ?? o.people ?? o.names ?? o.crawler ?? o.person;
+  return (Array.isArray(aboutRaw) ? aboutRaw : typeof aboutRaw === "string" ? [aboutRaw] : []).filter((n): n is string => typeof n === "string" && !!n.trim());
+}
+
+const aboutAnyOf = (entry: unknown, names: readonly string[]) =>
+  !!entry && typeof entry === "object" && askedNames(entry as Record<string, unknown>).some((n) => names.some((x) => namesMatch(x, n)));
+
+/** How many boxes in Gestalt's file (read raw, any shape) name any of these people. */
+export function lootNaming(raw: unknown, names: readonly string[]): number {
+  return entriesOf(raw).filter((e) => aboutAnyOf(e, names)).length;
+}
+
+/**
+ * Remove (ADR 0013): Gestalt's file without the boxes that name these people (a box about two people goes whole). Gestalt's file is
+ * Gestalt's: this is the one write the app makes to it, and only when a box names one of them. Every other field and box is kept.
+ */
+export async function removeLootNaming(names: readonly string[]): Promise<void> {
+  if (lootNaming(await fetchLootRaw(), names) === 0) return;
+  return mutateJson<unknown>(LOOT_PATH, { boxes: [] }, (cur) => {
+    const keep = (xs: unknown[]) => xs.filter((e) => !aboutAnyOf(e, names));
+    if (Array.isArray(cur)) return keep(cur);
+    const key = listKey(cur);
+    return key ? { ...(cur as Record<string, unknown>), [key]: keep((cur as Record<string, unknown>)[key] as unknown[]) } : cur;
+  });
+}
+
 /** Gestalt's boxes, checked against the party. Newest first. */
 export function parseLoot(raw: unknown, people: Person[]): LootFile {
-  const list: unknown[] = Array.isArray(raw)
-    ? raw
-    : raw && typeof raw === "object"
-      ? (["boxes", "loot", "suggestions", "items"].map((k) => (raw as Record<string, unknown>)[k]).find(Array.isArray) as unknown[] | undefined) ?? []
-      : [];
+  const list = entriesOf(raw);
   const names = new Map(people.map((p) => [nameKey(p.name), p.name]));
   const seen = new Set<string>();
   const boxes: { box: LootBox; order: number }[] = [];
@@ -183,8 +222,7 @@ export function parseLoot(raw: unknown, people: Person[]): LootFile {
     const kindRaw = typeof o.kind === "string" ? o.kind.trim().toLowerCase() : typeof o.type === "string" ? o.type.trim().toLowerCase() : "";
     const kind: LootKind = KIND_ALIASES[kindRaw] ?? "insight";
 
-    const aboutRaw = o.about ?? o.crawlers ?? o.people ?? o.names ?? o.crawler ?? o.person;
-    const asked = (Array.isArray(aboutRaw) ? aboutRaw : typeof aboutRaw === "string" ? [aboutRaw] : []).filter((n): n is string => typeof n === "string" && !!n.trim());
+    const asked = askedNames(o);
     const partyWide = asked.length === 0 || asked.some((n) => PARTY_WORDS.has(n.trim().toLowerCase()));
     const about = partyWide ? [] : [...new Set(asked.map((n) => names.get(nameKey(n))).filter((n): n is string => !!n))];
     // Boxes about people who aren't in the party (any more) stay out.
