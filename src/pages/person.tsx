@@ -509,7 +509,7 @@ function AimIt({
               </p>
             )}
             <p className="text-xl font-bold tracking-tight">{plan.goal}</p>
-            {isCampaignQuest(plan.goal) && (
+            {isCampaignQuest(plan.goal, plan.approach) && (
               <button
                 type="button"
                 data-pdf-exclude

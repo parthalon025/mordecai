@@ -8,7 +8,7 @@ import {
 } from "@/lib/leadership";
 import { PRACTICES, naturalPractices, partyPractices, practiceFits, practiceWithThemes } from "@/lib/practices";
 import { circlesOfImpact } from "@/lib/company-model";
-import { PATHS, PATH_NOTE, campaign, campaignQuest, circleGap, circleName, circleTally, pathMoves, pathName, type CircleId, type PathId } from "@/lib/paths";
+import { PATHS, PATH_NOTE, campaign, campaignQuest, isCampaignQuest, circleGap, circleName, circleTally, pathMoves, pathName, type CircleId, type PathId } from "@/lib/paths";
 import { briefing, knowledgeOf } from "@/lib/knowledge";
 import { weight } from "@/lib/playbook";
 import { dominantDomains } from "@/lib/theme-parse";
@@ -153,6 +153,7 @@ for (let trial = 0; trial < 120; trial++) {
       scan(fl.map((f) => [f.days, f.title, f.steps]), `campaign[${n}]`);
       const q = campaignQuest(p, path.id);
       scan([q.goal, ...q.approach.split("\n").filter(Boolean)], `quest[${n}]`);
+      ok(isCampaignQuest(q.goal, q.approach) && isCampaignQuest("90-day expedition: A path a gone Skin renamed", q.approach), `a campaign's quest is known as one, by its approach too when a gone Skin renamed the path (#45) (${n})`);
       ok(new Set(fl.flatMap((f) => f.steps)).size === fl.flatMap((f) => f.steps).length, `campaign never repeats a step (${n})`);
       ok(q.goal.includes(path.game) && (q.leadTheme === "" || p.themes.some((t) => t.theme === q.leadTheme)), `campaign quest is real (${n})`);
     }

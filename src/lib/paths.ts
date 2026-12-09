@@ -248,13 +248,24 @@ export function campaignName(opts: { many?: boolean } = {}, skin: Skin = activeS
  * True when a quest was started from a path's 90-day campaign, in any Skin it may have been saved in: a
  * built-in one, any of the company file's own (not only the one in use), the one in use, or one the app no
  * longer knows (removed from the company file, or left out after an app update). campaignQuest names it
- * "90-day <campaign word>: <path name>", and path names don't change with the Skin, so that shape is enough.
+ * "90-day <campaign word>: <path name>". For a Skin the app no longer knows, that shape counts when the path
+ * name is one a known Skin gives, or when the approach still opens on the campaign's first floor (a company
+ * Skin can rename the paths, but the floors' headings never follow the Skin).
  */
-export function isCampaignQuest(goal: string): boolean {
-  if ([activeSkin(), ...knownSkins()].some((skin) => goal.startsWith(`${campaignName({}, skin)}:`))) return true;
+export function isCampaignQuest(goal: string, approach = ""): boolean {
+  const skins = [activeSkin(), ...knownSkins()];
+  if (skins.some((skin) => goal.startsWith(`${campaignName({}, skin)}:`))) return true;
   const m = /^90-day [^:\n]+: (.+)$/.exec(goal);
-  return !!m && PATHS.some((p) => pathName(p) === m[1]);
+  if (!m) return false;
+  const names = skins.flatMap((skin) => PATH_IDS.map((id) => pairName(skin.labels.paths[id].game, skin.labels.paths[id].plain)));
+  return names.includes(m[1]!) || approach.startsWith(FIRST_FLOOR);
 }
+
+const PATH_IDS: readonly PathId[] = ["specialist", "lead", "guide", "crossroads"];
+
+/** A floor's heading in a campaign quest's approach. It never follows the Skin, so isCampaignQuest can read it. */
+const floorHeading = (f: Floor) => `Floor ${f.floor} · ${f.days} · `;
+const FIRST_FLOOR = "Floor 1 · Days 1–30 · ";
 
 /** A quest draft from a campaign: agree it with them before saving. */
 export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme: string; approach: string } {
@@ -265,7 +276,7 @@ export function campaignQuest(p: Person, id: PathId): { goal: string; leadTheme:
     goal: `${campaignName()}: ${pathName(path)}`,
     leadTheme: start?.themes[0] ?? top,
     approach: campaign(p, id)
-      .map((f) => `Floor ${f.floor} · ${f.days} · ${f.title}\n${f.steps.map((s) => `- ${s}`).join("\n")}`)
+      .map((f) => `${floorHeading(f)}${f.title}\n${f.steps.map((s) => `- ${s}`).join("\n")}`)
       .join("\n\n"),
   };
 }
