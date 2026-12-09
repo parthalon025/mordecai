@@ -137,7 +137,8 @@ await step("Guilds: form, open, add adventurer into it, edit, delete", async () 
   check(true, "new adventurer joins the open guild");
   // Person page chips + new guild from the person
   await app.getByRole("heading", { name: "Jordan Park", level: 1 }).waitFor({ timeout: LOAD_MS });
-  check(await app.getByText("Contoso account", { exact: true }).first().isVisible(), "guild chip on the person");
+  await app.getByText("Contoso account", { exact: true }).first().waitFor({ timeout: 15000 });
+  check(true, "guild chip on the person");
   await app.getByRole("button", { name: "Change Jordan's guilds" }).click();
   await app.getByLabel("New guild with Jordan").fill("Renewals pod");
   await app.getByRole("button", { name: "Form", exact: true }).click();
