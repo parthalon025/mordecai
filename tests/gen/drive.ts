@@ -4,7 +4,7 @@ import { fetchPlans, savePlan, emptyPlan } from "@/lib/development";
 import { fetchGuilds, createGuild, setGuildMember, deleteGuild, GUILDS_PATH } from "@/lib/guilds";
 import { fetchSessions, saveSession, patchSession, deleteSessions, writeTotals, fetchTotals, SESSIONS_PATH } from "@/lib/boss-store";
 import { fetchRoster, ROSTER_PATH } from "@/lib/roster";
-import { upsertProfile, recordPairing, removeProfile } from "@/lib/roster-write";
+import { upsertProfile, recordPairing, removeProfile, updateAlliance } from "@/lib/roster-write";
 import { syncRulebook } from "@/lib/rulebook-sync";
 import { RULEBOOK_PATH } from "@/lib/rulebook";
 import { runOnSkin } from "@/lib/skin";
@@ -113,6 +113,20 @@ const quiet = () => { const e = console.error, w = console.warn; console.error =
   ok(raw.schemaVersion === 1 && /Z$/.test(raw.lastUpdatedUtc), "roster keeps Gestalt's header fields");
   ok(raw.people.length === 1 && raw.pairingHistory.length === 1, "removing a profile keeps its pairings");
   ok((await fetchRoster()).people[0]?.name === "José García", "roster round-trips");
+  // Gestalt shares the roster (ADR 0001): an edit merges, and alliances never touch people.
+  {
+    const r = JSON.parse(d.files.get(ROSTER_PATH)!);
+    r.people[0].gestaltNote = { keep: "me" };
+    d.files.set(ROSTER_PATH, JSON.stringify(r));
+    await upsertProfile("josé garcía", themes, ["Influencing"], "2026-11-01");
+    const after = JSON.parse(d.files.get(ROSTER_PATH)!);
+    ok(after.people.length === 1 && after.people[0].gestaltNote?.keep === "me", "editing a profile keeps fields the app didn't set");
+    ok(after.people[0].sharedWithConsent === "2026-11-01" && after.people[0].dominantDomain === "Influencing", "editing a profile updates the fields it sets");
+    const peopleBefore = JSON.stringify(after.people);
+    await recordPairing("José García", "Ola", "2026-11-02");
+    await updateAlliance({ names: ["José García", "Ola"], date: "2026-11-02" }, { status: "ended", endedOn: "2026-11-03" });
+    ok(JSON.stringify(JSON.parse(d.files.get(ROSTER_PATH)!).people) === peopleBefore, "recording or updating an Alliance leaves every person entry unchanged");
+  }
   // Only a 404 status means "no roster yet" for the roster files.
   d.failures.set(ROSTER_PATH, { status: 400, message: "not found-ish" });
   const restore = quiet();
