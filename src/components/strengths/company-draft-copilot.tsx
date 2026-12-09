@@ -1,9 +1,10 @@
 import { useId, useState } from "react";
 import { ClipboardCopy, ClipboardPaste } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { copyOrSave, MAX_PASTE } from "@/components/boss/copilot-round-trip";
+import { MAX_PASTE } from "@/components/boss/copilot-round-trip";
 import type { CompanyFile } from "@/lib/company-model";
 import { fillCompanyFileBrief, readCompanyDraft } from "@/lib/copilot-briefs";
 
@@ -26,8 +27,6 @@ export function CompanyDraftCopilot({ onDraft }: { onDraft: (draft: CompanyFile)
   const [problems, setProblems] = useState<string[]>([]);
   const [status, setStatus] = useState("");
   const tooLong = paste.length > MAX_PASTE;
-
-  const copyBrief = async () => setStatus(await copyOrSave(fillCompanyFileBrief(documents), "The Copilot brief", "copilot-brief-draft-company-file.txt"));
 
   const check = async () => {
     if (!paste.trim() || tooLong) return;
@@ -59,9 +58,17 @@ export function CompanyDraftCopilot({ onDraft }: { onDraft: (draft: CompanyFile)
             Paste the text of your company's own leadership documents: its principles, the practices behind them, and any performance conversation, support program or values. The
             brief carries this text and the company file format, nothing else.
           </p>
-          <Button type="button" size="sm" onClick={() => void copyBrief()} disabled={!documents.trim()}>
+          <CopyButton
+            size="sm"
+            text={() => fillCompanyFileBrief(documents)}
+            what="The Copilot brief"
+            hint="Paste it into Copilot."
+            file="copilot-brief-draft-company-file.txt"
+            onOutcome={(_outcome, text) => setStatus(text)}
+            disabled={!documents.trim()}
+          >
             <ClipboardCopy aria-hidden="true" className="size-4" /> Copy for Copilot
-          </Button>
+          </CopyButton>
         </div>
         <div className="min-w-0 space-y-2">
           <Label htmlFor={`${ids}-paste`}>Paste Copilot's draft</Label>

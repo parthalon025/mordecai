@@ -16,7 +16,7 @@ export const covers = [
 const ROOMS = "/Team Strengths Tracker/boss-rooms.json";
 
 async function openRaid(open, viewport) {
-  const r = await open("?boss=1&route=" + encodeURIComponent("tactics?tab=boss"), viewport ? { viewport } : {});
+  const r = await open("?clipAllow=1&boss=1&route=" + encodeURIComponent("tactics?tab=boss"), viewport ? { viewport } : {});
   const { app } = r;
   const lib = app.getByRole("button", { name: /Room library/ }).first();
   await lib.waitFor({ timeout: 45000 });
@@ -29,7 +29,7 @@ async function openRaid(open, viewport) {
   return r;
 }
 
-/** Captures clipboard writes in every frame (the host may block the real clipboard). */
+/** Captures clipboard writes in every frame. Specs open with ?clipAllow=1, so the host delegates the clipboard and the app uses the async write this catches (the real clipboard and the fallbacks are tests/e2e/specs/copy-buttons.mjs). */
 async function catchClipboard(page) {
   for (const f of page.frames()) {
     await f.evaluate(() => {
@@ -50,7 +50,7 @@ const ex = JSON.parse(fs.readFileSync(path.join(APP, "docs/specs/examples/exampl
 const company = JSON.parse(fs.readFileSync(path.join(APP, "tests/fixtures/company/test-company.company.json"), "utf8"));
 
 await step("Copilot round trip: draft the company file from our documents, review it in the company file screen, save", async () => {
-  const { app, page, ctx } = await open("?variant=raw&route=company");
+  const { app, page, ctx } = await open("?clipAllow=1&variant=raw&route=company");
   await app.getByRole("heading", { name: "Company file", level: 1 }).waitFor({ timeout: LOAD_MS });
   await app.getByText("Draft with Copilot").click();
   await catchClipboard(page);

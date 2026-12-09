@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CheckCircle2, ClipboardCopy, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -58,19 +59,9 @@ export function ListSetup() {
           {/* wording-ok: the list's name, which the check looks for */}
           On a SharePoint site you own, create a list named "Loadouts" with these columns: {LIST_COLUMNS.first}, {LIST_COLUMNS.second} and {LIST_COLUMNS.third} (Choice, required, with the 34 options like "{themeLabel(ALL_THEMES[0])}"), {LIST_COLUMNS.why} (single line of text, required), {LIST_COLUMNS.want} (number 1–5), {LIST_COLUMNS.most} and {LIST_COLUMNS.least} (Choice: A, B, C, D). Optional: {LIST_OPTIONAL.next} (Choice: the four domains), {LIST_OPTIONAL.sure} (number 1–5), {LIST_OPTIONAL.useful} (Choice, the 34 options) and {LIST_OPTIONAL.change} (single line of text).
           <div>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="mt-1"
-              onClick={() => {
-                void navigator.clipboard
-                  .writeText(OPTIONS_TEXT)
-                  .then(() => toast.success("The 34 options copied."))
-                  .catch(() => toast.error("Couldn't copy. Select the options and copy them instead."));
-              }}
-            >
+            <CopyButton size="sm" variant="ghost" className="mt-1" text={OPTIONS_TEXT} what="The 34 options">
               <ClipboardCopy aria-hidden="true" className="size-4" /> Copy the 34 options
-            </Button>
+            </CopyButton>
           </div>
         </li>
         <li>Turn on "see only your own items" for reading and editing (List settings → Advanced settings).</li>

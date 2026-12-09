@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from "react";
 
 import { ChartTableContext } from "@/components/dashboard/chart-hooks";
 import { Button } from "@/components/ui/button";
+import { saveBlob } from "@/lib/save-file";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -132,22 +133,9 @@ export function ChartTableProvider({
   );
 }
 
-function download(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName;
-  link.style.display = "none";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  // FileSaver's interval: a slow device may not have read a large blob after 1s.
-  setTimeout(() => URL.revokeObjectURL(url), 40_000);
-}
-
 function downloadCsv(table: ChartTable, title: string) {
   // The byte-order mark makes Excel read the file as UTF-8.
-  download(
+  saveBlob(
     new Blob(["\uFEFF", tableToCsv(table)], { type: "text/csv;charset=utf-8" }),
     exportFileName(title, "csv"),
   );
@@ -164,7 +152,7 @@ async function downloadPng(card: HTMLElement, title: string) {
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, "image/png"),
   );
-  if (blob) download(blob, exportFileName(title, "png"));
+  if (blob) saveBlob(blob, exportFileName(title, "png"));
 }
 
 export function ChartExportMenu({

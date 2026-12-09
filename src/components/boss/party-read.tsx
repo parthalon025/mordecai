@@ -1,12 +1,13 @@
 import { useId, useMemo, useState } from "react";
 import { Anchor, ClipboardCopy, ClipboardPaste, FileJson, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/copy-button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { HiddenPlaceholder, usePresentingOn } from "@/components/strengths/private";
-import { copyOrSave, download, MAX_PASTE } from "@/components/boss/copilot-round-trip";
+import { MAX_PASTE } from "@/components/boss/copilot-round-trip";
 import { useBossChanges, useBossSessions, useBossSettings, useGroupContext } from "@/hooks/use-boss";
 import { CATEGORY_IDS, CATEGORY_LABEL } from "@/lib/boss-content";
 import { blankRoom } from "@/lib/boss-room";
@@ -15,6 +16,7 @@ import { fillNextBrief } from "@/lib/copilot-briefs";
 import { nextTarget, partyRead } from "@/lib/party-read";
 import { importRaid, roomFromTree } from "@/lib/raid-tree";
 import { saveImportedRaid } from "@/lib/raid-store";
+import { saveTextFile } from "@/lib/save-file";
 import { labelWord, midWord } from "@/lib/skin";
 
 // The feedback loop for one played Session (ADR 0008): the totals-only Party
@@ -51,12 +53,10 @@ export function PartyReadPanel({ s }: { s: Session }) {
 
   const exportRead = () => {
     if (!p) return;
-    download(JSON.stringify(p, null, 2) + "\n", `party-read-${p.session.date}.json`);
+    saveTextFile(JSON.stringify(p, null, 2) + "\n", `party-read-${p.session.date}.json`);
     // wording-ok: party-read-<date>.json is the saved file name
     setStatus(`${labelWord("partyRead")} saved as party-read-${p.session.date}.json. Totals only.`);
   };
-
-  const copyBrief = async () => p && setStatus(await copyOrSave(fillNextBrief(p, category), `The ${midWord("nextVignette")} brief`, "copilot-brief-next-vignette.txt"));
 
   const importDraft = async () => {
     if (!paste.trim() || tooLong) return;
@@ -128,9 +128,17 @@ export function PartyReadPanel({ s }: { s: Session }) {
                 ))}
               </NativeSelect>
             </div>
-            <Button type="button" size="sm" onClick={() => void copyBrief()} disabled={p.history.anchorDue}>
+            <CopyButton
+              size="sm"
+              text={() => fillNextBrief(p, category)}
+              what={`The ${midWord("nextVignette")} brief`}
+              hint="Paste it into Copilot."
+              file="copilot-brief-next-vignette.txt"
+              onOutcome={(_outcome, text) => setStatus(text)}
+              disabled={p.history.anchorDue}
+            >
               <ClipboardCopy aria-hidden="true" className="size-4" /> Draft {midWord("nextVignette")}
-            </Button>
+            </CopyButton>
           </div>
           <div className="space-y-1">
             <Label htmlFor={`${ids}-paste`}>Paste the {midWord("nextVignette")}</Label>
