@@ -4,7 +4,7 @@ export const covers = [
   "src/lib/roster-write.ts",
 ];
 
-export async function steps({ step, check, open, partyReady, state, LOAD_MS }) {
+export async function steps({ step, check, open, partyReady, state, waitFor, LOAD_MS }) {
 await step("Agent skills in the app: add, record pairing, remove", async () => {
   const r = await open("?variant=raw");
   const { app, page } = r;
@@ -33,7 +33,8 @@ await step("Agent skills in the app: add, record pairing, remove", async () => {
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Alliances" }).click();
   await app.getByRole("heading", { name: "Alliances", level: 1 }).waitFor({ timeout: LOAD_MS });
   await app.getByRole("button", { name: "Form alliance" }).first().click();
-  await app.getByText("Alliance formed").waitFor({ timeout: 15000 });
+  // Wait on the saved roster, not the toast: a toast can come and go before a loaded runner looks for it.
+  await waitFor(page, (x) => (JSON.parse(x.files["/Team Strengths Tracker/roster.json"] || "{}").pairingHistory || []).length === 2, "pairing saved", LOAD_MS);
   s = await state(page);
   roster = JSON.parse(s.files["/Team Strengths Tracker/roster.json"]);
   const last = roster.pairingHistory[roster.pairingHistory.length - 1];
