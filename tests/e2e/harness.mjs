@@ -284,7 +284,7 @@ const spKeyIn = (url) => [...spFiles.keys()].find((k) => { const [site, file] = 
 if (params.get("seedLastGood")) put("/Team Strengths Tracker/company-file.json", ${embed(MICROSOFT_COMPANY_FILE)});
 // Returning manager by default, already pointed to Microsoft's company file; ?firstRun=1 starts with no
 // settings file, ?beforeCompany=1 with settings from before company files (no location).
-if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.9.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
+if (!params.get("firstRun")) put("/Team Strengths Tracker/team-settings.json", JSON.stringify({ introCompleted: "2026-10-01", ...(params.get("beforeCompany") ? {} : { company: LOC.microsoft }), ...(params.get("whatsNew") ? {} : params.get("legacy") ? { seenRelease: "2026-10-deeper" } : { seenVersion: "1.10.0" }), ...(params.get("reach") ? { reach: params.get("reach") } : {}), ...(params.get("skin") ? { skin: params.get("skin") } : {}), ...(params.get("deep") ? { connectDate: DAY(20), lastConnectDate: DAY(-150) } : {}), ...(params.get("boss") ? { boss: { source: BOSS_SOURCE, templateLink: "", role: "customer-success", shared: null, thresholds: {} } } : {}) }));
 // open(query, { files: { path: text } }) replaces OneDrive files before the app loads (a settings file from an earlier session).
 for (const [k, v] of Object.entries(window.__e2eFiles || {})) put(k, v);
 if (params.get("deep")) {
@@ -311,7 +311,7 @@ const NO_REPORTS = params.get("noReports") === "1";
 const ORG = params.get("org") === "1";
 const v1 = (u) => ({ Id: u.id, DisplayName: u.displayName, GivenName: u.givenName, Mail: u.mail, JobTitle: u.jobTitle, Department: u.department });
 // version counts state changes, so the harness waits for the next one instead of polling.
-const S = window.__e2e = { version: 0, calls: [], emails: [], agent: [], fail: { roster: params.get("failRoster") === "1", forms: false }, put: (p, c) => { const f = put(p, c); S.version++; return f; }, files, spFiles, taylor: ${embed(TAYLOR)} };
+const S = window.__e2e = { version: 0, calls: [], emails: [], agent: [], forwarded: [], fail: { roster: params.get("failRoster") === "1", forms: false }, put: (p, c) => { const f = put(p, c); S.version++; return f; }, files, spFiles, taylor: ${embed(TAYLOR)} };
 const json = (status, body, type) => ({ status, headers: { "content-type": type || "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 function fileResponse(content) {
   if (VARIANT === "envelope") return json(200, { "$content-type": "application/octet-stream", "$content": enc(content) });
@@ -476,6 +476,8 @@ const frame = document.getElementById("app");
 window.addEventListener("message", (e) => {
   if (e.source !== frame.contentWindow) return;
   const d = e.data;
+  // What src/lib/console-capture.ts forwards to the host (console.log/warn/error, uncaught errors).
+  if (d && d.type === "console") { S.forwarded.push(d.level + " " + d.message); return; }
   if (d && d.type === "managed-host:sdk-port" && e.ports.length === 1) {
     const port = e.ports[0];
     port.onmessage = (rpc) => {
@@ -498,8 +500,11 @@ export { HERE, APP, OUT };
 /** One budget for page-load waits (party ready, a page's h1). Checks keep their own timeouts. */
 export const LOAD_MS = Number(process.env.E2E_LOAD_MS || 45000);
 export const DISCLOSURE_IDS = ["this-week", "loot", "lead-this-week", "connect-season", "log", "lens", "notes", "recognize", "combos", "party-flex-map", "my-synergies", "my-tensions", "versions", "stack", "glossary", "loot-lead", "loot-grow", "loot-duel"];
-/** Console errors that come from simulated failures, not bugs. */
-export const EXPECTED_ERRORS = /simulated|forms outage|status of 500|status of 404|Failed to load resource|roster read failed|agent request failed|agent call failed|share email failed|send email failed|connector error|development plans read failed/;
+/**
+ * Console errors that come from simulated failures, not bugs. The last is the browser's own line when a content
+ * security policy refuses the new-version check (src/lib/update-check.ts); Chrome words it either way.
+ */
+export const EXPECTED_ERRORS = /simulated|forms outage|status of 500|status of 404|Failed to load resource|roster read failed|agent request failed|agent call failed|share email failed|send email failed|connector error|development plans read failed|(Fetch API cannot load |Refused to connect to ')https:\/\/api\.github\.com\//;
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const PARTY_OVERVIEW = new RegExp(`^(${SKINS.map((s) => escape(s.words.party.one)).join("|")}) overview$`);
@@ -516,7 +521,7 @@ export async function go(app, label) {
 export const navLabels = async (app) =>
   (await app.getByRole("navigation", { name: "Main" }).getByRole("link").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") || ""))).map((l) => l.replace(/, new features$/, ""));
 /** Snapshot of the page's mocked connectors (window.__e2e). */
-export const state = (page) => page.evaluate(() => ({ version: window.__e2e.version, events: window.__e2e.events || [], calls: window.__e2e.calls, emails: window.__e2e.emails, agent: window.__e2e.agent, files: Object.fromEntries([...window.__e2e.files.entries()].map(([k, v]) => [k, v.content])), sharePoint: Object.fromEntries(window.__e2e.spFiles) }));
+export const state = (page) => page.evaluate(() => ({ version: window.__e2e.version, events: window.__e2e.events || [], calls: window.__e2e.calls, emails: window.__e2e.emails, agent: window.__e2e.agent, forwarded: window.__e2e.forwarded, files: Object.fromEntries([...window.__e2e.files.entries()].map(([k, v]) => [k, v.content])), sharePoint: Object.fromEntries(window.__e2e.spFiles) }));
 /** Waits until pred(state) holds, re-checking on each change to the mocks (window.__e2e.version), not on a timer. */
 export const waitFor = async (page, pred, what, ms = 60000) => {
   const end = Date.now() + ms;
@@ -613,6 +618,33 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
     if (opts.sharePoint) await ctx.addInitScript((files) => { window.__e2eSharePoint = files; }, opts.sharePoint);
     // OneDrive files seeded before the app loads ({ path: text }), replacing the default seed (a settings file saved earlier).
     if (opts.files) await ctx.addInitScript((files) => { window.__e2eFiles = files; }, opts.files);
+    // GitHub's latest-release read (src/lib/update-check.ts) never leaves the test browser. A stand-in answers with
+    // an old tag, so no notice shows, unless opts.latestRelease names one; a spec can change github.tag between
+    // loads and read github.requests. It answers inside the page, not with a route: any route makes Playwright
+    // intercept every request of the context and turn its cache off.
+    const github = { tag: opts.latestRelease ?? "v0.0.1", requests: 0 };
+    const answer = () => { github.requests++; return JSON.stringify({ tag_name: github.tag }); };
+    if (!opts.csp) {
+      await ctx.exposeBinding("__e2eLatestRelease", answer);
+      await ctx.addInitScript(() => {
+        const real = window.fetch.bind(window);
+        window.fetch = (input, init) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (!url.startsWith("https://api.github.com/")) return real(input, init);
+          return window.__e2eLatestRelease().then((body) => new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+        };
+      });
+    } else {
+      // opts.csp serves the app's page with that Content Security Policy (Copilot Managed Runtime's default is
+      // "connect-src 'self'"). The app's real request goes out, so the browser itself refuses it; the route counts
+      // any request that gets past the policy.
+      await ctx.route("https://api.github.com/**", (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: answer() }));
+      await ctx.route((u) => u.href.startsWith(appUrl.href), async (route, req) => {
+        if (req.resourceType() !== "document") return route.fallback();
+        const res = await route.fetch();
+        return route.fulfill({ response: res, headers: { ...res.headers(), "content-security-policy": opts.csp } });
+      });
+    }
     const page = await ctx.newPage();
     page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`[${current}] ${m.text().slice(0, 300)}`); });
     page.on("pageerror", (e) => consoleErrors.push(`[${current}] pageerror ${String(e).slice(0, 300)}`));
@@ -620,7 +652,7 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
     const q = skin === START_SKIN.id ? query : query.startsWith("?") ? `?skin=${skin}&${query.slice(1)}` : `?skin=${skin}${query}`;
     await page.goto(`http://localhost:${h.port}/${q}`);
     const app = page.frameLocator("#app");
-    return { ctx, page, app };
+    return { ctx, page, app, github };
   }
   async function step(name, fn) {
     if (skin !== START_SKIN.id) name = `${name} (${SKINS.find((s) => s.id === skin)?.name ?? skin})`;

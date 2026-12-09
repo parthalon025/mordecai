@@ -10,7 +10,8 @@ stays in their own OneDrive.
 
 ## Before you start
 
-**Ask your IT admin to confirm these three things.** You can't change them yourself.
+**Ask your IT admin to confirm these three things, and the optional fourth.** You can't change them
+yourself.
 
 1. **Copilot Managed Runtime is turned on for your organization.** Your organization's Microsoft 365
    needs it before any app like this can be published.
@@ -20,6 +21,15 @@ stays in their own OneDrive.
    "blocked by your organization's policy" banner that names it.
 3. **Which environment to use.** Leave this out to use your own developer environment; you need the
    environment's ID only if IT wants the app somewhere else.
+4. **Optional: Mordecai may check GitHub for a new version.** Ask IT to add `https://api.github.com`
+   to the allowed `connect-src` addresses in the content security policy for Copilot Managed Runtime
+   apps in your environment (Microsoft 365 admin center: **Apps** > **Settings** > **Environment
+   groups**, then the group's **Content security policy** rule). Mordecai then looks for a newer
+   release at most once a day and, when there is one, shows a line at the top of the app that says so.
+   Without it Mordecai works the same, but can't show that "new version" line; the weekly check on
+   your computer still tells you (see [Updating](#updating-to-a-newer-version)). By default the policy
+   lets an app reach only its own address: see Microsoft's
+   [Configure Content Security Policy for Microsoft Copilot Managed Runtime apps](https://learn.microsoft.com/en-us/copilot/managed-runtime/developer/apps/content-security-policy).
 
 **You need:**
 
@@ -295,6 +305,12 @@ To stop the weekly check:
 | Open **Task Scheduler**, find **Mordecai update check**, and choose **Disable** or **Delete**. | In Terminal: `launchctl bootout gui/$(id -u)/com.mordecai.update-check` then `rm ~/Library/LaunchAgents/com.mordecai.update-check.plist` |
 
 Uninstalling Mordecai removes the weekly check too (see [Uninstalling](#uninstalling-mordecai)).
+
+**In the app.** If IT allowed the optional fourth item in [Before you start](#before-you-start), the
+app itself checks GitHub at most once a day. When a newer release is out, a line at the top of every
+page names it, links to its release notes and says that whoever set up Mordecai can update it with the
+**Update Mordecai** icon. Everyone who opens the app sees it, because the app can't tell who published
+it. Anyone can dismiss it; it comes back for the next version. It stays hidden in Presenting mode.
 
 **Without the icon.** The one-file installer does the same thing: run it again and it updates the
 copy it installed before. If you installed from the ZIP and have no icon, download the

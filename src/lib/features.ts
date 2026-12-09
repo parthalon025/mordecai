@@ -154,7 +154,11 @@ const FEATURE_TEXT: Feature[] = [
     page: "Footer",
     path: "(bottom of every page)",
     what: "The app's version number, What's new, the {handbook}, the company file and the creator.",
-    parts: ["What's new opens by itself after an update and lists every release since the version you last used.", "Pages with new features carry a New tag in the navigation for two weeks after an update."],
+    parts: [
+      "What's new opens by itself after an update and lists every release since the version you last used.",
+      "Pages with new features carry a New tag in the navigation for two weeks after an update.",
+      "When a newer version is out, a line at the top of every page says so, links to its release notes and tells whoever set up {product} to update it; dismissed, it stays away until the next version, and it never shows in Presenting mode. {product} looks at most once a day, only where the organization lets it reach GitHub.",
+    ],
   },
   {
     page: "Company file",

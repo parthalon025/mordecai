@@ -56,9 +56,14 @@ ok(
   `1.8.0 items as shipped (got ${v180.items.map((i) => i.title).join("; ")})`,
 );
 // 1.9.0: each Skin names the app its own way; Plain's name is Leader's Playbook.
-ok(APP_VERSION === "1.9.0" && RELEASES[0].name === "Plain's own name" && RELEASES[1] === v180, `release 1.9.0 is the newest (got ${APP_VERSION})`);
-ok(RELEASES[0].items.length === 1 && RELEASES[0].items[0]!.title === "A name for each Skin" && RELEASES[0].items[0]!.to === "/handbook", "1.9.0 items: a name for each Skin");
-ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.9.0 wording");
+const v190 = RELEASES.find((r) => r.version === "1.9.0")!;
+ok(v190.name === "Plain's own name" && RELEASES[RELEASES.indexOf(v190) + 1] === v180, "release 1.9.0");
+ok(v190.items.length === 1 && v190.items[0]!.title === "A name for each Skin" && v190.items[0]!.to === "/handbook", "1.9.0 items: a name for each Skin");
+ok(!v190.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.9.0 wording");
+// 1.10.0: a line at the top of every page says when a newer version is out.
+ok(APP_VERSION === "1.10.0" && RELEASES[0].version === "1.10.0" && RELEASES[0].name === "New version notice" && RELEASES[1] === v190, `release 1.10.0 is the newest (got ${APP_VERSION})`);
+ok(RELEASES[0].items.length === 1 && RELEASES[0].items[0]!.title === "New version notice" && RELEASES[0].items[0]!.to === "/", "1.10.0 items: the new version notice, on every page");
+ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.10.0 wording");
 ok(bySkin({ dungeon: ["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"], plain: ["Wargame tree", "Anchor scenario", "Branches not taken", "Focus mode", "Speaking order"] }).every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
 const bossTerms = bySkin({
   dungeon: ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"],

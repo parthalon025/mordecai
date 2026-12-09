@@ -19,7 +19,8 @@ if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) {
 // versions.ts fills its text from the Skin and the company file in use, so it runs bundled, as the
 // logic suites do (tests/gen/run.sh), rather than read as text.
 const entry = `
-import { PLAIN, onSkin } from "@/lib/skin";
+import { onSkin } from "@/lib/skin";
+import { PLAIN } from "@/lib/skins";
 import { RELEASES } from "@/lib/versions";
 export const release = onSkin(PLAIN, () => {
   const r = RELEASES.find((x) => x.version === ${JSON.stringify(version)});

@@ -14,7 +14,7 @@ import { GuildScopeBar } from "@/components/strengths/guild-scope";
 import { FunBanners } from "@/components/strengths/easter-eggs";
 import { useLogoQuips, useSecretCode } from "@/hooks/use-fun";
 import { SiteFooter } from "@/components/strengths/site-footer";
-import { WhatsNew } from "@/components/strengths/whats-new";
+import { UpdateNotice, WhatsNew } from "@/components/strengths/whats-new";
 import { GuildBackdrop } from "@/components/strengths/guild-badge";
 import { useScope, useTerms } from "@/hooks/use-guilds";
 import { useMe } from "@/hooks/use-directory";
@@ -174,6 +174,7 @@ function Shell() {
       </div>
       <main className="relative flex flex-1 flex-col">
         {guild && <GuildBackdrop badge={guild.badge} />}
+        <UpdateNotice />
 
         {/* A plain CSS fade on page change (cheaper than a JS animation; respects reduced motion). */}
         <div
