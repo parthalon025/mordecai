@@ -1,3 +1,4 @@
+import { nameKey } from "@/lib/names";
 import { mutateJson, readJson } from "@/lib/drive";
 import type { CircleId, PathId } from "@/lib/paths";
 
@@ -60,7 +61,7 @@ const LEVELS: ReadinessLevel[] = ["new", "struggling", "capable", "ready"];
 /** Any saved circle id is kept, even one the current Company model doesn't have, so a model change loses nothing. */
 const isCircle = (id: unknown): id is CircleId => typeof id === "string" && !!id.trim() && id.length <= 40;
 const PATH_OK: PathId[] = ["specialist", "lead", "guide", "crossroads"];
-const key = (name: string) => name.trim().toLowerCase();
+const key = nameKey;
 
 export function newId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -114,13 +115,31 @@ function normalizePerson(raw: unknown): PersonNotes {
 
 const withLog = (p: PersonNotes, entry: LogEntry): PersonNotes => ({ ...p, log: [entry, ...p.log].slice(0, LOG_MAX) });
 
-function normalize(raw: unknown): NotesFile {
+/** The newer of two dated single values; the first when the dates tie. */
+const newer = <T extends { date: string }>(a: T | null, b: T | null): T | null => (a && b ? (b.date > a.date ? b : a) : a ?? b);
+
+/** Two saved entries for one person (their keys differed only in spacing or case): every list keeps both, a single value keeps the newer. */
+const mergeNotes = (a: PersonNotes, b: PersonNotes): PersonNotes => ({
+  notes: [...a.notes, ...b.notes],
+  recognitions: [...a.recognitions, ...b.recognitions],
+  readiness: newer(a.readiness, b.readiness),
+  path: newer(a.path, b.path),
+  log: [...a.log, ...b.log].sort((x, y) => y.date.localeCompare(x.date)).slice(0, LOG_MAX),
+});
+
+/** Reads a saved file whole: every entry is re-keyed through nameKey, so a file saved under an older key (a double inner space) still finds its person. */
+export function normalizeNotes(raw: unknown): NotesFile {
   const o = raw as Partial<NotesFile> | null;
   if (!o || typeof o !== "object" || !o.people || typeof o.people !== "object") return EMPTY;
   const people: Record<string, PersonNotes> = {};
-  for (const [k, v] of Object.entries(o.people)) people[k] = normalizePerson(v);
+  for (const [k, v] of Object.entries(o.people)) {
+    const nk = key(k);
+    const p = normalizePerson(v);
+    people[nk] = nk in people ? mergeNotes(people[nk]!, p) : p;
+  }
   return { version: 1, people };
 }
+const normalize = normalizeNotes;
 
 export async function fetchNotes(): Promise<Record<string, PersonNotes>> {
   return normalize(await readJson<unknown>(NOTES_PATH, EMPTY)).people;

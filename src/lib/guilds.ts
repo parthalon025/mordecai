@@ -1,3 +1,4 @@
+import { namesMatch } from "@/lib/names";
 import { mutateJson, readJson } from "@/lib/drive";
 import { isPhotoId, isSafeBadgeImage } from "@/lib/badge-image";
 import { newId } from "@/lib/manager-notes";
@@ -104,10 +105,9 @@ function change(fn: (f: GuildsFile) => GuildsFile): Promise<void> {
   return mutateJson<unknown>(GUILDS_PATH, EMPTY, (cur) => fn(normalize(cur)));
 }
 
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 export function guildNameTaken(guilds: TagGuild[], name: string, exceptId?: string): boolean {
-  return guilds.some((g) => g.id !== exceptId && sameName(g.name, name));
+  return guilds.some((g) => g.id !== exceptId && namesMatch(g.name, name));
 }
 
 export function createGuild(name: string, members: string[], today: string, badge = DEFAULT_TAG_BADGE): Promise<string> {
@@ -131,7 +131,7 @@ export function setGuildMember(id: string, name: string, member: boolean): Promi
     guilds: f.guilds.map((g) =>
       g.id !== id
         ? g
-        : { ...g, members: member ? [...g.members.filter((m) => !sameName(m, name)), name] : g.members.filter((m) => !sameName(m, name)) },
+        : { ...g, members: member ? [...g.members.filter((m) => !namesMatch(m, name)), name] : g.members.filter((m) => !namesMatch(m, name)) },
     ),
   }));
 }
@@ -155,7 +155,7 @@ export function setOrgBadge(leadId: string, badge: string): Promise<void> {
 
 /** Drop a removed crawler from every tag guild. */
 export function removeFromAllGuilds(name: string): Promise<void> {
-  return change((f) => ({ ...f, guilds: f.guilds.map((g) => ({ ...g, members: g.members.filter((m) => !sameName(m, name)) })) }));
+  return change((f) => ({ ...f, guilds: f.guilds.map((g) => ({ ...g, members: g.members.filter((m) => !namesMatch(m, name)) })) }));
 }
 
 /* ---------- Resolved guilds (what the UI uses) ---------- */
@@ -221,7 +221,7 @@ export function tagGuilds(people: Person[], guilds: TagGuild[]): Guild[] {
     key: `tag:${g.id}`,
     kind: "tag" as const,
     name: g.name,
-    members: people.filter((p) => g.members.some((m) => sameName(m, p.name))).map((p) => p.name),
+    members: people.filter((p) => g.members.some((m) => namesMatch(m, p.name))).map((p) => p.name),
     stage: g.stage,
     badge: g.badge,
   }));

@@ -1,3 +1,4 @@
+import { namesMatch } from "@/lib/names";
 import type { DirectoryPerson, OrgMember, OrgTree, Resolution } from "@/lib/directory";
 import type { Person } from "@/lib/roster";
 import { fill } from "@/lib/skin";
@@ -94,7 +95,7 @@ export function myProfile(people: Person[], me: DirectoryPerson | undefined, res
   return people.find((p) => {
     const r = resolved.get(p.name);
     if (r?.status === "found") return r.person.id === me.id;
-    return p.name.trim().toLowerCase() === me.displayName.trim().toLowerCase();
+    return namesMatch(p.name, me.displayName);
   });
 }
 

@@ -230,6 +230,7 @@ function checkModel(c: Checker, m: Obj) {
 }
 
 /** A Skin's name as the picker shows it to a Manager: two that differ only in case or spaces look the same. */
+// name-ok: a Skin name as the picker shows it, not a person
 const asShown = (name: string) => name.trim().toLowerCase();
 
 /**

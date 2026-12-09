@@ -1,3 +1,4 @@
+import { nameKey, namesMatch } from "@/lib/names";
 import { isStatus404, mutateFile } from "@/lib/drive";
 import { ROSTER_PATH, parseJsonPayload, type Domain, type RankedTheme } from "@/lib/roster";
 import { fill } from "@/lib/skin";
@@ -12,7 +13,6 @@ interface RawRoster {
   [key: string]: unknown;
 }
 
-const same = (a: unknown, b: string) => typeof a === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 function mutate(change: (r: RawRoster) => RawRoster): Promise<void> {
   return mutateFile(
@@ -54,7 +54,7 @@ export function upsertProfile(
     sharedWithConsent: consentDate,
   };
   return mutate((r) => {
-    const i = r.people.findIndex((p) => same(p.name, name));
+    const i = r.people.findIndex((p) => namesMatch(p.name, name));
     const people = [...r.people];
     if (i >= 0) people[i] = { ...people[i], ...entry }; // merge: fields the app didn't set (Gestalt's) survive
     else people.push(entry);
@@ -64,7 +64,7 @@ export function upsertProfile(
 
 /** Remove one person's profile. Their past pairings stay as a record, as the agent does by default. */
 export function removeProfile(name: string): Promise<void> {
-  return mutate((r) => ({ ...r, people: r.people.filter((p) => !same(p.name, name)) }));
+  return mutate((r) => ({ ...r, people: r.people.filter((p) => !namesMatch(p.name, name)) }));
 }
 
 /** Record a formed alliance with today's date. */
@@ -79,7 +79,7 @@ export interface AllianceRef {
 
 const sameAlliance = (e: Record<string, unknown>, ref: AllianceRef) => {
   const names = Array.isArray(e.names) ? (e.names as unknown[]).filter((n): n is string => typeof n === "string") : [];
-  const key = (xs: string[]) => [...xs].map((x) => x.toLowerCase()).sort().join("|");
+  const key = (xs: string[]) => [...xs].map(nameKey).sort().join("|");
   return key(names) === key(ref.names) && (e.date ?? undefined) === (ref.date ?? undefined);
 };
 

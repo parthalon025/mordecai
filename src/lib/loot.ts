@@ -1,3 +1,4 @@
+import { nameKey } from "@/lib/names";
 import { fromModel } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
@@ -164,7 +165,7 @@ export function parseLoot(raw: unknown, people: Person[]): LootFile {
     : raw && typeof raw === "object"
       ? (["boxes", "loot", "suggestions", "items"].map((k) => (raw as Record<string, unknown>)[k]).find(Array.isArray) as unknown[] | undefined) ?? []
       : [];
-  const names = new Map(people.map((p) => [p.name.trim().toLowerCase(), p.name]));
+  const names = new Map(people.map((p) => [nameKey(p.name), p.name]));
   const seen = new Set<string>();
   const boxes: { box: LootBox; order: number }[] = [];
   let skipped = 0;
@@ -185,7 +186,7 @@ export function parseLoot(raw: unknown, people: Person[]): LootFile {
     const aboutRaw = o.about ?? o.crawlers ?? o.people ?? o.names ?? o.crawler ?? o.person;
     const asked = (Array.isArray(aboutRaw) ? aboutRaw : typeof aboutRaw === "string" ? [aboutRaw] : []).filter((n): n is string => typeof n === "string" && !!n.trim());
     const partyWide = asked.length === 0 || asked.some((n) => PARTY_WORDS.has(n.trim().toLowerCase()));
-    const about = partyWide ? [] : [...new Set(asked.map((n) => names.get(n.trim().toLowerCase())).filter((n): n is string => !!n))];
+    const about = partyWide ? [] : [...new Set(asked.map((n) => names.get(nameKey(n))).filter((n): n is string => !!n))];
     // Boxes about people who aren't in the party (any more) stay out.
     if (!partyWide && about.length === 0) {
       skipped++;

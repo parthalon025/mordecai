@@ -3,6 +3,7 @@ import { ClassTag } from "@/components/strengths/easter-eggs";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowRight, Network, Pencil, Plus, Signpost, Trash2 } from "lucide-react";
+import { namesMatch } from "@/lib/names";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -259,12 +260,13 @@ function GuildDialog({
   const { create, update } = useGuildChanges();
   const [name, setName] = useState(existing?.name ?? "");
   const [members, setMembers] = useState<string[]>(
-    existing ? people.filter((p) => existing.members.some((m) => m.toLowerCase() === p.name.toLowerCase())).map((p) => p.name) : [],
+    existing ? people.filter((p) => existing.members.some((m) => namesMatch(m, p.name))).map((p) => p.name) : [],
   );
   const [filter, setFilter] = useState("");
   const [badge, setBadge] = useState(existing?.badge ?? DEFAULT_TAG_BADGE);
   const taken = !!name.trim() && guildNameTaken(allTags, name, existing?.id);
   const busy = create.isPending || update.isPending;
+    // name-ok: a search box filter (a substring), not a match against the roster
   const shown = people.filter((p) => p.name.toLowerCase().includes(filter.trim().toLowerCase()));
 
   function onSubmit(e: FormEvent) {

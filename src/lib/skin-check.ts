@@ -176,7 +176,9 @@ const BADGES: Check = (v, at, p) => {
   const byName = new Map<string, string[]>();
   for (const k of BADGE_NAMES) {
     const name = (v[k] as string).trim();
+    // name-ok: a badge icon name, not a person
     if (FIXED_NAMES.has(name.toLowerCase())) p.at(join(at, k), `is "${name}", which the picker already gives another icon. Give each badge its own name.`);
+    // name-ok: a badge icon name, not a person
     byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), name]);
   }
   for (const [first, ...more] of byName.values()) if (more.length) p.at(at, `gives more than one badge the name "${first}". Give each badge its own name.`);

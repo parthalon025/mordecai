@@ -1,3 +1,4 @@
+import { nameKey } from "@/lib/names";
 import { mutateJson, readJson } from "@/lib/drive";
 import { parseFocusSetting } from "@/lib/focus-mode";
 import { parseBossSettings, type BossSettings } from "@/lib/boss-store";
@@ -22,12 +23,27 @@ interface InsightsFile {
 }
 
 const EMPTY: InsightsFile = { version: 1, people: {} };
-const key = (name: string) => name.trim().toLowerCase();
+const key = nameKey;
 
-function normalize(raw: unknown): InsightsFile {
+/** Two saved entries for one person (their keys differed only in spacing or case): the newer import's fields win, and both keep their themes. */
+const mergeInsights = (a: PersonInsights, b: PersonInsights): PersonInsights => {
+  const [older, newer] = (b.importedOn ?? "") > (a.importedOn ?? "") ? [a, b] : [b, a];
+  return { ...older, ...newer, themes: { ...older.themes, ...newer.themes } };
+};
+
+/** Reads a saved file whole: every entry is re-keyed through nameKey, so a file saved under an older key (a double inner space) still finds its person. */
+export function normalizeInsights(raw: unknown): InsightsFile {
   const o = raw as Partial<InsightsFile> | null;
-  return o && typeof o === "object" && o.people && typeof o.people === "object" ? { version: 1, people: o.people } : EMPTY;
+  if (!o || typeof o !== "object" || !o.people || typeof o.people !== "object") return EMPTY;
+  const people: Record<string, PersonInsights> = {};
+  for (const [k, v] of Object.entries(o.people)) {
+    if (!v || typeof v !== "object") continue;
+    const nk = key(k);
+    people[nk] = nk in people ? mergeInsights(people[nk]!, v) : v;
+  }
+  return { version: 1, people };
 }
+const normalize = normalizeInsights;
 
 export async function fetchInsights(): Promise<Record<string, PersonInsights>> {
   return normalize(await readJson<unknown>(INSIGHTS_PATH, EMPTY)).people;

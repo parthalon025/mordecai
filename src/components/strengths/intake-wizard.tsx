@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { nameKey } from "@/lib/names";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Castle, Check, Compass, Flag, FolderLock, HeartHandshake, Lightbulb, ShieldCheck, Swords, UserRound, Users } from "lucide-react";
@@ -109,9 +110,9 @@ function YourParty() {
   resolved.forEach((r) => {
     if (r?.status === "found") ids.add(r.person.id);
   });
-  const names = new Set((roster.data?.people ?? []).map((p) => p.name.toLowerCase()));
+  const names = new Set((roster.data?.people ?? []).map((p) => nameKey(p.name)));
   const members = (team?.members ?? []).filter((m) => m.id !== me?.id);
-  const missing = members.filter((m) => !ids.has(m.id) && !names.has(m.displayName.toLowerCase()));
+  const missing = members.filter((m) => !ids.has(m.id) && !names.has(nameKey(m.displayName)));
   const missingMail = missing.map((m) => m.mail).filter(Boolean);
 
   return (
