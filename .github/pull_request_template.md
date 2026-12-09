@@ -8,6 +8,7 @@
 - [ ] A rule you can state without a browser has a check in `tests/gen` ("What goes where" in `tests/README.md`)
 - [ ] e2e: `npm run test:changed` passes, or the full e2e before a publish
 - [ ] `src/lib/versions.ts` has a release note, if people will see the change
+- [ ] `node scripts/review-pr.mjs <n>` posted `review/local`: success (or a human reviewed it and says so below)
 
 ## Privacy
 

@@ -11,6 +11,7 @@ node tests/lint/names.mjs
 node tests/lint/installer.mjs
 node tests/tools/default-out.test.mjs
 node tests/tools/release-notes.test.mjs
+node tests/tools/review-pr.test.mjs
 node tests/e2e/boss-says.test.mjs
 node tests/e2e/changed-selection.test.mjs
 bash tests/gen/run.sh
