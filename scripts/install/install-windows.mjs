@@ -259,18 +259,27 @@ function desktopFolder() {
 step("Setting up updates");
 try {
   fs.mkdirSync(tools, { recursive: true });
+  // installed-version is this folder's versions.ts: exactly what was downloaded (a release's tag names
+  // the same version). branch is where updates come from before the first release exists.
   const settings = { "installed-version": appVersion, "app-dir": appDir, repo, branch };
   for (const [name, value] of Object.entries(settings)) fs.writeFileSync(path.join(tools, name), value);
-  writeIfChanged(path.join(tools, "Update Mordecai.cmd"), updater);
+  // The Uninstall Mordecai icon is a copy of the app's own Uninstall-Mordecai.cmd. It works without
+  // PowerShell, and runs from a temporary copy of itself, so it can remove the folder it's in.
+  const uninstaller = fs.readFileSync(path.join(appDir, "Uninstall-Mordecai.cmd"), "utf8");
+  const icons = { "Update Mordecai.cmd": updater, "Uninstall Mordecai.cmd": uninstaller };
   const programs = path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");
-  for (const folder of [desktopFolder(), programs]) {
-    if (folder && fs.existsSync(folder)) writeIfChanged(path.join(folder, "Update Mordecai.cmd"), updater);
+  for (const folder of [tools, desktopFolder(), programs]) {
+    if (!folder || !fs.existsSync(folder)) continue;
+    for (const [name, text] of Object.entries(icons)) writeIfChanged(path.join(folder, name), text);
   }
   console.log("To update later, double-click Update Mordecai on your desktop or in the Start menu.");
+  console.log("Uninstall Mordecai, next to it, removes Mordecai from this computer.");
   console.log("The weekly check for new versions needs PowerShell, so it isn't set up on this computer.");
 } catch (error) {
   console.log(error instanceof Error ? error.message : String(error));
-  console.log("Mordecai is published, but the Update Mordecai icon couldn't be set up. You can update any time the way you installed.");
+  console.log(
+    "Mordecai is published, but the Update or Uninstall Mordecai icon couldn't be set up. You can update any time the way you installed.",
+  );
 }
 
 // ---- 8. Sharing ----

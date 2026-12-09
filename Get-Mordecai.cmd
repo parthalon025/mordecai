@@ -1,7 +1,8 @@
 @echo off
 rem Windows: download this one file and double-click it to install or update Mordecai. See INSTALL.md.
-rem It fetches the latest installer from GitHub and runs it. On a computer where PowerShell is blocked,
-rem it downloads with Windows' own curl and tar instead, and the setup runs on Node.js.
+rem It fetches the newest Mordecai release from GitHub and runs its installer. On a computer where
+rem PowerShell is blocked, it downloads with Windows' own curl and tar instead, and the setup runs on
+rem Node.js.
 setlocal
 rem PowerShell must answer: when Windows refuses to start it ("Access is denied"), cmd may leave the
 rem error code unset, so a check of the code alone takes the PowerShell path anyway.
@@ -13,6 +14,8 @@ goto done
 
 :without_powershell
 echo PowerShell is blocked on this computer, so Mordecai installs without it.
+rem Reads the settings as UTF-8, so a folder name with accents comes through.
+chcp 65001 >nul
 rem The same settings get-mordecai.ps1 reads, so every way of updating finds the same copy.
 if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\MordecaiSetup")
 set "REPO=%MORDECAI_REPO%"
@@ -27,12 +30,26 @@ if defined DEST if not exist "%DEST%\" set "DEST="
 rem Not Documents: that is often kept in OneDrive, which would sync thousands of build files.
 if not defined DEST set "DEST=%USERPROFILE%\Mordecai"
 
+rem Which Mordecai to download, by the same rule as get-mordecai.ps1: the newest release, tagged
+rem v<version> (such as v1.8.0). GitHub's releases/latest page sends you on to it, so curl reads
+rem its tag from where it lands, with no hourly limit. Before the first release exists, or when
+rem GitHub doesn't answer, the branch the installer recorded (main). MORDECAI_BRANCH set by hand
+rem (for testing) always downloads that branch.
+set "TAG="
+if defined MORDECAI_BRANCH goto tag_known
+set "LATEST="
+for /f "delims=" %%u in ('curl.exe -fsSLI -m 30 -o nul -w "%%{url_effective}" "https://github.com/%REPO%/releases/latest" 2^>nul') do set "LATEST=%%u"
+if defined LATEST set "TAG=%LATEST:*/releases/tag/=%"
+if defined TAG echo("%TAG%"| findstr /r /x /c:"\"v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\"" >nul || set "TAG="
+:tag_known
+if defined TAG (set "URL=https://github.com/%REPO%/archive/refs/tags/%TAG%.zip") else (set "URL=https://github.com/%REPO%/archive/refs/heads/%BRANCH%.zip")
+
 set "WORK=%TEMP%\mordecai-%RANDOM%%RANDOM%"
 mkdir "%WORK%\x"
-echo Downloading the latest Mordecai...
+if defined TAG (echo Downloading Mordecai %TAG:~1%...) else (echo Downloading the latest Mordecai...)
 rem Each step is checked by what it leaves behind: a program Windows refuses to start may leave
 rem the error code unset.
-curl.exe -fsSL -o "%WORK%\mordecai.zip" "https://github.com/%REPO%/archive/refs/heads/%BRANCH%.zip"
+curl.exe -fsSL -o "%WORK%\mordecai.zip" "%URL%"
 if errorlevel 1 goto download_failed
 if not exist "%WORK%\mordecai.zip" goto download_failed
 tar.exe -xf "%WORK%\mordecai.zip" -C "%WORK%\x"

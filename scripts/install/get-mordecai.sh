@@ -1,9 +1,12 @@
 #!/bin/bash
-# Mac: downloads the latest Mordecai and starts its installer. Paste this line into Terminal:
+# Mac: downloads the newest Mordecai release and starts its installer. Paste this line into Terminal:
 #   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"
 # (bash -c, not a pipe into bash, so the installer can still ask its questions in Terminal.)
 # First run: puts Mordecai in a Mordecai folder in your home folder. Later runs: update that folder,
 # keeping what makes the app yours (ms.config.json, generated, the Git history), then publish.
+# Which Mordecai: the newest release, tagged v<version> (such as v1.8.0). Before the first release
+# exists, or when GitHub doesn't answer, the branch the installer recorded (main). MORDECAI_BRANCH set
+# by hand (for testing) always downloads that branch.
 set -euo pipefail
 
 # The installer records where it put the app and where updates come from, so every way of
@@ -16,11 +19,28 @@ DEST="${MORDECAI_DIR:-$(setting app-dir)}"
 # Not Documents: that is often kept in iCloud, which would sync thousands of build files.
 [ -n "$DEST" ] && [ -d "$DEST" ] || DEST="$HOME/Mordecai"
 
+# The newest release's tag, such as v1.8.0, or nothing when there is none or GitHub didn't answer.
+# GitHub's releases/latest page sends you on to the newest release, so its tag is read from where that
+# lands, with none of the hourly limit GitHub puts on lookups. check-update-mac.sh follows the same rule.
+latest_release() {
+  local url
+  url="$(curl -fsSLI -m 30 -o /dev/null -w '%{url_effective}' "https://github.com/$1/releases/latest" 2>/dev/null)" || return 0
+  printf '%s\n' "${url##*/releases/tag/}" | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' || true
+}
+TAG=""
+[ -n "${MORDECAI_BRANCH:-}" ] || TAG="$(latest_release "$REPO")"
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-echo "Downloading the latest Mordecai..."
-if ! curl -fsSL -o "$WORK/mordecai.zip" "https://github.com/$REPO/archive/refs/heads/$BRANCH.zip"; then
+if [ -n "$TAG" ]; then
+  echo "Downloading Mordecai ${TAG#v}..."
+  URL="https://github.com/$REPO/archive/refs/tags/$TAG.zip"
+else
+  echo "Downloading the latest Mordecai..."
+  URL="https://github.com/$REPO/archive/refs/heads/$BRANCH.zip"
+fi
+if ! curl -fsSL -o "$WORK/mordecai.zip" "$URL"; then
   echo "Setup stopped: couldn't download Mordecai. Check your internet connection and try again."
   exit 1
 fi

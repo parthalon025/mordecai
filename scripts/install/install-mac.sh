@@ -15,6 +15,8 @@ ORIGINAL_APP_ID="ae965b09-e8d9-4df7-838a-94b9628c18d7"
 CONNECTORS=(onedriveforbusiness excelonlinebusiness microsoftforms office365 sharepointonline office365users microsoftcopilotstudio)
 TITLE="Mordecai setup"
 REPO="${MORDECAI_REPO:-parthalon025/mordecai}"   # where updates come from
+# Updates download the newest release; this branch is where the updater script comes from, and what
+# they download before the first release exists.
 BRANCH="${MORDECAI_BRANCH:-main}"
 APP_VERSION="$(grep -Eo 'version: "[0-9]+\.[0-9]+\.[0-9]+"' src/lib/versions.ts 2>/dev/null | head -1 | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')"
 # Already registered as this person's own app: this run is an update.
@@ -191,24 +193,36 @@ URL="$("$MS" app play --no-browser 2>/dev/null | first_url)"
 
 xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
-# Writes the Update Mordecai icon and, if wanted, the weekly check. A problem here never undoes the publish.
+# Writes the Update and Uninstall Mordecai icons and, if wanted, the weekly check. A problem here never
+# undoes the publish.
 setup_updates() {
   mkdir -p "$TOOLS" || return 1
+  # The version in this folder's versions.ts: exactly what was downloaded (a release's tag names the
+  # same version), so the weekly check compares like with like.
   printf '%s\n' "$APP_VERSION" > "$TOOLS/installed-version"
   printf '%s\n' "$APP_DIR" > "$TOOLS/app-dir"
   printf '%s\n' "$REPO" > "$TOOLS/repo"
   printf '%s\n' "$BRANCH" > "$TOOLS/branch"
 
   # Fetches the newest downloader each time, so an update never runs a script while replacing it.
+  # No MORDECAI_BRANCH here: set, it would make every update download the branch instead of the newest
+  # release. The downloader reads the branch from the setup folder when it needs one.
   local updater="$TOOLS/Update Mordecai.command"
   {
     printf '#!/bin/bash\n# Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.\n'
-    printf 'export MORDECAI_DIR=%q MORDECAI_SETUP_DIR=%q MORDECAI_REPO=%q MORDECAI_BRANCH=%q\n' "$APP_DIR" "$TOOLS" "$REPO" "$BRANCH"
+    printf 'export MORDECAI_DIR=%q MORDECAI_SETUP_DIR=%q MORDECAI_REPO=%q\n' "$APP_DIR" "$TOOLS" "$REPO"
     printf 'if script="$(curl -fsSL %q)"; then\n  /bin/bash -c "$script"\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh"
     printf 'else\n  echo "Couldn'"'"'t download the Mordecai updater. Check your internet connection and try again."\nfi\n'
     printf 'echo\nread -r -p "Press Return to close this window. " _\n'
   } > "$updater" && chmod +x "$updater"
-  [ -d "$HOME/Desktop" ] && cp "$updater" "$HOME/Desktop/Update Mordecai.command"
+  # A copy of the app's own uninstaller, so it still works after the app folder is gone. It runs from a
+  # temporary copy of itself, so it can remove the folder it's in.
+  local uninstaller="$TOOLS/Uninstall Mordecai.command"
+  cp scripts/install/uninstall-mac.sh "$uninstaller" && chmod +x "$uninstaller"
+  if [ -d "$HOME/Desktop" ]; then
+    cp "$updater" "$HOME/Desktop/Update Mordecai.command"
+    cp "$uninstaller" "$HOME/Desktop/Uninstall Mordecai.command"
+  fi
 
   if [ ! -f "$TOOLS/check-updates" ]; then
     if confirm "Check for new versions of Mordecai each week?
@@ -244,7 +258,7 @@ EOF
 }
 
 step "Setting up updates"
-setup_updates || info "Mordecai is published, but the Update Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
+setup_updates || info "Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
 
 # ---- 8. Sharing ----
 
@@ -292,7 +306,7 @@ $URL}
 
 The first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md.
 
-To update later, double-click Update Mordecai on your desktop.
+To update later, double-click Update Mordecai on your desktop. Uninstall Mordecai, next to it, removes Mordecai from this computer.
 
 Tip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon." "Open Mordecai"; then
   if [ -n "$URL" ]; then open "$URL"; else "$MS" app play; fi
