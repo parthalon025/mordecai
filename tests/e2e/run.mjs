@@ -1,10 +1,11 @@
 // Runs the e2e specs in tests/e2e/specs on one browser with N parallel workers.
 //   node tests/e2e/run.mjs ["step a|step b"] [--changed]
-// E2E_WORKERS (default: CPU count, max 4), E2E_OUT (default /tmp/mordecai-e2e; keep it outside the app folder).
+// E2E_WORKERS (default: CPU count, max 4), E2E_OUT (default <tmpdir>/mordecai-e2e; keep it outside the app folder).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { HERE, APP, OUT, EXPECTED_ERRORS, startHarness, createRun } from "./harness.mjs";
 
 const args = process.argv.slice(2);
@@ -18,7 +19,7 @@ const GLOBAL = ["src/components/app-shell.tsx", "src/routes.tsx", "src/lib/featu
 
 const all = [];
 for (const f of fs.readdirSync(SPECS).filter((f) => f.endsWith(".mjs") && !f.startsWith("_")).sort()) {
-  const mod = await import(path.join(SPECS, f));
+  const mod = await import(pathToFileURL(path.join(SPECS, f)).href);
   // A spec that exports `skins` (["dungeon", "plain"]) runs once per Skin: "<spec>" and "<spec>@plain".
   for (const skin of mod.skins || ["dungeon"]) all.push({ name: f.replace(/\.mjs$/, "") + (skin === "dungeon" ? "" : `@${skin}`), spec: f.replace(/\.mjs$/, ""), skin, covers: mod.covers || [], steps: mod.steps });
 }

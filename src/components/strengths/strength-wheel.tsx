@@ -1,8 +1,9 @@
 import { useTerms } from "@/hooks/use-guilds";
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { DOMAINS, DOMAIN_HEX, DOMAIN_THEMES, type Domain, type Person } from "@/lib/roster";
 import { word } from "@/lib/skin";
+import { useSettledHold } from "@/lib/settled";
 
 // Radial view of all 34 themes, grouped into the four domain arcs. Colors are
 // literal attributes (not CSS classes) so the SVG renders the same inside an
@@ -85,6 +86,10 @@ interface Segment {
 function Bar({ spoke, segments, index }: { spoke: Spoke; segments: Segment[]; index: number }) {
   const reduce = useReducedMotion();
   const color = DOMAIN_HEX[spoke.domain].bright;
+  // The grow-in rewrites the bar's x2/y2 every frame, which the settled signal can't see (it only watches CSS
+  // animations). Hold it until the bar lands: a PDF export started mid-grow fails with "capture target changed".
+  const [grown, setGrown] = useState(false);
+  useSettledHold(!reduce && !grown && segments.some((s) => s.length > 0));
   let start = R0;
   return (
     <g>
@@ -111,6 +116,7 @@ function Bar({ spoke, segments, index }: { spoke: Spoke; segments: Segment[]; in
             initial={reduce ? false : { x2: a.x, y2: a.y }}
             animate={{ x2: b.x, y2: b.y }}
             transition={{ duration: 0.6, delay: 0.15 + index * 0.012, ease: "easeOut" }}
+            onAnimationComplete={() => setGrown(true)}
             stroke={color}
             strokeOpacity={s.opacity}
             strokeWidth={9}
