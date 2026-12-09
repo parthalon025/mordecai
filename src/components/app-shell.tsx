@@ -28,7 +28,7 @@ import { useRulebookSync } from "@/hooks/use-rulebook-sync";
 import { newPagePaths } from "@/lib/versions";
 import { PresentingBanner, PresentingToggle } from "@/components/strengths/private";
 import { FocusModeLayer, FocusModeToggle, useFocusModeScope } from "@/components/strengths/focus-mode";
-import { SkinFrame, useSkin } from "@/components/strengths/skin-frame";
+import { SkinFrame, SkinNotice, useSkin } from "@/components/strengths/skin-frame";
 import { SKIN_ICONS } from "@/lib/skin-icons";
 import { useExtraLines } from "@/lib/fun";
 import { productName, word } from "@/lib/skin";
@@ -176,6 +176,7 @@ function Shell() {
       <main className="relative flex flex-1 flex-col">
         {guild && <GuildBackdrop badge={guild.badge} />}
         <UpdateNotice />
+        <SkinNotice />
 
         {/* A plain CSS fade on page change (cheaper than a JS animation; respects reduced motion). */}
         <div
