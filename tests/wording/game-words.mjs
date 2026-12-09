@@ -26,14 +26,15 @@ const forms = (w) => [w, `${w}s`, `${w}es`, w.replace(/y$/, "ies")];
  * product name. A name (the product's, or a fiction word with a capital: "The System") counts only as written
  * or in capitals; a word the Skin lists as capital-only only as written ("Path": "a path forward" is ordinary
  * English, and "MERGE" is an id); every other word in any case. Gives:
- * - `foreignTo(id)`: a finder for text written for that Skin (a literal in its folder): every other Skin's own
- *   words, except any the Skin says itself; with no id, every Skin's own words (for text that is no Skin's,
+ * - `foreignTo(skin)`: a finder for text written for that Skin (a literal in its folder): every other Skin's own
+ *   words, except any the Skin says itself; with none, every Skin's own words (for text that is no Skin's,
  *   such as a literal elsewhere in src/);
- * - `shownIn(id)`: a finder for text the app shows in that Skin: `foreignTo(id)`, except another Skin's name
+ * - `shownIn(skin)`: a finder for text the app shows in that Skin: `foreignTo(skin)`, except another Skin's name
  *   for the app where the sentence names that Skin first, quoting it (a release note: "Plain calls the app …");
- * - `own(id)`: a finder for that Skin's own words;
+ * - `own(skin)`: a finder for that Skin's own words;
  * - `ids`: the registered Skins' ids.
- * A finder gives the first such word in a text, or "" when there is none.
+ * A Skin is named by its id, or given whole (a Skin a test makes, registered nowhere). A finder gives the first
+ * such word in a text, or "" when there is none.
  */
 export function skinWordFinder({ SKINS, PLAIN }) {
   const everyday = [...strings(PLAIN.words), ...strings(PLAIN.labels)];
@@ -76,19 +77,21 @@ export function skinWordFinder({ SKINS, PLAIN }) {
     return (s) => any?.exec(s)?.[0] ?? asName?.exec(s)?.[0] ?? "";
   };
   const byId = new Map(SKINS.map((s) => [s.id, s]));
-  const skinOf = (id) => {
-    const skin = byId.get(id);
-    if (!skin) throw new Error(`No registered Skin "${id}".`);
+  /** A Skin, by its id or given whole. */
+  const skinOf = (which) => {
+    if (typeof which !== "string") return which;
+    const skin = byId.get(which);
+    if (!skin) throw new Error(`No registered Skin "${which}".`);
     return skin;
   };
   const foreign = new Map();
-  const foreignTo = (id = null) => {
-    if (!foreign.has(id)) {
-      const self = id === null ? null : skinOf(id);
+  const foreignTo = (which = null) => {
+    const self = which === null ? null : skinOf(which);
+    if (!foreign.has(self)) {
       const said = self ? says(self) : [];
-      foreign.set(id, finder(SKINS.filter((s) => s !== self).flatMap(ownWords).filter((w) => !inside(w.word, said))));
+      foreign.set(self, finder(SKINS.filter((s) => s !== self).flatMap(ownWords).filter((w) => !inside(w.word, said))));
     }
-    return foreign.get(id);
+    return foreign.get(self);
   };
   // A Skin's name for the app, after its Skin's name in the same sentence ("Plain calls the app Leader's
   // Playbook."), quotes that Skin: the one own word another Skin's text may show.
@@ -97,11 +100,11 @@ export function skinWordFinder({ SKINS, PLAIN }) {
     product: s.product,
   }));
   const unquoted = (t) => quotes.reduce((x, { re, product }) => x.replace(re, (m) => m.slice(0, -product.length)), t);
-  const shownIn = (id) => {
-    const find = foreignTo(id);
+  const shownIn = (which) => {
+    const find = foreignTo(which);
     return (t) => find(unquoted(t));
   };
-  return { foreignTo, shownIn, own: (id) => finder(ownWords(skinOf(id))), ids: SKINS.map((s) => s.id) };
+  return { foreignTo, shownIn, own: (which) => finder(ownWords(skinOf(which))), ids: SKINS.map((s) => s.id) };
 }
 
 /** A company file's Principle and Proficiency names (its text, passed in), as regex alternatives, longest first. */

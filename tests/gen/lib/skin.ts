@@ -42,8 +42,8 @@ export function bySkin<T>(byId: Record<string, T>): T {
 }
 
 const SKIN_WORDS = skinWordFinder({ SKINS, PLAIN }) as {
-  shownIn: (id: string) => (s: string) => string;
-  own: (id: string) => (s: string) => string;
+  shownIn: (skin: Skin) => (s: string) => string;
+  own: (skin: Skin) => (s: string) => string;
 };
 
 // The company file's own game words: its circles' short names ("Solo", "Assist"), where they differ from what the circle means.
@@ -51,24 +51,29 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const circles = (IN_EFFECT as unknown as { model: { circlesOfImpact?: { circles: { game: string; label: string }[] } } }).model.circlesOfImpact?.circles ?? [];
 const shortNames = circles.filter((c) => c.game.toLowerCase() !== c.label.toLowerCase()).map((c) => c.game);
 const circleWord = shortNames.length ? new RegExp(`\\b(${shortNames.sort((x, y) => y.length - x.length).map(escape).join("|")})(?![\\w])`) : null;
+// Stripped in any case: the rulebook lists them mid-sentence ("solo (individual impact); combo (…)").
+const circleWords = circleWord ? new RegExp(circleWord.source, "gi") : null;
 
 const leaks = new Map<Skin, (s: string) => string>();
 /**
  * A finder for text shown in this Skin: the first word in a text that is another Skin's own (another Skin's
  * name for the app only where the sentence quotes that Skin), or, in a Skin without game words, a circle's
- * short name; "" when there is none.
+ * short name; "" when there is none. In a Skin with game words, the circles' short names are the company's
+ * words, never another Skin's, even where one says the same word ("Combo").
  */
 export function leakFinder(skin: Skin): (s: string) => string {
   if (!leaks.has(skin)) {
-    const other = SKIN_WORDS.shownIn(skin.id);
-    const company = hasGameWords(skin) ? null : circleWord;
-    leaks.set(skin, (s) => other(s) || (company?.exec(s)?.[0] ?? ""));
+    const other = SKIN_WORDS.shownIn(skin);
+    const finder = hasGameWords(skin)
+      ? (s: string) => other(circleWords ? s.replace(circleWords, " ") : s)
+      : (s: string) => other(s) || (circleWord?.exec(s)?.[0] ?? "");
+    leaks.set(skin, finder);
   }
   return leaks.get(skin)!;
 }
 
 /** A finder for one Skin's own words (its game words, labels, fiction and product name): the first in a text, or "". */
-export const ownWordsOf = (skin: Skin): ((s: string) => string) => SKIN_WORDS.own(skin.id);
+export const ownWordsOf = (skin: Skin): ((s: string) => string) => SKIN_WORDS.own(skin);
 
 /** An id ("raid", "counter-1") is no word on screen. */
 const isId = (s: string) => /^[a-z0-9:_-]+$/.test(s);

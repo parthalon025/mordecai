@@ -190,6 +190,12 @@ eq(inDungeon("Solo impact"), "", "a Skin with game words shows the company's too
 eq(inDungeon("Every Crawler levels up."), "", "Dungeon shows its own words");
 eq(inDungeon("Open Leader's Playbook."), "Leader's Playbook", "Dungeon never shows Plain's name for the app");
 eq(inDungeon("Plain calls the app Leader's Playbook."), "", "unless it quotes Plain");
+// A new Skin with game words is read the same way: the company file's circle short names are the company's to
+// show, even one another Skin also says ("Combo"), and every registered Skin's own words are not its to show.
+const inCastle = leakFinder(CASTLE);
+eq(inCastle("Recognize Solo, Assist and Combo impact: solo (yours), combo (building on others' work)."), "", "a new Skin with game words shows the company's circle short names");
+eq(inCastle("Every Crawler levels up in Mordecai."), "Crawler", "and never another Skin's own word");
+eq(inCastle("Every Squire in the Keep."), "", "its own words are its to show");
 // Flourishes name the Skin's words the way prose does: {theSystem} and {crawler} are filled in when they're read.
 eq(flourishesOf(DUNGEON, true)?.achievements.konami.text ?? "", "The System noticed. It's… impressed?", "a flourish names the announcer in the Skin's word");
 eq(flourishesOf(DUNGEON, true)?.achievements["first-crawler"].text ?? "", "You recruited your first crawler.", "a flourish names a crawler in the Skin's word");
