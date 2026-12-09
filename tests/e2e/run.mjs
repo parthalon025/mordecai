@@ -1,5 +1,6 @@
 // Runs the e2e specs in tests/e2e/specs on one browser with N parallel workers.
-//   node tests/e2e/run.mjs ["step a|step b"] [--changed]
+//   node tests/e2e/run.mjs ["step a|step b"] [--changed] [--list]
+// --list prints the picked specs and stops before any browser starts.
 // E2E_WORKERS (default: CPU count, max 4), E2E_OUT (default <tmpdir>/mordecai-e2e-<8 hex of this checkout's path>; keep it outside the app folder).
 import fs from "node:fs";
 import os from "node:os";
@@ -10,6 +11,7 @@ import { HERE, APP, OUT, EXPECTED_ERRORS, START_SKIN, startHarness, createRun } 
 
 const args = process.argv.slice(2);
 const CHANGED = args.includes("--changed");
+const LIST = args.includes("--list");
 const ONLY = args.find((a) => !a.startsWith("--")) || "";
 const WORKERS = Math.max(1, Number(process.env.E2E_WORKERS || Math.min(4, os.cpus().length)));
 const SPECS = path.join(HERE, "specs");
@@ -31,6 +33,9 @@ function changedFiles() {
   return [...new Set([...git("diff", "--name-only", "HEAD"), ...git("ls-files", "--others", "--exclude-standard")])];
 }
 
+// Whether specs/<spec>.mjs imports the shared helper `helper` ("./<helper>").
+const importsHelper = (spec, helper) => fs.readFileSync(path.join(SPECS, `${spec}.mjs`), "utf8").includes(`"./${helper}"`);
+
 let picked = all;
 if (CHANGED) {
   const files = changedFiles();
@@ -43,13 +48,18 @@ if (CHANGED) {
     if (files.includes(`tests/e2e/specs/${s.spec}.mjs`)) add(s.name, "spec changed");
     for (const f of files) { const g = s.covers.find((c) => path.matchesGlob(f, c)); if (g) add(s.name, `${f} ~ ${g}`); }
   }
-  if (files.some((f) => f === "tests/e2e/specs/_boss.mjs")) for (const s of all) if (s.spec.startsWith("boss-")) add(s.name, "tests/e2e/specs/_boss.mjs");
+  // A changed shared helper (specs/_*.mjs) picks every spec that imports it, whatever its covers say.
+  for (const f of files.filter((f) => path.dirname(f) === "tests/e2e/specs" && /^_.*\.mjs$/.test(path.basename(f)))) {
+    for (const s of all) if (importsHelper(s.spec, path.basename(f))) add(s.name, `imports ${f}`);
+  }
   console.log(`--changed: ${files.length} changed file(s)`);
   picked = all.filter((s) => why.has(s.name));
   for (const s of picked) console.log(`  ${s.name}: ${[...new Set(why.get(s.name))].slice(0, 4).join("; ")}${why.get(s.name).length > 4 ? "; …" : ""}`);
   const unmatched = files.filter((f) => f.startsWith("src/") && !GLOBAL.includes(f) && !all.some((s) => s.covers.some((c) => path.matchesGlob(f, c))));
   if (unmatched.length) console.log(`  (no spec covers: ${unmatched.join(", ")})`);
 }
+
+if (LIST) process.exit(0);
 
 const timings = (() => { try { return JSON.parse(fs.readFileSync(TIMINGS, "utf8")); } catch { return {}; } })();
 // Longest first; specs with no timing yet go first too.
