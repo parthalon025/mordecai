@@ -11,7 +11,7 @@ import { blankRoom } from "@/lib/boss-room";
 import { ALL_THEMES } from "@/lib/boss-engine";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import type { CountedLoadout, Room, Session } from "@/lib/boss-types";
-import { duelNextVignette, medianHalfUp, nextTarget, partyHistory, partyRead } from "@/lib/party-read";
+import { duelNextVignette, medianHalfUp, nextTarget, partyHistory, partyRead, scrubNames } from "@/lib/party-read";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -79,6 +79,17 @@ for (let n = 0; n < 40; n++) {
   ok(!text.includes("secret-why-marker") && !text.includes("less talk"), "no why or debrief free text leaves");
   ok(!/@example\.com|crawler\d/.test(text) && !text.includes(s.id) && !text.includes(s.group.key), "no Crawler IDs, Session or Party keys leave");
   ok(text.includes("[person]"), "a name in the Raid title is replaced");
+}
+
+/* ---------- Names: first names, former members, the Party's own word (#58) ---------- */
+{
+  const title = (t: string, names: string[]) => partyRead(played({ voters: 3, room: raidRoom(t) }), { sessions: [], anchorRoom: "", today: "2026-10-29", names }).packet!.raid.title;
+  ok(title("Avery asked twice about billing", ["Avery Brooks"]) === "[person] asked twice about billing", "a first name alone is scrubbed from the Raid title");
+  ok(title("A third-party outage", ["Party"]) === "A third-party outage", "the Party's own word does not scrub inside another word");
+  const list = scrubNames({ roster: ["Avery Brooks"], members: ["Noor Haddad", "Avery Brooks"] });
+  ok(list.join() === "Noor Haddad,Avery Brooks", "the scrub list is the Session's members and the roster, once each");
+  ok(!list.includes("Party"), "the group's own name is never on the list");
+  ok(title("Noor escalated the outage", list) === "[person] escalated the outage", "a former member, off the roster, is scrubbed");
 }
 
 /* ---------- Debrief: Theme counts only (moved from the party-read e2e) ---------- */
