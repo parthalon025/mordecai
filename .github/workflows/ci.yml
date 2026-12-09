@@ -51,3 +51,40 @@ jobs:
           path: ${{ runner.temp }}/mordecai-gen/*.log
           if-no-files-found: ignore
           retention-days: 7
+
+  # Every installer builds the release with npm and package-lock.json, not bun. Run exactly what
+  # the installers run on a clean checkout, and fail if npm rewrote the lockfile: installer users
+  # would then build with different versions than this CI tested.
+  installer-npm:
+    name: Installer build path (npm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      # @zxing/library asks for Node >= 24. No bun in this job.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: npm install, as the installers run it
+        run: npm install --no-fund --no-audit
+
+      - name: npm run build, as the installers run it
+        run: npm run build
+
+      - name: package-lock.json is unchanged
+        run: git diff --exit-code package-lock.json
+
+  # macOS ships bash 3.2. Parse every Mac script with it (bash -n sees syntax only; the bash 4+
+  # features that fail when a line runs are caught by tests/lint/installer.mjs in the gate).
+  mac-bash-syntax:
+    name: Mac scripts parse under bash 3.2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: bash -n under bash 3.2
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w bash:3.2 bash -c 'for f in "$@"; do bash -n "$f" || exit 1; done' _ scripts/install/*.sh Install-Mordecai.command

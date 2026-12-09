@@ -12,3 +12,6 @@ dist/
 !src/lib/**
 
 node_modules
+
+# Agent worktrees
+.claude/worktrees/

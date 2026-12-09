@@ -4,7 +4,7 @@ import { BOSS_LINES, pickLine } from "@/lib/boss-voice";
 import { parseBossLoot } from "@/lib/boss-loot";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { glossary } from "@/lib/handbook-content";
-import { RELEASES, APP_VERSION } from "@/lib/versions";
+import { RELEASES, APP_VERSION, compareVersions } from "@/lib/versions";
 import { DATA_FILES, ENCOUNTER_TABS, FEATURES, TACTICS_TABS } from "@/lib/features";
 import { newSession, goTo, revealNow, startCounter, chooseApproach, startMerge, windowFor, revealFor } from "@/lib/boss-session";
 import { STARTER_ROOMS } from "@/lib/boss-content";
@@ -72,18 +72,24 @@ ok(v1110.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Company Skins /c
 ok(!v1110.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.11.0 wording");
 // 1.12.0: a Manager is told when a company Skin is left out.
 const v1120 = RELEASES.find((r) => r.version === "1.12.0")!;
-ok(RELEASES[2] === v1120 && v1120.name === "A notice when a Skin is left out" && RELEASES[3] === v1110, `release 1.12.0 follows 1.11.0 (got ${v1120.name})`);
+ok(v1120.name === "A notice when a Skin is left out" && RELEASES[RELEASES.indexOf(v1120) + 1] === v1110, `release 1.12.0 follows 1.11.0 (got ${v1120.name})`);
 ok(v1120.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Left-out Skin notice /company", `1.12.0 items: the left-out Skin notice, on the company file screen (got ${v1120.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(!v1120.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.12.0 wording");
 // 1.13.0: a clean Remove and the fixes ported from the v1.7.0 workspace (#57-#65).
 const v1130 = RELEASES.find((r) => r.version === "1.13.0")!;
-ok(RELEASES[1] === v1130 && v1130.name === "A clean Remove, and fixes that keep your data" && RELEASES[2] === v1120, `release 1.13.0 follows 1.12.0 (got ${v1130.name})`);
+ok(v1130.name === "A clean Remove, and fixes that keep your data" && RELEASES[RELEASES.indexOf(v1130) + 1] === v1120, `release 1.13.0 follows 1.12.0 (got ${v1130.name})`);
 ok(v1130.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Remove takes everything that names them /people; Clear leftovers /; Names stay out of Copilot /encounters; Fixes that keep your data /handbook", `1.13.0 items (got ${v1130.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(!v1130.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.0 wording");
 // 1.13.1: the Windows installer and its Update icon no longer start PowerShell in a way Defender blocks.
-ok(APP_VERSION === "1.13.1" && RELEASES[0].version === "1.13.1" && RELEASES[0].name === "The Windows installer works again", `release 1.13.1 is the newest (got ${APP_VERSION}, ${RELEASES[0].name})`);
-ok(RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ") === "Install and update on Windows /handbook", `1.13.1 items (got ${RELEASES[0].items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
-ok(!RELEASES[0].items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.1 wording");
+const v1131 = RELEASES.find((r) => r.version === "1.13.1")!;
+ok(v1131.name === "The Windows installer works again" && RELEASES[RELEASES.indexOf(v1131) + 1] === v1130, `release 1.13.1 follows 1.13.0 (got ${v1131.name})`);
+ok(v1131.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Install and update on Windows /handbook", `1.13.1 items (got ${v1131.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(!v1131.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.1 wording");
+// Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
+// A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
+ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);
+ok(RELEASES.every((r, k) => k === 0 || compareVersions(RELEASES[k - 1]!.version, r.version) > 0), "release versions strictly descend by semantic version");
+ok(!RELEASES[0]!.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(RELEASES[0]!.name + RELEASES[0]!.summary), `the newest release (${RELEASES[0]!.version}) wording`);
 ok(bySkin({ dungeon: ["Raid tree", "Anchor room", "Paths not taken", "Focus mode", "Speaking order"], plain: ["Wargame tree", "Anchor scenario", "Branches not taken", "Focus mode", "Speaking order"] }).every((t) => glossary().some((g) => g.term === t)), "1.6.0 glossary");
 const bossTerms = bySkin({
   dungeon: ["Boss Room", "Loadout", "Bestiary", "Gap map", "Matchup", "Approach round", "Reference", "Raid", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Load risk"],

@@ -20,8 +20,11 @@ Mechanical rules are checks, not standards: wording (`tests/wording`), types, li
 - Private data (Boss Rooms crawler records, why text, Stretch notes) never goes into emails, PDFs for others, the handoff guide, the shared Bestiary or Gestalt's files. Check `DATA_FILES` in `src/lib/features.ts` when a new file is added: who can read it and whether Gestalt may.
 
 ## Releases
-- A user-visible change updates `RELEASES` in `src/lib/versions.ts` (semantic versions; MINOR = new features), and through it the rulebook Gestalt reads. A new page or tab updates `FEATURES`.
+- A user-visible change updates `RELEASES` in `src/lib/versions.ts` (semantic versions; MINOR = new features), and through it the rulebook Gestalt reads. What a release needs (its entry, a content block in `tests/gen/boss-copy.ts`, the wording rules) is in the header comment of `src/lib/versions.ts`. A new page or tab updates `FEATURES`.
 - A hard-to-reverse decision gets an ADR in `docs/adr/`.
+
+## Installers
+- `install-windows.ps1` and `install-windows.mjs` leave the same app behind, so a change to one lands in both: its steps, and the icons and settings files it writes. `install-mac.sh` follows where the step exists on Mac. (The 1.13.1 Defender bug was half this drift: the `.mjs` wrote a working Update icon, the `.ps1` a blocked one.)
 
 ## Design vocabulary
 Words for talking about the code's design in plans, reviews, reports, commit messages and docs. Domain words (Party, Crawler, Raid…) live in `GLOSSARY.md`. Reviewers flag any "Don't say" word.

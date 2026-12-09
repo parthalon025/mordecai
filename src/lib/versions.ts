@@ -2,10 +2,17 @@
 //   MAJOR: a new way of working that changes how the app is organized.
 //   MINOR: new features. Every minor release lists them in RELEASES.
 //   PATCH: fixes and polish, with no new features to announce.
-// To ship something new: add a release at the top of RELEASES with the next
-// version. APP_VERSION, What's new, the nav "New" tags, the handbook's version
-// history and Gestalt's rulebook all follow from that one entry. Release text is
-// written once with term placeholders ({crawler}, {duel:plain}) that the Skin in use fills in.
+// To ship something new, a release needs two things and no other edit:
+//   1. Its entry at the top of RELEASES (the first entry is the current version: the installers
+//      and the e2e harness read the first version entry in this file). APP_VERSION, What's new,
+//      the nav "New" tags, the handbook's version history and Gestalt's rulebook follow from it.
+//   2. A content block for it in tests/gen/boss-copy.ts, which finds it by version and checks its
+//      name, items, where they lead and the release before it. The checks on the newest release
+//      (it is APP_VERSION, versions strictly descend, its wording, its Skin words) and the e2e
+//      take the version from this file, so no older test is edited.
+// Release text is written once with term placeholders ({crawler}, {duel:plain}, {product} for the
+// app's name) that the Skin in use fills in. It never names the product or Microsoft itself; the
+// wording check (tests/wording) fails on it.
 
 import { TEAMING } from "@/lib/coaching";
 import { COMPANY_MODEL, circleShortNames, circlesOfImpact, performanceConversation } from "@/lib/company-model";
