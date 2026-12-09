@@ -25,6 +25,7 @@ Mechanical rules are checks, not standards: wording (`tests/wording`), types, li
 
 ## Installers
 - `install-windows.ps1` and `install-windows.mjs` leave the same app behind, so a change to one lands in both: its steps, and the icons and settings files it writes. `install-mac.sh` follows where the step exists on Mac. (The 1.13.1 Defender bug was half this drift: the `.mjs` wrote a working Update icon, the `.ps1` a blocked one.)
+- Company computers install from a feed that serves a version only once it is 7 days old. CI's "Company npm feed has every locked package" job is red while `package-lock.json` locks a younger one; it clears itself once they age, so re-run it after the date it prints rather than wave it through (1.13.2 was that lock).
 
 ## Design vocabulary
 Words for talking about the code's design in plans, reviews, reports, commit messages and docs. Domain words (Party, Crawler, Raid…) live in `GLOSSARY.md`. Reviewers flag any "Don't say" word.

@@ -1,5 +1,9 @@
-# Only GitHub Actions are updated here. package.json and the lockfiles belong to the
-# App Builder template (see AGENTS.md), so npm/bun updates come from the template, not Dependabot.
+# Only GitHub Actions get version updates here. npm packages change two other ways: with the App
+# Builder template (see AGENTS.md), and through Dependabot security updates, which the repository's
+# settings turn on and this file can't hold back (cooldown covers version updates only). A security
+# update can lock versions younger than 7 days, which the company npm feed doesn't serve yet: CI's
+# "Company npm feed has every locked package" job (scripts/check-npm-feed.mjs) stays red until they
+# reach it. It also leaves bun.lock behind: run bun install --lockfile-only in the same pull request.
 version: 2
 updates:
   - package-ecosystem: github-actions
