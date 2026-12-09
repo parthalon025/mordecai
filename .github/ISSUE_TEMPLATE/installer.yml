@@ -1,6 +1,6 @@
 name: Installer problem
 description: The Mordecai installer stopped, showed an error, or didn't finish.
-labels: [bug]
+labels: [bug, installer]
 body:
   - type: markdown
     attributes:
