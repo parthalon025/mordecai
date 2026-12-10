@@ -113,7 +113,10 @@ export function revealNow(s: Session, at = now(), closeAt = at): Session {
 
 /* ---------- Raids ---------- */
 
-/** Records the Party's choice; at a tie, the leader's pick and the split behind it. */
+/**
+ * Records the Party's choice; when the Manager decides (a tie, or no "Most like me" answers), also the Vote 2 split
+ * behind it (all zero with no answers).
+ */
 export function chooseApproach(s: Session, id: ApproachId, tie: boolean, split?: RaidMove["split"]): Session {
   if (s.room.type !== "raid") return { ...s, chosen: id, tieBreak: tie };
   const moves = s.moves.map((m) => (m.id === s.currentMove ? { ...m, chosen: id, tieBreak: tie, ...(tie && split ? { split } : {}) } : m));

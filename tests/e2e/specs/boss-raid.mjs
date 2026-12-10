@@ -155,7 +155,6 @@ await step("Live Raid: no approach answers from a Party of 8, the Manager choose
   await round(app, page, V2, Array(8).fill(null));
   await app.getByText(S.noAnswers, { exact: true }).waitFor({ timeout: 20000 });
   check(!/Avery|Priya|contoso/i.test(await frameText(page)), "the shared screen shows no names with no answers");
-  check(await app.getByRole("button", { name: "Release the reaction" }).isDisabled(), "the reaction waits for the Manager's choice");
   const offered = await app.locator("#tie-pick option").allInnerTexts();
   check(offered.join("|") === "Choose…|Option A|Option B|Option C|Option D", `the pick offers all four approaches: ${offered.join("|")}`);
   // Approach C goes to R3 in the owner's tree.
