@@ -270,8 +270,7 @@ try {
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" } }
       if (-not $symptom -and $failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     }
-    elseif ($r.Symptom) { $symptom = $r.Symptom }
-    elseif (-not $r.Done) { $symptom = Get-StopSymptom $r -Node:$blocked }
+    elseif ($r.Symptom -or -not $r.Done) { $symptom = Get-StopSymptom $r -Node:$blocked }
     elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     if ($symptom) { $where = $label; break }
   }
