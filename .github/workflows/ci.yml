@@ -243,7 +243,10 @@ jobs:
   mac-installer:
     name: Mac installer runs end to end (macOS)
     runs-on: macos-15
-    timeout-minutes: 45
+    # The harness's own limits add up to 80 minutes in the worst case (40 for fresh with the real build, 10 for each of the other four).
+    # The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the job's own limit
+    # is above it, so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
@@ -256,6 +259,7 @@ jobs:
         run: node tests/installer/mac-selftest.mjs
 
       - name: The five scenarios
+        timeout-minutes: 80
         env:
           MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
@@ -278,7 +282,7 @@ jobs:
           exit $status
 
       - name: Upload the logs
-        if: failure()
+        if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: mac-installer-logs

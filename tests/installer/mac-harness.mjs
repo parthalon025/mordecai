@@ -1,8 +1,7 @@
 // The Mac installer harness's moving parts: the sandbox, the release zip, the stand-in setup tool package, the environment the
 // installer runs in, the stand-in programs first on its PATH, the pseudo-terminal it runs in, the guard on the real computer,
 // and the checks. mac-run.mjs strings them together per scenario (mac-scenarios.mjs). See tests/README.md, "Installer harness (macOS)".
-// It does what tests/installer/harness.psm1 does for Windows, in Node: that module loads UI Automation and user32.dll, and
-// #96 is editing it. The stand-in setup tool (fake-ms) and the setup-check logic are Node already and are reused as they are.
+// It does what tests/installer/harness.psm1 does for Windows, in Node: that module loads UI Automation and user32.dll. The stand-in setup tool (fake-ms) and the setup-check logic are Node already and are reused as they are.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -45,7 +44,7 @@ const ESC = String.fromCharCode(27);
 const ANSI = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, "g");
 export const stripAnsi = (text) => text.replace(ANSI, "");
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
-const setting = (sandbox, name) => read(path.join(sandbox.setup, name))?.trim() ?? null;
+export const setting = (sandbox, name) => read(path.join(sandbox.setup, name))?.trim() ?? null;
 const real = (p) => {
   try {
     return fs.realpathSync(p);
@@ -468,7 +467,7 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
           consumed = text.length;
           if (rule.symptom && !result.symptom) result.symptom = lastLine;
           if (rule.done) result.done = true;
-          note(`console: ${lastLine} -> ${input.typed ? JSON.stringify(rule.send) : "(the end of input answers it)"}`);
+          note(`console: ${lastLine} -> ${input.typed ? JSON.stringify(rule.send) : "(not typed: the end of input script sent at the start is what it reads)"}`);
           try {
             input.write(child, rule.send);
           } catch {
@@ -563,8 +562,19 @@ export function testMsConsole(calls) {
   return failures;
 }
 
-const normalized = (file) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 const executable = (file) => fs.existsSync(file) && (fs.statSync(file).mode & 0o111) !== 0;
+
+/**
+ * Registering writes the setup tool into package.json's devDependencies; the release already lists it there, so the app's package.json
+ * stays the release's, byte for byte (an edit would be committed into the Manager's copy and differ on every update). A run is macOS
+ * only, so line endings never differ. Returns the failures.
+ */
+export function testManifest(appDir) {
+  const manifest = path.join(appDir, "package.json");
+  if (!fs.existsSync(manifest)) return [`no package.json in ${appDir}`];
+  if (!fs.readFileSync(manifest).equals(fs.readFileSync(path.join(REPO_ROOT, "package.json")))) return ["the app's package.json differs from the release's (the setup tool's devDependency edit changed it)"];
+  return [];
+}
 
 /**
  * The checks every finished install must pass, the Windows harness's (harness.psm1 Test-Install) where the step exists on a Mac, and
@@ -572,11 +582,11 @@ const executable = (file) => fs.existsSync(file) && (fs.statSync(file).mode & 0o
  * recorded. Returns the failures.
  */
 export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, version, update = false, addsAllowed = false, expectName = "Mordecai", gestalt = "none", lock = null }) {
-  const f = [];
+  const failures = [];
   const pin = pinnedCli();
   const verbs = calls.map(msVerb);
   const status = calls.filter((c) => msVerb(c) === "auth status");
-  if (status.length && status[0].signedIn === false && !verbs.includes("auth login")) f.push(`signed out, but the sign-in step never ran ('ms auth status' exited ${status[0].exit} when signed out)`);
+  if (status.length && status[0].signedIn === false && !verbs.includes("auth login")) failures.push(`signed out, but the sign-in step never ran ('ms auth status' exited ${status[0].exit} when signed out)`);
   const inits = calls.filter((c) => msVerb(c) === "app init");
   const addCalls = calls.filter((c) => msVerb(c) === "app add data-source");
   const gestaltCalls = addCalls.filter((c) => c.connector === GESTALT_CONNECTOR);
@@ -585,52 +595,49 @@ export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, ve
   if (update) {
     // The setup folder already holds the right tool: an update that installs it again misreads the folder.
     const toolInstalls = npmCalls.filter((c) => c.argv.includes("--prefix") && (c.argv.includes("install") || c.argv.includes("ci")));
-    if (toolInstalls.length) f.push("an update installed Microsoft's setup tool again");
-    if (inits.length) f.push(`an update ran 'ms app init' ${inits.length} time(s); it must keep the app it registered`);
-    if (adds.length && !addsAllowed) f.push(`an update added data sources again: ${adds.join(", ")}`);
+    if (toolInstalls.length) failures.push("an update installed Microsoft's setup tool again");
+    if (inits.length) failures.push(`an update ran 'ms app init' ${inits.length} time(s); it must keep the app it registered`);
+    if (adds.length && !addsAllowed) failures.push(`an update added data sources again: ${adds.join(", ")}`);
   } else {
-    if (inits.length !== 1) f.push(`'ms app init' ran ${inits.length} times, not once`);
-    else if (!inits[0].argv.includes(expectName)) f.push(`'ms app init' got the name '${inits[0].argv[inits[0].argv.indexOf("--display-name") + 1]}', not '${expectName}'`);
+    if (inits.length !== 1) failures.push(`'ms app init' ran ${inits.length} times, not once`);
+    else if (!inits[0].argv.includes(expectName)) failures.push(`'ms app init' got the name '${inits[0].argv[inits[0].argv.indexOf("--display-name") + 1]}', not '${expectName}'`);
     const missing = CONNECTORS.filter((c) => !adds.includes(c));
-    if (missing.length) f.push(`data sources not added: ${missing.join(", ")}`);
+    if (missing.length) failures.push(`data sources not added: ${missing.join(", ")}`);
   }
-  if (verbs.includes("app remove")) f.push("'ms app remove' ran: an install or update never removes a connection");
-  if (gestalt === "none" && gestaltCalls.length) f.push("Microsoft Copilot Studio was added without being asked for (MORDECAI_GESTALT, or the 'gestalt' setting)");
-  if (gestalt === "added" && !gestaltCalls.some((c) => c.exit === 0)) f.push("Microsoft Copilot Studio was asked for, but never connected");
-  if (gestalt === "failed" && !gestaltCalls.some((c) => c.exit !== 0)) f.push("Microsoft Copilot Studio was asked for, but the add never failed");
-  if (["kept", "remembered"].includes(gestalt) && gestaltCalls.length) f.push("a Copilot Studio connection the copy already had was added again");
-  if (!deploys.some((c) => c.exit === 0)) f.push("'ms app deploy' never succeeded");
-  else if (!deploys.some((c) => c.exit === 0 && c.pushed)) f.push("the commit deployed was never pushed to the app's git remote");
-  if (calls.some((c) => c.wouldOpenBrowser)) f.push("'ms app play' ran without --no-browser (it would open a browser)");
-  if (!verbs.includes("app play")) f.push("'ms app play --no-browser' never ran, so there is no link to copy");
+  if (verbs.includes("app remove")) failures.push("'ms app remove' ran: an install or update never removes a connection");
+  if (gestalt === "none" && gestaltCalls.length) failures.push("Microsoft Copilot Studio was added without being asked for (MORDECAI_GESTALT, or the 'gestalt' setting)");
+  if (gestalt === "added" && !gestaltCalls.some((c) => c.exit === 0)) failures.push("Microsoft Copilot Studio was asked for, but never connected");
+  if (gestalt === "failed" && !gestaltCalls.some((c) => c.exit !== 0)) failures.push("Microsoft Copilot Studio was asked for, but the add never failed");
+  if (["kept", "remembered"].includes(gestalt) && gestaltCalls.length) failures.push("a Copilot Studio connection the copy already had was added again");
+  if (!deploys.some((c) => c.exit === 0)) failures.push("'ms app deploy' never succeeded");
+  else if (!deploys.some((c) => c.exit === 0 && c.pushed)) failures.push("the commit deployed was never pushed to the app's git remote");
+  if (calls.some((c) => c.wouldOpenBrowser)) failures.push("'ms app play' ran without --no-browser (it would open a browser)");
+  if (!verbs.includes("app play")) failures.push("'ms app play --no-browser' never ran, so there is no link to copy");
 
-  // Registering writes the setup tool into package.json's devDependencies; the release already lists it there, so the app's
-  // package.json stays the release's (an edit would be committed into the Manager's copy and differ on every update).
-  const manifest = path.join(appDir, "package.json");
-  if (fs.existsSync(manifest) && normalized(manifest) !== normalized(path.join(REPO_ROOT, "package.json"))) f.push("the app's package.json differs from the release's (the setup tool's devDependency edit changed it)");
+  failures.push(...testManifest(appDir));
 
   const config = path.join(appDir, "ms.config.json");
-  if (!fs.existsSync(config)) f.push(`no ms.config.json in ${appDir}`);
+  if (!fs.existsSync(config)) failures.push(`no ms.config.json in ${appDir}`);
   else {
     const text = fs.readFileSync(config, "utf8");
-    if (text.includes(ORIGINAL_APP_ID)) f.push("ms.config.json still carries the original author's app id");
+    if (text.includes(ORIGINAL_APP_ID)) failures.push("ms.config.json still carries the original author's app id");
     const notIn = CONNECTORS.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(text));
-    if (notIn.length) f.push(`ms.config.json lacks connectors: ${notIn.join(", ")}`);
+    if (notIn.length) failures.push(`ms.config.json lacks connectors: ${notIn.join(", ")}`);
     const hasGestalt = new RegExp(`"(shared_)?${GESTALT_CONNECTOR}"`).test(text);
-    if (["added", "kept", "remembered"].includes(gestalt) && !hasGestalt) f.push("ms.config.json lacks Microsoft Copilot Studio");
-    if (["none", "failed"].includes(gestalt) && hasGestalt) f.push("ms.config.json holds Microsoft Copilot Studio, which this run did not connect");
+    if (["added", "kept", "remembered"].includes(gestalt) && !hasGestalt) failures.push("ms.config.json lacks Microsoft Copilot Studio");
+    if (["none", "failed"].includes(gestalt) && hasGestalt) failures.push("ms.config.json holds Microsoft Copilot Studio, which this run did not connect");
   }
 
   // The remembered answers: yes only when this run asked for Gestalt (the next update asks again), else no.
   const want = { "app-dir": appDir, repo: "parthalon025/mordecai", branch: "main", "installed-version": version, gestalt: ["added", "failed", "remembered"].includes(gestalt) ? "yes" : "no" };
   for (const [k, v] of Object.entries(want)) {
     const got = setting(sandbox, k);
-    if (got === null) f.push(`setup folder has no '${k}'`);
-    else if (k === "app-dir" ? real(got) !== real(v) : got !== v) f.push(`setup folder '${k}' is '${got}', not '${v}'`);
+    if (got === null) failures.push(`setup folder has no '${k}'`);
+    else if (k === "app-dir" ? real(got) !== real(v) : got !== v) failures.push(`setup folder '${k}' is '${got}', not '${v}'`);
   }
   for (const n of ["Update Mordecai.command", "Uninstall Mordecai.command"]) {
-    if (!executable(path.join(sandbox.setup, n))) f.push(`setup folder has no runnable '${n}'`);
-    if (!executable(path.join(sandbox.desktop, n))) f.push(`no runnable '${n}' icon on the Desktop`);
+    if (!executable(path.join(sandbox.setup, n))) failures.push(`setup folder has no runnable '${n}'`);
+    if (!executable(path.join(sandbox.desktop, n))) failures.push(`no runnable '${n}' icon on the Desktop`);
   }
   // The setup folder holds the tool the installer pins, and only it (the stand-in is packed under that name).
   let deps = [];
@@ -641,37 +648,57 @@ export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, ve
   }
   const toolManifest = path.join(sandbox.setup, "node_modules", ...pin.name.split("/"), "package.json");
   const toolVersion = fs.existsSync(toolManifest) ? JSON.parse(fs.readFileSync(toolManifest, "utf8")).version : null;
-  if (deps.length !== 1 || deps[0] !== pin.name || toolVersion !== pin.version) f.push(`the setup folder holds ${deps.length ? deps.join(", ") : "no tool"}${toolVersion ? ` (${pin.name} ${toolVersion})` : ""}, not the pinned ${pin.name} ${pin.version}`);
+  if (deps.length !== 1 || deps[0] !== pin.name || toolVersion !== pin.version) failures.push(`the setup folder holds ${deps.length ? deps.join(", ") : "no tool"}${toolVersion ? ` (${pin.name} ${toolVersion})` : ""}, not the pinned ${pin.name} ${pin.version}`);
   // Installed from the release's lock: every part at its locked version, nothing else.
   if (lock) {
     const drift = toolTreeDrift(sandbox.setup, lock);
-    if (drift === null) f.push("the setup folder has no record of what npm installed (node_modules/.package-lock.json), so the tool wasn't installed from the release's lock");
-    else if (drift.length) f.push(`the setup folder's tool isn't the release's lock: ${drift.slice(0, 3).join("; ")}${drift.length > 3 ? ` (and ${drift.length - 3} more)` : ""}`);
+    if (drift === null) failures.push("the setup folder has no record of what npm installed (node_modules/.package-lock.json), so the tool wasn't installed from the release's lock");
+    else if (drift.length) failures.push(`the setup folder's tool isn't the release's lock: ${drift.slice(0, 3).join("; ")}${drift.length > 3 ? ` (and ${drift.length - 3} more)` : ""}`);
   }
-  if (!update && setting(sandbox, "check-updates") !== "no") f.push(`setup folder 'check-updates' is '${setting(sandbox, "check-updates")}', not 'no'`);
+  if (!update && setting(sandbox, "check-updates") !== "no") failures.push(`setup folder 'check-updates' is '${setting(sandbox, "check-updates")}', not 'no'`);
 
   // Mac only: what reached the clipboard, and nothing opened or scheduled.
   const copied = records.clipboard.at(-1)?.text ?? null;
-  if (copied === null) f.push("nothing reached the clipboard (the app's link is copied when setup ends)");
-  else if (!FAKE_LINK.test(copied)) f.push(`the clipboard got '${copied}', not the app's link`);
-  if (records.opens.length) f.push(`something was asked to open: ${records.opens.map((o) => o.argv.join(" ")).join("; ")} (a run must open nothing)`);
+  if (copied === null) failures.push("nothing reached the clipboard (the app's link is copied when setup ends)");
+  else if (!FAKE_LINK.test(copied)) failures.push(`the clipboard got '${copied}', not the app's link`);
+  if (records.opens.length) failures.push(`something was asked to open: ${records.opens.map((o) => o.argv.join(" ")).join("; ")} (a run must open nothing)`);
   const scheduled = records.launchctl.filter((c) => !["print", "bootout"].includes(c.argv[0]));
-  if (scheduled.length) f.push(`launchctl was asked to register a job: ${scheduled.map((c) => c.argv.join(" ")).join("; ")}`);
-  if (fs.existsSync(sandbox.launchAgent)) f.push("the weekly check's launch agent file was written, though the run declined the weekly check");
-  return f;
+  if (scheduled.length) failures.push(`launchctl was asked to register a job: ${scheduled.map((c) => c.argv.join(" ")).join("; ")}`);
+  if (fs.existsSync(sandbox.launchAgent)) failures.push("the weekly check's launch agent file was written, though the run declined the weekly check");
+  return failures;
 }
 
-/** What the uninstaller must have removed, and left alone. Returns the failures. */
-export function testUninstalled({ sandbox, appDir }) {
-  const f = [];
-  if (appDir && fs.existsSync(appDir)) f.push(`the app folder is still there: ${appDir}`);
-  if (fs.existsSync(sandbox.setup)) f.push(`the setup folder is still there, holding: ${fs.readdirSync(sandbox.setup).join(", ")}`);
-  for (const n of ["Update Mordecai.command", "Uninstall Mordecai.command"]) if (fs.existsSync(path.join(sandbox.desktop, n))) f.push(`icon left behind: ${path.join(sandbox.desktop, n)}`);
-  if (fs.existsSync(sandbox.launchAgent)) f.push(`the launch agent file is still there: ${sandbox.launchAgent}`);
-  for (const bystander of [path.join(sandbox.desktop, "Shopping list.txt"), path.join(sandbox.home, "Notes.txt")]) {
-    if (!fs.existsSync(bystander)) f.push(`the uninstaller removed a file that is not Mordecai's: ${bystander}`);
+/**
+ * The weekly check as an install that said yes leaves it: the launch agent file and the script it runs (the real one, from the working
+ * tree). The harness never clicks "Check weekly", so an uninstall phase puts it in place before the entry runs.
+ */
+export function putWeeklyCheck(sandbox) {
+  fs.mkdirSync(path.dirname(sandbox.launchAgent), { recursive: true });
+  fs.mkdirSync(sandbox.setup, { recursive: true });
+  fs.copyFileSync(path.join(REPO_ROOT, "scripts/install/check-update-mac.sh"), path.join(sandbox.setup, "check-update.sh"));
+  fs.writeFileSync(
+    sandbox.launchAgent,
+    `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n  <key>Label</key><string>com.mordecai.update-check</string>\n  <key>ProgramArguments</key>\n  <array><string>/bin/bash</string><string>${path.join(sandbox.setup, "check-update.sh")}</string></array>\n</dict>\n</plist>\n`,
+  );
+}
+
+/**
+ * What the uninstaller must have removed, and left alone. With `weeklyCheck` (the phase put one in place, see putWeeklyCheck) it must
+ * also have asked launchctl to boot the check's job out, as `records` (what the stand-ins recorded) shows. Returns the failures.
+ */
+export function testUninstalled({ sandbox, appDir, records = null, weeklyCheck = false }) {
+  const failures = [];
+  if (appDir && fs.existsSync(appDir)) failures.push(`the app folder is still there: ${appDir}`);
+  if (fs.existsSync(sandbox.setup)) failures.push(`the setup folder is still there, holding: ${fs.readdirSync(sandbox.setup).join(", ")}`);
+  for (const n of ["Update Mordecai.command", "Uninstall Mordecai.command"]) if (fs.existsSync(path.join(sandbox.desktop, n))) failures.push(`icon left behind: ${path.join(sandbox.desktop, n)}`);
+  if (fs.existsSync(sandbox.launchAgent)) failures.push(`the launch agent file is still there: ${sandbox.launchAgent}`);
+  if (weeklyCheck && !(records?.launchctl ?? []).some((c) => c.argv[0] === "bootout" && /^gui\/\d+\/com\.mordecai\.update-check$/.test(c.argv[1] ?? ""))) {
+    failures.push("the weekly check was in place, but the uninstaller never asked launchctl to boot out com.mordecai.update-check");
   }
-  return f;
+  for (const bystander of [path.join(sandbox.desktop, "Shopping list.txt"), path.join(sandbox.home, "Notes.txt")]) {
+    if (!fs.existsSync(bystander)) failures.push(`the uninstaller removed a file that is not Mordecai's: ${bystander}`);
+  }
+  return failures;
 }
 
 /** A tree's files and their content hashes, to tell whether an update kept it (the app's generated/ folder). */

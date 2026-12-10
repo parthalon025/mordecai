@@ -15,17 +15,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 import {
-  GETTER_FILE, REPO_ROOT, buildEnvironment, compareFootprint, invokeEntry, msVerb, npmCliPath, pinnedCli, platformProblem, readFootprint, readJsonLines, stopSymptom,
-  testMsConsole, testUninstalled,
+  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, invokeEntry, msVerb, npmCliPath, pinnedCli, platformProblem, putWeeklyCheck, readFootprint, readJsonLines,
+  stopSymptom, testManifest, testMsConsole, testUninstalled,
 } from "./mac-harness.mjs";
 import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
-import { CONSOLE_ANSWERS, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const STANDIN = path.join(HERE, "mac-standin.mjs");
 const failures = [];
 const expect = (what, ok) => {
   if (!ok) failures.push(what);
@@ -93,10 +90,39 @@ expect("the uninstaller's note reads as OK-only", unNote?.buttons.join() === "OK
 // The scenarios' own rules: each compiles, and none clicks a button the plan may not.
 const everyRule = [...SETUP_DIALOGS, ...UNINSTALL_DIALOGS, ...Object.values(SCENARIOS).flatMap((s) => s.phases.flatMap((p) => p.dialogs ?? []))];
 expect("every dialog rule compiles and avoids the buttons the plan may not click", everyRule.every((r) => new RegExp(r.match).source === r.match && !NEVER_CLICK.includes(r.click)));
-expect("every scenario phase names an entry and a check this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => ["get-mordecai", "package", "update-icon", "uninstall"].includes(p.entry) && ["fresh", "update", "uninstalled"].includes(p.check))));
+expect("every scenario phase names an entry, a check and a set-up step this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => ENTRIES.includes(p.entry) && CHECKS.includes(p.check) && (p.before === undefined || BEFORES.includes(p.before)))));
 expect("the closing question of the .command files is answered", CONSOLE_ANSWERS.some((c) => new RegExp(`${c.prompt}\\s*$`).test("Press Return to close this window. ")));
 expect("the one scenario that must come out red says with what symptom", SCENARIOS["fault-build"].expect === "red" && /didn't build/.test(SCENARIOS["fault-build"].expectSymptom));
 expect("the five scenarios of the spec exist", ["fresh", "update", "gestalt-added", "uninstall", "fault-build"].every((n) => SCENARIOS[n]));
+
+// An update must not ask the weekly question again: a Manager who said no is never asked again. The words are the installer's own.
+const weeklyQuestion = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").match(/confirm "(Check for new versions of Mordecai each week)\?/)?.[1] ?? null;
+const updatePhase = SCENARIOS.update.phases.find((p) => p.entry === "update-icon");
+expect("the update phase must never show the weekly question, in the installer's own words", weeklyQuestion !== null && updatePhase.notSaw.some((re) => new RegExp(re).test(weeklyQuestion)) && NO_WEEKLY_QUESTION.some((re) => new RegExp(re).test(weeklyQuestion)));
+expect("the update phase still must never show the first install's words", updatePhase.notSaw.some((re) => new RegExp(re).test("Who else should be able to open it")));
+
+// ---- Every question a Mac entry asks in the Terminal has an answer ----
+// Under `script` with /dev/null as input, the end-of-input mark sent at the start answers the first Terminal read and every later read ends
+// at once, whatever the rules say, so no run can go red for an unanswered question. This is the check that can: each `read -p "<question>"`
+// in the Mac entry files (the Update icon's text is printed by install-mac.sh) must match a rule of CONSOLE_ANSWERS.
+const promptsIn = (text) => [...text.matchAll(/read\s[^\n"]*?-p\s+"([^"]+)"/g)].map((m) => m[1]);
+const answered = (prompt) => CONSOLE_ANSWERS.some((r) => new RegExp(r.prompt + "\\s*$").test(prompt));
+const unansweredPrompts = (files) => files.flatMap(({ name, text }) => promptsIn(text).filter((p) => !answered(p)).map((p) => name + ": " + p));
+const entryFiles = [...fs.readdirSync(path.join(REPO_ROOT, "scripts/install")).filter((n) => n.endsWith(".sh")).map((n) => "scripts/install/" + n), "Install-Mordecai.command"].map((name) => ({ name, text: fs.readFileSync(path.join(REPO_ROOT, name), "utf8") }));
+expect("the scan finds the Mac entries' Terminal questions (the Update icon's and Install-Mordecai.command's)", entryFiles.flatMap((x) => promptsIn(x.text)).length >= 2);
+expect("every question the Mac entries ask in the Terminal has a console rule", unansweredPrompts(entryFiles).length === 0);
+const extraQuestion = unansweredPrompts([...entryFiles, { name: "fixture.sh", text: 'echo hi\nread -r -p "Which one? " pick\n' }]);
+expect("a new Terminal question no console rule answers is reported, naming it", extraQuestion.length === 1 && /fixture\.sh: Which one\?/.test(extraQuestion[0]));
+
+// ---- The package file ----
+
+const pkgDir = fresh("package-file");
+const releaseManifest = fs.readFileSync(path.join(REPO_ROOT, "package.json"));
+expect("an app folder with no package.json is reported", testManifest(pkgDir).some((p) => /no package\.json/.test(p)));
+fs.writeFileSync(path.join(pkgDir, "package.json"), releaseManifest);
+expect("the release's own package.json passes", testManifest(pkgDir).length === 0);
+fs.writeFileSync(path.join(pkgDir, "package.json"), releaseManifest + "\n");
+expect("a package.json that differs by one byte is reported", testManifest(pkgDir).some((p) => /differs from the release's/.test(p)));
 
 // ---- The stand-in programs, run as programs ----
 
@@ -167,6 +193,19 @@ expect("an uninstall that took the bystander files is reported", testUninstalled
 fs.writeFileSync(path.join(sb.desktop, "Shopping list.txt"), "milk");
 fs.writeFileSync(path.join(sb.home, "Notes.txt"), "n");
 expect("a clean uninstall passes", testUninstalled({ sandbox: sb, appDir: path.join(sb.home, "Mordecai") }).length === 0);
+// The weekly check: the install declines it, so the uninstall phase puts one in place first, and the uninstaller must boot it out.
+const booted = (...argvs) => ({ launchctl: argvs.map((argv) => ({ argv })) });
+const withCheck = { sandbox: sb, appDir: null, weeklyCheck: true };
+expect("a weekly check whose job was never booted out is reported", testUninstalled({ ...withCheck, records: booted(["print", "gui/501/com.mordecai.update-check"]) }).some((p) => /boot/.test(p)));
+expect("a boot out of another job does not count", testUninstalled({ ...withCheck, records: booted(["bootout", "gui/501/com.apple.other"]) }).some((p) => /boot/.test(p)));
+expect("a boot out of the weekly check's job passes", testUninstalled({ ...withCheck, records: booted(["bootout", "gui/501/com.mordecai.update-check"]) }).length === 0);
+expect("without a weekly check in place no boot out is asked for", testUninstalled({ sandbox: sb, appDir: null, records: booted() }).length === 0);
+const checkHome = fresh("weekly-check");
+const checkSandbox = { home: checkHome, setup: path.join(checkHome, ".mordecai-setup"), launchAgent: path.join(checkHome, "Library/LaunchAgents/com.mordecai.update-check.plist") };
+putWeeklyCheck(checkSandbox);
+expect("the weekly check put in place is the launch agent file and the script it runs", fs.existsSync(checkSandbox.launchAgent) && /com\.mordecai\.update-check/.test(fs.readFileSync(checkSandbox.launchAgent, "utf8")) && fs.existsSync(path.join(checkSandbox.setup, "check-update.sh")));
+expect("an uninstall that leaves the launch agent file behind is reported", testUninstalled({ sandbox: { ...sb, launchAgent: checkSandbox.launchAgent }, appDir: null, records: booted(["bootout", "gui/501/com.mordecai.update-check"]) }).some((p) => /launch agent file is still there/.test(p)));
+expect("the uninstall phase puts a weekly check in place first", SCENARIOS.uninstall.phases.some((p) => p.entry === "uninstall" && p.before === "weekly-check"));
 fs.mkdirSync(sb.setup, { recursive: true });
 fs.writeFileSync(path.join(sb.desktop, "Update Mordecai.command"), "x");
 expect("a setup folder and an icon left behind are reported", testUninstalled({ sandbox: sb, appDir: null }).length === 2);
@@ -206,7 +245,6 @@ try {
   none = error.message;
 }
 expect("no npm at all says so", /No npm next to/.test(none));
-expect("the fake npm looks in both layouts", /lib.*node_modules.*npm/.test(fs.readFileSync(path.join(HERE, "fake-npm.mjs"), "utf8")));
 expect("the pinned setup tool is read from the Mac installer", /^@microsoft\/[a-z-]+$/.test(pinnedCli().name) && /^\d+\.\d+\.\d+$/.test(pinnedCli().version));
 
 // ---- A run that waits for ever ends red, naming what it waited on ----

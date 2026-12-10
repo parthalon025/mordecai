@@ -7,6 +7,8 @@
 //                             from the working tree for the one address the icon asks for, at the repository and branch the setup folder records
 //               uninstall     the Uninstall Mordecai.command the installer left in the setup folder
 //   env         more environment for the installer (MORDECAI_GESTALT, FAKE_MS_FAIL, FAKE_NPM_FAIL, ...)
+//   before      weekly-check: what the sandbox needs before the entry runs. The runs decline the weekly check (the harness never clicks
+//               "Check weekly"), so the uninstall phase puts one in place first: the launch agent file and the script it runs
 //   check       fresh | update | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled)
 //   gestalt     none (default) | added | failed | kept | remembered: what the run must have done about Copilot Studio
 //   saw/notSaw  regexes the dialogs and the Terminal of this run must (not) show (a dialog is shown as "dialog: <its text>")
@@ -46,10 +48,17 @@ export const UNINSTALL_DIALOGS = [
 // Console answers: the closing line of Install-Mordecai.command and of the Update Mordecai icon.
 export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. ", send: "\n" }];
 
-// What an update must show (install-mac.sh's dialog), and what it must never show: the first install's welcome and its sharing question.
-// Without these an update taken for a first install would still end green.
+// The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
+export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall"];
+export const BEFORES = ["weekly-check"];
+export const CHECKS = ["fresh", "update", "uninstalled"];
+
+// What an update must show (install-mac.sh's dialog), and what it must never show: the first install's welcome and its sharing question
+// (the Windows harness's $NoFirstInstallWords), and the weekly question, which a Manager who said no is never asked again. Without these
+// an update taken for a first install, or one that asks again, would still end green: the dialog rules answer both.
 const UPDATE_WORDS = ["dialog: Publish Mordecai", "Everyone who uses it gets this version"];
 const NO_FIRST_INSTALL_WORDS = ["Who else should be able to open it", "This sets up your own copy"];
+export const NO_WEEKLY_QUESTION = ["Check for new versions of Mordecai each week"];
 const NO_COPILOT_STUDIO_WORDS = ["Copilot Studio", "Gestalt"];
 
 export const SCENARIOS = {
@@ -67,7 +76,7 @@ export const SCENARIOS = {
       {
         entry: "update-icon",
         saw: UPDATE_WORDS,
-        notSaw: NO_FIRST_INSTALL_WORDS,
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION],
         keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"],
         noMsCalls: ["app init", "app add data-source"],
         check: "update",
@@ -84,7 +93,7 @@ export const SCENARIOS = {
     expect: "green",
     phases: [
       { entry: "get-mordecai", check: "fresh" },
-      { entry: "uninstall", check: "uninstalled" },
+      { entry: "uninstall", before: "weekly-check", check: "uninstalled" },
     ],
   },
   "fault-build": {
@@ -94,5 +103,3 @@ export const SCENARIOS = {
     phases: [{ entry: "get-mordecai", env: { FAKE_NPM_FAIL: "build" }, check: "fresh" }],
   },
 };
-
-export { UPDATE_WORDS, NO_FIRST_INSTALL_WORDS };

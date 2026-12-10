@@ -19,9 +19,9 @@ import { spawnSync } from "node:child_process";
 import {
   GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, gitHistory, invokeEntry, keepEvidence,
   macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msVerb, newSandbox, pinnedCli, platformProblem, readFootprint, readJsonLines, readRecords,
-  recordOffsets, removeOldHarnessFiles, removeSandbox, stopSymptom, testInstall, testMsConsole, testUninstalled, treeHash, writeStandins,
+  putWeeklyCheck, recordOffsets, removeOldHarnessFiles, removeSandbox, setting, stopSymptom, testInstall, testMsConsole, testUninstalled, treeHash, writeStandins,
 } from "./mac-harness.mjs";
-import { CONSOLE_ANSWERS, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
 export function verdictLines({ def, verdict, symptom }) {
@@ -37,11 +37,14 @@ export function verdictLines({ def, verdict, symptom }) {
   return { line, expectLine, exit };
 }
 
-const settingOf = (sandbox, name) => (fs.existsSync(path.join(sandbox.setup, name)) ? fs.readFileSync(path.join(sandbox.setup, name), "utf8").trim() : null);
-
-/** Runs one scenario. `pty` is for the maintainers' own experiments on another system; the command line never passes it. */
-export async function runScenario(name, { keep = false, realBuild = false, pty = macPty, say = (line) => console.log(line) } = {}) {
+/** Runs one scenario. */
+export async function runScenario(name, { keep = false, realBuild = false, say = (line) => console.log(line) } = {}) {
   const def = SCENARIOS[name];
+  for (const ph of def.phases) {
+    if (!ENTRIES.includes(ph.entry)) throw new Error(`Unknown entry '${ph.entry}' (${ENTRIES.join(", ")}).`);
+    if (!CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}).`);
+    if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
+  }
   const started = Date.now();
   let sandbox = null;
   let verdict = "error";
@@ -73,7 +76,7 @@ export async function runScenario(name, { keep = false, realBuild = false, pty =
     for (let i = 0; i < def.phases.length; i++) {
       const ph = def.phases[i];
       const bin = writeStandins(sandbox, { realBuild: real });
-      const recorded = settingOf(sandbox, "app-dir");
+      const recorded = setting(sandbox, "app-dir");
       let appDir;
       let file;
       let argv;
@@ -100,7 +103,7 @@ export async function runScenario(name, { keep = false, realBuild = false, pty =
           file = path.join(sandbox.setup, "Update Mordecai.command");
           argv = [file];
           // The one address the icon asks for, at the repository and branch the setup folder records.
-          routes[`https://raw.githubusercontent.com/${settingOf(sandbox, "repo")}/${settingOf(sandbox, "branch")}/${GETTER_FILE}`] = path.join(REPO_ROOT, GETTER_FILE);
+          routes[`https://raw.githubusercontent.com/${setting(sandbox, "repo")}/${setting(sandbox, "branch")}/${GETTER_FILE}`] = path.join(REPO_ROOT, GETTER_FILE);
           break;
         case "uninstall":
           appDir = recorded;
@@ -108,11 +111,10 @@ export async function runScenario(name, { keep = false, realBuild = false, pty =
           argv = [file];
           dialogs = UNINSTALL_DIALOGS;
           break;
-        default:
-          throw new Error(`Unknown entry '${ph.entry}'.`);
       }
       if (!appDir) throw new Error(`No app folder for entry '${ph.entry}': the setup folder records none.`);
       if (ph.entry !== "get-mordecai" && !fs.existsSync(file)) throw new Error(`The installer file isn't there: ${file}`);
+      if (ph.before === "weekly-check") putWeeklyCheck(sandbox);
       fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes }));
 
       // What the phase must leave as it was, read now.
@@ -134,7 +136,7 @@ export async function runScenario(name, { keep = false, realBuild = false, pty =
       const offsets = recordOffsets(sandbox);
 
       const r = await invokeEntry({
-        argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty, harnessDir: sandbox.harness,
+        argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
         idleSeconds: real ? 600 : 120, timeoutSeconds: real ? 2400 : 600, say: (line) => say(`   ${line}`),
       });
       const calls = readJsonLines(sandbox.msLog, msBefore);
@@ -168,8 +170,7 @@ export async function runScenario(name, { keep = false, realBuild = false, pty =
         const gestalt = ph.gestalt ?? "none";
         if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock }));
         else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
-        else if (ph.check === "uninstalled") failures.push(...testUninstalled({ sandbox, appDir }));
-        else throw new Error(`Unknown check '${ph.check}'.`);
+        else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
         if (ph.entry === "update-icon") {
           const urls = records.curl.map((c) => c.url);
           const want = Object.keys(routes);

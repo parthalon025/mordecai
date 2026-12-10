@@ -36,7 +36,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 if [ -n "${MORDECAI_ARCHIVE:-}" ]; then
   echo "Using the Mordecai zip $MORDECAI_ARCHIVE"
-  got() { cp "$MORDECAI_ARCHIVE" "$WORK/mordecai.zip"; }
+  # Nothing is downloaded here, so a failure is about the file, not the connection.
+  got() { cp "$MORDECAI_ARCHIVE" "$WORK/mordecai.zip" || { echo "Setup stopped: couldn't read the Mordecai zip $MORDECAI_ARCHIVE."; exit 1; }; }
 else
   if [ -n "$TAG" ]; then
     echo "Downloading Mordecai ${TAG#v}..."
