@@ -13,6 +13,11 @@
 #               install ran before the setup tool's lock existed. The later phases update it with this working tree's release.
 #               Check = 'released' skips the checks (the release itself isn't under test).
 #   ToolReplaced  $true: an update from such a release, whose setup folder isn't the lock's, replaces the tool, once, with npm ci.
+#   Bare        a list of package ids: this phase runs on a bare computer, with no Git and no Node.js on PATH, a Program Files
+#               folder of the run's own and a stand-in winget (tests/installer/winget-standin.cs) that records the request and
+#               installs nothing. The run must have asked winget for exactly those ids, one `install --id <id>` request each, and
+#               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
+#               run where the first winget on PATH isn't the stand-in (Get-UnsafeWingetAnswer).
 #   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
@@ -586,5 +591,18 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
     Description = 'Get-Mordecai.cmd where Group Policy sets RemoteSigned: its own download carries no internet mark, so it runs.'
     Expect = 'green'
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'policy-remotesigned'; Check = 'fresh' })
+  }
+  'bare-computer' = @{
+    Description = 'First install on a bare computer where PowerShell is blocked: no Git or Node.js, a stand-in winget. The Manager sees the welcome, then the Git prompt, says yes, winget is asked for Git (nothing is installed), and setup stops telling them to close the window and double-click again. That stop is the scenario''s expected stop.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git')
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
+        Saw = @("Start now\? Press Y to start[\s\S]*==== Checking for Git[\s\S]*Mordecai needs Git\.[\s\S]*Install it now\? Press Y to install[\s\S]*==== Installing Git[\s\S]*this window can't find it yet")
+        NotSaw = @('download page opens now', '==== Checking for Node', 'Mordecai needs Node')
+        LastSaw = @('Close this window and double-click Install-Mordecai again')
+        NoMsCalls = @('--version', 'auth login', 'app init', 'app add data-source', 'app deploy')
+      })
   }
 }

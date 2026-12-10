@@ -78,5 +78,68 @@ Expect 'a symptom a dialog or console rule set wins on the node path' ((Get-Stop
 $ps = Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop })
 Expect "PowerShell path: a stop line in the window is not read as the verdict (got: $ps)" ($ps -like 'the installer ended without finishing; its last line:*')
 
+# ---- A bare computer: no Git or Node.js on PATH, a sandbox Program Files folder, a stand-in winget ----
+
+$scratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-$PID"
+New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+try {
+  $dir = { param($name, $files) $d = Join-Path $scratch $name; New-Item -ItemType Directory -Force -Path $d | Out-Null; foreach ($f in $files) { [IO.File]::WriteAllText((Join-Path $d $f), '') }; $d }
+  $system = & $dir 'system' @('cmd.exe', 'where.exe')
+  $gitDir = & $dir 'git' @('git.exe')
+  $nodeDir = & $dir 'node' @('node.exe', 'npm.cmd')
+  $aliasDir = & $dir 'windowsapps' @('winget.exe')
+  $realPath = ($system, $gitDir, $nodeDir, $aliasDir, (Join-Path $scratch 'not-there')) -join ';'
+  $bare = Get-BarePath $realPath
+  Expect "a bare PATH keeps the system folder (got: $bare)" ($bare -split ';' -contains $system)
+  Expect "a bare PATH drops the folder with Git (got: $bare)" ($bare -split ';' -notcontains $gitDir)
+  Expect "a bare PATH drops the folder with Node.js and npm (got: $bare)" ($bare -split ';' -notcontains $nodeDir)
+  Expect "a bare PATH drops the folder with winget (got: $bare)" ($bare -split ';' -notcontains $aliasDir)
+
+  # The harness refuses "yes" to "Install it now?" in a run where the real winget would start.
+  $standIn = & $dir 'shim-winget' @('winget.exe')
+  $yes = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  $no = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'N'; Symptom = $true })
+  $unrelated = @(@{ Prompt = 'Start now\? Press Y to start or N to cancel: '; Send = 'Y' })
+  $realFirst = ($aliasDir, $standIn, $system) -join ';'
+  $standInFirst = ($standIn, $aliasDir, $system) -join ';'
+  $refused = Get-UnsafeWingetAnswer $yes $realFirst $standIn
+  Expect "yes, with the real winget first on PATH, is refused (got: $refused)" ($refused -match 'real winget')
+  Expect 'yes, with no winget on PATH at all, is refused' ($null -ne (Get-UnsafeWingetAnswer $yes $system $standIn))
+  Expect 'yes, with the stand-in winget first on PATH, is allowed' ($null -eq (Get-UnsafeWingetAnswer $yes $standInFirst $standIn))
+  Expect 'no, with the real winget first on PATH, is allowed (the installer never starts it)' ($null -eq (Get-UnsafeWingetAnswer $no $realFirst $standIn))
+  Expect 'a rule about another question is not an answer to "Install it now?"' ($null -eq (Get-UnsafeWingetAnswer $unrelated $realFirst $standIn))
+  Expect 'the first rule that fits the question decides, as the driver picks it (no before yes)' ($null -eq (Get-UnsafeWingetAnswer ($no + $yes) $realFirst $standIn))
+  Expect 'the first rule that fits the question decides, as the driver picks it (yes before no)' ($null -ne (Get-UnsafeWingetAnswer ($yes + $no) $realFirst $standIn))
+
+  # The stand-in winget records what it was asked and installs nothing, whatever the arguments hold.
+  $built = New-StandInWinget (Join-Path $scratch 'built')
+  $programFiles = & $dir 'ProgramFiles' @()
+  $listing = Get-FolderListing $programFiles
+  $asked = @('install', '--id', 'Git.Git', '-e', '--silent', 'a "quoted" word', '100%', 'Zoë')
+  $argLine = ($asked | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+  $env:HARNESS_WINGET_LOG = $built.Log
+  try { $p = Start-Process -FilePath $built.Exe -ArgumentList $argLine -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $scratch 'winget-out.txt') } finally { Remove-Item Env:HARNESS_WINGET_LOG }
+  Expect "the stand-in winget exits 0 (got: $($p.ExitCode))" ($p.ExitCode -eq 0)
+  $calls = @(Read-JsonLines $built.Log)
+  Expect "the stand-in winget logs one call (got: $($calls.Count))" ($calls.Count -eq 1)
+  Expect "the stand-in winget logs its arguments exactly (got: $($calls[0].argv -join ' | '))" ($calls.Count -eq 1 -and ($calls[0].argv -join '|') -eq ($asked -join '|'))
+  Expect 'the stand-in winget installs nothing in the sandbox Program Files folder' ((Get-FolderListing $programFiles) -join "`n" -eq $listing -join "`n")
+
+  # The checks after a bare run: one install request for the ids the scenario names, and Program Files as it was.
+  $install = { param($id) [pscustomobject]@{ argv = @('install', '--id', $id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements') } }
+  $okRun = @(Test-BareComputer -WingetCalls @(& $install 'Git.Git') -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "one request for the Git package id passes (got: $okRun)" ($okRun.Count -eq 0)
+  $none = @(Test-BareComputer -WingetCalls @() -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "no winget request at all fails (got: $none)" ($none.Count -eq 1 -and $none[0] -match 'Git\.Git')
+  $twice = @(Test-BareComputer -WingetCalls @((& $install 'Git.Git'), (& $install 'Git.Git')) -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "a second request fails (got: $twice)" ($twice.Count -eq 1)
+  $wrongId = @(Test-BareComputer -WingetCalls @(& $install 'Git.GitHub') -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "another package id fails (got: $wrongId)" ($wrongId.Count -eq 1)
+  $notInstall = @(Test-BareComputer -WingetCalls @([pscustomobject]@{ argv = @('upgrade', '--id', 'Git.Git') }) -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "a request that is not an install fails (got: $notInstall)" ($notInstall.Count -eq 1)
+  $changed = @(Test-BareComputer -WingetCalls @(& $install 'Git.Git') -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter @('Git\cmd\git.exe|0'))
+  Expect "a changed Program Files folder fails (got: $changed)" ($changed.Count -eq 1 -and $changed[0] -match 'Program Files')
+} finally { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
+
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'
