@@ -231,3 +231,59 @@ jobs:
           grep -q 'The API is blocked by policy (stand-in)' "$t/ms-error.txt" || { echo "::error::the error line isn't in ms-error.txt"; ok=no; }
           grep -q 'The API is blocked by policy (stand-in)' "$t/window-errors.txt" || { echo "::error::the error line didn't reach the window"; ok=no; }
           [ "$ok" = yes ]
+
+  # The Mac installer, run end to end on a real Mac (spec #145). The entries a Manager runs (the Terminal line, Install-Mordecai.command in the
+  # unzipped release, the Update and Uninstall Mordecai icons) run unchanged under a pseudo-terminal, with the programs they call by bare name
+  # (osascript, pbcopy, open, launchctl, curl) swapped for stand-ins and Microsoft's setup tool swapped for tests/installer/fake-ms, so nothing
+  # signs in, opens a browser, shows a dialog or schedules anything. Five scenarios, one after another (a red one never hides the rest): fresh
+  # (with the real darwin npm install and build), update, gestalt-added, uninstall, and fault-build, which must come out red with "The app
+  # didn't build" (exit 1; any other verdict exits 3). tests/installer/mac-selftest.mjs first shows the runner's own guards red on fixtures.
+  # The runner image is pinned, not macos-latest, so a new image is a deliberate edit. release.yml cuts a release only after this workflow
+  # passed, so this job also gates releases. It needs no secret and calls no Microsoft system; the public npm registry is its only network.
+  mac-installer:
+    name: Mac installer runs end to end (macOS)
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+    steps:
+      - uses: actions/checkout@v7
+
+      # The setup tool asks for Node >= 24.11.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: The runner's own guards hold (fixtures; no installer runs)
+        run: node tests/installer/mac-selftest.mjs
+
+      - name: The five scenarios
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one fresh 0
+          run_one update 0
+          run_one gestalt-added 0
+          run_one uninstall 0
+          run_one fault-build 1
+          exit $status
+
+      - name: Upload the logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mac-installer-logs
+          path: |
+            ${{ runner.temp }}/mordecai-mac-harness/*.log
+            ${{ runner.temp }}/mordecai-mac-harness/*.evidence
+          if-no-files-found: ignore
+          retention-days: 7

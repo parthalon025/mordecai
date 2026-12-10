@@ -1,0 +1,679 @@
+// The Mac installer harness's moving parts: the sandbox, the release zip, the stand-in setup tool package, the environment the
+// installer runs in, the stand-in programs first on its PATH, the pseudo-terminal it runs in, the guard on the real computer,
+// and the checks. mac-run.mjs strings them together per scenario (mac-scenarios.mjs). See tests/README.md, "Installer harness (macOS)".
+// It does what tests/installer/harness.psm1 does for Windows, in Node: that module loads UI Automation and user32.dll, and
+// #96 is editing it. The stand-in setup tool (fake-ms) and the setup-check logic are Node already and are reused as they are.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const REPO_ROOT = path.resolve(HERE, "..", "..");
+export const STANDIN = path.join(HERE, "mac-standin.mjs");
+export const FAKE_NPM = path.join(HERE, "fake-npm.mjs");
+export const ORIGINAL_APP_ID = "ae965b09-e8d9-4df7-838a-94b9628c18d7";
+// The six connectors every install needs. Microsoft Copilot Studio is the seventh and optional (MORDECAI_GESTALT=1, docs/adr/0002).
+export const CONNECTORS = ["onedriveforbusiness", "excelonlinebusiness", "microsoftforms", "office365", "sharepointonline", "office365users"];
+export const GESTALT_CONNECTOR = "microsoftcopilotstudio";
+export const TOOL_LOCK_PATH = "scripts/install/cli/package-lock.json";
+export const CONTRACT_PATH = "scripts/install/cli/contract.json";
+export const FAKE_LINK = /^https:\/\/apps\.fake-ms\.invalid\//;
+// The one address the Update Mordecai icon asks for, and the file of the working tree that answers it.
+export const GETTER_FILE = "scripts/install/get-mordecai.sh";
+const LAUNCH_AGENT = "Library/LaunchAgents/com.mordecai.update-check.plist";
+
+// ---- Where it may run ----
+
+/** Why the runner refuses to start here, or null on macOS. A Linux or Windows run must never pass for a Mac one. */
+export function platformProblem(platform = process.platform) {
+  return platform === "darwin" ? null : `this runner starts only on macOS, and this computer is ${platform}: a run here would not be a Mac run`;
+}
+
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const readJsonLines = (file, skip = 0) =>
+  fs.existsSync(file)
+    ? fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).slice(skip).map((l) => JSON.parse(l))
+    : [];
+export const countLines = (file) => readJsonLines(file).length;
+export { readJsonLines };
+// Built from the escape character (no control characters in a regex literal: eslint's no-control-regex).
+const ESC = String.fromCharCode(27);
+const ANSI = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, "g");
+export const stripAnsi = (text) => text.replace(ANSI, "");
+const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+const setting = (sandbox, name) => read(path.join(sandbox.setup, name))?.trim() ?? null;
+const real = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+
+// ---- Sandbox ----
+
+export function harnessRoot() {
+  return process.env.MORDECAI_MAC_HARNESS_DIR || path.join(os.tmpdir(), "mordecai-mac-harness");
+}
+
+/** Logs and kept evidence of runs older than $days days, so the root doesn't grow for ever (the npm cache stays). */
+export function removeOldHarnessFiles(root = harnessRoot(), days = 14) {
+  if (!fs.existsSync(root)) return;
+  const cutoff = Date.now() - days * 86400000;
+  for (const name of fs.readdirSync(root)) {
+    if (name === "npm-cache") continue;
+    const full = path.join(root, name);
+    if (fs.statSync(full).mtimeMs < cutoff) fs.rmSync(full, { recursive: true, force: true });
+  }
+}
+
+export function appVersion(repo = REPO_ROOT) {
+  const m = fs.readFileSync(path.join(repo, "src/lib/versions.ts"), "utf8").match(/version: "(\d+\.\d+\.\d+)"/);
+  if (!m) throw new Error("No version in src/lib/versions.ts.");
+  return m[1];
+}
+
+/** The setup tool the Mac installer installs by default (install-mac.sh's CLI_PACKAGE fallback), as the installer lint reads it. */
+export function pinnedCli(repo = REPO_ROOT) {
+  const text = fs.readFileSync(path.join(repo, "scripts/install/install-mac.sh"), "utf8");
+  const m = text.match(/CLI_PACKAGE="\$\{MORDECAI_CLI_PACKAGE:-(@?[^@"}]+)@(\d+\.\d+\.\d+)\}"/);
+  if (!m) throw new Error("No pinned default setup tool (name@1.2.3) in scripts/install/install-mac.sh.");
+  return { name: m[1], version: m[2] };
+}
+
+/** A new, numbered sandbox: <root>/<scenario>-<n>, with a fresh Mac user's home inside it (Desktop, Documents, Downloads). */
+export function newSandbox(scenario, root = harnessRoot()) {
+  fs.mkdirSync(root, { recursive: true });
+  let dir;
+  for (let n = 1; ; n++) {
+    dir = path.join(root, `${scenario}-${n}`);
+    if (fs.existsSync(`${dir}.log`)) continue;
+    try {
+      fs.mkdirSync(dir);
+      break;
+    } catch {
+      continue;
+    }
+  }
+  dir = real(dir);
+  const home = path.join(dir, "home");
+  const harness = path.join(dir, "harness");
+  const sb = {
+    dir,
+    root,
+    log: `${path.join(root, path.basename(dir))}.log`,
+    home,
+    desktop: path.join(home, "Desktop"),
+    tmp: path.join(dir, "tmp"),
+    setup: path.join(home, ".mordecai-setup"),
+    launchAgent: path.join(home, LAUNCH_AGENT),
+    harness,
+    bin: path.join(harness, "bin"),
+    msLog: path.join(harness, "fake-ms.jsonl"),
+    npmLog: path.join(harness, "fake-npm.jsonl"),
+    npmCache: path.join(root, "npm-cache"),
+  };
+  for (const d of [sb.desktop, path.join(home, "Documents"), path.join(home, "Downloads"), sb.tmp, sb.harness, sb.bin, sb.npmCache]) fs.mkdirSync(d, { recursive: true });
+  // What an uninstall must leave alone: a file on the Desktop and one in the home folder that are not Mordecai's.
+  fs.writeFileSync(path.join(sb.desktop, "Shopping list.txt"), "milk\n");
+  fs.writeFileSync(path.join(home, "Notes.txt"), "not Mordecai's\n");
+  return sb;
+}
+
+export function removeSandbox(sandbox) {
+  for (let i = 0; i < 5; i++) {
+    fs.rmSync(sandbox.dir, { recursive: true, force: true });
+    if (!fs.existsSync(sandbox.dir)) return true;
+  }
+  return false;
+}
+
+/** What a red run keeps for a person without a Mac: the stand-ins' records, beside the log (the sandbox itself is large). */
+export function keepEvidence(sandbox) {
+  const to = path.join(sandbox.root, `${path.basename(sandbox.dir)}.evidence`);
+  fs.mkdirSync(to, { recursive: true });
+  for (const name of fs.readdirSync(sandbox.harness)) {
+    if (/\.(jsonl|json|txt)$/.test(name)) fs.copyFileSync(path.join(sandbox.harness, name), path.join(to, name));
+  }
+  return to;
+}
+
+// ---- What the Manager downloads ----
+
+const git = (args, options = {}) => execFileSync("git", ["-C", REPO_ROOT, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }).trim();
+
+/**
+ * The working tree (tracked and untracked files, minus .gitignore) as a zip, the way release.yml makes Mordecai.zip with git
+ * archive. A throwaway index keeps the repository's own index untouched. `replace`: repository paths whose content in the zip comes
+ * from another file (the setup tool's lock that resolves the tool to the stand-in's package file).
+ */
+export function makeReleaseZip({ destination, prefix, scratch, replace = {} }) {
+  const index = path.join(scratch, "archive-index");
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  try {
+    git(["read-tree", "HEAD"], { env });
+    git(["add", "-A", "--", ".", ":(exclude).claude"], { env });
+    for (const [rel, file] of Object.entries(replace)) {
+      const blob = git(["hash-object", "-w", "--path", rel, "--", file], { env });
+      git(["update-index", "--add", "--cacheinfo", `100644,${blob},${rel}`], { env });
+    }
+    const tree = git(["write-tree"], { env });
+    git(["archive", "--format=zip", `--prefix=${prefix}/`, "-o", destination, tree], { env });
+  } finally {
+    fs.rmSync(index, { force: true });
+  }
+  return destination;
+}
+
+/**
+ * The npm that comes with the Node.js running this: next to node on Windows (node_modules/npm), one folder up on a Mac or Linux
+ * (lib/node_modules/npm), or wherever the npm command next to node really lives.
+ */
+export function npmCliPath(nodeExecPath = process.execPath) {
+  const nodeDir = path.dirname(nodeExecPath);
+  const candidates = [path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"), path.join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")];
+  const link = path.join(nodeDir, "npm");
+  if (fs.existsSync(link)) candidates.push(fs.realpathSync(link));
+  const found = candidates.find((c) => fs.existsSync(c));
+  if (!found) throw new Error(`No npm next to ${nodeExecPath} (looked in ${candidates.join(", ")}).`);
+  return found;
+}
+
+/**
+ * The stand-in setup tool as a package file, so the installer's `npm ci --prefix` copies it like a registry download. It is packed
+ * under the name and version the installer pins, so setup-check.mjs sees the tool it asks for; the contract snapshot goes into the
+ * package, and FAKE_MS_CONTRACT names the copy npm installs in the setup folder.
+ */
+export function makeFakeMsPackage(destination, npmCache) {
+  const pin = pinnedCli();
+  const source = path.join(destination, "fake-ms");
+  fs.rmSync(source, { recursive: true, force: true });
+  fs.cpSync(path.join(HERE, "fake-ms"), source, { recursive: true });
+  const contract = path.join(REPO_ROOT, CONTRACT_PATH);
+  if (!fs.existsSync(contract)) throw new Error(`${CONTRACT_PATH} is missing: make it with node scripts/ms-contract.mjs.`);
+  fs.copyFileSync(contract, path.join(source, "contract.json"));
+  const manifestPath = path.join(source, "package.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.name = pin.name;
+  manifest.version = pin.version;
+  manifest.files = [...manifest.files, "contract.json"];
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  const out = spawnSync(process.execPath, [npmCliPath(), "pack", source, "--pack-destination", destination, "--silent"], { encoding: "utf8", env: { ...process.env, npm_config_cache: npmCache } });
+  const name = (out.stdout || "").trim().split("\n").pop()?.trim();
+  const file = name ? path.join(destination, name) : "";
+  if (out.status !== 0 || !file || !fs.existsSync(file)) throw new Error(`npm pack of tests/installer/fake-ms failed: ${out.stderr}`);
+  fs.rmSync(source, { recursive: true, force: true });
+  return file;
+}
+
+/**
+ * The setup tool's lock as the release zip carries it in the sandbox: scripts/install/cli/package-lock.json with the tool itself
+ * resolved to the stand-in's package file (its checksum, its `ms` command), every other part as locked. So npm ci installs the real
+ * parts the lock names and the stand-in in place of the tool.
+ */
+export function makeToolLock(sandbox, fakePackage) {
+  const pin = pinnedCli();
+  const lock = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, TOOL_LOCK_PATH), "utf8"));
+  const entry = lock.packages[`node_modules/${pin.name}`];
+  if (!entry || entry.version !== pin.version) throw new Error(`${TOOL_LOCK_PATH} doesn't lock ${pin.name} ${pin.version}.`);
+  const fake = JSON.parse(fs.readFileSync(path.join(HERE, "fake-ms", "package.json"), "utf8"));
+  entry.resolved = `file:${real(fakePackage)}`;
+  entry.integrity = `sha512-${crypto.createHash("sha512").update(fs.readFileSync(fakePackage)).digest("base64")}`;
+  entry.bin = fake.bin;
+  entry.engines = fake.engines;
+  const dir = path.join(sandbox.harness, "tool-lock");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "package-lock.json");
+  fs.writeFileSync(file, `${JSON.stringify(lock, null, 2)}\n`);
+  return file;
+}
+
+/**
+ * The parts of the setup folder's tree (npm's record, node_modules/.package-lock.json) that differ from a lock: another version, a
+ * locked part that isn't there (optional ones, built for other computers, aside) or a part it doesn't name. The same rule as treeDrift
+ * in scripts/install/setup-check.mjs. null when npm left no record.
+ */
+export function toolTreeDrift(setup, lockFile) {
+  const record = path.join(setup, "node_modules", ".package-lock.json");
+  if (!fs.existsSync(record)) return null;
+  const installed = JSON.parse(fs.readFileSync(record, "utf8")).packages ?? {};
+  const locked = JSON.parse(fs.readFileSync(lockFile, "utf8")).packages ?? {};
+  const drift = [];
+  for (const [k, v] of Object.entries(locked)) {
+    if (!k || v.link) continue;
+    if (!(k in installed)) {
+      if (!v.optional) drift.push(`${k} missing`);
+    } else if (installed[k].version !== v.version) drift.push(`${k} ${installed[k].version}, not ${v.version}`);
+  }
+  for (const k of Object.keys(installed)) if (k && !(k in locked)) drift.push(`${k} not in the lock`);
+  return drift;
+}
+
+// ---- The environment the installer sees ----
+
+const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
+/**
+ * What a Manager's Terminal gives an installer, built, not inherited: HOME and TMPDIR in the sandbox, PATH = the stand-ins, then
+ * Node's folder, then the system folders (so `bash` is the system's 3.2), then Git's, the npm cache, the stand-in setup tool's
+ * settings and the scenario's own variables. Nothing else comes from the runner: no CI, GITHUB_*, RUNNER_*, MORDECAI_*, npm_config_*.
+ * A null value in `extra` removes the variable.
+ */
+export function buildEnvironment({ sandbox, extra = {}, pathFirst, toolContract, base = process.env, nodeExecPath = process.execPath }) {
+  const gitDir = (() => {
+    for (const d of (base.PATH ?? "").split(":")) {
+      if (d && fs.existsSync(path.join(d, "git"))) return d;
+    }
+    return null;
+  })();
+  const dirs = [...pathFirst, path.dirname(nodeExecPath), ...SYSTEM_PATH, ...(gitDir ? [gitDir] : [])];
+  const env = {
+    HOME: sandbox.home,
+    TMPDIR: `${sandbox.tmp}/`,
+    USER: base.USER || "runner",
+    LOGNAME: base.USER || "runner",
+    SHELL: "/bin/zsh",
+    TERM: "xterm-256color",
+    LANG: "en_US.UTF-8",
+    PATH: [...new Set(dirs)].join(":"),
+    npm_config_cache: sandbox.npmCache,
+    npm_config_update_notifier: "false",
+    FAKE_MS_LOG: sandbox.msLog,
+    FAKE_MS_STATE: sandbox.harness,
+    FAKE_MS_REMOTES: path.join(sandbox.harness, "remotes"),
+    FAKE_MS_CONTRACT: toolContract,
+    FAKE_NPM_LOG: sandbox.npmLog,
+    MAC_HARNESS_DIR: sandbox.harness,
+  };
+  for (const [k, v] of Object.entries(extra)) {
+    if (v === null || v === undefined) delete env[k];
+    else env[k] = String(v);
+  }
+  return env;
+}
+
+/**
+ * The programs first on the installer's PATH: osascript, pbcopy, open, launchctl and curl (mac-standin.mjs), and npm
+ * (fake-npm.mjs, which fakes the app's install and build unless `realBuild`, and always refuses the setup tool by its registry name).
+ * Wrappers are bash 3.2 scripts that run the stand-in with this Node.js. Returns the folder.
+ */
+export function writeStandins(sandbox, { realBuild }) {
+  const dir = path.join(sandbox.bin, realBuild ? "real-build" : "fake-build");
+  fs.mkdirSync(dir, { recursive: true });
+  const wrap = (name, line) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, `#!/bin/bash\n${line}\n`, { mode: 0o755 });
+    fs.chmodSync(file, 0o755);
+  };
+  for (const tool of ["osascript", "pbcopy", "open", "launchctl", "curl"]) wrap(tool, `exec '${process.execPath}' '${STANDIN}' ${tool} "$@"`);
+  wrap("npm", `exec '${process.execPath}' '${FAKE_NPM}' ${realBuild ? "--real-build " : ""}"$@"`);
+  return dir;
+}
+
+// ---- The real computer: nothing of a run may land there ----
+
+/** What Mordecai leaves on a Mac, read from a home folder (the runner user's real one, or a fixture's). */
+export function readFootprint(home = os.homedir()) {
+  const files = {};
+  const desktop = path.join(home, "Desktop");
+  if (fs.existsSync(desktop)) {
+    for (const name of fs.readdirSync(desktop)) if (/Mordecai/i.test(name)) files[path.join(desktop, name)] = fs.statSync(path.join(desktop, name)).mtimeMs;
+  }
+  const agent = path.join(home, LAUNCH_AGENT);
+  if (fs.existsSync(agent)) files[agent] = fs.statSync(agent).mtimeMs;
+  const setup = path.join(home, ".mordecai-setup");
+  const setupState = fs.existsSync(setup) ? fs.readdirSync(setup).sort().map((n) => `${n}|${fs.statSync(path.join(setup, n)).mtimeMs}`).join(";") : "";
+  return { home, files, setup: setupState, appDir: fs.existsSync(path.join(home, "Mordecai")) };
+}
+
+/**
+ * What a run changed on the real computer: the problems, empty when none. Files a run added are removed again (`remove`); what a run
+ * removed can't be put back.
+ */
+export function compareFootprint(before, after = readFootprint(before.home), { remove = false } = {}) {
+  const problems = [];
+  for (const f of Object.keys(before.files)) if (!(f in after.files)) problems.push(`removed ${f} from the real computer`);
+  for (const [f, mtime] of Object.entries(after.files)) {
+    if (!(f in before.files)) {
+      if (remove) fs.rmSync(f, { force: true });
+      problems.push(`wrote ${f} on the real computer${remove ? " (removed)" : ""}`);
+    } else if (before.files[f] !== mtime) problems.push(`changed ${f} on the real computer`);
+  }
+  if (after.setup !== before.setup) problems.push(`changed the real setup folder ${path.join(before.home, ".mordecai-setup")}`);
+  if (after.appDir && !before.appDir) problems.push(`made ${path.join(before.home, "Mordecai")} on the real computer`);
+  return problems;
+}
+
+// ---- One run of an entry file, in a pseudo-terminal ----
+
+/** The command that runs `argv` with a terminal as its standard input and output, as a Manager's Terminal window is. */
+export const macPty = (argv) => ["/usr/bin/script", ["-q", "/dev/null", ...argv]];
+
+function descendantsOf(pid) {
+  const out = spawnSync("ps", ["-Ao", "pid=,ppid="], { encoding: "utf8" }).stdout || "";
+  const kids = new Map();
+  for (const line of out.split("\n")) {
+    const m = line.trim().match(/^(\d+)\s+(\d+)$/);
+    if (m) kids.set(Number(m[2]), [...(kids.get(Number(m[2])) ?? []), Number(m[1])]);
+  }
+  const found = [];
+  const walk = (p) => {
+    for (const k of kids.get(p) ?? []) {
+      found.push(k);
+      walk(k);
+    }
+  };
+  walk(pid);
+  return found;
+}
+
+function killTree(pid) {
+  for (const id of [...descendantsOf(pid), pid]) {
+    try {
+      process.kill(id, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+/**
+ * Starts an entry the way a double-click or the pasted Terminal line does, answers its console questions, and returns what the Manager
+ * would have seen. Dialogs are answered by the osascript stand-in (mac-standin.mjs) while it runs; they come back through
+ * the harness folder. Console rules: { prompt: <regex source>, send, done?, symptom? }, matched against the end of what the window
+ * printed since the last answer. A run with no output and no dialog for `idleSeconds`, or running past `timeoutSeconds`, is killed
+ * and ends red, naming where it stood.
+ */
+export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSeconds = 120, timeoutSeconds = 600, pty = macPty, harnessDir, say = () => {}, quietMs = 400, unansweredSeconds = 15 }) {
+  const [cmd, args] = pty(argv);
+  const start = Date.now();
+  const child = spawn(cmd, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const result = { done: false, symptom: null, events: [], transcript: "", exitCode: null, seconds: 0, killed: false };
+  const stamp = () => {
+    const s = Math.floor((Date.now() - start) / 1000);
+    return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  };
+  const note = (line) => {
+    result.events.push(`[${stamp()}] ${line}`);
+    say(`[${stamp()}] ${line}`);
+  };
+  let out = "";
+  let consumed = 0;
+  let lastOutput = Date.now();
+  let lastActivity = Date.now();
+  let stepsShown = 0;
+  let dialogsShown = 0;
+  let exited = false;
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (d) => {
+    out += d;
+    lastOutput = lastActivity = Date.now();
+  });
+  child.stderr.on("data", (d) => {
+    out += d;
+    lastOutput = lastActivity = Date.now();
+  });
+  child.stdin.on("error", () => {});
+  const closed = new Promise((resolve) => child.on("close", (code) => resolve(code)));
+  closed.then(() => {
+    exited = true;
+  });
+  const dialogLog = harnessDir ? path.join(harnessDir, "dialogs.jsonl") : null;
+  const dialogsBefore = dialogLog ? countLines(dialogLog) : 0;
+  const clean = () => stripAnsi(out).replace(/\r\n/g, "\n").replace(/\r/g, "");
+
+  const flush = () => {
+    const text = clean();
+    const steps = [...text.matchAll(/^==== (.+?)$/gm)];
+    for (; stepsShown < steps.length; stepsShown++) note(`step: ${steps[stepsShown][1]}`);
+    if (dialogLog) {
+      const dialogs = readJsonLines(dialogLog, dialogsBefore);
+      for (; dialogsShown < dialogs.length; dialogsShown++) {
+        const d = dialogs[dialogsShown];
+        lastActivity = Date.now();
+        note(`dialog: ${d.text.replace(/\s*\n\s*/g, " | ").trim()}`);
+        note(`  -> ${d.fill !== undefined ? `fill '${d.fill}', ` : ""}${d.choose ? `choose '${d.choose}', ` : ""}click ${d.click}${d.rule === null ? " (no rule)" : ""}`);
+      }
+    }
+    return { text, steps };
+  };
+
+  const poll = async () => {
+    while (!exited) {
+      const { text, steps } = flush();
+      const quiet = Date.now() - lastOutput;
+      if (quiet >= quietMs && text.length > consumed) {
+        const pending = text.slice(consumed);
+        const rule = rules.find((r) => new RegExp(`${r.prompt}\\s*$`).test(pending));
+        const lastLine = pending.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+        if (rule) {
+          consumed = text.length;
+          if (rule.symptom && !result.symptom) result.symptom = lastLine;
+          if (rule.done) result.done = true;
+          note(`console: ${lastLine} -> ${JSON.stringify(rule.send)}`);
+          child.stdin.write(rule.send);
+          lastActivity = Date.now();
+        } else if (quiet >= unansweredSeconds * 1000 && /(\?|:)\s*$/.test(pending)) {
+          if (!result.symptom) result.symptom = `unanswered question in the Terminal: ${lastLine}`;
+          note(`console (no rule): ${lastLine}`);
+          result.killed = true;
+          killTree(child.pid);
+          return;
+        }
+      }
+      const idle = (Date.now() - lastActivity) / 1000;
+      if (idle >= idleSeconds || (Date.now() - start) / 1000 >= timeoutSeconds) {
+        const last = steps.length ? steps[steps.length - 1][1] : "the start";
+        const lastLine = text.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+        if (!result.symptom) result.symptom = `stuck: nothing happened for ${Math.round(idle)} s after '${last}'${lastLine ? `; the Terminal's last line: ${lastLine}` : ""}`;
+        note("timeout; killing the run");
+        result.killed = true;
+        killTree(child.pid);
+        return;
+      }
+      await sleep(200);
+    }
+  };
+  await poll();
+  result.exitCode = await closed;
+  flush();
+  result.transcript = clean();
+  result.seconds = Math.round((Date.now() - start) / 1000);
+  return result;
+}
+
+// ---- What a phase recorded ----
+
+/** What the stand-ins recorded since offsets: dialogs, problems, clipboard, opens, launchctl, curl. */
+export function readRecords(sandbox, from = {}) {
+  const f = (name) => readJsonLines(path.join(sandbox.harness, `${name}.jsonl`), from[name] ?? 0);
+  return { dialogs: f("dialogs"), problems: f("problems"), clipboard: f("clipboard"), opens: f("opens"), launchctl: f("launchctl"), curl: f("curl") };
+}
+export const recordOffsets = (sandbox) =>
+  Object.fromEntries(["dialogs", "problems", "clipboard", "opens", "launchctl", "curl"].map((n) => [n, countLines(path.join(sandbox.harness, `${n}.jsonl`))]));
+
+/**
+ * What a phase shows a Manager as the reason it is red, in order of when it happened: a dialog a rule marks as a symptom, a dialog no rule
+ * answers, a request nothing serves, then what the Terminal says (the last "Setup stopped:" line, else its last line).
+ */
+export function stopSymptom(result, records) {
+  const candidates = [];
+  for (const d of records.dialogs) {
+    if (d.symptom || d.rule === null) {
+      const paras = d.text.split(/\n\s*\n/).map((p) => p.replace(/\s+/g, " ").trim()).filter(Boolean);
+      const flatText = d.text.replace(/\s*\n\s*/g, " | ").trim();
+      candidates.push({ at: d.at, text: d.rule === null ? `unexpected dialog: ${flatText}` : paras[0] === "Setup stopped." && paras.length > 1 ? `Setup stopped: ${paras[1]}` : flatText });
+    }
+  }
+  for (const p of records.problems) if (p.kind !== "dialog") candidates.push({ at: p.at, text: p.text });
+  candidates.sort((a, b) => a.at.localeCompare(b.at));
+  if (result.symptom) return result.symptom;
+  if (candidates.length) return candidates[0].text;
+  const at = result.transcript.lastIndexOf("Setup stopped:");
+  if (at >= 0) return result.transcript.slice(at).split("\n")[0].trim();
+  const last = result.transcript.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+  return `the installer ended without finishing; its last line: ${last}`;
+}
+
+// ---- The checks ----
+
+/** The setup tool's verb for a logged call: "app add data-source", "auth login", "app share link create", "--version". */
+export function msVerb(call) {
+  const words = call.argv.filter((a) => !a.startsWith("--"));
+  if (words.length >= 3 && words[0] === "app" && words[1] === "add") return "app add data-source";
+  if (words.length >= 4 && words[1] === "share" && words[2] === "link") return "app share link create";
+  if (words.length >= 2 && ["app", "auth"].includes(words[0])) return `${words[0]} ${words[1]}`;
+  if (call.argv.includes("--version")) return "--version";
+  return call.argv.join(" ");
+}
+
+/**
+ * Registering, adding a connector and signing in must run with standard output on the Terminal (a pseudo-terminal here): the real tool
+ * draws its prompts there, and its spinners and sign-in check look at it. The stand-in records where it was; a call whose standard
+ * output an installer took away is a prompt the Manager would never see. Returns the failures.
+ */
+export function testMsConsole(calls) {
+  const failures = [];
+  for (const c of calls.filter((x) => ["auth login", "app init", "app add data-source"].includes(msVerb(x)))) {
+    if (c.stdout === "redirected") failures.push(`'ms ${c.argv.join(" ")}' ran with its standard output taken away from the Terminal, so its prompts would never show`);
+    else if (c.stdout !== "console") failures.push(`'ms ${msVerb(c)}' ran with its standard output not on a terminal (the stand-in recorded: ${c.stdout ?? "nothing"})`);
+  }
+  return failures;
+}
+
+const normalized = (file) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+const executable = (file) => fs.existsSync(file) && (fs.statSync(file).mode & 0o111) !== 0;
+
+/**
+ * The checks every finished install must pass, the Windows harness's (harness.psm1 Test-Install) where the step exists on a Mac, and
+ * the Mac-only ones. `calls` are the setup tool's calls of this run only, `npmCalls` its npm calls, `records` what the stand-ins
+ * recorded. Returns the failures.
+ */
+export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, version, update = false, addsAllowed = false, expectName = "Mordecai", gestalt = "none", lock = null }) {
+  const f = [];
+  const pin = pinnedCli();
+  const verbs = calls.map(msVerb);
+  const status = calls.filter((c) => msVerb(c) === "auth status");
+  if (status.length && status[0].signedIn === false && !verbs.includes("auth login")) f.push(`signed out, but the sign-in step never ran ('ms auth status' exited ${status[0].exit} when signed out)`);
+  const inits = calls.filter((c) => msVerb(c) === "app init");
+  const addCalls = calls.filter((c) => msVerb(c) === "app add data-source");
+  const gestaltCalls = addCalls.filter((c) => c.connector === GESTALT_CONNECTOR);
+  const adds = addCalls.filter((c) => c.exit === 0 && c.connector !== GESTALT_CONNECTOR).map((c) => c.connector);
+  const deploys = calls.filter((c) => msVerb(c) === "app deploy");
+  if (update) {
+    // The setup folder already holds the right tool: an update that installs it again misreads the folder.
+    const toolInstalls = npmCalls.filter((c) => c.argv.includes("--prefix") && (c.argv.includes("install") || c.argv.includes("ci")));
+    if (toolInstalls.length) f.push("an update installed Microsoft's setup tool again");
+    if (inits.length) f.push(`an update ran 'ms app init' ${inits.length} time(s); it must keep the app it registered`);
+    if (adds.length && !addsAllowed) f.push(`an update added data sources again: ${adds.join(", ")}`);
+  } else {
+    if (inits.length !== 1) f.push(`'ms app init' ran ${inits.length} times, not once`);
+    else if (!inits[0].argv.includes(expectName)) f.push(`'ms app init' got the name '${inits[0].argv[inits[0].argv.indexOf("--display-name") + 1]}', not '${expectName}'`);
+    const missing = CONNECTORS.filter((c) => !adds.includes(c));
+    if (missing.length) f.push(`data sources not added: ${missing.join(", ")}`);
+  }
+  if (verbs.includes("app remove")) f.push("'ms app remove' ran: an install or update never removes a connection");
+  if (gestalt === "none" && gestaltCalls.length) f.push("Microsoft Copilot Studio was added without being asked for (MORDECAI_GESTALT, or the 'gestalt' setting)");
+  if (gestalt === "added" && !gestaltCalls.some((c) => c.exit === 0)) f.push("Microsoft Copilot Studio was asked for, but never connected");
+  if (gestalt === "failed" && !gestaltCalls.some((c) => c.exit !== 0)) f.push("Microsoft Copilot Studio was asked for, but the add never failed");
+  if (["kept", "remembered"].includes(gestalt) && gestaltCalls.length) f.push("a Copilot Studio connection the copy already had was added again");
+  if (!deploys.some((c) => c.exit === 0)) f.push("'ms app deploy' never succeeded");
+  else if (!deploys.some((c) => c.exit === 0 && c.pushed)) f.push("the commit deployed was never pushed to the app's git remote");
+  if (calls.some((c) => c.wouldOpenBrowser)) f.push("'ms app play' ran without --no-browser (it would open a browser)");
+  if (!verbs.includes("app play")) f.push("'ms app play --no-browser' never ran, so there is no link to copy");
+
+  // Registering writes the setup tool into package.json's devDependencies; the release already lists it there, so the app's
+  // package.json stays the release's (an edit would be committed into the Manager's copy and differ on every update).
+  const manifest = path.join(appDir, "package.json");
+  if (fs.existsSync(manifest) && normalized(manifest) !== normalized(path.join(REPO_ROOT, "package.json"))) f.push("the app's package.json differs from the release's (the setup tool's devDependency edit changed it)");
+
+  const config = path.join(appDir, "ms.config.json");
+  if (!fs.existsSync(config)) f.push(`no ms.config.json in ${appDir}`);
+  else {
+    const text = fs.readFileSync(config, "utf8");
+    if (text.includes(ORIGINAL_APP_ID)) f.push("ms.config.json still carries the original author's app id");
+    const notIn = CONNECTORS.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(text));
+    if (notIn.length) f.push(`ms.config.json lacks connectors: ${notIn.join(", ")}`);
+    const hasGestalt = new RegExp(`"(shared_)?${GESTALT_CONNECTOR}"`).test(text);
+    if (["added", "kept", "remembered"].includes(gestalt) && !hasGestalt) f.push("ms.config.json lacks Microsoft Copilot Studio");
+    if (["none", "failed"].includes(gestalt) && hasGestalt) f.push("ms.config.json holds Microsoft Copilot Studio, which this run did not connect");
+  }
+
+  // The remembered answers: yes only when this run asked for Gestalt (the next update asks again), else no.
+  const want = { "app-dir": appDir, repo: "parthalon025/mordecai", branch: "main", "installed-version": version, gestalt: ["added", "failed", "remembered"].includes(gestalt) ? "yes" : "no" };
+  for (const [k, v] of Object.entries(want)) {
+    const got = setting(sandbox, k);
+    if (got === null) f.push(`setup folder has no '${k}'`);
+    else if (k === "app-dir" ? real(got) !== real(v) : got !== v) f.push(`setup folder '${k}' is '${got}', not '${v}'`);
+  }
+  for (const n of ["Update Mordecai.command", "Uninstall Mordecai.command"]) {
+    if (!executable(path.join(sandbox.setup, n))) f.push(`setup folder has no runnable '${n}'`);
+    if (!executable(path.join(sandbox.desktop, n))) f.push(`no runnable '${n}' icon on the Desktop`);
+  }
+  // The setup folder holds the tool the installer pins, and only it (the stand-in is packed under that name).
+  let deps = [];
+  try {
+    deps = Object.keys(JSON.parse(fs.readFileSync(path.join(sandbox.setup, "package.json"), "utf8")).dependencies ?? {});
+  } catch {
+    /* no package.json */
+  }
+  const toolManifest = path.join(sandbox.setup, "node_modules", ...pin.name.split("/"), "package.json");
+  const toolVersion = fs.existsSync(toolManifest) ? JSON.parse(fs.readFileSync(toolManifest, "utf8")).version : null;
+  if (deps.length !== 1 || deps[0] !== pin.name || toolVersion !== pin.version) f.push(`the setup folder holds ${deps.length ? deps.join(", ") : "no tool"}${toolVersion ? ` (${pin.name} ${toolVersion})` : ""}, not the pinned ${pin.name} ${pin.version}`);
+  // Installed from the release's lock: every part at its locked version, nothing else.
+  if (lock) {
+    const drift = toolTreeDrift(sandbox.setup, lock);
+    if (drift === null) f.push("the setup folder has no record of what npm installed (node_modules/.package-lock.json), so the tool wasn't installed from the release's lock");
+    else if (drift.length) f.push(`the setup folder's tool isn't the release's lock: ${drift.slice(0, 3).join("; ")}${drift.length > 3 ? ` (and ${drift.length - 3} more)` : ""}`);
+  }
+  if (!update && setting(sandbox, "check-updates") !== "no") f.push(`setup folder 'check-updates' is '${setting(sandbox, "check-updates")}', not 'no'`);
+
+  // Mac only: what reached the clipboard, and nothing opened or scheduled.
+  const copied = records.clipboard.at(-1)?.text ?? null;
+  if (copied === null) f.push("nothing reached the clipboard (the app's link is copied when setup ends)");
+  else if (!FAKE_LINK.test(copied)) f.push(`the clipboard got '${copied}', not the app's link`);
+  if (records.opens.length) f.push(`something was asked to open: ${records.opens.map((o) => o.argv.join(" ")).join("; ")} (a run must open nothing)`);
+  const scheduled = records.launchctl.filter((c) => !["print", "bootout"].includes(c.argv[0]));
+  if (scheduled.length) f.push(`launchctl was asked to register a job: ${scheduled.map((c) => c.argv.join(" ")).join("; ")}`);
+  if (fs.existsSync(sandbox.launchAgent)) f.push("the weekly check's launch agent file was written, though the run declined the weekly check");
+  return f;
+}
+
+/** What the uninstaller must have removed, and left alone. Returns the failures. */
+export function testUninstalled({ sandbox, appDir }) {
+  const f = [];
+  if (appDir && fs.existsSync(appDir)) f.push(`the app folder is still there: ${appDir}`);
+  if (fs.existsSync(sandbox.setup)) f.push(`the setup folder is still there, holding: ${fs.readdirSync(sandbox.setup).join(", ")}`);
+  for (const n of ["Update Mordecai.command", "Uninstall Mordecai.command"]) if (fs.existsSync(path.join(sandbox.desktop, n))) f.push(`icon left behind: ${path.join(sandbox.desktop, n)}`);
+  if (fs.existsSync(sandbox.launchAgent)) f.push(`the launch agent file is still there: ${sandbox.launchAgent}`);
+  for (const bystander of [path.join(sandbox.desktop, "Shopping list.txt"), path.join(sandbox.home, "Notes.txt")]) {
+    if (!fs.existsSync(bystander)) f.push(`the uninstaller removed a file that is not Mordecai's: ${bystander}`);
+  }
+  return f;
+}
+
+/** A tree's files and their content hashes, to tell whether an update kept it (the app's generated/ folder). */
+export function treeHash(dir) {
+  if (!fs.existsSync(dir)) return null;
+  const lines = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) walk(full);
+      else lines.push(`${path.relative(dir, full)} ${crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex")}`);
+    }
+  };
+  walk(dir);
+  return lines.join("\n");
+}
+
+/** The commits of a folder's Git history, oldest last; [] when it has none. */
+export function gitHistory(appDir) {
+  const out = spawnSync("git", ["-C", appDir, "rev-list", "HEAD"], { encoding: "utf8" });
+  return out.status === 0 ? out.stdout.split("\n").filter(Boolean) : [];
+}
