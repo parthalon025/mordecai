@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 import { useClaims, useLoot } from "@/hooks/use-loot";
 import { lootView } from "@/lib/loot";
 import { Disclosure } from "@/components/strengths/disclosure";
-import { revealSection } from "@/lib/disclosure";
+import { revealSection } from "@/lib/deep-link";
 import { useBossSignals } from "@/hooks/use-boss-insights";
 import { bossWeekItems } from "@/lib/boss-integrations";
 import { fill } from "@/lib/skin";

@@ -3,7 +3,7 @@ import { lastDate, notesFor, openFollowUps, type PersonNotes } from "@/lib/manag
 import { daysSince } from "@/lib/playbook";
 import { performanceConversation } from "@/lib/company-model";
 import { dueIn } from "@/lib/text";
-import { firstName, isPartialProfile, type Pairing, type Person } from "@/lib/roster";
+import { firstName, isPartialProfile, personHref, type Pairing, type Person } from "@/lib/roster";
 import { activeSkin, fill } from "@/lib/skin";
 
 export type WeekKind =
@@ -138,7 +138,7 @@ export function thisWeek(
       const calNext = cal?.next ? localDay(cal.next) : "";
       if (calNext && calNext >= today && calNext <= addDays(today, 6)) {
         const d = daysSince(today, calNext);
-        items.push({ id: `ds-${p.name}`, kind: "duel-soon", priority: d <= 1 ? 0 : 1, person: p.name, title: fill`{Duel} with ${first} ${d === 0 ? "today" : d === 1 ? "tomorrow" : `on ${weekday(calNext)}`}`, detail: fill("Open their {duel prep:plain}.") });
+        items.push({ id: `ds-${p.name}`, kind: "duel-soon", priority: d <= 1 ? 0 : 1, person: p.name, title: fill`{Duel} with ${first} ${d === 0 ? "today" : d === 1 ? "tomorrow" : `on ${weekday(calNext)}`}`, detail: fill("Open their {duel prep:plain}."), to: `${personHref(p.name)}#crawler-duel` });
       }
       const effective = calLast > last1 ? calLast : last1;
       if (calLast && calLast > last1 && daysSince(calLast, today) <= 14) {

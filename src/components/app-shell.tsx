@@ -9,6 +9,7 @@ import { usePrefetchTeamData, useRefreshTeamData, useTeamSettings } from "@/hook
 import { todayIso } from "@/lib/development";
 import { useAppStore } from "@/lib/store";
 import { useSettledSignal } from "@/lib/settled";
+import { useDeepLinks } from "@/lib/deep-link";
 import { AgentPanel } from "@/components/strengths/agent-panel";
 import { GuildScopeBar } from "@/components/strengths/guild-scope";
 import { FunBanners } from "@/components/strengths/easter-eggs";
@@ -61,11 +62,9 @@ function Shell() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // A new page starts at the top, the way a new room is described from the door.
-  // Tab changes (search params) and in-page jumps keep their place.
-  useEffect(() => {
-    window.scrollTo({ top: 0 });
-  }, [pathname]);
+  // A new page starts at the top, the way a new room is described from the door; a link with a section
+  // after the # lands on that section; tab changes (search params) keep their place (lib/deep-link).
+  useDeepLinks();
   const focusScope = useFocusModeScope();
   const skin = useSkin();
   const Logo = SKIN_ICONS[skin.look.logo];

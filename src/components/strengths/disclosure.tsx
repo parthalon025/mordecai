@@ -1,8 +1,7 @@
-import { useEffect, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import type { ReactNode } from "react";
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { revealSection, useDisclosure } from "@/lib/disclosure";
+import { useDisclosure } from "@/lib/disclosure";
 import { HIDDEN_WHILE_PRESENTING, usePresenting } from "@/lib/presenting";
 import { useFocusMode, useFocusProps } from "@/lib/focus-mode";
 import { cn } from "@/lib/utils";
@@ -12,7 +11,7 @@ import { cn } from "@/lib/utils";
  * closed, so each page leads with what matters and the rest is one click away.
  * The heading's name stays the section's title, the button follows the
  * disclosure pattern (aria-expanded and aria-controls), the manager's choice
- * is remembered, and a link to #id opens it. Opening it by hand puts it in
+ * is remembered, and a link to #id opens it (lib/deep-link). Opening it by hand puts it in
  * focus mode (the rest of the page fades; see lib/focus-mode).
  */
 export function Disclosure({
@@ -55,10 +54,6 @@ export function Disclosure({
     set(id, !open);
     dispatch({ type: open ? "close" : "open", id });
   };
-  const { hash } = useLocation();
-  useEffect(() => {
-    if (hash === `#${id}`) revealSection(id);
-  }, [hash, id]);
   const H = headingLevel === 3 ? "h3" : "h2";
   return (
     <section
