@@ -46,6 +46,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.13.4",
+    date: "2026-12-10",
+    name: "Setup signs you in on every computer",
+    summary: "On a computer set up for automated builds or deployment pipelines, setup no longer stops at sign-in.",
+    items: [
+      {
+        title: "Sign in on any computer",
+        text: "Some computers are set up for automated builds, and an IT admin may run setup from a deployment pipeline. There, the setup tool asked for a kind of sign-in made for automated builds, which needs codes no person has, so setup stopped at sign-in. Setup now signs you in and asks its questions in the window, as on any other computer, and everything else it does stays the same. If setup stopped at sign-in before, running it again finishes the install. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.13.3",
     date: "2026-12-10",
     name: "Copilot Studio is only for an organization with its own Gestalt",

@@ -117,6 +117,15 @@ ok(
   "1.13.3's second item: the save that stops, what the setup tool said, the fixed list of parts",
 );
 ok(!v1133.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.3 wording");
+// 1.13.4: setup no longer stops at sign-in on a computer set up for automated builds or deployment pipelines. The note says where
+// that happens in a Manager's words (never the variable's name), that a stopped first install finishes when run again, and tells
+// whoever set up the app to get the one-file installer again, as 1.13.2 and 1.13.3 did.
+const v1134 = RELEASES.find((r) => r.version === "1.13.4")!;
+ok(RELEASES[RELEASES.indexOf(v1134) + 1] === v1133, `release 1.13.4 follows 1.13.3 (got ${RELEASES[RELEASES.indexOf(v1134) + 1]?.version})`);
+ok(v1134.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Sign in on any computer /handbook", `1.13.4 items (got ${v1134.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/automated builds or deployment pipelines/.test(v1134.summary) && /no longer stops at sign-in/.test(v1134.summary), "1.13.4's summary says where setup stopped, in plain words");
+ok(/running it again finishes the install/.test(v1134.items[0]!.text) && /download the one-file installer again from the install guide/.test(v1134.items[0]!.text), "1.13.4 says a stopped install finishes when run again, and to get the installer again");
+ok(!v1134.items.some((i) => /\bteams?\b|Microsoft|\bCI\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|\bCI\b/i.test(v1134.name + v1134.summary), "1.13.4 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);
