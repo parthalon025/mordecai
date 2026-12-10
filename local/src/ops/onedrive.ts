@@ -48,12 +48,12 @@ export function blobMetadata(item: DriveItem, path: string): Record<string, unkn
 
 export const getFileContentByPath: Handler = async (params, ctx) => {
   const { encoded, name } = drivePath(params.path);
-  const res = ok(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${encoded}:/content`, expect: "bytes" }));
+  const res = ok(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${encoded}:/content`, expect: "bytes", safeToRepeat: true }));
   return { success: true, bytes: base64(res.bytes ?? new Uint8Array()), fileName: name };
 };
 
 export const getFileMetadataByPath: Handler = async (params, ctx) => {
   const { encoded } = drivePath(params.path);
-  const res = ok(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${encoded}`, query: { $select: META_SELECT }, expect: "json" }));
+  const res = ok(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${encoded}`, query: { $select: META_SELECT }, expect: "json", safeToRepeat: true }));
   return { success: true, data: blobMetadata((res.json ?? {}) as DriveItem, params.path as string) };
 };
