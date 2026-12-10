@@ -1,0 +1,26 @@
+import { spawn, execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "st-"));
+const fifo = path.join(dir, "in");
+execFileSync("mkfifo", [fifo]);
+const fd = fs.openSync(fifo, fs.constants.O_RDWR);
+const outFile = path.join(dir, "out.txt");
+const outFd = fs.openSync(outFile, "w");
+const run = (name, stdio) => new Promise((resolve) => {
+  const c = spawn("/usr/bin/script", ["-q", "/dev/null", "/bin/bash", "-c", "echo hi; test -t 1 && echo tty-out; read -r -p 'prompt: ' x; echo got-$x"], { stdio });
+  let out = "";
+  c.stdout?.on("data", (d) => (out += d));
+  c.stderr?.on("data", (d) => (out += d));
+  setTimeout(() => { try { fs.writeSync(fd, "yes\n"); } catch {} }, 1500);
+  const t = setTimeout(() => { c.kill("SIGKILL"); }, 5000);
+  c.on("close", (code) => { clearTimeout(t); console.log(`${name}: exit ${code}: ${JSON.stringify(out || fs.readFileSync(outFile, "utf8").slice(-200))}`); resolve(); });
+});
+console.log("stdin type ----", fs.fstatSync(0).isFIFO() ? "fifo" : fs.fstatSync(0).isSocket() ? "socket" : "other");
+await run("A fifo/pipe/pipe", [fd, "pipe", "pipe"]);
+await run("B fifo/file/file", [fd, outFd, outFd]);
+await run("C fifo/pipe/inherit", [fd, "pipe", "inherit"]);
+await run("D fifo/inherit/inherit", [fd, "inherit", "inherit"]);
+await run("E pipe/pipe/pipe", ["pipe", "pipe", "pipe"]);
+await run("F ignore/pipe/pipe", ["ignore", "pipe", "pipe"]);
