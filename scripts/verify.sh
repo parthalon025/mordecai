@@ -17,6 +17,8 @@ node tests/tools/release-notes.test.mjs
 node tests/tools/review-pr.test.mjs
 node tests/tools/check-npm-feed.test.mjs
 node tests/tools/ms-contract.test.mjs
+node tests/tools/exec.test.mjs
+node tests/tools/dialogs.test.mjs
 node tests/e2e/boss-says.test.mjs
 node tests/e2e/changed-selection.test.mjs
 node tests/e2e/connector-counts.test.mjs
