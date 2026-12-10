@@ -14,6 +14,7 @@ import {
 } from "@/lib/day";
 import { performanceConversation } from "@/lib/company-model";
 import { dueIn } from "@/lib/text";
+import { namesMatch } from "@/lib/names";
 import { firstName, isPartialProfile, type Pairing, type Person } from "@/lib/roster";
 import { activeSkin, fill } from "@/lib/skin";
 
@@ -34,7 +35,9 @@ export type WeekKind =
   | "boss-matchup"
   | "boss-rerun"
   | "boss-gap"
-  | "boss-readiness";
+  | "boss-readiness"
+  /** One Crawler's rows, folded into one when there are FOLD_AT or more. */
+  | "folded";
 
 export interface WeekItem {
   id: string;
@@ -47,6 +50,8 @@ export interface WeekItem {
   names?: string[];
   /** Where it links, when not a crawler's page (an in-page anchor starts with #). */
   to?: string;
+  /** A folded row: how many rows it gathers. */
+  count?: number;
 }
 
 export interface WeekExtras {
@@ -56,6 +61,80 @@ export interface WeekExtras {
   connect?: { daysLeft: number; needPrep: string[] };
   /** Unopened loot boxes from Gestalt for the people on screen, and how many are the top grade. */
   loot?: { fresh: number; legendary: number };
+  /** Boss Rooms rows (bossWeekItems, built with this scope's `covers`), merged, sorted and folded with the rest. */
+  boss?: WeekItem[];
+  /** The Manager's own Profile, when the directory knows it: their own rows are left out. */
+  me?: Person;
+}
+
+/* ---------- Who the weekly lists cover ---------- */
+
+export interface WeeklyScope {
+  /** The people on screen, minus the Manager's own Profile. */
+  people: Person[];
+  /** True for a name the weekly lists are about: on screen, and not the Manager. */
+  covers: (name: string) => boolean;
+  /** True for the Manager's own name (any case or spacing); never true when no Profile is known. */
+  isManager: (name: string) => boolean;
+}
+
+/**
+ * Who This week and Lead this week are about: the people on screen, minus the Manager's own Profile when the
+ * directory found one (useMyProfile). With none known, nobody is left out: hiding a Crawler by a wrong guess is
+ * worse than showing the Manager.
+ */
+export function weeklyScope(people: Person[], me: Person | undefined): WeeklyScope {
+  const isManager = (name: string) => !!me && namesMatch(name, me.name);
+  const covered = people.filter((p) => !isManager(p.name));
+  const names = new Set(covered.map((p) => p.name));
+  return { people: covered, covers: (name) => names.has(name), isManager };
+}
+
+/* ---------- Folding ---------- */
+
+/** A Crawler with this many one-person rows or more gets one folded row in their place. */
+export const FOLD_AT = 3;
+
+/** A short label for each kind of one-person row, for a folded row's brief list (never the row's own detail, which can hold private note text). */
+const SHORT: Partial<Record<WeekKind, string>> = {
+  "quest-overdue": "{Quest} check-in overdue",
+  "quest-due": "{Quest} check-in",
+  followups: "Close follow-ups",
+  "one-on-one": "Log {duel:a,plain}",
+  recognize: "Recognize",
+  "no-quest": "Set {quest:a}",
+  all34: "Ask for their All 34",
+  "duel-soon": "{Duel} coming up",
+  "notes-due": "Add {duel:plain} notes",
+  "boss-readiness": "Check readiness",
+  "boss-gap": "Start their {stretch}",
+};
+
+const byUrgency = (a: WeekItem, b: WeekItem) => a.priority - b.priority || a.title.localeCompare(b.title);
+/** A row about one Crawler alone (a row naming two people, or none, never folds). */
+const soloOf = (r: WeekItem) => (r.person && (r.names?.length ?? 0) <= 1 ? r.person : "");
+
+/** Sorted rows, with every Crawler's FOLD_AT or more one-person rows folded into one, sorted again. */
+function fold(sorted: WeekItem[]): WeekItem[] {
+  const byPerson = new Map<string, WeekItem[]>();
+  for (const r of sorted) {
+    const who = soloOf(r);
+    if (who) byPerson.set(who, [...(byPerson.get(who) ?? []), r]);
+  }
+  const out = sorted.filter((r) => !soloOf(r) || byPerson.get(soloOf(r))!.length < FOLD_AT);
+  for (const [who, rows] of byPerson) {
+    if (rows.length < FOLD_AT) continue;
+    out.push({
+      id: `fold-${who}`,
+      kind: "folded",
+      priority: rows[0]!.priority,
+      person: who,
+      title: `${rows.length} things for ${firstName(who)}`,
+      detail: rows.map((r) => (SHORT[r.kind] ? fill(SHORT[r.kind]!) : r.title)).join(" · "),
+      count: rows.length,
+    });
+  }
+  return out.sort(byUrgency);
 }
 
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -82,10 +161,12 @@ export function thisWeek(
   extras: WeekExtras = {},
 ): WeekItem[] {
   const items: WeekItem[] = [];
+  const scope = weeklyScope(people, extras.me);
   const weekEnd = addDays(today, WEEK_AHEAD_DAYS);
   const perf = performanceConversation();
-  if (perf && extras.connect && extras.connect.needPrep.length) {
-    const { daysLeft, needPrep } = extras.connect;
+  const needPrep = (extras.connect?.needPrep ?? []).filter((n) => !scope.isManager(n));
+  if (perf && extras.connect && needPrep.length) {
+    const { daysLeft } = extras.connect;
     const n = needPrep.length;
     const who = needPrep.slice(0, 3).map(firstName).join(", ") + (n > 3 ? ` and ${n - 3} more` : "");
     items.push({
@@ -111,7 +192,7 @@ export function thisWeek(
     });
   }
 
-  for (const p of people) {
+  for (const p of scope.people) {
     const first = firstName(p.name);
     const plan = plans.find((x) => x.person === p.name);
     const active = plan && plan.goal.trim() && plan.status !== "done";
@@ -156,7 +237,7 @@ export function thisWeek(
   }
 
   for (const h of pairings) {
-    if (h.status !== "active" || h.names.length < 2) continue;
+    if (h.status !== "active" || h.names.length < 2 || h.names.some(scope.isManager)) continue;
     const label = h.names.map(firstName).join(" + ");
     if (h.checkIn && h.checkIn < today) {
       items.push({ id: `al-${h.key}`, kind: "alliance", priority: 0, names: h.names, title: `Check in on ${label}`, detail: fill`{Alliance} check-in was due ${ago(daysBetween(h.checkIn, today))}.` });
@@ -167,7 +248,8 @@ export function thisWeek(
     }
   }
 
-  return items.sort((a, b) => a.priority - b.priority || a.title.localeCompare(b.title));
+  const boss = (extras.boss ?? []).filter((r) => !(r.person && scope.isManager(r.person)) && !(r.names ?? []).some(scope.isManager));
+  return fold([...items, ...boss].sort(byUrgency));
 }
 
 /** What Lead this week's moves are worded from: the same notes, Quests, Duels (1:1) and day limits as This week. */
@@ -183,16 +265,20 @@ export interface LeadCounts {
   needPathNames: string[];
 }
 
-/** Lead this week's counts for the people on screen. A Duel (1:1) counts from its notes or the calendar's last one, whichever is later. */
+/**
+ * Lead this week's counts for the people on screen, leaving out the Manager's own Profile (`me`) as This week does.
+ * A Duel (1:1) counts from its notes or the calendar's last one, whichever is later.
+ */
 export function leadCounts(
   people: Person[],
   plans: DevelopmentPlan[],
   notes: Record<string, PersonNotes> | undefined,
   duels: Record<string, { last?: string }>,
   today: string,
+  me?: Person,
 ): LeadCounts {
   const out: LeadCounts = { overdueQuests: 0, noQuest: 0, needOneOnOne: 0, needRecognition: 0, openFollowUps: 0, needPath: 0, needPathNames: [] };
-  for (const p of people) {
+  for (const p of weeklyScope(people, me).people) {
     const plan = plans.find((x) => x.person === p.name && x.goal.trim() && x.status !== "done");
     if (!plan) out.noQuest++;
     else if (plan.checkIn && plan.checkIn < today) out.overdueQuests++;

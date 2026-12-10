@@ -169,9 +169,11 @@ ok(d["Elena Ruiz"]?.last === "2026-10-19T15:00:00Z", "a 1:1-style subject with t
 ok(Object.keys(d).length === 3, "outside contacts and lunches aren't duels");
 
 /* ---------- This week with the calendar and Connect ---------- */
-const P = (n: string) => ({ name: n, themes: [{ rank: 1, theme: "Woo", domain: "Influencing" as const }], dominantDomains: ["Influencing" as const], consentDate: "" });
+// All 34 on file and recognized lately, so each has two rows and none fold into one (the this-week suite owns folding)
+const P = (n: string): Person => ({ name: n, themes: Object.keys(THEME_DOMAIN).map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! })), dominantDomains: ["Influencing"], consentDate: "" });
 const crewP = [P("Priya Shah"), P("Marcus Lee")];
-const notesMap: Record<string, PersonNotes> = { "marcus lee": { ...NOTES, notes: [note("2026-10-01", "Earlier chat")] } };
+const praised = [{ id: "r", date: "2026-10-20", how: "Thanks in the review" }];
+const notesMap: Record<string, PersonNotes> = { "priya shah": { ...NOTES, recognitions: praised }, "marcus lee": { ...NOTES, notes: [note("2026-10-01", "Earlier chat")], recognitions: praised } };
 const wk = thisWeek(crewP, [], [], notesMap, "2026-10-23", { duels: { "Priya Shah": { next: "2026-10-24T15:00:00Z" }, "Marcus Lee": { last: "2026-10-20T15:00:00Z" } }, connect: { daysLeft: 20, needPrep: ["Priya Shah", "Marcus Lee"] } });
 ok(wk.some((i) => i.kind === "duel-soon" && i.title === "Duel with Priya tomorrow" && i.priority === 0), "upcoming duel is tomorrow, do now");
 ok(wk.some((i) => i.kind === "notes-due" && i.title === "Add notes from your duel with Marcus") && !wk.some((i) => i.kind === "one-on-one" && i.person === "Marcus Lee"), "after a calendar duel: add notes, don't nag");

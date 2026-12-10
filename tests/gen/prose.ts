@@ -114,7 +114,9 @@ for (let trial = 0; trial < 250; trial++) {
   // This week: counts, names and due phrasing
   const notes: Record<string, PersonNotes> = {};
   const plans: DevelopmentPlan[] = people.slice(0, 3).map((p, i) => ({ person: p.name, goal: "Ship the thing", leadTheme: p.themes[0]!.theme, approach: "", partner: "", email: "", keyResult: "", calendarEventId: "", calendarFor: "", calendarLink: "", checkIn: ["2026-10-22", "2026-10-23", "2026-10-25"][i]!, status: "in-progress", updatedAt: "" }));
-  if (people[0]) notes[people[0].name.toLowerCase()] = { notes: [{ id: "a", date: "2026-10-01", talked: "", quest: "", followUps: [{ id: "f", text: "Do X", done: false }] }], recognitions: [], readiness: null };
+  // The three with a Quest had a Duel (1:1) and recognition lately, so their check-in rows aren't folded away; the fourth has an open follow-up
+  for (const p of people.slice(0, 3)) notes[p.name.toLowerCase()] = { notes: [{ id: "b", date: "2026-10-20", talked: "", quest: "", followUps: [] }], recognitions: [{ id: "r", date: "2026-10-20", how: "Thanks" }], readiness: null };
+  if (people[3]) notes[people[3].name.toLowerCase()] = { notes: [{ id: "a", date: "2026-10-01", talked: "", quest: "", followUps: [{ id: "f", text: "Do X", done: false }] }], recognitions: [], readiness: null };
   const wk = thisWeek(people, pairings, plans, notes, "2026-10-22");
   for (const it of wk) {
     grammar(it.title + " " + it.detail, "thisWeek");

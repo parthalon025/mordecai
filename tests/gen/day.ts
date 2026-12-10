@@ -31,7 +31,8 @@ import type { PersonNotes } from "@/lib/manager-notes";
 import { knowledge, mk } from "./lib/shapes";
 
 const TODAY = "2026-10-15";
-const crawler = mk(0, 5);
+// All 34 on file, so a Crawler at a limit has at most two rows in This week and none fold into one
+const crawler = mk(0, 34);
 const notes = (extra: Partial<PersonNotes> = {}): PersonNotes => ({ notes: [], recognitions: [], readiness: null, path: null, log: [], ...extra });
 const note = (date: string) => ({ id: date, date, talked: "Caught up", quest: "", followUps: [] });
 const rec = (date: string) => ({ id: date, date, how: "Thanks in the review" });
@@ -199,7 +200,7 @@ for (const zone of ZONES) {
     eq(v.care.some((l) => /been recognized in 30\+ days\.$/.test(l)), due, `${what}: Lead this week says "in 30+ days"`);
   }
   // A Duel (1:1) on the calendar tomorrow morning, stored as tonight in UTC ahead of it, reads as tomorrow.
-  const soon = thisWeek([crawler], [], [], { [key]: notes() }, TODAY, { duels: { [crawler.name]: { next: by(zone, { "America/Chicago": "2026-10-16T08:00:00-05:00", "Europe/Berlin": "2026-10-16T08:00:00+02:00", UTC: "2026-10-16T08:00:00Z" }) } } });
+  const soon = thisWeek([crawler], [], [], { [key]: notes({ notes: [note(TODAY)], recognitions: [rec(TODAY)] }) }, TODAY, { duels: { [crawler.name]: { next: by(zone, { "America/Chicago": "2026-10-16T08:00:00-05:00", "Europe/Berlin": "2026-10-16T08:00:00+02:00", UTC: "2026-10-16T08:00:00Z" }) } } });
   ok(soon.some((r) => r.kind === "duel-soon" && / tomorrow$/.test(r.title)), z("a Duel tomorrow morning is tomorrow"));
 }
 process.env.TZ = "UTC";

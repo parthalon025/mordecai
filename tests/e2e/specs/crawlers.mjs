@@ -159,6 +159,16 @@ await step("You and them: manager in the roster", async () => {
   const r = await open("?variant=raw&meAs=avery");
   const { app } = r;
   await partyReady(app);
+  // The manager's own Profile reaches This week and Lead this week, which leave them out
+  const wk = app.locator("#this-week");
+  await wk.getByText(/things for Priya|with Priya|Priya/).first().waitFor({ timeout: 20000 });
+  const showAll = wk.getByRole("button", { name: /^Show all/ });
+  if (await showAll.count()) await showAll.click();
+  const lead = app.locator("section", { has: app.getByRole("heading", { name: /Lead this week/ }) });
+  await lead.waitFor({ timeout: 15000 });
+  // Lead this week's moves (the Party's principles below them describe the whole Party, the manager included)
+  const moves = (await lead.innerText()).split("Leadership principles in this party")[0];
+  check(!/Avery/.test(await wk.innerText()) && /Ask Priya, Marcus and Elena what they want next/.test(moves) && !/Avery/.test(moves), "This week and Lead this week leave the manager out");
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Priya Shah" }).click();
   const lens = app.locator("section", { has: app.getByRole("heading", { name: /You and Priya/ }) });
   await lens.getByText(/You want it done; they want it seen/).waitFor({ timeout: 20000 });

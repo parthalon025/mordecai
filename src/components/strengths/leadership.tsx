@@ -8,12 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Avatar } from "@/components/strengths/primitives";
 import { EmailButton } from "@/components/strengths/share-actions";
-import { useMe } from "@/hooks/use-directory";
+import { useMe, useMyProfile } from "@/hooks/use-directory";
 import { useScopeStage, useTerms } from "@/hooks/use-guilds";
 import { fill } from "@/lib/skin";
 import { useKnowledge } from "@/hooks/use-knowledge";
 import { useDuels } from "@/hooks/use-duels";
-import { leadCounts } from "@/lib/this-week";
+import { leadCounts, weeklyScope } from "@/lib/this-week";
 import { thriveLines } from "@/lib/knowledge";
 import { ConnectDates } from "@/components/strengths/crawler-depth";
 import { useNotes, useNotesChanges, usePlans, useRoster } from "@/hooks/use-team-data";
@@ -113,14 +113,15 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
   const { stage } = useScopeStage();
   const today = localToday();
   const boss = useBossSignals();
+  const me = useMyProfile({ people, pairingHistory: [] });
 
   const mcc = useMemo(() => {
-    const counts = leadCounts(people, plans.data ?? [], notes.data, duels.byName, today);
-    const base = teamMcc({ people, stage, ...counts });
-    const names = new Set(people.map((p) => p.name));
-    const extra = bossMoves(boss.sessions, boss.plan, (n) => names.has(n));
+    const scope = weeklyScope(people, me);
+    const counts = leadCounts(people, plans.data ?? [], notes.data, duels.byName, today, me);
+    const base = teamMcc({ people: scope.people, stage, ...counts });
+    const extra = bossMoves(boss.sessions, boss.plan, scope.covers, scope.isManager);
     return { model: [...base.model, ...extra.model], coach: [...base.coach, ...extra.coach], care: [...base.care, ...extra.care] };
-  }, [people, plans.data, notes.data, stage, today, duels.byName, boss.sessions, boss.plan]);
+  }, [people, me, plans.data, notes.data, stage, today, duels.byName, boss.sessions, boss.plan]);
 
   const principles = useMemo(() => partyPrinciples(people), [people]);
   const light = principles.lightest;
