@@ -52,6 +52,24 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check("the party spec has steps before and after its Built-in agent step", builtIn > 0 && builtIn < party.length - 1);
   check("a step's name picks only the spec that has it", status === 0 && [...runs.keys()].join() === "party");
   check("it runs every step before the match as setup, the match itself, and none after", runs.get("party")?.whole === false && same(runs.get("party").steps, throughBuiltIn));
+  const cased = picks("built-in AGENT");
+  check("step names are matched in any case", cased.status === 0 && same(cased.runs.get("party")?.steps, throughBuiltIn));
+}
+{
+  // A term that matches several steps of one spec runs through the last of them: the first match is not where it stops.
+  const term = "agent:";
+  const hit = (n) => n.toLowerCase().includes(term);
+  const last = party.findLastIndex(hit);
+  const { runs, status } = picks(term);
+  check(`the party spec has two or more "${term}" steps, and a step after the last`, party.filter(hit).length >= 2 && party.findIndex(hit) < last && last < party.length - 1);
+  check("a term matching several steps runs through the last match, with only the matches unmarked, and none after", status === 0 && same(runs.get("party")?.steps, party.slice(0, last + 1).map((name) => ({ name, setup: !hit(name) }))));
+}
+{
+  // On any but the start Skin a step's name ends with the Skin's name in brackets, so a term can pick a Skin's runs by it.
+  const other = SKINS.find((s) => s.id !== START_SKIN.id);
+  const { runs, status } = picks(`(${other.name})`);
+  const steps = [...runs.values()].flatMap((r) => r.steps);
+  check(`"(${other.name})" picks only runs on that Skin, every step of each`, status === 0 && runs.size > 0 && [...runs.keys()].every((n) => n.endsWith(`@${other.id}`)) && steps.every((st) => !st.setup && st.name.endsWith(` (${other.name})`)));
 }
 {
   // "party" is also part of step names in other specs (party-read, boss-raid, guilds, onboarding…).
@@ -81,7 +99,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const { runs, status } = picks("Built-in agent", { changed: ["tests/e2e/specs/party.mjs"] });
   check("with --changed, a term narrows its picks: party through that step, smoke left out", status === 0 && [...runs.keys()].join() === "party" && same(runs.get("party").steps, throughBuiltIn));
   const none = picks("agent", { changed: ["tests/e2e/specs/alliances.mjs"] });
-  check("with --changed, a term that matches none of its picks fails", none.status !== 0 && none.runs.size === 0);
+  check("with --changed, a term that matches none of its picks fails and says so", none.status !== 0 && none.runs.size === 0 && none.out.includes('"agent" leaves no run'));
 }
 for (const term of ["no-such-term", "agent|no-such-term"]) {
   const { runs, status, out } = picks(term);
@@ -108,6 +126,18 @@ for (const term of ["no-such-term", "agent|no-such-term"]) {
   const drifted = createRun(null, "walk", await stepNames(drifting));
   await drifting(drifted.api);
   check("a picked step the run never reaches is reported, not passed over", same(drifted.unreached(), ["call 1"]));
+  // A run on any but the start Skin names each step "<step> (<Skin name>)", while learning and while running alike.
+  const other = SKINS.find((s) => s.id !== START_SKIN.id);
+  const onOther = await stepNames(spec, other.id);
+  check("on another Skin a step's name ends with that Skin's name in brackets", same(onOther, ["one", "two", "three"].map((n) => `${n} (${other.name})`)));
+  ran.length = 0;
+  const skinRun = createRun(null, "walk", onOther.slice(0, 2), other.id);
+  await spec(skinRun.api);
+  check("a run on another Skin runs the steps picked by those names", same(ran, ["one", "two"]) && skinRun.unreached().length === 0);
+  // A run picks its steps by name, so a spec that names two steps alike can't be picked from: a step after the match would run.
+  const twice = async ({ step }) => { for (const n of ["Open the page", "Save", "Open the page", "Delete"]) await step(n, async () => {}); };
+  const refused = await stepNames(twice).then(() => "", (e) => e.message);
+  check("a spec with two steps of one name can't be learned, and the error names the step", refused.includes('"Open the page"'));
 }
 
 process.exit(bad ? 1 : 0);

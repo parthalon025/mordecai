@@ -654,10 +654,16 @@ const runValues = (skin) => ({ skin, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TE
  * The names a run of a spec's `steps` on `skin` gives its steps, in order, exactly as a full run names them (names built
  * from constants or in loops, and the Skin's name). It calls `steps` with a `step` that only records the name: no step
  * body runs, and any browser helper called outside a step throws, so nothing opens a browser or needs a dev server.
+ * A name used twice throws too: a run picks its steps by name, so a later step of that name would run with the first.
  */
 export async function stepNames(steps, skin = START_SKIN.id) {
   const names = [];
-  const values = { ...runValues(skin), step: async (name) => { names.push(stepName(name, skin)); } };
+  const step = async (name) => {
+    name = stepName(name, skin);
+    if (names.includes(name)) throw new Error(`two steps are named "${name}": a term picks steps by name, so give each its own`);
+    names.push(name);
+  };
+  const values = { ...runValues(skin), step };
   const noBrowser = (key) => () => { throw new Error(`${key}() outside a step: step names are learned without a browser`); };
   await steps(new Proxy(values, { get: (v, key) => (key in v ? v[key] : noBrowser(String(key))) }));
   return names;
