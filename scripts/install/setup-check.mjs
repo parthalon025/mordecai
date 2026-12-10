@@ -1,7 +1,7 @@
 // The installers' checks that read files, JSON or the setup tool's error output, which bash 3.2 on a Mac can't do: whether
 // the setup folder holds the right one of Microsoft's setup tools, whether the generated folder fits package.json, whether
-// `ms auth status --json` says someone is signed in, whether gestalt.config.json names an agent, and the one line of what
-// the setup tool said when a call failed.
+// `ms auth status --json` says someone is signed in (and as which account), whether gestalt.config.json names an agent, the
+// one line of what the setup tool said when a call failed, and why setup's upload (git push) failed.
 // install-windows.ps1 and install-mac.sh run it with node; install-windows.mjs imports it. The installer lint
 // (tests/lint/installer.mjs) runs the same functions on the repository and proves them on fixtures.
 //
@@ -36,6 +36,15 @@
 //   <what ms printed on its error stream> | node scripts/install/setup-check.mjs error-line
 //     0  the line a stop adds after "Microsoft said:" is printed (errorLine below)
 //     1  the text holds no such line: nothing is printed, and the stop says only its own words
+//   <ms auth status --json> | node scripts/install/setup-check.mjs account
+//     0  the account the tool says is signed in is printed (activeAccount below), for the words before the upload
+//     1  it names none: the words say "the same work or school account you used at the start"
+//   <what git push printed on its error stream> | node scripts/install/setup-check.mjs git-retry
+//     0  setup uploads once more: "sign-in" (the host refused a sign-in and no sign-in window was closed) or "check-timeout"
+//        (a check on Microsoft's side timed out: wait a few seconds first) is printed (gitSaid below)
+//     1  it doesn't: stop
+//   <what git push printed on its error stream> | node scripts/install/setup-check.mjs upload-stop [<account>]
+//     0  the stop's words are printed: why the upload stopped, whose move it is, and "Git said:" with the line (uploadStop)
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
@@ -431,8 +440,8 @@ const COLOUR = new RegExp(`${ESC}\\[([0-9;]*)m`, "g");
 /** Text without colour codes or other terminal sequences, its lines as they were. */
 export const withoutColour = (text) => String(text ?? "").replace(SEQUENCE, "");
 
-// Terminal sequences and control characters out; one line of single spaces, at most 300 characters.
-function plainLine(text) {
+// Terminal sequences and control characters out; one line of single spaces, at most 300 characters (or max).
+function plainLine(text, max = ERROR_LINE_MAX) {
   const line = [...withoutColour(text)]
     .map((ch) => {
       const code = ch.codePointAt(0);
@@ -441,7 +450,7 @@ function plainLine(text) {
     .join("")
     .replace(/\s+/g, " ")
     .trim();
-  return line.length > ERROR_LINE_MAX ? `${line.slice(0, ERROR_LINE_MAX - 3)}...` : line;
+  return line.length > max ? `${line.slice(0, max - 3)}...` : line;
 }
 
 // cmd.exe's own refusal when it can't find the tool to run: Windows' words, not the tool's, so never "Microsoft said".
@@ -450,7 +459,7 @@ const CMD_REFUSAL = /is not recognized as an internal or external command|^opera
 const linesOf = (text) =>
   String(text)
     .split(/\r\n|\r|\n/)
-    .map(plainLine)
+    .map((line) => plainLine(line))
     .filter(Boolean);
 
 /**
@@ -520,6 +529,151 @@ export function errorLine(text) {
   return lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
 }
 
+/**
+ * The account `ms auth status --json` reports as active: activeAccount.username, else the username of the account marked
+ * isActive. "" when nobody is signed in, the text isn't that JSON, or the name isn't an account name (a work or school
+ * account is name@domain; anything else could hold characters a shell or cmd.exe would read).
+ */
+export function activeAccount(text) {
+  const all = String(text ?? "");
+  const tries = all.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith("{"));
+  if (all.includes("{")) tries.push(all.slice(all.indexOf("{"), all.lastIndexOf("}") + 1));
+  for (const json of tries) {
+    let status;
+    try {
+      status = JSON.parse(json);
+    } catch {
+      continue;
+    }
+    if (!status || typeof status !== "object" || status.signedIn === false) return "";
+    const name = status.activeAccount?.username ?? (Array.isArray(status.accounts) ? status.accounts.find((a) => a?.isActive)?.username : undefined);
+    return accountName(name);
+  }
+  return "";
+}
+
+const accountName = (name) => (typeof name === "string" && /^[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}$/.test(name) ? name : "");
+
+// What Git and Git Credential Manager print at the start of a line of their own. Any other line continues the one before it:
+// Git Credential Manager 3 wraps its messages at 80 columns when its error stream isn't a console.
+const GIT_LINE = new RegExp(
+  [
+    "^(?:fatal|error|warning|info|hint|remote|send-pack|usage):",
+    "^To \\S+$",
+    "^Everything up-to-date",
+    "^(?:Enumerating|Counting|Delta|Compressing|Writing) ",
+    "^Total \\d",
+    "^POST git-",
+    "^[Bb]ranch '",
+    "^(?:Username|Password) for ",
+    "^ [!*+=-] ",
+    "^ {3}[0-9a-f]{4,}",
+  ].join("|"),
+);
+// The sign-in window was closed: Git Credential Manager 3's info line and the helper's "quit" that follows it, 2.9's dialog
+// and code window, and the Microsoft sign-in library's own cancel.
+const CANCEL = /User cancell?ed (?:dialog|device code authentication|authentication|the credential request)|told us to quit/i;
+const QUIT = /told us to quit/i;
+const MICROSOFT_CODE = /\bAADSTS\d+/;
+const CHECK_REJECTED = /^! \[remote rejected\] .*\((.*)\)$/;
+const TIMED_OUT = /\btimed? ?out\b|\btime-out\b/i;
+const BEHIND = /^! \[rejected\] .*\((?:fetch first|non-fast-forward)\)$/;
+const SIGN_IN_REFUSED = /Authentication failed for/;
+const REFUSED = /Authentication failed for|returned error: 40[13]\b/;
+const CUT_OFF = /RPC failed|unexpected disconnect|remote end hung up|early EOF|Connection was reset|Empty reply/i;
+const UNREACHABLE = /Could not resolve (?:host|proxy)|Failed to connect to|Could(?:n't| not) connect to server|Connection refused/i;
+
+// Private details out of one line of what Git said: trace and correlation ids dropped; in a Microsoft error sentence every
+// value in single quotes (account, identity provider, organization, application) hidden; then every web address, GUID-shaped
+// id, email address and path under a user folder hidden. The Microsoft error code and its wording stay.
+function cleanGitLine(line) {
+  let text = line.replace(/\s*\b(?:Trace|Correlation) ID: \S+/g, "");
+  if (MICROSOFT_CODE.test(text)) text = text.replace(/'[^']*'/g, "'<name>'");
+  text = text
+    .replace(/\b(?:https?|ssh|git):\/\/[^\s'"<>\])]+/gi, "<address>")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<email>")
+    .replace(/(['"])(?:[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]|\/(?:Users|home)\/)[^'"]*\1/gi, "$1<user folder>$1")
+    .replace(/(?:[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]|(?<![\w.])\/(?:Users|home)\/)\S*/gi, "<user folder>")
+    .replace(/(Could not resolve (?:host|proxy):|Failed to connect to) (?!<)\S+/gi, "$1 <address>");
+  return plainLine(text);
+}
+
+/**
+ * What Git said when setup's upload failed, from Git's error stream: the cause, the one line a stop quotes after "Git said:"
+ * (private details hidden; "" when no line names the cause), whether a check that rejected the upload timed out, and whether
+ * setup uploads once more ("sign-in" when the host refused a sign-in with no sign-in window closed before it: a stored
+ * sign-in that expired, or a fresh one refused on first use; "check-timeout" when a check on Microsoft's side timed out).
+ * Causes: window-closed, blocked, browser-refused, refused, rejected, behind, cut-off, unreachable, unknown.
+ */
+export function gitSaid(text) {
+  const lines = [];
+  for (const raw of withoutColour(text).split(/\r\n|\r|\n/)) {
+    if (!raw.trim()) continue;
+    if (lines.length && !GIT_LINE.test(raw)) lines[lines.length - 1] += ` ${raw.trim()}`;
+    else lines.push(raw);
+  }
+  // Cut to length only once cleaned: trace ids and addresses dropped first leave room for the words.
+  const plain = lines.map((line) => plainLine(line, Infinity));
+  const said = (cause, line = "", more = {}) => ({ cause, line: line ? cleanGitLine(line) : "", timedOut: false, retry: "", ...more });
+  const find = (re) => plain.find((line) => re.test(line));
+  if (find(CANCEL)) return said("window-closed", plain.find((line) => CANCEL.test(line) && !QUIT.test(line)));
+  if (find(MICROSOFT_CODE)) return said("blocked", find(MICROSOFT_CODE));
+  if (find(/Missing 'code' in response/)) return said("browser-refused", find(/Missing 'code' in response/));
+  const rejected = find(CHECK_REJECTED);
+  if (rejected) {
+    const timedOut = TIMED_OUT.test(rejected.match(CHECK_REJECTED)[1]);
+    return said("rejected", rejected, { timedOut, retry: timedOut ? "check-timeout" : "" });
+  }
+  if (find(BEHIND)) return said("behind", find(BEHIND));
+  if (find(REFUSED)) return said("refused", find(REFUSED), { retry: SIGN_IN_REFUSED.test(find(REFUSED)) ? "sign-in" : "" });
+  if (find(CUT_OFF)) return said("cut-off", find(/RPC failed/) ?? find(CUT_OFF));
+  if (find(UNREACHABLE)) return said("unreachable", find(UNREACHABLE));
+  const other = plain.filter((line) => !QUIT.test(line) && !/^hint:/.test(line));
+  return said(
+    "unknown",
+    other.find((line) => /^fatal:/.test(line)) ?? other.find((line) => /^error:/.test(line) && !/failed to push some refs/.test(line)) ?? other[other.length - 1],
+  );
+}
+
+// Whose move it is, per cause, in the words a Manager reads (the account in "refused" when setup knows it).
+const UPLOAD_CAUSE = {
+  "window-closed": () =>
+    'The Git Credential Manager sign-in window was closed before the sign-in finished. Running setup again asks you to sign in once more: choose "Sign in with your browser" and leave the small window open until the browser says the sign-in worked.',
+  blocked: () => "Your organization blocked this sign-in. Give your IT admin the line below: its AADSTS code is what they look up.",
+  "browser-refused": () => "The browser sign-in didn't finish: the browser page shows the reason. Running setup again asks you to sign in once more.",
+  refused: (account) =>
+    account
+      ? `You signed in, but the sign-in was refused: you may be signed in to Git as a different account than ${account}, the one setup used. Run setup again and sign in as ${account}.`
+      : "You signed in, but the sign-in was refused: you may be signed in to Git as a different account than the one setup used. Run setup again and sign in with the same work or school account you used at the start.",
+  rejected: (account, timedOut) =>
+    timedOut
+      ? "Microsoft's checks rejected the upload: a check on Microsoft's side timed out, also when setup tried once more. Run setup again in a few minutes."
+      : "Microsoft's checks rejected the upload, for the reason in the line below. Nothing on this computer is wrong: send that line to whoever supports Mordecai.",
+  behind: () =>
+    "Microsoft's copy of this app already has changes this computer doesn't have, and setup never replaces them. Ask whoever supports Mordecai to bring those changes into this copy first.",
+  "cut-off": () => "The upload started but couldn't finish sending: the network cut it off. If it happens again, give your IT admin the line below.",
+  unreachable: () => "This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft.",
+  unknown: () => "",
+};
+
+/**
+ * The stop a failed upload ends in, for the black window and the dialog alike: "Couldn't upload your copy to Microsoft.",
+ * whose move it is, that running setup again asks nothing it already asked and builds the app before it uploads, then
+ * "Git said:" and the line (left out when Git named no cause).
+ */
+export function uploadStop(text, account = "") {
+  const { cause, line, timedOut } = gitSaid(text);
+  return [
+    "Couldn't upload your copy to Microsoft.",
+    UPLOAD_CAUSE[cause](accountName(account), timedOut),
+    "Running setup again asks nothing it already asked: it builds the app again, then uploads.",
+    line ? `Git said: ${line}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 // What was piped in; nothing when there is no input to read.
 function readStdin() {
   try {
@@ -585,8 +739,22 @@ function main([command, folder, spec, lockDir]) {
     if (line) console.log(line);
     return line ? 0 : 1;
   }
+  if (command === "account") {
+    const name = activeAccount(readStdin());
+    if (name) console.log(name);
+    return name ? 0 : 1;
+  }
+  if (command === "git-retry") {
+    const { retry } = gitSaid(readStdin());
+    if (retry) console.log(retry);
+    return retry ? 0 : 1;
+  }
+  if (command === "upload-stop") {
+    console.log(uploadStop(readStdin(), folder ?? ""));
+    return 0;
+  }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry | upload-stop [<account>] (read what git push printed on its error stream)",
   );
   return 2;
 }
