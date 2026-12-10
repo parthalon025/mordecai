@@ -7,8 +7,11 @@
   One scenario per run (scenarios.ps1; -List prints them). The installer files of this working tree run as a person's
   double-click runs them, with every per-user folder moved into %TEMP%\mordecai-harness\<scenario>-<n>, Microsoft's ms
   CLI swapped for tests/installer/fake-ms, the dialogs answered through UI Automation and the console questions typed.
-  Prints a "VERDICT: green" or "VERDICT: red: <what the person would see>" line and the log's path.
-  Exit code: 0 green, 1 red, 2 the harness itself failed. At most two runs execute at once on this computer.
+  Prints a "VERDICT: green" or "VERDICT: red: <what the person would see>" line, whether that is what the scenario
+  expects ("EXPECTED: ..." or "UNEXPECTED: ...", scenarios.ps1's Expect) and the log's path.
+  Exit code: 0 green, 1 red, 2 the harness itself failed (a missing or unknown scenario too), 3 the verdict is not
+  what the scenario expects (green where it expects red, or red where it expects green). At most two runs execute at
+  once on this computer, and their installer phases take turns at the clipboard.
 
 .EXAMPLE
   pwsh -File tests/installer/run.ps1 -Scenario fresh-ps
@@ -27,11 +30,11 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'harness.psm1') -Force -DisableNameChecking
 $Scenarios = . (Join-Path $PSScriptRoot 'scenarios.ps1')
 
-if ($List -or -not $Scenario) {
+if ($List) {
   foreach ($k in ($Scenarios.Keys | Sort-Object)) { '{0,-20} {1}  [expect {2}]' -f $k, $Scenarios[$k].Description, $Scenarios[$k].Expect }
-  if (-not $List) { ''; 'Run one: pwsh -File tests/installer/run.ps1 -Scenario <name> [-RealBuild] [-Keep]' }
   exit 0
 }
+if (-not $Scenario) { Write-Host 'VERDICT: error: no scenario given (-List shows them; run one with -Scenario <name>)'; exit 2 }
 if (-not $Scenarios.ContainsKey($Scenario)) { Write-Host "VERDICT: error: no scenario '$Scenario' (-List shows them)"; exit 2 }
 $def = $Scenarios[$Scenario]
 # A scenario about the real npm install (company-feed) always builds for real.
@@ -49,7 +52,6 @@ $verdict = 'error'
 $symptom = $null
 $where = $null
 $started = Get-Date
-$clipboard = try { Get-Clipboard -Raw } catch { $null }
 
 function Log([string]$text) { if ($logWriter) { $logWriter.WriteLine($text) } }
 
@@ -60,6 +62,7 @@ try {
   }
   $haveSlot = $true
   $started = Get-Date   # TIME is the run itself, not the wait for a slot
+  Remove-OldHarnessFiles
 
   $version = Get-AppVersion
   $npmCache = Join-Path $env:LOCALAPPDATA 'npm-cache'
@@ -139,9 +142,17 @@ try {
     Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
-    $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $ConsoleAnswers -Titles $titles `
-      -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
-      -Say { param($line) Write-Host "   $line" }
+    # The uninstaller asks Task Scheduler about the weekly check by name; its copy in the setup folder must take the
+    # harness's throwaway name (MORDECAI_TASK_NAME), or it would find, list and delete the real task.
+    if ($ph.Entry -eq 'uninstall' -and $before.Task -and (Get-Content -LiteralPath $file -Raw) -notmatch 'MORDECAI_TASK_NAME') {
+      throw "This computer has the real scheduled task 'Mordecai update check' and $file doesn't take its task name from MORDECAI_TASK_NAME: running it would delete the real task."
+    }
+    $turn = Enter-ClipboardTurn
+    try {
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $ConsoleAnswers -Titles $titles `
+        -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
+        -Say { param($line) Write-Host "   $line" }
+    } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
 
@@ -199,7 +210,7 @@ try {
     if ($symptom) { $where = $label; break }
   }
 
-  $touched = @(Compare-RealFootprint $before ([bool]$def.TaskAllowed))
+  $touched = @(Compare-RealFootprint $before)
   if ($touched.Count) {
     Log "`n### The real computer`n$($touched -join "`n")"
     if (-not $symptom) { $symptom = "touched the real computer: $($touched -join '; ')" }
@@ -210,12 +221,16 @@ try {
   $symptom = "harness: $($_.Exception.Message)"
   Log "`n### Harness error`n$($_ | Out-String)"
 } finally {
-  if ($clipboard) { try { Set-Clipboard -Value $clipboard } catch { } }
   $kept = $true
   if ($sandbox -and -not $Keep) { $kept = -not (Remove-Sandbox $sandbox) }
   $seconds = [int]((Get-Date) - $started).TotalSeconds
   $line = if ($verdict -eq 'green') { 'VERDICT: green' } else { "VERDICT: ${verdict}: $symptom" }
-  Log "`n$line$(if ($where) { "`nWHERE: $where" })`nTIME: $seconds s"
+  # What the scenario says today (its Expect starts with green or red) against what happened.
+  $expected = if ("$($def.Expect)" -match '^(green|red)') { $Matches[1] } else { $null }
+  $expectLine = if ($verdict -eq 'error' -or -not $expected) { $null }
+    elseif ($verdict -eq $expected) { "EXPECTED: $expected, as the scenario says" }
+    else { "UNEXPECTED: $verdict, but the scenario expects $expected" }
+  Log "`n$line$(if ($expectLine) { "`n$expectLine" })$(if ($where) { "`nWHERE: $where" })`nTIME: $seconds s"
   if ($logWriter) { $logWriter.Dispose() }
   if ($haveSlot) { [void]$slot.Release() }
   Write-Host ''
@@ -224,5 +239,7 @@ try {
   if ($sandbox -and $kept) { Write-Host "SANDBOX: $($sandbox.Dir)" }
   if ($sandbox) { Write-Host "LOG: $($sandbox.Log)" }
   Write-Host $line
+  if ($expectLine) { Write-Host $expectLine }
 }
+if ($expectLine -like 'UNEXPECTED*') { exit 3 }
 exit $(switch ($verdict) { 'green' { 0 } 'red' { 1 } default { 2 } })

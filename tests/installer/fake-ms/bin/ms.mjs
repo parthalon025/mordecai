@@ -12,9 +12,11 @@
 //   FAKE_MS_STATE       folder for the sign-in flag (default: the log's folder)
 //   FAKE_MS_REMOTES     folder for the bare git repositories "app init" links (default: <state>\remotes)
 //   FAKE_MS_SIGNED_IN   1: already signed in before the first call
-//   FAKE_MS_AUTH_STYLE  exit-code (default): "auth status" exits 1 when signed out, which is what the installers expect.
-//                       cmr-1.1.0: exits 0 and only warns, as the real 1.1.0 does (AuthStatus-*.js prints a warning and
-//                       returns); a command that needs a token then signs in on its own when interactive.
+//   FAKE_MS_AUTH_STYLE  cmr-1.1.0 (default): "auth status" exits 0 whether or not anyone is signed in, as the real 1.1.0
+//                       does (AuthStatus-*.js prints a warning and returns; with --json it prints
+//                       {"success":true,"signedIn":...,"activeAccount":...,"accounts":[...]}). A command that needs a
+//                       token then signs in on its own when interactive.
+//                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
 //                       data-source:<connector>, deploy, play, share, link
@@ -32,7 +34,7 @@ const stateDir = env.FAKE_MS_STATE || path.dirname(logFile);
 const remotesDir = env.FAKE_MS_REMOTES || path.join(stateDir, "remotes");
 const signedInFile = path.join(stateDir, "fake-ms-signed-in");
 const fails = new Set((env.FAKE_MS_FAIL || "").split(",").map((s) => s.trim()).filter(Boolean));
-const authStyle = env.FAKE_MS_AUTH_STYLE || "exit-code";
+const authStyle = env.FAKE_MS_AUTH_STYLE || "cmr-1.1.0";
 const interactive = env.FAKE_MS_INTERACTIVE !== "0" && !argv.includes("--non-interactive");
 const CONFIG = "ms.config.json";
 const URL_BASE = "https://apps.fake-ms.invalid";
@@ -142,8 +144,12 @@ if (flags.help === true || words.length === 0) {
 
 if (verb === "auth status") {
   if (fails.has("auth-status")) finish(1, "Error: the fake ms CLI was told to fail (FAKE_MS_FAIL=auth-status).");
-  if (isSignedIn()) finish(0, "Signed in as harness@contoso.example (account ID: fake-home-account)");
-  extra.signedIn = false;
+  const account = { username: "harness@contoso.example", homeAccountId: "fake-home-account" };
+  extra.signedIn = isSignedIn();
+  if (authStyle === "cmr-1.1.0" && flags.json === true) {
+    finish(0, JSON.stringify({ success: true, signedIn: extra.signedIn, activeAccount: extra.signedIn ? account : null, accounts: extra.signedIn ? [{ ...account, isActive: true }] : [] }));
+  }
+  if (extra.signedIn) finish(0, `Signed in as ${account.username} (account ID: ${account.homeAccountId})`);
   finish(authStyle === "cmr-1.1.0" ? 0 : 1, "Not signed in. Run `ms auth login` to authenticate.");
 }
 

@@ -86,6 +86,12 @@ function Set-GeneratedSdk([string]$AppDir, [string]$To) {
 }
 # The connector code of a copy an earlier Mordecai connected: written for the SDK under its earlier name.
 $GeneratedForEarlierSdk = { param($Sandbox, $AppDir) Set-GeneratedSdk $AppDir '@microsoft/managed-apps' }
+# The same, with one file read-only (Windows won't let a rename replace it, as when another program has it open).
+$GeneratedForEarlierSdkOneLocked = {
+  param($Sandbox, $AppDir)
+  Set-GeneratedSdk $AppDir '@microsoft/managed-apps'
+  (Get-Item -LiteralPath (Join-Path $AppDir 'generated\services\SharePointService.ts')).IsReadOnly = $true
+}
 # Connector code for a Microsoft package no rename covers.
 $GeneratedForUnknownSdk = { param($Sandbox, $AppDir) Set-GeneratedSdk $AppDir '@microsoft/other-sdk' }
 
@@ -109,7 +115,16 @@ $SetupAsFromRegistry = {
 $FirstInstallWordsPs = @('dialog: This sets up your own copy of Mordecai', 'dialog: Mordecai is published\. Who else should be able to open it\?')
 $FirstInstallWordsNode = @('Start now\? Press Y to start', 'Mordecai is published\. Who else should be able to open it\?')
 $NoUpdateWords = @('dialog: Publish Mordecai', 'Press Y to update', 'Everyone who uses it gets this version')
+# What an update must show instead (install-windows.ps1's dialogs, install-windows.cmd's question), and what it must never
+# show: the first install's welcome and its sharing question. Each of the three installers decides this from the same
+# files; without these an update that is taken for a first install would still end green.
+$UpdateWordsPs = @('dialog: Publish Mordecai', 'Everyone who uses it gets this version')
+$UpdateWordsNode = @('Press Y to update', 'Everyone who uses it gets this version')
+$NoFirstInstallWords = @('Who else should be able to open it', 'This sets up your own copy', 'Start now\? Press Y to start')
+$ConvertedWords = 'written for @microsoft/managed-apps, which Microsoft renamed @microsoft/cmr-apps\. Converted \d+ files? to the new name'
 $BuildStop = "The app didn't build"
+# The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
+$PicksUpWhereItStopped = @('picks up where it stopped')
 
 @{
   'fresh-ps' = @{
@@ -135,7 +150,7 @@ $BuildStop = "The app didn't build"
   'update-ps' = @{
     Description = 'fresh-ps, then Install-Mordecai.cmd again in the same folder: an update that keeps the registered app.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
   }
   'get-mordecai-local' = @{
     Description = 'First install through Get-Mordecai.cmd, a local zip of this working tree standing in for the GitHub download.'
@@ -145,7 +160,7 @@ $BuildStop = "The app didn't build"
   'update-icon' = @{
     Description = 'fresh-ps, then the Update Mordecai icon (Update Mordecai.cmd -> a copy of Get-Mordecai.cmd), local zip.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
   }
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked: Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
@@ -155,7 +170,8 @@ $BuildStop = "The app didn't build"
   'update-node' = @{
     Description = 'fresh-node, then Install-Mordecai.cmd again with PowerShell still blocked.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' }, @{ Entry = 'package'; PowerShell = 'blocked'; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
   }
   'get-mordecai-node' = @{
     Description = 'Get-Mordecai.cmd (local zip) where PowerShell is blocked.'
@@ -163,9 +179,19 @@ $BuildStop = "The app didn't build"
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Check = 'fresh' })
   }
   'signin-cli-1.1' = @{
-    Description = 'Signed out, with "ms auth status" answering the way cmr-cli 1.1.0 does (exit 0, a warning): does the sign-in step run?'
-    Expect = 'red: the sign-in step is skipped (see bugsSeen)'
-    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_AUTH_STYLE = 'cmr-1.1.0' }; Check = 'fresh' })
+    Description = 'Signed out, with "ms auth status" answering the way cmr-cli 1.1.0 does (exit 0, a warning; --json says signedIn false): the sign-in step must run.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_AUTH_STYLE = 'cmr-1.1.0' }; Saw = @('dialog: Next, a browser opens'); Check = 'fresh' })
+  }
+  'signin-cli-1.1-node' = @{
+    Description = 'signin-cli-1.1 where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_AUTH_STYLE = 'cmr-1.1.0' }; Saw = @('Next, a browser opens\.'); Check = 'fresh' })
+  }
+  'signin-exit-code' = @{
+    Description = 'Signed out, with "ms auth status" exiting 1 as an earlier tool did (FAKE_MS_AUTH_STYLE=exit-code): the sign-in step still runs.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_AUTH_STYLE = 'exit-code' }; Saw = @('dialog: Next, a browser opens'); Check = 'fresh' })
   }
   'uninstall' = @{
     Description = 'fresh-ps, then the Uninstall Mordecai icon: icons, app folder and setup folder go.'
@@ -173,10 +199,17 @@ $BuildStop = "The app didn't build"
     Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'uninstall'; Check = 'uninstalled' })
   }
   'fresh-ps-accents' = @{
-    Description = 'update-icon for a person whose user folder has a space and accents (C:\Users\Zoë Núñez).'
-    Expect = "red: the Update icon says Mordecai isn't in ...\Zoë Núñez\Documents\Mordecai-<version> any more (see bugsSeen)"
+    Description = 'update-icon for a person whose user folder has a space and accents (C:\Users\Zoë Núñez): the icon reads the app folder back right.'
+    Expect = 'green'
     Home = 'Zoë Núñez'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+  }
+  'fresh-node-accents' = @{
+    Description = 'fresh-ps-accents where PowerShell is blocked (the Update icon install-windows.mjs wrote).'
+    Expect = 'green'
+    Home = 'Zoë Núñez'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
   }
   'policy-allsigned' = @{
     Description = 'fresh-ps where Group Policy allows only signed scripts (AllSigned): PowerShell starts, but refuses install-windows.ps1.'
@@ -203,18 +236,37 @@ $BuildStop = "The app didn't build"
     Description = 'fresh-ps, then an update whose generated/ imports the SDK under its earlier name (@microsoft/managed-apps/data): converted, said, built.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Check = 'fresh' },
-      @{ Entry = 'package'; Before = $GeneratedForEarlierSdk; Saw = @('written for @microsoft/managed-apps, which Microsoft renamed @microsoft/cmr-apps\. Converted \d+ files? to the new name'); Check = 'update' })
+      @{ Entry = 'package'; Before = $GeneratedForEarlierSdk; Saw = @($ConvertedWords) + $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
   }
   'sdk-convert-node' = @{
     Description = 'sdk-convert where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
-      @{ Entry = 'package'; PowerShell = 'blocked'; Before = $GeneratedForEarlierSdk; Saw = @('written for @microsoft/managed-apps, which Microsoft renamed @microsoft/cmr-apps\. Converted \d+ files? to the new name'); Check = 'update' })
+      @{ Entry = 'package'; PowerShell = 'blocked'; Before = $GeneratedForEarlierSdk; Saw = @($ConvertedWords) + $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
   }
   'sdk-mismatch' = @{
-    Description = 'fresh-ps, then an update whose generated/ imports a Microsoft package no rename covers (@microsoft/other-sdk/data): stops with plain words.'
-    Expect = "red: Setup stopped: This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it."
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Before = $GeneratedForUnknownSdk; Check = 'update' })
+    Description = 'fresh-ps, then an update whose generated/ imports a Microsoft package no rename covers (@microsoft/other-sdk/data): stops with plain words that say to start over, and not that running again picks up where it stopped.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'package'; Before = $GeneratedForUnknownSdk; ExpectStop = "different version of Microsoft's setup tool"; Saw = @('Delete this folder'); NotSaw = $PicksUpWhereItStopped })
+  }
+  'sdk-mismatch-node' = @{
+    Description = 'sdk-mismatch where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Before = $GeneratedForUnknownSdk; ExpectStop = "different version of Microsoft's setup tool"; Saw = @('Delete this folder'); NotSaw = $PicksUpWhereItStopped })
+  }
+  'sdk-locked' = @{
+    Description = 'fresh-ps, then an update whose connector code needs converting but one file is read-only: stops saying to close what has the folder open and run again, not to delete everything.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'package'; Before = $GeneratedForEarlierSdkOneLocked; ExpectStop = "Couldn't change the connector code"; Saw = @('Close any program'); NotSaw = @('Delete this folder', 'different version of Microsoft') })
+  }
+  'sdk-locked-node' = @{
+    Description = 'sdk-locked where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Before = $GeneratedForEarlierSdkOneLocked; ExpectStop = "Couldn't change the connector code"; Saw = @('Close any program'); NotSaw = @('Delete this folder', 'different version of Microsoft') })
   }
   'resume-after-build-stop' = @{
     Description = 'A first install that stops at the build, run again: it finishes as a first install (first-install words, the sharing question), registering nothing again.'

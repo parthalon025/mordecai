@@ -12,13 +12,25 @@ Add-Type -Namespace MordecaiHarness -Name Win32 -MemberDefinition @'
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $script:OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
 $script:Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')
-# Buttons the harness never presses: they open a browser, run winget, or register a real scheduled task.
-$script:NeverClick = @('Open Mordecai', 'Open download page', 'Install')
+# Buttons the harness never presses: they open a browser, run winget, or register a scheduled task.
+$script:NeverClick = @('Open Mordecai', 'Open download page', 'Install', 'Check weekly')
 $script:TaskName = 'Mordecai update check'
+# What the installer writes to the clipboard: the app's link, on the fake host.
+$script:FakeLink = '^https://apps\.fake-ms\.invalid/'
 
 # ---- Sandbox ----
 
 function Get-HarnessRoot { Join-Path ([IO.Path]::GetTempPath()) 'mordecai-harness' }
+
+# Logs and kept sandboxes of runs older than $Days days, so %TEMP%\mordecai-harness doesn't grow for ever. A run
+# that is still going is never that old.
+function Remove-OldHarnessFiles([int]$Days = 14) {
+  $root = Get-HarnessRoot
+  if (-not (Test-Path -LiteralPath $root)) { return }
+  $cutoff = (Get-Date).AddDays(-$Days)
+  Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff } |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+}
 
 function Get-AppVersion {
   $m = [regex]::Match((Get-Content (Join-Path $script:RepoRoot 'src\lib\versions.ts') -Raw), 'version: "(\d+\.\d+\.\d+)"')
@@ -163,6 +175,9 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   $e['MORDECAI_SETUP_DIR'] = $Sandbox.Setup
   $e['MORDECAI_SHORTCUT_DIR'] = $Sandbox.Icons
   $e['npm_config_cache'] = $NpmCache
+  # A throwaway name for the weekly check's task: the uninstaller and the installer never ask Task Scheduler about the
+  # real 'Mordecai update check' (tests/lint/installer.mjs holds the installers to it).
+  $e['MORDECAI_TASK_NAME'] = "Mordecai update check (harness $(Split-Path -Leaf $Sandbox.Dir))"
   $e['npm_config_update_notifier'] = 'false'
   $e['FAKE_MS_LOG'] = $Sandbox.MsLog
   $e['FAKE_MS_STATE'] = $Sandbox.Harness
@@ -231,10 +246,15 @@ function Get-RealFootprint {
   }
 }
 
-# What a run changed on the real computer, undone where the run made it. Returns the problems, empty when none.
-function Compare-RealFootprint($Before, [bool]$TaskAllowed) {
-  $after = Get-RealFootprint
+# What a run changed on the real computer, undone where the run made it (what a run removed can't be put back).
+# Returns the problems, empty when none. $After is for tests; a run reads the computer.
+function Compare-RealFootprint($Before, $After = $null) {
+  $after = if ($After) { $After } else { Get-RealFootprint }
   $problems = @()
+  foreach ($f in $Before.Files.Keys) {
+    if (-not $after.Files.ContainsKey($f)) { $problems += "removed $f from the real computer" }
+  }
+  if ($Before.Task -and -not $after.Task) { $problems += "removed the real scheduled task '$($script:TaskName)'" }
   foreach ($f in $after.Files.Keys) {
     if (-not $Before.Files.ContainsKey($f)) {
       Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
@@ -245,11 +265,49 @@ function Compare-RealFootprint($Before, [bool]$TaskAllowed) {
   }
   if ($after.Task -and -not $Before.Task) {
     & schtasks.exe /Delete /TN $script:TaskName /F *> $null
-    if (-not $TaskAllowed) { $problems += "registered the real scheduled task '$($script:TaskName)' (removed)" }
+    $problems += "registered the real scheduled task '$($script:TaskName)' (removed)"
   }
   if ($after.Setup -ne $Before.Setup) { $problems += "changed the real setup folder $env:LOCALAPPDATA\MordecaiSetup" }
   if ($after.AppDir -and -not $Before.AppDir) { $problems += "made $env:USERPROFILE\Mordecai on the real computer" }
   return $problems
+}
+
+# ---- The clipboard: the installer copies the app's link there ----
+
+# What to do with the clipboard when an installer phase is over, given what it held before ($Original, text or $null)
+# and what it holds now ($Current): put the original back, clear it, or leave it. Only the installer's own link is ever
+# replaced. Anything else there is the person's: they copied it after the installer did, so it stays.
+function Get-ClipboardAction([string]$Original, [string]$Current) {
+  if (-not $Current -or $Current -notmatch $script:FakeLink) { return 'leave' }
+  if ($Original -and $Original -notmatch $script:FakeLink) { return 'restore' }
+  return 'clear'
+}
+
+function Get-ClipboardText { try { [string](Get-Clipboard -Raw) } catch { $null } }
+
+# One installer phase at a time may use the clipboard, so a phase never reads another's link as the person's text. Take
+# the turn before the phase, give it back after (Exit-ClipboardTurn). Only plain text can be put back: a picture or a
+# list of files on the clipboard is gone once the installer has copied its link, and is cleared with it.
+function Enter-ClipboardTurn {
+  $mutex = $null
+  foreach ($name in 'Global\mordecai-installer-harness-clipboard', 'Local\mordecai-installer-harness-clipboard') {
+    try { $mutex = [Threading.Mutex]::new($false, $name); break } catch { }
+  }
+  $held = $false
+  try { $held = $mutex.WaitOne([TimeSpan]::FromMinutes(60)) } catch [Threading.AbandonedMutexException] { $held = $true }
+  if (-not $held) { throw 'No turn at the clipboard after 60 minutes.' }
+  return [pscustomobject]@{ Mutex = $mutex; Original = (Get-ClipboardText) }
+}
+
+function Exit-ClipboardTurn($Turn) {
+  try {
+    switch (Get-ClipboardAction $Turn.Original (Get-ClipboardText)) {
+      'restore' { Set-Clipboard -Value $Turn.Original }
+      'clear' { Set-Clipboard -Value $null }
+    }
+  } catch { } finally {
+    try { $Turn.Mutex.ReleaseMutex() } catch { }
+  }
 }
 
 # ---- Processes ----
@@ -331,9 +389,9 @@ function Invoke-Control($Element, $Pattern) {
   }
 }
 
-function Invoke-DialogRule($Dialog, $Rule, [bool]$TaskAllowed) {
+function Invoke-DialogRule($Dialog, $Rule) {
   $click = $Rule.Click
-  if ($click -in $script:NeverClick -or ($click -eq 'Check weekly' -and -not $TaskAllowed)) { throw "The plan may not click '$click'." }
+  if ($click -in $script:NeverClick) { throw "The plan may not click '$click'." }
   if ($Rule.ContainsKey('Fill')) {
     if (-not $Dialog.Edits.Count) { throw "No text box to fill in: $($Dialog.Text)" }
     $Dialog.Edits[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue([string]$Rule.Fill)
@@ -366,7 +424,6 @@ function Invoke-Installer {
     [string[]]$Titles = @('Mordecai setup'),
     [int]$IdleSeconds = 180,
     [int]$TimeoutSeconds = 900,
-    [bool]$TaskAllowed = $false,
     [scriptblock]$Say = { param($line) }
   )
   $start = Get-Date
@@ -441,7 +498,7 @@ function Invoke-Installer {
           & $note "dialog (no rule): $flat"
           if (-not $result.Symptom) { $result.Symptom = "unexpected dialog: $flat" }
           $cancel = $d.Buttons | Where-Object { $_.Current.Name -eq 'Cancel' } | Select-Object -First 1
-          if ($cancel) { [void](Invoke-DialogRule $d @{ Click = 'Cancel' } $TaskAllowed); & $note '  -> Cancel' }
+          if ($cancel) { [void](Invoke-DialogRule $d @{ Click = 'Cancel' }); & $note '  -> Cancel' }
           continue
         }
         Start-Sleep -Milliseconds 150   # let the dialog finish showing before it is answered
@@ -456,7 +513,7 @@ function Invoke-Installer {
           $result.Symptom = if ($paras[0] -eq 'Setup stopped.' -and $paras.Count -gt 1) { "Setup stopped: $($paras[1])" } else { $flat }
         }
         if ($rule.Done) { $result.Done = $true }
-        if (-not (Invoke-DialogRule $d $rule $TaskAllowed)) { & $note "  (the dialog was still open 10 s after the click)" }
+        if (-not (Invoke-DialogRule $d $rule)) { & $note "  (the dialog was still open 10 s after the click)" }
         $lastActivity = Get-Date
       }
 
