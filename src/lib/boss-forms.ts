@@ -5,6 +5,7 @@ import { themeFrom } from "@/lib/boss-engine";
 import type { ApproachId, RawResponse } from "@/lib/boss-types";
 import type { FormMap } from "@/lib/boss-store";
 import { safeUrl } from "@/lib/safe-url";
+import { routeFailure, routeFailureMessage } from "@/lib/connector-error";
 import { DOMAINS } from "@/lib/roster";
 
 // The Microsoft Forms vote source. Mordecai reads responses by response
@@ -18,6 +19,17 @@ export class FormsError extends Error {
   ) {
     super(message);
   }
+}
+
+/**
+ * A failure of the On this computer route, as the error this module throws, or null for every other failure (all of them under
+ * CMR). It is read before the generic reading below, so a route's "not here" is never taken for a missing response, and a sign-in
+ * that has ended or an approval not given reads as an access problem.
+ */
+function routeFormsError(error: unknown): FormsError | null {
+  const kind = routeFailure(error);
+  if (!kind) return null;
+  return new FormsError(routeFailureMessage(kind), kind === "signIn" || kind === "notApproved" ? "access" : "other");
 }
 
 function classify(error: unknown): "not-found" | "access" | "other" {
@@ -56,6 +68,8 @@ export function isShortFormsLink(input: string): boolean {
 export async function formDetails(formId: string): Promise<{ title: string; status: string }> {
   const r = await MicrosoftFormsService.GetFormDetailsById(formId, "title,status,createdDate,modifiedDate");
   if (!r.success) {
+    const onTheRoute = routeFormsError(r.error);
+    if (onTheRoute) throw onTheRoute;
     const kind = classify(r.error);
     console.warn("forms details failed", kind);
     throw new FormsError(
@@ -74,6 +88,8 @@ export async function formDetails(formId: string): Promise<{ title: string; stat
 export async function readResponse(formId: string, n: number): Promise<Record<string, unknown> | null> {
   const r = await MicrosoftFormsService.GetFormResponseById(formId, n);
   if (!r.success) {
+    const onTheRoute = routeFormsError(r.error);
+    if (onTheRoute) throw onTheRoute;
     const kind = classify(r.error);
     if (kind === "not-found") return null;
     throw new FormsError(kind === "access" ? "Microsoft Forms didn't allow access to responses. Reconnect Microsoft Forms." : "Microsoft Forms didn't respond.", kind);

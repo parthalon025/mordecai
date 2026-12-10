@@ -47,7 +47,7 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
-    version: "1.15.2",
+    version: "1.15.3",
     date: "2026-12-10",
     name: "Setup finishes where only signed scripts run",
     summary: "On a computer that runs only signed PowerShell scripts, setup no longer stops before it starts: it finishes in the black window.",
@@ -56,6 +56,19 @@ const RELEASE_TEXT: Release[] = [
         title: "Set up where only signed scripts run",
         text: "Some companies let PowerShell run only signed scripts, or only signed ones among the files you download. On those computers, double-clicking the installer showed PowerShell's refusal in a black window and stopped before setup began. Setup now notices, says so in one line, and finishes in that window: it asks the same questions there instead of in pop-ups, and leaves the Update and Uninstall icons as before. Only the weekly check for new versions isn't set up, because it needs PowerShell scripts; update with the icon instead. If setup stopped this way before, download {product} or the one-file installer again from the install guide and double-click it again.",
         to: "/handbook",
+      },
+    ],
+  },
+  {
+    version: "1.15.2",
+    date: "2026-12-10",
+    name: "A room draft stays in {lootBox:many} until you save the room",
+    summary: "Opening a room draft from Gestalt no longer claims it: the {lootBox} leaves the list when you save the room, not before.",
+    items: [
+      {
+        title: "A room draft is claimed when you save the room",
+        text: "Before, \"Open in the editor\" marked a room draft claimed at once, so pressing Cancel, opening another room or leaving the page lost the draft. Now the draft stays in the list until you save the room, and a save that fails leaves both the room and the draft as they were. If the room saves but the claim doesn't, {product} says so, and \"Open in the editor\" on the draft claims it without opening a second copy. The editor also shows whichever room you opened last, so Edit or Duplicate on a room while a draft is open now shows that room.",
+        to: "/encounters?tab=boss",
       },
     ],
   },
