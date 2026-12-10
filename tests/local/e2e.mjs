@@ -3,16 +3,20 @@
 // Starts tests/local/start-test-server.ts (the real program over the fake Graph and fake tokens, a temp data folder),
 // then: /mordecai/ with no session shows "Open Mordecai from its icon"; the launch URL leads to the sign-in screen;
 // "Sign in" leads to the Party overview, whose Coverage lists the three seeded reports; a deep link renders and still
-// renders after a reload. Asserts the Graph log holds GET /v1.0/me and a directReports request, every page request
+// renders after a reload; a proven stop, made as the launcher makes it from the record in the data folder, ends the
+// program, and the open window then says Mordecai stopped, with the app set aside and no navigation. Asserts the Graph log holds GET /v1.0/me and a directReports request, every page request
 // stayed on the program's origin (or api.github.com, blocked here), and no CSP violation or "Refused to" line.
 // Playwright and Chromium come from tests/e2e/browser.mjs; the page clock is pinned like the harness's. Output (a
 // screenshot on failure) goes to E2E_OUT, default tests/tools/default-out.mjs "e2e-local". No fixed sleeps.
+import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { answerIsProven, CONTROL_ROUTES, controlRequestHeaders, NONCE_BYTES, NONCE_HEADER, readRecord, RECORD_FILE } from "../../local/src/control.ts";
 import { chromePath, loadCapture, pinClock, resolvePlaywright, TEST_NOW, TEST_TZ } from "../e2e/browser.mjs";
 import { defaultOut } from "../tools/default-out.mjs";
 import { loadSkins } from "../wording/skin-registry.mjs";
@@ -49,6 +53,19 @@ const first = await new Promise((resolve, reject) => {
 });
 const { port, launchUrl } = JSON.parse(first);
 const origin = `http://127.0.0.1:${port}`;
+const exited = new Promise((resolve) => child.once("exit", resolve));
+child.stdin.on("error", () => {}); // the program may have ended on its own (the stop step) before stdin closes
+
+/** A control request as the launcher sends it: no Origin, no Sec-Fetch-Site; the answer's status and headers. */
+const sendControl = (route, headers) =>
+  new Promise((resolve, reject) => {
+    const req = http.request(`${origin}${route.path}`, { method: route.method, headers }, (res) => {
+      res.resume();
+      res.on("end", () => resolve(res));
+    });
+    req.on("error", reject);
+    req.end();
+  });
 
 const { chromium } = resolvePlaywright(await loadCapture(), APP);
 const browser = await chromium.launch({ executablePath: chromePath(), args: ["--no-sandbox"] });
@@ -96,13 +113,31 @@ try {
   await page.reload();
   await page.getByRole("heading", { level: 1, name: GUILDS }).waitFor({ timeout: WAIT_MS });
   ok(true, "the deep link renders again after a reload");
+
+  // Stop, as the launcher does it: the key from the record, a proof for this port, then the window is looked at again.
+  const record = readRecord(fs.readFileSync(path.join(dir, RECORD_FILE), "utf8"));
+  ok(record?.port === port, "the record names the program's port number");
+  const shown = page.url();
+  const moves = [];
+  page.on("framenavigated", (frame) => frame === page.mainFrame() && moves.push(frame.url()));
+  const stop = CONTROL_ROUTES.stop;
+  const asked = { method: stop.method, path: stop.path, port, time: Date.now(), nonce: crypto.randomBytes(NONCE_BYTES) };
+  const headers = controlRequestHeaders(record.key, asked);
+  const answer = await sendControl(stop, headers);
+  ok(answer.statusCode === 200 && answerIsProven(record.key, { ...asked, nonce: headers[NONCE_HEADER] }, answer.headers, record.pid), "a proven stop is answered, and the answer is proven");
+  await exited;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByRole("heading", { name: "Mordecai stopped on this computer" }).waitFor({ timeout: WAIT_MS });
+  ok(await page.locator("#root").isHidden(), 'the window says "Mordecai stopped on this computer" and sets the app aside');
+  ok(moves.length === 0 && page.url() === shown, `the window did not navigate (${moves.join(", ")})`);
+  ok((await page.evaluate(() => sessionStorage.length)) === 0, "the window dropped its session secret");
 } catch (e) {
   ok(false, `journey: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
   if (page) await page.screenshot({ path: path.join(OUT, "failure.png"), fullPage: true }).catch(() => {});
 } finally {
   await browser.close();
-  child.stdin.end();
-  await new Promise((resolve) => (child.exitCode !== null ? resolve() : child.once("exit", resolve)));
+  if (child.exitCode === null) child.stdin.end();
+  await exited;
 }
 
 // 3. What went over the wire and what the browser refused.

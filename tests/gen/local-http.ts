@@ -1,8 +1,12 @@
 // The program's HTTP Interface (docs/specs/local-route.md, section 4): every check of 4.2 with a request that passes
 // and one that fails, in the order the program applies them; launch codes and sessions; the shell never carrying a
-// secret; the server's limits; and the idle exit, which only authenticated activity holds off (threat 14).
+// secret; the server's limits; the launcher's control requests and their proofs (threat 5); and the idle exit, which
+// only authenticated activity holds off (threat 14).
+import crypto from "node:crypto";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
+import { answerIsProven, controlRequestHeaders } from "../../local/src/control.ts";
 import { createHttpServer, decide, SERVER_LIMITS, type NormalizedRequest } from "../../local/src/http.ts";
 import { createSessions, LAUNCH_CODE_MS } from "../../local/src/session.ts";
 import { CSP } from "../../local/src/shell.ts";
@@ -21,7 +25,14 @@ const dist = sampleDist();
 {
   const port = 47821;
   const live = "L".repeat(43);
-  const ctx = { port, isLive: (s: string | undefined) => s === live };
+  // A stand-in for the control gate (control.ts, proven over the wire below): it admits a request whose proof header
+  // says "good", and counts how often it was asked.
+  let asked = 0;
+  const admitControl = (r: NormalizedRequest) => {
+    asked++;
+    return r.headers["x-mordecai-proof"] === "good" ? { method: r.method, path: r.path, port, nonce: "n", time: 0 } : null;
+  };
+  const ctx = { port, isLive: (s: string | undefined) => s === live, admitControl };
   const base = (over: Partial<NormalizedRequest> & { h?: Record<string, string | undefined> } = {}): NormalizedRequest => ({
     method: over.method ?? "POST",
     path: over.path ?? OP_PATH,
@@ -64,6 +75,27 @@ const dist = sampleDist();
   ok(route(base({ method: "POST", path: "/mordecai/party/__dev/console" })) === "console", "the console capture under a deep link");
   ok(reject(base({ method: "POST", path: "/mordecai/__dev/console", h: { "content-length": String(64 * 1024 + 1) } })) === 413, "console over 64 KB: 413");
   ok(reject(base({ method: "POST", path: "/mordecai/party" })) === 404, "POST to a page: 404");
+
+  // The control endpoints: the same first three checks, then no Origin and no Sec-Fetch-Site, then the proof, then the length.
+  const launcher = (over: Partial<NormalizedRequest> & { h?: Record<string, string | undefined> } = {}): NormalizedRequest => ({
+    method: over.method ?? "POST",
+    path: over.path ?? "/mordecai/control/stop",
+    headers: { host: `127.0.0.1:${port}`, "x-mordecai-proof": "good", ...over.h },
+  });
+  const decided = (r: NormalizedRequest) => decide(r, ctx);
+  const stop = decided(launcher());
+  ok("route" in stop && stop.route === "control" && stop.name === "stop" && stop.authenticated, "a proven stop reaches the control route, as activity");
+  const health = decided(launcher({ method: "GET", path: "/mordecai/control/health" }));
+  ok("route" in health && health.route === "control" && health.name === "health", "a proven health check by GET");
+  asked = 0;
+  ok(reject(launcher({ h: { host: `localhost:${port}` } })) === 403, "control: the Host first (403)");
+  ok(reject(launcher({ method: "GET" })) === 404 && reject(launcher({ method: "POST", path: "/mordecai/control/health" })) === 404, "control: each endpoint has one method (404)");
+  ok(reject(launcher({ path: "/mordecai/control/" })) === 404 && reject(launcher({ path: "/mordecai/control/stop/" })) === 404, "control: only the four paths (404)");
+  ok(reject(launcher({ h: { origin: `http://127.0.0.1:${port}` } })) === 403 && reject(launcher({ h: { "sec-fetch-site": "same-origin" } })) === 403, "control: an Origin or a Sec-Fetch-Site, 403");
+  ok(asked === 0, `none of those reached the proof check (${asked})`);
+  ok(reject(launcher({ h: { "x-mordecai-proof": "bad" } })) === 401 && asked === 1, "control: then the proof (401)");
+  ok(reject(launcher({ h: { "content-length": String(4 * 1024 + 1) } })) === 413, "control: then a body over 4 KB (413)");
+  ok(reject(launcher({ h: { "content-length": "abc", "x-mordecai-proof": "bad" } })) === 401, "control: the proof before the length");
 }
 
 /* ---------- Launch codes and sessions ---------- */
@@ -177,6 +209,202 @@ const dist = sampleDist();
   await server.program.stop();
 }
 
+/* ---------- Control requests: the launcher's proven requests (threat 5) ---------- */
+// Each proof is built here from the design's own text (section 7, threat 5), not from the program's code:
+// HMAC-SHA256 over "mordecai-control-v1", "request" or "response", the method, the path, the port number, the nonce,
+// the time and (for an answer) the pid, one per line; base64url.
+const CONTROL_KEY = new Uint8Array(32).map((_, i) => (i * 11 + 5) % 256);
+const proofOf = (key: Uint8Array, kind: "request" | "response", parts: (string | number)[]) =>
+  crypto.createHmac("sha256", key).update(["mordecai-control-v1", kind, ...parts].join("\n")).digest("base64url");
+let nonceSeed = 0;
+const freshNonce = () => Buffer.alloc(16, ++nonceSeed).toString("base64url");
+interface ControlAsk {
+  method: string;
+  path: string;
+  /** The port number the proof names: the one the launcher dialled (default: the program's). */
+  dialled?: number;
+  nonce?: string;
+  time: number;
+  key?: Uint8Array;
+  /** Headers added to (or, as undefined, taken from) the proven ones. */
+  headers?: Record<string, string | undefined>;
+}
+/** The proven headers of one control request, as the launcher sends them. */
+const controlHeaders = (port: number, ask: ControlAsk) => {
+  const nonce = ask.nonce ?? freshNonce();
+  const proof = proofOf(ask.key ?? CONTROL_KEY, "request", [ask.method, ask.path, ask.dialled ?? port, nonce, ask.time]);
+  const headers: Record<string, string> = { "X-Mordecai-Nonce": nonce, "X-Mordecai-Time": String(ask.time), "X-Mordecai-Proof": proof };
+  for (const [k, v] of Object.entries(ask.headers ?? {})) if (v === undefined) delete headers[k]; else headers[k] = v;
+  return { nonce, headers };
+};
+const sendControl = async (port: number, ask: ControlAsk) => {
+  const { nonce, headers } = controlHeaders(port, ask);
+  const res = await raw(port, { method: ask.method, path: ask.path, headers });
+  return { ...res, nonce };
+};
+/** True when the answer names `pid` and carries the answer proof for this request on `port`. */
+const provenAnswer = (res: { headers: http.IncomingHttpHeaders; nonce: string }, ask: ControlAsk, port: number, pid: number) =>
+  res.headers["x-mordecai-pid"] === String(pid) && res.headers["x-mordecai-proof"] === proofOf(ask.key ?? CONTROL_KEY, "response", [ask.method, ask.path, port, res.nonce, ask.time, pid]);
+
+{
+  let now = 7_000_000;
+  const server = await startTestServer({ repo: REPO, distDir: dist, now: () => now, control: { key: CONTROL_KEY } });
+  const port = server.program.port;
+  const pid = server.control.pid;
+  const health: ControlAsk = { method: "GET", path: "/mordecai/control/health", time: now };
+  const good = await sendControl(port, health);
+  ok(good.status === 200 && good.headers["content-type"]?.startsWith("application/json") === true && !good.body.includes("<html"), `a good proof passes: health answers 200 with JSON, not the shell (${good.status})`);
+  ok(provenAnswer(good, health, port, pid), "the answer names the program's pid and proves it with the key, the port number and the request's nonce and time");
+  ok(Object.keys(good.headers).every((h) => !h.startsWith("access-control-")) && good.headers["x-content-type-options"] === "nosniff", "a control answer carries the usual headers and no CORS header");
+
+  // The launcher's half of control.ts makes the same proofs as the design's text, and checks answers the same way.
+  const nonceBytes = new Uint8Array(16).fill(77);
+  const made = controlRequestHeaders(CONTROL_KEY, { method: "POST", path: "/mordecai/control/stop", port: 47821, time: 1_765_000_000_000, nonce: nonceBytes });
+  const nonce77 = Buffer.from(nonceBytes).toString("base64url");
+  ok(
+    JSON.stringify(made) === JSON.stringify({ "X-Mordecai-Nonce": nonce77, "X-Mordecai-Time": "1765000000000", "X-Mordecai-Proof": proofOf(CONTROL_KEY, "request", ["POST", "/mordecai/control/stop", 47821, nonce77, 1_765_000_000_000]) }),
+    "the launcher's request headers: the nonce as base64url, the time in ms and the design's proof",
+  );
+  const facts = { method: health.method, path: health.path, port, nonce: good.nonce, time: health.time };
+  ok(answerIsProven(CONTROL_KEY, facts, good.headers, pid), "the launcher's check accepts the program's proven answer");
+  ok(!answerIsProven(CONTROL_KEY, { ...facts, port: port + 1 }, good.headers, pid), "but not for another port number dialled");
+  ok(!answerIsProven(CONTROL_KEY, facts, good.headers, pid + 1), "nor from another pid than the one it expects");
+  ok(!answerIsProven(new Uint8Array(32), facts, good.headers, pid), "nor under another key");
+  ok(!answerIsProven(CONTROL_KEY, { ...facts, nonce: freshNonce() }, good.headers, pid), "nor for another request");
+  ok(!answerIsProven(CONTROL_KEY, facts, { ...good.headers, "x-mordecai-proof": undefined }, pid) && !answerIsProven(CONTROL_KEY, facts, { ...good.headers, "x-mordecai-pid": `${pid} ` }, pid), "and an answer with no proof, or a pid written any other way, is not proven");
+
+  // A browser always sends one of these; the launcher sends neither. Each is refused even with a good proof.
+  for (const [what, extra] of [
+    ["an Origin of the program's own", { Origin: `http://127.0.0.1:${port}` }],
+    ["another Origin", { Origin: "http://evil.example" }],
+    ["Origin null", { Origin: "null" }],
+    ["Sec-Fetch-Site same-origin", { "Sec-Fetch-Site": "same-origin" }],
+    ["Sec-Fetch-Site cross-site", { "Sec-Fetch-Site": "cross-site" }],
+    ["Sec-Fetch-Site none", { "Sec-Fetch-Site": "none" }],
+  ] as const) {
+    const refused = await sendControl(port, { ...health, headers: extra });
+    ok(refused.status === 403 && !refused.headers["x-mordecai-proof"], `a control request with ${what}: 403, unproven (${refused.status})`);
+  }
+
+  // The time: at most 30 s from the program's clock, either way.
+  for (const [what, time, want] of [
+    ["30 s old", now - 30_000, 200],
+    ["30 s ahead", now + 30_000, 200],
+    ["a stale time, 30.001 s old", now - 30_001, 401],
+    ["a time 30.001 s ahead", now + 30_001, 401],
+    ["an hour old", now - 3_600_000, 401],
+  ] as const) {
+    const asked = await sendControl(port, { ...health, time });
+    ok(asked.status === want, `a proof made ${what}: ${want} (${asked.status})`);
+  }
+
+  // The one-time number: a request sent again, byte for byte, is refused; one the program refused used nothing up.
+  const once = controlHeaders(port, { ...health, time: now });
+  ok((await raw(port, { path: health.path, headers: once.headers })).status === 200, "a fresh nonce: 200");
+  const replay = await raw(port, { path: health.path, headers: once.headers });
+  ok(replay.status === 401 && !replay.headers["x-mordecai-proof"], `the same request again, a reused nonce: 401, unproven (${replay.status})`);
+  now += 29_000;
+  ok((await raw(port, { path: health.path, headers: once.headers })).status === 401, "still refused 29 s later, inside its time window");
+  const spare = freshNonce();
+  ok((await sendControl(port, { ...health, time: now, nonce: spare, key: new Uint8Array(32).fill(9) })).status === 401, "a proof made with another key: 401");
+  ok((await sendControl(port, { ...health, time: now, nonce: spare })).status === 200, "that refused request did not use up its nonce");
+
+  // Launch: a proven launch code, which the window redeems for a session.
+  const launch: ControlAsk = { method: "POST", path: "/mordecai/control/launch", time: now };
+  const launched = await sendControl(port, launch);
+  const code = launched.status === 200 ? (JSON.parse(launched.body) as { code?: unknown }).code : undefined;
+  ok(launched.status === 200 && typeof code === "string" && provenAnswer(launched, launch, port, pid), `a proven launch answers a code, proven (${launched.status})`);
+  ok(typeof code === "string" && (await openSession(port, code)).length === 43, "the code redeems for a session");
+
+  // A replay across endpoints: a proof made for one endpoint, never sent there, is refused at another.
+  const forHealth = controlHeaders(port, { ...health, time: now });
+  const asLaunch = await raw(port, { method: "POST", path: launch.path, headers: forHealth.headers });
+  ok(asLaunch.status === 401 && !asLaunch.body.includes("code"), `a health proof replayed as a launch: 401, no code (${asLaunch.status})`);
+  const forLaunch = controlHeaders(port, { ...launch, time: now });
+  ok((await raw(port, { path: health.path, headers: forLaunch.headers })).status === 401, "a launch proof replayed as a health check: 401");
+  ok((await raw(port, { path: "/mordecai/control/launch", headers: forLaunch.headers })).status === 404, "the launch endpoint by GET: 404");
+  ok((await raw(port, { path: "/mordecai/control/other", headers: forLaunch.headers })).status === 404, "an unknown control path: 404, not the shell");
+
+  // The port number: a proof names the port the launcher dialled, and the program checks it with its own.
+  const elsewhere = await sendControl(port, { ...health, time: now, dialled: port + 1 });
+  ok(elsewhere.status === 401 && !elsewhere.headers["x-mordecai-proof"], `a proof made for another port number: 401, unproven (${elsewhere.status})`);
+  const current = { ...health, time: now };
+  const answered = await sendControl(port, current);
+  ok(provenAnswer(answered, current, port, pid) && !provenAnswer(answered, current, port + 1, pid) && !provenAnswer(answered, current, port, pid + 1), "an answer's proof holds only for the port number dialled and the pid it names");
+
+  // A squatter on another port number that relays the launcher's requests to the real program (the two-server model
+  // of threat 5): with the Host rewritten to the program's, the proof names the squatter's port number and is refused;
+  // with the Host left alone, the Host check refuses it first. Either way no code and no proven answer come back.
+  for (const rewriteHost of [true, false]) {
+    const relay = http.createServer((req, res) => {
+      const headers = { ...req.headers, host: rewriteHost ? `127.0.0.1:${port}` : req.headers.host };
+      const forward = http.request({ host: "127.0.0.1", port, method: req.method, path: req.url, headers, agent: false }, (up) => {
+        res.writeHead(up.statusCode ?? 502, up.headers);
+        up.pipe(res);
+      });
+      forward.on("error", () => res.writeHead(502).end());
+      req.pipe(forward);
+    });
+    await new Promise<void>((r) => relay.listen(0, "127.0.0.1", r));
+    const squat = (relay.address() as net.AddressInfo).port;
+    for (const ask of [{ ...health, time: now }, { ...launch, time: now }]) {
+      const { nonce, headers } = controlHeaders(squat, { ...ask, dialled: squat });
+      const through = await raw(squat, { method: ask.method, path: ask.path, headers });
+      const want = rewriteHost ? 401 : 403;
+      ok(through.status === want && !through.body.includes("code") && !provenAnswer({ ...through, nonce }, ask, squat, pid), `a squatter relaying ${ask.path.split("/").pop()} with the Host ${rewriteHost ? "rewritten" : "as sent"}: ${want}, no code, nothing proven (${through.status})`);
+    }
+    await new Promise((r) => relay.close(r));
+  }
+  await server.program.stop();
+}
+
+/* ---------- Sign out: the window's session ends and the token port signs out ---------- */
+{
+  const now = 8_000_000;
+  const tokens = createFakeTokens();
+  const server = await startTestServer({ repo: REPO, distDir: dist, now: () => now, tokens, control: { key: CONTROL_KEY } });
+  const port = server.program.port;
+  const secret = await openSession(port, server.program.issueLaunchCode());
+  const pending = server.program.issueLaunchCode();
+  const stateOf = async (s: string) => raw(port, { path: SESSION_PATH, headers: { [SESSION_HEADER]: s } });
+  ok((await stateOf(secret)).status === 200 && tokens.signedIn, "before: the window's session is live and the Manager is signed in");
+
+  const signOut: ControlAsk = { method: "POST", path: "/mordecai/control/sign-out", time: now };
+  const forged = await sendControl(port, { ...signOut, key: new Uint8Array(32).fill(3) });
+  ok(forged.status === 401 && tokens.signedIn && (await stateOf(secret)).status === 200, "a sign-out without a good proof: 401, and nothing changes");
+
+  const done = await sendControl(port, signOut);
+  ok(done.status === 200 && provenAnswer(done, signOut, port, server.control.pid), `a proven sign-out answers 200, proven (${done.status})`);
+  ok(!tokens.signedIn, "the token port signed out");
+  ok((await stateOf(secret)).status === 401, "the window's session ended: its next call gets 401");
+  ok((await raw(port, { path: `/mordecai/launch?code=${pending}` })).status === 401, "a launch code given out before the sign-out no longer opens a window");
+  const after = await openSession(port, server.program.issueLaunchCode());
+  const state = JSON.parse((await stateOf(after)).body) as { signedIn: boolean };
+  ok(state.signedIn === false, "a window opened afterwards is asked to sign in");
+  await server.program.stop();
+}
+
+/* ---------- Stop: the program answers, then stops listening ---------- */
+{
+  const now = 9_000_000;
+  let stopped = 0;
+  const server = await startTestServer({ repo: REPO, distDir: dist, now: () => now, control: { key: CONTROL_KEY, onStopped: () => stopped++ } });
+  const port = server.program.port;
+  const secret = await openSession(port, server.program.issueLaunchCode());
+  const stop: ControlAsk = { method: "POST", path: "/mordecai/control/stop", time: now };
+  const forged = await sendControl(port, { ...stop, dialled: port + 1 });
+  ok(forged.status === 401 && stopped === 0 && (await raw(port, { path: "/mordecai/" })).status === 200, "a stop without a good proof: 401, and the program keeps serving");
+  const done = await sendControl(port, stop);
+  ok(done.status === 200 && provenAnswer(done, stop, port, server.control.pid), `a proven stop answers 200, proven, before it stops (${done.status})`);
+  const gone = await new Promise<boolean>((resolve) => {
+    const deadline = Date.now() + 3000;
+    const attempt = () => raw(port, { path: SESSION_PATH, headers: { [SESSION_HEADER]: secret } }).then(() => (Date.now() > deadline ? resolve(false) : setTimeout(attempt, 20)), () => resolve(true));
+    attempt();
+  });
+  ok(gone, "then the program no longer listens: an open window's next call cannot reach it");
+  ok(stopped === 1, `and it says so once to whoever started it (${stopped})`);
+}
+
 /* ---------- Idle exit on a fake clock: only authenticated activity counts ---------- */
 for (const heartbeats of [false, true]) {
   let now = 5_000_000;
@@ -192,6 +420,28 @@ for (const heartbeats of [false, true]) {
     await raw(port, { path: SESSION_PATH });
   }
   ok(heartbeats ? fired === 0 : fired === 1, heartbeats ? "authenticated heartbeats keep the program from idling out" : `shell GETs, console posts and sessionless calls do not: onIdle fired ${fired}`);
+  await server.program.stop();
+}
+// The launcher's control requests: a proven one counts as activity, a refused one (each way it can be refused) does not.
+for (const proven of [false, true]) {
+  let now = 6_000_000;
+  let fired = 0;
+  const server = await startTestServer({ repo: REPO, distDir: dist, now: () => now, idle: { ms: IDLE_EXIT_MS, onIdle: () => fired++ }, control: { key: CONTROL_KEY } });
+  const port = server.program.port;
+  const health: ControlAsk = { method: "GET", path: "/mordecai/control/health", time: now };
+  for (let t = 0; t <= IDLE_EXIT_MS + HEARTBEAT_MS; t += HEARTBEAT_MS) {
+    now += HEARTBEAT_MS;
+    if (proven) {
+      const asked = await sendControl(port, { ...health, time: now });
+      if (asked.status !== 200) fired = -100;
+    } else {
+      await sendControl(port, { ...health, time: now, key: new Uint8Array(32).fill(1) });
+      await sendControl(port, { ...health, time: now - 60_000 });
+      await sendControl(port, { ...health, time: now, dialled: port + 1 });
+      await sendControl(port, { ...health, time: now, headers: { Origin: `http://127.0.0.1:${port}` } });
+    }
+  }
+  ok(proven ? fired === 0 : fired === 1, proven ? `a proven control request every minute keeps the program from idling out (${fired})` : `refused control requests do not: onIdle fired ${fired}`);
   await server.program.stop();
 }
 

@@ -1,11 +1,13 @@
 // startProgram: the one Interface the release entry and the test entry share. It serves the built app at
-// http://127.0.0.1:<port>/mordecai/, opens sessions from launch codes, reports sign-in state, and answers the app's
-// typed calls and connector operations through the op tables (docs/specs/local-route.md, sections 3 and 4). Only a
-// request that passed the session check counts as activity for the idle exit (threat 14).
+// http://127.0.0.1:<port>/mordecai/, opens sessions from launch codes, reports sign-in state, answers the app's
+// typed calls and connector operations through the op tables, and answers the launcher's proven control requests
+// (docs/specs/local-route.md, sections 3, 4 and 7). Only a request that passed the session check counts as activity
+// for the idle exit (threat 14).
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { Config } from "./config.ts";
+import { createControlGate, type ControlRequest, type ControlRoute } from "./control.ts";
 import type { GraphPort } from "./graph.ts";
 import { BASE_HEADERS, createHttpServer, decide, normalize, readBody, type RouteName } from "./http.ts";
 import type { Log } from "./log.ts";
@@ -30,6 +32,11 @@ export interface ProgramDeps {
   now(): number;
   randomBytes(n: number): Uint8Array;
   idle?: { ms: number; onIdle(): void };
+  /**
+   * The launcher's control (control.ts): the key its requests are proven with, the pid every proven answer names, and
+   * `onStopped`, called once a proven stop has been answered and the program no longer listens.
+   */
+  control: { key: Uint8Array; pid: number; onStopped(): void };
 }
 
 export interface Program {
@@ -56,6 +63,8 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
     throw e;
   }
   const sessions = createSessions({ now: deps.now, randomBytes: deps.randomBytes });
+  let port = 0;
+  const gate = createControlGate({ key: deps.control.key, pid: deps.control.pid, port: () => port, now: deps.now });
 
   let me: Promise<string> | null = null;
   deps.tokens.onAccountChange(() => {
@@ -87,10 +96,16 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
   idleTimer?.unref();
 
   const assetsDir = path.join(deps.distDir, "assets");
-  let port = 0;
+  let stopping: Promise<void> | null = null;
+  const stop = () =>
+    (stopping ??= new Promise<void>((resolve) => {
+      if (idleTimer) clearInterval(idleTimer);
+      server.close(() => resolve());
+      server.closeAllConnections();
+    }));
   const server = createHttpServer((req, res) => {
     const n = normalize(req);
-    const d = decide(n, { port, isLive: sessions.isLive });
+    const d = decide(n, { port, isLive: sessions.isLive, admitControl: gate.admit });
     if ("reject" in d) {
       checkIdle();
       req.resume();
@@ -98,14 +113,39 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
     }
     if (d.authenticated) lastActivity = deps.now();
     else checkIdle();
-    void handle(d.route, d.bodyCap, req, res, n.path).catch(() => {
+    const handled = d.route === "control" ? control(d.name, d.request, d.bodyCap, req, res) : handle(d.route, d.bodyCap, req, res, n.path);
+    void handled.catch(() => {
       deps.log.write({ event: "requestFailed" });
       if (!res.headersSent) plain(res, 500);
       else res.destroy();
     });
   });
 
-  async function handle(route: RouteName, cap: number, req: IncomingMessage, res: ServerResponse, urlPath: string) {
+  /** A proven control request (control.ts): its answer carries the program's pid and the answer proof. */
+  async function control(name: ControlRoute, request: ControlRequest, cap: number, req: IncomingMessage, res: ServerResponse) {
+    if ((await readBody(req, cap)) === null) return plain(res, 413, true);
+    const proven = (value: unknown) => {
+      deps.log.write({ event: "control", code: name, status: 200 });
+      send(res, 200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...gate.answerHeaders(request) }, JSON.stringify(value));
+    };
+    switch (name) {
+      case "health":
+        return proven({});
+      case "launch":
+        return proven({ code: sessions.issueLaunchCode() });
+      case "signOut":
+        // The windows first: should the token port fail, no window keeps a session to the signed-in account.
+        sessions.endAll();
+        await deps.tokens.signOut();
+        return proven({});
+      case "stop":
+        // The answer goes out first; then the program stops listening, and an open window finds it gone.
+        res.once("finish", () => void stop().then(() => deps.control.onStopped()));
+        return proven({});
+    }
+  }
+
+  async function handle(route: Exclude<RouteName, "control">, cap: number, req: IncomingMessage, res: ServerResponse, urlPath: string) {
     if (route === "op" || route === "signIn" || route === "console") {
       const body = await readBody(req, cap);
       if (body === null) return plain(res, 413, true);
@@ -164,11 +204,6 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
   return {
     port,
     issueLaunchCode: () => sessions.issueLaunchCode(),
-    stop: () =>
-      new Promise<void>((resolve) => {
-        if (idleTimer) clearInterval(idleTimer);
-        server.close(() => resolve());
-        server.closeAllConnections();
-      }),
+    stop,
   };
 }

@@ -1,15 +1,22 @@
 // The documents the program serves and the text they show (docs/specs/local-route.md, sections 4.3-4.5): the shell
 // rewrite (exactly one entry script under /mordecai/assets/), the exact CSP, boot.js's constants equal to the wire
-// contract, every sentence of 4.5, and no Skin's own word and no "team" in any of them.
+// contract, every sentence of 4.5, and no Skin's own word and no "team" in any of them. Then boot.js itself, running
+// in a window (happy-dom) against a real program: once the app runs, a stopped program or an ended session turns
+// the window into the screen that says so, and the window never reloads or navigates on its own (threat 18).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { PLAIN, SKINS } from "@/lib/skins";
 import { startProgram } from "../../local/src/program.ts";
 import { BOOT_SCRIPT, CSP, launchDocument, noSessionDocument, rewriteShell, ShellError, STATUS_STYLES } from "../../local/src/shell.ts";
 import * as WIRE from "../../local/src/wire.ts";
 import { skinWordFinder } from "../wording/game-words.mjs";
 import { createFakeTokens } from "../local/fake-tokens.ts";
+import { answerIsProven, controlRequestHeaders } from "../../local/src/control.ts";
+import { openSession, pageFetch, raw } from "../local/session.ts";
+import { sampleDist, startTestServer } from "../local/start-test-server.ts";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -59,7 +66,7 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
       config: { tenant: "organizations", cloud: "global", port: 0, fullProfiles: false },
       tokens: createFakeTokens(), graph: { request: async () => ({ status: 500, headers: {} }) },
       log: { write: (e) => written.push(e.event) }, distDir: dir, pagesDir: path.join(REPO, "local/pages"),
-      now: () => Date.now(), randomBytes: (n) => new Uint8Array(n),
+      now: () => Date.now(), randomBytes: (n) => new Uint8Array(n), control: { key: new Uint8Array(32), pid: 1, onStopped: () => {} },
     });
   } catch (e) { startError = e; }
   ok(startError instanceof ShellError && written.includes("builtAppNotRecognised"), "with no built app the program refuses to start and logs why");
@@ -86,6 +93,9 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     "Sign-in didn't finish. Try again.",
     "Mordecai can't reach Microsoft 365 from this computer",
     "Check your internet connection. If your company uses a proxy, ask IT for its address and add it to Mordecai's settings file. The Mordecai guide shows where.",
+    // The program stopped while a window was open (spec #94, story 17).
+    "Mordecai stopped on this computer",
+    "Start it again with the Mordecai icon. You can close this window.",
   ];
   // The not-set-up screen reads, title then line: the owner's sentence (spec #94, story 13). It no longer says IT registers Mordecai or hands out a client id.
   ok(`${SPEC[2]}. ${SPEC[3]}` === "Mordecai isn't set up on this computer yet. Reinstall it from the Mordecai download, or ask IT for Mordecai's settings.", "the not-set-up screen reads as the owner's sentence");
@@ -104,6 +114,99 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
   }
   ok(!/\.(innerHTML|outerHTML|insertAdjacentHTML)\b|document\.write/.test(BOOT), "boot.js builds the DOM with createElement and textContent only");
   ok(/location\.replace\(BASE\)/.test(BOOT) && !/location\.(reload|assign|href\s*=)/.test(BOOT), "boot.js moves on only by location.replace to the app");
+}
+
+/* ---------- boot.js in a window, once the app runs ---------- */
+{
+  process.env.MORDECAI_LOCAL_TEST = "1";
+  const dist = sampleDist();
+  const KEY = new Uint8Array(32).fill(21);
+  // happy-dom is loaded from the repo at run time: its own dependencies cannot be bundled into a suite.
+  const { Window } = (await import(pathToFileURL(path.join(REPO, "node_modules/happy-dom/lib/index.js")).href)) as typeof import("happy-dom");
+  const until = async (done: () => boolean, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (!done() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    return done();
+  };
+  /** True once nothing answers on the port number any more (within 3 s). */
+  const gone = async (port: number) => {
+    const end = Date.now() + 3000;
+    while (Date.now() < end) {
+      if (!(await raw(port, { path: "/mordecai/" }).then(() => true, () => false))) return true;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return false;
+  };
+  /** A proven control request, as the launcher sends it; true when the answer is proven. */
+  const control = async (port: number, route: { method: string; path: string }) => {
+    const nonce = crypto.randomBytes(16);
+    const time = Date.now();
+    const res = await raw(port, { method: route.method, path: route.path, headers: controlRequestHeaders(KEY, { ...route, port, time, nonce }) });
+    return res.status === 200 && answerIsProven(KEY, { ...route, port, time, nonce: nonce.toString("base64url") }, res.headers, process.pid);
+  };
+  let opened = 0;
+  /** A window that boot.js has started on the app: the app's root, its timers and every move it made. */
+  const openAppWindow = async (port: number, secret: string) => {
+    const win = new Window({ url: `http://127.0.0.1:${port}/mordecai/` });
+    const doc = win.document;
+    const root = doc.createElement("div");
+    root.id = "root";
+    root.textContent = "The app";
+    doc.body.append(root);
+    win.sessionStorage.setItem(WIRE.SESSION_STORAGE_KEY, secret);
+    const beats: (() => unknown)[] = [];
+    const cleared: unknown[] = [];
+    const moves: string[] = [];
+    Object.assign(globalThis, {
+      window: win,
+      document: doc,
+      sessionStorage: win.sessionStorage,
+      fetch: pageFetch(port),
+      location: { replace: (u: string) => moves.push(`replace ${u}`), reload: () => moves.push("reload"), assign: (u: string) => moves.push(`assign ${u}`) },
+      setInterval: (fn: () => unknown) => beats.push(fn),
+      clearInterval: (id: unknown) => void cleared.push(id),
+    });
+    await import(`${pathToFileURL(path.join(REPO, "local/pages/boot.js")).href}?window=${++opened}`);
+    const started = await until(() => beats.length === 1);
+    const shown = () => ({ title: doc.querySelector(".mordecai-status h1")?.textContent ?? null, body: doc.querySelector(".mordecai-status p")?.textContent ?? null });
+    return { win, doc, root, beats, cleared, moves, started, shown };
+  };
+
+  // Stop: the program goes; the next heartbeat says so.
+  {
+    const server = await startTestServer({ repo: REPO, distDir: dist, control: { key: KEY } });
+    const port = server.program.port;
+    const w = await openAppWindow(port, await openSession(port, server.program.issueLaunchCode()));
+    ok(w.started && w.shown().title === null && !w.root.hidden, "a window boot.js started: the app shows, with its heartbeat set");
+    await w.beats[0]!();
+    ok(w.shown().title === null && !w.root.hidden, "a heartbeat while the program runs changes nothing");
+    ok(await control(port, { method: "POST", path: "/mordecai/control/stop" }), "the launcher's proven stop is answered");
+    ok(await gone(port), "the program has stopped");
+    await w.beats[0]!();
+    ok(await until(() => w.shown().title !== null), "the next heartbeat brings up a status screen");
+    ok(w.shown().title === "Mordecai stopped on this computer" && w.shown().body === "Start it again with the Mordecai icon. You can close this window.", `it says Mordecai stopped and that its icon starts it again ("${w.shown().title}")`);
+    ok(w.root.hidden === true, "the app is set aside, not reloaded");
+    ok(w.moves.length === 0, `the window never reloads or navigates (${w.moves.join(", ")})`);
+    ok(w.cleared.includes(1) && w.win.sessionStorage.getItem(WIRE.SESSION_STORAGE_KEY) === null, "the heartbeat stops and the window forgets its session");
+    await w.win.happyDOM.close();
+  }
+
+  // Sign out: the program keeps running, but no longer knows this window; it says so as soon as it is looked at again.
+  {
+    const tokens = createFakeTokens();
+    const server = await startTestServer({ repo: REPO, distDir: dist, tokens, control: { key: KEY } });
+    const port = server.program.port;
+    const w = await openAppWindow(port, await openSession(port, server.program.issueLaunchCode()));
+    ok(w.started && w.shown().title === null, "a second window, started on the app");
+    ok(await control(port, { method: "POST", path: "/mordecai/control/sign-out" }) && !tokens.signedIn, "the launcher's proven sign-out is answered");
+    w.win.dispatchEvent(new w.win.Event("focus"));
+    ok(await until(() => w.shown().title !== null), "the window, looked at again, brings up a status screen at once");
+    ok(w.shown().title === "Open Mordecai from its icon", `it says to open Mordecai from its icon ("${w.shown().title}")`);
+    ok(w.root.hidden === true && w.moves.length === 0, "the app is set aside, and nothing reloads or navigates");
+    ok(w.win.sessionStorage.getItem(WIRE.SESSION_STORAGE_KEY) === null, "the window forgets its ended session");
+    await w.win.happyDOM.close();
+    await server.program.stop();
+  }
 }
 
 console.log(`local-pages: ${checks - fails}/${checks} checks passed`);
