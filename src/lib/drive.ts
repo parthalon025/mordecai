@@ -255,8 +255,12 @@ function oneAtATime<T>(path: string, run: () => Promise<T>): Promise<T> {
 const ATTEMPTS = 3;
 /** What the loop throws when its last attempt still found a file where it expected none. */
 const CONFLICT = { status: 409, message: "A file with that name already exists." };
-/** What the loop throws when its last attempt still found a newer copy than the one it opened. */
-const CHANGED = { status: 412, message: "The file changed while it was being saved." };
+/**
+ * What the loop throws when its last attempt still found a newer copy than the one it opened. Its code is the one the
+ * connector-error Module reads as a change saved somewhere else meanwhile (src/lib/connector-error.ts, #251); only an
+ * Adapter with version checks ever answers "changed", so the Microsoft 365 route never throws it.
+ */
+const CHANGED = { status: 412, code: "changedMeanwhile", message: "The file changed while it was being saved." };
 
 /**
  * Read-modify-write against the latest copy: opens the file (or starts from nothing), and writes `change`'s text back expecting

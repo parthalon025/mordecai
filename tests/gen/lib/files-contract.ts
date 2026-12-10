@@ -2,6 +2,7 @@
 // capabilities it declares, so each route's suite runs the same cases. tests/gen/drive.ts is the base caller: the Microsoft 365
 // route's CMR Adapter over the memory drive. The loop cases drive the Drive Module's exported mutate functions over the Adapter
 // (setFilesAdapter), since the loop lives above the Interface.
+import { routeFailure } from "@/lib/connector-error";
 import { mutateFile, mutateJson, setFilesAdapter } from "@/lib/drive";
 import type { Files, FilesCapabilities, OpenedFile, WriteExpectation } from "@/lib/wire-shapes";
 import { isDeepStrictEqual } from "node:util";
@@ -183,6 +184,8 @@ export async function filesContract(name: string, make: () => FilesHarness, capa
     restore();
     if (versioned) {
       ok(r.threw && writes().length === 3, say(`mutate: after 3 attempts that lose to another save, it throws (${JSON.stringify(r)}, ${writes().length} writes)`));
+      // The failure reader tells the Manager the change wasn't saved and the newer copy was kept (#251), not a plain "try again".
+      ok(routeFailure(r.thrown) === "changedMeanwhile", say(`mutate: the give-up reads as a change saved somewhere else meanwhile (${JSON.stringify(r.thrown)})`));
       ok(stored("/F/busy.json") === JSON.stringify({ n: 300 }), say(`mutate: the file keeps the other save (${stored("/F/busy.json")})`));
     } else {
       ok(!r.threw && writes().length === 1 && stored("/F/busy.json") === JSON.stringify({ n: 1 }, null, 2), say(`mutate: without versions one write saves it (${JSON.stringify(r)}, ${writes().length} writes)`));

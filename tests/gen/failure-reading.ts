@@ -18,7 +18,7 @@ const eq = (got: string, want: string, what: string) => ok(got === want, `${what
 /** The product's name in the Skin in use, as a literal. */
 const P = bySkin({ dungeon: "Mordecai", plain: "Leader's Playbook" });
 
-/* ---------- The route's eight kinds and their sentences ---------- */
+/* ---------- The route's nine kinds and their sentences ---------- */
 
 // Each route code (the program's wire codes) and the kind it reads as, with the sentence for the kind.
 const M365_ONLY = `This works only in ${P} for Microsoft 365, not on this computer.`;
@@ -30,6 +30,8 @@ const NOT_HERE = `This doesn't work on this computer yet. It works in ${P} for M
 const NOT_APPROVED = `Your organization hasn't approved ${P} to read your Microsoft 365 data. Ask an administrator for the approval, then sign in again.`;
 // The account fence's kind (the route branch, #118): sign-out, or another work account, since the window opened.
 const ACCOUNT_CHANGED = `${P} was signed out, or another work account signed in, since this window opened. Open it again from the Mordecai icon.`;
+// A save the Drive loop gave up on (#251): every attempt found a newer copy, which only a route with version checks answers.
+const CHANGED_MEANWHILE = `Your change wasn't saved: this file kept changing somewhere else while ${P} was saving it, and the newer copy was kept. Reload, then make your change again.`;
 const KINDS: [code: string, sentence: string][] = [
   ["microsoft365Only", M365_ONLY],
   ["programStopped", STOPPED],
@@ -43,6 +45,7 @@ const KINDS: [code: string, sentence: string][] = [
   ["badParameter", NOT_HERE],
   ["notApproved", NOT_APPROVED],
   ["accountChanged", ACCOUNT_CHANGED],
+  ["changedMeanwhile", CHANGED_MEANWHILE],
 ];
 
 for (const [code, sentence] of KINDS) {
@@ -52,7 +55,7 @@ for (const [code, sentence] of KINDS) {
 }
 {
   const sentences = new Set(KINDS.map(([, s]) => s));
-  eq(String(sentences.size), "8", "eight kinds, eight sentences");
+  eq(String(sentences.size), "9", "nine kinds, nine sentences");
   for (const s of sentences) {
     ok(!/\bteams?\b/i.test(s), `never says "team": ${s}`);
     // The icon is always called Mordecai, in every Skin: it is the one name another Skin's text may show.
@@ -61,9 +64,10 @@ for (const [code, sentence] of KINDS) {
   }
   ok(!/try again|retry|again later/i.test(TOO_LARGE), "too large gives no retry advice");
   ok(!/try again|retry|again later/i.test(NOT_HERE), "not here gives no retry advice");
+  ok(!/try again|retry|again later/i.test(CHANGED_MEANWHILE) && /wasn't saved/.test(CHANGED_MEANWHILE) && /newer copy was kept/.test(CHANGED_MEANWHILE) && /Reload, then/.test(CHANGED_MEANWHILE), "a save given up says it wasn't saved, that the newer copy was kept, and to reload first, with no plain retry");
   ok(/administrator/.test(NOT_APPROVED) && /approv/.test(NOT_APPROVED), "not approved names the approval an administrator gives");
   // Every sentence shows the Skin's product name where the Dungeon Skin shows Mordecai; the icon is always called Mordecai.
-  ok(M365_ONLY.includes(`in ${P} for Microsoft 365`) && NOT_HERE.includes(`in ${P} for Microsoft 365`) && STOPPED.startsWith(P) && NOT_APPROVED.includes(P), "the Skin's product name sits where the sentences name the product");
+  ok(M365_ONLY.includes(`in ${P} for Microsoft 365`) && NOT_HERE.includes(`in ${P} for Microsoft 365`) && STOPPED.startsWith(P) && NOT_APPROVED.includes(P) && CHANGED_MEANWHILE.includes(`while ${P} was saving`), "the Skin's product name sits where the sentences name the product");
   ok(STOPPED.endsWith("with the Mordecai icon."), "and the icon is Mordecai in every Skin");
 }
 

@@ -5,9 +5,10 @@
 // block's body carries tenant and environment ids.
 //
 // It is also the one reader of the failures only the On this computer route gives (spec #94, "Failure reading"): a thrown
-// error carrying one of the route's codes reads as one of eight kinds, each with its own sentence, and a Graph error no
+// error carrying one of the route's codes reads as one of nine kinds, each with its own sentence, and a Graph error no
 // handler maps reads by its status class. Under CMR (Microsoft 365) no failure carries those codes, so every failure
-// there reads as before.
+// there reads as before. One code is the page's own: the Drive Module's loop puts it on a save it gave up on because the
+// file kept changing, which only a route with version checks answers (src/lib/drive.ts, #251).
 import { CONNECTOR_POLICY_STATUS } from "./connector-policy-monitor";
 import { productName } from "@/lib/skin";
 
@@ -32,7 +33,7 @@ export function isConnectorPolicyBlock(error: unknown, depth = 0): boolean {
 }
 
 /** The route's failure kinds: what a Manager is told, whatever the call (the program's wire codes map to them below). */
-export type RouteFailure = "microsoft365Only" | "stopped" | "signIn" | "network" | "tooLarge" | "notHere" | "notApproved" | "accountChanged";
+export type RouteFailure = "microsoft365Only" | "stopped" | "signIn" | "network" | "tooLarge" | "notHere" | "notApproved" | "accountChanged" | "changedMeanwhile";
 
 const KIND_OF_CODE: Record<string, RouteFailure> = {
   microsoft365Only: "microsoft365Only",
@@ -47,6 +48,8 @@ const KIND_OF_CODE: Record<string, RouteFailure> = {
   badParameter: "notHere",
   notApproved: "notApproved",
   accountChanged: "accountChanged",
+  // The Drive loop's give-up after its last attempt found a newer copy (src/lib/drive.ts); no program sends it.
+  changedMeanwhile: "changedMeanwhile",
 };
 /** The code of a Graph error no handler maps: it keeps the status, which the sentences read by class. */
 const GRAPH_CODE = "graphError";
@@ -88,6 +91,9 @@ export function routeFailureMessage(kind: RouteFailure): string {
       // The account fence (docs/specs/local-route.md, section 18): sign-out, or a different account signing in.
       // wording-ok: the name of the icon the installer creates, the same in every Skin
       return `${product} was signed out, or another work account signed in, since this window opened. Open it again from the Mordecai icon.`;
+    case "changedMeanwhile":
+      // Story 43 of spec #94: never let a Manager think a change is saved when it is not, and never advise a plain retry over the newer copy.
+      return `Your change wasn't saved: this file kept changing somewhere else while ${product} was saving it, and the newer copy was kept. Reload, then make your change again.`;
   }
 }
 
