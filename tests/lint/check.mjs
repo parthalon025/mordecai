@@ -5,7 +5,8 @@
 // 2. Single owners in src: only src/lib/copy-text.ts touches the clipboard (navigator.clipboard, execCommand), and only
 //    src/lib/save-file.ts builds a download (`a.download`, `<a download>`). Elsewhere they fail in the host iframe (a Copy button
 //    that says "copied" and copies nothing, a save that goes nowhere). Use <CopyButton> / copyText / saveBlob / saveTextFile.
-// The checks in 2 are proven on sample sources every run (SELF_TESTS); a rule that stops matching fails the gate.
+// 3. src/index.css leaves the On this computer route's files out of Tailwind's scan, so the CMR stylesheet never changes.
+// The checks in 2 and 3 are proven on sample sources every run (SELF_TESTS, CSS_SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -88,5 +89,34 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
     if (inSpecs && /new Date\(|Date\.now\(/.test(line) && !marked(lines, i, "clock-ok")) bad.push(`${rel}:${i + 1}: use TEST_NOW/testDay() or mark "// clock-ok: <reason>"`);
   });
 }
+
+/* ---------- 3. The Copilot Managed Runtime stylesheet ignores the On this computer route ---------- */
+// Tailwind scans the repo for utility names, so a file the local route adds could change the stylesheet CMR ships
+// (docs/adr/0015-on-this-computer-route.md). src/index.css keeps the automatic scan, because a source("../src") narrowing
+// dropped 12 utilities that only docs named, and excludes each of these paths (relative to src/index.css).
+const LOCAL_ROUTE_PATHS = ["./lib/local-route", "../local", "../tests/local", "../vite.config.local.ts", "../docs/specs/local-route.md", "../docs/adr/0015-on-this-computer-route.md"];
+function stylesheetProblems(css) {
+  const code = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const found = [];
+  const tw = code.match(/@import\s+["']tailwindcss["']([^;]*);/);
+  if (!tw) found.push('src/index.css: no @import "tailwindcss"');
+  else if (/\bsource\s*\(/.test(tw[1])) found.push('src/index.css: @import "tailwindcss" must not narrow the scan with source(); exclude paths with @source not');
+  const excluded = new Set([...code.matchAll(/@source\s+not\s+["']([^"']+)["']\s*;/g)].map((m) => m[1]));
+  for (const p of LOCAL_ROUTE_PATHS) if (!excluded.has(p)) found.push(`src/index.css: add @source not "${p}"; so the local route never changes the CMR stylesheet`);
+  return found;
+}
+const allExcluded = LOCAL_ROUTE_PATHS.map((p) => `@source not "${p}";`).join("\n");
+const CSS_SELF_TESTS = [
+  ["every path excluded", `@import "tailwindcss";\n${allExcluded}`, 0],
+  ["source() narrowing", `@import "tailwindcss" source("../src");\n${allExcluded}`, 1],
+  ["one path missing", `@import "tailwindcss";\n${allExcluded.replace('@source not "../local";', "")}`, 1],
+  ["an exclusion in a comment does not count", `@import "tailwindcss";\n/* ${allExcluded} */`, LOCAL_ROUTE_PATHS.length],
+];
+for (const [name, css, want] of CSS_SELF_TESTS) {
+  const got = stylesheetProblems(css).length;
+  if (got !== want) { console.error(`lint self-test failed: "${name}" gave ${got} problem(s), wanted ${want}`); process.exit(1); }
+}
+bad.push(...stylesheetProblems(fs.readFileSync(path.join(APP, "src", "index.css"), "utf8")));
+
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src files, ${SELF_TESTS.length} self-tests)`);
+console.log(`test lint ok (${srcFiles.length} src files, ${SELF_TESTS.length + CSS_SELF_TESTS.length} self-tests)`);

@@ -1,6 +1,15 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "@fontsource-variable/geist";
+/* The On this computer route's own files never add a utility, so the Copilot Managed Runtime build stays byte-identical
+   (docs/adr/0015-on-this-computer-route.md). Everything else is still scanned: docs name utilities the app relies on.
+   tests/lint/check.mjs keeps this list in step with LOCAL_ROUTE_PATHS there. */
+@source not "./lib/local-route";
+@source not "../local";
+@source not "../tests/local";
+@source not "../vite.config.local.ts";
+@source not "../docs/specs/local-route.md";
+@source not "../docs/adr/0015-on-this-computer-route.md";
 
 @custom-variant data-open {
   &:where([data-state="open"]),
