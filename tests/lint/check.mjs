@@ -30,7 +30,9 @@
 //    only the Copilot Studio client (MAY_GLOB_GENERATED). An entry that no longer holds fails too, so the list shrinks as each area moves
 //    onto its CMR Adapter Module. The check is here, not in the ESLint config (a protected scaffold file).
 // 7. src/index.css leaves the On this computer route's files out of Tailwind's scan, so the CMR stylesheet never changes.
-// The checks in 2 to 7 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, CSS_SELF_TESTS); a rule that stops matching fails the gate.
+// 8. No two decision records (docs/adr/NNNN-<title>.md) share a number. Branches take their numbers ahead (the work-in-flight
+//    issue), and a merge can still bring two records with one number.
+// The checks in 2 to 8 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, CSS_SELF_TESTS, ADR_SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -573,5 +575,30 @@ for (const [name, css, want] of CSS_SELF_TESTS) {
 }
 bad.push(...stylesheetProblems(fs.readFileSync(path.join(APP, "src", "index.css"), "utf8")));
 
+/* ---------- 8. No two decision records share a number ---------- */
+/** One problem per number that more than one record in docs/adr holds, naming them all. `names` are the folder's file names. */
+function adrNumberProblems(names) {
+  const byNumber = new Map();
+  for (const name of names) {
+    const number = /^(\d{4})-.+\.md$/.exec(name)?.[1];
+    if (number) byNumber.set(number, [...(byNumber.get(number) ?? []), name]);
+  }
+  return [...byNumber].filter(([, held]) => held.length > 1).map(([number, held]) =>
+    `docs/adr: ${held.length} decision records hold number ${number} (${held.join(", ")}): give each its own number, the next free one in the work-in-flight issue`);
+}
+const ADR_SELF_TESTS = [
+  ["every record its own number", ["0001-a.md", "0002-b.md", "0017-c.md"], 0],
+  ["two records with one number", ["0015-crawler-names.md", "0015-on-this-computer.md", "0017-c.md"], 1],
+  ["three records with one number are one problem", ["0016-a.md", "0016-b.md", "0016-c.md"], 1],
+  ["two numbers held twice", ["0015-a.md", "0015-b.md", "0016-c.md", "0016-d.md"], 2],
+  ["a file with no number is not a record", ["README.md", "template.md", "0001-a.md"], 0],
+];
+for (const [name, names, want] of ADR_SELF_TESTS) {
+  const got = adrNumberProblems(names).length;
+  if (got !== want) { console.error(`lint self-test failed: "${name}" gave ${got} problem(s), wanted ${want}`); process.exit(1); }
+}
+const ADR_DIR = path.join(APP, "docs", "adr");
+bad.push(...adrNumberProblems(fs.readdirSync(ADR_DIR)));
+
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src files, ${pageFiles.length} page files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + CSS_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
+console.log(`test lint ok (${srcFiles.length} src files, ${pageFiles.length} page files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + CSS_SELF_TESTS.length + ADR_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
