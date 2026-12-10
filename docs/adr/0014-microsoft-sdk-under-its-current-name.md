@@ -21,6 +21,7 @@ In November 2026 Microsoft renamed the SDK Mordecai is built on, `@microsoft/man
   - **Conversion.** Before the build, it rewrites imports in `generated/` from the old SDK name to the new one, using one rename table (`SDK_RENAMES`) and nothing else. It does this only when package.json lists the new name and not the old one, and says so in the black window.
   - **Unknown packages.** An import of any other unlisted Microsoft package still stops setup with plain words.
   - **Setup tool.** A setup tool under any other name or version is replaced, and the installer's own files beside it stay.
+- An install counts as an update only once the setup folder holds `installed-version`, which is written after the first publish. A first install that stopped after registering runs again as a first install: it shows the first-install words and the sharing question, and it doesn't register again. (Before this, an install that stopped at the build came back as an "update", and nobody was asked whom to share with.)
 - The installer lint (`tests/lint/installer.mjs`) checks all of this. The three installers' pin must be the code-generating partner of the SDK in `dependencies` and equal to the devDependency's version. The conversion and the setup-folder check are proven on fixtures every run.
 
 ## Considered options

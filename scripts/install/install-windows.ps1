@@ -28,8 +28,11 @@ if (Test-Path 'src\lib\versions.ts') {
   $vm = [regex]::Match((Get-Content 'src\lib\versions.ts' -Raw), 'version: "(\d+\.\d+\.\d+)"')
   if ($vm.Success) { $AppVersion = $vm.Groups[1].Value }
 }
-# Already registered as this person's own app: this run is an update.
-$Update = (Test-Path 'ms.config.json') -and -not (Select-String -Path 'ms.config.json' -SimpleMatch $OriginalAppId -Quiet)
+# Already registered as this person's own app and published once (installed-version is written after the
+# first publish): this run is an update. A first install that stopped after registering runs again as a
+# first install: registering is still skipped, and the sharing question still comes.
+$Update = (Test-Path 'ms.config.json') -and -not (Select-String -Path 'ms.config.json' -SimpleMatch $OriginalAppId -Quiet) -and
+  (Test-Path (Join-Path $Tools 'installed-version'))
 
 # ---- Dialogs ----
 

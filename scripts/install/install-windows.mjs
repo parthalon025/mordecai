@@ -39,8 +39,11 @@ const versionMatch = fs.existsSync("src/lib/versions.ts")
   : null;
 const appVersion = versionMatch ? versionMatch[1] : "";
 const readConfig = () => (fs.existsSync("ms.config.json") ? fs.readFileSync("ms.config.json", "utf8") : "");
-// Already registered as this person's own app: this run is an update.
-const isUpdate = fs.existsSync("ms.config.json") && !readConfig().includes(originalAppId);
+// Already registered as this person's own app and published once (installed-version is written after the
+// first publish): this run is an update. A first install that stopped after registering runs again as a
+// first install: registering is still skipped, and the sharing question still comes.
+const isUpdate =
+  fs.existsSync("ms.config.json") && !readConfig().includes(originalAppId) && fs.existsSync(path.join(tools, "installed-version"));
 
 // ---- Running programs ----
 

@@ -89,6 +89,27 @@ $GeneratedForEarlierSdk = { param($Sandbox, $AppDir) Set-GeneratedSdk $AppDir '@
 # Connector code for a Microsoft package no rename covers.
 $GeneratedForUnknownSdk = { param($Sandbox, $AppDir) Set-GeneratedSdk $AppDir '@microsoft/other-sdk' }
 
+# The setup folder as npm leaves it after installing the tool from the registry: package.json asks for "^<version>"
+# (the harness installed it from a package file, which npm records as "file:...").
+$SetupAsFromRegistry = {
+  param($Sandbox, $AppDir)
+  $p = Join-Path $Sandbox.Setup 'package.json'
+  $manifest = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json -AsHashtable
+  $deps = [ordered]@{}
+  foreach ($name in $manifest['dependencies'].Keys) {
+    $installed = Get-Content -LiteralPath (Join-Path $Sandbox.Setup "node_modules\$($name -replace '/', '\')\package.json") -Raw | ConvertFrom-Json
+    $deps[$name] = "^$($installed.version)"
+  }
+  $manifest['dependencies'] = $deps
+  [IO.File]::WriteAllText($p, ($manifest | ConvertTo-Json -Depth 5))
+}
+
+# What a first install that stopped at the build, then ran again, must show: the first-install words and the sharing
+# question (PowerShell dialogs, or the black window when PowerShell is blocked), never the update's.
+$FirstInstallWordsPs = @('dialog: This sets up your own copy of Mordecai', 'dialog: Mordecai is published\. Who else should be able to open it\?')
+$FirstInstallWordsNode = @('Start now\? Press Y to start', 'Mordecai is published\. Who else should be able to open it\?')
+$NoUpdateWords = @('dialog: Publish Mordecai', 'Press Y to update', 'Everyone who uses it gets this version')
+$BuildStop = "The app didn't build"
 
 @{
   'fresh-ps' = @{
@@ -194,6 +215,24 @@ $GeneratedForUnknownSdk = { param($Sandbox, $AppDir) Set-GeneratedSdk $AppDir '@
     Description = 'fresh-ps, then an update whose generated/ imports a Microsoft package no rename covers (@microsoft/other-sdk/data): stops with plain words.'
     Expect = "red: Setup stopped: This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it."
     Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Before = $GeneratedForUnknownSdk; Check = 'update' })
+  }
+  'resume-after-build-stop' = @{
+    Description = 'A first install that stops at the build, run again: it finishes as a first install (first-install words, the sharing question), registering nothing again.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop },
+      @{ Entry = 'package'; Saw = $FirstInstallWordsPs; NotSaw = $NoUpdateWords; Check = 'resume' })
+  }
+  'resume-after-build-stop-node' = @{
+    Description = 'resume-after-build-stop where PowerShell is blocked (install-windows.cmd + .mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $FirstInstallWordsNode; NotSaw = $NoUpdateWords; Check = 'resume' })
+  }
+  'resume-field-case' = @{
+    Description = 'Get-Mordecai.cmd install that stopped at the build, its setup folder as npm left it ("^1.1.0"), then the newest Get-Mordecai: the tool is kept, no conversion, first-install words.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop },
+      @{ Entry = 'get-mordecai'; Before = $SetupAsFromRegistry; Saw = $FirstInstallWordsPs; NotSaw = @($NoUpdateWords) + @('Converted \d+ files?'); Check = 'resume' })
   }
   'policy-remotesigned-get' = @{
     Description = 'Get-Mordecai.cmd where Group Policy sets RemoteSigned: its own download carries no internet mark, so it runs.'

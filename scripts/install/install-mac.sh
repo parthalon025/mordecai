@@ -23,8 +23,10 @@ REPO="${MORDECAI_REPO:-parthalon025/mordecai}"   # where updates come from
 # they download before the first release exists.
 BRANCH="${MORDECAI_BRANCH:-main}"
 APP_VERSION="$(grep -Eo 'version: "[0-9]+\.[0-9]+\.[0-9]+"' src/lib/versions.ts 2>/dev/null | head -1 | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')"
-# Already registered as this person's own app: this run is an update.
-if [ -f ms.config.json ] && ! grep -q "$ORIGINAL_APP_ID" ms.config.json; then UPDATE=yes; else UPDATE=no; fi
+# Already registered as this person's own app and published once (installed-version is written after the
+# first publish): this run is an update. A first install that stopped after registering runs again as a
+# first install: registering is still skipped, and the sharing question still comes.
+if [ -f ms.config.json ] && ! grep -q "$ORIGINAL_APP_ID" ms.config.json && [ -f "$TOOLS/installed-version" ]; then UPDATE=yes; else UPDATE=no; fi
 
 # ---- Dialogs (text goes in as arguments, never into the AppleScript itself) ----
 
