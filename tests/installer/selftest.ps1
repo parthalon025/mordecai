@@ -2,10 +2,10 @@
 <#
 .SYNOPSIS
   Checks the installer harness's guards on the real computer and the clipboard, and how it reads an installer's last
-  message, the verdict of a stop, where the setup tool's standard output went, which route a run took, the bare computer's PATH,
-  the refusal of a yes to "Install it now?" where the real winget would start, the stand-in winget and the bare computer's
-  checks, without running an installer and without touching anything real: pwsh -File tests/installer/selftest.ps1. Windows
-  only (the harness loads UI Automation).
+  message, the verdict of a stop, where the setup tool's standard output went, which route a run took, the blocked PowerShell's
+  record of every start, the bare computer's PATH, the refusal of a yes to "Install it now?" where the real winget would start,
+  the stand-in winget and the bare computer's checks, without running an installer and without touching anything real:
+  pwsh -File tests/installer/selftest.ps1. Windows only (the harness loads UI Automation).
 #>
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'harness.psm1') -Force -DisableNameChecking
@@ -127,6 +127,79 @@ $neither = [pscustomobject]@{ LastDialog = $null; Transcript = "Downloading the 
 foreach ($declared in 'ps', 'node') {
   $none = & $route $neither $declared
   Expect "a run where neither route started is reported on a $declared phase (got: $none)" ($none.Count -eq 1 -and $none[0] -match 'neither route started')
+}
+
+# ---- The blocked PowerShell: every start is recorded, and any start but the route check is red ----
+
+$routeCheck = 'powershell.exe ' + $RouteCheckArguments
+Expect 'the route check alone is green' (@(Test-PowerShellStarts @($routeCheck)).Count -eq 0)
+Expect 'no start at all is green' (@(Test-PowerShellStarts @()).Count -eq 0)
+Expect 'the route check under a quoted full path is green' (@(Test-PowerShellStarts @("`"C:\Windows\System32\powershell.exe`" $RouteCheckArguments")).Count -eq 0)
+Expect 'the route check twice (a getter, then the installer it runs) is green' (@(Test-PowerShellStarts @($routeCheck, $routeCheck)).Count -eq 0)
+$extra = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\someone\Mordecai\scripts\install\install-windows.ps1"'
+$bad = @(Test-PowerShellStarts @($routeCheck, $extra))
+Expect "a planted extra start is red and names its command line (got: $bad)" ($bad.Count -eq 1 -and $bad[0].Contains($extra))
+$near = 'powershell.exe -NoProfile -NonInteractive -Command "Write-Output ok"'
+Expect 'another -Command line is red, not taken for the route check' (@(Test-PowerShellStarts @($near)).Count -eq 1)
+Expect 'a bare start with no arguments is red' (@(Test-PowerShellStarts @('powershell.exe')).Count -eq 1)
+
+# How a phase's starts become the run's verdict (run.ps1 reads Get-PowerShellStartsVerdict, then folds the problems into the symptom).
+$extraStart = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\nowhere\install-windows.ps1"'
+$startsDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-starts-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+try {
+  New-Item -ItemType Directory -Force -Path $startsDir | Out-Null
+  $n = 0
+  foreach ($line in @($routeCheck, $routeCheck, $extraStart)) { [IO.File]::WriteAllText((Join-Path $startsDir ('{0:D6}.txt' -f $n++)), $line) }
+  $phase1 = Get-PowerShellStartsVerdict $startsDir 0
+  Expect 'phase 1 of a run is judged on every start so far, and the stray one is a problem' ($phase1.Starts.Count -eq 3 -and $phase1.Problems.Count -eq 1)
+  $phase2 = Get-PowerShellStartsVerdict $startsDir 2
+  Expect 'a later phase is judged only on the starts it made (an earlier phase is skipped)' ($phase2.Starts.Count -eq 1 -and $phase2.Problems.Count -eq 1)
+  Expect 'a later phase that made none is green' ((Get-PowerShellStartsVerdict $startsDir 3).Problems.Count -eq 0)
+  Expect 'a run that never started the recording PowerShell has no starts and no problems' ((Get-PowerShellStartsVerdict (Join-Path $startsDir 'nowhere') 0).Problems.Count -eq 0)
+} finally { Remove-Item -LiteralPath $startsDir -Recurse -Force -ErrorAction SilentlyContinue }
+$stray = @(Test-PowerShellStarts @($routeCheck, $extraStart))
+$said = Get-PowerShellStartsSymptom $stray ''
+Expect "a stray start is the verdict, naming its command line (got: $said)" ($said.StartsWith('PowerShell was started where it is blocked, with the command line:') -and $said.Contains($extraStart))
+Expect 'a stray start in a phase that otherwise ended fine turns it red' ((Get-PowerShellStartsSymptom $stray $null) -like 'PowerShell was started*')
+$said = Get-PowerShellStartsSymptom $stray 'check failed: the app folder has no gestalt.config.json'
+Expect "a stray start keeps the run's own symptom after it (got: $said)" ($said.StartsWith('PowerShell was started') -and $said.EndsWith('; the run also ended: check failed: the app folder has no gestalt.config.json'))
+$said = Get-PowerShellStartsSymptom (@($stray) + @($stray) + @($stray)) ''
+Expect "more than one stray start is counted (got: $said)" ($said -like '*(and 2 more starts, see the log)')
+Expect 'the route check alone leaves the symptom as it was' ((Get-PowerShellStartsSymptom @() 'Setup stopped.') -eq 'Setup stopped.' -and (Get-PowerShellStartsSymptom @() '') -eq '')
+
+# The recording program itself, the way the .cmd files start it: the route check line from Install-Mordecai.cmd, run by cmd with
+# the recorder first on PATH, leaves one record that is the route check, and the check gets no "ok" (so the .cmd takes the Node.js route).
+$work = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$savedPath = $env:PATH
+try {
+  $sandbox = [pscustomobject]@{ Harness = $work }
+  New-Item -ItemType Directory -Force -Path $work | Out-Null
+  $shimDir = (New-Shims $sandbox -FakeBuild -Blocked 'recording')[-1]
+  $startsDir = Get-PowerShellStartsDir $sandbox
+  $routeLine = @(Get-Content -LiteralPath (Join-Path $RepoRoot 'Install-Mordecai.cmd') | Where-Object { $_ -match '^for /f .*powershell\.exe' })[0]
+  Expect 'Install-Mordecai.cmd has the route check line' ([bool]$routeLine)
+  $cmdFile = Join-Path $work 'route-check.cmd'
+  [IO.File]::WriteAllText($cmdFile, "@echo off`r`nset `"PS_OK=`"`r`n$routeLine`r`necho [%PS_OK%]`r`n", [Text.ASCIIEncoding]::new())
+  $env:PATH = "$shimDir;$env:PATH"
+  # The two blocked modes each have a program of their own: the file one, built first in the same sandbox, mustn't stand in for the recorder.
+  $fileShim = (New-Shims $sandbox -FakeBuild -Blocked 'file')[-1]
+  Expect 'the file-mode stand-in is a text file Windows refuses to start' ((Get-Content -LiteralPath (Join-Path $fileShim 'powershell.exe') -Raw) -match 'is blocked on this computer')
+  Expect 'the file-mode and recording stand-ins are in different folders' ($fileShim -ne $shimDir)
+  $shimDir = (New-Shims $sandbox -FakeBuild -Blocked 'recording')[-1]
+  Expect 'the recording stand-in is a program, not the file-mode text' ([IO.File]::ReadAllBytes((Join-Path $shimDir 'powershell.exe'))[0..1] -join ',' -eq '77,90')
+  $said = (& cmd.exe /d /c $cmdFile) -join ''
+  Expect "the route check gets no 'ok' from the recording PowerShell (got: $said)" ($said -eq '[]')
+  $starts = @(Get-PowerShellStarts $startsDir)
+  Expect "the route check is recorded once (got: $($starts -join ' | '))" ($starts.Count -eq 1)
+  Expect "the recorded route check is green (got: $(Test-PowerShellStarts $starts))" (@(Test-PowerShellStarts $starts).Count -eq 0)
+  $before = $starts.Count
+  & cmd.exe /d /c 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\nowhere\install-windows.ps1"' *> $null
+  $starts = @(Get-PowerShellStarts $startsDir $before)
+  $bad = @(Test-PowerShellStarts $starts)
+  Expect "a -File start through cmd is recorded and red (got: $($starts -join ' | '))" ($starts.Count -eq 1 -and $bad.Count -eq 1 -and $bad[0] -match 'install-windows\.ps1')
+} finally {
+  $env:PATH = $savedPath
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # ---- A bare computer: no Git or Node.js on PATH, a sandbox Program Files folder, a stand-in winget ----

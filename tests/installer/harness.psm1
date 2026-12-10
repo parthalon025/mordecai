@@ -294,11 +294,19 @@ function Build-HarnessExe([string]$Source, [string]$Exe) {
   if (-not (Test-Path -LiteralPath $Exe)) { throw "Could not build $Exe from $(Split-Path -Leaf $Source)." }
 }
 
+# The folder of a sandbox's recording powershell.exe, and (below it) where that program puts the command line of every
+# start (recording-powershell.cs). The file-mode stand-in has a folder of its own: the two modes build their program only
+# when the file isn't there, so a shared folder would give one mode the other's program.
+function Get-RecordingPowerShellDir($Sandbox) { Join-Path $Sandbox.Harness 'shim-recording-powershell' }
+function Get-PowerShellStartsDir($Sandbox) { Join-Path (Get-RecordingPowerShellDir $Sandbox) 'starts' }
+
 # PATH shims, written into the sandbox: npm that fakes the app's install and build (-FakeBuild; without it the shim fakes nothing
-# but still refuses to install the setup tool from the registry, fake-npm.mjs); a powershell.exe Windows can't run
-# (-BlockPowerShell); or one that runs scripts under an execution policy as Group Policy would (-PolicyPowerShell, with
-# HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
-function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [switch]$PolicyPowerShell, [switch]$Bare) {
+# but still refuses to install the setup tool from the registry, fake-npm.mjs); and for PowerShell one of: -Blocked 'recording',
+# a powershell.exe that records the command line of every start, answers nothing and so makes the run red for any start but
+# the route check (recording-powershell.cs, Test-PowerShellStarts); -Blocked 'file', one Windows can't run, which is what
+# fresh-node proves the route check against; or -PolicyPowerShell, one that runs scripts under an execution policy as Group
+# Policy would (HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
+function New-Shims($Sandbox, [switch]$FakeBuild, [ValidateSet('', 'recording', 'file')][string]$Blocked = '', [switch]$PolicyPowerShell, [switch]$Bare) {
   if ($PolicyPowerShell) {
     $dir = Join-Path $Sandbox.Harness 'shim-policy-powershell'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -317,14 +325,65 @@ function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [swit
     [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" $mode@args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
     $first += $dir
   }
-  if ($BlockPowerShell) {
-    # Not a program: Windows refuses to start it, as it does a PowerShell that policy blocks.
-    $dir = Join-Path $Sandbox.Harness 'shim-blocked-powershell'
+  if ($Blocked) {
+    $dir = if ($Blocked -eq 'recording') { Get-RecordingPowerShellDir $Sandbox } else { Join-Path $Sandbox.Harness 'shim-blocked-powershell-file' }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    [IO.File]::WriteAllText((Join-Path $dir 'powershell.exe'), "PowerShell is blocked on this computer (tests/installer).`r`n")
+    $exe = Join-Path $dir 'powershell.exe'
+    if ($Blocked -eq 'recording') {
+      if (-not (Test-Path -LiteralPath $exe)) { Build-HarnessExe (Join-Path $PSScriptRoot 'recording-powershell.cs') $exe }
+    } else {
+      # Not a program: Windows refuses to start it, as it does a PowerShell that policy blocks.
+      [IO.File]::WriteAllText($exe, "PowerShell is blocked on this computer (tests/installer).`r`n")
+    }
     $first += $dir
   }
   return $first
+}
+
+# The one PowerShell start a run on the blocked route may make: the .cmd files' check of whether PowerShell answers
+# (Install-Mordecai.cmd, Get-Mordecai.cmd and Uninstall-Mordecai.cmd; tests/lint/installer.mjs holds all three to it).
+# The arguments only: what follows the program's name.
+$script:RouteCheckArguments = '-NoProfile -NonInteractive -Command "if ($ExecutionContext.SessionState.LanguageMode -eq ''FullLanguage'') { ''ok'' }"'
+
+# The command line of every start the recording powershell.exe saw, in start order, from index $Skip on (an earlier phase's).
+function Get-PowerShellStarts([string]$StartsDir, [int]$Skip = 0) {
+  if (-not (Test-Path -LiteralPath $StartsDir)) { return @() }
+  return @(Get-ChildItem -LiteralPath $StartsDir -File | Sort-Object Name | Select-Object -Skip $Skip |
+    ForEach-Object { ([IO.File]::ReadAllText($_.FullName)).Trim() })
+}
+
+# The command line without the program's name: the first word, or the quoted path, comes off.
+function Get-StartArguments([string]$CommandLine) {
+  $line = $CommandLine.Trim()
+  if ($line.StartsWith('"')) {
+    $end = $line.IndexOf('"', 1)
+    return $(if ($end -lt 0) { '' } else { $line.Substring($end + 1).Trim() })
+  }
+  $space = $line.IndexOf(' ')
+  return $(if ($space -lt 0) { '' } else { $line.Substring($space + 1).Trim() })
+}
+
+# What a run that must never use PowerShell did with it: one problem per start that isn't the route check, naming the
+# command line it saw. Empty when the route check was the only start (or there was none).
+function Test-PowerShellStarts([string[]]$Starts) {
+  return @($Starts | Where-Object { $_ } | Where-Object { (Get-StartArguments $_) -ne $script:RouteCheckArguments } |
+    ForEach-Object { "PowerShell was started where it is blocked, with the command line: $_" })
+}
+
+# What one phase of a blocked-route run did with PowerShell: its starts (from index $Skip on, an earlier phase's) and the
+# ones that weren't the route check.
+function Get-PowerShellStartsVerdict([string]$StartsDir, [int]$Skip = 0) {
+  $starts = @(Get-PowerShellStarts $StartsDir $Skip)
+  return [pscustomobject]@{ Starts = $starts; Problems = @(Test-PowerShellStarts $starts) }
+}
+
+# The run's symptom with the stray starts in front: a start of PowerShell where it is blocked is the cause, whatever else the
+# run did, so the run's own symptom, if it had one, follows '; the run also ended:'. No stray start leaves it as it was.
+function Get-PowerShellStartsSymptom([string[]]$Problems, [string]$Symptom = '') {
+  $Problems = @($Problems | Where-Object { $_ })
+  if (-not $Problems.Count) { return $Symptom }
+  $more = if ($Problems.Count -gt 1) { " (and $($Problems.Count - 1) more start$(if ($Problems.Count -gt 2) { 's' }), see the log)" } else { '' }
+  return "$($Problems[0])$more$(if ($Symptom) { "; the run also ended: $Symptom" })"
 }
 
 # ---- A bare computer: no Git, no Node.js, a stand-in winget ----
@@ -1070,4 +1129,4 @@ function Set-InternetZone([string]$Folder) {
   }
 }
 
-Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath
+Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath, RouteCheckArguments

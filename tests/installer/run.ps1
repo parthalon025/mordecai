@@ -91,7 +91,9 @@ try {
   $phases = @($def.Phases)
   for ($i = 0; $i -lt $phases.Count; $i++) {
     $ph = $phases[$i]
-    $blocked = $ph.PowerShell -eq 'blocked'
+    # 'blocked': a powershell.exe that records every start and answers nothing; 'blocked-file': one Windows can't start.
+    $blocked = $ph.PowerShell -in 'blocked', 'blocked-file'
+    $shell = if ($ph.PowerShell -eq 'blocked') { 'recording' } elseif ($blocked) { 'file' } else { '' }
     $policy = if ("$($ph.PowerShell)" -like 'policy-*') { "$($ph.PowerShell)".Substring(7) } else { $null }
     # The route this run must take (scenarios.ps1, Route): it picks the icon checks, the last-message reading and the route's
     # own setup checks, and a run that takes the other one is red.
@@ -99,7 +101,7 @@ try {
     if ($route -notin 'ps', 'node') { throw "Unknown route '$route' (ps or node)." }
     # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else.
     $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
-    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -BlockPowerShell:$blocked -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare)
+    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare)
     if ($bare) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
     $recorded = Read-Setting $sandbox 'app-dir'
     $phaseZip = $zip
@@ -193,12 +195,13 @@ try {
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
 
-    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($blocked) { ', PowerShell blocked' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($ph.Entry -ne 'uninstall') { ", $(if ($route -eq 'node') { 'Node.js' } else { 'PowerShell' }) route" })"
+    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($ph.Entry -ne 'uninstall') { ", $(if ($route -eq 'node') { 'Node.js' } else { 'PowerShell' }) route" })"
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
     Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
+    $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
     $wingetBefore = if ($bare) { (Read-JsonLines $bare.Winget.Log).Count } else { 0 }
     # The uninstaller asks Task Scheduler about the weekly check by name; its copy in the setup folder must take the
@@ -214,9 +217,17 @@ try {
     } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
+    # Every start of PowerShell this phase made on the blocked route, and the ones that weren't the route check.
+    $ps = Get-PowerShellStartsVerdict (Get-PowerShellStartsDir $sandbox) $psStartsBefore
+    $psStarts = @($ps.Starts)
+    $psProblems = @($ps.Problems)
 
     Log "`n### What happened ($($r.Seconds) s, cmd exit code $($r.ExitCode))"
     $r.Events | ForEach-Object { Log $_ }
+    if ($shell -eq 'recording') {
+      Log "`n### PowerShell starts ($($psStarts.Count); the route check is the only one a run may make)"
+      $psStarts | ForEach-Object { Log $_ }
+    }
     Log "`n### Black window"
     Log $r.Transcript
     Log "`n### ms calls"
@@ -314,6 +325,11 @@ try {
       $symptom = if ($routeSymptom) { $routeSymptom } else { Get-StopSymptom $r -Node:($route -eq 'node') }
     }
     elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
+    # PowerShell started for anything but the route check is the verdict, whatever else the run did: it is the cause.
+    if ($psProblems.Count) {
+      $psProblems | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" }
+      $symptom = Get-PowerShellStartsSymptom $psProblems $symptom
+    }
     if ($symptom) { $where = $label; break }
   }
 

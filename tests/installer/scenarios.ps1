@@ -4,7 +4,10 @@
 #               get-mordecai  Get-Mordecai.cmd from Downloads, with MORDECAI_ARCHIVE = a zip of this working tree
 #               update-icon   the Update Mordecai.cmd the installer left in the setup folder (MORDECAI_ARCHIVE as above)
 #               uninstall     the Uninstall Mordecai.cmd the installer left in the setup folder
-#   PowerShell  ok (default); blocked: a powershell.exe Windows can't start comes first on PATH; policy-allsigned or
+#   PowerShell  ok (default); blocked: a powershell.exe first on PATH that runs nothing, records every start's command
+#               line and makes the run red for any start but the .cmd files' route check (recording-powershell.cs,
+#               harness.psm1: Test-PowerShellStarts); blocked-file: one Windows can't start (fresh-node only, so the
+#               real refusal the route check handles stays proven); policy-allsigned or
 #               policy-remotesigned: scripts run under that execution policy, as when Group Policy sets it (it outranks
 #               the installers' -ExecutionPolicy Bypass; policy-powershell.cs)
 #   Route       ps | node: the route the run must take (install-windows.ps1 and its pop-ups, or install-windows.cmd and .mjs in
@@ -328,12 +331,12 @@ $NoWeeklyCheckWords = 'The weekly check for new versions needs PowerShell script
     Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
   }
   'fresh-node' = @{
-    Description = 'First install where PowerShell is blocked: Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
+    Description = 'First install where PowerShell is blocked by a file Windows refuses to start (the others record every start instead): Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
   }
   'update-node' = @{
-    Description = 'fresh-node, then Install-Mordecai.cmd again with PowerShell still blocked.'
+    Description = 'A first install where PowerShell is blocked, then Install-Mordecai.cmd again with PowerShell still blocked.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
       @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
@@ -486,6 +489,12 @@ $NoWeeklyCheckWords = 'The weekly check for new versions needs PowerShell script
     Description = 'fresh-ps, then the Uninstall Mordecai icon: icons, app folder and setup folder go.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'uninstall'; Check = 'uninstalled' })
+  }
+  'uninstall-node' = @{
+    Description = 'A first install where PowerShell is blocked, then the Uninstall Mordecai icon where it is still blocked: the question is asked in the black window and PowerShell is started for nothing but the route check.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'uninstall'; PowerShell = 'blocked'; Console = @(@{ Prompt = 'Press Y to uninstall or N to cancel: '; Send = 'Y' }, @{ Prompt = 'Press any key to continue \. \. \. '; Close = $true; Done = $true }); Saw = @('Mordecai is uninstalled'); Check = 'uninstalled' })
   }
   'fresh-ps-accents' = @{
     Description = 'update-icon for a person whose user folder has a space and accents (C:\Users\Zoë Núñez): the icon reads the app folder back right.'
