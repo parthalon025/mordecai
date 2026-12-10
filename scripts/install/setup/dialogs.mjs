@@ -125,7 +125,10 @@ function consolePrompt({ text, buttons, field, options }) {
   return `\n${text}\nPress Enter to go on. `;
 }
 
-/** The answer a typed line gives to a dialog. */
+/**
+ * The answer a typed line gives to a dialog. As today, a question (a field or options) is always answered with its main
+ * button: the console offers no Cancel there. A yes or no question's second button, Cancel or another, is its no.
+ */
 function consoleAnswer(dialog, line) {
   const [main, other] = dialog.buttons;
   // A number that names no option chooses the default, as today.
