@@ -17,7 +17,10 @@
 //       upload-check               reject the upload with a check's reason (" ! [remote rejected] ... (reason)")
 //       upload-check-timeout-once  reject the first upload with a check that timed out, then accept
 //       upload-behind              the repository gets a commit this copy doesn't have before the upload ("fetch first")
-//       upload-drop                cut the connection while the upload is sent
+//       upload-drop                cut the connection while the upload is sent. Every answer then closes its connection, so the
+//                                  upload goes on a connection of its own: curl sends a request again when it failed on a
+//                                  connection an earlier request used, which a streamed upload can't be ("unable to rewind rpc
+//                                  post data"), and Apple's Git 2.39 then hangs instead of stopping
 //     An upload it accepts prints one "remote:" line, as the platform's host does.
 //
 //   node fake-git.mjs credential <get|store|erase>        (Git runs it: the copy's credential.helper)
@@ -272,7 +275,7 @@ function hostMain(harness) {
       const send = (status, headers = {}, data = "") => {
         record.status = status;
         appendJson(logFile, record);
-        res.writeHead(status, { "Cache-Control": "no-cache", ...headers });
+        res.writeHead(status, { "Cache-Control": "no-cache", ...(fail.has("upload-drop") ? { Connection: "close" } : {}), ...headers });
         res.end(data);
       };
       const signIn = { "WWW-Authenticate": 'Basic realm="Stand-in platform Git host (fake)"' };

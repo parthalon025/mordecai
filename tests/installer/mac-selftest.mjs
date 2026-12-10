@@ -290,6 +290,8 @@ const ciUploadStep = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.
 const ciUploadNames = ciUploadStep.match(/for s in ([\s\S]*?); do/)?.[1].split(/[\s\\]+/).filter(Boolean) ?? [];
 expect("the macOS CI job runs every Mac upload scenario, and nothing that isn't one", ciUploadNames.length > 0 && Object.keys(UPLOAD_SCENARIOS).every((n) => ciUploadNames.includes(n)) && ciUploadNames.every((n) => UPLOAD_SCENARIOS[n]));
 expect("every Windows upload scenario has its Mac twin", windowsUpload.every((n) => UPLOAD_SCENARIOS[n]) && Object.keys(UPLOAD_SCENARIOS).every((n) => windowsUpload.includes(n)));
+const uploadWords = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").match(/info "(Next, setup uploads your copy to Microsoft\.)/)?.[1] ?? null;
+expect("the dialog before the upload, in the installer's own words, has a rule that clicks OK", uploadWords !== null && SETUP_DIALOGS.some((r) => new RegExp(r.match).test(uploadWords) && r.click === "OK" && !r.symptom));
 
 // ---- npm is found in the Unix layout as well as the Windows one ----
 

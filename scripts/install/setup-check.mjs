@@ -49,7 +49,9 @@
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
 //     program's. How the Windows installers run every setup tool call that isn't read: a sign-in fallback link or a prompt's
-//     error must not wait for the call to end, and a stop still adds the line the tool said (error-line, above).
+//     error must not wait for the call to end, and a stop still adds the line the tool said (error-line, above). Setup's
+//     upload (git push) runs through it too, so Git's and Git Credential Manager's lines show as they come and the stop
+//     reads why the upload failed from the file (git-retry, upload-stop, above). install-mac.sh has git_call for that.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
