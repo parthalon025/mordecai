@@ -8,28 +8,15 @@ import { fileURLToPath } from "node:url";
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-export class EsbuildMissing extends Error {}
-
-/** esbuild's JavaScript interface, as installed in `root`'s node_modules. Throws EsbuildMissing with the one plain line to show. */
-export function loadEsbuild(root = REPO) {
+/** esbuild's JavaScript interface as installed in `root`'s node_modules; when it isn't, one plain line on stderr and exit 1. */
+export function esbuildOrExit(root = REPO) {
   const require = createRequire(path.join(path.resolve(root), "package.json"));
   try {
     require.resolve("esbuild");
-  } catch {
-    throw new EsbuildMissing(
-      `esbuild is not installed in this checkout's node_modules (${path.resolve(root)}): run \`bun install --frozen-lockfile\` or \`npm install\` there.`,
-    );
-  }
-  return require("esbuild");
-}
-
-/** For a command line: esbuild, or the plain line on stderr and exit 1. */
-export function esbuildOrExit(root = REPO) {
-  try {
-    return loadEsbuild(root);
   } catch (e) {
-    if (!(e instanceof EsbuildMissing)) throw e;
-    console.error(e.message);
+    if (e?.code !== "MODULE_NOT_FOUND") throw e;
+    console.error(`esbuild is not installed in this checkout's node_modules (${path.resolve(root)}): run \`bun install --frozen-lockfile\` or \`npm install\` there.`);
     process.exit(1);
   }
+  return require("esbuild");
 }
