@@ -1,13 +1,11 @@
-import { useMemo } from "react";
 import { Gift } from "lucide-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { useRoster } from "@/hooks/use-team-data";
 import { useBossChanges, useBossRooms } from "@/hooks/use-boss";
-import { CLAIMS_KEY, LOOT_KEY, useClaims } from "@/hooks/use-loot";
-import { fetchLootRaw, setClaim } from "@/lib/loot";
-import { BOSS_LOOT_KINDS, parseBossLoot, type BossLootBox } from "@/lib/boss-loot";
+import { CLAIMS_KEY, useClaims, useLoot } from "@/hooks/use-loot";
+import { setClaim } from "@/lib/loot";
+import { BOSS_LOOT_KINDS, type BossLootBox } from "@/lib/boss-loot";
 import { localToday } from "@/lib/day";
 import { saveImportedRaid } from "@/lib/raid-store";
 import { treeFromLoot } from "@/lib/raid-tree";
@@ -16,17 +14,12 @@ import { activeSkin, labelWord } from "@/lib/skin";
 
 /** Gestalt's Boss Rooms loot: room drafts, reference drafts, inject lists and reviews to claim or toss. */
 export function BossLoot({ onDraft }: { onDraft: (r: Room) => void }) {
-  const raw = useQuery({ queryKey: LOOT_KEY, queryFn: fetchLootRaw });
+  const { loot } = useLoot();
   const claims = useClaims();
-  const roster = useRoster();
   const { rooms } = useBossRooms();
   const changes = useBossChanges();
   const qc = useQueryClient();
-  const boxes = useMemo(
-    () => (raw.data !== undefined && roster.data ? parseBossLoot(raw.data, roster.data.people.map((p) => p.name), localToday()) : []),
-    [raw.data, roster.data],
-  );
-  const fresh = boxes.filter((b) => !claims.data?.[b.id]);
+  const fresh = (loot?.boss ?? []).filter((b) => !claims.data?.[b.id]);
   if (!fresh.length) return null;
   const decide = async (b: BossLootBox, status: "claimed" | "tossed") => {
     await setClaim(b.id, { status, on: localToday() });
