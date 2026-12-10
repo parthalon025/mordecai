@@ -79,6 +79,13 @@ jobs:
       - name: package-lock.json is unchanged
         run: git diff --exit-code package-lock.json
 
+      # A copy set up before 1.13.2 has no gestalt.config.json (and its generated/ may hold no Copilot Studio client). The app
+      # reads both with a glob, so it still builds; a static import of either would stop every such update at "Building the app".
+      - name: npm run build without gestalt.config.json
+        run: |
+          rm gestalt.config.json
+          npm run build
+
   # Company computers install from Microsoft's package feed proxy, which serves a version only once it is
   # 7 days old; npm swaps registry.npmjs.org in the lock for the feed, so a younger locked version stops
   # every installer there with E404 (1.13.2). release.yml cuts a release only after this workflow passed,

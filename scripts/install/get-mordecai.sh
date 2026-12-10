@@ -54,6 +54,9 @@ else
   echo "Updating your Mordecai in $DEST"
   (cd "$SRC" && tar -cf - --exclude ./.git --exclude ./generated --exclude ./node_modules --exclude ./dist --exclude ./ms.config.json --exclude ./gestalt.config.json .) \
     | (cd "$DEST" && tar -xf -) || { echo "Setup stopped: couldn't copy the new version into $DEST."; exit 1; }
+  # A copy set up before 1.13.2 has no gestalt.config.json: the release's empty one goes in, only when the app folder has none.
+  [ -e "$DEST/gestalt.config.json" ] || [ ! -e "$SRC/gestalt.config.json" ] || cp "$SRC/gestalt.config.json" "$DEST/gestalt.config.json" \
+    || { echo "Setup stopped: couldn't copy the new version into $DEST."; exit 1; }
 fi
 
 MORDECAI_REPO="$REPO" MORDECAI_BRANCH="$BRANCH" bash "$DEST/scripts/install/install-mac.sh"

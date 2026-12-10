@@ -11,7 +11,8 @@
 #   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
-#               again (Test-Install -Update's checks).
+#               again (Test-Install -Update's checks). resume-connect: the same for a run that stopped while connecting, so
+#               it registers nothing again but may add the connectors that were left.
 #   Gestalt     none (default) | added | failed | kept | remembered: what the run must have done about the optional Copilot Studio
 #               connector (Test-Install -Gestalt). The six other connectors are always required.
 #   ExpectStop  a regex: this run must stop there ("Setup stopped" dialog, or the black window on the node path); the stop
@@ -19,6 +20,8 @@
 #   Saw/NotSaw  regexes the dialogs and the black window of this run must (not) show
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
+#   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up before 1.13.2
+#               lacks: the update brings in the release's empty one)
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
 # A scenario with RealBuild = $true always runs the real npm install and vite build (as with -RealBuild).
@@ -129,11 +132,22 @@ $BuildStop = "The app didn't build"
 # What a person must be told when Copilot Studio was asked for (MORDECAI_GESTALT=1) and Microsoft refused it: Ask Gestalt is off,
 # everything else works, and setup went on. A default install never mentions Copilot Studio at all.
 $GestaltOffWords = @('Ask Gestalt is off')
+# What a person is told about gestalt.config.json: with no agent named in it, Ask Gestalt stays off however the connector went,
+# and the words say what is still missing. With an agent named there is nothing to add.
+$GestaltFileEmptyConnectedWords = @('Microsoft Copilot Studio is connected\. To turn on Ask Gestalt, put your agent in gestalt\.config\.json')
+$GestaltFileEmptyOffWords = @('allow that connector, and put your agent in gestalt\.config\.json')
+$GestaltFileNamedNotSaw = @('put your agent in gestalt\.config\.json')
 $NoCopilotStudioWords = @('Copilot Studio', 'Gestalt')
 # An organization's own Gestalt, named in the copy's gestalt.config.json (the release's own file names none).
 $OwnGestaltSettings = {
   param($Sandbox, $AppDir)
   [IO.File]::WriteAllText((Join-Path $AppDir 'gestalt.config.json'), "{`n  `"schema`": `"Default_Gestalt_harness`",`n  `"environmentId`": `"`",`n  `"copilotUrl`": `"`"`n}`n")
+}
+# A copy set up before 1.13.2 has no gestalt.config.json at all (the release added it). The updaters must bring the release's
+# in, and the build must not need the file to be there.
+$CopyBefore1_13_2 = {
+  param($Sandbox, $AppDir)
+  Remove-Item -LiteralPath (Join-Path $AppDir 'gestalt.config.json') -Force
 }
 # Sets up what an install from before 1.13.2 looks like: Copilot Studio connected, no remembered answer about Gestalt.
 $ForgetGestaltAnswer = {
@@ -213,34 +227,56 @@ $PicksUpWhereItStopped = @('picks up where it stopped')
   'gestalt-added-ps' = @{
     Description = 'fresh-ps for an organization with its own Gestalt (MORDECAI_GESTALT=1): Copilot Studio is connected as the seventh connector, and the answer is remembered in the setup folder.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Saw = $GestaltFileEmptyConnectedWords; Gestalt = 'added'; Check = 'fresh' })
   }
   'gestalt-added-node' = @{
     Description = 'gestalt-added-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Saw = $GestaltFileEmptyConnectedWords; Gestalt = 'added'; Check = 'fresh' })
+  }
+  'gestalt-added-named-ps' = @{
+    Description = 'gestalt-added-ps where the organization has already named its agent in gestalt.config.json: nothing is said about the file.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Before = $OwnGestaltSettings; NotSaw = $GestaltFileNamedNotSaw + @('To turn on Ask Gestalt'); Gestalt = 'added'; Check = 'fresh' })
   }
   'gestalt-failed-ps' = @{
     Description = 'fresh-ps with MORDECAI_GESTALT=1 where Microsoft refuses the Copilot Studio connector (FAKE_MS_FAIL=data-source:microsoftcopilotstudio): setup carries on to a finished install and says Ask Gestalt is off.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); Gestalt = 'failed'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords + $GestaltFileEmptyOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); Gestalt = 'failed'; Check = 'fresh' })
   }
   'gestalt-failed-node' = @{
     Description = 'gestalt-failed-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); Gestalt = 'failed'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords + $GestaltFileEmptyOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); Gestalt = 'failed'; Check = 'fresh' })
+  }
+  'gestalt-failed-named-node' = @{
+    Description = 'gestalt-failed-node where the organization has already named its agent in gestalt.config.json: only the connector is still missing, and the words say only that.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Before = $OwnGestaltSettings; Saw = @('Ask your IT admin to allow that connector, then update Mordecai'); NotSaw = $GestaltFileNamedNotSaw; Gestalt = 'failed'; Check = 'fresh' })
+  }
+  'gestalt-resume-ps' = @{
+    Description = 'A first install with MORDECAI_GESTALT=1 that stops at a blocked required connector (FAKE_MS_FAIL=data-source:office365), run again with no MORDECAI_GESTALT: the answer was remembered when it was decided, so Copilot Studio is still connected.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:office365' }; ExpectStop = "Couldn't connect office365" },
+      @{ Entry = 'package'; Saw = $FirstInstallWordsPs; NotSaw = $NoUpdateWords; Gestalt = 'added'; Check = 'resume-connect' })
+  }
+  'gestalt-resume-node' = @{
+    Description = 'gestalt-resume-ps where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:office365' }; ExpectStop = "Couldn't connect office365" },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $FirstInstallWordsNode; NotSaw = $NoUpdateWords; Gestalt = 'added'; Check = 'resume-connect' })
   }
   'gestalt-remembered-ps' = @{
     Description = 'gestalt-failed-ps, then the update with no MORDECAI_GESTALT: the remembered answer asks for Copilot Studio again, and now that Microsoft allows it, it connects.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; Gestalt = 'failed'; Check = 'fresh' },
-      @{ Entry = 'package'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GestaltOffWords; Gestalt = 'added'; Check = 'update' })
+      @{ Entry = 'package'; Saw = $UpdateWordsPs + @('Next, Mordecai connects to Microsoft Copilot Studio\.'); NotSaw = @('connects to 1 Microsoft services') + $NoFirstInstallWords + $GestaltOffWords; Gestalt = 'added'; Check = 'update' })
   }
   'gestalt-remembered-node' = @{
     Description = 'gestalt-remembered-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; Gestalt = 'failed'; Check = 'fresh' },
-      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltOffWords; Gestalt = 'added'; Check = 'update' })
+      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode + @('Next, Mordecai connects to Microsoft Copilot Studio\.'); NotSaw = @('connects to 1 Microsoft services') + $NoFirstInstallWords + $GestaltOffWords; Gestalt = 'added'; Check = 'update' })
   }
   'update-keeps-gestalt-ps' = @{
     Description = 'A copy that already has the Copilot Studio connection (set up before 1.13.2, so no remembered answer), updated with no MORDECAI_GESTALT: the connection stays, nothing is added or removed.'
@@ -258,13 +294,28 @@ $PicksUpWhereItStopped = @('picks up where it stopped')
     Description = 'fresh-ps, the organization writes its Gestalt into gestalt.config.json, then the Update Mordecai icon (a newer release whose own file names no agent): the copy keeps its settings.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Gestalt = 'remembered'; Check = 'update' })
+      @{ Entry = 'update-icon'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw; Gestalt = 'remembered'; Check = 'update' })
   }
   'update-keeps-gestalt-settings-node' = @{
     Description = 'update-keeps-gestalt-settings where PowerShell is blocked (Get-Mordecai.cmd).'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Gestalt = 'remembered'; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw; Gestalt = 'remembered'; Check = 'update' })
+  }
+  'update-from-1.13.2' = @{
+    Description = 'A copy set up before 1.13.2 has no gestalt.config.json. Its Update icon and a newly downloaded Get-Mordecai.cmd (the two that run the newest updater) must bring the release''s empty file in and still build, for real: the app reads it at build time.'
+    Expect = 'green'
+    RealBuild = $true
+    Phases = @(@{ Entry = 'get-mordecai'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = $CopyBefore1_13_2; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' },
+      @{ Entry = 'get-mordecai'; Before = $CopyBefore1_13_2; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+  }
+  'update-from-1.13.2-node' = @{
+    Description = 'update-from-1.13.2 where PowerShell is blocked (Get-Mordecai.cmd and install-windows.mjs).'
+    Expect = 'green'
+    RealBuild = $true
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $CopyBefore1_13_2; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
   }
   'uninstall-gestalt' = @{
     Description = 'gestalt-added-ps, then the Uninstall Mordecai icon: the remembered Gestalt answer goes with the rest of the setup folder.'

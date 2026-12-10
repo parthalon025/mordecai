@@ -191,6 +191,8 @@ try {
         'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls -Gestalt $gestalt }
         # A first install run again after it stopped: registering and connecting were done, so it does neither again.
         'resume' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls -Gestalt $gestalt }
+        # The same for a run that stopped while connecting: it registers nothing again but connects what was left.
+        'resume-connect' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -AddsAllowed -NpmCalls $npmCalls -Gestalt $gestalt }
         'uninstalled' { Test-Uninstalled -Sandbox $sandbox -AppDir $appDir }
         default { throw "Unknown check '$($ph.Check)'." }
       }
@@ -206,6 +208,9 @@ try {
         $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
         if ($null -eq $now) { $failures += "the app folder lost '$k'" }
         elseif ($now -ne $keptApp[$k]) { $failures += "the app folder's '$k' was overwritten by the update" }
+      }
+      foreach ($k in @($ph.AppFilesPresent | Where-Object { $_ })) {
+        if (-not (Test-Path -LiteralPath (Join-Path $appDir $k))) { $failures += "the app folder has no '$k' after the update" }
       }
       Log "`n### Checks ($($ph.Check))"
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_" } } else { Log 'all passed' }

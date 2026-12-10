@@ -262,16 +262,34 @@ Give `--access edit` only to someone who will help you publish updates.
   copy; it only exists where an organization has built its own agent in Copilot Studio. If yours has:
   1. Allow the **Microsoft Copilot Studio** connector in your data policy. It isn't on Microsoft's
      default allowed list, so IT has to add it.
-  2. Run the installer with `MORDECAI_GESTALT=1` set (the installer remembers the answer in its
-     setup folder, so later updates don't need it). It adds the connector as its last step. If
-     Microsoft refuses it, setup carries on and ends by saying **Ask Gestalt is off**. To add it by
-     hand instead:
+  2. Tell the installer your organization has its own Gestalt. It then adds the connector as its
+     last step, and if Microsoft refuses it, setup carries on and ends by saying **Ask Gestalt is
+     off**.
+     - **Windows:** open **Command Prompt** and run these two lines, one after the other (not
+       joined with `&&`, which adds a stray space to the answer):
+       ```
+       set MORDECAI_GESTALT=1
+       "%USERPROFILE%\Downloads\Get-Mordecai.cmd"
+       ```
+     - **Mac:** in Terminal:
+       ```bash
+       MORDECAI_GESTALT=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"
+       ```
+     - **Already set up?** Write the answer into the installer's setup folder, then use **Update
+       Mordecai**. Windows, in Command Prompt: `echo yes> "%LOCALAPPDATA%\MordecaiSetup\gestalt"`.
+       Mac, in Terminal: `echo yes > ~/.mordecai-setup/gestalt`.
+
+     The installer remembers the answer in that folder, so later updates don't need it. To add the
+     connector by hand instead:
      ```bash
      ms app add data-source --connector shared_microsoftcopilotstudio --as action
      ```
   3. Put your agent in `gestalt.config.json` in the app folder: `schema` (the agent's schema
      name), `environmentId` and `copilotUrl` (the https link people open in Microsoft 365 Copilot).
-     All three are empty by default, and updates leave this file as you made it.
+     All three are empty by default, and updates leave this file as you made it. Mordecai reads
+     the file when the app is built, so **then double-click Update Mordecai** (or run the one-file
+     installer again) to publish it. Until you do, the app keeps saying Gestalt isn't set up. When
+     setup ends, it tells you if the connector or this file is still missing.
 
   Updates never remove a Copilot Studio connection a copy already has.
 
@@ -329,8 +347,8 @@ it. Anyone can dismiss it; it comes back for the next version. It stays hidden i
 **Without the icon.** The one-file installer does the same thing: run it again and it updates the
 copy it installed before. If you installed from the ZIP and have no icon, download the newest
 [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip), unzip it,
-copy everything into your app folder **except** `ms.config.json` and the `generated` folder, and
-double-click the installer in your app folder again.
+copy everything into your app folder **except** `ms.config.json`, the `generated` folder and, if your
+organization filled it in, `gestalt.config.json`, and double-click the installer in your app folder again.
 
 ## Uninstalling Mordecai
 

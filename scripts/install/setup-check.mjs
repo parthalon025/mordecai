@@ -20,6 +20,10 @@
 //     0  signed in, or the text doesn't say (the tool's own exit code decides then)
 //     1  the tool says nobody is signed in. Microsoft's cmr-cli 1.1.0 exits 0 either way and says it in this JSON;
 //        an earlier tool exited 1 when signed out.
+//   node scripts/install/setup-check.mjs gestalt <app folder>
+//     0  gestalt.config.json names the organization's agent (a schema name, the rule in src/lib/gestalt.ts)
+//     1  it doesn't: the file is missing, empty or garbled. Ask Gestalt stays off until it is filled in and the app
+//        is published again, whether or not Copilot Studio is connected.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -284,6 +288,19 @@ export function signedOut(text) {
     });
 }
 
+/**
+ * Does this copy's gestalt.config.json name an agent? The same test as readGestaltSettings in src/lib/gestalt.ts (a schema
+ * name of letters, digits and underscores); tests/lint/installer.mjs runs both on the same cases.
+ */
+export function gestaltNamed(appDir) {
+  try {
+    const schema = JSON.parse(fs.readFileSync(path.join(appDir, "gestalt.config.json"), "utf8"))?.schema;
+    return typeof schema === "string" && /^[A-Za-z0-9_]{1,128}$/.test(schema.trim());
+  } catch {
+    return false;
+  }
+}
+
 // What was piped in; nothing when there is no input to read.
 function readStdin() {
   try {
@@ -297,7 +314,8 @@ function main([command, folder, spec]) {
   if (command === "tool" && folder && spec) return { ready: 0, install: 1, stuck: 2 }[prepareTool(folder, spec)];
   if (command === "sdk" && folder) return { fits: 0, foreign: 1, stuck: 2 }[prepareSdk(folder)];
   if (command === "auth") return signedOut(readStdin()) ? 1 : 0;
-  console.log("Usage: node setup-check.mjs tool <setup folder> <package spec> | sdk <app folder> | auth (reads ms auth status --json)");
+  if (command === "gestalt" && folder) return gestaltNamed(folder) ? 0 : 1;
+  console.log("Usage: node setup-check.mjs tool <setup folder> <package spec> | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder>");
   return 2;
 }
 

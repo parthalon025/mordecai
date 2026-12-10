@@ -602,7 +602,7 @@ function Get-MsVerb($call) {
 # only with the fake build). Returns the failures.
 function Test-Install {
   param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Path,
-    [switch]$Update, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
+    [switch]$Update, [switch]$AddsAllowed, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
     # What the run did about Copilot Studio: none (not asked for: never tried, not in ms.config.json), added (asked for and
     # connected), failed (asked for, the add failed, the install still finished), kept (a connection the copy already had stays
     # while this run didn't ask for it: no add, no remove), remembered (asked for by the remembered answer, and the connection is
@@ -625,7 +625,7 @@ function Test-Install {
     # The setup folder already holds the right tool: an update that installs it again misreads the folder.
     if ($NpmCalls | Where-Object { $_.argv -contains '--prefix' -and $_.argv -contains 'install' }) { $f.Add("an update installed Microsoft's setup tool again") }
     if ($inits.Count) { $f.Add("an update ran 'ms app init' $($inits.Count) time(s); it must keep the app it registered") }
-    if ($adds.Count) { $f.Add("an update added data sources again: $($adds -join ', ')") }
+    if ($adds.Count -and -not $AddsAllowed) { $f.Add("an update added data sources again: $($adds -join ', ')") }
   } else {
     if ($inits.Count -ne 1) { $f.Add("'ms app init' ran $($inits.Count) times, not once") }
     elseif ($inits[0].argv -notcontains $ExpectName) { $f.Add("'ms app init' got the name '$(($inits[0].argv)[([array]::IndexOf($inits[0].argv, '--display-name')) + 1])', not '$ExpectName'") }

@@ -21,6 +21,14 @@ rem Does this organization have its own Gestalt, so Copilot Studio gets connecte
 rem it; anything else doesn't), else the answer remembered in the setup folder. install-windows.mjs decides it the same way.
 set "GESTALT_ANSWER=%MORDECAI_GESTALT%"
 if not defined GESTALT_ANSWER if exist "%TOOLS%\gestalt" set /p GESTALT_ANSWER=<"%TOOLS%\gestalt"
+rem Trimmed at both ends, as the installers trim it: `set MORDECAI_GESTALT=1 && Get-Mordecai.cmd` stores "1 " with a trailing space.
+if defined GESTALT_ANSWER for /f "tokens=*" %%a in ("%GESTALT_ANSWER%") do set "GESTALT_ANSWER=%%a"
+:gestalt_trim
+if not defined GESTALT_ANSWER goto gestalt_trimmed
+if not "%GESTALT_ANSWER:~-1%"==" " goto gestalt_trimmed
+set "GESTALT_ANSWER=%GESTALT_ANSWER:~0,-1%"
+goto gestalt_trim
+:gestalt_trimmed
 set "GESTALT="
 for %%v in (1 yes true on) do if /i "%GESTALT_ANSWER%"=="%%v" set "GESTALT=1"
 

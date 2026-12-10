@@ -35,8 +35,9 @@ if [ -f ms.config.json ] && ! grep -q "$ORIGINAL_APP_ID" ms.config.json && [ -f 
 # Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
 # or on asks for it; anything else, such as 0 or no, doesn't), else the answer remembered in the setup folder ('gestalt': yes or
 # no). Nothing is asked: a default install never connects it. install-windows.ps1 and install-windows.mjs decide it the same way.
-GESTALT_ANSWER="$(printf '%s' "${MORDECAI_GESTALT:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-[ -n "$GESTALT_ANSWER" ] || GESTALT_ANSWER="$(head -1 "$TOOLS/gestalt" 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+# Trimmed at the ends only, as the other two installers trim it (a space inside the answer is no).
+GESTALT_ANSWER="$(printf '%s' "${MORDECAI_GESTALT:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+[ -n "$GESTALT_ANSWER" ] || GESTALT_ANSWER="$(head -1 "$TOOLS/gestalt" 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 case "$GESTALT_ANSWER" in 1|yes|true|on) WANT_GESTALT=yes ;; *) WANT_GESTALT=no ;; esac
 GESTALT_LINE=""
 [ "$WANT_GESTALT" = no ] || GESTALT_LINE="
@@ -157,6 +158,11 @@ if [ "$TOOL_CHECK" -ne 0 ] || [ ! -x "$MS" ]; then
   npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")"
 fi
 "$MS" --version || stop "Microsoft's setup tool didn't start."
+# An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
+# a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
+if [ -n "$(printf '%s' "${MORDECAI_GESTALT:-}" | tr -d '[:space:]')" ]; then
+  mkdir -p "$TOOLS" && printf '%s\n' "$WANT_GESTALT" > "$TOOLS/gestalt"
+fi
 
 # ---- 3. Sign in ----
 
@@ -218,7 +224,10 @@ if [ "$WANT_GESTALT" = yes ] && ! grep -Eq "\"(shared_)?$GESTALT_CONNECTOR\"" ms
 fi
 GESTALT_OFF=no
 if [ "${#MISSING[@]}" -gt 0 ]; then
-  info "Next, Mordecai connects to ${#MISSING[@]} Microsoft services, one at a time.
+  if [ "${#MISSING[@]}" -gt 1 ]; then CONNECTING="${#MISSING[@]} Microsoft services, one at a time"
+  elif [ "${MISSING[0]}" = "$GESTALT_CONNECTOR" ]; then CONNECTING="Microsoft Copilot Studio"
+  else CONNECTING="1 Microsoft service"; fi
+  info "Next, Mordecai connects to $CONNECTING.
 
 For each one, the Terminal window asks which connection to use. Use the arrow keys and Return to choose a new connection (or your existing one, if it lists one). If a browser opens, sign in there."
   for c in "${MISSING[@]}"; do
@@ -378,9 +387,20 @@ if [ "$UPDATE" = yes ]; then
 else
   DONE="Mordecai is published."
 fi
-[ "$GESTALT_OFF" = no ] || DONE="$DONE
+# Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
+AGENT_NAMED=no
+if [ "$WANT_GESTALT" = yes ] && node "$SETUP_CHECK" gestalt "$APP_DIR"; then AGENT_NAMED=yes; fi
+if [ "$GESTALT_OFF" = yes ]; then
+  MISSING_PART="allow that connector"
+  [ "$AGENT_NAMED" = yes ] || MISSING_PART="allow that connector, and put your agent in gestalt.config.json in $APP_DIR"
+  DONE="$DONE
 
-Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to allow that connector, then update Mordecai to turn Ask Gestalt on."
+Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to $MISSING_PART, then update Mordecai to turn Ask Gestalt on."
+elif [ "$WANT_GESTALT" = yes ] && [ "$AGENT_NAMED" = no ]; then
+  DONE="$DONE
+
+Microsoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $APP_DIR, then update Mordecai."
+fi
 if confirm "$DONE${URL:+
 
 Its link is copied, so you can paste it into an email or chat:

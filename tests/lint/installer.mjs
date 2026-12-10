@@ -44,6 +44,7 @@ import {
   CODEGEN_PARTNER,
   clearTool,
   foreignSdkImports,
+  gestaltNamed,
   microsoftImports,
   parseSpec,
   prepareSdk,
@@ -240,6 +241,28 @@ for (const [text, want] of SIGNED_OUT_TESTS) {
 }
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-installer-lint-"));
 try {
+  // Whether gestalt.config.json names an agent (the installers say what is still missing from it). The same cases are
+  // run through the app's own reader in tests/gen/gestalt.ts, so the two can't drift apart.
+  const gestaltApp = path.join(fixture, "gestalt-app");
+  fs.mkdirSync(gestaltApp, { recursive: true });
+  {
+    const GESTALT_FILE_TESTS = [
+      [undefined, false], // no file: a copy set up before 1.13.2
+      ['{"schema":"","environmentId":"","copilotUrl":""}', false], // the file a copy ships with
+      ['{"schema":"Default_Gestalt_1a2b3c"}', true],
+      ['{"schema":"  Default_Gestalt_1a2b3c "}', true],
+      ['{"schema":"has space"}', false],
+      ['{"schema":42}', false],
+      ["[]", false],
+      ["{not json", false],
+    ];
+    for (const [text, want] of GESTALT_FILE_TESTS) {
+      const file = path.join(gestaltApp, "gestalt.config.json");
+      if (text === undefined) fs.rmSync(file, { force: true });
+      else fs.writeFileSync(file, text);
+      if (gestaltNamed(gestaltApp) !== want) failures.push(`self-test: expected gestaltNamed ${want} for: ${JSON.stringify(text)}`);
+    }
+  }
   const put = (rel, text) => {
     fs.mkdirSync(path.dirname(path.join(fixture, rel)), { recursive: true });
     fs.writeFileSync(path.join(fixture, rel), text);
@@ -376,21 +399,25 @@ const GESTALT_LISTS = [
   ["scripts/install/install-windows.ps1", /^\$Connectors = @\((.*)\)\s*$/m, /-in @\(([^)]*)\)/],
   ["scripts/install/install-windows.mjs", /^const connectors = \[(.*)\];\s*$/m, /\[("1"[^\]]*)\]\.includes/],
   ["scripts/install/install-mac.sh", /^CONNECTORS=\((.*)\)\s*$/m, /case "\$GESTALT_ANSWER" in ([^)]*)\)/],
+  // The batch file only words the welcome (it adds no connector), but it makes its own yes-or-no, so its words must agree.
+  ["scripts/install/install-windows.cmd", null, /for %%v in \(([^)]*)\) do if \/i "%GESTALT_ANSWER%"/],
 ];
 const words = (text) => (text.match(/[A-Za-z0-9]+/g) ?? []).map((w) => w.toLowerCase());
 // The problems in one installer's text: its connector list, its yes-words, and the setting it reads.
 function gestaltProblems(rel, text, listRe, yesRe) {
   const problems = [];
-  const list = listRe.exec(text);
+  const list = listRe ? listRe.exec(text) : null;
   const required = list ? words(list[1]) : null;
-  if (!required) problems.push(`${rel}: no list of required connectors found.`);
+  if (!listRe) {
+    // No connector list in this file (the batch file): only the yes-words and the setting are checked.
+  } else if (!required) problems.push(`${rel}: no list of required connectors found.`);
   else if (required.join() !== REQUIRED_CONNECTORS.join()) {
     problems.push(`${rel}: the required connectors are ${required.join(", ")}, not the six every copy needs (${REQUIRED_CONNECTORS.join(", ")}). Microsoft Copilot Studio is optional: Microsoft's default allowed list leaves it out.`);
   }
   const yes = yesRe.exec(text);
   if (!yes || words(yes[1]).join() !== GESTALT_YES.join()) problems.push(`${rel}: Gestalt's yes-words must be ${GESTALT_YES.join(", ")} (the same in all three installers).`);
   if (!/MORDECAI_GESTALT/.test(text)) problems.push(`${rel}: doesn't read MORDECAI_GESTALT.`);
-  if (!/microsoftcopilotstudio/.test(text)) problems.push(`${rel}: never names the Copilot Studio connector, so an organization with its own Gestalt can't add it.`);
+  if (listRe && !/microsoftcopilotstudio/.test(text)) problems.push(`${rel}: never names the Copilot Studio connector, so an organization with its own Gestalt can't add it.`);
   return problems;
 }
 const GESTALT_TESTS = [
@@ -400,6 +427,16 @@ const GESTALT_TESTS = [
   ["$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')\n$GestaltConnector = 'microsoftcopilotstudio'\n$env:MORDECAI_GESTALT -in @('1', 'yes')", 1],
   ["$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')\n$GestaltConnector = 'microsoftcopilotstudio'\n$x -in @('1', 'yes', 'true', 'on')", 1],
 ];
+// The batch file's own yes-words (no connector list there): right, too short, and not reading the setting.
+const CMD_TESTS = [
+  ['set "GESTALT_ANSWER=%MORDECAI_GESTALT%"\nfor %%v in (1 yes true on) do if /i "%GESTALT_ANSWER%"=="%%v" set "GESTALT=1"', 0],
+  ['set "GESTALT_ANSWER=%MORDECAI_GESTALT%"\nfor %%v in (1 yes) do if /i "%GESTALT_ANSWER%"=="%%v" set "GESTALT=1"', 1],
+  ['set "GESTALT_ANSWER=%X%"\nfor %%v in (1 yes true on) do if /i "%GESTALT_ANSWER%"=="%%v" set "GESTALT=1"', 1],
+];
+for (const [text, want] of CMD_TESTS) {
+  const got = gestaltProblems("fixture.cmd", text, GESTALT_LISTS[3][1], GESTALT_LISTS[3][2]).length;
+  if (got !== want) failures.push(`self-test: expected ${want} Gestalt problem(s) in a batch file, got ${got}, for: ${text.replace(/\n/g, " | ")}`);
+}
 for (const [text, want] of GESTALT_TESTS) {
   const got = gestaltProblems("fixture.ps1", text, GESTALT_LISTS[0][1], GESTALT_LISTS[0][2]).length;
   if (got !== want) failures.push(`self-test: expected ${want} Gestalt problem(s), got ${got}, for: ${text.replace(/\n/g, " | ")}`);

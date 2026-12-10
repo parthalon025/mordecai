@@ -244,6 +244,12 @@ if ($toolCheck -ne 0 -or -not (Test-Path $Ms)) {
 }
 & $Ms --version
 if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft's setup tool didn't start." }
+# An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
+# a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
+if ("$($env:MORDECAI_GESTALT)".Trim()) {
+  New-Item -ItemType Directory -Force -Path $Tools | Out-Null
+  Write-Setting 'gestalt' $(if ($WantGestalt) { 'yes' } else { 'no' })
+}
 
 # ---- 3. Sign in ----
 
@@ -305,7 +311,8 @@ foreach ($c in $Connectors) { if ($config -notmatch ('"(shared_)?' + $c + '"')) 
 if ($WantGestalt -and $config -notmatch ('"(shared_)?' + $GestaltConnector + '"')) { $toConnect.Add($GestaltConnector) }
 $GestaltOff = $false
 if ($toConnect.Count -gt 0) {
-  Show-Info ("Next, Mordecai connects to $($toConnect.Count) Microsoft services, one at a time.`r`n`r`n" +
+  $connecting = if ($toConnect.Count -gt 1) { "$($toConnect.Count) Microsoft services, one at a time" } elseif ($toConnect[0] -eq $GestaltConnector) { 'Microsoft Copilot Studio' } else { '1 Microsoft service' }
+  Show-Info ("Next, Mordecai connects to $connecting.`r`n`r`n" +
     'For each one, the black window asks which connection to use. Use the arrow keys and Enter to choose a new connection (or your existing one, if it lists one). If a browser opens, sign in there.')
   foreach ($c in $toConnect) {
     Write-Step "Connecting $c"
@@ -484,7 +491,15 @@ if ($url) { Write-Host "Mordecai is published at $url" } else { Write-Host 'Mord
 
 $v = if ($AppVersion) { " $AppVersion" } else { '' }
 $done = if ($Update) { "Mordecai$v is published. Everyone who uses it gets this version the next time they open it." } else { 'Mordecai is published.' }
-if ($GestaltOff) { $done += "`r`n`r`nAsk Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to allow that connector, then update Mordecai to turn Ask Gestalt on." }
+# Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
+$GestaltNamed = $false
+if ($WantGestalt) { & node $SetupCheck gestalt $AppDir; $GestaltNamed = ($LASTEXITCODE -eq 0) }
+if ($GestaltOff) {
+  $missing = if ($GestaltNamed) { 'allow that connector' } else { "allow that connector, and put your agent in gestalt.config.json in $AppDir" }
+  $done += "`r`n`r`nAsk Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to $missing, then update Mordecai to turn Ask Gestalt on."
+} elseif ($WantGestalt -and -not $GestaltNamed) {
+  $done += "`r`n`r`nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $AppDir, then update Mordecai."
+}
 if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
 $done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
   "`r`n`r`nTo update later, double-click Update Mordecai on your desktop or in the Start menu. Uninstall Mordecai, next to it, removes Mordecai from this computer." +

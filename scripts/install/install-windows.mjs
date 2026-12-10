@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { prepareSdk, prepareTool, signedOut } from "./setup-check.mjs";
+import { gestaltNamed, prepareSdk, prepareTool, signedOut } from "./setup-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, "..", "..");
@@ -167,6 +167,12 @@ if (toolReady !== "ready" || !fs.existsSync(msPath)) {
   }
 }
 if (!ms(["--version"]).ok) stopSetup("Microsoft's setup tool didn't start.");
+// An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
+// a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
+if ((env.MORDECAI_GESTALT ?? "").trim()) {
+  fs.mkdirSync(tools, { recursive: true });
+  fs.writeFileSync(path.join(tools, "gestalt"), wantGestalt ? "yes" : "no");
+}
 
 // ---- 3. Sign in ----
 
@@ -229,8 +235,10 @@ const toConnect = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(
 if (wantGestalt && !new RegExp(`"(shared_)?${gestaltConnector}"`).test(config)) toConnect.push(gestaltConnector);
 let gestaltOff = false;
 if (toConnect.length > 0) {
+  const connecting =
+    toConnect.length > 1 ? `${toConnect.length} Microsoft services, one at a time` : toConnect[0] === gestaltConnector ? "Microsoft Copilot Studio" : "1 Microsoft service";
   pressEnter(
-    `Next, Mordecai connects to ${toConnect.length} Microsoft services, one at a time.\n` +
+    `Next, Mordecai connects to ${connecting}.\n` +
       "For each one, this window asks which connection to use. Use the arrow keys and Enter to choose a new connection " +
       "(or your existing one, if it lists one). If a browser opens, sign in there.",
   );
@@ -403,10 +411,15 @@ console.log(
     : "Mordecai is published.",
 );
 if (url) console.log(`Its link is copied, so you can paste it into an email or chat:\n${url}`);
+// Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
+const agentNamed = wantGestalt && gestaltNamed(appDir);
 if (gestaltOff) {
+  const missing = agentNamed ? "allow that connector" : `allow that connector, and put your agent in gestalt.config.json in ${appDir}`;
   console.log(
-    "\nAsk Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to allow that connector, then update Mordecai to turn Ask Gestalt on.",
+    `\nAsk Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to ${missing}, then update Mordecai to turn Ask Gestalt on.`,
   );
+} else if (wantGestalt && !agentNamed) {
+  console.log(`\nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in ${appDir}, then update Mordecai.`);
 }
 console.log(
   "\nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
