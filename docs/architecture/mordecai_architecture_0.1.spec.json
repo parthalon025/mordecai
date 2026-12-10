@@ -319,7 +319,7 @@
    ],
    "notes": [
     "Each Manager's data stays in their own OneDrive folder; the company file is the only shared, admin-owned data.",
-    "Gestalt and Copilot are never sent names, votes or why text by the app."
+    "The app builds Copilot briefs without names, votes or why text, and Ask Gestalt sends only what the Manager types. Gestalt reads the shared files, which include names (R-03, R-04)."
    ]
   },
   {
@@ -1783,7 +1783,7 @@
    "owner": "Maintainer",
    "storage": "None",
    "retention": "None",
-   "encryption": "TLS in transit; Microsoft 365 at rest"
+   "encryption": "TLS in transit; nothing stored"
   }
  ],
  "decisions": [
@@ -1794,7 +1794,6 @@
    "options": [
     "Dataverse",
     "Shared database",
-    "SharePoint lists",
     "JSON files in each Manager's OneDrive"
    ],
    "selected": "JSON files in each Manager's OneDrive",
@@ -2169,7 +2168,7 @@
   {
    "id": "R-11",
    "type": "Security review",
-   "description": "Bundled SDK may hand its connector port to the host with a wildcard origin (template note).",
+   "description": "Bundled SDK may hand its connector port to the host with a wildcard origin (template note, written for the SDK's former name, @microsoft/managed-apps).",
    "impact": "Parent-frame trust",
    "owner": "Security reviewer",
    "target_date": "TBD",
