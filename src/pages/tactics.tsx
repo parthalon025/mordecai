@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { WrappingTabsList } from "@/components/strengths/wrapping-tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DomainBadge } from "@/components/strengths/primitives";
@@ -694,13 +695,13 @@ function TacticsView({ roster }: { roster: Roster }) {
           return next;
         }, { replace: true })}
       >
-        <TabsList className="h-auto flex-wrap justify-start">
+        <WrappingTabsList>
           {TABS.map((t) => (
             <TabsTrigger key={t.id} value={t.id}>
               {t.label}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </WrappingTabsList>
         <div className="mt-3 rounded-xl border bg-card p-4">
           <TabsContent value="staffing">
             <StaffingTab people={roster.people} />
