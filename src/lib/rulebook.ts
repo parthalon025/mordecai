@@ -229,11 +229,13 @@ function rulebookBody(): string {
   h("roster.json format");
   lines.push(
     "- One JSON object: {\"schemaVersion\": 1, \"people\": [...], \"pairingHistory\": [...], \"lastUpdatedUtc\": \"2026-01-31T12:00:00Z\"}. Keep any other top-level fields as they are.",
-    "- Each person: {\"name\", \"themes\": [{\"rank\", \"theme\", \"domain\"}], \"dominantDomain\", \"dominantDomains\", \"sharedWithConsent\"}.",
+    `- Each person: {"name", "themes": [{"rank", "theme", "domain"}], "dominantDomain", "dominantDomains", "sharedWithConsent"}, and "identity" once ${productName()} has linked them to Entra ID.`,
     "- themes: in rank order, numbered from 1. Top 5 or all 34, using the exact theme names and domains listed above.",
     "- dominantDomain: the leading dominant domain. dominantDomains: every tied dominant domain, leading one first.",
     `- sharedWithConsent: the date (YYYY-MM-DD) they agreed to share their results with the ${midWord("party")}, or "" if they haven't.`,
-    "- Names match case-insensitively. Updating someone replaces their entry; never create a second entry for the same name.",
+    // wording-ok: "entra-id" is the saved source id Gestalt must keep as written
+    `- identity: who the person is in Entra ID, {"source": "entra-id", "id", "mail"}. ${productName()} writes it when the manager picks them in Entra ID. Keep it exactly as written; never write, change or remove one. Someone you add by name is matched to Entra ID by ${productName()} later.`,
+    "- Names match case-insensitively. Updating someone keeps every field of their entry you weren't asked to change, identity included; never create a second entry for the same name.",
     `- Each ${midWord("alliance")} in pairingHistory: {"names": [two names], "date": "YYYY-MM-DD", "status": "active" or "ended"}, optionally "note", "checkIn" and "endedOn" dates. Add new ${midWord("alliance", true)}; don't delete old ones.`,
     `- Never put notes, ${midWord("path", true)}, readiness, recognition or opinions in the roster.`,
   );

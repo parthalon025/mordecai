@@ -14,7 +14,7 @@ export const covers = [
   "src/lib/party-overview.ts",
 ];
 
-export async function steps({ step, check, open, go, partyReady, navLabels, state, waitFor, settled, OUT, HERE, LOAD_MS }) {
+export async function steps({ step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, OUT, HERE, LOAD_MS }) {
 await step("Guilds: whole organization and org-chart guilds", async () => {
   const { app, page, ctx } = await open("?variant=raw&org=1");
   await go(app, "Guilds");
@@ -134,7 +134,7 @@ await step("Guilds: form, open, add crawler into it, edit, delete", async () => 
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Guild", exact: true }).click();
   await app.getByRole("button", { name: "Add crawler" }).click();
   const add = app.getByRole("dialog");
-  await add.getByLabel("Name").fill("Jordan Park");
+  await pickInEntra(add, "Jordan", "Jordan Park");
   await add.getByLabel(/Or type or paste themes/).fill("Achiever, Relator, Focus, Learner, Arranger");
   await add.getByLabel(/agreed to share these results/).click();
   await add.getByRole("button", { name: "Add to guild" }).click();

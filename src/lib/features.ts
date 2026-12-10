@@ -208,7 +208,7 @@ const DATA_FILE_TEXT: DataFile[] = [
   },
   {
     name: "roster.json",
-    holds: "The {party}: each {crawler}'s ranked themes, dominant domains and consent, plus {alliance:many}.",
+    holds: "The {party}: each {crawler}'s ranked themes, dominant domains, consent and who they are in Entra ID, plus {alliance:many}.",
     gestalt: "read and write",
     rule: "Write only to add or update a profile from a Gallup report, or to record {alliance:a}. Re-read it right before writing and keep everything you weren't asked to change.",
   },

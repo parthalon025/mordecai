@@ -10,8 +10,10 @@ import { STATUS_LABEL, formatDate, type DevelopmentPlan } from "@/lib/developmen
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { pairInsights } from "@/lib/partners";
 import type { Resolution } from "@/lib/directory";
+import { namesMatch } from "@/lib/names";
+import type { LinkResult } from "@/lib/roster-write";
 import type { QuestDraft } from "@/lib/store";
-import { domainCounts, firstName, isPartialProfile, type Domain, type Person, type RankedTheme, type Roster } from "@/lib/roster";
+import { domainCounts, entraOf, firstName, isPartialProfile, type Domain, type Person, type RankedTheme, type Roster } from "@/lib/roster";
 import { onSkin, fill } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
 
@@ -27,8 +29,11 @@ export const MAX_ALLIES = 3;
 export interface SheetHeader {
   /** Job title, department and office from the directory, or "". */
   directoryLine: string;
-  /** Why their email isn't filled in, when the directory didn't find exactly one match. */
-  resolutionNote: string;
+  /**
+   * For a Crawler not linked to Entra ID: why (no one, several people or someone already linked has their name, or Entra ID couldn't be
+   * reached) and what that costs, with "Pick in Entra ID" as `action` ("" while Entra ID can't be reached). Null for a linked Crawler.
+   */
+  pickOffer: { text: string; action: string } | null;
   /** "Top N only" when part of their ranking is on file, else "". */
   partialBadge: string;
   consent: string;
@@ -36,16 +41,38 @@ export interface SheetHeader {
   canSwitch: boolean;
 }
 
-export function sheetHeader(person: Person, roster: Roster, resolution: Resolution | undefined): SheetHeader {
+/** The words on "Pick in Entra ID". */
+export const PICK_ACTION = "Pick in Entra ID";
+
+function pickOffer(person: Person, roster: Roster, resolution: Resolution | undefined, unreachable: boolean): SheetHeader["pickOffer"] {
+  if (person.identity) return null;
+  const until = fill("Until you pick who this {crawler} is, their email isn't filled in and Remove can't find their {bossRoom} answers.");
+  if (unreachable && !resolution)
+    return { text: fill("Couldn't reach Entra ID to find who this {crawler} is. Until they're linked, their email isn't filled in and Remove can't find their {bossRoom} answers."), action: "" };
+  if (!resolution) return null;
+  if (resolution.status === "ambiguous") return { text: `${resolution.candidates} people in Entra ID have this name. ${until}`, action: PICK_ACTION };
+  const exact = resolution.status === "found" && namesMatch(resolution.person.displayName, person.name) ? resolution.person : null;
+  if (!exact) return { text: `No one in Entra ID has this name. ${until}`, action: PICK_ACTION };
+  // One exact match: the match on read links them, unless another Crawler already holds that person.
+  const held = roster.people.some((p) => !namesMatch(p.name, person.name) && entraOf(p)?.id === exact.id);
+  return held ? { text: `${fill("The one person in Entra ID with this name is already another {crawler} in your {party}.")} ${until}`, action: PICK_ACTION } : null;
+}
+
+/** Why the page's pick wasn't stored, or "" when it was. It never renames the Crawler. */
+export function pickRefusal(result: LinkResult, picked: string): string {
+  if (result === "taken") return fill`${picked} is already linked to another {crawler} in your {party}.`;
+  if (result === "already-linked") return fill("This {crawler} is already linked to Entra ID. Refresh to see who.");
+  if (result === "not-found") return fill("This {crawler} is no longer on the roster. Refresh and try again.");
+  return "";
+}
+
+/** `unreachable`: their lookup failed, so no answer came. */
+export function sheetHeader(person: Person, roster: Roster, resolution: Resolution | undefined, unreachable = false): SheetHeader {
   const dir = resolution?.status === "found" ? resolution.person : undefined;
   const consentOn = formatDate(person.consentDate, "MMM d, yyyy");
   return {
     directoryLine: dir && (dir.jobTitle || dir.department) ? [dir.jobTitle, dir.department, dir.office].filter(Boolean).join(" · ") : "",
-    resolutionNote: !resolution || resolution.status === "found"
-      ? ""
-      : resolution.status === "ambiguous"
-        ? `${resolution.candidates} people match this name in Entra ID, so their email isn't filled in automatically.`
-        : "Not found in Entra ID, so their email isn't filled in automatically.",
+    pickOffer: pickOffer(person, roster, resolution, unreachable),
     partialBadge: isPartialProfile(person) ? `Top ${person.themes.length} only` : "",
     consent: person.consentDate ? `Shared with consent${consentOn ? ` · ${consentOn}` : ""}` : "No consent recorded",
     canSwitch: roster.people.length > 1,

@@ -133,5 +133,6 @@ export function useRosterChanges() {
     upsert: useMutation({ mutationFn: partyWrites.upsertProfile, onSuccess: done }),
     pair: useMutation({ mutationFn: partyWrites.pair, onSuccess: done }),
     alliance: useMutation({ mutationFn: partyWrites.alliance, onSuccess: done }),
+    link: useMutation({ mutationFn: partyWrites.link, onSuccess: done }),
   };
 }

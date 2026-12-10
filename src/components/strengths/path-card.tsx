@@ -2,7 +2,7 @@ import { toast } from "sonner";
 import { Lock, Signpost } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useDirectoryPerson } from "@/hooks/use-directory";
+import { useCrawlerPerson } from "@/hooks/use-directory";
 import { useNotes, useNotesChanges, usePlans, useSavePlan } from "@/hooks/use-team-data";
 import { emptyPlan, formatDate } from "@/lib/development";
 import { addDays, daysBetween, localToday } from "@/lib/day";
@@ -32,7 +32,7 @@ export function PathCard({ person }: { person: Person }) {
   const plans = usePlans();
   const save = useSavePlan();
   const { path: setPath, logQuest } = useNotesChanges();
-  const dir = useDirectoryPerson(person.name);
+  const dir = useCrawlerPerson(person);
   const pn = notesFor(notes.data, person.name);
   const path = pathById(pn.path?.id);
   const today = localToday();

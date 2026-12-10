@@ -15,7 +15,7 @@ import { Block, EmailMe, PersonChip, PersonPicker } from "@/components/strengths
 import { CareTab, CoachingTab, DecisionTab, YourLeadershipTab } from "@/components/strengths/leadership-tools";
 import { useKnowledge } from "@/hooks/use-knowledge";
 import { WithRoster } from "@/components/strengths/with-roster";
-import { useDirectoryPerson, useSignOff } from "@/hooks/use-directory";
+import { useCrawlerPerson, useSignOff } from "@/hooks/use-directory";
 import { useRosterChanges } from "@/hooks/use-team-data";
 import { useScope, useScopeStage, useTerms } from "@/hooks/use-guilds";
 import { STICKY_TITLE } from "@/lib/layout";
@@ -48,7 +48,7 @@ type TabId = (typeof TABS)[number]["id"];
 /* ---------- Who should take this? ---------- */
 
 function OfferButton({ fit, work, needs }: { fit: Fit; work: string; needs: string }) {
-  const dir = useDirectoryPerson(fit.person.name);
+  const dir = useCrawlerPerson(fit.person);
   const signOff = useSignOff();
   const offer = offerEmail(fit, work, needs, signOff);
   return (

@@ -111,8 +111,8 @@ await step("First-time walkthrough: intro, add yourself, party, stage, finish", 
   await settled(page); await page.screenshot({ path: `${OUT}/w1.png` });
   await dlg.getByRole("button", { name: "Get started" }).click();
   const you = app.getByRole("dialog", { name: "You" });
-  await you.getByLabel("Name").waitFor({ timeout: 15000 });
-  check((await you.getByLabel("Name").inputValue()) === "Dana Whitfield", "own name prefilled from Entra ID");
+  await you.getByTestId("entra-pick").waitFor({ timeout: 15000 });
+  check((await you.getByTestId("entra-pick").innerText()).includes("dana.whitfield@contoso.com") && (await you.getByLabel("Name", { exact: true }).inputValue()) === "Dana Whitfield", "own Entra ID entry already picked");
   await you.getByLabel(/Or type or paste themes/).fill("Activator, Command, Strategic, Focus, Relator");
   await you.getByLabel(/agreed to share these results/).click();
   await you.getByRole("button", { name: "Add me" }).click();
