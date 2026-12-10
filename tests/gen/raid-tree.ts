@@ -3,12 +3,13 @@
 import OWNER from "./lib/fixtures/example-raid-escalation-x1.0.json";
 const OWNER_TEXT = JSON.stringify(OWNER, null, 2);
 import { issueTarget, importRaid, exportRaid, validate, lockTree, walk, migrate, tolerantParse, newVersion, MERGE, type RaidTree, type RuleId } from "@/lib/raid-tree";
-import { fetchRaidTrees, saveRaidTree, saveImportedRaid, saveLockedRaid } from "@/lib/raid-store";
-import { createMemoryDrive, setDriveAdapter } from "@/lib/drive";
-import { ROOMS_PATH, deleteRoomFile, fetchRoomsFile, saveRoom } from "@/lib/boss-store";
+import { addExampleRaid, fetchRaidTrees, saveRaidTree, saveImportedRaid, saveLockedRaid } from "@/lib/raid-store";
+import { createMemoryDrive, setDriveAdapter, type DriveResult } from "@/lib/drive";
+import { ROOMS_PATH, deleteRoomFile, fetchRoomsFile, library, saveRoom } from "@/lib/boss-store";
 import { STARTER_ROOMS } from "@/lib/boss-content";
+import { checkRoom } from "@/lib/boss-engine";
 import { blankRoom } from "@/lib/boss-room";
-import { newSession } from "@/lib/boss-session";
+import { newSession, raidStartCheck } from "@/lib/boss-session";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { APPROACH_IDS, type RaidPlan, type Room } from "@/lib/boss-types";
 import { bySkin, leakedTexts } from "./lib/skin";
@@ -258,6 +259,82 @@ const oldRoom = (key: string) => ({ ...blankRoom(), key, title: `Old raid ${key}
   ok(newSession({ room: blankRoom(), group: { key: "all", name: "Party", members: [] }, settings: sess.settings, cursor: 0, sessionCount: 0, source: "forms", today: "2026-10-29" }).treeVersion === undefined, "a Single room has no tree version");
   ok(issueTarget(t, "reactions[3].heroic").stage === "turn2" && issueTarget(t, "reactions[3].heroic").card === "raid-card-reaction-T2A", "a Turn 2 reaction issue links to its card");
   ok(issueTarget(t, "counteractions[0].goesTo").card === "raid-card-counter-C1E" && issueTarget(t, "room.scenario").card === "room-happening", "option and room issues link to their fields");
+}
+
+/* ---------- The example Raid: added in one click, locked, at most once ---------- */
+// The app's own copy of the spec's example, which ends on a "would" question so it passes the authoring check.
+const PARTY = ["Avery Brooks", "Priya Shah", "Zoë Nguyễn"];
+const CLOSING = "What would you do in the next hour?";
+const mustFix = (room: Room) => checkRoom(room, PARTY).filter((f) => f.level === "must fix");
+const ownRooms = async () => library(await fetchRoomsFile()).filter((r) => r.source !== "starter");
+{
+  setDriveAdapter(createMemoryDrive({}));
+  const res = await addExampleRaid(PARTY);
+  ok(res === "added", `adding the example to an empty library adds it (${res})`);
+  const mine = await ownRooms();
+  const room = mine[0]!;
+  ok(mine.length === 1 && room.type === "raid" && room.source === "custom", `one room the Manager owns, a Raid (${mine.map((r) => `${r.source} ${r.type}`)})`);
+  ok(room.anonymized === true, "it is marked as checked for names of customers, companies and people");
+  ok(mustFix(room).length === 0, `it has no must-fix authoring finding: ${JSON.stringify(mustFix(room))}`);
+  const h = await fetchRaidTrees(room.key);
+  ok(h.length === 1 && h[0]!.version === 1 && h[0]!.locked, `its tree is locked as version 1 (${h.map((t) => `${t.version}${t.locked ? " locked" : ""}`)})`);
+  ok(raidStartCheck(h).tree?.version === 1, `the start check accepts it: ${raidStartCheck(h).problems}`);
+  const spec = importRaid(OWNER_TEXT).tree!;
+  ok(spec.room.happening.endsWith("What do you do in the next hour?") && h[0]!.room.happening === spec.room.happening.replace("What do you do in the next hour?", CLOSING), `What's happening ends "${CLOSING}"`);
+  const asSpec = { ...h[0]!, locked: false, room: { ...h[0]!.room, happening: spec.room.happening } };
+  ok(JSON.stringify(asSpec) === JSON.stringify(spec), "the added tree is the spec's example as the import reads it, apart from the closing question");
+
+  // At most once: an active example adds nothing.
+  const again = await addExampleRaid(PARTY);
+  ok(again === "already there", `adding again says it is already there (${again})`);
+  ok((await ownRooms()).length === 1 && JSON.stringify(await fetchRaidTrees(room.key)) === JSON.stringify(h), "adding again leaves one room and the same tree history");
+
+  // Archived: adding restores it, and changes nothing else.
+  await saveRoom({ ...room, archived: true });
+  const restored = await addExampleRaid(PARTY);
+  const back = await ownRooms();
+  ok(restored === "restored", `adding an archived example restores it (${restored})`);
+  ok(back.length === 1 && JSON.stringify({ ...back[0], archived: true }) === JSON.stringify({ ...room, archived: true }) && !back[0]!.archived, "restoring clears the archived flag and nothing else");
+  ok(JSON.stringify(await fetchRaidTrees(room.key)) === JSON.stringify(h), "restoring leaves the tree history as it was");
+
+  // Deleted after an edit (an unlocked version 2): its history stays in the file, so the new copy is version 3, locked.
+  const edited = await saveRaidTree(room.key, { ...h[0]!, merge: { ...h[0]!.merge, text: `${h[0]!.merge.text} Edited.` } });
+  ok(edited.length === 2 && !edited[1]!.locked, "an edit to the example's locked version is a new unlocked version, like any room's");
+  // A copy the Manager made from it is their own room under another key.
+  const copy: Room = { ...room, key: "room-copyofexample", title: `${room.title} (copy)` };
+  await saveRoom(copy);
+  await deleteRoomFile(room.key);
+  const readded = await addExampleRaid(PARTY);
+  const after = await fetchRaidTrees(room.key);
+  ok(readded === "added", `a duplicate under another key leaves the deleted example addable (${readded})`);
+  ok(after.length === 3 && after[2]!.version === 3 && after[2]!.locked && JSON.stringify(after.slice(0, 2)) === JSON.stringify(edited), `the new tree is numbered after the history the deleted room left (${after.map((t) => `${t.version}${t.locked ? " locked" : ""}`)})`);
+  ok(raidStartCheck(after).tree?.version === 3, `the start check accepts it: ${raidStartCheck(after).problems}`);
+  const both = await ownRooms();
+  ok(both.length === 2 && both.some((r) => r.key === copy.key && r.title === copy.title), "the copy is left alone");
+}
+// A Crawler's name is a word in the example's text ("the support case"): the lock refuses it, as the room editor's would.
+{
+  setDriveAdapter(createMemoryDrive({}));
+  const named = [...PARTY, "Case Morgan"];
+  const res = await addExampleRaid(named);
+  const [room] = await ownRooms();
+  const h = await fetchRaidTrees(room!.key);
+  ok(res === "added unlocked", `a Party name in the text adds it unlocked (${res})`);
+  ok(h.length === 1 && !h[0]!.locked && raidStartCheck(h).tree === null, "its latest tree version is unlocked, so it can't start yet");
+  ok(!room!.anonymized, "a room that arrived unlocked is not marked as checked for names");
+}
+// The room and its tree are one write: a write the Drive Adapter refuses (the first, or a later one) never leaves a room without its tree.
+for (const refused of [1, 2]) {
+  const d = createMemoryDrive({ [ROOMS_PATH]: { version: 1, rooms: [], starter: {} } });
+  let writes = 0;
+  const refuse = <A extends unknown[]>(write: (...a: A) => Promise<DriveResult<unknown>>) => (...a: A) => (++writes === refused ? Promise.resolve({ success: false, error: { status: 500, message: "refused" } }) : write(...a));
+  setDriveAdapter({ ...d, create: refuse(d.create), update: refuse(d.update) });
+  const threw = await addExampleRaid(PARTY).then(() => false, () => true);
+  const saved = JSON.parse(d.files.get(ROOMS_PATH)!);
+  const hasRoom = (saved.rooms ?? []).length > 0;
+  const hasTree = Object.values<unknown[]>(saved.raidTrees ?? {}).some((h) => h.length > 0);
+  ok(hasRoom === hasTree, `refusing write ${refused}: the room and its tree are saved together or not at all (room ${hasRoom}, tree ${hasTree})`);
+  if (refused === 1) ok(threw && !hasRoom, "a refused write rejects and leaves neither the room nor the tree in the library file");
 }
 
 /* ---------- Generated trees ---------- */

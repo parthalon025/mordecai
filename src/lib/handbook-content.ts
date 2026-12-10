@@ -201,7 +201,7 @@ const terms = (): Term[] => [
   { term: "{Matchup}", means: "Private evidence for who could lead, support or stretch into a kind of work. Never a score.", where: "After {bossRoom:a}'s reveal" },
   { term: "{ApproachRound}", means: "Each {crawler} picks the approach most and least like them; the room's choice can drive {raid:a}.", where: "{BossRoom} sessions" },
   { term: "Reference", means: "A second view to compare the room with: a panel or Gestalt's approved draft (Judgment), or other {party:many} (Consensus). Not a correct answer.", where: "The reveal" },
-  { term: "{Raid}", means: "{BossRoom:a} played as a wargame: action, the scenario's reaction, the {party}'s counteraction, a merge and an after-action review.", where: "{Encounters}, {BossRoom:many}" },
+  { term: "{Raid}", means: "{BossRoom:a} played as a wargame: action, the scenario's reaction, the {party}'s counteraction, a merge and an after-action review.", where: "{Encounters} · {Raid:many} tab, and {BossRoom:many}" },
   { term: "Red Cell", means: "A planned option where someone plays the opposition and writes reactions live. Coming in a later release.", where: "Not yet in the app" },
   { term: "Presenting mode", means: "Hides every private section while you share your screen.", where: "Top bar" },
   { term: "Developed cover", means: "{Crawler:many} who completed {quest:a} leading with a strength. Shown beside natural supply; it never changes a gap zone.", where: "Gap map" },

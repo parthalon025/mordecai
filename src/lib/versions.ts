@@ -47,6 +47,24 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.15.0",
+    date: "2026-12-10",
+    name: "A {Raid:many} tab, with an example {raid} to run",
+    summary: "{Encounters} has a {Raid:many} tab that lists your {raid:many} and sets up a session in one click, and the example {raid} arrives ready to run.",
+    items: [
+      {
+        title: "{Raid:many} tab",
+        text: "{Encounters} has a third tab, {Raid:many}, between {BossRoom:many} and the {Battle} kit. It lists the {raid:many} in your library, in the starter pack you chose, with each one's work category, tree state and how many times it has run. It names who will play: the {guild} in view, or the whole {party}. \"Set up the session\" on a row sets up a session with the usual settings for them and opens it. A {raid} that isn't ready yet shows what to fix instead. {Raid:many} stay in {BossRoom:many} too, where you edit them.",
+        to: "/encounters?tab=raids",
+      },
+      {
+        title: "The example {raid}",
+        text: "Until you add it, the {Raid:many} tab offers the example {raid}, \"Outage at a top account\". One click adds it as your own room, checked for names and with its tree locked, so you can run it straight away. Clicking again never adds a second copy, and brings it back if you archived it. If a word in it matches the name of someone in your {party}, it arrives unlocked: check and lock it in the Room library before you run it.",
+        to: "/encounters?tab=raids",
+      },
+    ],
+  },
+  {
     version: "1.14.0",
     date: "2026-12-10",
     name: "Names from Entra ID, and a This week about your {party}",

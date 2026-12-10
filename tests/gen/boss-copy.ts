@@ -136,6 +136,19 @@ ok(
   `1.14.0 items (got ${v1140.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
 );
 ok(!v1140.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.0 wording");
+// 1.15.0: a Raids tab on Encounters, and the example Raid added ready to run in one click (#77).
+const v1150 = RELEASES.find((r) => r.version === "1.15.0");
+ok(
+  v1150?.name === bySkin({ dungeon: "A Raids tab, with an example Raid to run", plain: "A Wargames tab, with an example wargame to run" }) && RELEASES[RELEASES.indexOf(v1150) + 1] === v1140,
+  `release 1.15.0 follows 1.14.0 (got ${v1150?.name})`,
+);
+ok(
+  v1150?.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    bySkin({ dungeon: "Raids tab /encounters?tab=raids; The example Raid /encounters?tab=raids", plain: "Wargames tab /encounters?tab=raids; The example wargame /encounters?tab=raids" }),
+  `1.15.0 items lead to the Raids tab (got ${v1150?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(!!v1150 && /one click/i.test(v1150.items[1]!.text) && /never adds a second/.test(v1150.items[1]!.text) && /check and lock it in the Room library/.test(v1150.items[1]!.text), "1.15.0 says the example takes one click, never adds a second copy, and when to check and lock it");
+ok(!!v1150 && !v1150.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.15.0 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);
@@ -147,10 +160,22 @@ const bossTerms = bySkin({
   plain: ["Work scenario", "Top-3 vote", "Strengths demand", "Gap map", "Role evidence", "Approach vote", "Reference", "Wargame", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Overload risk"],
 });
 for (const t of bossTerms) ok(glossary().some((g) => g.term === t), `glossary: ${t}`);
+const raidEntry = glossary().find((g) => g.term === bySkin({ dungeon: "Raid", plain: "Wargame" }));
+ok(!!raidEntry?.where.includes(bySkin({ dungeon: "Encounters · Raids tab", plain: "Group exercises · Wargames tab" })), `the handbook's Raid entry names the Raids tab (${raidEntry?.where})`);
 ok(ENCOUNTER_TABS.some((t) => t.id === "boss") && ENCOUNTER_TABS.some((t) => t.id === "meeting") && !TACTICS_TABS.some((t) => t.id === "boss" || t.id === "meeting"), "encounters tabs");
 const encounters = bySkin({ dungeon: "Encounters", plain: "Group exercises" });
 ok(FEATURES.some((f) => f.page === encounters), "features entry");
 const rb = rulebookMarkdown();
+// Encounters names its three tabs, each glossed only where the Skin's word isn't the plain one.
+ok(
+  rb.includes(bySkin({ dungeon: "Party exercises: Boss Rooms (scenario voting), Raids (wargames) and the Battle kit (meetings).", plain: "Org exercises: Work scenarios, Wargames and the Meeting kit." })),
+  "the rulebook's Encounters entry names the three tabs",
+);
+ok(rb.includes(bySkin({ dungeon: "\n- Raids (wargames): Every Raid", plain: "\n- Wargames: Every wargame" })), "the rulebook has a line for the Raids tab");
+ok(rb.includes(bySkin({ dungeon: "\n- Battle kit (meetings): Battle (meeting) exercises", plain: "\n- Meeting kit: Meeting exercises" })), "the rulebook's Battle kit line still names the Battle kit");
+ok(!/\bwargames? \(wargames\)/i.test(rb), "the rulebook never reads \"(wargames)\" after the plain word");
+const encountersEntry = rb.slice(rb.indexOf(`### ${encounters} (/encounters)`), rb.indexOf("\n### ", rb.indexOf(`### ${encounters} (/encounters)`) + 1));
+ok(encountersEntry.length > 100 && !/\b(Work scenarios|Meeting kit) \((scenario voting|meetings)\)/.test(encountersEntry), "the Encounters entry glosses no tab whose name is already the plain word");
 ok(["mordecai.raid/1", "mordecai.partyread/1", "mordecai.importerrors/1", "Gestalt never opens boss-sessions.json", "How sure are you?", "long term"].every((x) => rb.includes(x)), "1.6.0 rulebook");
 for (const f of ["boss-rooms.json", "boss-sessions.json", "boss-rooms-totals.json"]) ok(rb.includes(f) && DATA_FILES.some((d) => d.name === f), `rulebook file ${f}`);
 ok(DATA_FILES.find((d) => d.name === "boss-sessions.json")?.gestalt === "never", "sessions never for Gestalt");

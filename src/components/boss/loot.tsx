@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useRoster } from "@/hooks/use-team-data";
-import { useBossChanges, useBossRooms } from "@/hooks/use-boss";
+import { raidTreesKey, useBossChanges, useBossRooms } from "@/hooks/use-boss";
 import { CLAIMS_KEY, LOOT_KEY, useClaims } from "@/hooks/use-loot";
 import { fetchLootRaw, setClaim } from "@/lib/loot";
 import { BOSS_LOOT_KINDS, parseBossLoot, type BossLootBox } from "@/lib/boss-loot";
@@ -43,7 +43,7 @@ export function BossLoot({ onDraft }: { onDraft: (r: Room) => void }) {
     } else if (b.kind === "inject-list" && b.raid) {
       await changes.room.mutateAsync({ ...room, type: "raid" });
       await saveImportedRaid(room.key, treeFromLoot(room, b.raid));
-      void qc.invalidateQueries({ queryKey: ["raid-trees", room.key] });
+      void qc.invalidateQueries({ queryKey: raidTreesKey(room.key) });
       toast.success("Injects attached, unlocked. Edit them, then lock the list.");
     } else if (b.kind === "room-review" && b.review) {
       await changes.room.mutateAsync({ ...room, review: b.review });

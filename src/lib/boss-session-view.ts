@@ -74,6 +74,8 @@ export function raidState(s: Session, sessions: Session[]): RaidState {
 /** Panel votes so far ("2 panel votes"). */
 /** Who a Session ran for: a Guild's name, or the whole Party in the Skin's word (whatever word was saved). */
 export const groupName = (g: Session["group"]) => (g.key ? g.name : labelWord("party"));
+/** Who will play, before a Session is set up: "Contoso account (2)", "the whole party (8)". */
+export const whoPlaysLine = (g: Session["group"]) => (g.key ? `${g.name} (${g.members.length})` : `the whole ${midWord("party")} (${g.members.length})`);
 
 export const panelVotes = (s: Session) => s.loadouts.filter((l) => l.flags.panel).length;
 export const panelVotesText = (n: number) => plural(n, "panel vote");
