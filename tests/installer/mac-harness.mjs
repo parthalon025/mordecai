@@ -382,16 +382,39 @@ function killTree(pid) {
 }
 
 /**
+ * What the entry reads as its standard input, and how the harness types into it. macOS's `script` refuses a standard input that is a
+ * socket ("tcgetattr/ioctl: Operation not supported on socket"), which is what a Node child's pipe is; a named pipe (FIFO) is
+ * accepted, as a file is. Windows has no mkfifo and no `script`: its pipe serves the self-test, which runs no `script`.
+ */
+function openInput(mode) {
+  if (mode === "pipe") return { stdio: "pipe", write: (child, text) => child.stdin.write(text), close: () => {} };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-mac-input-"));
+  const fifo = path.join(dir, "input");
+  execFileSync("mkfifo", [fifo]);
+  // Read and write on one descriptor: the entry gets no end of input while the harness holds it open.
+  const fd = fs.openSync(fifo, fs.constants.O_RDWR);
+  return {
+    stdio: fd,
+    write: (_child, text) => fs.writeSync(fd, text),
+    close: () => {
+      fs.closeSync(fd);
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
  * Starts an entry the way a double-click or the pasted Terminal line does, answers its console questions, and returns what the Manager
  * would have seen. Dialogs are answered by the osascript stand-in (mac-standin.mjs) while it runs; they come back through
  * the harness folder. Console rules: { prompt: <regex source>, send, done?, symptom? }, matched against the end of what the window
  * printed since the last answer. A run with no output and no dialog for `idleSeconds`, or running past `timeoutSeconds`, is killed
  * and ends red, naming where it stood.
  */
-export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSeconds = 120, timeoutSeconds = 600, pty = macPty, harnessDir, say = () => {}, quietMs = 400, unansweredSeconds = 15 }) {
+export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSeconds = 120, timeoutSeconds = 600, pty = macPty, stdin = process.platform === "win32" ? "pipe" : "fifo", harnessDir, say = () => {}, quietMs = 400, unansweredSeconds = 15 }) {
   const [cmd, args] = pty(argv);
   const start = Date.now();
-  const child = spawn(cmd, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const input = openInput(stdin);
+  const child = spawn(cmd, args, { cwd, env, stdio: [input.stdio, "pipe", "pipe"], detached: true });
   const result = { done: false, symptom: null, events: [], transcript: "", exitCode: null, seconds: 0, killed: false };
   const stamp = () => {
     const s = Math.floor((Date.now() - start) / 1000);
@@ -418,7 +441,7 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
     out += d;
     lastOutput = lastActivity = Date.now();
   });
-  child.stdin.on("error", () => {});
+  child.stdin?.on("error", () => {});
   const closed = new Promise((resolve) => child.on("close", (code) => resolve(code)));
   closed.then(() => {
     exited = true;
@@ -456,7 +479,11 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
           if (rule.symptom && !result.symptom) result.symptom = lastLine;
           if (rule.done) result.done = true;
           note(`console: ${lastLine} -> ${JSON.stringify(rule.send)}`);
-          child.stdin.write(rule.send);
+          try {
+            input.write(child, rule.send);
+          } catch {
+            /* the entry has already gone */
+          }
           lastActivity = Date.now();
         } else if (quiet >= unansweredSeconds * 1000 && /(\?|:)\s*$/.test(pending)) {
           if (!result.symptom) result.symptom = `unanswered question in the Terminal: ${lastLine}`;
@@ -481,6 +508,7 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
   };
   await poll();
   result.exitCode = await closed;
+  input.close();
   flush();
   result.transcript = clean();
   result.seconds = Math.round((Date.now() - start) / 1000);
