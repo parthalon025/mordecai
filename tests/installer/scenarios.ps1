@@ -693,7 +693,8 @@ $ResumeAfterUploadStop = @{ Entry = 'package'; Check = 'resume' }
 # (a key ending in -ps or -node adds to that key on that route only).
 function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) {
   foreach ($route in 'ps', 'node') {
-    $phases = foreach ($ph in $Phases) {
+    # Not $phases: PowerShell names are case-blind, so that would overwrite $Phases for the next route.
+    $expanded = foreach ($ph in $Phases) {
       $copy = @{}
       foreach ($k in $ph.Keys) { $copy[$k] = $ph[$k] }
       if ($route -eq 'node') { $copy['PowerShell'] = 'blocked' }
@@ -706,7 +707,7 @@ function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description,
     $To["$Name-$route"] = @{
       Description = "$Description$(if ($route -eq 'node') { ' PowerShell blocked (install-windows.mjs).' } else { ' PowerShell dialogs.' })"
       Expect = 'green'
-      Phases = @($phases)
+      Phases = @($expanded)
     }
   }
 }

@@ -266,6 +266,47 @@ function Save-ToGit([string]$Message) {
   }
 }
 
+# The remote setup uploads to: the one this copy's branch tracks, else origin (the name Microsoft's setup tool gives the remote
+# it links), else none. Never the first in Git's list, which Git sorts by name: a remote the person added could come first.
+function Get-UploadRemote {
+  $remotes = @(& git remote 2>$null | ForEach-Object { "$_".Trim() })
+  $branch = "$(& git symbolic-ref --quiet --short HEAD 2>$null)".Trim()
+  $tracked = if ($branch) { "$(& git config --get "branch.$branch.remote" 2>$null)".Trim() } else { '' }
+  if ($tracked -and $remotes -ccontains $tracked) { return $tracked }
+  if ($remotes -ccontains 'origin') { return 'origin' }
+  return ''
+}
+
+# Setup's upload, one visible git push that sets the upstream. What Git prints on its error stream (Git Credential Manager's lines
+# too) shows on the black window as it comes and is kept in git-error.txt in the setup folder (setup-check.mjs tee-errors, as for
+# the setup tool), so a stop can say why it failed. Git's own console question for a user name is off (GIT_TERMINAL_PROMPT=0): no
+# one can answer it for Microsoft's host, so a sign-in that didn't finish ends in a stop instead of a wait. Credential Manager's
+# sign-in window is not affected. $LASTEXITCODE is Git's.
+$GitErrors = Join-Path $Tools 'git-error.txt'
+function Invoke-Upload([string]$Remote) {
+  $prompt = $env:GIT_TERMINAL_PROMPT
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try {
+    & node $SetupCheck tee-errors $GitErrors git push -u $Remote HEAD
+    $code = $LASTEXITCODE
+  } finally {
+    if ($null -eq $prompt) { Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue } else { $env:GIT_TERMINAL_PROMPT = $prompt }
+  }
+  $global:LASTEXITCODE = $code
+}
+
+# What setup-check.mjs prints for what Git said in git-error.txt: git-retry (whether to upload once more) or upload-stop (the
+# stop's words). Through files, so the text keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
+function Read-GitSaid([string]$Command, [string]$Account = '') {
+  $outFile = [IO.Path]::GetTempFileName()
+  $env:MORDECAI_GIT_SAID = 'node "' + $SetupCheck + '" ' + $Command + $(if ($Account) { ' "' + ($Account -replace '"', '') + '"' } else { '' }) + ' <"' + $GitErrors + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_GIT_SAID%'
+  $said = ([IO.File]::ReadAllText($outFile)).Trim()
+  Remove-Item Env:MORDECAI_GIT_SAID -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+  return $said
+}
+
 function Get-NodeMajor {
   if (-not (Test-Command 'node')) { return 0 }
   $v = (& node --version) 2>$null
@@ -363,7 +404,12 @@ if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
   Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
   Invoke-Ms auth login
   if ($LASTEXITCODE -ne 0) { Stop-Setup "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you." -Said $MsSaid }
+  $authText = Invoke-Ms -Read auth status --json
 }
+# The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
+# (setup-check.mjs account; read once more after a sign-in). Empty when it names none, and the words say which account to use.
+$Account = "$($authText | & node $SetupCheck account)".Trim()
+if ($LASTEXITCODE -ne 0) { $Account = '' }
 
 # ---- 4. Register the app as yours ----
 
@@ -452,13 +498,44 @@ if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issu
 
 Write-Step 'Saving your copy'
 Save-ToGit 'Set up Mordecai'
-$remote = (& git remote | Select-Object -First 1)
+$remote = Get-UploadRemote
 if (-not $remote) { Stop-Setup "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the black window." }
-& git push -q 2>$null
-if ($LASTEXITCODE -ne 0) {
-  & git push -u $remote HEAD
-  if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't upload your copy to Microsoft." }
+# Git may ask for a sign-in of its own here, in Git Credential Manager's small window, which nothing before has mentioned. Said first:
+# a dialog and the black window on a first install, one line on an update (a sign-in Git saved may have expired since).
+$signInAs = if ($Account) { "sign in as $Account" } else { 'sign in with the same work or school account you used at the start' }
+if ($Update) {
+  Write-Host "Git may ask you to sign in again, in a small window named Git Credential Manager: choose ""Sign in with your browser"", $signInAs, and leave the small window open until the browser says the sign-in worked."
+} else {
+  $uploadWords = "Git may ask you to sign in once more, in a small window named Git Credential Manager. If it does, choose ""Sign in with your browser"" and $signInAs. Don't close the small window: come back to the black window when the browser says the sign-in worked."
+  Write-Host "Next, setup uploads your copy to Microsoft. $uploadWords"
+  Show-Info "Next, setup uploads your copy to Microsoft.`r`n`r`n$uploadWords"
 }
+# One more upload, once, when the host refused a sign-in that no closed window came before (a saved sign-in that expired, or a
+# fresh one refused on first use), and once, a few seconds later, when a check on Microsoft's side timed out. Never after the
+# sign-in window was closed: that would only open it again.
+$signInRetried = $false
+$checkRetried = $false
+while ($true) {
+  Invoke-Upload $remote
+  if ($LASTEXITCODE -eq 0) { break }
+  $retry = Read-GitSaid 'git-retry'
+  if ($retry -eq 'sign-in' -and -not $signInRetried) {
+    $signInRetried = $true
+    Write-Host 'Microsoft refused the sign-in Git used (a saved sign-in may have expired), so setup tries the upload once more.'
+    continue
+  }
+  if ($retry -eq 'check-timeout' -and -not $checkRetried) {
+    $checkRetried = $true
+    Write-Host "A check on Microsoft's side timed out, so setup tries the upload once more in a few seconds."
+    Start-Sleep -Seconds 10
+    continue
+  }
+  $uploadStop = Read-GitSaid 'upload-stop' $Account
+  Remove-Item -LiteralPath $GitErrors -Force -ErrorAction SilentlyContinue
+  if (-not $uploadStop) { $uploadStop = "Couldn't upload your copy to Microsoft." }
+  Stop-Setup $uploadStop
+}
+Remove-Item -LiteralPath $GitErrors -Force -ErrorAction SilentlyContinue
 
 Write-Step 'Publishing'
 Invoke-Ms app deploy

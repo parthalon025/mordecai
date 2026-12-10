@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { errorLine, gestaltNamed, prepareSdk, prepareTool, signedOut, withoutColour } from "./setup-check.mjs";
+import { activeAccount, errorLine, gestaltNamed, gitSaid, prepareSdk, prepareTool, signedOut, uploadStop, withoutColour } from "./setup-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, "..", "..");
@@ -114,6 +114,35 @@ const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 const git = (args, mode) => run("git", args, mode);
 const npm = (args, mode) => run("npm", args, mode);
+
+/**
+ * Setup's upload, one visible git push that sets the upstream: { ok, said }, where said is what Git printed on its error stream.
+ * That stream (Git Credential Manager's lines too) shows on this window as it comes and is kept in git-error.txt in the setup
+ * folder (setup-check.mjs tee-errors, as for the setup tool), so a stop can say why it failed. Git's own console question for a
+ * user name is off (GIT_TERMINAL_PROMPT=0): no one can answer it for Microsoft's host, so a sign-in that didn't finish ends in a
+ * stop instead of a wait. Credential Manager's sign-in window is not affected.
+ */
+function upload(remote) {
+  const errorsFile = path.join(tools, "git-error.txt");
+  const result = spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, "git", "push", "-u", remote, "HEAD"], {
+    stdio: "inherit",
+    env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+  });
+  const said = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
+  fs.rmSync(errorsFile, { force: true });
+  return { ok: result.status === 0, said };
+}
+
+// The remote setup uploads to: the one this copy's branch tracks, else origin (the name Microsoft's setup tool gives the remote it
+// links), else none. Never the first in Git's list, which Git sorts by name: a remote the person added could come first.
+function uploadRemote() {
+  const lines = (result) => (result.ok ? result.out.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : []);
+  const remotes = lines(git(["remote"], "capture"));
+  const [branchName] = lines(git(["symbolic-ref", "--quiet", "--short", "HEAD"], "capture"));
+  const [tracked] = branchName ? lines(git(["config", "--get", `branch.${branchName}.remote`], "capture")) : [];
+  if (tracked && remotes.includes(tracked)) return tracked;
+  return remotes.includes("origin") ? "origin" : "";
+}
 
 // ---- Questions, in this window ----
 
@@ -243,7 +272,7 @@ if ((env.MORDECAI_GESTALT ?? "").trim()) {
 step("Signing in to Microsoft 365");
 // Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
 // in its --json text (signedOut reads it). A tool that exits 1 when signed out still counts as signed out.
-const authStatus = ms.read("auth", "status", "--json");
+let authStatus = ms.read("auth", "status", "--json");
 if (!authStatus.ok || signedOut(authStatus.out)) {
   pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
   const login = ms("auth", "login");
@@ -253,7 +282,11 @@ if (!authStatus.ok || signedOut(authStatus.out)) {
       { said: login.said },
     );
   }
+  authStatus = ms.read("auth", "status", "--json");
 }
+// The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
+// (read once more after a sign-in). Empty when it names none, and the words say which account to use.
+const account = activeAccount(authStatus.out);
 
 // ---- 4. Register the app as yours ----
 
@@ -376,12 +409,43 @@ if (!npm(["run", "build"]).ok) {
 
 step("Saving your copy");
 commitAll("Set up Mordecai");
-const remote = git(["remote"], "capture").out.split(/\r?\n/)[0].trim();
+const remote = uploadRemote();
 if (!remote) {
   stopSetup("Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in this window.");
 }
-if (!git(["push", "-q"], "quiet").ok && !git(["push", "-u", remote, "HEAD"]).ok) {
-  stopSetup("Couldn't upload your copy to Microsoft.");
+// Git may ask for a sign-in of its own here, in Git Credential Manager's small window, which nothing before has mentioned. Said
+// first: on a first install before the upload starts (Enter goes on), one line on an update (a sign-in Git saved may have expired).
+const signInAs = account ? `sign in as ${account}` : "sign in with the same work or school account you used at the start";
+if (isUpdate) {
+  console.log(
+    `Git may ask you to sign in again, in a small window named Git Credential Manager: choose "Sign in with your browser", ${signInAs}, and leave the small window open until the browser says the sign-in worked.`,
+  );
+} else {
+  pressEnter(
+    "Next, setup uploads your copy to Microsoft.\n" +
+      `Git may ask you to sign in once more, in a small window named Git Credential Manager. If it does, choose "Sign in with your browser" and ${signInAs}. ` +
+      "Don't close the small window: come back to this window when the browser says the sign-in worked.",
+  );
+}
+// One more upload, once, when the host refused a sign-in that no closed window came before (a saved sign-in that expired, or a
+// fresh one refused on first use), and once, a few seconds later, when a check on Microsoft's side timed out. Never after the
+// sign-in window was closed: that would only open it again.
+const retried = new Set();
+for (;;) {
+  const pushed = upload(remote);
+  if (pushed.ok) break;
+  const { retry } = gitSaid(pushed.said);
+  if (retry && !retried.has(retry)) {
+    retried.add(retry);
+    if (retry === "sign-in") {
+      console.log("Microsoft refused the sign-in Git used (a saved sign-in may have expired), so setup tries the upload once more.");
+    } else {
+      console.log("A check on Microsoft's side timed out, so setup tries the upload once more in a few seconds.");
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+    }
+    continue;
+  }
+  stopSetup(uploadStop(pushed.said, account));
 }
 
 step("Publishing");
