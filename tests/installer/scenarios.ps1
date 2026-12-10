@@ -22,6 +22,7 @@
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up before 1.13.2
 #               lacks: the update brings in the release's empty one)
+#   NoMsCalls   ms verbs this run must never have reached (['app deploy']: a stop before publishing), as the log names them
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
 # A scenario with RealBuild = $true always runs the real npm install and vite build (as with -RealBuild).
@@ -154,6 +155,17 @@ $ForgetGestaltAnswer = {
   param($Sandbox, $AppDir)
   Remove-Item -LiteralPath (Join-Path $Sandbox.Setup 'gestalt') -Force
 }
+# A folder Git already started, with the lock file a crashed or still-running Git leaves: the next `git add` fails,
+# naming .git/index.lock. (The installer then skips its own `git init`.)
+$GitIndexLocked = {
+  param($Sandbox, $AppDir)
+  & git -C $AppDir init -q -b main
+  if ($LASTEXITCODE -ne 0) { throw "git init failed in $AppDir" }
+  [IO.File]::WriteAllText((Join-Path $AppDir '.git\index.lock'), '')
+}
+# What a person must be told when Git can't save their copy: that, and the file Git names; never the upload's words.
+$CouldntSaveWords = @("Couldn't save your copy[^\n]*index\.lock")
+$NotTheUploadWords = @("Couldn't upload your copy")
 # The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
 $PicksUpWhereItStopped = @('picks up where it stopped')
 
@@ -414,6 +426,16 @@ $PicksUpWhereItStopped = @('picks up where it stopped')
     Expect = 'green'
     Phases = @(@{ Entry = 'get-mordecai'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop },
       @{ Entry = 'get-mordecai'; Before = $SetupAsFromRegistry; Saw = $FirstInstallWordsPs; NotSaw = @($NoUpdateWords) + @('Converted \d+ files?'); Check = 'resume' })
+  }
+  'git-add-fails' = @{
+    Description = 'fresh-ps where Git can''t write its index (a leftover .git/index.lock): stops saying it couldn''t save the copy and which file, not that the upload failed, and never gets as far as publishing.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = @('app deploy') })
+  }
+  'git-add-fails-node' = @{
+    Description = 'git-add-fails where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = @('app deploy') })
   }
   'policy-remotesigned-get' = @{
     Description = 'Get-Mordecai.cmd where Group Policy sets RemoteSigned: its own download carries no internet mark, so it runs.'

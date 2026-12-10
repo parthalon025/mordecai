@@ -4,6 +4,10 @@
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 
+# Agent tooling for working on the repository, not part of the app: left out of git archive (the release zip, and the zip
+# the installers' harness builds), so a person's copy of Mordecai doesn't carry it.
+.claude export-ignore
+
 *.png binary
 *.pdf binary
 

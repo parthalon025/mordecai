@@ -179,6 +179,29 @@ function Get-NpmTrouble([string]$what) {
   return "Couldn't download $what. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in the black window say what went wrong."
 }
 
+# Runs git add -A and, when something changed, git commit, and stops with plain words when either fails (git's own
+# first line says which file it couldn't write, as with a leftover .git/index.lock). Nothing may go on to the upload or
+# the publish after a failed save.
+function Save-ToGit([string]$Message) {
+  # "$_" keeps only the message of a line git wrote to stderr (Windows PowerShell 5.1 would wrap it in an error record).
+  $out = (& git add -A 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  $exit = $LASTEXITCODE
+  if ($exit -eq 0) {
+    if ($out.Trim()) { Write-Host $out.TrimEnd() }   # git's warnings, as before
+    & git diff --cached --quiet 2>$null
+    if ($LASTEXITCODE -ne 0) {
+      $out = (& git commit -q --no-verify -m $Message 2>&1 | ForEach-Object { "$_" }) -join "`n"
+      $exit = $LASTEXITCODE
+    }
+  }
+  if ($exit -ne 0) {
+    Write-Host $out
+    $said = ($out -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 1)
+    $detail = if ($said) { " Git said: $($said.Trim())" } else { '' }
+    Stop-Setup "Couldn't save your copy. Close any other program that has the Mordecai folder open.$detail"
+  }
+}
+
 function Get-NodeMajor {
   if (-not (Test-Command 'node')) { return 0 }
   $v = (& node --version) 2>$null
@@ -280,9 +303,7 @@ if (-not (& git config user.email)) {
   & git config user.name 'Mordecai setup'
   & git config user.email 'mordecai-setup@users.noreply.localhost'
 }
-& git add -A
-& git diff --cached --quiet
-if ($LASTEXITCODE -ne 0) { & git commit -q --no-verify -m 'Mordecai as downloaded' }
+Save-ToGit 'Mordecai as downloaded'
 
 if (-not (Test-Path 'ms.config.json')) {
   $name = Read-Answer 'What should the app be called? People see this name when they open it.' 'Mordecai'
@@ -351,9 +372,7 @@ if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble 'the parts the app is buil
 if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 
 Write-Step 'Saving your copy'
-& git add -A
-& git diff --cached --quiet
-if ($LASTEXITCODE -ne 0) { & git commit -q --no-verify -m 'Set up Mordecai' }
+Save-ToGit 'Set up Mordecai'
 $remote = (& git remote | Select-Object -First 1)
 if (-not $remote) { Stop-Setup "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 & git push -q 2>$null

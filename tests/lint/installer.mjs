@@ -450,6 +450,26 @@ for (const rel of ["scripts/install/install-windows.ps1", "scripts/install/insta
   if (/Office 365 Users and Microsoft Copilot Studio/.test(text)) failures.push(`${rel}: the welcome lists Microsoft Copilot Studio among the connectors every copy needs; it is optional.`);
 }
 
+// ---- Seventh rule: a failed save stops the install, and the agent tooling stays out of the release ----
+
+// Each installer saves to Git in one place (Save-ToGit, commitAll, save_to_git), which tests the exit code of git add and
+// git commit and stops with "Couldn't save your copy". A second, unchecked git add would let a lock file or a full disk
+// fall through to the upload, which then blames Microsoft (tests/installer: git-add-fails).
+for (const [rel, add, saved] of [
+  ["scripts/install/install-windows.ps1", /&\s+git add\b/g, /Couldn't save your copy/],
+  ["scripts/install/install-windows.mjs", /git\(\["add"/g, /Couldn't save your copy/],
+  ["scripts/install/install-mac.sh", /^\s*(?!#).*\bgit add\b/gm, /Couldn't save your copy/],
+]) {
+  const text = fs.readFileSync(path.join(APP, rel), "utf8");
+  if ((text.match(add) ?? []).length !== 1 || !saved.test(text)) {
+    failures.push(`${rel}: git add must run once, inside the save helper that stops with "Couldn't save your copy" when it or git commit fails.`);
+  }
+}
+// .claude holds the agent skills for working on this repository; the release zip (git archive) must not carry it.
+if (!/^\.claude\s+export-ignore\s*$/m.test(fs.readFileSync(path.join(APP, ".gitattributes"), "utf8"))) {
+  failures.push(".gitattributes: '.claude export-ignore' is missing, so the release zip (git archive) would carry the agent tooling.");
+}
+
 // ---- The task name seam: nothing the harness runs may touch the real weekly task ----
 
 // The index of the first line matching `re` in a file's non-comment lines, or -1.

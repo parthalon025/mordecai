@@ -109,6 +109,21 @@ npm_trouble() {
   fi
 }
 
+# save_to_git "message": git add -A and, when something changed, git commit. A failed add or commit stops here, in plain
+# words with the first line git said (which names the file it couldn't write, as with a leftover .git/index.lock):
+# nothing goes on to the upload or the publish.
+save_to_git() {
+  local out said
+  if out="$(git add -A 2>&1)"; then
+    [ -z "$out" ] || printf '%s\n' "$out"   # git's warnings
+    git diff --cached --quiet && return 0
+    out="$(git commit -q --no-verify -m "$1" 2>&1)" && return 0
+  fi
+  printf '%s\n' "$out"
+  said="$(printf '%s\n' "$out" | awk 'NF { print; exit }')"
+  stop "Couldn't save your copy. Close any other program that has the Mordecai folder open.${said:+ Git said: $said}"
+}
+
 # ---- 1. Welcome ----
 
 if [ "$UPDATE" = yes ]; then
@@ -194,7 +209,7 @@ if [ -z "$(git config user.email)" ]; then
   git config user.name "Mordecai setup"
   git config user.email "mordecai-setup@users.noreply.localhost"
 fi
-git add -A && { git diff --cached --quiet || git commit -q --no-verify -m "Mordecai as downloaded"; }
+save_to_git "Mordecai as downloaded"
 
 if [ ! -f ms.config.json ]; then
   NAME="$(ask "What should the app be called? People see this name when they open it." "Mordecai")" || cancelled
@@ -268,7 +283,7 @@ npm install --no-fund --no-audit || stop "$(npm_trouble "the parts the app is bu
 npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 
 step "Saving your copy"
-git add -A && { git diff --cached --quiet || git commit -q --no-verify -m "Set up Mordecai"; }
+save_to_git "Set up Mordecai"
 [ -n "$(git remote)" ] || stop "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 git push -q 2>/dev/null || git push -u "$(git remote | head -1)" HEAD || stop "Couldn't upload your copy to Microsoft."
 

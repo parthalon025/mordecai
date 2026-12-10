@@ -183,6 +183,9 @@ try {
     $shown = "$($r.Events -join "`n")`n$($r.Transcript)"
     $seen = @(@($ph.Saw | Where-Object { $_ } | Where-Object { $shown -notmatch $_ } | ForEach-Object { "the person was never shown: $_" }) +
       @($ph.NotSaw | Where-Object { $_ } | Where-Object { $shown -match $_ } | ForEach-Object { "the person was shown: $([regex]::Match($shown, $_).Value.Trim())" }))
+    # NoMsCalls: ms verbs this run must never have reached (a run that stops before publishing makes no deploy call).
+    $seen = @($seen) + @($ph.NoMsCalls | Where-Object { $_ } | Where-Object { $verb = $_; @($calls | Where-Object { (Get-MsVerb $_) -eq $verb }).Count } |
+      ForEach-Object { "ms was asked to '$_', which this run must never reach" })
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $path = if ($blocked) { 'node' } else { 'ps' }
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }

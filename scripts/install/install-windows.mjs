@@ -201,9 +201,21 @@ if (!git(["config", "user.email"], "capture").out.trim()) {
   git(["config", "user.name", "Mordecai setup"]);
   git(["config", "user.email", "mordecai-setup@users.noreply.localhost"]);
 }
+// Saves everything in the folder to Git. A failed add or commit stops here, in plain words with the first line git said
+// (which names the file it couldn't write, as with a leftover .git/index.lock): nothing goes on to the upload or the publish.
 function commitAll(message) {
-  git(["add", "-A"]);
-  if (!git(["diff", "--cached", "--quiet"], "quiet").ok) git(["commit", "-q", "--no-verify", "-m", message]);
+  let result = git(["add", "-A"], "capture");
+  if (result.ok) {
+    if (result.out.trim()) console.log(result.out.trimEnd()); // git's warnings
+    if (!git(["diff", "--cached", "--quiet"], "quiet").ok) result = git(["commit", "-q", "--no-verify", "-m", message], "capture");
+  }
+  if (!result.ok) {
+    console.log(result.out.trimEnd());
+    const said = result.out.split(/\r?\n/).find((line) => line.trim());
+    stopSetup(
+      `Couldn't save your copy. Close any other program that has the Mordecai folder open.${said ? ` Git said: ${said.trim()}` : ""}`,
+    );
+  }
 }
 commitAll("Mordecai as downloaded");
 
