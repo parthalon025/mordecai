@@ -515,7 +515,8 @@ const argAfter = (args, flag) => args[args.indexOf(flag) + 1];
 {
   const fc = fakeClaude([{ stdout: cli(OK) }]);
   const gh = fakeGh();
-  await sonnet({ fc, gh, real: true, env: { CLAUDE_CODE_SESSION_ID: "leak-1", CLAUDE_CODE_CHILD_NOTES_DIR: "C:/notes", CLAUDECODE: "1", CLAUDE_CODE_OAUTH_TOKEN: "keep-me", CLAUDE_CONFIG_DIR: "C:/cfg", REVIEW_MAX_TOKENS: "5000" } });
+  // PATH is given here as main gets it from process.env: on Linux a child started without one has none, on Windows it may.
+  await sonnet({ fc, gh, real: true, env: { PATH: process.env.PATH || "/usr/bin", CLAUDE_CODE_SESSION_ID: "leak-1", CLAUDE_CODE_CHILD_NOTES_DIR: "C:/notes", CLAUDECODE: "1", CLAUDE_CODE_OAUTH_TOKEN: "keep-me", CLAUDE_CONFIG_DIR: "C:/cfg", REVIEW_MAX_TOKENS: "5000" } });
   const e = fc.calls()[0].env;
   check("the CLI does not inherit the calling Claude Code session's variables", e.CLAUDE_CODE_SESSION_ID === undefined && e.CLAUDE_CODE_CHILD_NOTES_DIR === undefined && e.CLAUDECODE === undefined);
   check("it keeps the sign-in settings (config folder, token) and gets the answer's token limit", e.CLAUDE_CONFIG_DIR === "C:/cfg" && e.CLAUDE_CODE_OAUTH_TOKEN === "keep-me" && e.CLAUDE_CODE_MAX_OUTPUT_TOKENS === "5000" && !!e.PATH);
