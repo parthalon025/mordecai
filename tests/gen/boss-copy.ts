@@ -204,18 +204,27 @@ ok(
   `1.14.5's second item: other Crawlers' why lines keep their words with "[person]" (got ${v1145.items[1]!.text})`,
 );
 ok(!v1145.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.5 wording");
-// 1.15.1: on a computer whose PowerShell runs only signed scripts (#143), setup finishes in the black window instead of stopping
-// at PowerShell's refusal. The note says where in a Manager's words (never the policy's name), what is the same and what isn't
-// set up there, and tells whoever was stopped to get the newest copy and double-click again.
+// 1.15.1 (#148, #97 item 5): Remove finds a leaver's name anywhere in a Loot box's words, not only in who it is about (ADR 0013). The
+// note says what stayed before (a box for the whole Party or a room that named them in its words), what goes now, that Clear leftovers
+// does the same, and that a first name a Crawler who stays also has is not enough.
 const v1151 = RELEASES.find((r) => r.version === "1.15.1")!;
 ok(!!v1151 && RELEASES[RELEASES.indexOf(v1151) + 1] === v1150, `release 1.15.1 follows 1.15.0 (got ${RELEASES[RELEASES.indexOf(v1151) + 1]?.version})`);
-ok(v1151?.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Set up where only signed scripts run /handbook", `1.15.1 items (got ${v1151?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
-ok(/runs only signed PowerShell scripts/.test(v1151?.summary ?? "") && /finishes in the black window/.test(v1151?.summary ?? ""), "1.15.1's summary says where setup stopped and how it finishes now, in plain words");
+ok(v1151?.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Remove deletes loot boxes that name them in their words /people", plain: "Remove deletes Gestalt's suggestions that name them in their words /people" }), `1.15.1 items (got ${v1151?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/for the whole/.test(v1151?.items[0]?.text ?? "") && /or for a room/.test(v1151?.items[0]?.text ?? "") && /Clear leftovers does the same/.test(v1151?.items[0]?.text ?? ""), "1.15.1 says what stayed before and that Clear leftovers does the same");
+ok(/first name that another \w+ who stays also has is not enough; the full name is/.test(v1151?.items[0]?.text ?? ""), "1.15.1 says a shared first name is not enough");
+ok(!(v1151?.items ?? []).some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test((v1151?.name ?? "") + (v1151?.summary ?? "")), "1.15.1 wording");
+// 1.15.2: on a computer whose PowerShell runs only signed scripts (#143), setup finishes in the black window instead of stopping
+// at PowerShell's refusal. The note says where in a Manager's words (never the policy's name), what is the same and what isn't
+// set up there, and tells whoever was stopped to get the newest copy and double-click again.
+const v1152 = RELEASES.find((r) => r.version === "1.15.2")!;
+ok(!!v1152 && RELEASES[RELEASES.indexOf(v1152) + 1] === v1151, `release 1.15.2 follows 1.15.1 (got ${RELEASES[RELEASES.indexOf(v1152) + 1]?.version})`);
+ok(v1152?.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Set up where only signed scripts run /handbook", `1.15.2 items (got ${v1152?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/runs only signed PowerShell scripts/.test(v1152?.summary ?? "") && /finishes in the black window/.test(v1152?.summary ?? ""), "1.15.2's summary says where setup stopped and how it finishes now, in plain words");
 ok(
-  /same questions/.test(v1151?.items[0]!.text ?? "") && /weekly check for new versions isn't set up/.test(v1151?.items[0]!.text ?? "") && /double-click it again/.test(v1151?.items[0]!.text ?? ""),
-  "1.15.1 says the questions are the same, the weekly check isn't set up there, and a stopped install finishes when run again",
+  /same questions/.test(v1152?.items[0]!.text ?? "") && /weekly check for new versions isn't set up/.test(v1152?.items[0]!.text ?? "") && /double-click it again/.test(v1152?.items[0]!.text ?? ""),
+  "1.15.2 says the questions are the same, the weekly check isn't set up there, and a stopped install finishes when run again",
 );
-ok(!!v1151 && !v1151.items.some((i) => /\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(v1151.name + v1151.summary), "1.15.1 wording");
+ok(!!v1152 && !v1152.items.some((i) => /\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(v1152.name + v1152.summary), "1.15.2 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

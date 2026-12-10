@@ -196,6 +196,92 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   const third = await runRemoval(OLA);
   ok(third.done && third.results.length === 0 && third.plan.files.length === 0, `${file} fails: a third Remove has nothing to do`);
 }
+/* ---------- Loot boxes that name the leaver in their words, under any field name (#148, ADR 0013) ---------- */
+{
+  const d = await seed();
+  // Gestalt's words arrive under several field names; a Boss Room box carries its words in a payload. Each box below names Ola in one place only.
+  const boxes = [
+    { id: "w-detail", kind: "insight", detail: "Ola Nord stepped up on the kickoff" },
+    { id: "w-headline", kind: "insight", text: "A good week", headline: "Ola Nord led the demo" },
+    { id: "w-first", kind: "tactic", title: "Pair for the demo", text: "Ola asked for a pairing" },
+    { id: "w-boss", kind: "room-draft", room: "r1", title: "A room", payload: { happening: "Ola Nord leaves mid-launch", approaches: [{ text: "Ask", domain: "Executing" }] } },
+    { id: "w-about", kind: "insight", about: ["OLA  nord"], text: "A good week" },
+    { id: "w-deep", kind: "insight", text: "Fine", extra: { notes: ["nothing", { who: "ola nord" }] } },
+    { id: "k-party", kind: "insight", text: "Everyone shipped on time", about: [] },
+    { id: "k-jose", kind: "insight", text: "José García coached well", about: ["José García"] },
+    { id: "k-ama", kind: "insight", detail: "Ama asked twice; Ama Mensah decides", headline: "Ama's call" },
+    { id: "k-word", kind: "insight", text: "Nola Nordic and Olaf, a hold-over", title: "Words that only contain a name" },
+    { id: "k-boss", kind: "room-draft", room: "r2", title: "Another room", payload: { happening: "A customer escalates", approaches: [{ text: "Ask", domain: "Executing" }] } },
+  ];
+  const ids = (text: string) => JSON.parse(text).boxes.map((b: { id: string }) => b.id).join();
+  const file = { schemaVersion: 1, note: "kept as written", boxes };
+  d.files.set(LOOT_PATH, JSON.stringify(file));
+  const plan = await planRemoval(OLA);
+  ok(plan.counts.lootBoxes === 6, `Remove counts a box that names them only in detail, headline, a Boss Room payload, a first name, about or deep inside: ${plan.counts.lootBoxes}`);
+  ok(plan.files.includes("loot"), `the loot file has something to change: ${plan.files}`);
+  const run = await runRemoval(OLA);
+  ok(run.done && run.results.find((r) => r.file === "loot")?.counts.lootBoxes === 6, `the removal takes the six it counted: ${JSON.stringify(run.results)}`);
+  const after = d.files.get(LOOT_PATH)!;
+  ok(ids(after) === "k-party,k-jose,k-ama,k-word,k-boss", `a box naming no leaver stays: ${ids(after)}`);
+  ok(JSON.stringify(JSON.parse(after)) === JSON.stringify({ ...file, boxes: boxes.filter((b) => b.id.startsWith("k-")) }), "every other field and box of the file is kept as written");
+  ok((await planRemoval(OLA)).counts.lootBoxes === 0, "counting again finds nothing");
+}
+{
+  // The same words under another list key, one Gestalt has used: counted and removed, the rest of the file as written.
+  const d = await seed();
+  d.files.set(LOOT_PATH, JSON.stringify({ suggestions: [{ id: "a", detail: "Ola Nord shone" }, { id: "b", text: "Everyone shone" }], version: 2 }));
+  ok((await planRemoval(OLA)).counts.lootBoxes === 1, "a box naming them in its words is counted under another list key");
+  await runRemoval(OLA);
+  ok(d.files.get(LOOT_PATH) !== undefined && JSON.stringify(JSON.parse(d.files.get(LOOT_PATH)!)) === JSON.stringify({ suggestions: [{ id: "b", text: "Everyone shone" }], version: 2 }), `and removed, the rest as written: ${d.files.get(LOOT_PATH)}`);
+}
+{
+  // A Crawler who stays and shares a first name with the leaver keeps their boxes; the leaver's full name still goes (the Session rule).
+  const d = await seed();
+  await partyWrites.upsertProfile({ name: "Ola Berg", themes, dominant: [], consentDate: "2026-10-01" });
+  d.files.set(LOOT_PATH, JSON.stringify({ boxes: [{ id: "a", text: "Ola asked for help" }, { id: "b", text: "Ola Berg and Ola Nord paired" }, { id: "c", text: "Ola Berg ran the demo" }] }));
+  const run = await runRemoval(OLA);
+  ok(run.done && JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "a,c", `a first name a Crawler who stays also has is not enough; the full name is: ${d.files.get(LOOT_PATH)}`);
+}
+{
+  // A leaver whose first name is a theme name ("Harmony") does not take boxes that only list that theme: themes, ids, kinds and dates hold no names.
+  const d = await seed();
+  d.files.set(LOOT_PATH, JSON.stringify({ boxes: [
+    { id: "Harmony", kind: "synergy", created: "2026-10-01", about: ["Ama Mensah"], themes: ["Harmony", "Includer"], rarity: "Harmony", text: "Pair them on onboarding" },
+    { id: "g", kind: "insight", text: "Harmony Ross ran the demo" },
+  ] }));
+  const who = { names: ["Harmony Ross"] };
+  ok((await planRemoval(who)).counts.lootBoxes === 1, `a box that only lists the theme is not counted: ${(await planRemoval(who)).counts.lootBoxes}`);
+  await runRemoval(who);
+  ok(JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "Harmony", "the box that lists the theme stays; the one whose text names them goes");
+}
+{
+  // A failed write to Gestalt's file is named, and a second Remove finishes it.
+  const d = await seed();
+  d.files.set(LOOT_PATH, JSON.stringify({ boxes: [{ id: "a", headline: "Ola Nord" }, { id: "b", text: "Everyone" }] }));
+  await refuseWrites(d, LOOT_PATH);
+  const q = quiet();
+  const run = await runRemoval(OLA);
+  q.restore();
+  ok(!run.done && run.results.filter((r) => !r.ok && !r.held).map((r) => r.file).join() === "loot", `the loot file is named: ${JSON.stringify(run.results)}`);
+  setDriveAdapter(d);
+  ok((await runRemoval(OLA)).done && JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "b", "a second run finishes it");
+}
+{
+  // Clear leftovers runs the same remover for each stray name it gathers; free text never adds a stray name.
+  const d = await seed();
+  d.files.set(LOOT_PATH, JSON.stringify({ boxes: [
+    { id: "s1", about: ["Pat Quill"], text: "About a leaver" },
+    { id: "s2", detail: "Pat Quill left; Pat Quill's work stays", about: [] },
+    { id: "s3", detail: "Nova Reed wrote this", about: [] },
+    { id: "s4", text: "Everyone" },
+  ] }));
+  const plan = await planLeftovers();
+  ok(plan.who.names.join() === "Pat Quill", `only the about names are stray: ${plan.who.names}`);
+  ok(plan.counts.lootBoxes === 2, `both boxes that name the stray name, in about or in words, are counted: ${plan.counts.lootBoxes}`);
+  await runLeftovers();
+  ok(JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "s3,s4", "and cleared; a name found only in free text is no stray name");
+}
+
 {
   // A file that can't be read: nothing is deleted, and the run says so by throwing before any write.
   const d = await seed();

@@ -47,7 +47,7 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
-    version: "1.15.1",
+    version: "1.15.2",
     date: "2026-12-10",
     name: "Setup finishes where only signed scripts run",
     summary: "On a computer that runs only signed PowerShell scripts, setup no longer stops before it starts: it finishes in the black window.",
@@ -56,6 +56,19 @@ const RELEASE_TEXT: Release[] = [
         title: "Set up where only signed scripts run",
         text: "Some companies let PowerShell run only signed scripts, or only signed ones among the files you download. On those computers, double-clicking the installer showed PowerShell's refusal in a black window and stopped before setup began. Setup now notices, says so in one line, and finishes in that window: it asks the same questions there instead of in pop-ups, and leaves the Update and Uninstall icons as before. Only the weekly check for new versions isn't set up, because it needs PowerShell scripts; update with the icon instead. If setup stopped this way before, download {product} or the one-file installer again from the install guide and double-click it again.",
         to: "/handbook",
+      },
+    ],
+  },
+  {
+    version: "1.15.1",
+    date: "2026-12-10",
+    name: "Remove finds their name anywhere in {lootBox:many}",
+    summary: "When you remove {crawler:a}, {product} now deletes every {lootBox} that names them anywhere in its words, not only the ones about them.",
+    items: [
+      {
+        title: "Remove deletes {lootBox:many} that name them in their words",
+        text: "Before, Remove took out only the {lootBox:many} marked as about {crawler:a}. A {lootBox} for the whole {party}, or for a room, that named them in its title or its text stayed in the file Gestalt reads. Now Remove counts and deletes every {lootBox} whose words name them, whatever field Gestalt put the words in, and Clear leftovers does the same for someone who left earlier. A first name that another {crawler} who stays also has is not enough; the full name is. The rest of the file stays as it was.",
+        to: "/people",
       },
     ],
   },
