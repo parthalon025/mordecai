@@ -1,9 +1,12 @@
 export const covers = [
   "src/lib/loot-claim.ts",
   "src/lib/loot.ts",
+  "src/lib/loot-reader.ts",
+  "src/lib/boss-loot.ts",
   "src/lib/loot-announcer.ts",
   "src/hooks/use-loot.ts",
   "src/components/strengths/loot-card.tsx",
+  "src/components/boss/loot.tsx",
   "src/lib/duels.ts",
 ];
 
@@ -88,6 +91,16 @@ await step("Loot boxes from Gestalt: rarity, toss and undo, keep, alliance, duel
   await settled(page);
   check(!(await app.locator("section#loot p.font-mono").count()) && (await app.locator("section#loot").getByText("Give Elena the first draft of the strategy", { exact: true }).isVisible()), "Dungeon extras off: plain wording, same loot");
   await app.getByRole("switch", { name: "Dungeon extras" }).click();
+  await ctx.close();
+});
+
+await step("Loot boxes for rooms from Gestalt are listed in the Boss Rooms library", async () => {
+  // The room view takes its boxes from the same reader as the Party's card: the box for a room that the card does not count as left out shows here.
+  const { app, ctx } = await open("?boss=1&loot=1&route=" + encodeURIComponent("encounters?tab=boss#boss-library"), { gestalt: true });
+  const ROOMS = app.locator("section[aria-labelledby=boss-loot]");
+  await ROOMS.getByText(/Review of the outage room/).waitFor({ timeout: 45000 });
+  check(/Room review:\s*Review of the outage room · passes/.test(await ROOMS.innerText()), "a Gestalt box for a room is listed in the Boss Rooms library");
+  check(!(await ROOMS.getByText("Bold party insight").count()), "the Party's boxes are not listed there");
   await ctx.close();
 });
 }

@@ -10,7 +10,7 @@ import { chooseApproach, newSession, startCounter } from "@/lib/boss-session";
 import { blankRoom } from "@/lib/boss-room";
 import { ALL_THEMES } from "@/lib/boss-engine";
 import { DOMAINS, type Domain } from "@/lib/roster";
-import type { CountedLoadout, Room, Session } from "@/lib/boss-types";
+import type { ApproachId, CountedLoadout, Room, Session } from "@/lib/boss-types";
 import { labelWord } from "@/lib/skin";
 import { duelNextVignette, medianHalfUp, nextTarget, partyHistory, partyRead, scrubNames } from "@/lib/party-read";
 
@@ -25,20 +25,21 @@ const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
 const locked: RaidTree = lockTree(importRaid(JSON.stringify(OWNER_RAID)).tree!, []).tree!;
 const raidRoom = (title = "Outage at a top account"): Room => ({ ...blankRoom(), key: "room-x", type: "raid", title, pressures: ["time", "conflict"] });
 
-interface PlayOpts { voters: number; names?: string[]; why?: string; date?: string; groupKey?: string; room?: Room; next?: boolean; sure?: boolean; picks?: () => [string, string, string] }
-/** A played Raid: action (approach B) → counter-1 (option B) → counter-2, each with vote 1 and vote 2. */
+interface PlayOpts { voters: number; names?: string[]; why?: string; date?: string; groupKey?: string; room?: Room; next?: boolean; sure?: boolean; picks?: () => [string, string, string]; noAnswers?: boolean }
+/** A played Raid: action (approach B) → counter-1 (option B) → counter-2, each with vote 1 and vote 2. With `noAnswers`, nobody answers "Most like me" and the Manager makes every choice (an all-zero split). */
 function played(o: PlayOpts): Session {
   const room = o.room ?? raidRoom();
   const members = Array.from({ length: o.voters }, (_, i) => `crawler${i}@example.com`);
   let s = newSession({ room, tree: locked, group: { key: o.groupKey ?? "g1", name: o.names?.[0] ?? "Party", members }, settings: { wantToLead: true, approachRound: true, managerVotes: false, excludeManager: true }, cursor: 0, sessionCount: 0, source: "forms", today: o.date ?? "2026-10-27" });
-  s = startCounter(chooseApproach(s, "B", false), false, "2026-10-27T10:10:00Z");
-  s = startCounter(chooseApproach(s, "B", false), false, "2026-10-27T10:20:00Z");
-  s = chooseApproach(s, "A", false);
+  const choose = (x: Session, id: ApproachId) => chooseApproach(x, id, !!o.noAnswers, o.noAnswers ? { A: 0, B: 0, C: 0, D: 0 } : undefined);
+  s = startCounter(choose(s, "B"), false, "2026-10-27T10:10:00Z");
+  s = startCounter(choose(s, "B"), false, "2026-10-27T10:20:00Z");
+  s = choose(s, "A");
   const windows = s.moves.flatMap((m, i) => (["vote1", "vote2"] as const).map((kind, k) => ({ id: `${m.id}-${kind}`, kind, move: m.id, open: `2026-10-27T10:${i}${k}:00Z`, close: `2026-10-27T10:${i}${k}:50Z` })));
   const loadouts: CountedLoadout[] = windows.flatMap((w) =>
     members.map((voter, i): CountedLoadout => {
       const picks = o.picks ? o.picks() : ([...ALL_THEMES].sort(() => rnd() - 0.5).slice(0, 3) as [string, string, string]);
-      const l: CountedLoadout & Json = { window: w.id, voter, picks, want: 3, most: pick(["A", "B", "C", "D"] as const), least: null, ref: `${w.id}:${i + 1}`, submitted: w.open.replace(":00Z", ":30Z"), flags: { guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false } };
+      const l: CountedLoadout & Json = { window: w.id, voter, picks, want: 3, most: o.noAnswers ? null : pick(["A", "B", "C", "D"] as const), least: null, ref: `${w.id}:${i + 1}`, submitted: w.open.replace(":00Z", ":30Z"), flags: { guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false } };
       if (o.next !== false && w.kind === "vote1" && w.move === "action") l.next = pick(DOMAINS);
       if (o.sure !== false) l.sure = 1 + Math.floor(rnd() * 5);
       if (o.why) l.why = `${o.why} ${o.names?.[i % o.names.length] ?? ""}`;
@@ -122,6 +123,11 @@ for (let n = 0; n < 40; n++) {
   ok(six.session.voterCount === 6 && six.moves.length === 3 && six.moves.map((x) => x.moveId).join() === "action,counter-1,counter-2", "three moves with the engine's move IDs");
   ok(six.moves[0]!.kind === "action" && six.moves[0]!.optionTaken === "B" && six.moves[1]!.optionTaken === "C2I" && six.moves[1]!.kind === "counteraction", "options taken use the tree's IDs");
   ok(six.moves[0]!.reactionPressed === OWNER_RAID.reactions.find((r) => r.id === "R2")!.presses && six.moves[2]!.reactionPressed === "None", "reaction pressed follows the move; the last move goes to the Merge");
+  // Nobody answered "Most like me" and the Manager chose each option: the options taken, a zero count for every option, the same format.
+  const chosen = partyRead(played({ voters: 6, picks: same, noAnswers: true }), { sessions: [], anchorRoom: "", today: "2026-10-29", names: [] }).packet!;
+  ok(chosen.moves.map((x) => x.optionTaken).join() === "B,C2I,T2BE", `Manager's choices with no answers are the options taken: ${chosen.moves.map((x) => x.optionTaken)}`);
+  ok(chosen.moves.every((x) => x.optionVotes.length === 4 && x.optionVotes.every((v) => v.count === 0)), `with no answers every option counts zero: ${JSON.stringify(chosen.moves.map((x) => x.optionVotes))}`);
+  ok(schemaErrors(SCHEMA as Json, chosen).length === 0, `a Session chosen with no answers still validates: ${schemaErrors(SCHEMA as Json, chosen)}`);
   const five = partyRead(played({ voters: 5, picks: same }), { sessions: [], anchorRoom: "", today: "2026-10-29", names: [] }).packet!.moves[0]!;
   ok(five.blindSpots.length === 3 && five.vote1.agreement === "Too few", "5 voters: blind spots shown, agreement Too few (under 6)");
   const four = partyRead(played({ voters: 4, picks: same }), { sessions: [], anchorRoom: "", today: "2026-10-29", names: [] }).packet!.moves[0]!;

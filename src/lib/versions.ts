@@ -47,7 +47,7 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
-    version: "1.14.4",
+    version: "1.14.6",
     date: "2026-12-10",
     name: "Setup finishes where only signed scripts run",
     summary: "On a computer that runs only signed PowerShell scripts, setup no longer stops before it starts: it finishes in the black window.",
@@ -56,6 +56,37 @@ const RELEASE_TEXT: Release[] = [
         title: "Set up where only signed scripts run",
         text: "Some companies let PowerShell run only signed scripts, or only signed ones among the files you download. On those computers, double-clicking the installer showed PowerShell's refusal in a black window and stopped before setup began. Setup now notices, says so in one line, and finishes in that window: it asks the same questions there instead of in pop-ups, and leaves the Update and Uninstall icons as before. Only the weekly check for new versions isn't set up, because it needs PowerShell scripts; update with the icon instead. If setup stopped this way before, download {product} or the one-file installer again from the install guide and double-click it again.",
         to: "/handbook",
+      },
+    ],
+  },
+  {
+    version: "1.14.5",
+    date: "2026-12-10",
+    name: "You choose when nobody answers, and Remove reaches why lines others wrote",
+    summary: "When nobody answers \"Most like me\" at a {decisionPoint}, you now choose the option and the {raid} moves on, and Remove replaces a leaver's name with \"[person]\" in why lines other {crawler:many} wrote.",
+    items: [
+      {
+        title: "Choose when nobody answers \"Most like me\"",
+        text: "When nobody answers \"Most like me\" at a {decisionPoint} of a {raid}, the shared screen now says so and you choose the option yourself, from all four, lettered as voters saw them. Your choice releases the {reaction}, plays Turn 2 or opens the {merge}, as a choice at a tie does. Before, the only way on was to delete the {session}.",
+        to: "/encounters?tab=boss",
+      },
+      {
+        title: "Remove takes their name out of why lines others wrote",
+        text: "When you remove {crawler:a}, a why line another {crawler} wrote that names them keeps its words, with \"[person]\" in place of their name, in every {bossRoom} {session}. Their name no longer shows in the round robin, in a Private export with why text or in your {thinkingMap}. Remove counts those {session:many} in its \"Their name in the text of\" line before anything goes, and Clear leftovers does the same for someone who left earlier. Reason tags and totals don't change.",
+        to: "/people",
+      },
+    ],
+  },
+  {
+    version: "1.14.4",
+    date: "2026-12-10",
+    name: "{LootBox:many} for your rooms count and show right",
+    summary: "{lootBox:many} for your rooms are no longer counted as left out, and the newest ones show however long Gestalt's file grows.",
+    items: [
+      {
+        title: "{LootBox:many} for your rooms read right",
+        text: "Gestalt's file can hold {lootBox:many} for your {party} and ones for your rooms: room drafts, reference drafts, {Raid} inject lists and room reviews. {product} now reads both the same way. The {party} page no longer says a good {lootBox} for a room was \"left out\", the newest {lootBox:many} for your rooms show when the file holds more than 200, and they show whichever way Gestalt laid the file out. {product} shows the newest 300 {lootBox:many} in all, and a {lootBox} that fails its checks is still counted as left out.",
+        to: "/encounters?tab=boss#boss-library",
       },
     ],
   },

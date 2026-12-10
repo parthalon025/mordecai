@@ -280,12 +280,18 @@ export function branchesNotTaken(s: Session): { id: string; text: string }[] {
 
 /* ---------- Raid tree: ties, path, Walk a path ---------- */
 
-/** The shared-screen line at a tied decision point. No names, no counts. */
+/**
+ * The shared-screen line at a decision point the Manager decides: a tie, or no leading option at all, which means
+ * Vote 2 had no "Most like me" answer. Empty when one option leads. No names, no counts. The no-answers line says
+ * "the leader decides" like the tie line, by the owner's choice (#66); rewording the tie line, this line and
+ * "Leader's pick" to the glossary is #206.
+ */
 export function tieLine(result: { leaders: ApproachId[] }): string {
+  if (!result.leaders.length) return 'No "Most like me" answers: the leader decides';
   return result.leaders.length > 1 ? "Tie: the leader decides" : "";
 }
 
-/** Vote 2 "most like me" counts per option, recorded when the leader breaks a tie. */
+/** Vote 2 "most like me" counts per option, recorded when the Manager decides (all zero when nobody answered). */
 export function tieSplit(result: { counts: Record<ApproachId, { most: number }> }): Partial<Record<ApproachId, number>> {
   return Object.fromEntries(APPROACH_IDS.map((id) => [id, result.counts[id].most]));
 }
@@ -385,9 +391,8 @@ export interface SessionFlow {
   /** "Boss Room · Raid · Category · Party". */
   kicker: string;
   raid: RaidState;
-  /** The current move's option: the clear winner or the leader's pick. */
+  /** The current move's option: the one that leads Vote 2, or the Manager's pick at a tie or with no "Most like me" answers. */
   chosen: ApproachId | null;
-  tie: boolean;
   /** The Session with that option recorded. */
   decided: Session;
   /** A clear approach-round winner not yet recorded. */
@@ -419,7 +424,8 @@ export interface SessionFlow {
     advance: { label: string; to: SessionStatus } | null;
     reveal: boolean;
     checkNow: boolean;
-    tie: { line: string; pick: (id: ApproachId) => Session } | null;
+    /** The Manager's pick at a revealed Raid move: its shared-screen line, the options offered (the tied ones, or all four with no "Most like me" answers) and the choice. The line is empty, and the page shows no pick, when one option leads or on the Merge. */
+    managerPick: { line: string; options: ApproachId[]; pick: (id: ApproachId) => Session } | null;
     releaseReaction: FlowAction | null;
     playTurn2: FlowAction | null;
     merge: FlowAction | null;
@@ -450,8 +456,15 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
   const curIdx = STEPS.findIndex((x) => x.id === st);
   const plan = legacyPlan(s.room);
 
-  const pick = chosenApproach(i.approaches, isRaid ? (cur?.chosen ?? null) : s.chosen);
   const chosenId = isRaid ? (cur?.chosen ?? null) : s.chosen;
+  const raidControls = revealed && isRaid;
+  // The one rule for who chooses. At a revealed Raid decision point (any move but the Merge) where Vote 2 had no
+  // "Most like me" answer, no option leads: the Manager decides among all four, and the saved choice is the Party's,
+  // recorded like a tie's. Anywhere else the engine's tie-break decides (the leading option, or the Manager's pick
+  // among the tied ones), so a Single room with no answers closes without a choice.
+  const managerDecides = raidControls && s.currentMove !== "merge" && !i.approaches.leaders.length;
+  const pick = managerDecides ? { id: chosenId, tie: true } : chosenApproach(i.approaches, chosenId);
+  const options = managerDecides ? [...APPROACH_IDS] : i.approaches.leaders;
   const decided = pick.id ? chooseApproach(s, pick.id, pick.tie, pick.tie ? tieSplit(i.approaches) : undefined) : s;
   const after = s.tree ? raidNext(decided) : null;
   const turn2Legacy = (cur?.turn ?? 1) < 2;
@@ -462,7 +475,6 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
 
   const dw = debriefWindow(s);
   const controls = st !== "closed" && st !== "review";
-  const raidControls = revealed && isRaid;
   const contingency = s.tree
     ? s.tree.injects.map((x) => ({ id: x.id, label: capitalize(x.purpose), text: x.text }))
     : (plan?.contingency ?? []).map((c) => ({ id: c.id, label: CONTINGENCY_LABEL[c.kind], text: c.text }));
@@ -493,7 +505,6 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
     kicker: `${labelWord("bossRoom")}${isRaid ? ` · ${labelWord("raid")}` : ""} · ${CATEGORY_LABEL[s.room.category]} · ${groupName(s.group)}`,
     raid,
     chosen: pick.id,
-    tie: pick.tie,
     decided,
     autoChoice,
     chooseInReveal: !isRaid,
@@ -528,7 +539,8 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
       advance: adv ? { label: adv[0], to: adv[1] } : null,
       reveal: st === "vote2",
       checkNow: st === "vote1" || st === "vote2",
-      tie: raidControls ? { line: tieLine(i.approaches), pick: (id) => chooseApproach(s, id, true, tieSplit(i.approaches)) } : null,
+      // A line only where there is something to pick from: the Merge has no options, so no no-answers line.
+      managerPick: raidControls ? { line: options.length ? tieLine(i.approaches) : "", options, pick: (id) => chooseApproach(s, id, true, tieSplit(i.approaches)) } : null,
       releaseReaction: raidControls && !isCounter ? { label: "Release the reaction", disabled: !pick.id || !(s.tree || plan?.locked), next: () => startCounter(decided, rerun) } : null,
       playTurn2,
       merge,

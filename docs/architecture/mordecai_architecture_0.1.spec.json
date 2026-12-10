@@ -318,8 +318,11 @@
     }
    ],
    "notes": [
-    "Each Manager's data stays in their own OneDrive folder; the company file is the only shared, admin-owned data.",
-    "The app builds Copilot briefs without names, votes or why text, and Ask Gestalt sends only what the Manager types. Gestalt reads the shared files, which include names (R-03, R-04)."
+    "Each Manager's data stays in their own OneDrive folder.",
+    "The company file is the only shared, admin-owned data.",
+    "Copilot briefs hold no names, votes or why text.",
+    "Ask Gestalt sends only what the Manager types.",
+    "Gestalt reads shared files that name people (R-03, R-04)."
    ]
   },
   {
@@ -527,8 +530,8 @@
    ],
    "edges": [],
    "notes": [
-    "Functional names only; products appear from the Technology view onward.",
-    "Every capability runs in the browser: there is no server tier."
+    "Functional names only; products start at Technology.",
+    "Every capability runs in the browser: no server tier."
    ]
   },
   {
@@ -750,8 +753,9 @@
     }
    ],
    "notes": [
-    "Copilot Managed Runtime has no official icon in the catalog; it is shown as a labelled boundary.",
-    "Copilot Studio connector is added only when the organization has its own Gestalt (not on the default allowed list)."
+    "Copilot Managed Runtime has no catalog icon: a boundary.",
+    "Copilot Studio connector: only with the org's own Gestalt.",
+    "It is not on Microsoft's default allowed connector list."
    ]
   },
   {
@@ -971,9 +975,12 @@
     }
    ],
    "notes": [
-    "Enforcement points: OneDrive folder ownership, SharePoint Read vs Owner on the company file, item-level list permissions (ADR-0005), the DLP connector policy and the CSP.",
-    "Mordecai holds no secrets: every call uses the signed-in user's own connection.",
-    "The identity Gestalt uses to reach the Manager's folder is assumed (register R-03)."
+    "Enforced by OneDrive folder ownership,",
+    "SharePoint Read vs Owner on the company file,",
+    "item-level list permissions (ADR-0005),",
+    "and the IT admin's DLP connector policy and CSP.",
+    "No secrets: calls use the signed-in user's connection.",
+    "Gestalt's identity to the folder is assumed (R-03)."
    ]
   },
   {
@@ -1218,8 +1225,11 @@
     }
    ],
    "notes": [
-    "Rulebook, guilds, quests, settings, report insights, loot claims and the company file's last good copy also live in the folder (see the data-flow register).",
-    "Gestalt never opens manager-notes.json or boss-sessions.json (rulebook rule; not technically enforced: R-04)."
+    "The folder also holds the rulebook, guilds, quests,",
+    "settings, report insights, loot claims and the company",
+    "file's last good copy (see the data-flow register).",
+    "Gestalt is told never to open manager-notes.json or",
+    "boss-sessions.json; nothing enforces it (R-04)."
    ]
   },
   {
@@ -1633,9 +1643,10 @@
     }
    ],
    "notes": [
-    "Updates never arrive on their own: an organization reruns the installer.",
-    "No alerting or on-call: a blocked connector shows a banner to the Manager, and support is GitHub issues (R-06).",
-    "Rollback = rerun the installer at an earlier release (not documented: R-07)."
+    "Updates never arrive on their own: rerun the installer.",
+    "No alerting or on-call: Managers see a blocked-connector",
+    "banner; support is GitHub issues (R-06).",
+    "Rollback = install an earlier release (undocumented, R-07)."
    ]
   }
  ],
@@ -1643,13 +1654,19 @@
   "docs/adr/",
   "INSTALL.md",
   "docs/app-builder-template.md",
-  "src/lib/features.ts"
+  "src/lib/features.ts",
+  "docs/architecture/tools/"
  ],
  "changelog": [
   {
    "version": "0.1",
    "date": "2026-12-10",
    "change": "First draft from the repository (ADRs, INSTALL.md, ms.config.json, src/lib)."
+  },
+  {
+   "version": "0.1",
+   "date": "2026-12-10",
+   "change": "Diagrams redrawn on full pages with official Microsoft architecture and connector icons (tools/render.py, tools/layout.py)."
   }
  ],
  "data_flows": [

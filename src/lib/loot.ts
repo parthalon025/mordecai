@@ -90,12 +90,6 @@ export interface LootBox {
   rarity: Rarity;
 }
 
-export interface LootFile {
-  boxes: LootBox[];
-  /** Boxes left out: about crawlers who aren't in the party, or unreadable. */
-  skipped: number;
-}
-
 /* ---------- Reading Gestalt's file ---------- */
 
 // wording-ok: words Gestalt may write for "everyone", read and never shown
@@ -145,6 +139,12 @@ export function cleanText(v: unknown, max: number): string {
 /** A box's date: a day Gestalt wrote, kept as written, or the Manager's local day of a timestamp; "" for anything else. */
 const isoDay = (v: unknown): string => (typeof v === "string" ? localDay(v) : "");
 
+/** The one date rule, for every kind of box: the day under `created`, `date` or `createdOn`; "" when there is none. */
+export const lootDay = (o: Record<string, unknown>): string => isoDay(o.created ?? o.date ?? o.createdOn);
+
+/** What kind an entry says it is, in any case, under `kind` or `type`; "" when it says none. */
+export const kindWritten = (o: Record<string, unknown>): string => (typeof o.kind === "string" ? o.kind : typeof o.type === "string" ? o.type : "").trim().toLowerCase();
+
 // Stable id for a box without a usable one, so a claim sticks to the same box.
 function derivedId(parts: string[]): string {
   let h = 0x811c9dc5;
@@ -156,6 +156,26 @@ function derivedId(parts: string[]): string {
   return `auto-${(h >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+/** What an id an entry wrote must look like to be kept: letters, digits and . _ : -, up to LOOT_LIMITS.idLength long. */
+const WRITTEN_ID = new RegExp(`^[A-Za-z0-9._:-]{1,${LOOT_LIMITS.idLength}}$`);
+
+/** The id an entry wrote, as written ("" when it wrote none). takeId decides whether it is usable. */
+export const idWritten = (o: Record<string, unknown>): string => (typeof o.id === "string" ? o.id : "");
+
+/**
+ * The one id rule, for every kind of box: the id an entry wrote is kept when it is usable (WRITTEN_ID, after trimming) and no
+ * earlier box in the file took it; otherwise the box gets one made from its parts, so a claim sticks to the same box. A box
+ * without a usable id is read, not left out, whichever kind it is. Marks the id taken.
+ */
+export function takeId(written: string, parts: string[], seen: Set<string>, order: number): string {
+  const w = written.trim();
+  let id = WRITTEN_ID.test(w) ? w : "";
+  if (!id || seen.has(id)) id = derivedId(parts);
+  while (seen.has(id)) id = `${id}-${order}`;
+  seen.add(id);
+  return id;
+}
+
 const THEME_BY_LOWER: Record<string, string> = Object.fromEntries(Object.keys(THEME_DOMAIN).map((t) => [t.toLowerCase(), t]));
 
 const LIST_KEYS = ["boxes", "loot", "suggestions", "items"];
@@ -165,7 +185,7 @@ const listKey = (raw: unknown): string | undefined =>
   raw && typeof raw === "object" && !Array.isArray(raw) ? LIST_KEYS.find((k) => Array.isArray((raw as Record<string, unknown>)[k])) : undefined;
 
 /** The entries of Gestalt's file, whatever shape it took: a bare list, or an object holding one. */
-function entriesOf(raw: unknown): unknown[] {
+export function entriesOf(raw: unknown): unknown[] {
   if (Array.isArray(raw)) return raw;
   const key = listKey(raw);
   return key ? ((raw as Record<string, unknown>)[key] as unknown[]) : [];
@@ -204,69 +224,45 @@ export async function removeLootNaming(names: readonly string[]): Promise<void> 
   });
 }
 
-/** Gestalt's boxes, checked against the party. Newest first. */
-export function parseLoot(raw: unknown, people: Person[]): LootFile {
-  const list = entriesOf(raw);
-  const names = new Map(people.map((p) => [nameKey(p.name), p.name]));
-  const seen = new Set<string>();
-  const boxes: { box: LootBox; order: number }[] = [];
-  let skipped = 0;
-  list.forEach((entry, order) => {
-    if (!entry || typeof entry !== "object") {
-      skipped++;
-      return;
-    }
-    const o = entry as Record<string, unknown>;
-    const text = cleanText(o.text ?? o.detail ?? o.body ?? o.suggestion, LOOT_LIMITS.text);
-    if (!text) {
-      skipped++;
-      return;
-    }
-    const kindRaw = typeof o.kind === "string" ? o.kind.trim().toLowerCase() : typeof o.type === "string" ? o.type.trim().toLowerCase() : "";
-    const kind: LootKind = KIND_ALIASES[kindRaw] ?? "insight";
+/** A box one entry makes, before the reader gives it its final id: the id the entry wrote and what a derived id is made from. */
+export interface Checked<B extends { id: string }> {
+  box: Omit<B, "id">;
+  written: string;
+  parts: string[];
+}
 
-    const asked = askedNames(o);
-    const partyWide = asked.length === 0 || asked.some(isPartyWord);
-    const about = partyWide ? [] : [...new Set(asked.map((n) => names.get(nameKey(n))).filter((n): n is string => !!n))];
-    // Boxes about people who aren't in the party (any more) stay out.
-    if (!partyWide && about.length === 0) {
-      skipped++;
-      return;
-    }
-    if (kind === "alliance" && about.length !== 2) {
-      skipped++;
-      return;
-    }
-    const title = cleanText(o.title ?? o.name ?? o.headline, LOOT_LIMITS.title) || cleanText(text.split(/(?<=[.!?])\s/)[0], LOOT_LIMITS.title);
-    const themes = [
-      ...new Set(
-        (Array.isArray(o.themes) ? o.themes : typeof o.themes === "string" ? o.themes.split(",") : [])
-          .map((t) => (typeof t === "string" ? THEME_BY_LOWER[t.trim().toLowerCase()] : undefined))
-          .filter((t): t is string => !!t),
-      ),
-    ].slice(0, 6);
-    // A Principle the company's model doesn't have is invalid input: the box is held back.
-    const named = o.principle !== undefined && o.principle !== null && o.principle !== "";
-    const pr = typeof o.principle === "string" ? o.principle.trim().toLowerCase() : "";
-    const principle = PRINCIPLE_IDS.find((id) => id.toLowerCase() === pr);
-    if (named && !principle) {
-      skipped++;
-      return;
-    }
-    const created = isoDay(o.created ?? o.date ?? o.createdOn);
+/**
+ * One ordinary entry of Gestalt's file, checked against the party: the box it makes, or null when it is unreadable, about
+ * someone who isn't in the party, names a Principle the company doesn't have, or is a partnership of other than two people.
+ * A pure check of the one entry: the reader (loot-reader.ts) decides which kind an entry is, gives every box its id, sorts,
+ * caps and counts what is left out.
+ */
+export function partyBoxOf(o: Record<string, unknown>, party: ReadonlyMap<string, string>): Checked<LootBox> | null {
+  const text = cleanText(o.text ?? o.detail ?? o.body ?? o.suggestion, LOOT_LIMITS.text);
+  if (!text) return null;
+  const kind: LootKind = KIND_ALIASES[kindWritten(o)] ?? "insight";
 
-    let id = typeof o.id === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(o.id.trim()) ? o.id.trim() : "";
-    if (!id || seen.has(id)) id = derivedId([kind, about.join("|"), title, text, created]);
-    while (seen.has(id)) id = `${id}-${order}`;
-    seen.add(id);
-
-    boxes.push({ box: { id, created, about, kind, title, text, themes, principle: principle ?? "", rarity: rarityOf(kind, about) }, order });
-  });
-  // Newest first: by date, then later in the file.
-  boxes.sort((a, b) => (b.box.created || "").localeCompare(a.box.created || "") || b.order - a.order);
-  const kept = boxes.slice(0, LOOT_LIMITS.boxes);
-  skipped += boxes.length - kept.length;
-  return { boxes: kept.map((x) => x.box), skipped };
+  const asked = askedNames(o);
+  const partyWide = asked.length === 0 || asked.some(isPartyWord);
+  const about = partyWide ? [] : [...new Set(asked.map((n) => party.get(nameKey(n))).filter((n): n is string => !!n))];
+  // Boxes about people who aren't in the party (any more) stay out.
+  if (!partyWide && about.length === 0) return null;
+  if (kind === "alliance" && about.length !== 2) return null;
+  const title = cleanText(o.title ?? o.name ?? o.headline, LOOT_LIMITS.title) || cleanText(text.split(/(?<=[.!?])\s/)[0], LOOT_LIMITS.title);
+  const themes = [
+    ...new Set(
+      (Array.isArray(o.themes) ? o.themes : typeof o.themes === "string" ? o.themes.split(",") : [])
+        .map((t) => (typeof t === "string" ? THEME_BY_LOWER[t.trim().toLowerCase()] : undefined))
+        .filter((t): t is string => !!t),
+    ),
+  ].slice(0, 6);
+  // A Principle the company's model doesn't have is invalid input: the box is held back.
+  const named = o.principle !== undefined && o.principle !== null && o.principle !== "";
+  const pr = typeof o.principle === "string" ? o.principle.trim().toLowerCase() : "";
+  const principle = PRINCIPLE_IDS.find((id) => id.toLowerCase() === pr);
+  if (named && !principle) return null;
+  const created = lootDay(o);
+  return { box: { created, about, kind, title, text, themes, principle: principle ?? "", rarity: rarityOf(kind, about) }, written: idWritten(o), parts: [kind, about.join("|"), title, text, created] };
 }
 
 export async function fetchLootRaw(): Promise<unknown> {
