@@ -4,7 +4,8 @@ import { Gift, Lock, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useClaims, useLoot, useLootActions } from "@/hooks/use-loot";
 import { useNotes } from "@/hooks/use-team-data";
-import { KIND, LOOT_KINDS, lootView, parseLoot, type LootBox, type LootContext, type Rarity, type SheetPlace } from "@/lib/loot";
+import { KIND, LOOT_KINDS, lootView, type LootBox, type LootContext, type Rarity, type SheetPlace } from "@/lib/loot";
+import { readLoot } from "@/lib/loot-reader";
 import { notesFor } from "@/lib/manager-notes";
 import { formatDate } from "@/lib/development";
 import { firstName, personHref, type Person } from "@/lib/roster";
@@ -222,7 +223,7 @@ export function PartyLoot({ people }: { people: Person[] }) {
           onClick={() =>
             void refetch().then((r) => {
               if (!voice || r.isError) return;
-              const n = claims.data && r.data !== undefined ? lootView(parseLoot(r.data, people).boxes, claims.data, ctx, { inScope: (x) => names.has(x) }).fresh.length : fresh.length;
+              const n = claims.data && r.data !== undefined ? lootView(readLoot(r.data, people).boxes, claims.data, ctx, { inScope: (x) => names.has(x) }).fresh.length : fresh.length;
               const lines = extraLines();
               // The Skin's check lines talk to Gestalt ("Gestalt is thinking"), so a copy without one gets only the plain title.
               if (lines) toast(n ? lines.newLoot : lines.noNewLoot, { description: GESTALT_SET_UP ? checkLine(n, `${Date.now()}`) : undefined });
