@@ -185,4 +185,150 @@ await step("Boss Rooms: session at 390 px", async () => {
   await shot(m.page, "45-boss-mobile");
   await m.ctx.close();
 });
+
+/* ---------- The Raids tab on Encounters (#77): a view onto the library's Raids, and the example Raid ---------- */
+const raidsAt = (query = "", opts) => open(`?boss=1${query}&route=` + encodeURIComponent("encounters?tab=raids"), opts);
+const frameOf = (page) => page.frame({ url: /\/v1\/dev\// });
+
+await step("Raids tab: three Encounters tabs in order; ?tab=raids opens it and an unknown tab opens Boss Rooms", async () => {
+  const { app, page, ctx } = await raidsAt();
+  await app.getByRole("tab", { name: S.raidsTab, exact: true, selected: true }).waitFor({ timeout: 45000 });
+  const tabs = (await app.getByRole("tab").allInnerTexts()).map((t) => t.trim());
+  check(JSON.stringify(tabs) === JSON.stringify([S.bossRoomsTab, S.raidsTab, S.battleKitTab]), `Boss Rooms, Raids, the Battle kit, in the Skin's words (${tabs.join(" | ")})`);
+  await frameOf(page).goto(frameOf(page).url().replace("tab=raids", "tab=nope"));
+  await app.getByRole("tab", { name: S.bossRoomsTab, exact: true, selected: true }).waitFor({ timeout: 45000 });
+  check(true, "an unknown tab opens Boss Rooms");
+  await ctx.close();
+});
+
+const ROOMS = "/Team Strengths Tracker/boss-rooms.json";
+const EXAMPLE = "example:outage-at-a-top-account";
+const treeOf = (version, locked) => ({
+  version, locked,
+  room: { title: ex.room.title, category: "customer-escalation", role: "customer-success", pressures: ex.room.pressures, happening: ex.room.scenario, involved: ex.room.involved, stakes: ex.room.stakes, success: ex.room.success, constraints: ex.room.constraints },
+  approaches: ex.approaches, reactions: ex.reactions, counteractions: ex.counteractions, merge: ex.merge, injects: ex.contingencyInjects,
+});
+const roomOf = (key, title) => ({
+  key, source: "custom", title, category: "customer-escalation", role: "customer-success", pressures: ex.room.pressures, happening: ex.room.scenario, involved: ex.room.involved, stakes: ex.room.stakes,
+  success: ex.room.success, constraints: ex.room.constraints, approaches: ex.approaches.map(({ id, text, domain }) => ({ id, text, domain })), type: "raid", referenceType: "none", anonymized: true, updated: "2026-12-01",
+});
+// The Raids list: one row per Raid (a row's own list of problems is not a row).
+const rowsOf = (app) => app.getByRole("list", { name: S.raidsTab }).locator(":scope > li");
+const rowOf = (app, title) => rowsOf(app).filter({ hasText: title });
+const library = async (page) => JSON.parse((await state(page)).files[ROOMS] || "{}");
+// Every Crawler in the mock roster: the whole Party.
+const party = async (page) => JSON.parse((await state(page)).files["/Team Strengths Tracker/roster.json"]).people.map((p) => p.name);
+
+await step("Raids tab: a Raid ready to run shows its line and the button; one that isn't shows what to fix and no button", async () => {
+  // Which rooms the tab lists (the pack, archived rooms, rooms that aren't Raids) and the line under each title are rules,
+  // checked in tests/gen/boss-session-view.ts; this step proves they reach the screen.
+  const lib = {
+    version: 1,
+    starter: {},
+    rooms: [roomOf("room-ready", "Ready to run"), roomOf("room-draft", "Edited since its lock")],
+    raidTrees: { "room-ready": [treeOf(1, true)], "room-draft": [treeOf(1, true), treeOf(2, false)] },
+  };
+  const { app, page, ctx } = await raidsAt("", { files: { [ROOMS]: JSON.stringify(lib) } });
+  await rowOf(app, "Ready to run").getByText("locked version 1").waitFor({ timeout: 45000 });
+  const titles = await rowsOf(app).locator(":scope > div > p:first-child").allInnerTexts();
+  check(JSON.stringify([...titles].sort()) === JSON.stringify(["Edited since its lock", "Ready to run"]), `the two Raids, and none of the pack's other rooms (${titles.join(" | ")})`);
+  const ready = await rowOf(app, "Ready to run").innerText();
+  check(/Customer escalation · locked version 1 · not run yet/.test(ready), `a row shows the category, the locked version and the runs (${ready.replace(/\n/g, " / ")})`);
+  check((await rowOf(app, "Ready to run").getByRole("button", { name: "Set up the session" }).count()) === 1, "a Raid ready to run has the button");
+  const draft = await rowOf(app, "Edited since its lock").innerText();
+  check(/not locked yet/.test(draft) && /Lock version 2 of this .* tree in the room editor before you run it\./.test(draft), `an unlocked latest version shows the start check's problem (${draft.replace(/\n/g, " / ")})`);
+  check((await rowOf(app, "Edited since its lock").getByRole("button").count()) === 0, "and no button");
+  check(await app.getByRole("button", { name: S.addExample }).isVisible(), "the example is offered while it isn't in the library");
+  const all = await party(page);
+  check(await app.getByText(`Who plays: ${S.wholeParty(all.length)}`, { exact: true }).isVisible(), `who plays: the whole Party with its count (${all.length})`);
+  await ctx.close();
+});
+
+await step("Raids tab: with no Raids it says so and offers the example; one click adds it locked, one click runs it with the form's defaults", async () => {
+  const { app, page, ctx } = await raidsAt();
+  await app.getByText(S.noRaids, { exact: true }).waitFor({ timeout: 45000 });
+  const tab = frameOf(page).url();
+  await app.getByRole("button", { name: S.addExample }).click();
+  await rowOf(app, ex.room.title).getByText("locked version 1").waitFor({ timeout: 20000 });
+  check((await app.getByRole("button", { name: S.addExample }).count()) === 0, "the offer goes away once the example is in the library");
+  const f = await library(page);
+  const room = f.rooms.find((x) => x.key === EXAMPLE);
+  check(room?.source === "custom" && room.type === "raid" && room.anonymized === true && f.rooms.length === 1, "the example is the Manager's own Raid, marked as checked for names");
+  check(f.raidTrees[EXAMPLE]?.length === 1 && f.raidTrees[EXAMPLE][0].locked && f.raidTrees[EXAMPLE][0].version === 1, "its tree is locked as version 1");
+  check(/What would you do in the next hour\?$/.test(room?.happening || ""), "its What's happening ends on a would question");
+  await rowOf(app, ex.room.title).getByRole("button", { name: "Set up the session" }).click();
+  await app.getByRole("button", { name: /Start: silent read/ }).waitFor({ timeout: 20000 });
+  const s = (await sessions(page)).at(-1);
+  check(s?.roomKey === EXAMPLE && s.treeVersion === 1 && s.tree?.locked, "one click opens a Session on the example's locked version 1");
+  check(JSON.stringify(s?.settings) === JSON.stringify({ wantToLead: true, approachRound: true, managerVotes: false, excludeManager: true }), `the Session carries the Sessions form's default settings (${JSON.stringify(s?.settings)})`);
+  check(s?.group.key === "" && JSON.stringify(s.group.members) === JSON.stringify(await party(page)), `for the whole Party, as the line said (${s?.group.name}, ${s?.group.members.length})`);
+  await frameOf(page).goto(tab);
+  await rowOf(app, ex.room.title).getByText(/run 1×/).waitFor({ timeout: 20000 });
+  check(true, "the row counts the run");
+  await shot(page, "raids-tab");
+  await ctx.close();
+});
+
+await step("Raids tab: with a Guild in view the Session is the Guild's; the example is an ordinary room of yours in Boss Rooms", async () => {
+  const { app, page, ctx } = await raidsAt("&guilds=1");
+  await app.getByRole("button", { name: S.addExample }).waitFor({ timeout: 45000 });
+  await app.getByLabel("Viewing").click();
+  await app.getByRole("option", { name: /Contoso account/ }).click();
+  await app.getByText("Who plays: Contoso account (2)", { exact: true }).waitFor({ timeout: 20000 });
+  check(true, "who plays: the Guild in view with its count");
+  await app.getByRole("button", { name: S.addExample }).click();
+  await rowOf(app, ex.room.title).getByText("locked version 1").waitFor({ timeout: 20000 });
+  // Nothing about it is special in the Boss Rooms tab: a Raid of yours in the picker and the library, and it opens in the
+  // room editor like one. (That it passes the authoring check is a rule: tests/gen/raid-tree.ts.)
+  await app.getByRole("tab", { name: S.bossRoomsTab, exact: true }).click();
+  await app.locator("select#boss-room").waitFor({ timeout: 20000 });
+  const options = (await app.locator("select#boss-room option").allInnerTexts()).map((t) => t.trim());
+  check(options.includes(`${ex.room.title} (${S.raid}) (yours)`), "the Sessions picker lists it as a Raid of yours");
+  const lib = app.getByRole("button", { name: /Room library/ }).first();
+  if ((await lib.getAttribute("aria-expanded")) !== "true") await lib.click();
+  const edit = app.getByRole("button", { name: `Edit ${ex.room.title}` });
+  await edit.waitFor({ timeout: 20000 });
+  check(/Yours/.test(await app.locator("li", { has: edit }).innerText()), "the Room library lists it as yours");
+  await edit.click();
+  await app.getByText("Authoring check", { exact: true }).waitFor({ timeout: 20000 });
+  check(true, "it opens in the room editor");
+  await app.getByRole("button", { name: "Cancel" }).click();
+  await app.getByRole("tab", { name: S.raidsTab, exact: true }).click();
+  await rowOf(app, ex.room.title).getByRole("button", { name: "Set up the session" }).click();
+  await app.getByRole("button", { name: /Start: silent read/ }).waitFor({ timeout: 20000 });
+  const s = (await sessions(page)).at(-1);
+  check(s?.group.key !== "" && s.group.name === "Contoso account" && JSON.stringify(s.group.members) === JSON.stringify(["Priya Shah", "Marcus Lee"]), `the Session is the Guild's, as the line said (${JSON.stringify(s?.group)})`);
+  await ctx.close();
+});
+
+await step("Raids tab: with a Crawler named in the example's text, even one outside the Guild in view, it arrives unlocked, the tab says to check and lock it, and it can't run yet", async () => {
+  // "Case" is a word in the example ("the support case"), so the lock's names check stops it. The roster is seeded before
+  // the app loads: a roster changed under a running app races the app's own write when it links Crawlers on load.
+  // Case Morgan isn't in the Guild in view: the names check runs against every Crawler, as the room editor's lock does.
+  const first = await raidsAt();
+  const roster = JSON.parse((await state(first.page)).files["/Team Strengths Tracker/roster.json"]);
+  await first.ctx.close();
+  const people = [...roster.people, { name: "Case Morgan", themes: roster.people[0].themes, dominantDomains: roster.people[0].dominantDomains }];
+  const { app, page, ctx } = await raidsAt("&guilds=1", { files: { "/Team Strengths Tracker/roster.json": JSON.stringify({ ...roster, people }) } });
+  await app.getByText(`Who plays: ${S.wholeParty(people.length)}`, { exact: true }).waitFor({ timeout: 45000 });
+  await app.getByLabel("Viewing").click();
+  await app.getByRole("option", { name: /Contoso account/ }).click();
+  await app.getByText("Who plays: Contoso account (2)", { exact: true }).waitFor({ timeout: 20000 });
+  await app.getByRole("button", { name: S.addExample }).click();
+  await app.getByRole("status").filter({ hasText: "arrived unlocked" }).waitFor({ timeout: 20000 });
+  check(/Check and lock it in the Room library before you run it\./.test(await app.getByRole("status").filter({ hasText: "arrived unlocked" }).innerText()), "the tab says to check and lock it in the Room library");
+  const row = rowOf(app, ex.room.title);
+  check(/not locked yet/.test(await row.innerText()) && (await row.getByRole("button").count()) === 0, "the row shows not locked yet and no button");
+  const f = await library(page);
+  check(f.rooms.find((x) => x.key === EXAMPLE)?.anonymized === false && f.raidTrees[EXAMPLE]?.at(-1)?.locked === false, "the room isn't marked as checked and its tree is unlocked");
+  await ctx.close();
+});
+
+await step("Raids tab: with no vote source, Set up the session is off and says to link one", async () => {
+  const { app, ctx } = await open("?bossRaid=1&bossTree=1&route=" + encodeURIComponent("encounters?tab=raids"));
+  await rowOf(app, "Outage Raid").getByText("locked version 1").waitFor({ timeout: 45000 });
+  check(await rowOf(app, "Outage Raid").getByRole("button", { name: "Set up the session" }).isDisabled(), "the button is off");
+  check(await app.getByText("Link a vote source first.", { exact: true }).isVisible(), "and says to link a vote source first");
+  await ctx.close();
+});
 }
