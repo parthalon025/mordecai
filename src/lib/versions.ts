@@ -47,6 +47,45 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.14.4",
+    date: "2026-12-10",
+    name: "{LootBox:many} for your rooms count and show right",
+    summary: "{lootBox:many} for your rooms are no longer counted as left out, and the newest ones show however long Gestalt's file grows.",
+    items: [
+      {
+        title: "{LootBox:many} for your rooms read right",
+        text: "Gestalt's file can hold {lootBox:many} for your {party} and ones for your rooms: room drafts, reference drafts, {Raid} inject lists and room reviews. {product} now reads both the same way. The {party} page no longer says a good {lootBox} for a room was \"left out\", the newest {lootBox:many} for your rooms show when the file holds more than 200, and they show whichever way Gestalt laid the file out. {product} shows the newest 300 {lootBox:many} in all, and a {lootBox} that fails its checks is still counted as left out.",
+        to: "/encounters?tab=boss#boss-library",
+      },
+    ],
+  },
+  {
+    version: "1.14.3",
+    date: "2026-12-10",
+    name: "Photos for people who share a name",
+    summary: "Photos now show for people who share a name with someone else in Entra ID, and a near-miss no longer shows someone else's photo.",
+    items: [
+      {
+        title: "Photos for people who share a name",
+        text: "A {crawler} linked to Entra ID, a person with no profile yet and you in the top bar now show their own photo even when someone else in Entra ID has the same name, because the photo is asked for by the person's own Entra ID and not found by their name. {product} makes fewer lookups when the {party} opens. A name with no Entra ID behind it shows a photo only when exactly one person in Entra ID has exactly that name, so you see initials and never a stranger's face.",
+        to: "/",
+      },
+    ],
+  },
+  {
+    version: "1.14.1",
+    date: "2026-12-10",
+    name: "Setup signs you in on every computer",
+    summary: "On a computer set up for automated builds or deployment pipelines, setup no longer stops at sign-in.",
+    items: [
+      {
+        title: "Sign in on any computer",
+        text: "Some computers are set up for automated builds, and an IT admin may run setup from a deployment pipeline. There, the setup tool asked for a kind of sign-in made for automated builds, which needs codes no person has, so setup stopped at sign-in. Setup now signs you in and asks its questions in the window, as on any other computer, and everything else it does stays the same. If setup stopped at sign-in before, running it again finishes the install. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.14.0",
     date: "2026-12-10",
     name: "Names from Entra ID, and a This week about your {party}",

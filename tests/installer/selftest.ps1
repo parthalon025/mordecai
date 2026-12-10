@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
   Checks the installer harness's guards on the real computer and the clipboard, and how it reads an installer's last
-  message and where the setup tool's standard output went, without running an installer and
+  message, the verdict of a stop and where the setup tool's standard output went, without running an installer and
   without touching anything real: pwsh -File tests/installer/selftest.ps1. Windows only (the harness loads UI Automation).
 #>
 $ErrorActionPreference = 'Stop'
@@ -62,6 +62,21 @@ $taken = @(Test-MsConsole @((& $call @('app', 'add', 'data-source', '--connector
 Expect "a connector added with standard output taken away is reported (got: $taken)" ($taken.Count -eq 1 -and $taken[0] -match 'taken away')
 $unknown = @(Test-MsConsole @((& $call @('auth', 'login') $null)) | ForEach-Object { $_ })
 Expect "a sign-in with no record of standard output is reported (got: $unknown)" ($unknown.Count -eq 1)
+
+# ---- The verdict of a run that didn't finish ----
+
+$npmStop = "npm error code ENOTFOUND`nnpm error network request failed`n`nSetup stopped: Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with `"npm error`" in this window say what went wrong.`nFix the problem and double-click Install-Mordecai again: it picks up where it stopped.`n"
+$stop = Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop; Symptom = $null }) -Node
+Expect "node path: a stop is the verdict, its first line only (got: $stop)" ($stop -like "Setup stopped: Couldn't download Microsoft's setup tool (*)*in this window say what went wrong." -and $stop -notmatch 'double-click' -and $stop -notmatch "`n")
+$batchStop = "==== Installing`nSetup stopped: the new program was installed, but this window can't find it yet.`nFix the problem and double-click Install-Mordecai again: it picks up where it stopped.`n"
+Expect 'node path: the batch file''s own stop is the verdict too' ((Get-StopSymptom ([pscustomobject]@{ Transcript = $batchStop }) -Node) -eq "Setup stopped: the new program was installed, but this window can't find it yet.")
+Expect 'node path: the last stop is the verdict, as the last message reads it' ((Get-StopSymptom ([pscustomobject]@{ Transcript = "Setup stopped: an earlier phase`r`n$batchStop" }) -Node) -like '*the new program was installed*')
+$noStop = "==== Registering`nSomething crashed.`nPress any key to continue . . .`n"
+$crash = Get-StopSymptom ([pscustomobject]@{ Transcript = $noStop }) -Node
+Expect "node path: no stop message keeps 'ended without finishing' (got: $crash)" ($crash -eq 'the installer ended without finishing; its last line: Something crashed.')
+Expect 'a symptom a dialog or console rule set wins on the node path' ((Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop; Symptom = 'Setup stopped. (a dialog)' }) -Node) -eq 'Setup stopped. (a dialog)')
+$ps = Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop })
+Expect "PowerShell path: a stop line in the window is not read as the verdict (got: $ps)" ($ps -like 'the installer ended without finishing; its last line:*')
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'

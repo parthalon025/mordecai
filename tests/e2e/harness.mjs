@@ -132,7 +132,7 @@ function person(name, top, dom, seed) {
   const rest = ALL.filter((t) => !top.includes(t)).sort((a, b) => ((a.charCodeAt(1) * seed) % 17) - ((b.charCodeAt(1) * seed) % 17) || a.localeCompare(b));
   return { name, themes: [...top, ...rest].map((t, i) => ({ rank: i + 1, theme: t, domain: TD[t] })), dominantDomains: dom };
 }
-const ROSTER = {
+export const ROSTER = {
   people: [
     person("Avery Brooks", ["Achiever", "Focus", "Discipline", "Responsibility", "Learner", "Arranger", "Relator", "Analytical", "Belief", "Developer"], ["Executing"], 3),
     person("Priya Shah", ["Woo", "Communication", "Activator", "Relator", "Analytical", "Positivity", "Includer", "Strategic", "Command", "Focus"], ["Influencing"], 5),
@@ -142,6 +142,15 @@ const ROSTER = {
   pairingHistory: [{ names: ["Avery Brooks", "Elena Ruiz"], date: testDay(-1) }],
 };
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+// ?namesakes=1: a second person shares a display name with Priya Shah (a Crawler) and with Jordan Park (a person with no profile yet). Each of
+// the four has a different photo, answered for their own Entra ID; Sam Okafor stays photoless. Nothing changes without the switch.
+export const NAMESAKE_PHOTOS = {
+  "u-priya": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4IScHAAK2AQU0pnWqAAAAAElFTkSuQmCC",
+  "u-priya2": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQOyEHAAIMAQUtuDZBAAAAAElFTkSuQmCC",
+  "u-jordan": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQkzsBAAFiAQURG6MhAAAAAElFTkSuQmCC",
+  "u-jordan2": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4cUIOAAQKAa9ALaa4AAAAAElFTkSuQmCC",
+};
+const NAMESAKE_PEOPLE = [["u-priya2", "Priya Shah", "Priya", "Sales Lead", "Sales", "priya.shah.sales@contoso.com"], ["u-jordan2", "Jordan Park", "Jordan", "Recruiter", "People", "jordan.park.people@contoso.com"]];
 const DIR = [
   ["u-avery", "Avery Brooks", "Avery", "Program Manager", "Operations"],
   ["u-priya", "Priya Shah", "Priya", "Customer Success Lead", "Customer Success"],
@@ -245,6 +254,8 @@ if (params.get("loot")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.st
   { id: "g-4", created: "2026-10-23", about: [], kind: "insight", title: "**Bold** party insight", text: "The party leans on <script>alert(1)<\\/script> relationships; plan one battle (meeting) a month on [hard calls](javascript:alert(1)).", themes: ["Relator"] },
   { id: "g-5", created: "2026-10-23", about: ["Marcus Lee"], kind: "recognition", title: "Thank Marcus in front of the party", text: "Name the newcomer he helped settle in.", themes: ["Developer"] },
   { id: "g-6", created: "2026-10-23", about: ["Ghost Person"], kind: "insight", title: "Left the party", text: "Should never show." },
+  // A valid box for a room (the Boss Rooms kinds): the Party's card must not count it as left out.
+  { id: "g-7", created: "2026-10-24", kind: "room-review", room: "r1", title: "Review of the outage room", payload: { rules: [{ rule: "No right answer", pass: true, note: "Reads as a judgment call." }] } },
   "junk",
 ] }));
 const BOSS_SOURCE = { kind: "forms", formId: "FORMID_abcdefghijklmnopqrstuvwxyz0123", link: "https://forms.office.com/Pages/ResponsePage.aspx?id=FORMID_abcdefghijklmnopqrstuvwxyz0123", title: "Boss Rooms votes", map: { first: "r1", second: "r2", third: "r3", why: "r4", want: "r5", most: "r6", least: "r7" }, calibratedRef: 1, sequential: "yes" };
@@ -332,6 +343,8 @@ if (params.get("deep")) {
 if (params.get("org") === "1") { const rr = JSON.parse(files.get(ROSTER_PATH).content); rr.people.push(TAYLOR); put(ROSTER_PATH, JSON.stringify(rr, null, 2)); }
 if (params.get("guilds") === "1") put("/Team Strengths Tracker/guilds.json", JSON.stringify({ version: 1, guilds: [{ id: "g1", name: "Contoso account", members: ["Priya Shah", "Marcus Lee"], stage: "", createdOn: "2026-10-01" }], orgStages: {} }));
 const DIR = ${embed(DIR)}; const TEAM_IDS = ${embed(TEAM_IDS)}; const PNG = ${embed(PNG)};
+const NAMESAKE_PHOTO = params.get("namesakes") === "1" ? ${embed(NAMESAKE_PHOTOS)} : null;
+if (NAMESAKE_PHOTO) for (const [id, displayName, givenName, jobTitle, department, mail] of ${embed(NAMESAKE_PEOPLE)}) DIR.push({ id, displayName, givenName, jobTitle, department, mail });
 const ME = params.get("meAs") === "avery"
   ? { id: "u-avery", displayName: "Avery Brooks", givenName: "Avery", mail: "avery.brooks@contoso.com", jobTitle: "Program Manager" }
   : { id: "u-me", displayName: "Dana Whitfield", givenName: "Dana", mail: "dana.whitfield@contoso.com", jobTitle: "Engineering Manager" };
@@ -457,7 +470,8 @@ function handle(p) {
       return json(200, { value: [] });
     }
     // The host sends an image as base64 with bodyEncoding "base64"; @microsoft/cmr-apps hands the app its bytes.
-    if (op === "UserPhoto_V2") return uid === "u-avery" || uid === "u-priya" ? { status: 200, headers: { "content-type": "image/png" }, body: PNG, bodyEncoding: "base64" } : json(404, { message: "no photo" });
+    const photoOf = NAMESAKE_PHOTO ?? { "u-avery": PNG, "u-priya": PNG };
+    if (op === "UserPhoto_V2") return photoOf[uid] ? { status: 200, headers: { "content-type": "image/png" }, body: photoOf[uid], bodyEncoding: "base64" } : json(404, { message: "no photo" });
   }
   if (src === "office365" && op === "GetEventsCalendarViewV3") {
     if (!params.get("cal")) return json(200, { value: [] });
