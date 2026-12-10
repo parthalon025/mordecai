@@ -47,6 +47,7 @@ foreach ($name in 'Global\mordecai-installer-harness', 'Local\mordecai-installer
 }
 $haveSlot = $false
 $sandbox = $null
+$gitHost = $null
 $logWriter = $null
 $verdict = 'error'
 $symptom = $null
@@ -76,6 +77,9 @@ try {
   Log "# $Scenario ($build)`n$($def.Description)`nExpect: $($def.Expect)`nSandbox: $($sandbox.Dir)`nStarted: $($started.ToString('s'))`nRepository: $RepoRoot"
 
   $before = Get-RealFootprint
+  # The platform's Git host for this run (fake-git.mjs): every phase's copy uploads to it, signed in through the stand-in helper.
+  $gitHost = Start-FakeGitHost $sandbox
+  Log "Stand-in Git host: $($sandbox.GitHost) (process $($gitHost.Id))"
   # The fake ms reaches the setup folder the way the real tool does: through the release's lock (scripts/install/cli), which
   # the zip carries with the tool resolved to the fake's package file; npm ci installs the other parts as locked.
   $cliPackage = New-FakeMsPackage -Destination $sandbox.Harness -NpmCache $npmCache
@@ -189,6 +193,7 @@ try {
     }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
+    Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])"
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare)
     # A yes to "Install it now?" runs winget: refused here, before the installer starts, and again where Invoke-Installer types it,
     # unless the winget this run finds first is the stand-in.
@@ -203,6 +208,8 @@ try {
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
     $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
+    $gcmBefore = (Read-JsonLines $sandbox.GcmLog).Count
+    $hostBefore = (Read-JsonLines $sandbox.GitHostLog).Count
     $wingetBefore = if ($bare) { (Read-JsonLines $bare.Winget.Log).Count } else { 0 }
     # The uninstaller asks Task Scheduler about the weekly check by name; its copy in the setup folder must take the
     # harness's throwaway name (MORDECAI_TASK_NAME), or it would find, list and delete the real task.
@@ -217,6 +224,8 @@ try {
     } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
+    $gcmCalls = @(Read-JsonLines $sandbox.GcmLog | Select-Object -Skip $gcmBefore)
+    $hostCalls = @(Read-JsonLines $sandbox.GitHostLog | Select-Object -Skip $hostBefore)
     # Every start of PowerShell this phase made on the blocked route, and the ones that weren't the route check.
     $ps = Get-PowerShellStartsVerdict (Get-PowerShellStartsDir $sandbox) $psStartsBefore
     $psStarts = @($ps.Starts)
@@ -232,6 +241,10 @@ try {
     Log $r.Transcript
     Log "`n### ms calls"
     $calls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+    Log "`n### Git Credential Manager (the stand-in)"
+    $gcmCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+    Log "`n### Git host (the stand-in)"
+    $hostCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
     $last = Get-LastMessage $r -Node:($route -eq 'node')
     Log "`n### Last message`n$last"
 
@@ -254,6 +267,8 @@ try {
     $shown = "$($r.Events -join "`n")`n$($r.Transcript)"
     $seen = @(@($ph.Saw | Where-Object { $_ } | Where-Object { $shown -notmatch $_ } | ForEach-Object { "the person was never shown: $_" }) +
       @($ph.NotSaw | Where-Object { $_ } | Where-Object { $shown -match $_ } | ForEach-Object { "the person was shown: $([regex]::Match($shown, $_).Value.Trim())" }))
+    # SawInWindow: what the black window itself must show (not a dialog), in the order a regex with [\s\S]* names.
+    $seen = @($seen) + @($ph.SawInWindow | Where-Object { $_ } | Where-Object { "$($r.Transcript)" -notmatch $_ } | ForEach-Object { "the black window never showed: $_" })
     # NoMsCalls: ms verbs this run must never have reached (a run that stops before publishing makes no deploy call).
     $seen = @($seen) + @($ph.NoMsCalls | Where-Object { $_ } | Where-Object { $verb = $_; @($calls | Where-Object { (Get-MsVerb $_) -eq $verb }).Count } |
       ForEach-Object { "ms was asked to '$_', which this run must never reach" })
@@ -280,6 +295,20 @@ try {
     # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
     $notOnWindow = Test-MsConsole $calls
     $seen = @($seen) + @($notOnWindow)
+    # Git reached no credential helper but the stand-in (Git's trace), in any run: a real one would sign in for real.
+    $seen = @($seen) + @(Test-CredentialHelpers $sandbox)
+    # GcmWindows: how many times the stand-in Git Credential Manager opened its sign-in window in this run.
+    if ($null -ne $ph.GcmWindows) {
+      $windows = @($gcmCalls | Where-Object { $_.window }).Count
+      if ($windows -ne $ph.GcmWindows) { $seen = @($seen) + @("Git Credential Manager opened its sign-in window $windows time(s) in this run, not $($ph.GcmWindows)") }
+    }
+    # NoPrivateText: the last message holds no address of the Git host, no id and no user folder.
+    if ($ph.NoPrivateText) { $seen = @($seen) + @(Test-NoPrivateText $last $sandbox) }
+    # Upstream: the remote the copy's branch tracks afterwards.
+    if ($ph.Upstream) {
+      $tracks = "$(& git -C $appDir config branch.main.remote)".Trim()
+      if ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch tracks '$tracks', not '$($ph.Upstream)'") }
+    }
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }
       $failures = switch ($ph.Check) {
@@ -344,6 +373,7 @@ try {
   $symptom = "harness: $($_.Exception.Message)"
   Log "`n### Harness error`n$($_ | Out-String)"
 } finally {
+  Stop-FakeGitHost $gitHost
   $kept = $true
   if ($sandbox -and -not $Keep) { $kept = -not (Remove-Sandbox $sandbox) }
   $seconds = [int]((Get-Date) - $started).TotalSeconds

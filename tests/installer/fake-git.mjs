@@ -1,0 +1,342 @@
+#!/usr/bin/env node
+// Stand-ins for the Git side of Microsoft's platform, for the installer harnesses (tests/installer/run.ps1 and mac-run.mjs): the
+// platform's Git host and Git Credential Manager as setup's upload meets them. Neither ever reaches Microsoft. The stand-in setup tool's
+// "app init" links the copy to the stand-in host and writes the stand-in helper into the copy's own Git settings, after an empty helper
+// entry that clears any helper the computer has (as the real tool writes its keys there); the harness runs Git without the computer's
+// system settings, so no other helper can answer (otherHelpers, below, proves it from Git's trace).
+//
+//   node fake-git.mjs host <harness folder>
+//     A Git host on 127.0.0.1 for the bare repositories in <harness folder>/remotes, through `git http-backend`. It asks for a sign-in
+//     first (401 with Basic), then accepts a password that starts with "fresh-" and refuses any other (a stored sign-in that expired).
+//     Once it listens it writes its address to <harness folder>/fake-git-host.url; it logs every request to fake-git-host.jsonl. What it
+//     does comes from <harness folder>/fake-git-host.txt, which the harness writes before each run of a scenario: the run's number on the
+//     first line, its FAKE_MS_FAIL words on the second. A word with "-once" counts within one run.
+//       upload-401                 refuse every signed-in request (401): Git says "Authentication failed"
+//       upload-401-once            refuse the first signed-in request, then accept (a fresh sign-in refused on first use)
+//       upload-403                 forbid every signed-in request (403)
+//       upload-check               reject the upload with a check's reason (" ! [remote rejected] ... (reason)")
+//       upload-check-timeout-once  reject the first upload with a check that timed out, then accept
+//       upload-behind              the repository gets a commit this copy doesn't have before the upload ("fetch first")
+//       upload-drop                cut the connection while the upload is sent
+//     An upload it accepts prints one "remote:" line, as the platform's host does.
+//
+//   node fake-git.mjs credential <get|store|erase>        (Git runs it: the copy's credential.helper)
+//     Git Credential Manager. get answers with the stored sign-in when there is one (it never checks its age, as the real one doesn't),
+//     else with a fresh one, silently, when an earlier sign-in left a way to renew it, else it "opens its window": it prints the line
+//     Credential Manager 3 prints then and plays the run's FAKE_MS_FAIL word, or signs in (a fresh password, renewable from then on):
+//       gcm-cancel          the window closed, as Credential Manager 3 says it (an info: line, then quit=1: Git stops)
+//       gcm-cancel-2.9      the dialog closed, as Credential Manager 2.9 says it (Git then asks on its console)
+//       gcm-cancel-code     the code window closed
+//       gcm-blocked         the organization blocked the sign-in (a Microsoft error line with an AADSTS code, trace and correlation ids)
+//       gcm-blocked-wrapped the same, wrapped at 80 columns, as Credential Manager 3 writes to a stream that isn't a console
+//       gcm-browser-refused the browser came back without a sign-in code
+//     store keeps the password Git hands it; erase forgets it (the way to renew stays). State: <FAKE_MS_STATE>/fake-gcm.json; every call
+//     is logged to <FAKE_MS_STATE>/fake-gcm.jsonl, with whether a window opened.
+//
+//   node fake-git.mjs other-helpers <GIT_TRACE file>
+//     Prints every credential helper Git ran that isn't this stand-in, one per line; exit 1 when there is one, 0 when none.
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+export const FAKE_GIT = fileURLToPath(import.meta.url);
+export const ACCOUNT = "harness@contoso.example";
+const words = (text) => new Set(String(text ?? "").split(",").map((w) => w.trim()).filter(Boolean));
+const appendJson = (file, record) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...record })}\n`);
+};
+
+/**
+ * The credential helpers a GIT_TRACE file shows Git ran that aren't this stand-in: what each was started as. Git starts a helper with
+ * its action last (get, store or erase): "git credential-manager get", a path ("C:/tools/creds.bat get"), or a shell command in quotes
+ * ('"node" "fake-git.mjs" credential get'). "git config --add credential.helper ..." is not a helper.
+ */
+export function otherHelpers(trace) {
+  const helpers = new Set();
+  for (const line of String(trace ?? "").split(/\r?\n/)) {
+    const command = /\btrace: (?:run_command|exec|built-in): (.*)$/.exec(line)?.[1]?.trim();
+    if (!command || /\bfake-git\.mjs\b/.test(command)) continue;
+    if (/\s(?:get|store|erase)'?$/.test(command) || /\bgit[ -]credential-/.test(command)) helpers.add(command);
+  }
+  return [...helpers];
+}
+
+// ---- The credential helper ----
+
+// A Microsoft error line as Credential Manager prints it when the token endpoint refuses (the address is the stand-in's, not Microsoft's).
+const BLOCKED =
+  "fatal: invalid_grant: AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z [https://login.fake-ms.invalid/error?code=53003] (fake, FAKE_MS_FAIL=gcm-blocked)";
+
+/** A line wrapped at 80 columns between words, as Credential Manager 3 (Spectre.Console) writes to a stream that isn't a console. */
+export function wrap80(line) {
+  const rows = [];
+  let row = "";
+  for (const word of line.split(" ")) {
+    if (row && row.length + 1 + word.length > 80) {
+      rows.push(row);
+      row = word;
+    } else row = row ? `${row} ${word}` : word;
+  }
+  return [...rows, row].join("\n");
+}
+
+function credential(action) {
+  const stateDir = process.env.FAKE_MS_STATE || path.dirname(FAKE_GIT);
+  const stateFile = path.join(stateDir, "fake-gcm.json");
+  const logFile = path.join(stateDir, "fake-gcm.jsonl");
+  let input = "";
+  try {
+    input = fs.readFileSync(0, "utf8");
+  } catch {
+    /* no input */
+  }
+  const asked = Object.fromEntries(input.split(/\r?\n/).filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+  const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {};
+  const save = () => fs.writeFileSync(stateFile, `${JSON.stringify(state)}\n`);
+  const record = { action, host: asked.host ?? "", window: false, answer: "" };
+  const fail = words(process.env.FAKE_MS_FAIL);
+  const answer = (password) => process.stdout.write(`username=${ACCOUNT}\npassword=${password}\n`);
+  const fresh = () => {
+    state.next = (state.next ?? 0) + 1;
+    return `fresh-${state.next}`;
+  };
+  let exit = 0;
+  if (action === "get") {
+    if (state.token) {
+      record.answer = "stored";
+      answer(state.token);
+    } else if (state.renewable) {
+      record.answer = "renewed";
+      answer(fresh());
+      save();
+    } else {
+      record.window = true;
+      process.stderr.write("info: opening browser to complete authentication...\n");
+      const played = ["gcm-cancel", "gcm-cancel-2.9", "gcm-cancel-code", "gcm-blocked", "gcm-blocked-wrapped", "gcm-browser-refused"].find((w) => fail.has(w));
+      record.answer = played ?? "signed-in";
+      if (played === "gcm-cancel") {
+        process.stderr.write("info: user cancelled the credential request.\n");
+        process.stdout.write("quit=1\n");
+      } else if (played === "gcm-cancel-2.9") {
+        process.stderr.write("fatal: User cancelled dialog.\n");
+        exit = 1;
+      } else if (played === "gcm-cancel-code") {
+        process.stderr.write("fatal: User canceled device code authentication\n");
+        exit = 1;
+      } else if (played === "gcm-blocked" || played === "gcm-blocked-wrapped") {
+        const line = played === "gcm-blocked" ? BLOCKED : BLOCKED.replace("gcm-blocked)", "gcm-blocked-wrapped)");
+        process.stderr.write(`${played === "gcm-blocked" ? line : wrap80(line)}\n`);
+        exit = 1;
+      } else if (played === "gcm-browser-refused") {
+        process.stderr.write("fatal: Missing 'code' in response.\n");
+        exit = 1;
+      } else {
+        state.renewable = true;
+        answer(fresh());
+        save();
+      }
+    }
+  } else if (action === "store") {
+    if (asked.password) state.token = asked.password;
+    save();
+  } else if (action === "erase") {
+    record.erased = state.token ?? "";
+    delete state.token;
+    save();
+  }
+  appendJson(logFile, record);
+  process.exit(exit);
+}
+
+// ---- The Git host ----
+
+const pkt = (data) => {
+  const body = Buffer.isBuffer(data) ? data : Buffer.from(data);
+  return Buffer.concat([Buffer.from((body.length + 4).toString(16).padStart(4, "0")), body]);
+};
+const FLUSH = Buffer.from("0000");
+const band = (n, data) => pkt(Buffer.concat([Buffer.from([n]), Buffer.isBuffer(data) ? data : Buffer.from(data)]));
+
+/** The first command of a receive-pack request: its ref and the capabilities the client asked for. */
+function firstCommand(body) {
+  const size = parseInt(body.subarray(0, 4).toString(), 16);
+  if (!size || size < 4) return null;
+  const [command, caps = ""] = body.subarray(4, size).toString().replace(/\n$/, "").split("\0");
+  const [, , ref] = command.split(" ");
+  return { ref, caps: caps.split(" ") };
+}
+
+/** A receive-pack answer that turns the upload down with `reason`, as a check on the platform's side does. */
+function rejection(body, reason) {
+  const first = firstCommand(body);
+  const ref = first?.ref ?? "refs/heads/main";
+  const report = Buffer.concat([pkt("unpack ok\n"), pkt(`ng ${ref} ${reason}\n`), FLUSH]);
+  if (!first?.caps.includes("side-band-64k") && !first?.caps.includes("side-band")) return report;
+  return Buffer.concat([band(2, "Checking the upload (fake)...\n"), band(1, report), FLUSH]);
+}
+
+function hostMain(harness) {
+  const remotes = path.join(harness, "remotes");
+  const wordsFile = path.join(harness, "fake-git-host.txt");
+  const logFile = path.join(harness, "fake-git-host.jsonl");
+  const counted = new Map();
+  const once = (run, word) => {
+    const key = `${run}:${word}`;
+    if (counted.has(key)) return false;
+    counted.set(key, true);
+    return true;
+  };
+  const phase = () => {
+    const [run = "0", fail = ""] = fs.existsSync(wordsFile) ? fs.readFileSync(wordsFile, "utf8").split(/\r?\n/) : [];
+    return { run: run.trim(), fail: words(fail) };
+  };
+  const gitEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot ?? "", HOME: harness, GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (args, cwd) => spawnSync("git", args, { cwd, encoding: "utf8", env: { ...gitEnv, GIT_AUTHOR_NAME: "Fake platform", GIT_AUTHOR_EMAIL: "platform@fake-ms.invalid", GIT_COMMITTER_NAME: "Fake platform", GIT_COMMITTER_EMAIL: "platform@fake-ms.invalid" } });
+  // The platform's own line on an accepted upload, from the repository's post-receive hook.
+  const hookUp = (repo) => {
+    const hook = path.join(repo, "hooks", "post-receive");
+    if (fs.existsSync(hook)) return;
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\necho "Your upload reached the stand-in Git host (fake)."\n', { mode: 0o755 });
+  };
+  // A commit on main that this copy doesn't have: on top of what the repository holds, or the first.
+  const seedBehind = (repo) => {
+    const tree = git(["hash-object", "-t", "tree", "-w", "--stdin"], repo);
+    const parent = git(["rev-parse", "--verify", "-q", "refs/heads/main"], repo).stdout.trim();
+    const commit = git(["commit-tree", tree.stdout.trim(), ...(parent ? ["-p", parent] : []), "-m", "Changed on the platform's side (fake, FAKE_MS_FAIL=upload-behind)"], repo).stdout.trim();
+    git(["update-ref", "refs/heads/main", commit], repo);
+  };
+
+  const backend = (req, body, url, user) =>
+    new Promise((resolve) => {
+      const child = spawn("git", ["http-backend"], {
+        env: {
+          ...gitEnv,
+          GIT_PROJECT_ROOT: remotes,
+          GIT_HTTP_EXPORT_ALL: "1",
+          PATH_INFO: decodeURIComponent(url.pathname),
+          QUERY_STRING: url.search.replace(/^\?/, ""),
+          REQUEST_METHOD: req.method,
+          CONTENT_TYPE: req.headers["content-type"] ?? "",
+          CONTENT_LENGTH: String(body.length),
+          REMOTE_USER: user,
+          REMOTE_ADDR: "127.0.0.1",
+          GIT_PROTOCOL: req.headers["git-protocol"] ?? "",
+          HTTP_CONTENT_ENCODING: req.headers["content-encoding"] ?? "",
+        },
+      });
+      const out = [];
+      child.stdout.on("data", (d) => out.push(d));
+      child.stderr.on("data", () => {});
+      child.on("error", () => resolve({ status: 500, headers: {}, body: Buffer.from("git http-backend didn't start\n") }));
+      child.on("close", () => {
+        const all = Buffer.concat(out);
+        let cut = all.indexOf("\r\n\r\n");
+        let skip = 4;
+        if (cut < 0) {
+          cut = all.indexOf("\n\n");
+          skip = 2;
+        }
+        const head = cut < 0 ? "" : all.subarray(0, cut).toString();
+        const headers = {};
+        let status = 200;
+        for (const line of head.split(/\r?\n/)) {
+          const at = line.indexOf(":");
+          if (at < 0) continue;
+          const name = line.slice(0, at).trim();
+          const value = line.slice(at + 1).trim();
+          if (/^status$/i.test(name)) status = parseInt(value, 10) || 200;
+          else headers[name] = value;
+        }
+        resolve({ status, headers, body: cut < 0 ? all : all.subarray(cut + skip) });
+      });
+      child.stdin.on("error", () => {});
+      child.stdin.end(body);
+    });
+
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", async () => {
+      const body = Buffer.concat(chunks);
+      const url = new URL(req.url, "http://127.0.0.1");
+      const { run, fail } = phase();
+      const repoName = /^\/([^/]+\.git)\//.exec(url.pathname)?.[1] ?? "";
+      const repo = path.join(remotes, repoName);
+      const service = url.searchParams.get("service") ?? (url.pathname.endsWith("/git-receive-pack") ? "git-receive-pack" : url.pathname.endsWith("/git-upload-pack") ? "git-upload-pack" : "");
+      const record = { run, method: req.method, path: url.pathname, service, auth: "none", status: 0, outcome: "" };
+      const send = (status, headers = {}, data = "") => {
+        record.status = status;
+        appendJson(logFile, record);
+        res.writeHead(status, { "Cache-Control": "no-cache", ...headers });
+        res.end(data);
+      };
+      const signIn = { "WWW-Authenticate": 'Basic realm="Stand-in platform Git host (fake)"' };
+      const auth = req.headers.authorization ?? "";
+      if (!auth.startsWith("Basic ")) return send(401, signIn, "Sign in first (fake).\n");
+      const decoded = Buffer.from(auth.slice(6), "base64").toString();
+      const user = decoded.slice(0, decoded.indexOf(":"));
+      const password = decoded.slice(decoded.indexOf(":") + 1);
+      record.auth = password.startsWith("fresh-") ? "fresh" : "expired";
+      record.password = password;
+      if (record.auth !== "fresh") return send(401, signIn, "That sign-in has expired (fake).\n");
+      if (fail.has("upload-401") || (fail.has("upload-401-once") && once(run, "upload-401-once"))) {
+        record.outcome = fail.has("upload-401") ? "upload-401" : "upload-401-once";
+        return send(401, signIn, "Refused (fake).\n");
+      }
+      if (fail.has("upload-403")) {
+        record.outcome = "upload-403";
+        return send(403, {}, "Forbidden (fake).\n");
+      }
+      if (!repoName || !fs.existsSync(repo)) return send(404, {}, "No such repository (fake).\n");
+      if (fail.has("upload-behind") && once(run, `upload-behind:${repoName}`)) {
+        seedBehind(repo);
+        record.seeded = true;
+      }
+      const upload = req.method === "POST" && service === "git-receive-pack" && !(body.length === 4 && body.toString() === "0000");
+      if (upload) {
+        if (fail.has("upload-drop")) {
+          record.outcome = "upload-drop";
+          record.status = "dropped";
+          appendJson(logFile, record);
+          req.socket.destroy();
+          return undefined;
+        }
+        const timeout = fail.has("upload-check-timeout-once") && once(run, "upload-check-timeout-once");
+        if (fail.has("upload-check") || timeout) {
+          record.outcome = timeout ? "upload-check-timeout-once" : "upload-check";
+          const reason = timeout ? "A check on the platform's side timed out (fake, FAKE_MS_FAIL=upload-check-timeout-once)" : "The app package was refused by a check (fake, FAKE_MS_FAIL=upload-check)";
+          return send(200, { "Content-Type": "application/x-git-receive-pack-result" }, rejection(body, reason));
+        }
+        hookUp(repo);
+        record.outcome = "accepted";
+      }
+      const answer = await backend(req, body, url, user || "harness");
+      return send(answer.status, answer.headers, answer.body);
+    });
+  });
+  server.listen(0, "127.0.0.1", () => {
+    const { port } = server.address();
+    const urlFile = path.join(harness, "fake-git-host.url");
+    fs.writeFileSync(`${urlFile}.tmp`, `http://127.0.0.1:${port}\n`);
+    fs.renameSync(`${urlFile}.tmp`, urlFile);
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === FAKE_GIT) {
+  const [command, arg] = process.argv.slice(2);
+  if (command === "credential") credential(arg);
+  else if (command === "host" && arg) hostMain(path.resolve(arg));
+  else if (command === "other-helpers" && arg) {
+    const found = otherHelpers(fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "");
+    for (const h of found) console.log(h);
+    process.exit(found.length ? 1 : 0);
+  } else {
+    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file>");
+    process.exit(2);
+  }
+}

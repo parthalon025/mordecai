@@ -46,6 +46,12 @@
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
 #               or earlier lacks: the update brings in the release's empty one)
 #   NoMsCalls   ms verbs this run must never have reached (['app deploy']: a stop before publishing), as the log names them
+#   SawInWindow regexes the black window itself (not a dialog) must show; [\s\S]* between two parts holds them to that order
+#   GcmWindows  how many times the stand-in Git Credential Manager (fake-git.mjs) opened its sign-in window in this run
+#   NoPrivateText  $true: the last message shows no address of the Git host, no GUID-shaped id and no user folder
+#   Upstream    the remote the copy's branch must track afterwards ('origin')
+# Every run uploads to the stand-in platform Git host (fake-git.mjs host) through the stand-in Git Credential Manager, with Git cut off
+# from this computer's own Git settings; a run in which Git reached any other credential helper is red (Test-CredentialHelpers).
 # Every phase is also held to Test-MsConsole: signing in, registering and adding a connector ran with standard output on the
 # black window, where the real tool draws its prompts.
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
@@ -64,6 +70,7 @@ $SetupDialogs = @(
   @{ Match = '^What should the app be called'; Fill = 'Mordecai'; Click = 'OK' }
   @{ Match = '^Did your IT admin give you an environment ID'; Fill = ''; Click = 'OK' }
   @{ Match = '^Next, Mordecai connects to'; Click = 'OK' }
+  @{ Match = '^Next, setup uploads your copy to Microsoft'; Click = 'OK' }
   @{ Match = '^Mordecai is published, but'; Click = 'OK'; Symptom = $true }
   @{ Match = '^Check for new versions of Mordecai each week'; Click = 'Cancel' }
   @{ Match = '^Mordecai is published\. Who else'; Choose = 'Just me for now'; Click = 'OK' }
@@ -88,6 +95,7 @@ $ConsoleAnswers = @(
   @{ Prompt = 'What should the app be called\?[^\n]*: '; Send = "`r`n" }
   @{ Prompt = 'developer environment: '; Send = "`r`n" }
   @{ Prompt = 'Next, Mordecai connects to[\s\S]*Press Enter to go on\. '; Send = "`r`n" }
+  @{ Prompt = 'Next, setup uploads your copy to Microsoft\.[\s\S]*Press Enter to go on\. '; Send = "`r`n" }
   @{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "1`r`n" }
   @{ Prompt = 'Open Mordecai now\? Press Y and Enter for yes, or just Enter for no: '; Send = "`r`n"; Done = $true }
   @{ Prompt = 'Press Y to uninstall or N to cancel: '; Send = 'Y' }
@@ -234,7 +242,7 @@ $NoRouteLines = @($BlockedLine, $FallbackLine)
 # The Node.js route's closing words about the weekly check, which fit a blocked PowerShell and one that won't run scripts alike.
 $NoWeeklyCheckWords = 'The weekly check for new versions needs PowerShell scripts, so it isn''t set up on this computer\.'
 
-@{
+$Scenarios = @{
   'fresh-ps' = @{
     Description = 'First install from the unzipped release (Install-Mordecai.cmd), PowerShell dialogs, fake build.'
     Expect = 'green'
@@ -639,3 +647,115 @@ $NoWeeklyCheckWords = 'The weekly check for new versions needs PowerShell script
       })
   }
 }
+
+# ---- Setup's upload (#214): the stand-in Git host and Git Credential Manager (fake-git.mjs) fail it the ways the platform does ----
+# Each scenario runs on the PowerShell route (-ps) and the Node.js route (-node); mac-scenarios.mjs has the Mac's. FAKE_MS_FAIL words:
+# gcm-* for the stand-in Git Credential Manager's window, upload-* for the stand-in host (fake-git.mjs lists them).
+
+# The words before the upload, in the black window, and the line Credential Manager prints when its window opens: told first means
+# the one comes before the other. A first install shows them in a dialog too (the PowerShell route) or waits for Enter (Node.js).
+$UploadWarning = 'Git may ask you to sign in once more, in a small window named Git Credential Manager'
+$UploadToldFirst = "$UploadWarning[\s\S]*info: opening browser to complete authentication"
+$UploadAdvice = 'choose "Sign in with your browser" and sign in as harness@contoso\.example[\s\S]*Don''t close the small window'
+$UploadUpdateLine = 'Git may ask you to sign in again, in a small window named Git Credential Manager'
+$NoUploadWarningOnUpdate = @('Next, setup uploads your copy to Microsoft', 'sign in once more')
+$UploadStopped = "Couldn't upload your copy to Microsoft\."
+$StopWindowClosed = "$UploadStopped The Git Credential Manager sign-in window was closed before the sign-in finished\."
+$StopBlocked = "$UploadStopped Your organization blocked this sign-in\."
+$StopBrowserRefused = "$UploadStopped The browser sign-in didn't finish: the browser page shows the reason\."
+$StopRefused = "$UploadStopped You signed in, but the sign-in was refused"
+$StopRejected = "$UploadStopped Microsoft's checks rejected the upload"
+$StopBehind = "$UploadStopped Microsoft's copy of this app already has changes this computer doesn't have"
+$StopCutOff = "$UploadStopped The upload started but couldn't finish sending"
+# Every upload stop says running setup again rebuilds before it uploads, and picks up where it stopped; it publishes nothing.
+$UploadStopWords = @('it builds the app again, then uploads', 'picks up where it stopped')
+$NothingAfterUpload = @('app deploy', 'app play', 'app share', 'app share link create')
+$SaidWindowClosed = 'Git said: info: user cancelled the credential request\.'
+# The stand-in Git Credential Manager's state (fake-gcm.json): a stored sign-in that expired since the last run, which it can renew
+# silently, as Credential Manager keeps a way to; or none at all, so the next sign-in opens its window.
+$ExpiredStoredSignIn = { param($Sandbox, $AppDir) [IO.File]::WriteAllText((Join-Path $Sandbox.Harness 'fake-gcm.json'), '{"token":"expired-1","renewable":true,"next":1}') }
+$NoStoredSignIn = { param($Sandbox, $AppDir) Remove-Item -LiteralPath (Join-Path $Sandbox.Harness 'fake-gcm.json') -Force -ErrorAction SilentlyContinue }
+# A file of the app changed since the last upload, as a newer release changes some (so an update has something to upload).
+$ChangedSinceLastUpload = { param($Sandbox, $AppDir) [IO.File]::AppendAllText((Join-Path $AppDir 'README.md'), "`nChanged since the last upload (tests/installer).`n") }
+$ExpiredAndChanged = { param($Sandbox, $AppDir) & $ExpiredStoredSignIn $Sandbox $AppDir; & $ChangedSinceLastUpload $Sandbox $AppDir }
+# A second remote the Manager added, whose name sorts before origin, on the same host; an expired stored sign-in; a changed file.
+$SecondRemoteSortsFirst = {
+  param($Sandbox, $AppDir)
+  & $ExpiredAndChanged $Sandbox $AppDir
+  & git init -q --bare (Join-Path $Sandbox.Harness 'remotes\aaa-backup.git')
+  & git -C $AppDir remote add aaa-backup "$($Sandbox.GitHost)/aaa-backup.git"
+  if ($LASTEXITCODE -ne 0) { throw "git remote add failed in $AppDir" }
+}
+# Run again with the fault gone: it publishes, registering and connecting nothing again (one registration across both runs).
+$ResumeAfterUploadStop = @{ Entry = 'package'; Check = 'resume' }
+
+# One upload scenario on both Windows routes: <name>-ps and <name>-node, the phases the same but for the route and its words
+# (a key ending in -ps or -node adds to that key on that route only).
+function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) {
+  foreach ($route in 'ps', 'node') {
+    $phases = foreach ($ph in $Phases) {
+      $copy = @{}
+      foreach ($k in $ph.Keys) { $copy[$k] = $ph[$k] }
+      if ($route -eq 'node') { $copy['PowerShell'] = 'blocked' }
+      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow') {
+        if ($copy.ContainsKey("$k-$route")) { $copy[$k] = @($copy[$k] | Where-Object { $_ }) + @($copy["$k-$route"]) }
+      }
+      foreach ($k in @($copy.Keys | Where-Object { $_ -match '-(ps|node)$' })) { $copy.Remove($k) }
+      $copy
+    }
+    $To["$Name-$route"] = @{
+      Description = "$Description$(if ($route -eq 'node') { ' PowerShell blocked (install-windows.mjs).' } else { ' PowerShell dialogs.' })"
+      Expect = 'green'
+      Phases = @($phases)
+    }
+  }
+}
+
+$Upload = @{}
+Add-UploadScenario $Upload 'upload-told-first' 'A first install: before the upload, setup says Git may ask for a sign-in in a window named Git Credential Manager (which button, which account, not to close it), in the black window before the window opens.' @(
+  @{ Entry = 'package'; SawInWindow = @($UploadToldFirst, $UploadAdvice); 'Saw-ps' = @("dialog: Next, setup uploads your copy to Microsoft\.[ |]*$UploadWarning"); 'SawInWindow-node' = @("$UploadWarning[\s\S]*Press Enter to go on\. [\s\S]*info: opening browser"); GcmWindows = 1; Check = 'fresh' })
+Add-UploadScenario $Upload 'upload-window-closed' 'The Git Credential Manager window is closed (Credential Manager 3: an info: line, then the helper tells Git to quit): the stop says so, quotes Git, asks for the sign-in once, publishes nothing; run again, it publishes with one registration.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'gcm-cancel' }; ExpectStop = $StopWindowClosed; LastSaw = @($SaidWindowClosed) + $UploadStopWords; SawInWindow = @("Setup stopped: $StopWindowClosed"); NoPrivateText = $true; GcmWindows = 1; NoMsCalls = $NothingAfterUpload },
+  @{ Entry = 'package'; GcmWindows = 1; Check = 'resume' })
+Add-UploadScenario $Upload 'upload-window-closed-2.9' 'The Git Credential Manager dialog is closed (Credential Manager 2.9, after which Git asks on its own console): the console question is off, so setup stops with the reason instead of waiting.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'gcm-cancel-2.9' }; ExpectStop = $StopWindowClosed; LastSaw = @('Git said: fatal: User cancelled dialog\.') + $UploadStopWords; SawInWindow = @('terminal prompts disabled'); NoPrivateText = $true; GcmWindows = 1; NoMsCalls = $NothingAfterUpload },
+  $ResumeAfterUploadStop)
+Add-UploadScenario $Upload 'upload-code-window-closed' 'The code window is closed: the stop says the sign-in window was closed and quotes Git.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'gcm-cancel-code' }; ExpectStop = $StopWindowClosed; LastSaw = @('Git said: fatal: User canceled device code authentication') + $UploadStopWords; NoPrivateText = $true; GcmWindows = 1; NoMsCalls = $NothingAfterUpload },
+  $ResumeAfterUploadStop)
+Add-UploadScenario $Upload 'upload-blocked' 'The organization blocks the sign-in (a Microsoft error line wrapped at 80 columns, with trace and correlation ids): the stop names the organization and the IT admin, keeps the AADSTS code and its words whole, and drops the ids.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'gcm-blocked-wrapped' }; ExpectStop = $StopBlocked; LastSaw = @('IT admin', 'Git said: fatal: invalid_grant: AADSTS53003: Access has been blocked by Conditional Access policies\. The access policy does not allow token issuance\.') + $UploadStopWords; LastNotSaw = @('Trace ID', 'Correlation ID', 'login\.fake-ms\.invalid'); NoPrivateText = $true; GcmWindows = 1; NoMsCalls = $NothingAfterUpload },
+  $ResumeAfterUploadStop)
+Add-UploadScenario $Upload 'upload-browser-refused' 'The browser comes back without a sign-in code: the stop says the browser sign-in didn''t finish and that the browser page says why.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'gcm-browser-refused' }; ExpectStop = $StopBrowserRefused; LastSaw = @("Git said: fatal: Missing 'code' in response\.") + $UploadStopWords; NoPrivateText = $true; GcmWindows = 1; NoMsCalls = $NothingAfterUpload },
+  $ResumeAfterUploadStop)
+Add-UploadScenario $Upload 'upload-refused' 'Signed in, and the host refuses the sign-in twice (upload-401): setup tries once more, silently, then stops naming the account setup signed in with.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-401' }; ExpectStop = $StopRefused; LastSaw = @('different account than harness@contoso\.example', "Git said: fatal: Authentication failed for '<address>'") + $UploadStopWords; NoPrivateText = $true; GcmWindows = 1; NoMsCalls = $NothingAfterUpload },
+  $ResumeAfterUploadStop)
+Add-UploadScenario $Upload 'upload-refused-once' 'A fresh sign-in refused on first use (upload-401-once): setup tries once more, silently, and publishes in one run.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-401-once' }; GcmWindows = 1; Check = 'fresh' })
+Add-UploadScenario $Upload 'upload-rejected' 'A check on the platform''s side rejects the upload: the stop says Microsoft''s checks rejected it and quotes their reason.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-check' }; ExpectStop = $StopRejected; LastSaw = @('Git said: ! \[remote rejected\] HEAD -> main \(The app package was refused by a check \(fake, FAKE_MS_FAIL=upload-check\)\)') + $UploadStopWords; NoPrivateText = $true; NoMsCalls = $NothingAfterUpload },
+  $ResumeAfterUploadStop)
+Add-UploadScenario $Upload 'upload-check-timeout' 'A check on the platform''s side times out once: setup waits, uploads once more and publishes.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-check-timeout-once' }; SawInWindow = @('timed out[\s\S]*remote: Your upload reached the stand-in Git host'); Check = 'fresh' })
+Add-UploadScenario $Upload 'upload-behind' 'Microsoft''s copy already has a commit this computer doesn''t: the stop says so and never says to force anything.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-behind' }; ExpectStop = $StopBehind; LastSaw = @('Git said: ! \[rejected\] HEAD -> main \(fetch first\)') + $UploadStopWords; LastNotSaw = @('(?i)\bforc(e|ing)\b'); NoPrivateText = $true; NoMsCalls = $NothingAfterUpload })
+Add-UploadScenario $Upload 'upload-cut-off' 'The connection is cut while the upload is sent: the stop says it couldn''t finish sending and names the IT admin.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-drop' }; ExpectStop = $StopCutOff; LastSaw = @('IT admin', 'Git said: error: RPC failed; curl') + $UploadStopWords; NoPrivateText = $true; NoMsCalls = $NothingAfterUpload },
+  $ResumeAfterUploadStop)
+Add-UploadScenario $Upload 'upload-update-expired' 'An update weeks later: the stored Git sign-in has expired (Credential Manager hands it over unchecked, the host refuses it): setup tries once more, the sign-in is renewed silently, and it publishes with no window.' @(
+  @{ Entry = 'package'; Check = 'fresh' },
+  @{ Entry = 'package'; Before = $ExpiredAndChanged; SawInWindow = @($UploadUpdateLine); NotSaw = $NoUploadWarningOnUpdate; GcmWindows = 0; Check = 'update' })
+Add-UploadScenario $Upload 'upload-update-closed' 'An update with no stored Git sign-in where the window is closed: one window only (no hidden attempt asks first), Git''s lines in the black window, and the stop says the window was closed.' @(
+  @{ Entry = 'package'; Check = 'fresh' },
+  @{ Entry = 'package'; Before = $NoStoredSignIn; Env = @{ FAKE_MS_FAIL = 'gcm-cancel' }; ExpectStop = $StopWindowClosed; SawInWindow = @('info: user cancelled the credential request\.'); LastSaw = @($SaidWindowClosed); GcmWindows = 1; NoMsCalls = $NothingAfterUpload })
+Add-UploadScenario $Upload 'upload-update-shows-git' 'An update: every line Git prints during the upload is in the black window (the host''s remote: line and the branch it updated).' @(
+  @{ Entry = 'package'; Check = 'fresh' },
+  @{ Entry = 'package'; Before = $ChangedSinceLastUpload; SawInWindow = @('remote: Your upload reached the stand-in Git host \(fake\)', '[0-9a-f]+\.\.[0-9a-f]+ +HEAD -> main'); NotSaw = $NoUploadWarningOnUpdate; GcmWindows = 0; Check = 'update' })
+Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy also has a remote the Manager added, whose name sorts before origin, and the stored sign-in has expired: the upload goes to origin, which the branch still tracks.' @(
+  @{ Entry = 'package'; Check = 'fresh' },
+  @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
+foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
+
+$Scenarios

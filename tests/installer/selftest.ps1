@@ -304,5 +304,42 @@ try {
   Expect "a changed Program Files folder fails (got: $changed)" ($changed.Count -eq 1 -and $changed[0] -match 'Program Files')
 } finally { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
 
+# ---- Git's credential helpers: only the stand-in (fake-git.mjs) may answer, and a stop shows no private text ----
+
+# Git's trace (GIT_TRACE) of a run: the stand-in helper alone passes; Git Credential Manager, or any helper a path names, is red.
+$gitScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-git-$PID"
+New-Item -ItemType Directory -Force -Path $gitScratch | Out-Null
+try {
+  $traced = [pscustomobject]@{ GitTrace = (Join-Path $gitScratch 'git-trace.txt') }
+  $standIn = @(
+    "16:24:48.589654 git.c:476               trace: built-in: git push -u origin HEAD"
+    "16:24:48.591653 run-command.c:674       trace: run_command: '`"C:/Program Files/nodejs/node.exe`" `"E:/repo/tests/installer/fake-git.mjs`" credential get'"
+    "16:24:48.591653 run-command.c:935       trace: start_command: 'C:/Program Files/Git/usr/bin/sh.exe' -c '`"C:/Program Files/nodejs/node.exe`" `"E:/repo/tests/installer/fake-git.mjs`" credential get' '`"C:/Program Files/nodejs/node.exe`" `"E:/repo/tests/installer/fake-git.mjs`" credential get'"
+    "16:24:48.699750 git.c:476               trace: built-in: git config --add credential.helper ''"
+    "16:24:48.699750 git.c:476               trace: built-in: git credential fill"
+  )
+  $helperCases = @(
+    @{ What = 'the stand-in alone'; Lines = $standIn; Want = 0 }
+    @{ What = 'Git Credential Manager as well'; Lines = $standIn + @("16:24:48.591653 run-command.c:674       trace: run_command: 'git credential-manager get'", "16:24:48.621173 git.c:776               trace: exec: git-credential-manager get"); Want = 2 }
+    @{ What = 'a helper a path names'; Lines = $standIn + @("16:24:48.591653 run-command.c:674       trace: run_command: 'C:/tools/creds.bat store'"); Want = 1 }
+    @{ What = 'no trace at all'; Lines = $null; Want = 0 }
+  )
+  foreach ($t in $helperCases) {
+    Remove-Item -LiteralPath $traced.GitTrace -Force -ErrorAction SilentlyContinue
+    if ($null -ne $t.Lines) { [IO.File]::WriteAllText($traced.GitTrace, (@($t.Lines) -join "`n") + "`n") }
+    $got = @(Test-CredentialHelpers $traced)
+    Expect "credential helpers ($($t.What)): want $($t.Want) found, got $($got.Count): $($got -join ' | ')" ($got.Count -eq $t.Want)
+  }
+} finally { Remove-Item -LiteralPath $gitScratch -Recurse -Force -ErrorAction SilentlyContinue }
+
+# What a stop must never show: the stand-in host's address, an id, the sandbox's user folder (either slash).
+$privateSandbox = [pscustomobject]@{ Home = 'C:\Temp\mordecai-harness\upload-blocked-ps-1\home' }
+$cleanStop = "Setup stopped.`r`n`r`nCouldn't upload your copy to Microsoft. Your organization blocked this sign-in. Git said: fatal: Authentication failed for '<address>'"
+Expect 'a stop with every private detail hidden passes' (@(Test-NoPrivateText $cleanStop $privateSandbox).Count -eq 0)
+foreach ($leak in @("fatal: Authentication failed for 'http://127.0.0.1:61234/a.git/'", 'the repository 5a1c7e6b-2f3d-4c8a-9b1e-0d2c3b4a5f6e',
+    "could not open 'C:\Temp\mordecai-harness\upload-blocked-ps-1\home\Documents'", "could not open 'C:/Temp/mordecai-harness/upload-blocked-ps-1/home/Documents'")) {
+  Expect "a stop showing '$leak' is red" (@(Test-NoPrivateText "$cleanStop $leak" $privateSandbox).Count -eq 1)
+}
+
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'

@@ -639,9 +639,9 @@ export function gitSaid(text) {
 // Whose move it is, per cause, in the words a Manager reads (the account in "refused" when setup knows it).
 const UPLOAD_CAUSE = {
   "window-closed": () =>
-    'The Git Credential Manager sign-in window was closed before the sign-in finished. Running setup again asks you to sign in once more: choose "Sign in with your browser" and leave the small window open until the browser says the sign-in worked.',
+    'The Git Credential Manager sign-in window was closed before the sign-in finished. When you run setup again it asks you to sign in once more: choose "Sign in with your browser" and leave the small window open until the browser says the sign-in worked.',
   blocked: () => "Your organization blocked this sign-in. Give your IT admin the line below: its AADSTS code is what they look up.",
-  "browser-refused": () => "The browser sign-in didn't finish: the browser page shows the reason. Running setup again asks you to sign in once more.",
+  "browser-refused": () => "The browser sign-in didn't finish: the browser page shows the reason. When you run setup again it asks you to sign in once more.",
   refused: (account) =>
     account
       ? `You signed in, but the sign-in was refused: you may be signed in to Git as a different account than ${account}, the one setup used. Run setup again and sign in as ${account}.`
@@ -667,7 +667,7 @@ export function uploadStop(text, account = "") {
   return [
     "Couldn't upload your copy to Microsoft.",
     UPLOAD_CAUSE[cause](accountName(account), timedOut),
-    "Running setup again asks nothing it already asked: it builds the app again, then uploads.",
+    "Running setup again asks no question it already asked: it builds the app again, then uploads.",
     line ? `Git said: ${line}` : "",
   ]
     .filter(Boolean)
