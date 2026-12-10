@@ -128,6 +128,14 @@ foreach ($declared in 'ps', 'node') {
   $none = & $route $neither $declared
   Expect "a run where neither route started is reported on a $declared phase (got: $none)" ($none.Count -eq 1 -and $none[0] -match 'neither route started')
 }
+# A phase that must stop before either route (Install-Mordecai.cmd with nothing of Mordecai beside it): neither is right, and
+# either route's start is reported.
+$unzipFirst = [pscustomobject]@{ LastDialog = $null; Transcript = "Mordecai isn't unzipped yet.`r`n`r`nPress any key to continue . . . `r`n" }
+Expect 'a run that stopped before either route, on a phase that declares none: no problem' ((& $route $unzipFirst 'none').Count -eq 0)
+foreach ($run in $popUps, $blackWindow, ([pscustomobject]@{ LastDialog = $null; Transcript = $refusal })) {
+  $started = & $route $run 'none'
+  Expect "a run that started a route where the phase declares none is reported (got: $started)" ($started.Count -eq 1 -and $started[0] -match 'must take neither route')
+}
 
 # ---- The blocked PowerShell: every start is recorded, and any start but the route check is red ----
 
