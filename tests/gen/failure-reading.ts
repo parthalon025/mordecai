@@ -1,0 +1,238 @@
+// Failure reading (src/lib/connector-error.ts, and its two other readers: src/lib/agent.ts and src/lib/boss-forms.ts), spec #94.
+// A failure thrown by a connector call reads, in each reader, as one of the On this computer route's kinds when it carries one of
+// the route's codes, and as today's sentence otherwise. Under CMR (Microsoft 365) no route code ever occurs, so every case here
+// with no code proves the reading did not change there: the "as before" groups are literal sentences from main before this change.
+// Runs under every Skin.
+import fs from "node:fs";
+import path from "node:path";
+import { agentErrorMessage, GestaltNotSetUpError, AgentUnreachableError } from "@/lib/agent";
+import { connectorErrorMessage, connectorForbiddenMessage } from "@/lib/connector-error";
+import { formDetails, readResponse } from "@/lib/boss-forms";
+import { connectors } from "./lib/connectors";
+import { bySkin, leakedWord } from "./lib/skin";
+
+let fails = 0, checks = 0;
+const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
+const eq = (got: string, want: string, what: string) => ok(got === want, `${what}: got "${got}", want "${want}"`);
+
+/** The product's name in the Skin in use, as a literal. */
+const P = bySkin({ dungeon: "Mordecai", plain: "Leader's Playbook" });
+
+/* ---------- The route's seven kinds and their sentences ---------- */
+
+// Each route code (the program's wire codes) and the kind it reads as, with the sentence for the kind.
+const M365_ONLY = `This works only in ${P} for Microsoft 365, not on this computer.`;
+const STOPPED = `${P} stopped on this computer. Start it again with the Mordecai icon.`;
+const SIGN_IN = "Your Microsoft 365 sign-in has ended. Sign in again in the window that opened.";
+const NETWORK = "Can't reach Microsoft 365 from this computer. Check your connection or proxy.";
+const TOO_LARGE = "The PDF is too big to email from this computer. Download it and send it yourself.";
+const NOT_HERE = `This doesn't work on this computer yet. It works in ${P} for Microsoft 365.`;
+const NOT_APPROVED = `Your organization hasn't approved ${P} to read your Microsoft 365 data. Ask an administrator for the approval, then sign in again.`;
+const KINDS: [code: string, sentence: string][] = [
+  ["microsoft365Only", M365_ONLY],
+  ["programStopped", STOPPED],
+  ["sessionEnded", STOPPED],
+  ["signInRequired", SIGN_IN],
+  ["networkUnreachable", NETWORK],
+  ["attachmentTooLarge", TOO_LARGE],
+  ["notOnThisComputerYet", NOT_HERE],
+  ["unknownOperation", NOT_HERE],
+  ["unsupportedQuery", NOT_HERE],
+  ["badParameter", NOT_HERE],
+  ["notApproved", NOT_APPROVED],
+];
+
+for (const [code, sentence] of KINDS) {
+  eq(connectorErrorMessage({ code, status: 400, message: "from the program" }, "Outlook"), sentence, `the connector reading: ${code}`);
+  eq(connectorErrorMessage({ message: "wrapped", cause: { code } }, "Outlook"), sentence, `the connector reading finds ${code} in a cause`);
+  eq(connectorErrorMessage({ code }, "SharePoint"), sentence, `the sentence names no connector: ${code} on SharePoint`);
+}
+{
+  const sentences = new Set(KINDS.map(([, s]) => s));
+  eq(String(sentences.size), "7", "seven kinds, seven sentences");
+  for (const s of sentences) {
+    ok(!/\bteams?\b/i.test(s), `never says "team": ${s}`);
+    // The icon is always called Mordecai, in every Skin: it is the one name another Skin's text may show.
+    const shown = s.replace("the Mordecai icon", "the icon");
+    ok(!leakedWord(shown), `shows no word of another Skin: ${s} (${leakedWord(shown)})`);
+  }
+  ok(!/try again|retry|again later/i.test(TOO_LARGE), "too large gives no retry advice");
+  ok(!/try again|retry|again later/i.test(NOT_HERE), "not here gives no retry advice");
+  ok(/administrator/.test(NOT_APPROVED) && /approv/.test(NOT_APPROVED), "not approved names the approval an administrator gives");
+  // Every sentence shows the Skin's product name where the Dungeon Skin shows Mordecai; the icon is always called Mordecai.
+  ok(M365_ONLY.includes(`in ${P} for Microsoft 365`) && NOT_HERE.includes(`in ${P} for Microsoft 365`) && STOPPED.startsWith(P) && NOT_APPROVED.includes(P), "the Skin's product name sits where the sentences name the product");
+  ok(STOPPED.endsWith("with the Mordecai icon."), "and the icon is Mordecai in every Skin");
+}
+
+/* ---------- Thrown connector failures read as before (no route code) ---------- */
+
+{
+  const BLOCK_DLP = (c: string) => `${c} is blocked by your organization's data policy for this environment. Ask an administrator to allow the ${c} connector, then reload the app.`;
+  const GENERIC = (c: string) => `Couldn't load data from ${c}. Try again.`;
+  eq(connectorErrorMessage({ status: 442 }, "SharePoint"), BLOCK_DLP("SharePoint"), "a policy block (442)");
+  eq(connectorErrorMessage({ message: "Blocked by Data Loss Prevention (DLP) or advanced connector policies" }, "Outlook"), BLOCK_DLP("Outlook"), "a policy block by its text");
+  eq(connectorErrorMessage({ message: "x", cause: { cause: { status: 442 } } }, "Office 365 Users"), BLOCK_DLP("Office 365 Users"), "a policy block three causes down");
+  eq(connectorErrorMessage({ status: 403 }, "SharePoint"), GENERIC("SharePoint"), "a bare 403 on a connector reads generic");
+  for (const status of [400, 401, 404, 409, 429, 500, 502, 503]) eq(connectorErrorMessage({ status }, "Outlook"), GENERIC("Outlook"), `a bare ${status} reads generic`);
+  for (const e of [new Error("boom"), "boom", null, undefined, 42, {}, { code: "ErrorItemNotFound", status: 404 }, { code: "Conflict", status: 409 }, { code: "graphError" }, { code: "graphError", status: "404" }])
+    eq(connectorErrorMessage(e, "OneDrive for Business"), GENERIC("OneDrive for Business"), `no route code, generic: ${JSON.stringify(e) ?? String(e)}`);
+  // The forbidden sentence from release 1.13.3 is the agent's, and stays with its own words.
+  eq(connectorForbiddenMessage("Copilot Studio", "Gestalt"), "Copilot Studio refused the request. Either your organization's data policy blocks the Copilot Studio connector for apps (ask an administrator to allow it), or you don't have access to Gestalt (ask its owner to share it with you).", "the 403 forbidden sentence");
+}
+
+/* ---------- The agent's error reading, as before ---------- */
+
+{
+  const UNREACHABLE_PREFIX = "Gestalt can't be called from this app. ";
+  const TAIL = " Adding profiles, recording pairings and removing people also work right here in the app.";
+  const CANT = "The Copilot Studio connector can't call agents built on the Microsoft Copilot harness, or agents kept in another environment.";
+  const NOT_CONNECTED = "Copilot Studio isn't connected to this copy. Whoever set it up can turn it on once IT allows the Copilot Studio connector (see the install guide).";
+  eq(agentErrorMessage(new GestaltNotSetUpError(), false), "Gestalt isn't set up in your organization. Everything else here works without it.", "no agent set up");
+  eq(agentErrorMessage({ status: 401 }, false), "Your sign-in to Copilot Studio has expired. Reconnect the Copilot Studio connection with your work account, then try again.", "401");
+  eq(agentErrorMessage({ status: 403 }, false), connectorForbiddenMessage("Copilot Studio", "Gestalt"), "403");
+  for (const status of [400, 404, 422]) eq(agentErrorMessage({ status }, false), `${UNREACHABLE_PREFIX}${CANT}${TAIL}`, `${status}: can't be called`);
+  eq(agentErrorMessage({ status: 404 }, true), `${UNREACHABLE_PREFIX}${CANT} Chat with it in Microsoft 365 Copilot instead.${TAIL}`, "can't be called, with a link to chat");
+  eq(agentErrorMessage(new AgentUnreachableError(), false), `${UNREACHABLE_PREFIX}${CANT}${TAIL}`, "an agent the connector can't call");
+  eq(agentErrorMessage(new Error("Connection reference not found"), false), `${UNREACHABLE_PREFIX}${NOT_CONNECTED}${TAIL}`, "no connection for the connector");
+  for (const e of [new Error("boom"), { status: 500 }, { status: 429 }, null, { code: "ErrorItemNotFound" }, { code: "graphError", status: 502 }])
+    eq(agentErrorMessage(e, false), "Couldn't reach Gestalt. Try again in a moment.", `anything else is passing: ${JSON.stringify(e) ?? String(e)}`);
+}
+
+/* ---------- The agent and Forms paths read the route's kinds before their generic reading ---------- */
+
+{
+  for (const [code, sentence] of KINDS) {
+    // Status 404 and 422 are ones the agent reads as "can't be called", and 401/403 ones it words itself: the route's kind comes first.
+    for (const status of [401, 403, 404, 422, 500]) eq(agentErrorMessage({ code, status }, false), sentence, `the agent reads ${code} (${status}) as its kind`);
+    eq(agentErrorMessage({ code }, true), sentence, `the agent's kind needs no link: ${code}`);
+    eq(agentErrorMessage({ message: "wrapped", cause: { code } }, false), sentence, `the agent finds ${code} in a cause`);
+  }
+  eq(agentErrorMessage(new GestaltNotSetUpError(), false), "Gestalt isn't set up in your organization. Everything else here works without it.", "no agent set up still comes first");
+}
+
+const quiet = () => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; return () => { console.error = e; console.warn = w; }; };
+const FORM = "f".repeat(24);
+/** What a call to the Forms connector gives back when it fails: the generated client's result with the thrown error in it. */
+const failing = (error: unknown) => ({ success: false, error });
+async function thrown(run: () => Promise<unknown>): Promise<{ message: string; kind: string } | null> {
+  const restore = quiet();
+  try {
+    await run();
+    return null;
+  } catch (e) {
+    const err = e as { message: string; kind?: string };
+    return { message: err.message, kind: String(err.kind) };
+  } finally {
+    restore();
+  }
+}
+
+/* ---------- The Forms path ---------- */
+
+{
+  const answer = (op: "GetFormDetailsById" | "GetFormResponseById", result: unknown) => connectors.answer("MicrosoftFormsService", op, result);
+  for (const [code, sentence] of KINDS) {
+    for (const status of [401, 403, 404, 500]) {
+      answer("GetFormDetailsById", failing({ code, status, message: "Forbidden: no access" }));
+      const got = await thrown(() => formDetails(FORM));
+      eq(got?.message ?? "(nothing thrown)", sentence, `form details: ${code} (${status}) reads as its kind`);
+      const access = sentence === SIGN_IN || sentence === NOT_APPROVED;
+      eq(got?.kind ?? "", access ? "access" : "other", `form details: ${code} is ${access ? "an access problem" : "no access problem, and no missing form"}`);
+      answer("GetFormResponseById", failing({ code, status, message: "not found" }));
+      eq((await thrown(() => readResponse(FORM, 5)))?.message ?? "(nothing thrown, or null)", sentence, `a response: ${code} (${status}) reads as its kind, not as a missing response`);
+    }
+  }
+}
+
+/* ---------- The Forms path, as before (no route code) ---------- */
+
+{
+  const answer = (op: "GetFormDetailsById" | "GetFormResponseById", result: unknown) => connectors.answer("MicrosoftFormsService", op, result);
+  const NOT_FOUND = "Microsoft Forms couldn't find that form. Check the link, and that you own the form.";
+  const ACCESS = "Microsoft Forms didn't allow access. Reconnect Microsoft Forms, then try again.";
+  const OTHER = "Microsoft Forms didn't respond. Try again in a moment.";
+  const details: [unknown, string, string][] = [
+    [{ status: 404 }, NOT_FOUND, "not-found"],
+    [{ statusCode: 404 }, NOT_FOUND, "not-found"],
+    [{ message: "The form does not exist" }, NOT_FOUND, "not-found"],
+    [{ status: 401 }, ACCESS, "access"],
+    [{ status: 403 }, ACCESS, "access"],
+    [{ message: "Forbidden" }, ACCESS, "access"],
+    [{ status: 500 }, OTHER, "other"],
+    [{ status: 429, message: "slow down" }, OTHER, "other"],
+    [new Error("boom"), OTHER, "other"],
+    [null, OTHER, "other"],
+    [{ code: "ErrorItemNotFound", status: 404 }, NOT_FOUND, "not-found"],
+    [{ code: "graphError", status: 404 }, NOT_FOUND, "not-found"],
+    [{ code: "graphError", status: 500 }, OTHER, "other"],
+  ];
+  for (const [error, message, kind] of details) {
+    answer("GetFormDetailsById", failing(error));
+    const got = await thrown(() => formDetails(FORM));
+    ok(got?.message === message && got.kind === kind, `form details, as before: ${JSON.stringify(error)} -> ${got?.kind}`);
+  }
+  const responses: [unknown, string | null, string][] = [
+    [{ status: 404 }, null, ""],
+    [{ message: "ResponseNotFound" }, null, ""],
+    [{ code: "graphError", status: 404 }, null, ""],
+    [{ status: 401 }, "Microsoft Forms didn't allow access to responses. Reconnect Microsoft Forms.", "access"],
+    [{ status: 403 }, "Microsoft Forms didn't allow access to responses. Reconnect Microsoft Forms.", "access"],
+    [{ status: 500 }, "Microsoft Forms didn't respond.", "other"],
+    [new Error("boom"), "Microsoft Forms didn't respond.", "other"],
+  ];
+  for (const [error, message, kind] of responses) {
+    answer("GetFormResponseById", failing(error));
+    const got = await thrown(() => readResponse(FORM, 5));
+    ok(message === null ? got === null : got?.message === message && got.kind === kind, `a response, as before: ${JSON.stringify(error)} -> ${got ? got.kind : "missing (null)"}`);
+  }
+}
+
+/* ---------- A Graph error no handler maps: its own code, its status, a fixed sentence per status class ---------- */
+
+{
+  const graph = (status: number, message = "The upstream said something with tenant 11111111-2222 in it") => ({ code: "graphError", status, message });
+  const sentenceOf = (status: number) => connectorErrorMessage(graph(status), "OneDrive for Business");
+  const GENERIC = "Couldn't load data from OneDrive for Business. Try again.";
+  // Retryable failures keep the generic connector sentence.
+  for (const status of [408, 429, 500, 502, 503, 504, 599]) eq(sentenceOf(status), GENERIC, `${status} is retryable: the generic sentence`);
+  // A status with no meaning as an HTTP failure reads generic too.
+  for (const status of [0, 200, 302, 600, 99]) eq(sentenceOf(status), GENERIC, `${status} is no failure class: the generic sentence`);
+  // The other statuses each get a sentence of their class.
+  const CLASSES: Record<string, number[]> = { signIn: [401], refused: [403], missing: [404], changed: [409, 412], rejected: [400, 405, 410, 413, 415, 422, 423, 428] };
+  const byClass = new Map<string, string>();
+  for (const [name, statuses] of Object.entries(CLASSES)) {
+    const first = sentenceOf(statuses[0]!);
+    byClass.set(name, first);
+    for (const status of statuses) eq(sentenceOf(status), first, `${status} reads as its class (${name})`);
+    ok(first !== GENERIC && first.length > 20, `${name} has a sentence of its own: ${first}`);
+  }
+  eq(String(new Set(byClass.values()).size), "5", "five classes, five sentences");
+  // Only 404 says "not found". No sentence shows Graph's own text or an id.
+  for (const [name, sentence] of byClass) {
+    ok(/not found/i.test(sentence) === (name === "missing"), `only 404 says "not found": ${name} (${sentence})`);
+    ok(!/tenant|1111|upstream/i.test(sentence), `Graph's own text is never shown: ${sentence}`);
+    ok(!/\bteams?\b/i.test(sentence) && !leakedWord(sentence), `no "team", no word of another Skin: ${sentence}`);
+  }
+  for (let status = 400; status < 600; status++) ok(status === 404 || !/not found/i.test(sentenceOf(status)), `${status} never says "not found"`);
+  // The status is read from the code's own error, not from a bare one: a bare status, or another code, reads as before.
+  eq(connectorErrorMessage({ status: 404 }, "OneDrive for Business"), GENERIC, "a bare 404 is still generic");
+  eq(connectorErrorMessage({ status: 403 }, "OneDrive for Business"), GENERIC, "a bare 403 is still generic");
+  eq(connectorErrorMessage({ code: "NotFound", status: 404 }, "OneDrive for Business"), GENERIC, "another code with a 404 is still generic");
+  eq(connectorErrorMessage({ message: "x", cause: graph(404) }, "OneDrive for Business"), byClass.get("missing")!, "a Graph error's class is read from a cause too");
+  // A policy block keeps its own sentence, ahead of any class.
+  ok(/blocked by your organization's data policy/.test(connectorErrorMessage(graph(442), "SharePoint")), "a 442 is still a policy block");
+}
+
+/* ---------- The glossary names the Microsoft 365 route ---------- */
+
+{
+  const glossary = fs.readFileSync(path.resolve(process.cwd(), "../../GLOSSARY.md"), "utf8");
+  const entry = glossary.split("\n").find((l) => l.startsWith("**Microsoft 365 route**:"));
+  ok(!!entry, "the glossary has an entry for the Microsoft 365 route");
+  ok(!!entry && entry.includes("Mordecai for Microsoft 365"), "and it gives the Manager-facing name, Mordecai for Microsoft 365");
+  ok(!!entry && !/\bteams?\b/i.test(entry), 'and it never says "team"');
+  ok(!!entry && /Copilot Managed Runtime/.test(entry), "and it names the runtime the route is");
+}
+
+console.log(`${checks - fails}/${checks} checks passed`);
+if (fails) process.exit(1);
