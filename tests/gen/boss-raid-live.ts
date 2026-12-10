@@ -79,6 +79,10 @@ const start = (rerun = false) => {
   ok(t.moves[0]!.tieBreak && JSON.stringify(t.moves[0]!.split) === JSON.stringify({ A: 1, B: 1, C: 3, D: 3 }), "the tie split is recorded with the leader's pick");
   ok(tieLine({ leaders: ["C", "D"] }) === "Tie: the leader decides" && tieLine({ leaders: ["C"] }) === "", "the shared screen says only \"Tie: the leader decides\"");
   ok(!/@|Avery|[0-9]/.test(tieLine({ leaders: ["A", "B", "C"] })), "the tie line carries no names or counts");
+  // No leading option means Vote 2 had no "Most like me" answer: the same "the leader decides" as a tie, in every Skin (#66).
+  const none = tieLine({ leaders: [] });
+  ok(none === "No \"Most like me\" answers: the leader decides", `no "Most like me" answers: the leader decides (${none})`);
+  ok(!/@|Avery|[0-9]/.test(none) && leakedTexts([none], "no-answers line").length === 0, "the no-answers line carries no names, no counts and no other Skin's word");
 }
 
 /* ---------- Played path lit, untaken branches faint ---------- */

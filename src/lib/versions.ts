@@ -47,6 +47,24 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.14.5",
+    date: "2026-12-10",
+    name: "You choose when nobody answers, and Remove reaches why lines others wrote",
+    summary: "When nobody answers \"Most like me\" at a {decisionPoint}, you now choose the option and the {raid} moves on, and Remove replaces a leaver's name with \"[person]\" in why lines other {crawler:many} wrote.",
+    items: [
+      {
+        title: "Choose when nobody answers \"Most like me\"",
+        text: "When nobody answers \"Most like me\" at a {decisionPoint} of a {raid}, the shared screen now says so and you choose the option yourself, from all four, lettered as voters saw them. Your choice releases the {reaction}, plays Turn 2 or opens the {merge}, as a choice at a tie does. Before, the only way on was to delete the {session}.",
+        to: "/encounters?tab=boss",
+      },
+      {
+        title: "Remove takes their name out of why lines others wrote",
+        text: "When you remove {crawler:a}, a why line another {crawler} wrote that names them keeps its words, with \"[person]\" in place of their name, in every {bossRoom} {session}. Their name no longer shows in the round robin, in a Private export with why text or in your {thinkingMap}. Remove counts those {session:many} in its \"Their name in the text of\" line before anything goes, and Clear leftovers does the same for someone who left earlier. Reason tags and totals don't change.",
+        to: "/people",
+      },
+    ],
+  },
+  {
     version: "1.14.4",
     date: "2026-12-10",
     name: "{LootBox:many} for your rooms count and show right",
