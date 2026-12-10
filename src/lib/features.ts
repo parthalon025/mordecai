@@ -68,12 +68,12 @@ const FEATURE_TEXT: Feature[] = [
     get parts() {
       const perf = performanceConversation();
       return [
-      `This week: what needs you now (upcoming {duel:many} from your Outlook calendar, {duel} notes due, {quest} check-ins${perf ? `, ${perf.name}` : ""}).`,
+      `This week: what needs you now (upcoming {duel:many} from your Outlook calendar, {duel} notes due, {quest} check-ins${perf ? `, ${perf.name}` : ""}), never about you; three or more things for one {crawler} share one row.`,
       ...(perf ? [`${perf.season}: a countdown and readiness for each {crawler} in the ${countWord(perf.seasonWeeks)} weeks before your next ${perf.name}.`] : []),
       "{LootBox:many,plain}: every unopened box for the {crawler:many} on screen, by {rarity}, to claim or toss, plus the kept ones for the whole {party}. With {Extras} on, {theSystem} announces each box and comments on every claim and toss.",
       `Lead this week${frame() ? ` · ${frame()}` : ""}: a short plan for the week.`,
       "{Party} strengths, top-5 themes by domain, {party} members and their classes.",
-      "{Party} insights: overused strengths, blind spots, psychological safety, under pressure, {party} stage and {coop}.",
+      "{Party} insights, from three {profile:many} on: overused strengths, blind spots, psychological safety, under pressure, {party} stage and {coop}.",
       "{Party} {allianceSynergy:many}: the {crawler:many} whose strengths combine best, with {buff}, {debuff} and {comboMove}, and any {synergy} several {crawler:many} share.",
       "Most common strengths, level (how much of the {party} has a profile), {quest} log and stat sheet.",
       "Download or email a PDF of the {party} overview.",
@@ -113,11 +113,11 @@ const FEATURE_TEXT: Feature[] = [
       const perf = performanceConversation();
       const circles = circlesOfImpact().length;
       return [
-      "Add {crawler:a} by importing their Gallup report PDF or typing their themes; names and emails come from the directory.",
+      "Add {crawler:a} by picking them in Entra ID, then importing their Gallup report PDF or typing their themes; each {crawler} stays linked to who they are in Entra ID, where their name and email come from.",
       "Sheet: class, signature themes, all ranked themes, their report in their own words, {synergy:many} among their top five themes ({buff}, {debuff} and {comboMove} for each pair) and {allianceSynergy:many} with other {crawler:many}.",
       `Lead: ${frame() ? `${frame()} for them, ` : ""}leadership proficiencies, strongest principle, readiness, your flex (You and them) and tactics for them.`,
       `Grow: their path, a ${campaignName()} in three floors, their {quest} with check-ins on your calendar, and possible allies.`,
-      `{Duel}: {duel:plain} prep with the next {duel} from your calendar and questions from their {BossRoom:many}, private {duel} notes, follow-ups, recognition${circles ? " by circle of impact" : ""}, and their private {BossRoom:many} record.`,
+      `{Duel}: {duel:plain} prep that opens on your private notes, with the next {duel} from your calendar and questions from their {BossRoom:many}, private {duel} notes, follow-ups, recognition${circles ? " by circle of impact" : ""}, and their private {BossRoom:many} record.`,
       perf
         ? `${perf.name}: ${perf.name} prep${circles ? ` across the ${countWord(circles)} circles of impact` : ""}, ${perf.name} dates, and the private {adventureLog}.`
         : "{AdventureLog}: the private history of each {crawler}.",

@@ -103,7 +103,7 @@ await step("Progressive disclosure: secondary sections start closed, summarize, 
   check(await app.getByRole("heading", { name: "The campaign loop" }).isVisible(), "the campaign loop stays open");
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   const dlg = app.getByRole("dialog", { name: "What's new in Mordecai" });
-  await dlg.getByRole("button", { name: "Player's handbook" }).click();
+  await dlg.getByRole("button", { name: "Player's handbook", exact: true }).click();
   await app.locator("#versions-panel").waitFor({ state: "visible", timeout: 10000 });
   check(true, "What's new links straight into the version history, open");
   await ctx.close();

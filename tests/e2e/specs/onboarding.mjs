@@ -214,7 +214,7 @@ await step("What's new pops up once for returning managers", async () => {
   check(cardPath ? landed.endsWith(cardPath) : landed === homePath.replace(/\/$/, ""), `update cards link to the feature (${NEWEST_FIRST_TO})`);
   await app.getByRole("contentinfo").getByRole("button", { name: "What's new" }).click();
   await dlg.waitFor();
-  await dlg.getByRole("button", { name: "Player's handbook" }).click();
+  await dlg.getByRole("button", { name: "Player's handbook", exact: true }).click();
   await app.getByRole("heading", { name: "Player's handbook", level: 1 }).waitFor({ timeout: LOAD_MS });
   check(true, "reopens from the footer and leads to every version in the handbook");
   const vh = app.locator("section#versions");

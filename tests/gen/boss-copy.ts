@@ -90,6 +90,25 @@ const v1132 = RELEASES.find((r) => r.version === "1.13.2")!;
 ok(v1132.name === "The installer works on work computers again" && RELEASES[RELEASES.indexOf(v1132) + 1] === v1131, `release 1.13.2 follows 1.13.1 (got ${v1132.name})`);
 ok(v1132.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Install on work computers /handbook", `1.13.2 items (got ${v1132.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(!v1132.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.2 wording");
+// 1.14.0: Crawlers picked in Entra ID and linked to who they are (#81), This week without the Manager and with a busy
+// Crawler in one row (#67), Party insights from three Profiles (#72), deep links that land (#68), Duel prep on the private
+// notes (#70), names in full (#74), every page named on wide screens (#73), wrapping tabs (#69) and local days (#71).
+const v1140 = RELEASES.find((r) => r.version === "1.14.0")!;
+ok(
+  v1140.name === bySkin({ dungeon: "Names from Entra ID, and a This week about your party", plain: "Names from Entra ID, and a This week about your org" }) && RELEASES[RELEASES.indexOf(v1140) + 1] === v1132,
+  `release 1.14.0 follows 1.13.2 (got ${v1140.name})`,
+);
+ok(
+  v1140.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    bySkin({
+      dungeon:
+        "Names come from Entra ID /; Every crawler found the same way /people; This week leaves you out and gathers a busy crawler into one row /; Party insights wait for three profiles /; Links open at their section /; Duel prep (1:1) opens on your private notes /people; Names and sentences in full /; Every page named on wide screens /handbook; Tactics and Encounters tabs wrap on phones /tactics; Party read and the anchor room count from your own day /encounters?tab=boss",
+      plain:
+        "Names come from Entra ID /; Every person found the same way /people; This week leaves you out and gathers a busy person into one row /; Org insights wait for three profiles /; Links open at their section /; 1:1 prep opens on your private notes /people; Names and sentences in full /; Every page named on wide screens /handbook; Tactics and Group exercises tabs wrap on phones /tactics; Session totals and the anchor scenario count from your own day /encounters?tab=boss",
+    }),
+  `1.14.0 items (got ${v1140.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(!v1140.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.0 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);
