@@ -5,7 +5,7 @@
 // block from any connector without the app's code taking part. Started from
 // main.tsx; the banner reads the state through useConnectorPolicyBlock().
 import { useSyncExternalStore } from "react";
-import { initializeLogger, type Metric } from "@microsoft/managed-apps/telemetry";
+import { initializeLogger, type Metric } from "@microsoft/cmr-apps/telemetry";
 
 // API Hub answers a DLP/ACP connector-policy block with this status. Defined
 // here so this locked module imports nothing the app builder may edit.

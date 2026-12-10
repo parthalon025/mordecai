@@ -8,9 +8,14 @@ cd /d "%~dp0..\.."
 rem Lets names and messages with accents show and be typed correctly.
 chcp 65001 >nul
 
+rem An update: registered as this person's own app and published once (installed-version, in the
+rem setup folder, is written after the first publish). Decided the same way as install-windows.mjs.
+set "TOOLS=%LOCALAPPDATA%\MordecaiSetup"
+if defined MORDECAI_SETUP_DIR set "TOOLS=%MORDECAI_SETUP_DIR%"
 set "UPDATE="
 if exist ms.config.json findstr /c:"ae965b09-e8d9-4df7-838a-94b9628c18d7" ms.config.json >nul || set "UPDATE=1"
 if not exist ms.config.json set "UPDATE="
+if not exist "%TOOLS%\installed-version" set "UPDATE="
 
 echo.
 if defined UPDATE goto welcome_update

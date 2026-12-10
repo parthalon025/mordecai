@@ -1,0 +1,17 @@
+{
+  "name": "mordecai-fake-ms",
+  "version": "1.1.0-fake",
+  "private": true,
+  "description": "Stand-in for Microsoft's ms CLI (@microsoft/cmr-cli) for the installer harness in tests/installer, which packs it under the name and version the installers pin. It never reaches Microsoft.",
+  "type": "module",
+  "bin": {
+    "ms": "bin/ms.mjs"
+  },
+  "files": [
+    "bin"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "license": "MIT"
+}

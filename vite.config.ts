@@ -284,20 +284,22 @@ export default defineConfig(({ mode }) => {
         "@dnd-kit/core",
         "@dnd-kit/sortable",
         "@dnd-kit/utilities",
-        // Managed Apps iframe SDK — only subpath exports exist, no bare
-        // `.` entry in the package's `exports` field (verified against
-        // node_modules/@microsoft/managed-apps/package.json — keys are
-        // `./app`, `./auth`, `./data`, and `./telemetry`).
+        // Copilot Managed Runtime iframe SDK (@microsoft/cmr-apps, the
+        // package the template's @microsoft/managed-apps was renamed to;
+        // ADR 0014) — only subpath exports exist, no bare `.` entry in the
+        // package's `exports` field (verified against
+        // node_modules/@microsoft/cmr-apps/package.json 1.1.0 — keys are
+        // `./app`, `./auth`, `./data`, `./rayfin` and `./telemetry`).
         // Listing the bare specifier here would cause `vite optimize`
         // to fail with "'.' is not exported under [...]".  Pinning the
-        // `/data` subpath instead — what the managed-apps connector
-        // codegen emits imports from (`@microsoft/managed-apps/data`) —
+        // `/data` subpath instead — what the cmr-cli connector
+        // codegen emits imports from (`@microsoft/cmr-apps/data`) —
         // forces the prebundle at dev-server startup so the iframe's
         // first `/data` import is served from `.vite-cache/deps/` rather
         // than triggering a cold on-demand prebundle behind the upstream
         // proxy's read deadline (same rationale as the TanStack pins
         // below).
-        "@microsoft/managed-apps/data",
+        "@microsoft/cmr-apps/data",
         "@zxing/library",
         "leaflet",
         "html2canvas-pro",

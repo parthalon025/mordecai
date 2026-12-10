@@ -79,6 +79,25 @@ jobs:
       - name: package-lock.json is unchanged
         run: git diff --exit-code package-lock.json
 
+  # Company computers install from Microsoft's package feed proxy, which serves a version only once it is
+  # 7 days old; npm swaps registry.npmjs.org in the lock for the feed, so a younger locked version stops
+  # every installer there with E404 (1.13.2). release.yml cuts a release only after this workflow passed,
+  # so a red job here also holds the release back. It clears itself once the versions age: re-run it
+  # after the date it prints, or lock older versions.
+  company-feed:
+    name: Company npm feed has every locked package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Every package-lock.json tarball downloads from the feed
+        run: node scripts/check-npm-feed.mjs
+
   # macOS ships bash 3.2. Parse every Mac script with it (bash -n sees syntax only; the bash 4+
   # features that fail when a line runs are caught by tests/lint/installer.mjs in the gate).
   mac-bash-syntax:

@@ -85,6 +85,11 @@ const v1131 = RELEASES.find((r) => r.version === "1.13.1")!;
 ok(v1131.name === "The Windows installer works again" && RELEASES[RELEASES.indexOf(v1131) + 1] === v1130, `release 1.13.1 follows 1.13.0 (got ${v1131.name})`);
 ok(v1131.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Install and update on Windows /handbook", `1.13.1 items (got ${v1131.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(!v1131.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.1 wording");
+// 1.13.2: installs on work computers whose package source holds new versions back, with the setup tool made for the app's SDK.
+const v1132 = RELEASES.find((r) => r.version === "1.13.2")!;
+ok(v1132.name === "The installer works on work computers again" && RELEASES[RELEASES.indexOf(v1132) + 1] === v1131, `release 1.13.2 follows 1.13.1 (got ${v1132.name})`);
+ok(v1132.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Install on work computers /handbook", `1.13.2 items (got ${v1132.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(!v1132.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.2 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

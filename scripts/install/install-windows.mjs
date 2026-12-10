@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { prepareSdk, prepareTool, signedOut } from "./setup-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, "..", "..");
@@ -15,7 +16,10 @@ process.chdir(appDir);
 
 const env = process.env;
 const tools = env.MORDECAI_SETUP_DIR || path.join(env.LOCALAPPDATA || appDir, "MordecaiSetup");
-const cliPackage = env.MORDECAI_CLI_PACKAGE || "@microsoft/cmr-cli";
+// Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
+// (tests/lint/installer.mjs checks all three installers name the same one, and that it is the version
+// package.json lists, so the tool's own package.json edit during registering changes nothing).
+const cliPackage = env.MORDECAI_CLI_PACKAGE || "@microsoft/cmr-cli@1.1.0";
 const msPath = path.join(tools, "node_modules", ".bin", "ms.cmd");
 // The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 const originalAppId = "ae965b09-e8d9-4df7-838a-94b9628c18d7";
@@ -35,8 +39,11 @@ const versionMatch = fs.existsSync("src/lib/versions.ts")
   : null;
 const appVersion = versionMatch ? versionMatch[1] : "";
 const readConfig = () => (fs.existsSync("ms.config.json") ? fs.readFileSync("ms.config.json", "utf8") : "");
-// Already registered as this person's own app: this run is an update.
-const isUpdate = fs.existsSync("ms.config.json") && !readConfig().includes(originalAppId);
+// Already registered as this person's own app and published once (installed-version is written after the
+// first publish): this run is an update. A first install that stopped after registering runs again as a
+// first install: registering is still skipped, and the sharing question still comes.
+const isUpdate =
+  fs.existsSync("ms.config.json") && !readConfig().includes(originalAppId) && fs.existsSync(path.join(tools, "installed-version"));
 
 // ---- Running programs ----
 
@@ -107,21 +114,49 @@ function step(text) {
   console.log(`\n==== ${text}`);
 }
 
-function stopSetup(text) {
+// freshStart: running again would stop at the same place (the text says to start over), so it doesn't say it picks up
+// where it stopped.
+function stopSetup(text, freshStart = false) {
   console.log(`\nSetup stopped: ${text}`);
-  console.log("Fix the problem and double-click Install-Mordecai again: it picks up where it stopped.");
+  if (!freshStart) console.log("Fix the problem and double-click Install-Mordecai again: it picks up where it stopped.");
   process.exit(1);
 }
 
 const firstUrl = (text) => /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null;
 
+// Why an npm install of `what` failed, in plain words. Work computers often get packages from the
+// organization's own package source, which holds new versions back for about a week.
+function npmTrouble(what) {
+  const registry = npm(["config", "get", "registry"], "capture").out.trim();
+  let source = "";
+  try {
+    source = new URL(registry).host;
+  } catch {
+    // no registry named: npm's own
+  }
+  if (source && source !== "registry.npmjs.org") {
+    return (
+      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. ` +
+      "Such sources often hold new versions back for about a week.\n" +
+      'Download the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.'
+    );
+  }
+  return `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.`;
+}
+
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
 
 step("Getting Microsoft's setup tool");
-if (!fs.existsSync(msPath)) {
+// The tool already in the setup folder must be the one this version needs: a different one (an earlier
+// Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
+const toolReady = prepareTool(tools, cliPackage);
+if (toolReady === "stuck") {
+  stopSetup(`Couldn't replace Microsoft's setup tool in ${tools}. Close any other window that uses it, then double-click Install-Mordecai again.`);
+}
+if (toolReady !== "ready" || !fs.existsSync(msPath)) {
   fs.mkdirSync(tools, { recursive: true });
   if (!npm(["install", "--prefix", tools, cliPackage, "--no-fund", "--no-audit"]).ok) {
-    stopSetup(`Couldn't download Microsoft's setup tool (${cliPackage}). Check your internet connection.`);
+    stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
   }
 }
 if (!ms(["--version"]).ok) stopSetup("Microsoft's setup tool didn't start.");
@@ -129,7 +164,10 @@ if (!ms(["--version"]).ok) stopSetup("Microsoft's setup tool didn't start.");
 // ---- 3. Sign in ----
 
 step("Signing in to Microsoft 365");
-if (!ms(["auth", "status"], "quiet").ok) {
+// Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
+// in its --json text (signedOut reads it). A tool that exits 1 when signed out still counts as signed out.
+const authStatus = ms(["auth", "status", "--json"], "capture");
+if (!authStatus.ok || signedOut(authStatus.out)) {
   pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
   if (!ms(["auth", "login"]).ok) {
     stopSetup(
@@ -197,8 +235,25 @@ if (missing.length > 0) {
 // ---- 6. Build and publish ----
 
 step("Building the app (a few minutes)");
+// The connector code in generated must be written for the SDK in package.json. Code an earlier Mordecai
+// connected imports the SDK under Microsoft's earlier name: prepareSdk converts it and says so here.
+// Code for any other package can't be built, and running the installer again keeps that code, so the
+// only way on is a fresh start.
+const sdkReady = prepareSdk(appDir);
+if (sdkReady === "stuck") {
+  stopSetup(
+    `Couldn't change the connector code in ${appDir}. Close any program that has files in the Mordecai folder open, then double-click Install-Mordecai again.`,
+  );
+}
+if (sdkReady !== "fits") {
+  stopSetup(
+    "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.\n" +
+      `Delete this folder:\n${appDir}\nand the setup folder:\n${tools}\nThen download Get-Mordecai.cmd again and double-click it.`,
+    true,
+  );
+}
 if (!npm(["install", "--no-fund", "--no-audit"]).ok) {
-  stopSetup("Couldn't download the parts the app is built from. Check your internet connection.");
+  stopSetup(npmTrouble("the parts the app is built from"));
 }
 if (!npm(["run", "build"]).ok) {
   stopSetup("The app didn't build. Please open an issue on Mordecai's GitHub page with the text in this window.");
@@ -228,6 +283,8 @@ const updater = [
   "rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.",
   "rem It runs a copy of Get-Mordecai.cmd, so the update never changes a file while it runs.",
   "setlocal",
+  "rem app-dir is UTF-8: without this, a folder name with accents is read wrongly and the copy fails.",
+  "chcp 65001 >nul",
   'if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\\MordecaiSetup")',
   'set /p APPDIR=<"%TOOLS%\\app-dir"',
   'set "RUN=%TEMP%\\mordecai-update-%RANDOM%.cmd"',
@@ -267,8 +324,13 @@ try {
   // PowerShell, and runs from a temporary copy of itself, so it can remove the folder it's in.
   const uninstaller = fs.readFileSync(path.join(appDir, "Uninstall-Mordecai.cmd"), "utf8");
   const icons = { "Update Mordecai.cmd": updater, "Uninstall Mordecai.cmd": uninstaller };
-  const programs = path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");
-  for (const folder of [tools, desktopFolder(), programs]) {
+  // The desktop and the Start menu. MORDECAI_SHORTCUT_DIR stands in for both (the installer harness, tests/installer).
+  const shortcuts = env.MORDECAI_SHORTCUT_DIR;
+  const desktop = shortcuts ? path.join(shortcuts, "Desktop") : desktopFolder();
+  const programs = shortcuts
+    ? path.join(shortcuts, "Programs")
+    : path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");
+  for (const folder of [tools, desktop, programs]) {
     if (!folder || !fs.existsSync(folder)) continue;
     for (const [name, text] of Object.entries(icons)) writeIfChanged(path.join(folder, name), text);
   }
