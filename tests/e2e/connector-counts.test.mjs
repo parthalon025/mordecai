@@ -5,7 +5,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { countCall, countJourney, describeDifference, loadBaseline, newCounts, saveBaseline, compareCounts, widenBaseline } from "./connector-counts.mjs";
+import { execFileSync } from "node:child_process";
+import { baselineRefusal, countCall, countJourney, describeDifference, loadBaseline, newCounts, saveBaseline, compareCounts, widenBaseline } from "./connector-counts.mjs";
 
 let bad = 0;
 const check = (name, ok) => { console.log(`${ok ? "PASS" : "FAIL"} ${name}`); if (!ok) bad++; };
@@ -25,12 +26,18 @@ const counted = built({ "party: edit saves": [READ, SAVE, READ] });
 check("a journey's calls are counted per connector and operation", JSON.stringify(counted["party: edit saves"]) === JSON.stringify({ "onedriveforbusiness.GetFileContentByPath": 2, "onedriveforbusiness.UpdateFile": 1 }));
 check("the same operation on another connector is counted apart", built({ j: [["onedriveforbusiness", "UpdateFile"], ["sharepointonline", "UpdateFile"]] }).j["sharepointonline.UpdateFile"] === 1);
 
-// A poll's count follows how long the journey ran, not what the app does; a photo's follows how a page happens to mount.
-// Such an operation counts as called.
+// A poll's count follows how long the journey ran, not what the app does: such an operation counts as called.
 const FORM = ["microsoftforms", "GetFormResponseById"], PHOTO = ["office365users", "UserPhoto_V2"];
-const once = built({ "boss: vote": [FORM, FORM, FORM, READ], "people: faces": [PHOTO, PHOTO, PHOTO, PHOTO, PHOTO, PHOTO] });
+const once = built({ "boss: vote": [FORM, FORM, FORM, READ] });
 check("an operation the app polls on a timer counts as called once, however often it was asked", once["boss: vote"]["microsoftforms.GetFormResponseById"] === 1 && once["boss: vote"]["onedriveforbusiness.GetFileContentByPath"] === 1);
-check("so does a photo, which loads as the page mounts", once["people: faces"]["office365users.UserPhoto_V2"] === 1);
+// A photo's count follows how a page happens to mount (4 or 6 calls in one journey), and it is still counted call by call:
+// the captures widen its range, so a move that asks for photos more often than any capture did is a difference.
+const faces = (n) => ({ "people: faces": Array(n).fill(PHOTO) });
+const photos = captured(faces(4), faces(6), faces(4));
+check("a photo is counted every time it is asked for", built(faces(6))["people: faces"]["office365users.UserPhoto_V2"] === 6);
+check("a photo count inside the range the captures saw is not a difference", compareCounts(photos, built(faces(5))).length === 0);
+const morePhotos = compareCounts(photos, built(faces(12)));
+check("a move that asks for photos more often than any capture did is a difference", morePhotos.length === 1 && describeDifference(morePhotos[0]) === "[people: faces] office365users.UserPhoto_V2: was 4 to 6, now 12");
 check("the poll's count never differs between runs", compareCounts(captured({ "boss: vote": [FORM] }), built({ "boss: vote": Array(40).fill(FORM) })).length === 0);
 check("an operation that counts once still differs when it is not called at all", compareCounts(captured({ "boss: vote": [FORM] }), built({ "boss: vote": [] })).length === 1);
 
@@ -97,5 +104,30 @@ try {
   try { loadBaseline(path.join(dir, "bad.json")); } catch (e) { said = String(e.message); }
   check("a baseline in the wrong shape is refused, naming the file", /bad\.json/.test(said) && /--save-counts/.test(said));
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+
+// A baseline holds only for the main it was captured from: the commit where this branch meets main must be that commit.
+// Pinned on a real repository, since it is git's answer that matters: main A, then B; a branch from A.
+const repo = fs.mkdtempSync(path.join(os.tmpdir(), "connector-counts-git-"));
+try {
+  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const commit = (name) => { fs.writeFileSync(path.join(repo, name), name); git("add", name); git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", name); return git("rev-parse", "HEAD"); };
+  git("init", "-q", "-b", "main");
+  const A = commit("a");
+  git("checkout", "-q", "-b", "move");
+  commit("move");
+  check("there is no main to meet: the baseline is refused, saying so", /origin\/main/.test(baselineRefusal({ commit: A }, git) ?? ""));
+  git("update-ref", "refs/remotes/origin/main", A);
+  check("a baseline from the main this branch started from is accepted", baselineRefusal({ commit: A }, git) === null);
+  git("checkout", "-q", "main");
+  const B = commit("b");
+  git("update-ref", "refs/remotes/origin/main", B);
+  git("checkout", "-q", "move");
+  check("main moving on, unmerged, leaves the baseline good: the branch still meets main where it was captured", baselineRefusal({ commit: A }, git) === null);
+  check("a baseline from a main this branch has not merged is refused", baselineRefusal({ commit: B }, git) !== null);
+  git("-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-edit", "main");
+  const refused = baselineRefusal({ commit: A }, git) ?? "";
+  check("a baseline from an older main is refused once the branch merges a newer one (that main's own changes would mix with the move's)", refused.includes(A) && /capture a new baseline/i.test(refused));
+  check("and a baseline from the main it merged is accepted", baselineRefusal({ commit: B }, git) === null);
+} finally { fs.rmSync(repo, { recursive: true, force: true }); }
 
 process.exit(bad ? 1 : 0);

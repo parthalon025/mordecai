@@ -583,7 +583,7 @@ frame.src = ${embed(appUrl.href)} + (params.get("route") || "");
 export { HERE, APP, OUT };
 /** One budget for page-load waits (party ready, a page's h1). Checks keep their own timeouts. */
 export const LOAD_MS = Number(process.env.E2E_LOAD_MS || 45000);
-/** A journey's connector calls are counted once the app has been settled and quiet for QUIET_MS, or DRAIN_MS after a step ends, whichever is first. */
+/** In a counting run, a journey's connector calls are counted once the app has been settled and quiet for QUIET_MS, or DRAIN_MS after a step ends, whichever is first. */
 const QUIET_MS = 400, DRAIN_MS = 8000;
 export const DISCLOSURE_IDS = ["this-week", "loot", "lead-this-week", "connect-season", "log", "lens", "notes", "recognize", "combos", "party-flex-map", "my-synergies", "my-tensions", "versions", "stack", "glossary", "loot-lead", "loot-grow", "loot-duel"];
 /**
@@ -717,9 +717,11 @@ export async function learnStepNames(steps, skin = START_SKIN.id) {
  * them before it starts, so a step's setup can run with it); every other step is left out, and `closeAll()` adds a failed
  * check to `results` for each picked step the run never came to, so a pick that went wrong fails. With no `pick`, every
  * step runs. `skin` is the id of the Skin the app starts on (the registry's start Skin, or another seeded in the
- * settings file): a spec that exports `skins` runs once per Skin.
+ * settings file): a spec that exports `skins` runs once per Skin. `count` (run.mjs's --save-counts and --compare-counts)
+ * counts each journey's connector operations into `counts`. Only a counting run waits for the app to go quiet at the end of
+ * each step and before a browser closes (drain, at least QUIET_MS each and up to DRAIN_MS), so every other run keeps its speed.
  */
-export function createRun(h, spec, pick = null, skin = START_SKIN.id) {
+export function createRun(h, spec, pick = null, skin = START_SKIN.id, { count = false } = {}) {
   const picked = pick && new Set(pick), reached = new Set();
   const results = [], consoleErrors = [], contexts = [];
   // Connector operations per journey ("<spec>: <step>"), counted as the host mock answers them. A call belongs to the step
@@ -736,14 +738,16 @@ export function createRun(h, spec, pick = null, skin = START_SKIN.id) {
   async function open(query = "", opts = {}) {
     const ctx = await h.browser.newContext({ viewport: opts.viewport || { width: 1440, height: 1000 }, colorScheme: opts.dark ? "dark" : "light", acceptDownloads: true, timezoneId: TEST_TZ });
     contexts.push(ctx);
-    const journey = `${spec}: ${current || "(outside a step)"}`;
-    countJourney(counts, journey);
-    await ctx.exposeBinding("__e2eCalled", (_source, src, op) => { calls++; if (!frozen.has(journey)) countCall(counts, journey, src, op); });
-    stepContexts.push(ctx);
-    // A spec closes its browser the moment its checks pass, while the app may still be loading: the calls in flight would be
-    // lost to chance. Closing waits for the app to go quiet first, so a journey's count is the same on every run.
-    const close = ctx.close.bind(ctx);
-    ctx.close = async (...a) => { await drain([ctx]); return close(...a); };
+    if (count) {
+      const journey = `${spec}: ${current || "(outside a step)"}`;
+      countJourney(counts, journey);
+      await ctx.exposeBinding("__e2eCalled", (_source, src, op) => { calls++; if (!frozen.has(journey)) countCall(counts, journey, src, op); });
+      stepContexts.push(ctx);
+      // A spec closes its browser the moment its checks pass, while the app may still be loading: the calls in flight would be
+      // lost to chance. Closing waits for the app to go quiet first, so a journey's count is the same on every run.
+      const close = ctx.close.bind(ctx);
+      ctx.close = async (...a) => { await drain([ctx]); return close(...a); };
+    }
     for (const origin of [`http://localhost:${h.port}`, appUrl.origin]) await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     // Pinned clock: Date starts at TEST_NOW and keeps running. Only Date moves; timers, requestAnimationFrame
     // and performance.now stay real (Playwright's clock.install fakes those too and stalls the app's animations).
@@ -846,9 +850,11 @@ export function createRun(h, spec, pick = null, skin = START_SKIN.id) {
       try { let k = 0; for (const c of contexts) for (const pg of c.pages()) { await pg.screenshot({ path: path.join(OUT, `${tag}-${k++}.png`) }); const fr = pg.frame({ url: APP_FRAME }); if (fr) fs.writeFileSync(path.join(OUT, `${tag}-${k}.txt`), (await fr.evaluate(() => document.body.innerText)).slice(0, 4000)); } } catch {}
       console.log(`✗ [${spec}] ${name}: ${String(e.message || e).split("\n").slice(0, 12).join(" | ").slice(0, 1500)}`);
     }
-    // The step is over: let what it started finish, then stop counting its journey (a page it left open goes on running).
-    await drain(stepContexts);
-    frozen.add(`${spec}: ${name}`);
+    // In a counting run the step is over: let what it started finish, then stop counting its journey (a page it left open goes on running).
+    if (count) {
+      await drain(stepContexts);
+      frozen.add(`${spec}: ${name}`);
+    }
   }
   const closeAll = async () => {
     // A picked step the run never came to fails: nothing tested is not a pass.

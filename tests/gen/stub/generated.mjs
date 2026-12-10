@@ -14,7 +14,7 @@ export const connectorScript = {
   reset() { answers.clear(); log.length = 0; },
 };
 
-const service = (connector) => new Proxy({}, {
+const client = (connector) => new Proxy({}, {
   // A symbol (a Promise or a printer probing the object) is no operation; a name is, and each call is logged before it answers.
   get: (_, operation) => typeof operation === "symbol" ? undefined : async (...args) => {
     log.push({ connector, operation, args });
@@ -23,12 +23,12 @@ const service = (connector) => new Proxy({}, {
   },
 });
 
-export const OneDriveforBusinessService = service("OneDriveforBusinessService");
-export const Office365UsersService = service("Office365UsersService");
-export const Office365OutlookService = service("Office365OutlookService");
-export const MicrosoftCopilotStudioService = service("MicrosoftCopilotStudioService");
-export const MicrosoftFormsService = service("MicrosoftFormsService");
-export const ExcelOnlineBusinessService = service("ExcelOnlineBusinessService");
-export const SharePointOnlineService = service("SharePointOnlineService");
-export const ExcelOnline_Business_Service = service("ExcelOnline_Business_Service");
-export const SharePointService = service("SharePointService");
+export const OneDriveforBusinessService = client("OneDriveforBusinessService");
+export const Office365UsersService = client("Office365UsersService");
+export const Office365OutlookService = client("Office365OutlookService");
+export const MicrosoftCopilotStudioService = client("MicrosoftCopilotStudioService");
+export const MicrosoftFormsService = client("MicrosoftFormsService");
+export const ExcelOnlineBusinessService = client("ExcelOnlineBusinessService");
+export const SharePointOnlineService = client("SharePointOnlineService");
+export const ExcelOnline_Business_Service = client("ExcelOnline_Business_Service");
+export const SharePointService = client("SharePointService");

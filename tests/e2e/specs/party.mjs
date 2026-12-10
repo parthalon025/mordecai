@@ -44,6 +44,7 @@ export const covers = [
   "src/components/strengths/checkin-calendar.tsx",
   "src/lib/calendar.ts",
   "src/lib/directory.ts",
+  "src/lib/directory-cmr.ts",
   "src/hooks/use-directory.ts",
   "src/hooks/use-team-data.ts",
   "src/lib/roster.ts",

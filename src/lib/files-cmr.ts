@@ -99,8 +99,11 @@ function fileText(raw: unknown): string {
 
 /* ---------- What a connector failure means ---------- */
 
-/** The general rule for a missing file: a 404 status, or a message that says so. */
-function isMissing(error: unknown): boolean {
+/**
+ * The general rule for a missing file: a 404 status, or a message that says so. The Drive Module hands it on to its callers as
+ * isNotFound, for the failures in its own results (one rule in one place).
+ */
+export function isMissing(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const { status, message } = error as Record<string, unknown>;
   return status === 404 || (typeof message === "string" && /\b404\b|not\s*found/i.test(message));
