@@ -10,7 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { todayIso } from "@/lib/development";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DomainBadge, RankChip } from "@/components/strengths/primitives";
-import { EntraPicker } from "@/components/strengths/entra-picker";
+import { EntraPicker, escapeClosesResults } from "@/components/strengths/entra-picker";
 import { useRoster, useRosterChanges, useSaveInsights } from "@/hooks/use-team-data";
 import { useGuildChanges, useScope } from "@/hooks/use-guilds";
 import { searchPeople, type DirectoryPerson } from "@/lib/directory";
@@ -358,7 +358,7 @@ export function AddProfileButton({
         {label}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="sm:max-w-xl" onEscapeKeyDown={escapeClosesResults}>
           <DialogHeader>
             <DialogTitle>{fill("Add {crawler:a}")}</DialogTitle>
             <DialogDescription>{fill("Saved to the {party} roster in your OneDrive")}</DialogDescription>

@@ -221,6 +221,8 @@ export const SEARCH_MIN_LETTERS = 3;
 export const SEARCH_RESULTS = 5;
 /** How long typing pauses before the search runs, in milliseconds. */
 export const SEARCH_DELAY_MS = 300;
+/** How long a search's results are reused before Entra ID is asked again, in milliseconds. */
+export const SEARCH_FRESH_MS = 10 * 60 * 1000;
 
 /** Up to `top` directory matches for a name (or sign-in address) the user is typing. */
 export async function searchPeople(term: string, top = SEARCH_RESULTS): Promise<DirectoryPerson[]> {

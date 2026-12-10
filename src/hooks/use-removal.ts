@@ -5,7 +5,7 @@ import { LOOT_KEY } from "@/hooks/use-loot";
 import { INSIGHTS_KEY, NOTES_KEY, PLANS_KEY, ROSTER_KEY } from "@/hooks/use-team-data";
 import { exactMail, leaversOf, planLeftovers, planRemoval, runLeftovers, runRemoval, type FileId, type Leavers, type MailOf, type RemovalPlan, type RemovalRun } from "@/lib/close-out";
 import { resolvePerson } from "@/lib/directory";
-import { nameLookupKey } from "@/hooks/use-directory";
+import { DIRECTORY, nameLookupKey } from "@/hooks/use-directory";
 import type { Person } from "@/lib/roster";
 
 // Remove and Clear leftovers in the app (ADR 0013). Each dialog counts from a fresh read every time it opens, and after a run every
@@ -56,7 +56,7 @@ export function useRemoval(who: Leavers, enabled: boolean): Removal {
  */
 export function useCrawlerRemoval(person: Person): Removal & { who: Leavers | undefined } {
   const qc = useQueryClient();
-  const lookup = (name: string) => qc.fetchQuery({ queryKey: nameLookupKey(name), queryFn: () => resolvePerson(name), staleTime: 30 * 60 * 1000 });
+  const lookup = (name: string) => qc.fetchQuery({ queryKey: nameLookupKey(name), queryFn: () => resolvePerson(name), ...DIRECTORY });
   const who = useQuery({ queryKey: ["leavers", person.name, person.identity ?? null], queryFn: () => leaversOf(person, lookup), gcTime: 0, staleTime: 0 });
   const removal = useRemoval(who.data ?? { names: [person.name], mails: [] }, !!who.data);
   return { ...removal, who: who.data };

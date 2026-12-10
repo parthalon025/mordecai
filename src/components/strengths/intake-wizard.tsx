@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar } from "@/components/strengths/primitives";
 import { AddProfileButton, ProfileForm } from "@/components/strengths/profile-dialog";
+import { escapeClosesResults } from "@/components/strengths/entra-picker";
 import { EmailButton } from "@/components/strengths/share-actions";
 import { useCrawlerResolutions, useDirectoryTeam, useMe, useMyProfile, useSignOff } from "@/hooks/use-directory";
 import { useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
@@ -289,7 +290,7 @@ export function IntakeWizard() {
   const last = step === STEPS.length - 1;
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? setOpen(true) : close(false))}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl" onEscapeKeyDown={escapeClosesResults}>
         <DialogHeader>
           <DialogTitle>
             {step === 0 ? `Welcome to ${productName()}` : STEPS[step]}

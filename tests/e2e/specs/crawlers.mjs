@@ -455,6 +455,11 @@ await step("Add crawler: only a pick from Entra ID saves; typing never does, and
   await name.fill("priya.shah@");
   await dlg.getByRole("option", { name: /^Priya Shah/ }).waitFor({ timeout: 15000 });
   check(true, "searches by sign-in address too");
+  await name.press("Escape");
+  check((await dlg.getByRole("option").count()) === 0 && (await dlg.isVisible()), "Escape closes the results, not the dialog");
+  await name.fill("priya.shah");
+  await name.press("ArrowDown");
+  await dlg.getByRole("option", { name: /^Priya Shah/ }).waitFor({ timeout: 15000 });
   // Long names and addresses fit: no sideways scroll in the dialog at phone, tablet and wide sizes.
   await dlg.getByRole("option", { name: /^Priya Shah/ }).click();
   for (const width of [390, 900, 1280]) {

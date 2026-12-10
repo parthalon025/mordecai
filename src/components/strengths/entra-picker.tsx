@@ -4,13 +4,26 @@ import { Command as CommandPrimitive } from "cmdk";
 import { Button } from "@/components/ui/button";
 import { Command, CommandItem, CommandList } from "@/components/ui/command";
 import { Avatar } from "@/components/strengths/primitives";
-import { SEARCH_DELAY_MS, SEARCH_MIN_LETTERS, searchPeople, type DirectoryPerson } from "@/lib/directory";
+import { SEARCH_DELAY_MS, SEARCH_FRESH_MS, SEARCH_MIN_LETTERS, searchPeople, type DirectoryPerson } from "@/lib/directory";
 import { pickerView } from "@/lib/crawler-intake";
 import { cn } from "@/lib/utils";
 
 // The Name box that searches Entra ID: a combobox with its results as a listbox (cmdk owns the arrow keys and Enter), the picked person
 // with a Change button, and what crawler-intake's pickerView says under it, announced to screen readers. The Add dialog and the Crawler
 // page's pick share it, with the same minimum letters, result count and delay (one constant each, in the directory module).
+
+const CLOSE_RESULTS = "entra-picker-close-results";
+
+/**
+ * For a dialog holding a picker, as its content's `onEscapeKeyDown`: Escape in the picker closes its open results first, and only a
+ * second Escape closes the dialog (keys go through the dialog and cmdk, never a key listener of ours).
+ */
+export function escapeClosesResults(event: KeyboardEvent): void {
+  const open = event.target instanceof Element ? event.target.closest("[data-results-open]") : null;
+  if (!open) return;
+  event.preventDefault();
+  open.dispatchEvent(new Event(CLOSE_RESULTS));
+}
 
 function useDebounced(value: string, ms: number) {
   const [v, setV] = useState(value);
@@ -47,7 +60,7 @@ export function EntraPicker({
     queryKey: ["dir", "search", term.toLowerCase()],
     queryFn: () => searchPeople(term),
     enabled: !pick && term.length >= SEARCH_MIN_LETTERS,
-    staleTime: 10 * 60 * 1000,
+    staleTime: SEARCH_FRESH_MS,
     retry: 0,
   });
   // The results belong to the text on screen only once the delay has passed.
@@ -62,9 +75,19 @@ export function EntraPicker({
     const p = results.data?.find((x) => x.id === id);
     if (p) onPick(p);
   };
+  // Escape closes the results (escapeClosesResults, from the dialog); typing again opens them.
+  const root = useRef<HTMLDivElement>(null);
+  const [closedAt, setClosedAt] = useState<string | null>(null);
+  const open = people.length > 0 && closedAt !== search;
+  useEffect(() => {
+    const el = root.current;
+    const close = () => setClosedAt(search);
+    el?.addEventListener(CLOSE_RESULTS, close);
+    return () => el?.removeEventListener(CLOSE_RESULTS, close);
+  }, [search]);
 
   return (
-    <div className="min-w-0 space-y-1.5">
+    <div ref={root} className="min-w-0 space-y-1.5" data-results-open={open || undefined}>
       <Command shouldFilter={false} label={label} className="h-auto overflow-visible bg-transparent text-foreground">
         <span aria-hidden="true" className="text-sm font-medium leading-none">
           {label}
@@ -81,7 +104,7 @@ export function EntraPicker({
             "focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
           )}
         />
-        {people.length > 0 && (
+        {open && (
           <CommandList aria-label="People in Entra ID" className="mt-1 max-h-72 space-y-1">
             {people.map((m) => (
               <CommandItem key={m.id} value={m.id} onSelect={choose} className="mt-1 flex min-w-0 cursor-pointer gap-3 rounded-md border bg-card px-2 py-1.5">

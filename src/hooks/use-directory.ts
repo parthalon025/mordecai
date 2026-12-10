@@ -7,7 +7,7 @@ import { crawlerLookup, crawlerResolution, directoryTeam, myProfile, signOff, te
 export type { DirectoryTeam } from "@/lib/directory-team";
 
 // Directory data changes rarely; keep it for the session.
-const DIRECTORY = { staleTime: 30 * 60 * 1000, gcTime: 60 * 60 * 1000 } as const;
+export const DIRECTORY = { staleTime: 30 * 60 * 1000, gcTime: 60 * 60 * 1000 } as const;
 
 export function useMe() {
   return useQuery({ queryKey: ["dir", "me"], queryFn: fetchMe, ...DIRECTORY });

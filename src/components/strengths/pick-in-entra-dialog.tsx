@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { EntraPicker } from "@/components/strengths/entra-picker";
+import { EntraPicker, escapeClosesResults } from "@/components/strengths/entra-picker";
 import { useRosterChanges } from "@/hooks/use-team-data";
 import { PICK_ACTION, pickRefusal } from "@/lib/crawler-sheet";
 import { saveError } from "@/lib/crawler-intake";
@@ -16,7 +16,7 @@ import { fill } from "@/lib/skin";
 export function PickInEntraDialog({ person, open, onOpenChange }: { person: Person; open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" onEscapeKeyDown={escapeClosesResults}>
         <DialogHeader>
           <DialogTitle>{PICK_ACTION}</DialogTitle>
           <DialogDescription>{`Pick who ${person.name} is in Entra ID. ${fill("Their name in your {party} stays as it is.")}`}</DialogDescription>
