@@ -7,6 +7,10 @@
 // run the file with -File (Get-Mordecai.cmd does this).
 // The rule is proven on sample lines every run (SELF_TESTS); a rule that stops matching fails the gate.
 //
+// The first two rules read every file of the installers: the .cmd and .command files at the top and every file in
+// scripts/install and its sub-folders (the setup Module's folder among them), except scripts/install/cli, the setup tool's
+// lock (the eighth rule). installerFiles below walks it, and a fixture tree proves a file in a sub-folder is held to both.
+//
 // Second rule: the Mac scripts (*.sh in scripts/install and its folders, *.command) run under the bash 3.2 macOS ships.
 // CI parses them with bash 3.2 (bash -n), but bash -n cannot see a bash 4+ feature that only fails when
 // the line runs: lower/upper-casing expansions, associative arrays, namerefs, mapfile and the like.
@@ -52,6 +56,13 @@
 // tool, at the installers' pinned version; and the harness's fake ms, the only code that decides whether a call fits it,
 // must accept every installer call (its variables as sample values) and refuse a stray flag, a missing value, an unknown
 // command and an unknown type. A dropped command or a renamed flag in Microsoft's tool then turns CI red, not a real install.
+// Tenth rule: the frozen file names (FROZEN_FILES). An installed copy, a getter or an uninstaller calls each by name, so each
+// exists under exactly that name (docs/adr/0016). Eleventh rule: the frozen environment-variable names (FROZEN_ENV), each
+// present in every file that reads it: a rename breaks an installed copy at its first update. Twelfth rule: a native shell
+// starts PowerShell only as the bare program name powershell.exe, never by path and never as pwsh. Thirteenth rule: the
+// route-check command line, the one that asks whether PowerShell may run scripts, is identical byte for byte in every Windows
+// shell (ROUTE_SHELLS). Each rule is proven on fixtures every run: a renamed entry file, a dropped variable name, PowerShell
+// started by path, PowerShell started as pwsh, and a route check that differs by one character.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
@@ -289,6 +300,172 @@ export function installerMsCalls(app = APP) {
 /** The command paths the installers call, sorted ("" is the tool itself). */
 export const contractPaths = (calls) => [...new Set(calls.map((c) => c.path))].sort();
 
+// ---- The scan and the frozen names (the tenth to thirteenth rules) ----
+
+// scripts/install/cli is the setup tool's lock, not an installer (the eighth rule).
+const LOCK_FOLDER = "scripts/install/cli";
+
+/**
+ * Every file the first two rules read, as paths relative to `app`: the .cmd and .command files at the top, and every file
+ * in scripts/install and its sub-folders, except the setup tool's lock folder. Paths use "/" on every system, as the frozen names do.
+ */
+export function installerFiles(app = APP) {
+  const walk = (rel) =>
+    fs.readdirSync(path.join(app, rel), { withFileTypes: true }).flatMap((e) => {
+      const child = path.posix.join(rel, e.name);
+      if (e.isDirectory()) return child === LOCK_FOLDER ? [] : walk(child);
+      return e.isFile() ? [child] : [];
+    });
+  return [...fs.readdirSync(app).filter((f) => /\.(cmd|command)$/i.test(f)), ...walk("scripts/install")];
+}
+
+// The frozen names: the one place each is listed. A later ticket adds a name here with one edit (a file, or a variable with the
+// files that read it). docs/adr/0016 lists them.
+export const FROZEN_FILES = [
+  "Install-Mordecai.cmd",
+  "Install-Mordecai.command",
+  "Get-Mordecai.cmd",
+  "Uninstall-Mordecai.cmd",
+  "package.json",
+  "scripts/install/install-windows.cmd",
+  "scripts/install/install-windows.ps1",
+  "scripts/install/install-mac.sh",
+  "scripts/install/get-mordecai.sh",
+  "scripts/install/get-mordecai.ps1",
+  "scripts/install/uninstall-mac.sh",
+];
+export const FROZEN_ENV = {
+  MORDECAI_ARCHIVE: ["Get-Mordecai.cmd", "scripts/install/get-mordecai.sh"],
+  MORDECAI_BRANCH: [
+    "Get-Mordecai.cmd",
+    "scripts/install/check-update-mac.sh",
+    "scripts/install/check-update-windows.ps1",
+    "scripts/install/get-mordecai.ps1",
+    "scripts/install/get-mordecai.sh",
+    "scripts/install/install-mac.sh",
+    "scripts/install/install-windows.mjs",
+    "scripts/install/install-windows.ps1",
+  ],
+  MORDECAI_CLI_PACKAGE: ["scripts/install/install-mac.sh", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
+  MORDECAI_DIR: [
+    "Get-Mordecai.cmd",
+    "Uninstall-Mordecai.cmd",
+    "scripts/install/get-mordecai.ps1",
+    "scripts/install/get-mordecai.sh",
+    "scripts/install/install-mac.sh",
+    "scripts/install/uninstall-mac.sh",
+  ],
+  MORDECAI_GESTALT: [
+    "scripts/install/install-mac.sh",
+    "scripts/install/install-windows.cmd",
+    "scripts/install/install-windows.mjs",
+    "scripts/install/install-windows.ps1",
+  ],
+  MORDECAI_REPO: [
+    "Get-Mordecai.cmd",
+    "scripts/install/get-mordecai.ps1",
+    "scripts/install/get-mordecai.sh",
+    "scripts/install/install-mac.sh",
+    "scripts/install/install-windows.mjs",
+    "scripts/install/install-windows.ps1",
+  ],
+  MORDECAI_SETUP_DIR: [
+    "Get-Mordecai.cmd",
+    "Uninstall-Mordecai.cmd",
+    "scripts/install/check-update-mac.sh",
+    "scripts/install/check-update-windows.ps1",
+    "scripts/install/get-mordecai.ps1",
+    "scripts/install/get-mordecai.sh",
+    "scripts/install/install-mac.sh",
+    "scripts/install/install-windows.cmd",
+    "scripts/install/install-windows.mjs",
+    "scripts/install/install-windows.ps1",
+    "scripts/install/uninstall-mac.sh",
+  ],
+  MORDECAI_SHORTCUT_DIR: ["Uninstall-Mordecai.cmd", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
+  MORDECAI_TASK_NAME: ["Uninstall-Mordecai.cmd", "scripts/install/install-windows.ps1"],
+};
+// The Windows shells that ask whether PowerShell may run scripts before they pick a route.
+export const ROUTE_SHELLS = ["Get-Mordecai.cmd", "Install-Mordecai.cmd", "Uninstall-Mordecai.cmd"];
+
+// Whether a line is only a comment, by the file's own comment syntax.
+const isCommentLine = (rel, line) =>
+  (/\.cmd$/i.test(rel) ? /^\s*(rem\b|::)/i : /\.(mjs|js)$/i.test(rel) ? /^\s*(\/\/|\/?\*)/ : /^\s*#/).test(line);
+
+/**
+ * The lines of a file's text that are code, as { line, n } (n counts from 1): not a comment by the file's own syntax, and in a
+ * .ps1 file not inside a <# ... #> block.
+ */
+export function codeLines(rel, text) {
+  const block = /\.ps1$/i.test(rel);
+  let inBlock = false;
+  const code = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (block && !inBlock && /^\s*<#/.test(line)) inBlock = true;
+    const skip = inBlock || isCommentLine(rel, line);
+    if (inBlock && line.includes("#>")) inBlock = false;
+    if (!skip) code.push({ line, n: i + 1 });
+  });
+  return code;
+}
+
+/** The frozen files that `listing(folder)` (the names in a folder, "." for the top) doesn't list, by exact name: a case-only rename counts. */
+export function frozenFileProblems(files, listing) {
+  return files
+    .filter((rel) => !listing(path.posix.dirname(rel)).includes(path.posix.basename(rel)))
+    .map((rel) => `${rel}: a frozen file name is missing (docs/adr/0016). Installed copies, getters and uninstallers call it by this name: keep it.`);
+}
+
+/** The frozen variables a reader's text no longer reads (`read(rel)` is a file's text, or null when it doesn't exist). */
+export function frozenEnvProblems(table, read) {
+  const problems = [];
+  for (const [name, readers] of Object.entries(table)) {
+    const word = new RegExp(String.raw`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`);
+    for (const rel of readers) {
+      const text = read(rel);
+      if (text === null) problems.push(`${rel}: the file that reads ${name} is missing`);
+      else if (!codeLines(rel, text).some(({ line }) => word.test(line))) {
+        problems.push(`${rel}: no longer names ${name}, a frozen environment-variable name (docs/adr/0016). A getter or an installed copy sets it: keep the name.`);
+      }
+    }
+  }
+  return problems;
+}
+
+// A start of PowerShell by path or as pwsh: a folder before the program (\ or /), the WindowsPowerShell folder, $PSHOME, a path
+// built at run time (path.join, path.resolve or Join-Path with the program's name as a string), or pwsh.
+const POWERSHELL_BY_PATH = /[\\/]powershell(\.exe)?(?![\w-])|\bWindowsPowerShell\b|\$(env:)?PSHOME\b|%PSHOME%|\b(path\.(join|resolve)|Join-Path)\b[^\n]*["']powershell(\.exe)?["']/i;
+const PWSH = /(?<![\w-])pwsh(\.exe)?(?![\w-])/i;
+/** The lines of one shell's text that start PowerShell other than as the bare program name powershell.exe. */
+export function powershellStartProblems(rel, text) {
+  const problems = [];
+  for (const { line, n } of codeLines(rel, text)) {
+    if (PWSH.test(line)) problems.push(`${rel}:${n}: starts PowerShell as pwsh. Start the bare powershell.exe: the installer harness's recording PowerShell sees only starts that find it through PATH, and pwsh is not on every computer.`);
+    else if (POWERSHELL_BY_PATH.test(line)) problems.push(`${rel}:${n}: starts PowerShell by path. Start the bare program name powershell.exe: the installer harness's recording PowerShell sees only starts that find it through PATH.`);
+  }
+  return problems;
+}
+
+/** The route-check line of each Windows shell (`texts`: file -> text): each has exactly one, and they are the same, byte for byte. */
+export function routeChecksDiffer(texts) {
+  const problems = [];
+  const lines = {};
+  for (const [rel, text] of Object.entries(texts)) {
+    if (text === null) {
+      problems.push(`${rel}: is missing`);
+      continue;
+    }
+    const found = codeLines(rel, text).map(({ line }) => line).filter((line) => /\bLanguageMode\b/.test(line));
+    if (found.length !== 1) problems.push(`${rel}: has ${found.length} route-check lines (the line that reads $ExecutionContext.SessionState.LanguageMode); it needs exactly one.`);
+    else lines[rel] = found[0];
+  }
+  const [first, ...rest] = Object.entries(lines);
+  for (const [rel, line] of rest) {
+    if (line !== first[1]) problems.push(`${rel}: the route-check line differs from ${first[0]}'s, byte for byte. Every Windows shell makes the same check, so a fix lands in each: ${JSON.stringify(line)} against ${JSON.stringify(first[1])}.`);
+  }
+  return problems;
+}
+
 // The rules. Run only when the lint itself runs (the snapshot maker imports the extraction above).
 function lint() {
   const SELF_TESTS = [
@@ -343,36 +520,60 @@ function lint() {
     if (!!bash4Hit(line) !== want) failures.push(`self-test: expected ${want ? "a bash 4 hit" : "no hit"} for: ${line}`);
   }
 
-  // Every file in scripts/install and its folders (the setup Module's in scripts/install/setup), but scripts/install/cli, the
-  // setup tool's lock (the eighth rule).
-  const installerFiles = (rel) =>
-    fs.readdirSync(path.join(APP, rel), { withFileTypes: true }).flatMap((e) => {
-      const child = path.join(rel, e.name);
-      if (e.isDirectory()) return child === path.join("scripts", "install", "cli") ? [] : installerFiles(child);
-      return e.isFile() ? [child] : [];
+  // The first two rules on one installer file's text: a download-and-run command line in any file, and for a Mac script (every
+  // .sh file in scripts/install and its folders, and the .command file at the top) a bash 4+ feature.
+  const fileProblems = (rel, text) => {
+    const mac = /\.(sh|command)$/i.test(rel);
+    return text.split(/\r?\n/).flatMap((line, i) => {
+      const problems = [];
+      if (isCradle(line)) problems.push(`${rel}:${i + 1}: PowerShell is given a download-and-run command line, which Defender blocks. Download to a file, then run it with -File.`);
+      const hit = mac ? bash4Hit(line) : "";
+      if (hit) problems.push(`${rel}:${i + 1}: bash 4+ feature (${hit}); macOS ships bash 3.2. Rewrite it, or if bash:3.2 runs the line fine, end it with "# bash4-ok: <reason>".`);
+      return problems;
     });
-  const files = [...fs.readdirSync(APP).filter((f) => /\.(cmd|command)$/i.test(f)), ...installerFiles(path.join("scripts", "install"))];
-  // The walk itself, proven every run: it reaches the setup Module's folder and leaves out the setup tool's lock.
-  if (!files.some((f) => f.startsWith(path.join("scripts", "install", "setup") + path.sep))) failures.push("self-test: the installer files miss scripts/install/setup");
-  if (files.some((f) => f.startsWith(path.join("scripts", "install", "cli") + path.sep))) failures.push("self-test: the installer files read the setup tool's lock in scripts/install/cli");
-  for (const rel of files) {
-    fs.readFileSync(path.join(APP, rel), "utf8")
-      .split(/\r?\n/)
-      .forEach((line, i) => {
-        if (isCradle(line)) failures.push(`${rel}:${i + 1}: PowerShell is given a download-and-run command line, which Defender blocks. Download to a file, then run it with -File.`);
-      });
+  };
+
+  // The scan, proven on a fixture tree every run: a file in a sub-folder of scripts/install, and one in a folder below that, is
+  // held to both rules; the setup tool's lock folder, and a folder outside scripts/install, are left out.
+  const fixtureApp = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-installer-scan-"));
+  try {
+    const cradleLine = SELF_TESTS[0][0];
+    const bash4Line = BASH4_TESTS[0][0];
+    const fixtureFiles = {
+      "Install-Mordecai.cmd": "@echo off\n",
+      "scripts/install/setup/module.sh": `${bash4Line}\n`,
+      "scripts/install/setup/dialogs/ask.cmd": `${cradleLine}\n`,
+      "scripts/install/cli/lock.sh": `${bash4Line}\n${cradleLine}\n`,
+      "scripts/other/stray.sh": `${bash4Line}\n`,
+    };
+    // The files on disk are empty: the walk is what the disk proves, and the rules run on the text kept in memory, so no
+    // download-and-run line is ever written to a file (Defender scans for one).
+    for (const rel of Object.keys(fixtureFiles)) {
+      fs.mkdirSync(path.dirname(path.join(fixtureApp, rel)), { recursive: true });
+      fs.writeFileSync(path.join(fixtureApp, rel), "");
+    }
+    const scanned = installerFiles(fixtureApp);
+    const want = ["Install-Mordecai.cmd", "scripts/install/setup/dialogs/ask.cmd", "scripts/install/setup/module.sh"];
+    if (scanned.slice().sort().join() !== want.join()) failures.push(`self-test: the installer scan found ${scanned.join(", ")}, expected ${want.join(", ")}`);
+    const found = scanned.flatMap((rel) => fileProblems(rel, fixtureFiles[rel]));
+    if (found.length !== 2 || !found.some((p) => p.startsWith("scripts/install/setup/module.sh:1: bash 4+")) || !found.some((p) => p.startsWith("scripts/install/setup/dialogs/ask.cmd:1: PowerShell is given"))) {
+      failures.push(`self-test: a file in a sub-folder must be held to the download-and-run rule and the bash 4 rule, got: ${JSON.stringify(found)}`);
+    }
+  } finally {
+    fs.rmSync(fixtureApp, { recursive: true, force: true });
   }
 
-  // The Mac scripts: every .sh file in scripts/install and its folders, and the .command file at the top.
-  const macFiles = files.filter((f) => /\.(sh|command)$/i.test(f));
-  for (const rel of macFiles) {
-    fs.readFileSync(path.join(APP, rel), "utf8")
-      .split(/\r?\n/)
-      .forEach((line, i) => {
-        const hit = bash4Hit(line);
-        if (hit) failures.push(`${rel}:${i + 1}: bash 4+ feature (${hit}); macOS ships bash 3.2. Rewrite it, or if bash:3.2 runs the line fine, end it with "# bash4-ok: <reason>".`);
-      });
+  const files = installerFiles(APP);
+
+  // Tenth rule on the real files, first: the later rules read frozen files by name, so a renamed one would stop them with a
+  // stack trace before this message. Stop here with every failure so far.
+  const frozenMissing = frozenFileProblems(FROZEN_FILES, (dir) => (fs.existsSync(path.join(APP, dir)) ? fs.readdirSync(path.join(APP, dir)) : []));
+  if (frozenMissing.length) {
+    console.error([...failures, ...frozenMissing].join("\n"));
+    process.exit(1);
   }
+  for (const rel of files) failures.push(...fileProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+  const macFiles = files.filter((f) => /\.(sh|command)$/i.test(f));
 
   // ---- Third rule: one pinned default ms CLI, the partner of the app's SDK ----
 
@@ -775,25 +976,25 @@ function lint() {
   // ---- Fifth rule: the sign-in state is read from --json ----
 
   const AUTH_STATUS = /\bauth\b["',\s]+status\b/;
-  const authStatusHit = (line) => !/^\s*(#|\/\/|rem\b)/i.test(line) && AUTH_STATUS.test(line) && !line.includes("--json");
+  const authStatusHit = (rel, line) => !isCommentLine(rel, line) && AUTH_STATUS.test(line) && !line.includes("--json");
   const AUTH_TESTS = [
-    ["& $Ms auth status *> $null", true],
-    ['if ! "$MS" auth status >/dev/null 2>&1; then', true],
-    ['if (!ms(["auth", "status"], "quiet").ok) {', true],
-    ["$authText = (& $Ms auth status --json 2>$null | Out-String)", false],
-    ['const authStatus = ms(["auth", "status", "--json"], "capture");', false],
-    ["# says what `ms auth status` exits with", false],
-    ["// Microsoft's cmr-cli answers auth status with 0", false],
+    ["x.ps1", "& $Ms auth status *> $null", true],
+    ["x.sh", 'if ! "$MS" auth status >/dev/null 2>&1; then', true],
+    ["x.mjs", 'if (!ms(["auth", "status"], "quiet").ok) {', true],
+    ["x.ps1", "$authText = (& $Ms auth status --json 2>$null | Out-String)", false],
+    ["x.mjs", 'const authStatus = ms(["auth", "status", "--json"], "capture");', false],
+    ["x.sh", "# says what `ms auth status` exits with", false],
+    ["x.mjs", "// Microsoft's cmr-cli answers auth status with 0", false],
   ];
-  for (const [line, want] of AUTH_TESTS) {
-    if (authStatusHit(line) !== want) failures.push(`self-test: expected ${want ? "a hit" : "no hit"} for: ${line}`);
+  for (const [rel, line, want] of AUTH_TESTS) {
+    if (authStatusHit(rel, line) !== want) failures.push(`self-test: expected ${want ? "a hit" : "no hit"} for: ${line}`);
   }
   for (const rel of ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"]) {
     const lines = fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/);
     lines.forEach((line, i) => {
-      if (authStatusHit(line)) failures.push(`${rel}:${i + 1}: asks "ms auth status" without --json; cmr-cli 1.1.0 exits 0 when signed out, so the exit code can't tell. Read --json through setup-check.mjs (auth / signedOut).`);
+      if (authStatusHit(rel, line)) failures.push(`${rel}:${i + 1}: asks "ms auth status" without --json; cmr-cli 1.1.0 exits 0 when signed out, so the exit code can't tell. Read --json through setup-check.mjs (auth / signedOut).`);
     });
-    if (!lines.some((line) => AUTH_STATUS.test(line) && line.includes("--json") && !/^\s*(#|\/\/)/.test(line))) failures.push(`${rel}: never asks "ms auth status --json".`);
+    if (!lines.some((line) => AUTH_STATUS.test(line) && line.includes("--json") && !isCommentLine(rel, line))) failures.push(`${rel}: never asks "ms auth status --json".`);
   }
 
   // ---- Sixth rule: Copilot Studio is optional, and the three installers decide it the same way ----
@@ -1094,10 +1295,79 @@ function lint() {
     failures.push(`.gitattributes: '${CONTRACT_REL} export-ignore' is missing, so the release zip would carry the contract snapshot.`);
   }
 
+  // ---- Tenth to thirteenth rules: the names shells call by, and how they start PowerShell ----
+
+  // Each rule is red on its fixture every run. A fixture is a rule's problems for a made-up file set, and the count it must give.
+  const expectProblems = (what, got, count) => {
+    if (got.length !== count) failures.push(`self-test: ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+  };
+
+  // Tenth: frozen file names. A listing of folders, as readdir would give them.
+  const listingOf = (files) => (dir) => files.filter((rel) => path.posix.dirname(rel) === dir).map((rel) => path.posix.basename(rel));
+  const renamed = (from, to) => FROZEN_FILES.map((rel) => (rel === from ? to : rel));
+  expectProblems("every frozen file present", frozenFileProblems(FROZEN_FILES, listingOf(FROZEN_FILES)), 0);
+  expectProblems("a renamed entry file", frozenFileProblems(FROZEN_FILES, listingOf(renamed("scripts/install/install-mac.sh", "scripts/install/install-macos.sh"))), 1);
+  expectProblems("a renamed getter", frozenFileProblems(FROZEN_FILES, listingOf(renamed("Get-Mordecai.cmd", "Get-Mordecai-latest.cmd"))), 1);
+  expectProblems("a case-only rename", frozenFileProblems(FROZEN_FILES, listingOf(renamed("scripts/install/get-mordecai.sh", "scripts/install/Get-Mordecai.sh"))), 1);
+  const underInstall = FROZEN_FILES.filter((rel) => rel.startsWith("scripts/install/"));
+  expectProblems("a missing folder", frozenFileProblems(FROZEN_FILES, listingOf(FROZEN_FILES.filter((rel) => !underInstall.includes(rel)))), underInstall.length);
+
+  // Eleventh: frozen environment-variable names, each in the files that read it.
+  const envTable = { MORDECAI_REPO: ["a.cmd", "b.ps1"], MORDECAI_DIR: ["c.sh"] };
+  const envTexts = { "a.cmd": "set \"R=%MORDECAI_REPO%\"\n", "b.ps1": "$r = $env:MORDECAI_REPO\n", "c.sh": 'dir="${MORDECAI_DIR:-x}"\n' };
+  const envRead = (texts) => (rel) => texts[rel] ?? null;
+  expectProblems("every frozen variable read", frozenEnvProblems(envTable, envRead(envTexts)), 0);
+  expectProblems("a dropped variable name", frozenEnvProblems(envTable, envRead({ ...envTexts, "b.ps1": "$r = $env:MORDECAI_REPOSITORY\n" })), 1);
+  expectProblems("a renamed variable", frozenEnvProblems(envTable, envRead({ ...envTexts, "c.sh": 'dir="${MORDECAI_HOME:-x}"\n' })), 1);
+  expectProblems("a variable named only in a comment", frozenEnvProblems(envTable, envRead({ ...envTexts, "a.cmd": "rem MORDECAI_REPO\n" })), 1);
+  expectProblems("a reader that is gone", frozenEnvProblems(envTable, envRead({ ...envTexts, "c.sh": undefined })), 1);
+  const readApp = (rel) => (fs.existsSync(path.join(APP, rel)) ? fs.readFileSync(path.join(APP, rel), "utf8") : null);
+  failures.push(...frozenEnvProblems(FROZEN_ENV, readApp));
+
+  // Twelfth: PowerShell started as the bare program name only.
+  const startsAt = (rel, line) => powershellStartProblems(rel, `${line}\n`);
+  for (const [rel, line, count] of [
+    ["x.cmd", 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0x.ps1"', 0],
+    ["x.cmd", "for /f %%r in ('powershell.exe -NoProfile -Command \"'ok'\"') do set \"R=%%r\"", 0],
+    ["x.ps1", "& powershell.exe -NoProfile -File x.ps1", 0],
+    ["x.ps1", "New-ScheduledTaskAction -Execute 'powershell.exe' -Argument 'x'", 0],
+    ["x.mjs", 'spawnSync("powershell.exe", ["-NoProfile", "-File", file]);', 0],
+    ["x.cmd", "echo PowerShell is blocked on this computer.", 0],
+    ["x.mjs", "// C:\\Windows\\powershell.exe is not used", 0],
+    ["x.mjs", 'spawnSync("C:/Windows/powershell.exe", args);', 1],
+    ["x.cmd", "rem the script starts pwsh.exe, never by C:\\Windows\\System32\\powershell.exe", 0],
+    ["x.cmd", '%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -File "%~dp0x.ps1"', 1],
+    ["x.cmd", '"C:\\Windows\\System32\\powershell.exe" -NoProfile -File "%~dp0x.ps1"', 1],
+    ["x.ps1", '& "$PSHOME\\powershell.exe" -File x.ps1', 1],
+    ["x.mjs", 'spawnSync("C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", args);', 1],
+    ["x.cmd", "pwsh -NoProfile -File x.ps1", 1],
+    ["x.cmd", '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -File x.ps1', 1],
+    ["x.sh", "pwsh -File x.ps1", 1],
+    ["x.mjs", 'spawnSync("pwsh.exe", args);', 1],
+    ["x.mjs", 'spawnSync(path.join(dir, "powershell.exe"), args);', 1],
+    ["x.ps1", "& (Join-Path $dir 'powershell.exe') -File x.ps1", 1],
+    ["x.ps1", "<#\n  C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\n#>", 0],
+    ["x.ps1", "<#\n  help\n#>\n& C:\\Windows\\System32\\powershell.exe -File x.ps1", 1],
+  ]) {
+    expectProblems(`PowerShell start ${line}`, startsAt(rel, line), count);
+  }
+  for (const rel of files) failures.push(...powershellStartProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+
+  // Thirteenth: the route-check line is one and the same in every Windows shell.
+  const routeLine = "for /f %%r in ('powershell.exe -NoProfile -NonInteractive -Command \"if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { 'ok' }\" 2^>nul') do set \"PS_OK=%%r\"";
+  const shellText = (line) => `@echo off\nrem the route check\n${line}\n`;
+  const routeTexts = Object.fromEntries(ROUTE_SHELLS.map((rel) => [rel, shellText(routeLine)]));
+  expectProblems("the same route check in every shell", routeChecksDiffer(routeTexts), 0);
+  expectProblems("a route check that differs by one character", routeChecksDiffer({ ...routeTexts, [ROUTE_SHELLS[1]]: shellText(routeLine.replace("-NonInteractive", "-Noninteractive")) }), 1);
+  expectProblems("a route check that differs by a space", routeChecksDiffer({ ...routeTexts, [ROUTE_SHELLS[2]]: shellText(`${routeLine} `) }), 1);
+  expectProblems("a shell without the route check", routeChecksDiffer({ ...routeTexts, [ROUTE_SHELLS[0]]: "@echo off\n" }), 1);
+  expectProblems("a shell with two route checks", routeChecksDiffer({ ...routeTexts, [ROUTE_SHELLS[0]]: shellText(routeLine + "\n" + routeLine) }), 1);
+  failures.push(...routeChecksDiffer(Object.fromEntries(ROUTE_SHELLS.map((rel) => [rel, readApp(rel)]))));
+
   // ---- The task name seam: nothing the harness runs may touch the real weekly task ----
 
   // The index of the first line matching `re` in a file's non-comment lines, or -1.
-  const firstLine = (rel, re) => fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/).findIndex((line) => !/^\s*(#|rem\b)/i.test(line) && re.test(line));
+  const firstLine = (rel, re) => fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/).findIndex((line) => !isCommentLine(rel, line) && re.test(line));
   const seamAt = firstLine("Uninstall-Mordecai.cmd", /MORDECAI_TASK_NAME/);
   const queryAt = firstLine("Uninstall-Mordecai.cmd", /\bschtasks\b/i);
   if (seamAt < 0 || (queryAt >= 0 && queryAt < seamAt)) {
@@ -1138,28 +1408,8 @@ function lint() {
     proof("another PowerShell for /f line before the route check", routeCheckProblems("fixture.cmd", `${popup}\n${line}`, harnessLine).length, 0);
     proof("another PowerShell for /f line that is not the route check, alone", routeCheckProblems("fixture.cmd", popup, harnessLine).length, 1);
     proof("two route check lines", routeCheckProblems("fixture.cmd", `${line}\n${line}`, harnessLine).length, 1);
-    for (const rel of ["Install-Mordecai.cmd", "Get-Mordecai.cmd", "Uninstall-Mordecai.cmd"]) {
+    for (const rel of ROUTE_SHELLS) {
       failures.push(...routeCheckProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), harnessText));
-    }
-  }
-
-  // ---- PowerShell is started by its bare name: the recording PowerShell sees only starts that find it through PATH ----
-
-  // Every non-comment line that starts PowerShell by a path (a folder before powershell.exe) or as pwsh; the recording
-  // PowerShell (tests/installer) is found through PATH, so a start by path, or pwsh, would run unrecorded on a blocked route.
-  const unrecordedStarts = (text) => text.split(/\r?\n/).filter((l) => !/^\s*(rem\b|::|\/\/|#)/i.test(l) && (/[\\/]powershell(\.exe)?\b/i.test(l) || /\bpwsh(\.exe)?\b/i.test(l)));
-  {
-    const proof = (what, got, want) => { if (got !== want) failures.push(`self-test: ${what}: expected ${want} unrecorded PowerShell start(s), got ${got}`); };
-    proof("the bare program name", unrecordedStarts('powershell.exe -NoProfile -File "%~dp0x.ps1"').length, 0);
-    proof("a start by full path", unrecordedStarts('"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile').length, 1);
-    proof("a start by a forward-slash path", unrecordedStarts('C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile').length, 1);
-    proof("a start as pwsh", unrecordedStarts("pwsh -NoProfile -File x.ps1").length, 1);
-    proof("a path named in a cmd comment", unrecordedStarts("rem C:\\Windows\\powershell.exe is not used").length, 0);
-    proof("a path named in a script comment", unrecordedStarts("// C:\\Windows\\powershell.exe is not used").length, 0);
-    for (const rel of ["Install-Mordecai.cmd", "Get-Mordecai.cmd", "Uninstall-Mordecai.cmd", "scripts/install/install-windows.cmd", "scripts/install/install-windows.mjs"]) {
-      for (const l of unrecordedStarts(fs.readFileSync(path.join(APP, rel), "utf8"))) {
-        failures.push(`${rel}: starts PowerShell by a path or as pwsh (${l.trim().slice(0, 100)}); it must name the bare 'powershell.exe', the only start the installer harness's recording PowerShell sees.`);
-      }
     }
   }
 
