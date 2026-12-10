@@ -340,6 +340,16 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_AUTH_STYLE = 'exit-code' }; Saw = @('dialog: Next, a browser opens'); Check = 'fresh' })
   }
+  'ci-true' = @{
+    Description = 'fresh-ps on a computer with CI=true (a deployment pipeline, a developer tool): the setup tool would sign in as a service principal and refuse every call but --version (the fake does as cmr-cli 1.1.0), so the installer must leave CI out of its environment on every call (run.ps1 reports any call the fake refused for CI), the install finish and the closing message carry the app''s link.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ CI = 'true' }; LastSaw = @('apps\.fake-ms\.invalid'); LastNotSaw = @('Service principal'); Check = 'fresh' })
+  }
+  'ci-true-node' = @{
+    Description = 'ci-true where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ CI = 'true' }; LastSaw = @('apps\.fake-ms\.invalid'); LastNotSaw = @('Service principal'); Check = 'fresh' })
+  }
   'gestalt-added-ps' = @{
     Description = 'fresh-ps for an organization with its own Gestalt (MORDECAI_GESTALT=1): Copilot Studio is connected as the seventh connector, and the answer is remembered in the setup folder.'
     Expect = 'green'
@@ -446,7 +456,7 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
   }
   'fault-tool-unlocked-node' = @{
     Description = 'fault-tool-unlocked where PowerShell is blocked (install-windows.mjs).'
-    Expect = "red: the installer ended without finishing; its last line: ..."
+    Expect = "red: Setup stopped: Couldn't download Microsoft's setup tool ..."
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_CLI_PACKAGE = '@microsoft/cmr-cli@1.1.0' }; Check = 'fresh' })
   }
   'uninstall-gestalt' = @{

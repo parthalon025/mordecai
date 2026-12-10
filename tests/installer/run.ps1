@@ -203,7 +203,7 @@ try {
     if ($ph.ExpectStop) {
       $said = if ($r.Symptom) { $r.Symptom } else { $r.Transcript }
       if (-not $stopped) { $failures += "it finished, but this run must stop: $($ph.ExpectStop)" }
-      elseif ($said -notmatch $ph.ExpectStop) { $symptom = if ($r.Symptom) { $r.Symptom } else { "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" } }
+      elseif ($said -notmatch $ph.ExpectStop) { $symptom = Get-StopSymptom $r -Node:$blocked }
       else { Log "`n### Stopped as expected ($($ph.ExpectStop))"; Write-Host "   stopped as expected: $($ph.ExpectStop)" }
     }
     # Saw / NotSaw: what the person must (not) be shown in this run, matched against the dialogs and the black window.
@@ -223,6 +223,9 @@ try {
     # The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock: it
     # would have run Microsoft's real CLI (fake-npm.mjs refuses it, so the run is red whatever the installer did next).
     $seen = @($seen) + @($npmCalls | Where-Object { $_.refused } | ForEach-Object { "the installer tried to install the setup tool without its lock (npm $($_.argv -join ' '))" })
+    # A call reached the setup tool with CI=true, which the fake refuses as the real one does (its log marks it "ci"). On any
+    # call, read or shown in the window: a refused read can pass unseen (auth status reads as signed out, app play as no link).
+    $seen = @($seen) + @($calls | Where-Object { $_.ci } | ForEach-Object { "the setup tool got CI=true and refused 'ms $($_.argv -join ' ')' as a service-principal sign-in" })
     # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
     $notOnWindow = Test-MsConsole $calls
     $seen = @($seen) + @($notOnWindow)
@@ -267,8 +270,7 @@ try {
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" } }
       if (-not $symptom -and $failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     }
-    elseif ($r.Symptom) { $symptom = $r.Symptom }
-    elseif (-not $r.Done) { $symptom = "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" }
+    elseif ($r.Symptom -or -not $r.Done) { $symptom = Get-StopSymptom $r -Node:$blocked }
     elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     if ($symptom) { $where = $label; break }
   }

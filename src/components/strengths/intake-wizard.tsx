@@ -156,7 +156,7 @@ function YourParty() {
               const inParty = !missing.includes(m);
               return (
                 <li key={m.id} className="flex items-center gap-3 px-3 py-2">
-                  <Avatar name={m.displayName} size="md" />
+                  <Avatar name={m.displayName} entraId={m.id} size="md" />
                   <span className="min-w-0 flex-1">
                     <span className="block wrap-anywhere text-sm font-medium">{m.displayName}</span>
                     {m.jobTitle && <span className="block wrap-anywhere text-xs text-muted-foreground">{m.jobTitle}</span>}

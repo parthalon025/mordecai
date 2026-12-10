@@ -187,11 +187,18 @@ function Invoke-Ms {
   else { $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" tee-errors "' + $MsErrors + '" ' + ($words -join ' ') }
   $color = $env:FORCE_COLOR
   $env:FORCE_COLOR = '1'
+  # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
+  # service principal", and then refuses every call but --version with a service-principal error. Windows reads CI in any
+  # letter case, and a parent such as Git Bash can pass two (CI and ci), where the Env: drive fails and finds neither. So
+  # .NET removes one at a time, up to the four spellings of CI. It comes back after the call, so Git, npm and Node.js see it.
+  $ci = [Environment]::GetEnvironmentVariable('CI')
+  foreach ($spelling in 1..4) { if ($null -ne [Environment]::GetEnvironmentVariable('CI')) { [Environment]::SetEnvironmentVariable('CI', $null) } }
   try {
     if ($Read) { $out = (& cmd.exe /d /c '%MORDECAI_MS_CALL%') | Out-String } else { & cmd.exe /d /c '%MORDECAI_MS_CALL%' }
     $code = $LASTEXITCODE
   } finally {
     $env:FORCE_COLOR = $color
+    if ($null -ne $ci) { [Environment]::SetEnvironmentVariable('CI', $ci) }
   }
   $script:MsSaid = ''
   $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
