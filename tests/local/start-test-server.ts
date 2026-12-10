@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { readConfig } from "../../local/src/config.ts";
 import { createGraph } from "../../local/src/graph.ts";
 import { createFileLog } from "../../local/src/log.ts";
+import type { AnyCallTable } from "../../local/src/ops/handler.ts";
 import { startProgram, type Program } from "../../local/src/program.ts";
 import { createFakeGraph, ELENA, type FakeGraph } from "./fake-graph.ts";
 import { createFakeTokens, type FakeTokens } from "./fake-tokens.ts";
@@ -74,7 +75,7 @@ export interface TestServer {
   launchUrl(): string;
 }
 
-export async function startTestServer(opts: { repo?: string; dir?: string; distDir?: string; graph?: FakeGraph; tokens?: FakeTokens; fullProfiles?: boolean; idle?: { ms: number; onIdle(): void }; now?: () => number } = {}): Promise<TestServer> {
+export async function startTestServer(opts: { repo?: string; dir?: string; distDir?: string; graph?: FakeGraph; tokens?: FakeTokens; fullProfiles?: boolean; calls?: AnyCallTable; idle?: { ms: number; onIdle(): void }; now?: () => number } = {}): Promise<TestServer> {
   if (process.env[TEST_FLAG] !== "1") throw new Error(`${TEST_FLAG}=1 is required`);
   const dir = opts.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-local-test-"));
   const repo = opts.repo ?? REPO;
@@ -87,6 +88,7 @@ export async function startTestServer(opts: { repo?: string; dir?: string; distD
     tokens,
     graph: createGraph({ cloud: "global", tokens, fetch: graph.fetch, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }),
     log: createFileLog({ file: path.join(dir, "program.log"), now }),
+    calls: opts.calls,
     distDir: opts.distDir ?? path.join(repo, "local", "dist"),
     pagesDir: path.join(repo, "local", "pages"),
     now,

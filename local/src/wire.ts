@@ -41,6 +41,7 @@ export interface WireError {
   code?: WireCode;
   message: string;
 }
+/** A typed call rides the same shape as a connector operation: `tableName` is its area and `operationName` its method ("files", "read"), `parameters` its arguments (ops/handler.ts CallTable). */
 export interface OpRequest {
   tableName: string;
   operationName: string;
