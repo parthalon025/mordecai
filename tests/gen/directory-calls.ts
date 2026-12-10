@@ -4,18 +4,17 @@
 //    which the move (#108) passes unedited but for one row recorded from main just before it (a photo call that rejects).
 // 2. Each method of the Directory Interface on the CMR Directory Adapter over the same stand-in, against ./lib/fixtures/directory-methods.ts.
 // Each row holds the scripted answers, the connector calls expected in order (connector, operation, arguments), the outcome and, for a
-// level's reports, how many lookups were in flight together. This suite only runs them.
+// level's reports, how many lookups were in flight together. This suite only runs them (runCallRows, ./lib/connectors).
 import * as directory from "@/lib/directory";
 import { fetchMe, fetchPerson, fetchManager, fetchDirectReports, fetchOrgTree, fetchPhoto, searchPeople, resolvePerson } from "@/lib/directory";
 import { createDirectory } from "@/lib/directory-cmr";
 import { isDeepStrictEqual } from "node:util";
-import { connectors } from "./lib/connectors";
+import { connectors, runCallRows } from "./lib/connectors";
 import { DIRECTORY_CALLS, DIRECTORY_FUNCTIONS, PURE_EXPORTS, type DirectoryCallRow } from "./lib/fixtures/directory-calls";
 import { DIRECTORY_METHOD_CALLS, DIRECTORY_METHODS, type DirectoryMethodRow } from "./lib/fixtures/directory-methods";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
-const quiet = () => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; return () => { console.error = e; console.warn = w; }; };
 
 function drive(row: DirectoryCallRow): Promise<unknown> {
   const [a, b] = row.input as [string, number | undefined];
@@ -51,47 +50,20 @@ let inFlight = 0, startedInWave = 0;
 const waves: number[] = [];
 const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-type Row = Pick<DirectoryCallRow, "scenario" | "answers" | "calls" | "ends" | "waves">;
-
-/** Scripts the row's answers, runs it with `go`, and checks its calls in order, its outcome and its waves. */
-async function run(row: Row, names: Set<string>, go: () => Promise<unknown>): Promise<void> {
-  ok(!names.has(row.scenario), `the scenario is named once: ${row.scenario}`);
-  names.add(row.scenario);
-
-  connectors.reset();
-  inFlight = 0; startedInWave = 0; waves.length = 0;
-  for (const [key, sequence] of Object.entries(row.answers)) {
-    const [connector, operation] = key.split(".") as [string, string];
-    let n = 0; // each call takes the next answer in the row's list; the last one repeats
-    connectors.answer(connector, operation, async () => {
-      const answer = sequence[Math.min(n++, sequence.length - 1)];
-      inFlight++; startedInWave++;
-      await turn();
-      if (--inFlight === 0) { waves.push(startedInWave); startedInWave = 0; }
-      // { rejects: value }: the call itself rejects with that value, as a generated client that throws would.
-      if (answer && typeof answer === "object" && "rejects" in answer) throw (answer as { rejects: unknown }).rejects;
-      return answer;
-    });
-  }
-  let returned: unknown, thrown: unknown, threw = false;
-  const restore = quiet();
-  try { returned = await go(); } catch (e) { threw = true; thrown = e instanceof Error ? e.message : e; }
-  restore();
-
-  const calls = connectors.calls().map((c) => [c.connector, c.operation, c.args]);
-  ok(isDeepStrictEqual(calls, row.calls), `${row.scenario}: connector calls in order\n  want ${JSON.stringify(row.calls)}\n  got  ${JSON.stringify(calls)}`);
-  if ("throws" in row.ends || "throwsError" in row.ends) {
-    const want = "throwsError" in row.ends ? row.ends.throwsError : row.ends.throws;
-    ok(threw && isDeepStrictEqual(thrown, want), `${row.scenario}: throws ${JSON.stringify(want)} (got ${threw ? JSON.stringify(thrown) : "no error"})`);
-  } else {
-    ok(!threw && isDeepStrictEqual(returned, row.ends.returns), `${row.scenario}: returns ${JSON.stringify(row.ends.returns)} (got ${threw ? `error ${JSON.stringify(thrown)}` : JSON.stringify(returned)})`);
-  }
-  if (row.waves) ok(isDeepStrictEqual(waves, row.waves), `${row.scenario}: lookups started together, wave by wave: want ${JSON.stringify(row.waves)}, got ${JSON.stringify(waves)}`);
-}
+/** The pacing and wave counting every row runs with. */
+const pacing = {
+  before: () => { inFlight = 0; startedInWave = 0; waves.length = 0; },
+  pace: async (answer: () => unknown) => {
+    inFlight++; startedInWave++;
+    await turn();
+    if (--inFlight === 0) { waves.push(startedInWave); startedInWave = 0; }
+    return answer();
+  },
+  after: (row: { scenario: string; waves?: readonly number[] }) => { if (row.waves) ok(isDeepStrictEqual(waves, row.waves), `${row.scenario}: lookups started together, wave by wave: want ${JSON.stringify(row.waves)}, got ${JSON.stringify(waves)}`); },
+};
 
 /* ---------- 1. The exported directory functions, against the rows recorded from main ---------- */
-const functionNames = new Set<string>();
-for (const row of DIRECTORY_CALLS) await run(row, functionNames, () => drive(row));
+await runCallRows(DIRECTORY_CALLS, drive, ok, pacing);
 
 // A deleted row would shrink what the Directory move must keep: every function keeps at least one row,
 // and a function added to the Module without a row (or a name here) fails.
@@ -112,8 +84,7 @@ for (const [name, value] of Object.entries(directory)) {
 }
 
 /* ---------- 2. The Directory Interface's methods on the CMR Directory Adapter ---------- */
-const methodNames = new Set<string>();
-for (const row of DIRECTORY_METHOD_CALLS) await run(row, methodNames, () => call(row));
+await runCallRows(DIRECTORY_METHOD_CALLS, call, ok, pacing);
 // Every method keeps a row, so a method added to the Interface without one fails.
 for (const method of DIRECTORY_METHODS) ok(DIRECTORY_METHOD_CALLS.some((r) => r.method === method), `the Directory method ${method} has a row`);
 

@@ -108,10 +108,10 @@ export async function directoryContract(name: string, make: MakeDirectory, capab
     ok(tree.members.length === levels && !tree.truncated, say(`the walk, ${levels} level(s) deep: everyone listed, no note (${tree.members.length} people, truncated ${tree.truncated})`));
   }
   {
-    // Today's behaviour: someone at level 5 is enough for the note, though nobody sits below them.
+    // KNOWN BUG: #243: someone at level 5 is enough for the note, though nobody sits below them.
     const five = await walk(line(5));
     ok(five.members.length === 5 && five.members[4]!.depth === 5, say("the walk: someone at exactly level 5 is listed"));
-    ok(five.truncated, say("…and the note shows, though nobody sits below them"));
+    ok(five.truncated, say("KNOWN BUG #243: …and the note shows, though nobody sits below them"));
     ok(same(five.asked, ["root", "l1", "l2", "l3", "l4"]), say(`…and the person at level 5 is never asked for their reports: ${JSON.stringify(five.asked)}`));
 
     const seven = await walk(line(7));

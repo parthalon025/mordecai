@@ -6,6 +6,8 @@
 
 export const DRIVE_FUNCTIONS = ["readJson", "readFile", "mutateFile", "mutateJson", "writeText", "deleteFile", "lookupFile", "readSharePointFile", "writeSharePointFile"] as const;
 export type DriveFunction = (typeof DRIVE_FUNCTIONS)[number];
+/** Exported functions that reach no connector themselves: the setters and memory doubles the logic suites use, and the result reader. */
+export const PURE_EXPORTS = ["setDriveAdapter", "setFilesAdapter", "createMemoryDrive", "setSharePointAdapter", "createMemorySharePoint", "isNotFound"] as const;
 
 export interface DriveCallRow {
   scenario: string;
@@ -13,7 +15,7 @@ export interface DriveCallRow {
   drives: DriveFunction;
   /** Its arguments, without the change a mutate takes: [path, fallback] for readJson and mutateJson, [site, path, text] for writeSharePointFile. */
   input: readonly unknown[];
-  /** mutateFile with the roster files' options ({ label: "roster ", notFound: isStatus404 }), as src/lib/roster-write.ts calls it. */
+  /** mutateFile with the roster files' options ({ label: "roster ", roster: true }), as src/lib/roster-write.ts calls it. */
   rosterRule?: true;
   /** What the mutate's change returns: the new text for mutateFile, the new value for mutateJson. */
   writes?: string | object;

@@ -16,11 +16,11 @@ export interface DirectoryCallRow {
   drives: DirectoryFunction;
   /** Its arguments: [id] for the by-id lookups, [root id] for the walk, [term] or [term, limit] for searchPeople, [name] for resolvePerson. */
   input: readonly unknown[];
-  /** "<connector>.<operation>" -> what each call to it answers, in call order. An operation with no entry answers the stand-in's default 404. */
+  /** "<connector>.<operation>" -> what each call to it answers, in call order ({ rejects: value }: the call itself rejects with it). An operation with no entry answers the stand-in's default 404. */
   answers: Readonly<Record<string, readonly unknown[]>>;
   /** Every connector call, in order: [connector, operation, arguments]. */
   calls: readonly (readonly [string, string, readonly unknown[]])[];
-  /** What the function returns, throws (the value thrown), or throws as an Error (its message). */
+  /** What the function returns, throws (the value thrown, as it came), or throws as an Error (its message). */
   ends: { returns: unknown } | { throws: unknown } | { throwsError: string };
   /** The org walk's lookups started together, wave by wave (a wave is every lookup started before any of them had answered). */
   waves?: readonly number[];

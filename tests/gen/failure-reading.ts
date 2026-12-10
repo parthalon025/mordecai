@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { agentErrorMessage, GestaltNotSetUpError, AgentUnreachableError } from "@/lib/agent";
-import { connectorErrorMessage, connectorForbiddenMessage } from "@/lib/connector-error";
+import { connectorErrorMessage, connectorForbiddenMessage, routeFailure } from "@/lib/connector-error";
 import { formDetails, readResponse } from "@/lib/boss-forms";
 import { connectors } from "./lib/connectors";
 import { bySkin, leakedWord } from "./lib/skin";
@@ -40,7 +40,6 @@ const KINDS: [code: string, sentence: string][] = [
   ["notOnThisComputerYet", NOT_HERE],
   ["unknownOperation", NOT_HERE],
   ["unsupportedQuery", NOT_HERE],
-  ["badParameter", NOT_HERE],
   ["notApproved", NOT_APPROVED],
   ["accountChanged", ACCOUNT_CHANGED],
 ];
@@ -65,6 +64,20 @@ for (const [code, sentence] of KINDS) {
   // Every sentence shows the Skin's product name where the Dungeon Skin shows Mordecai; the icon is always called Mordecai.
   ok(M365_ONLY.includes(`in ${P} for Microsoft 365`) && NOT_HERE.includes(`in ${P} for Microsoft 365`) && STOPPED.startsWith(P) && NOT_APPROVED.includes(P), "the Skin's product name sits where the sentences name the product");
   ok(STOPPED.endsWith("with the Mordecai icon."), "and the icon is Mordecai in every Skin");
+}
+
+/* ---------- A bad parameter: an argument the route turned down, read as a request Microsoft 365 didn't accept ---------- */
+
+{
+  // Spec #94: a search term that is too long is a bad parameter. The search works on this computer, so "doesn't work here yet"
+  // would tell the Manager the wrong thing; the sentence of the 400 class says the request itself was not accepted.
+  const NOT_ACCEPTED = "Microsoft 365 didn't accept this request. Trying again won't change that.";
+  eq(connectorErrorMessage({ code: "badParameter", status: 400, message: "from the program" }, "Office 365 Users"), NOT_ACCEPTED, "a bad parameter reads as a request Microsoft 365 didn't accept");
+  eq(connectorErrorMessage({ code: "badParameter" }, "Office 365 Users"), NOT_ACCEPTED, "a bad parameter with no status reads the same");
+  eq(connectorErrorMessage({ code: "badParameter", status: 422 }, "Outlook"), NOT_ACCEPTED, "whatever status it carries");
+  eq(connectorErrorMessage({ message: "wrapped", cause: { code: "badParameter" } }, "Office 365 Users"), NOT_ACCEPTED, "a bad parameter is found in a cause");
+  ok(routeFailure({ code: "badParameter" }) === null, "a bad parameter is none of the route's kinds: nothing says the feature doesn't work here");
+  ok(connectorErrorMessage({ code: "badParameter" }, "Office 365 Users") !== NOT_HERE, "and never reads as not here");
 }
 
 /* ---------- Thrown connector failures read as before (no route code) ---------- */
@@ -235,6 +248,10 @@ async function thrown(run: () => Promise<unknown>): Promise<{ message: string; k
   ok(!!entry && entry.includes("Mordecai for Microsoft 365"), "and it gives the Manager-facing name, Mordecai for Microsoft 365");
   ok(!!entry && !/\bteams?\b/i.test(entry), 'and it never says "team"');
   ok(!!entry && /Copilot Managed Runtime/.test(entry), "and it names the runtime the route is");
+  // The route whose failures this Module reads has its own entry (CODING_STANDARDS.md: a new concept gets a glossary entry).
+  const here = glossary.split("\n").find((l) => l.startsWith("**On this computer**:"));
+  ok(!!here, "the glossary has an entry for On this computer");
+  ok(!!here && here.includes("src/lib/connector-error.ts") && !/\bteams?\b/i.test(here), "and it points at this reader, and never says \"team\"");
 }
 
 console.log(`${checks - fails}/${checks} checks passed`);

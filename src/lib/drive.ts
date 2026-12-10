@@ -164,17 +164,8 @@ export async function readSharePointFile(site: string, path: string): Promise<Dr
   }
 }
 
-/** Reads a failure in one of this Module's results as a missing file: a 404 status, or a message that says so. */
-export function isNotFound(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const { status, message } = error as Record<string, unknown>;
-  return status === 404 || (typeof message === "string" && /\b404\b|not\s*found/i.test(message));
-}
-
-/** Only an explicit 404 status (the roster files' older rule). mutateFile turns it into the Files Adapter's roster option. */
-export function isStatus404(error: unknown): boolean {
-  return !!error && typeof error === "object" && (error as { status?: unknown }).status === 404;
-}
+/** Reads a failure in one of this Module's results as a missing file: a 404 status, or a message that says so (the Files Adapter's general rule). */
+export { isMissing as isNotFound } from "@/lib/files-cmr";
 
 /**
  * A file's text by path, in the connector's result shape, for callers that read the failure themselves: a 404 failure when it is
@@ -229,8 +220,8 @@ export async function readJson<T>(path: string, fallback: T): Promise<T> {
 export interface MutateOptions {
   /** Log prefix, like "roster " (default: none). */
   label?: string;
-  /** What counts as "no file yet": the general rule (isNotFound, the default) or the roster files' rule (isStatus404). */
-  notFound?: (error: unknown) => boolean;
+  /** The roster files' rule for "no file yet": only an explicit 404 status is a missing file, and any other failure is thrown. Without it, the general rule (isNotFound). */
+  roster?: boolean;
 }
 
 /** The last write started on each file (by lower-cased path), so the next one on that file waits for it. */
@@ -270,8 +261,7 @@ export function mutateFile(path: string, change: (text: string | undefined) => s
 
 async function mutateNow(path: string, change: (text: string | undefined) => string, opts: MutateOptions): Promise<void> {
   const label = opts.label ?? "";
-  const roster = opts.notFound === isStatus404;
-  if (opts.notFound && !roster && opts.notFound !== isNotFound) throw new Error("mutateFile reads a missing file by isNotFound or the roster files' isStatus404, nothing else.");
+  const roster = opts.roster === true;
   let last: WriteAnswer | undefined;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let opened: OpenedFile | null;
