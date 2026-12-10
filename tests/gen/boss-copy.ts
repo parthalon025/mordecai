@@ -136,6 +136,14 @@ ok(
   `1.14.0 items (got ${v1140.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
 );
 ok(!v1140.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.0 wording");
+// 1.14.3: photos for people who share a name (#89). The note must say who is helped (a linked Crawler, a person with no profile yet, the Manager at
+// the top), why (the photo is asked for by their own Entra ID), and what a name with no Entra ID behind it still needs (exactly one person, exactly that name).
+const v1143 = RELEASES.find((r) => r.version === "1.14.3")!;
+ok(v1143.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Photos for people who share a name /", `1.14.3 items (got ${v1143.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/share a name with someone else in Entra ID/.test(v1143.summary) && /someone else's photo/.test(v1143.summary), "1.14.3's summary says photos now show for people who share a name, and a near-miss no longer shows someone else's");
+ok(/no profile yet/.test(v1143.items[0]!.text) && /in the top bar/.test(v1143.items[0]!.text) && /person's own Entra ID/.test(v1143.items[0]!.text), "1.14.3 names who is helped and why");
+ok(/exactly one person in Entra ID has exactly that name/.test(v1143.items[0]!.text) && /initials/.test(v1143.items[0]!.text), "1.14.3 says what a name with no Entra ID behind it still needs");
+ok(!v1143.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(v1143.name + v1143.summary), "1.14.3 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

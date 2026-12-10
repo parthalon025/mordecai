@@ -1,9 +1,9 @@
 // What the directory lookups mean for the Party, without the hooks: whose Party the directory shows, which
-// lookups run, the sign-off, the manager's own Profile, the vote group's sign-in addresses, and a profile photo in every
-// shape the data SDK returns it.
-import { directoryTeam, teamLookups, signOff, myProfile, foundIds, votingGroup, crawlerLookup, crawlerResolution, matchesOnRead, type Lookup } from "@/lib/directory-team";
+// lookups run, the sign-off, the manager's own Profile, the vote group's sign-in addresses, whose photo an avatar shows, and a
+// profile photo in every shape the data SDK returns it.
+import { directoryTeam, teamLookups, signOff, myProfile, foundIds, votingGroup, crawlerLookup, crawlerResolution, matchesOnRead, avatarPhoto, type Lookup } from "@/lib/directory-team";
 import { photoDataUrl, type DirectoryPerson, type OrgTree, type Resolution } from "@/lib/directory";
-import type { Person } from "@/lib/roster";
+import { readIdentity, type Person } from "@/lib/roster";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -113,6 +113,59 @@ ok(signOff(undefined) === "Thanks,", "not signed in: plain sign-off");
   }
   ok(crawlerResolution(crawler("Bo Li"), undefined, { status: "ambiguous", candidates: 3 })?.status === "ambiguous", "unlinked: the name lookup's answer");
   ok(crawlerResolution(crawler("Bo Li"), undefined, undefined) === undefined, "unlinked and not looked up yet: no answer");
+}
+
+/* ---------- An avatar's photo (#89) ---------- */
+{
+  const found = (p: DirectoryPerson): Resolution => ({ status: "found", person: p });
+  const photo = (name: string, roster: Person[] | undefined, byName: Resolution | undefined, entraId?: string) => {
+    const r = avatarPhoto({ entraId, roster, name, byName });
+    return `${r.needsNameLookup ? "lookup" : "no-lookup"}:${r.photoOf ?? "none"}`;
+  };
+  const other = { ...person("bo2", "Bo Li"), mail: "other@contoso.com" };
+  const answers: [Resolution | undefined, string][] = [
+    [{ status: "ambiguous", candidates: 2 }, "several people"],
+    [found(person("near", "Bo Lin")), "a near-miss"],
+    [found(other), "another person with the same name"],
+    [undefined, "a failure"],
+  ];
+
+  // An Entra ID given: that person's photo, never a name lookup.
+  for (const [r, what] of answers) {
+    ok(photo("Bo Li", [crawler("Bo Li")], r, "bo") === "no-lookup:bo", `an Entra ID given, name lookup says ${what}: that ID's photo, no lookup`);
+  }
+  ok(photo("Bo Li", undefined, undefined, "bo") === "no-lookup:bo", "an Entra ID given before the roster is read: still that ID's photo");
+  ok(photo("Bo Li", [linked("Bo Li", "bo-linked")], undefined, "bo") === "no-lookup:bo", "an Entra ID given wins over the roster's");
+
+  // A linked Crawler found by name: their stored Entra ID, never a name lookup.
+  for (const [r, what] of answers) {
+    ok(photo("Bo Li", [linked("Bo Li", "bo-linked")], r) === "no-lookup:bo-linked", `a linked Crawler, name lookup says ${what}: their stored ID's photo, no lookup`);
+  }
+  ok(photo(" bo  LI", [crawler("Ama Mensah"), linked("Bo Li", "bo-linked")], undefined) === "no-lookup:bo-linked", "the Crawler is found by the names module's rule (case and spacing)");
+  ok(photo("Zoe Nguyen", [linked("Zoë Nguyen", "zoe")], undefined) === "lookup:none", "accents are kept: Zoe is not the linked Zoë, so the name fallback applies");
+
+  // A Crawler linked to another source: initials, never searched.
+  const elsewhere = { ...crawler("Dee Roe"), identity: { kind: "elsewhere" as const, source: "hr-system" } } as Person;
+  ok(photo("Dee Roe", [elsewhere], found(person("dee", "Dee Roe"))) === "no-lookup:none", "linked elsewhere: no photo, no lookup, whatever a lookup would say");
+
+  // An entra-id identity missing its ID or address reads as no identity, so the name fallback applies.
+  const half = (raw: { source: string; id?: string; mail?: string }) => photo("Bo Li", [{ ...crawler("Bo Li"), identity: readIdentity(raw) } as Person], undefined);
+  ok(half({ source: "entra-id", id: "x" }) === "lookup:none", "an entra-id identity missing its address counts as not linked: name lookup needed");
+  ok(half({ source: "entra-id", mail: "x@contoso.com" }) === "lookup:none", "an entra-id identity missing its ID counts as not linked: name lookup needed");
+
+  // No Entra ID known: a name lookup, and a photo only for exactly one person with exactly that name.
+  ok(photo("Ama Mensah", [crawler("Ama Mensah")], undefined) === "lookup:none", "an unlinked Crawler: a name lookup is needed");
+  ok(photo("Ama Mensah", [], undefined) === "lookup:none", "a name that is no Crawler's: a name lookup is needed");
+  ok(photo("Ama Mensah", [crawler("Ama Mensah")], found(ama)) === "lookup:ama", "exactly one person with exactly that name: their photo");
+  ok(photo("ama  MENSAH ", [], found(ama)) === "lookup:ama", "case and spacing differences still match");
+  ok(photo("Zoe Nguyen", [], found(person("zoe", "Zoë Nguyen"))) === "lookup:none", "an accent difference does not match");
+  ok(photo("Ama M", [], found(ama)) === "lookup:none", "a single result with a different name: initials");
+  ok(photo("Bo Li", [], { status: "ambiguous", candidates: 2 }) === "lookup:none", "several people: initials");
+  ok(photo("Bo Li", [], { status: "not-found" }) === "lookup:none", "no one: initials");
+  ok(photo("Bo Li", [], undefined) === "lookup:none", "a failed or pending lookup: initials");
+
+  // A roster not read yet: no photo and no lookup, even for a Crawler's name.
+  ok(photo("Bo Li", undefined, found(person("bo", "Bo Li"))) === "no-lookup:none", "roster not read: no photo, no lookup, whatever the lookup says");
 }
 
 /* ---------- Matches on read ---------- */

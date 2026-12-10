@@ -141,6 +141,15 @@ const ROSTER = {
   pairingHistory: [{ names: ["Avery Brooks", "Elena Ruiz"], date: testDay(-1) }],
 };
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+// ?namesakes=1: a second person shares a display name with Priya Shah (a Crawler) and with Jordan Park (a person with no profile yet). Each of
+// the four has a different photo, answered for their own Entra ID; Sam Okafor stays photoless. Nothing changes without the switch.
+export const NAMESAKE_PHOTOS = {
+  "u-priya": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4IScHAAK2AQU0pnWqAAAAAElFTkSuQmCC",
+  "u-priya2": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQOyEHAAIMAQUtuDZBAAAAAElFTkSuQmCC",
+  "u-jordan": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQkzsBAAFiAQURG6MhAAAAAElFTkSuQmCC",
+  "u-jordan2": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4cUIOAAQKAa9ALaa4AAAAAElFTkSuQmCC",
+};
+const NAMESAKE_PEOPLE = [["u-priya2", "Priya Shah", "Priya", "Sales Lead", "Sales", "priya.shah.sales@contoso.com"], ["u-jordan2", "Jordan Park", "Jordan", "Recruiter", "People", "jordan.park.people@contoso.com"]];
 const DIR = [
   ["u-avery", "Avery Brooks", "Avery", "Program Manager", "Operations"],
   ["u-priya", "Priya Shah", "Priya", "Customer Success Lead", "Customer Success"],
@@ -153,6 +162,7 @@ const DIR = [
   ["u-riley", "Riley Chen", "Riley", "Team Lead", "Customer Success"],
   ["u-kai", "Kai Long", "Kai", "Engineer", "Customer Success"],
 ].map(([id, displayName, givenName, jobTitle, department]) => ({ id, displayName, givenName, jobTitle, department, mail: displayName.toLowerCase().replace(/[^a-z]+/g, ".") + "@contoso.com" }));
+export const PARTY_ROSTER = ROSTER;
 const TEAM_IDS = ["u-avery", "u-priya", "u-marcus", "u-elena", "u-jordan", "u-sam"];
 // Every shape of report: 1–34 themes, domain ties, unicode names, all consent states.
 function shaped(name, themes, consent) {
@@ -331,6 +341,8 @@ if (params.get("deep")) {
 if (params.get("org") === "1") { const rr = JSON.parse(files.get(ROSTER_PATH).content); rr.people.push(TAYLOR); put(ROSTER_PATH, JSON.stringify(rr, null, 2)); }
 if (params.get("guilds") === "1") put("/Team Strengths Tracker/guilds.json", JSON.stringify({ version: 1, guilds: [{ id: "g1", name: "Contoso account", members: ["Priya Shah", "Marcus Lee"], stage: "", createdOn: "2026-10-01" }], orgStages: {} }));
 const DIR = ${embed(DIR)}; const TEAM_IDS = ${embed(TEAM_IDS)}; const PNG = ${embed(PNG)};
+const NAMESAKE_PHOTO = params.get("namesakes") === "1" ? ${embed(NAMESAKE_PHOTOS)} : null;
+if (NAMESAKE_PHOTO) for (const [id, displayName, givenName, jobTitle, department, mail] of ${embed(NAMESAKE_PEOPLE)}) DIR.push({ id, displayName, givenName, jobTitle, department, mail });
 const ME = params.get("meAs") === "avery"
   ? { id: "u-avery", displayName: "Avery Brooks", givenName: "Avery", mail: "avery.brooks@contoso.com", jobTitle: "Program Manager" }
   : { id: "u-me", displayName: "Dana Whitfield", givenName: "Dana", mail: "dana.whitfield@contoso.com", jobTitle: "Engineering Manager" };
@@ -454,6 +466,7 @@ function handle(p) {
       return json(200, { value: [] });
     }
     // The host sends an image as base64 with bodyEncoding "base64"; @microsoft/cmr-apps hands the app its bytes.
+    if (op === "UserPhoto_V2" && NAMESAKE_PHOTO) return NAMESAKE_PHOTO[uid] ? { status: 200, headers: { "content-type": "image/png" }, body: NAMESAKE_PHOTO[uid], bodyEncoding: "base64" } : json(404, { message: "no photo" });
     if (op === "UserPhoto_V2") return uid === "u-avery" || uid === "u-priya" ? { status: 200, headers: { "content-type": "image/png" }, body: PNG, bodyEncoding: "base64" } : json(404, { message: "no photo" });
   }
   if (src === "office365" && op === "GetEventsCalendarViewV3") {

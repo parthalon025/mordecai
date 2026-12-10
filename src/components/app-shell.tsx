@@ -163,7 +163,7 @@ function Shell() {
         <div className="flex flex-wrap items-center gap-2">
           {me.data?.displayName && (
             <span className="hidden items-center gap-2 border-r pr-3 lg:inline-flex" aria-label={`Signed in as ${me.data.displayName}`}>
-              <Avatar name={me.data.displayName} size="sm" />
+              <Avatar name={me.data.displayName} entraId={me.data.id} size="sm" />
               <span className="max-w-40 wrap-anywhere text-sm font-medium">{me.data.displayName}</span>
             </span>
           )}

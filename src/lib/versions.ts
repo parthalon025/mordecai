@@ -47,6 +47,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.14.3",
+    date: "2026-12-10",
+    name: "Photos for people who share a name",
+    summary: "Photos now show for people who share a name with someone else in Entra ID, and a near-miss no longer shows someone else's photo.",
+    items: [
+      {
+        title: "Photos for people who share a name",
+        text: "A {crawler} linked to Entra ID, a person with no profile yet and you in the top bar now show their own photo even when someone else in Entra ID has the same name, because the photo is asked for by the person's own Entra ID and not found by their name. {product} makes fewer lookups when the {party} opens. A name with no Entra ID behind it shows a photo only when exactly one person in Entra ID has exactly that name, so you see initials and never a stranger's face.",
+        to: "/",
+      },
+    ],
+  },
+  {
     version: "1.14.0",
     date: "2026-12-10",
     name: "Names from Entra ID, and a This week about your {party}",

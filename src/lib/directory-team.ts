@@ -5,7 +5,7 @@ import { fill } from "@/lib/skin";
 
 // What the directory (Office 365 Users) lookups mean for the Party: whose
 // Party the directory shows, which lookups run, the sign-off, the manager's
-// own Profile and the vote group's sign-in addresses. The hooks own the
+// own Profile, the vote group's sign-in addresses and whose photo an avatar shows. The hooks own the
 // lookups and hand the results in; nothing here calls the directory.
 
 /** One lookup's state, as the hooks hold it. */
@@ -126,6 +126,31 @@ export function crawlerResolution(p: Person, byId: DirectoryPerson | null | unde
     return { status: "found", person: byId ?? { id: entra.id, displayName: p.name, givenName: "", mail: entra.mail, jobTitle: "", department: "", office: "" } };
   }
   return p.identity ? { status: "not-found" } : byName;
+}
+
+/** What an avatar does: whether it needs a name lookup, and whose photo (by Entra ID) to request, if anyone's. */
+export interface AvatarPhoto {
+  needsNameLookup: boolean;
+  photoOf: string | undefined;
+}
+
+/**
+ * Whose photo an avatar shows (#89). In order: an Entra ID the avatar was given is that ID's photo, with no name lookup. With the roster not
+ * read, no photo and no lookup (a linked Crawler is never searched by name while the roster is on its way). A Crawler by that name (names
+ * module) is read the way `crawlerLookup` reads them: linked, their stored Entra ID's photo; linked elsewhere, none; not linked, the name
+ * fallback. The name fallback needs a lookup, and its answer gives a photo only when it found one person whose display name matches the
+ * avatar's name by the names module's rule; several people, no one, a failure or one near-miss give none. Pure: `byName` is the lookup's answer.
+ */
+export function avatarPhoto(s: { entraId?: string; roster: Person[] | undefined; name: string; byName: Resolution | undefined }): AvatarPhoto {
+  const none = { needsNameLookup: false, photoOf: undefined };
+  if (s.entraId) return { needsNameLookup: false, photoOf: s.entraId };
+  if (!s.roster) return none;
+  const crawler = s.roster.find((p) => namesMatch(p.name, s.name));
+  const lookup = crawler ? crawlerLookup(crawler) : { kind: "name" as const, name: s.name };
+  if (lookup?.kind === "id") return { needsNameLookup: false, photoOf: lookup.id };
+  if (!lookup) return none;
+  const exact = s.byName?.status === "found" && namesMatch(s.byName.person.displayName, s.name) ? s.byName.person.id : undefined;
+  return { needsNameLookup: true, photoOf: exact };
 }
 
 /** A link the match on read stores: who the Crawler (by roster name) is in Entra ID. */
