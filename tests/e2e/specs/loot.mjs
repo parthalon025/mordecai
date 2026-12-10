@@ -1,6 +1,8 @@
 export const covers = [
   "src/lib/loot-claim.ts",
   "src/lib/loot.ts",
+  "src/lib/loot-reader.ts",
+  "src/lib/boss-loot.ts",
   "src/lib/loot-announcer.ts",
   "src/hooks/use-loot.ts",
   "src/components/strengths/loot-card.tsx",

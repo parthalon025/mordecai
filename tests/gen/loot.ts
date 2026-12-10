@@ -4,7 +4,8 @@ import { THEME_DOMAIN, firstName, parseJsonPayload, payloadText, type Person, ty
 import { dominantDomains } from "@/lib/theme-parse";
 import { weight } from "@/lib/playbook";
 import { synergyOf, allSynergies, synergies, comboOf, combosFor, partyCombos, sharedSynergy, THEME_FRAGMENTS, CURATED_PAIRS } from "@/lib/synergy";
-import { parseLoot, lootView, rarityOf, cleanText, LOOT_KINDS, LOOT_LIMITS, KIND, RARITIES, type Claims, type LootKind } from "@/lib/loot";
+import { lootView, rarityOf, cleanText, LOOT_KINDS, LOOT_LIMITS, KIND, RARITIES, type Claims, type LootKind } from "@/lib/loot";
+import { readLoot } from "@/lib/loot-reader";
 import { RELEASES, APP_VERSION, compareVersions, releasesSince, lastSeenVersion, newPagePaths, pagePathOf, isVersion } from "@/lib/versions";
 import { rulebookMarkdown, rulebookVersion, savedRulebookVersion } from "@/lib/rulebook";
 import { FEATURES, DATA_FILES, ENCOUNTER_TABS, TACTICS_TABS } from "@/lib/features";
@@ -15,6 +16,9 @@ import { leakedWord, bySkin, onCompanySkin, skinById } from "./lib/skin";
 
 // Loot boxes, features, release notes and the handbook speak through the Skin: under the test company, Plain.
 onCompanySkin();
+
+const TODAY = "2026-10-27";
+const read = (raw: unknown, people: Person[]) => readLoot(raw, people, TODAY);
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -145,11 +149,11 @@ for (let n = 0; n < 1500; n++) {
   const list = Array.from({ length: count }, (_, i) => randomBox(n * 1000 + i));
   const shape = n % 4;
   const raw = shape === 0 ? { schemaVersion: 1, boxes: list } : shape === 1 ? list : shape === 2 ? { suggestions: list } : pick([null, "text", 7, { boxes: "nope" }, { schemaVersion: 1, boxes: list }]);
-  let parsed: ReturnType<typeof parseLoot>;
+  let parsed: ReturnType<typeof read>;
   try {
-    parsed = parseLoot(raw, party);
+    parsed = read(raw, party);
   } catch (e) {
-    ok(false, `parseLoot threw: ${(e as Error).message}`);
+    ok(false, `readLoot threw: ${(e as Error).message}`);
     continue;
   }
   const names = new Set(party.map((p) => p.name));
@@ -189,10 +193,10 @@ for (let n = 0; n < 1500; n++) {
 ok(rarityOf("insight", []) === "legendary" && rarityOf("insight", ["a", "b"]) === "legendary" && rarityOf("quest", ["a"]) === "gold" && rarityOf("duel", ["a"]) === "silver" && rarityOf("synergy", ["a"]) === "bronze", "rarity rules");
 ok(cleanText("a\u0000b\u202Ec  d", 50) === "abc d", "clean text strips unsafe characters");
 ok(cleanText("x ".repeat(400), 20).length <= 20 && cleanText("x ".repeat(400), 20).endsWith("…"), "clean text caps length");
-ok(parseLoot({ boxes: [{ about: ["Ghost"], kind: "insight", text: "Hi." }] }, party).skipped === 1, "boxes about someone not in the party are counted as left out");
+ok(read({ boxes: [{ about: ["Ghost"], kind: "insight", text: "Hi." }] }, party).skipped === 1, "boxes about someone not in the party are counted as left out");
 // A Principle id the company file doesn't have is invalid Gestalt input (ADR-0002): the box is held back.
 const one = party[0]!.name;
-const naming = (principle: unknown) => parseLoot({ boxes: [{ id: "p-1", about: [one], kind: "insight", text: "Hi.", principle }] }, party);
+const naming = (principle: unknown) => read({ boxes: [{ id: "p-1", about: [one], kind: "insight", text: "Hi.", principle }] }, party);
 const near = PRINCIPLES[0]!.id;
 for (const unknown of ["not-a-principle", literal({ microsoft: "direction", "test-company": "clarity" }), 7, `not-a-${near}`, `${near}s`, `${near}-ish`]) {
   const r = naming(unknown);
@@ -201,6 +205,79 @@ for (const unknown of ["not-a-principle", literal({ microsoft: "direction", "tes
 for (const pr of PRINCIPLES) ok(naming(pr.id).boxes[0]?.principle === pr.id, `a box naming the Principle ${pr.id} keeps it`);
 ok(naming(`  ${near.toUpperCase()} `).boxes[0]?.principle === near, "a Principle id is matched whatever its case and surrounding spaces");
 ok(naming(undefined).boxes[0]?.principle === "" && naming("").boxes[0]?.principle === "", "a box naming no Principle is kept without one");
+
+/* ---------- One reader for ordinary and Boss Room boxes ---------- */
+// Gestalt's file holds ordinary boxes and the four kinds for rooms. One reader checks every entry, sorts the valid ones
+// newest first, keeps 300, and only then splits them by kind; a good Boss Room box is never "left out".
+const BOSS_ENTRIES = (n: string, created: string) => [
+  { id: `rd-${n}`, created, kind: "room-draft", room: "", title: "Draft", payload: { title: "T", category: "customer-escalation", pressures: ["time"], happening: "Something happens.", approaches: [{ text: "a", domain: "Executing" }, { text: "b", domain: "Influencing" }, { text: "c", domain: "Relationship Building" }, { text: "d", domain: "Strategic Thinking" }] } },
+  { id: `rf-${n}`, created, kind: "reference-draft", room: "r1", title: "Ref", payload: { top: [{ theme: "Achiever", reason: "r" }, { theme: "Woo", reason: "r" }, { theme: "Focus", reason: "r" }] } },
+  { id: `il-${n}`, created, kind: "inject-list", room: "r1", title: "Injects", payload: { reactions: [{ approaches: ["A"], likely: { inject: "x", source: "s", presses: "Influencing" }, dangerous: { inject: "y" } }] } },
+  { id: `rr-${n}`, created, kind: "room-review", room: "r1", title: "Review", payload: { rules: [{ rule: "No right answer", pass: true, note: "ok" }] } },
+];
+const ordinary = (id: string, created = "") => ({ id, created, about: [], kind: "insight", title: `Ordinary ${id}`, text: `Text of ${id}.` });
+const BOSS_IDS = BOSS_ENTRIES("m", "").map((b) => b.id).sort();
+const mixed = [ordinary("o-1", "2026-10-01"), ...BOSS_ENTRIES("m", "2026-10-02"), ordinary("o-2", "2026-10-03")];
+const SHAPES: [string, (l: unknown[]) => unknown][] = [["a bare list", (l) => l], ["boxes", (l) => ({ boxes: l })], ["loot", (l) => ({ loot: l })], ["suggestions", (l) => ({ suggestions: l })], ["items", (l) => ({ items: l })]];
+for (const [shape, wrap] of SHAPES) {
+  const r = read(wrap(mixed), party);
+  ok(r.boxes.map((b) => b.id).sort().join() === "o-1,o-2", `${shape}: the ordinary boxes of a mixed file are the Party's boxes (${r.boxes.map((b) => b.id)})`);
+  ok(r.boss.map((b) => b.id).sort().join() === BOSS_IDS.join(), `${shape}: each of the four Boss Room kinds is a Boss Room box (${r.boss.map((b) => b.id)})`);
+  ok(r.skipped === 0, `${shape}: valid Boss Room boxes add nothing to the left-out count (${r.skipped})`);
+  const bad = wrap([...mixed, { id: "rd-bad", kind: "room-draft", room: "", payload: { title: "no happening" } }, { id: "o-bad", about: ["Nobody Here"], kind: "insight", text: "Hi." }, "junk"]);
+  ok(read(bad, party).skipped === 3, `${shape}: an entry of either kind that fails its checks is counted (${read(bad, party).skipped})`);
+}
+
+// A file of 250 Boss Room boxes shows the newest ones: the tail of the file when none are dated.
+const roomBoxes = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `rv-${i}`, kind: "room-review", room: "r1", title: `Review ${i}`, payload: { rules: [{ rule: "No right answer", pass: true, note: "ok" }] } }));
+const r250 = read({ boxes: roomBoxes(250) }, party);
+ok(r250.boss.length === 250 && r250.skipped === 0 && r250.boss.some((b) => b.id === "rv-249"), `a 250-box file shows its newest Boss Room boxes (${r250.boss.length} shown, ${r250.skipped} left out)`);
+ok(r250.boss[0]!.id === "rv-249", "Boss Room boxes come newest first, later in the file first among equals");
+
+// A file over 300 keeps the newest 300 across both kinds: the oldest 100 are counted, whichever kind they are.
+const day = (i: number) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+const over = Array.from({ length: 400 }, (_, i) => (i % 2 ? { ...roomBoxes(1)[0]!, id: `bx-${i}`, created: day(i) } : ordinary(`ox-${i}`, day(i))));
+const rOver = read({ boxes: over }, party);
+const keptIds = new Set([...rOver.boxes.map((b) => b.id), ...rOver.boss.map((b) => b.id)]);
+ok(keptIds.size === 300 && rOver.skipped === 100, `a file over 300 keeps 300 across both kinds and counts the rest (${keptIds.size} kept, ${rOver.skipped} left out)`);
+ok(over.slice(100).every((e) => keptIds.has(e.id)) && over.slice(0, 100).every((e) => !keptIds.has(e.id)), "the newest 300 are the ones kept");
+
+// One date rule: the same value reads as the same day for an ordinary box and a Boss Room box.
+for (const [field, value] of [["created", "2026-10-24"], ["created", "2026-10-24T23:30:00-05:00"], ["created", "2026-10-24T09:00:00Z"], ["created", "2026-10-24T09:00"], ["date", "2026-10-24"], ["createdOn", "2026-10-24T01:00:00+09:00"], ["created", "2026-02-30"], ["created", "not a date"], ["created", ""], ["created", 20261024]] as [string, unknown][]) {
+  const both = read({ boxes: [{ id: "d-o", [field]: value, about: [], kind: "insight", text: "Hi." }, { id: "d-b", [field]: value, kind: "room-review", room: "r1", payload: { rules: [{ rule: "No right answer", pass: true, note: "ok" }] } }] }, party);
+  ok(both.boxes[0]?.created === both.boss[0]?.created, `${field} ${JSON.stringify(value)} reads as the same day for both kinds (${both.boxes[0]?.created} and ${both.boss[0]?.created})`);
+}
+const dated = read({ boxes: [{ id: "old-b", created: "2026-10-01", kind: "room-review", room: "r1", payload: { rules: [{ rule: "R", pass: true, note: "" }] } }, { id: "new-o", created: "2026-10-05", about: [], kind: "insight", text: "Hi." }, { id: "mid-b", date: "2026-10-03", kind: "room-review", room: "r1", payload: { rules: [{ rule: "R", pass: true, note: "" }] } }] }, party);
+ok(dated.boss.map((b) => b.id).join() === "mid-b,old-b", "a Boss Room box dated under `date` sorts by that day, like an ordinary box");
+
+// The reader over random files in the four shapes, both kinds mixed: every entry is read or counted, the cap holds, ids stay unique.
+const randomEntry = (i: number): unknown => {
+  const r = rnd();
+  if (r < 0.04) return pick(junk);
+  const created = pick(["2026-10-24", "2026-02-30", "not a date", "2026-10-24T09:00:00Z", "", undefined]);
+  if (r < 0.5) return ordinary(`rg-${i}`, created as string);
+  const e = pick(BOSS_ENTRIES(`g${i}`, created as string)) as Record<string, unknown>;
+  if (rnd() < 0.2) return { ...e, payload: pick([null, {}, "x", { rules: [] }]) };
+  if (rnd() < 0.1) return { ...e, id: pick(["", "dup", "dup", undefined]) };
+  return e;
+};
+for (let n = 0; n < 300; n++) {
+  const list = Array.from({ length: Math.floor(rnd() * (n % 20 === 0 ? 400 : 40)) }, (_, i) => randomEntry(n * 1000 + i));
+  const shape = n % 4;
+  const raw = shape === 0 ? { schemaVersion: 1, boxes: list } : shape === 1 ? list : shape === 2 ? { suggestions: list } : { loot: list };
+  let r: ReturnType<typeof read>;
+  try {
+    r = read(raw, party);
+  } catch (e) {
+    ok(false, `the reader threw: ${(e as Error).message}`);
+    continue;
+  }
+  const ids = [...r.boxes, ...r.boss].map((b) => b.id);
+  ok(r.boxes.length + r.boss.length <= LOOT_LIMITS.boxes, "at most 300 boxes across both kinds");
+  ok(r.boxes.length + r.boss.length + r.skipped === list.length, `every entry is shown or counted (${r.boxes.length} + ${r.boss.length} + ${r.skipped} of ${list.length})`);
+  ok(new Set(ids).size === ids.length, "ids are unique across both kinds");
+  ok(r.boss.every((b) => ["room-draft", "reference-draft", "inject-list", "room-review"].includes(b.kind)), "Boss Room boxes are of the four kinds");
+}
 
 /* ---------- Payload text ---------- */
 const md = "<!-- mordecai-rulebook 1.4.0+abc -->\n# Mordecai rulebook\nHello ünïcode";
@@ -358,7 +435,7 @@ for (const line of rb.split("\n")) {
 
 const exampleLine = rb.split("\n").find((l) => l.startsWith("- Example: "))!;
 const example = JSON.parse(exampleLine.replace("- Example: ", ""));
-const exParsed = parseLoot({ boxes: [example] }, [{ name: "Alex Rivera", themes: [{ rank: 1, theme: "Strategic", domain: "Strategic Thinking" }, { rank: 2, theme: "Futuristic", domain: "Strategic Thinking" }], dominantDomains: ["Strategic Thinking"], consentDate: "" }]);
+const exParsed = read({ boxes: [example] }, [{ name: "Alex Rivera", themes: [{ rank: 1, theme: "Strategic", domain: "Strategic Thinking" }, { rank: 2, theme: "Futuristic", domain: "Strategic Thinking" }], dominantDomains: ["Strategic Thinking"], consentDate: "" }]);
 ok(exParsed.boxes.length === 1 && exParsed.skipped === 0 && exParsed.boxes[0]!.id === example.id, "the rulebook's example box reads cleanly");
 
 /* ---------- Loot boxes, features, release notes and the handbook in the Skin's words ---------- */

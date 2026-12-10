@@ -244,6 +244,8 @@ if (params.get("loot")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.st
   { id: "g-4", created: "2026-10-23", about: [], kind: "insight", title: "**Bold** party insight", text: "The party leans on <script>alert(1)<\\/script> relationships; plan one battle (meeting) a month on [hard calls](javascript:alert(1)).", themes: ["Relator"] },
   { id: "g-5", created: "2026-10-23", about: ["Marcus Lee"], kind: "recognition", title: "Thank Marcus in front of the party", text: "Name the newcomer he helped settle in.", themes: ["Developer"] },
   { id: "g-6", created: "2026-10-23", about: ["Ghost Person"], kind: "insight", title: "Left the party", text: "Should never show." },
+  // A valid box for a room (the Boss Rooms kinds): the Party's card must not count it as left out.
+  { id: "g-7", created: "2026-10-24", kind: "room-review", room: "r1", title: "Review of the outage room", payload: { rules: [{ rule: "No right answer", pass: true, note: "Reads as a judgment call." }] } },
   "junk",
 ] }));
 const BOSS_SOURCE = { kind: "forms", formId: "FORMID_abcdefghijklmnopqrstuvwxyz0123", link: "https://forms.office.com/Pages/ResponsePage.aspx?id=FORMID_abcdefghijklmnopqrstuvwxyz0123", title: "Boss Rooms votes", map: { first: "r1", second: "r2", third: "r3", why: "r4", want: "r5", most: "r6", least: "r7" }, calibratedRef: 1, sequential: "yes" };

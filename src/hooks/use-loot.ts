@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useRoster, ROSTER_KEY } from "@/hooks/use-team-data";
 import { achieve, useFun } from "@/lib/fun";
-import { fetchClaims, fetchLootRaw, parseLoot, setClaim, type Claim, type Claims, type LootBox } from "@/lib/loot";
+import { fetchClaims, fetchLootRaw, setClaim, type Claim, type Claims, type LootBox } from "@/lib/loot";
+import { readLoot } from "@/lib/loot-reader";
 import { claimStep, decided, questNote, restoreNote, tossNote, withClaim } from "@/lib/loot-claim";
 import { recordPairing } from "@/lib/roster-write";
 import { localToday } from "@/lib/day";
@@ -13,12 +14,12 @@ import { useAppStore } from "@/lib/store";
 export const LOOT_KEY = ["gestalt-loot"] as const;
 export const CLAIMS_KEY = ["loot-claims"] as const;
 
-/** Gestalt's loot boxes, checked against the current party. */
+/** Gestalt's loot boxes (the Party's and the ones for rooms), read once and checked against the current party. */
 export function useLoot() {
   const raw = useQuery({ queryKey: LOOT_KEY, queryFn: fetchLootRaw });
   const roster = useRoster();
   const people = roster.data?.people;
-  const parsed = useMemo(() => (raw.data !== undefined && people ? parseLoot(raw.data, people) : null), [raw.data, people]);
+  const parsed = useMemo(() => (raw.data !== undefined && people ? readLoot(raw.data, people, localToday()) : null), [raw.data, people]);
   return { ...raw, loot: parsed };
 }
 
