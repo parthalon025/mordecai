@@ -349,6 +349,9 @@ function lint() {
       return e.isFile() ? [child] : [];
     });
   const files = [...fs.readdirSync(APP).filter((f) => /\.(cmd|command)$/i.test(f)), ...installerFiles(path.join("scripts", "install"))];
+  // The walk itself, proven every run: it reaches the setup Module's folder and leaves out the setup tool's lock.
+  if (!files.some((f) => f.startsWith(path.join("scripts", "install", "setup") + path.sep))) failures.push("self-test: the installer files miss scripts/install/setup");
+  if (files.some((f) => f.startsWith(path.join("scripts", "install", "cli") + path.sep))) failures.push("self-test: the installer files read the setup tool's lock in scripts/install/cli");
   for (const rel of files) {
     fs.readFileSync(path.join(APP, rel), "utf8")
       .split(/\r?\n/)

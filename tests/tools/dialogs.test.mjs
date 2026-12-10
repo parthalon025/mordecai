@@ -3,14 +3,16 @@
 // one contract by its scripted Adapter (tests/installer/scripted-dialogs.mjs) and its console Adapter
 // (scripts/install/setup/dialogs.mjs). The same dialogs and answers go to both: the scripted Adapter is given what the Manager
 // does as its script, and the console Adapter, in a Node process of its own, as what they type, through a pipe on its standard
-// input. The cases cover Cancel, an empty answer, options, defaults and the no-window failure. Each kind of question's prompt
-// is the one the no-PowerShell route prints today, and the Windows installer harness's console answers
-// (tests/installer/scenarios.ps1) still fit it. The real console read (no pipe) is the owner's Windows hand run.
+// input. The cases cover Cancel, an empty answer, options, defaults, a message that waits for no one, and the no-window
+// failure. Each kind of question's prompt is checked against a copy of today's prompts (scripts/install/install-windows.mjs on
+// main at 318d9ef), and the Windows installer harness's console answers (tests/installer/scenarios.ps1) still fit it. The real
+// console read (no pipe) is the owner's Windows hand run.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { dialogKind } from "../../scripts/install/setup/dialogs.mjs";
 import { scriptedDialogs } from "../installer/scripted-dialogs.mjs";
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -28,26 +30,90 @@ const check = (name, ok, detail = "") => {
 const show = (value) => JSON.stringify(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// ---- The dialogs the cases use, by name: today's questions and messages on the no-PowerShell route ----
+
+// A pause: one button, waits for Enter on the console.
+const SIGN_IN = {
+  id: "sign-in",
+  text: "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.",
+  buttons: ["OK"],
+};
+const APP_NAME = {
+  id: "app-name",
+  text: "What should the app be called? People see this name when they open it",
+  buttons: ["OK", "Cancel"],
+  field: { default: "Mordecai" },
+};
+const OPEN_NOW = { id: "open-now", text: "Open Mordecai now?", buttons: ["Open Mordecai", "Cancel"] };
+const SHARE = {
+  id: "share",
+  text:
+    "Mordecai is published. Who else should be able to open it?\n" +
+    "Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.",
+  buttons: ["OK", "Cancel"],
+  options: ["Just me for now", "Specific people (you type their work emails)", "Anyone in my organization who has the link"],
+};
+// A warning: one button, in the caution tone.
+const SHARE_FAILED = {
+  id: "share-failed",
+  text: "Sharing didn't work. Check the emails; you can share later with: ms app share their@email",
+  buttons: ["OK"],
+  caution: true,
+};
+const ENVIRONMENT_ID = {
+  id: "environment-id",
+  text:
+    "Did your IT admin give you an environment ID for Mordecai? Paste it here.\n" +
+    "If not, just press Enter: Mordecai goes in your own developer environment",
+  buttons: ["OK", "Cancel"],
+  field: {},
+};
+
+// ---- The four kinds of question every Adapter shows a dialog by ----
+{
+  const kinds = [SHARE, APP_NAME, ENVIRONMENT_ID, OPEN_NOW, SIGN_IN, SHARE_FAILED].map((dialog) => [dialog.id, dialogKind(dialog)]);
+  const want = [["share", "choice"], ["app-name", "text"], ["environment-id", "text"], ["open-now", "yesNo"], ["sign-in", "goOn"], ["share-failed", "goOn"]];
+  check("dialogKind: options are a choice, a field is text, two buttons are yes or no, one button goes on", same(kinds, want), show(kinds));
+}
+
 // ---- The scripted Adapter: answers by dialog id, records every dialog shown ----
 {
-  const signIn = {
-    id: "sign-in",
-    text: "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.",
-    buttons: ["OK"],
-  };
   const dialogs = scriptedDialogs({ "sign-in": { button: "OK" } });
-  const answer = dialogs(signIn);
+  const answer = dialogs(SIGN_IN);
   check("scripted: the dialog is answered by its id", same(answer, { button: "OK" }), show(answer));
-  check("scripted: the dialog shown is recorded with its words and buttons", same(dialogs.shown(), [signIn]), show(dialogs.shown()));
+  check("scripted: the dialog shown is recorded with its words and buttons", same(dialogs.shown(), [SIGN_IN]), show(dialogs.shown()));
 
   // A dialog the script doesn't answer fails the test, and names the dialog.
   let thrown = null;
   try {
-    scriptedDialogs({ "sign-in": { button: "OK" } })({ id: "app-name", text: "What should the app be called?", buttons: ["OK", "Cancel"], field: {} });
+    scriptedDialogs({ "sign-in": { button: "OK" } })(APP_NAME);
   } catch (error) {
     thrown = error;
   }
   check("scripted: a dialog the script doesn't answer fails, naming its id", thrown instanceof Error && /"app-name"/.test(thrown.message), String(thrown));
+}
+{
+  // The flow under test may catch every failure around a step (setup's icons and weekly check do, and go on), so a test can't
+  // rest on the throw alone: dialogs.done(), which every Module test ends with, fails naming each dialog that went wrong.
+  const thrownBy = (run) => {
+    try {
+      run();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+  const dialogs = scriptedDialogs({ "sign-in": { button: "OK" }, "open-now": { button: "Start" } });
+  dialogs(SIGN_IN);
+  check("scripted: done() passes when every dialog shown was answered", thrownBy(() => dialogs.done()) === null, String(thrownBy(() => dialogs.done())));
+  for (const dialog of [APP_NAME, OPEN_NOW, { id: "three-buttons", text: "Which?", buttons: ["Now", "Later", "Never"] }]) {
+    thrownBy(() => dialogs(dialog)); // the flow swallows the failure and goes on
+  }
+  const error = thrownBy(() => dialogs.done());
+  for (const [what, id] of [["a dialog the script doesn't answer", "app-name"], ["an answer the dialog doesn't offer", "open-now"], ["a dialog no Adapter can show", "three-buttons"]]) {
+    check(`scripted: ${what}, its failure swallowed by the flow, still fails at done(), naming it`, error instanceof Error && error.message.includes(`"${id}"`), String(error));
+  }
+  check("scripted: unanswered() lists each of them", dialogs.unanswered().length === 3 && dialogs.unanswered().every((what) => typeof what === "string"), show(dialogs.unanswered()));
 }
 
 // ---- The console Adapter, in a Node process of its own whose standard input is a pipe holding what the Manager typed ----
@@ -95,31 +161,14 @@ function consoleRun(dialogs, typed) {
 // ---- One contract, both Adapters ----
 
 // Each case is one dialog and what the Manager does: scripted (the script's entry) and typed (the console's input). Both
-// Adapters must give back the same answer. prompt is what the no-PowerShell route prints for that kind of question today
-// (the Node installer, scripts/install/install-windows.mjs), character for character.
-const APP_NAME = {
-  id: "app-name",
-  text: "What should the app be called? People see this name when they open it",
-  buttons: ["OK", "Cancel"],
-  field: { default: "Mordecai" },
-};
-const OPEN_NOW = { id: "open-now", text: "Open Mordecai now?", buttons: ["Open Mordecai", "Cancel"] };
-const SHARE = {
-  id: "share",
-  text:
-    "Mordecai is published. Who else should be able to open it?\n" +
-    "Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.",
-  buttons: ["OK", "Cancel"],
-  options: ["Just me for now", "Specific people (you type their work emails)", "Anyone in my organization who has the link"],
-};
+// Adapters must give back the same answer. prompt is checked character for character against a copy of what the no-PowerShell
+// route prints for that kind of question today (scripts/install/install-windows.mjs on main at 318d9ef: ask, confirm,
+// pressEnter, and the share and environment-id questions). A change to a prompt there before #177 retires it goes red only
+// through the harness's rules, below.
 const CASES = [
   {
     name: "press Enter to go on",
-    dialog: {
-      id: "sign-in",
-      text: "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.",
-      buttons: ["OK"],
-    },
+    dialog: SIGN_IN,
     scripted: { button: "OK" },
     typed: "\r\n",
     answer: { button: "OK" },
@@ -150,14 +199,7 @@ const CASES = [
   },
   {
     name: "text with no default, an empty answer",
-    dialog: {
-      id: "environment-id",
-      text:
-        "Did your IT admin give you an environment ID for Mordecai? Paste it here.\n" +
-        "If not, just press Enter: Mordecai goes in your own developer environment",
-      buttons: ["OK", "Cancel"],
-      field: {},
-    },
+    dialog: ENVIRONMENT_ID,
     scripted: { button: "OK", text: "" },
     typed: "\r\n",
     answer: { button: "OK", text: "" },
@@ -259,7 +301,7 @@ for (const c of CASES) {
 
 // Each question the no-PowerShell route asks today, and the answer each line the harness types for it must give.
 const HARNESS_QUESTIONS = [
-  { dialog: CASES[0].dialog, answers: { "\r\n": { button: "OK" } } },
+  { dialog: SIGN_IN, answers: { "\r\n": { button: "OK" } } },
   {
     dialog: {
       id: "connectors",
@@ -273,7 +315,7 @@ const HARNESS_QUESTIONS = [
   },
   { dialog: APP_NAME, answers: { "\r\n": { button: "OK", text: "Mordecai" } } },
   {
-    dialog: CASES.find((c) => c.dialog.id === "environment-id").dialog,
+    dialog: ENVIRONMENT_ID,
     answers: {
       "\r\n": { button: "OK", text: "" },
       "11111111-2222-4333-8444-555555555555\r\n": { button: "OK", text: "11111111-2222-4333-8444-555555555555" },
@@ -332,7 +374,7 @@ const HARNESS_QUESTIONS = [
   // A script that does what the dialog doesn't offer fails, naming the dialog: a test can't pass on a press no Manager can make.
   const impossible = [
     ["a button the dialog doesn't offer", { "open-now": { button: "Start" } }, OPEN_NOW],
-    ["Cancel where the dialog doesn't offer it", { "sign-in": { button: "Cancel" } }, CASES[0].dialog],
+    ["Cancel where the dialog doesn't offer it", { "sign-in": { button: "Cancel" } }, SIGN_IN],
     ["an option the dialog doesn't offer", { share: { button: "OK", option: "Everyone" } }, SHARE],
     ["text for a dialog with no field", { "open-now": { button: "Open Mordecai", text: "yes" } }, OPEN_NOW],
   ];
@@ -356,6 +398,13 @@ const HARNESS_QUESTIONS = [
     const typed = consoleRun([dialog], "\n");
     check(`console: a dialog with ${what} is refused, naming it`, typeof typed.answers === "string" && typed.answers.includes(`"${dialog.id}"`), show(typed));
   }
+  // A dialog with no id has no name to give: the refusal says so.
+  const noId = { text: "Go on?", buttons: ["OK"] };
+  const said = "The dialog with no id can't be shown: it has no id.";
+  const scripted = refused({}, noId);
+  check("scripted: a dialog with no id is refused, saying it has none", scripted?.message === said, String(scripted));
+  const typed = consoleRun([noId], "\n");
+  check("console: a dialog with no id is refused, saying it has none", typeof typed.answers === "string" && typed.answers.includes(said), show(typed));
 }
 
 // ---- The console Adapter reads only its own line ----
@@ -364,6 +413,23 @@ const HARNESS_QUESTIONS = [
   const run = consoleRun([OPEN_NOW, "program", APP_NAME], "Y\r\nfor the connector picker\r\n\r\n");
   check("console: a program started between two questions reads the line typed for it", run.printed.includes("the program read: for the connector picker\n"), show(run.printed));
   check("console: and each question gets its own line", same(run.answers, [{ button: "Open Mordecai" }, { button: "OK", text: "Mordecai" }]), show(run.answers));
+}
+
+// ---- A message (one button, the caution tone) is printed and waits for no one; a pause (one button) waits for Enter ----
+{
+  // Today's route prints a stop or a warning and reads nothing: only its two "Next, ..." pauses wait. So the line typed after a
+  // message is the next question's.
+  const scripted = scriptedDialogs({ [SHARE_FAILED.id]: { button: "OK" }, [APP_NAME.id]: { button: "OK" } });
+  const answers = [scripted(SHARE_FAILED), scripted(APP_NAME)];
+  const want = [{ button: "OK" }, { button: "OK", text: "Mordecai" }];
+  check("scripted: a message is answered by its id, like any dialog", same(answers, want), show(answers));
+  const run = consoleRun([SHARE_FAILED, APP_NAME], "\r\n");
+  check("console: a message reads no line, so the next question gets it", same(run.answers, want), show(run.answers));
+  check(
+    "console: a message is printed as today, with no prompt, and the next question's prompt follows it",
+    run.printed === `\n${SHARE_FAILED.text}\n` + "\nWhat should the app be called? People see this name when they open it [Mordecai]: ",
+    show(run.printed),
+  );
 }
 
 // ---- The no-window failure is not Cancel ----
