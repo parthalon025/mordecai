@@ -1,7 +1,7 @@
 // The shapes that cross the wire, defined once for both sides (spec #94): the page's area Interfaces and the program's typed
 // calls. Types only, with no imports: the program takes them with a type-only import, which Node erases, so staging copies
 // only the program's folder. Each area Module re-exports its own (src/lib/drive.ts for Files). The test lint holds this
-// Module to types only (tests/lint/check.mjs, rule 7).
+// Module to types only (tests/lint/check.mjs, rule 8).
 
 /* ---------- Files ---------- */
 

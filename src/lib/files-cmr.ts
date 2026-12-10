@@ -7,7 +7,7 @@ import type { FileReadOptions, Files } from "@/lib/wire-shapes";
 // sequences main made (tests/gen/lib/fixtures/drive-calls.ts and files-calls.ts record them). It owns what a connector failure
 // means for a file: the general "missing" rule, and the roster files' status-only rule as the read and open option. It turns what
 // the content operations hand back into text. The version is the item id, which nothing checks, so the last writer wins
-// (versionedWrites: false). It imports only the generated clients and the wire Module (tests/lint/check.mjs, rule 7).
+// (versionedWrites: false). It imports only the generated clients and the wire Module (tests/lint/check.mjs, rule 8).
 
 /** A connector operation's answer. */
 export interface DriveResult<T> {
