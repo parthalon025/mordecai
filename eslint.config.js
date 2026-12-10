@@ -475,8 +475,15 @@ const rawDrawingCanvasPlugin = {
             if (!isSheetJs(node.source?.value) || node.exportKind === "type") return;
             for (const specifier of node.specifiers) {
               const local = specifier.local.type === "Identifier" ? specifier.local.name : specifier.local.value;
-              if (specifier.exportKind !== "type" && readNames.has(local)) report(specifier, local);
+              if (specifier.exportKind === "type") continue;
+              if (readNames.has(local)) report(specifier, local);
+              // `export { default } from "xlsx"` hands the namespace to other Modules, which can then call `.read`.
+              else if (local === "default") indirect(specifier);
             }
+          },
+          // `import x = require("xlsx")` is a require this rule cannot follow either.
+          TSExternalModuleReference(node) {
+            if (isSheetJs(staticSource(node.expression))) context.report({ node, messageId: "dynamic" });
           },
           ExportAllDeclaration(node) {
             if (isSheetJs(node.source.value) && node.exportKind !== "type") report(node, "read");
