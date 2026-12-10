@@ -47,7 +47,7 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
-    version: "1.14.2",
+    version: "1.14.5",
     date: "2026-12-10",
     name: "You choose when nobody answers, and Remove reaches why lines others wrote",
     summary: "When nobody answers \"Most like me\" at a {decisionPoint}, you now choose the option and the {raid} moves on, and Remove replaces a leaver's name with \"[person]\" in why lines other {crawler:many} wrote.",
@@ -61,6 +61,19 @@ const RELEASE_TEXT: Release[] = [
         title: "Remove takes their name out of why lines others wrote",
         text: "When you remove {crawler:a}, a why line another {crawler} wrote that names them keeps its words, with \"[person]\" in place of their name, in every {bossRoom} {session}. Their name no longer shows in the round robin, in a Private export with why text or in your {thinkingMap}. Remove counts those {session:many} in its \"Their name in the text of\" line before anything goes, and Clear leftovers does the same for someone who left earlier. Reason tags and totals don't change.",
         to: "/people",
+      },
+    ],
+  },
+  {
+    version: "1.14.3",
+    date: "2026-12-10",
+    name: "Photos for people who share a name",
+    summary: "Photos now show for people who share a name with someone else in Entra ID, and a near-miss no longer shows someone else's photo.",
+    items: [
+      {
+        title: "Photos for people who share a name",
+        text: "A {crawler} linked to Entra ID, a person with no profile yet and you in the top bar now show their own photo even when someone else in Entra ID has the same name, because the photo is asked for by the person's own Entra ID and not found by their name. {product} makes fewer lookups when the {party} opens. A name with no Entra ID behind it shows a photo only when exactly one person in Entra ID has exactly that name, so you see initials and never a stranger's face.",
+        to: "/",
       },
     ],
   },

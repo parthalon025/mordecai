@@ -1,8 +1,8 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { Person, Roster } from "@/lib/roster";
-import { useTeamSettings } from "@/hooks/use-team-data";
+import { useRoster, useTeamSettings } from "@/hooks/use-team-data";
 import { fetchDirectReports, fetchOrgTree, fetchManager, fetchMe, fetchPerson, fetchPhoto, resolvePerson, type DirectoryPerson, type Resolution } from "@/lib/directory";
-import { crawlerLookup, crawlerResolution, directoryTeam, myProfile, signOff, teamLookups } from "@/lib/directory-team";
+import { avatarPhoto, crawlerLookup, crawlerResolution, directoryTeam, myProfile, signOff, teamLookups } from "@/lib/directory-team";
 
 export type { DirectoryTeam } from "@/lib/directory-team";
 
@@ -43,7 +43,7 @@ export interface CrawlerLookups {
 
 /**
  * Who each Crawler is in Entra ID: a linked Crawler by their stored Entra ID (never a name search), the rest by name. Every screen that
- * shows a Crawler's directory details, email or Boss Room address reads this, so they all find the same person. (Avatars: #89.)
+ * shows a Crawler's directory details, email or Boss Room address reads this, so they all find the same person. (Avatars: useAvatarPhoto.)
  */
 export function useCrawlerLookups(people: Person[]): CrawlerLookups {
   const results = useQueries({ queries: people.map(crawlerQuery) });
@@ -76,15 +76,21 @@ export function useCrawlerPerson(person: Person | undefined): DirectoryPerson | 
   return r?.status === "found" ? r.person : undefined;
 }
 
-/** A name's directory person, for an avatar's photo only (it moves to the stored Entra ID in #89). */
-export function useDirectoryPerson(name: string | undefined): DirectoryPerson | undefined {
-  const q = useQuery({
-    queryKey: nameLookupKey(name ?? ""),
-    queryFn: () => resolvePerson(name!),
-    enabled: !!name,
+/**
+ * An avatar's photo (the directory rules' `avatarPhoto`): by the Entra ID it was given or its Crawler's stored one, never a name search for
+ * them; a name search (the cache Crawler details share) only for a name with no Entra ID behind it, and only once the roster has been read.
+ */
+export function useAvatarPhoto(name: string, entraId?: string): string | null {
+  // A given Entra ID needs neither the roster nor a name search.
+  const roster = useRoster({ enabled: !entraId }).data?.people;
+  const needsLookup = avatarPhoto({ entraId, roster, name, byName: undefined }).needsNameLookup;
+  const byName = useQuery({
+    queryKey: nameLookupKey(name),
+    queryFn: () => resolvePerson(name),
+    enabled: needsLookup && !!name,
     ...DIRECTORY,
   });
-  return q.data?.status === "found" ? q.data.person : undefined;
+  return usePhoto(avatarPhoto({ entraId, roster, name, byName: byName.data }).photoOf);
 }
 
 export function usePhoto(id: string | undefined) {

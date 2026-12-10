@@ -203,7 +203,7 @@ try {
     if ($ph.ExpectStop) {
       $said = if ($r.Symptom) { $r.Symptom } else { $r.Transcript }
       if (-not $stopped) { $failures += "it finished, but this run must stop: $($ph.ExpectStop)" }
-      elseif ($said -notmatch $ph.ExpectStop) { $symptom = if ($r.Symptom) { $r.Symptom } else { "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" } }
+      elseif ($said -notmatch $ph.ExpectStop) { $symptom = Get-StopSymptom $r -Node:$blocked }
       else { Log "`n### Stopped as expected ($($ph.ExpectStop))"; Write-Host "   stopped as expected: $($ph.ExpectStop)" }
     }
     # Saw / NotSaw: what the person must (not) be shown in this run, matched against the dialogs and the black window.
@@ -270,8 +270,7 @@ try {
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" } }
       if (-not $symptom -and $failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     }
-    elseif ($r.Symptom) { $symptom = $r.Symptom }
-    elseif (-not $r.Done) { $symptom = "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" }
+    elseif ($r.Symptom -or -not $r.Done) { $symptom = Get-StopSymptom $r -Node:$blocked }
     elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     if ($symptom) { $where = $label; break }
   }
