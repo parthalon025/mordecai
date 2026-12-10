@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { DOMAIN_HEX, DOMAIN_STYLE, bandOf, cellClass, initials, type Domain } from "@/lib/roster";
-import { useDirectoryPerson, usePhoto } from "@/hooks/use-directory";
+import { useAvatarPhoto } from "@/hooks/use-directory";
 import { STATUS_DOT, STATUS_LABEL, STATUS_TONE, type PlanStatus } from "@/lib/development";
 
 export function DomainDot({ domain, className }: { domain: Domain; className?: string }) {
@@ -46,23 +46,26 @@ const AVATAR_SIZE = { sm: "size-6 text-[10px]", md: "size-8 text-xs", lg: "size-
 /**
  * Decorative avatar (the name is always shown next to it): the person's
  * Entra ID profile photo when they have one, otherwise their initials on
- * their dominant-domain color.
+ * their dominant-domain color. Pass `entraId` for a person loaded from Entra
+ * ID; a Crawler needs only their name (a linked one is found on the roster).
  */
 export function Avatar({
   name,
+  entraId,
   active,
   size = "md",
   domain,
   className,
 }: {
   name: string;
+  /** The person's Entra ID, when the screen holds one: their photo is asked for by it and no name is searched. */
+  entraId?: string;
   active?: boolean;
   size?: keyof typeof AVATAR_SIZE;
   domain?: Domain;
   className?: string;
 }) {
-  const person = useDirectoryPerson(name);
-  const photo = usePhoto(person?.id);
+  const photo = useAvatarPhoto(name, entraId);
   if (photo)
     return (
       <img

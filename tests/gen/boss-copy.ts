@@ -145,11 +145,21 @@ ok(v1141.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Sign in on any c
 ok(/automated builds or deployment pipelines/.test(v1141.summary) && /no longer stops at sign-in/.test(v1141.summary), "1.14.1's summary says where setup stopped, in plain words");
 ok(/running it again finishes the install/.test(v1141.items[0]!.text) && /download the one-file installer again from the install guide/.test(v1141.items[0]!.text), "1.14.1 says a stopped install finishes when run again, and to get the installer again");
 ok(!v1141.items.some((i) => /\bteams?\b|Microsoft|\bCI\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|\bCI\b/i.test(v1141.name + v1141.summary), "1.14.1 wording");
+// 1.14.3: photos for people who share a name (#89). The note must say who is helped (a linked Crawler, a person with no profile yet, the Manager at
+// the top), why (the photo is asked for by their own Entra ID), and what a name with no Entra ID behind it still needs (exactly one person, exactly that name).
+const v1143 = RELEASES.find((r) => r.version === "1.14.3")!;
+ok(v1143.name === "Photos for people who share a name" && RELEASES[RELEASES.indexOf(v1143) + 1] === v1141, `release 1.14.3 follows 1.14.1 (got ${RELEASES[RELEASES.indexOf(v1143) + 1]?.version})`);
+ok(v1143.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Photos for people who share a name /", `1.14.3 items (got ${v1143.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/share a name with someone else in Entra ID/.test(v1143.summary) && /someone else's photo/.test(v1143.summary), "1.14.3's summary says photos now show for people who share a name, and a near-miss no longer shows someone else's");
+ok(/no profile yet/.test(v1143.items[0]!.text) && /in the top bar/.test(v1143.items[0]!.text) && /person's own Entra ID/.test(v1143.items[0]!.text), "1.14.3 names who is helped and why");
+ok(/exactly one person in Entra ID has exactly that name/.test(v1143.items[0]!.text) && /initials/.test(v1143.items[0]!.text), "1.14.3 says what a name with no Entra ID behind it still needs");
+ok(!v1143.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(v1143.name + v1143.summary), "1.14.3 wording");
 // 1.14.4 (#97 items 1 to 3): the Party's Loot card no longer counts good boxes for rooms as left out, and the newest boxes for
 // rooms show in a long file. The note says what the Manager sees (the count, more than 200 boxes, the file's layout) and that
 // {product} shows the newest 300 (it never trims Gestalt's file), and takes the Skin's words for the Party, the box and the Raid.
-// No pin on the release below it: other patches merge around this one, and "versions strictly descend" below checks the order.
+// It sits directly above 1.14.3 (#89): 1.14.2 (#146) slots in below 1.14.3, so what follows this entry cannot change.
 const v1144 = RELEASES.find((r) => r.version === "1.14.4")!;
+ok(RELEASES[RELEASES.indexOf(v1144) + 1] === v1143, `release 1.14.4 follows 1.14.3 (got ${RELEASES[RELEASES.indexOf(v1144) + 1]?.version})`);
 ok(v1144.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Loot boxes for your rooms read right /encounters?tab=boss#boss-library", plain: "Gestalt's suggestions for your rooms read right /encounters?tab=boss#boss-library" }), `1.14.4 items (got ${v1144.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(/no longer counted as left out/.test(v1144.summary) && /newest ones show/.test(v1144.summary), "1.14.4's summary says the left-out count and the newest boxes");
 ok(/more than 200/.test(v1144.items[0]!.text) && /still counted as left out/.test(v1144.items[0]!.text), "1.14.4 names the 200 that cut boxes and what is still counted");

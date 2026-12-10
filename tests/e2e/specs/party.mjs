@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { GESTALT_TEST, testDay } from "../harness.mjs";
+import { GESTALT_TEST, NAMESAKE_PHOTOS, ROSTER, testDay } from "../harness.mjs";
 import { pdfContent } from "../pdf-ink.mjs";
 
 // The check-in is the 28th of the month after the pinned test clock (TEST_NOW).
@@ -112,6 +112,34 @@ await step("Entra ID: photos, job titles, coverage and invite", async () => {
   const m = (await state(page)).emails[0];
   check(m.Cc === "dana.whitfield@contoso.com" && m.Body.includes("How to add your profile"), "invite sent with Cc me");
   await page.evaluate(() => (window.__e2e.emails.length = 0));
+});
+
+// A namesake in Entra ID (#89): the harness serves a second person with a linked Crawler's name and another with a "No profile yet" person's name,
+// each with a different photo. Priya's Entra ID is seeded because the match on read links only on a single exact match.
+await step("Entra ID: a namesake never takes a photo, hides one or costs a search", async () => {
+  const roster = { ...ROSTER, people: ROSTER.people.map((p) => (p.name === "Priya Shah" ? { ...p, identity: { source: "entra-id", id: "u-priya", mail: "priya.shah@contoso.com" } } : p)) };
+  const { app, page, ctx } = await open("?variant=raw&namesakes=1", { files: { "/Team Strengths Tracker/roster.json": JSON.stringify(roster) } });
+  await partyReady(app);
+  const cov = app.locator("section", { has: app.getByRole("heading", { name: /^Level/ }) });
+  await cov.getByText("crawlers have a profile").waitFor({ timeout: 20000 });
+  const photo = (id) => `img[src="data:image/png;base64,${NAMESAKE_PHOTOS[id]}"]`;
+  await app.locator("a", { hasText: "Priya Shah" }).locator(photo("u-priya")).first().waitFor({ timeout: LOAD_MS });
+  check(true, "the linked Crawler shows their own photo, not their namesake's");
+  const jordan = cov.locator("li", { hasText: "Jordan Park" });
+  await jordan.locator(photo("u-jordan")).waitFor({ timeout: LOAD_MS });
+  check(true, "the \"No profile yet\" person shows their own photo, not their namesake's");
+  check((await app.locator(`${photo("u-priya2")}, ${photo("u-jordan2")}`).count()) === 0, "no namesake's photo is shown anywhere");
+  const sam = cov.locator("li", { hasText: "Sam Okafor" });
+  check((await sam.locator("img").count()) === 0 && /\bSO\b/.test(await sam.innerText()), "a person with no photo (404) still shows initials");
+  const imgs = await app.locator('img[src^="data:image/png;base64,"]').evaluateAll((els) => els.map((i) => [i.getAttribute("alt"), i.getAttribute("aria-hidden")]));
+  check(imgs.length >= 2 && imgs.every(([alt, hidden]) => alt === "" && hidden === "true"), `every photo has empty alt text and is hidden from assistive technology (${JSON.stringify(imgs)})`);
+  const log = (await state(page)).calls;
+  const photoOf = new Set(log.filter((c) => c.op === "UserPhoto_V2").map((c) => decodeURIComponent(/\/users\/([^/?]+)/.exec(new URL(c.url).pathname)?.[1] ?? "")));
+  check(["u-priya", "u-jordan", "u-sam", "u-me"].every((id) => photoOf.has(id)) && !photoOf.has("u-priya2") && !photoOf.has("u-jordan2"), `photos asked for by each person's own Entra ID, never a namesake's (${[...photoOf]})`);
+  const searched = log.filter((c) => c.op === "SearchUserV2").map((c) => String(c.q.searchTerm));
+  check(!searched.some((t) => /priya shah|jordan park|sam okafor|dana whitfield/i.test(t)), `no name search for the linked Crawler or the people from Entra ID (${searched})`);
+  check(searched.some((t) => /avery brooks|marcus lee|elena ruiz/i.test(t)), `a Crawler still unlinked is searched by name, so the log shows name searches (${searched})`);
+  await ctx.close();
 });
 
 await step("Entra ID: person details and directory-filled recipients", async () => {
