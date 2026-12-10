@@ -233,7 +233,7 @@ export function lootNaming(raw: unknown, names: readonly string[], stay: readonl
  * about two people goes whole). Gestalt's file is Gestalt's: this is the one write the app makes to it, and only when a box names one of
  * them. Every other field and box is kept. `stay` is everyone who stays.
  */
-export async function removeLootNaming(names: readonly string[], stay: readonly string[] = []): Promise<void> {
+export async function removeLootNaming(names: readonly string[], stay: readonly string[]): Promise<void> {
   if (lootNaming(await fetchLootRaw(), names, stay) === 0) return;
   return mutateJson<unknown>(LOOT_PATH, { boxes: [] }, (cur) => {
     const withoutLeavers = (xs: unknown[]) => xs.filter((e) => !namesAnyOf(e, names, stay));
