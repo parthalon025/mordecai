@@ -2,8 +2,10 @@ import { COMPANY_MODEL, circlesOfImpact, performanceConversation } from "@/lib/c
 import { follow } from "@/lib/follow";
 import { expectationsFrame, lenses } from "@/lib/leadership";
 import { campaignName } from "@/lib/paths";
+import { INSIGHTS_MIN_PROFILES } from "@/lib/party-overview";
 import { activeSkin, fillAll } from "@/lib/skin";
 import { countWord } from "@/lib/text";
+import { FOLD_AT } from "@/lib/this-week";
 
 // What Mordecai can do and what it keeps where, in one list. The Tactics and
 // Encounters pages build their tabs from TACTICS_TABS and ENCOUNTER_TABS, and Gestalt's rulebook prints all of it,
@@ -68,12 +70,12 @@ const FEATURE_TEXT: Feature[] = [
     get parts() {
       const perf = performanceConversation();
       return [
-      `This week: what needs you now (upcoming {duel:many} from your Outlook calendar, {duel} notes due, {quest} check-ins${perf ? `, ${perf.name}` : ""}), never about you; three or more things for one {crawler} share one row.`,
+      `This week: what needs you now (upcoming {duel:many} from your Outlook calendar, {duel} notes due, {quest} check-ins${perf ? `, ${perf.name}` : ""}), never about you; ${countWord(FOLD_AT)} or more things for one {crawler} share one row.`,
       ...(perf ? [`${perf.season}: a countdown and readiness for each {crawler} in the ${countWord(perf.seasonWeeks)} weeks before your next ${perf.name}.`] : []),
       "{LootBox:many,plain}: every unopened box for the {crawler:many} on screen, by {rarity}, to claim or toss, plus the kept ones for the whole {party}. With {Extras} on, {theSystem} announces each box and comments on every claim and toss.",
       `Lead this week${frame() ? ` · ${frame()}` : ""}: a short plan for the week.`,
       "{Party} strengths, top-5 themes by domain, {party} members and their classes.",
-      "{Party} insights, from three {profile:many} on: overused strengths, blind spots, psychological safety, under pressure, {party} stage and {coop}.",
+      `{Party} insights, from ${countWord(INSIGHTS_MIN_PROFILES)} {profile:many} on: overused strengths, blind spots, psychological safety, under pressure, {party} stage and {coop}.`,
       "{Party} {allianceSynergy:many}: the {crawler:many} whose strengths combine best, with {buff}, {debuff} and {comboMove}, and any {synergy} several {crawler:many} share.",
       "Most common strengths, level (how much of the {party} has a profile), {quest} log and stat sheet.",
       "Download or email a PDF of the {party} overview.",

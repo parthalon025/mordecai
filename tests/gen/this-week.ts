@@ -29,9 +29,9 @@ const readiness = (name: string): WeekItem => ({ id: `brd-${name}`, kind: "boss-
 /** A Party-wide Boss Rooms row. */
 const reveal: WeekItem = { id: "br-s1", kind: "boss-reveal", priority: 0, title: 'Finish "Escalation"', detail: "Waiting.", to: "/boss/s1" };
 
-/** Everything a weekly list names: row people and names, and the Performance season's names. */
 /** What a row says on screen (its link is a route, not words). */
 const words = (rows: WeekItem[]) => rows.map((r) => ({ title: r.title, detail: r.detail }));
+/** Everything a weekly list names: row people and names, and the Performance season's names. */
 const named = (rows: WeekItem[]) => rows.flatMap((r) => [...(r.person ? [r.person] : []), ...(r.names ?? [])]);
 
 /* ---------- Who the weekly lists cover ---------- */
