@@ -4,6 +4,10 @@ A strengths-based leadership playbook for managers, built from each person's Cli
 
 "Mordecai" is the product's name in the Dungeon Skin, one field of the Skin (`product`), and the book's names (Mordecai, Crawler, The System, the Bronze to Legendary grades, safe room, Dungeon Crawler Carl) are the Dungeon Skin's words, kept in its folder (`src/lib/skins/dungeon/`) and nowhere else in `src/`. Business terms live in additional Skins: the Plain Skin names the product "Leader's Playbook" and shows no Dungeon word and no book name. Saved ids, file names and format ids keep "mordecai" and "crawler". Decision: `docs/adr/0011-company-models-and-skins-are-data.md`.
 
+Every entry below is a Skin word (`tests/gen/skin.ts` checks each has a Dungeon word and a Plain word). Where Mordecai runs is not a Skin word, so its terms sit here:
+
+**Microsoft 365 route**: Mordecai running inside Microsoft 365 as a Copilot Managed Runtime app, reading the Manager's files, mail, calendar and directory through Microsoft's connectors. It is how Mordecai has always run. The Manager-facing name is **Mordecai for Microsoft 365** (the Skin's product name, then "for Microsoft 365"; the icon is always called Mordecai). Forms votes and Ask Gestalt work only on this route. _Avoid_: web app, cloud version, online mode.
+
 ## People and groups
 
 **Manager**:
