@@ -3,7 +3,8 @@ import { follow } from "@/lib/follow";
 import { expectationsFrame, lenses } from "@/lib/leadership";
 import { campaignName } from "@/lib/paths";
 import { INSIGHTS_MIN_PROFILES } from "@/lib/party-overview";
-import { activeSkin, fillAll } from "@/lib/skin";
+import { battleKitName } from "@/lib/boss-words";
+import { activeSkin, fillAll, glossed, labelWord } from "@/lib/skin";
 import { countWord } from "@/lib/text";
 import { FOLD_AT } from "@/lib/this-week";
 
@@ -43,15 +44,40 @@ export const TACTICS_TABS = inWords(TACTICS_TAB_TEXT);
 
 export type TacticsTabId = (typeof TACTICS_TABS)[number]["id"];
 
-// Encounters (Party exercises): what the whole Party does together.
+// Encounters (Party exercises): what the whole Party does together. A tab's name is the Skin's word, glossed only
+// where it isn't the plain word ("Raids (wargames)", "Wargames"); the page and Gestalt's rulebook both read it here.
 const ENCOUNTER_TAB_TEXT = [
-  { id: "boss", label: "{BossRoom:many} (scenario voting)", what: "Run a common situation with the {party} or {guild:a}: everyone votes privately on the three strengths it calls on, talks it through and votes again. Builds the {Bestiary} (what the work calls on), a gap map, a growth plan and private {Matchup} evidence. {Raid:many} are trees of decision points and branches ({Normal} and {Heroic}), with a thinking map for each {crawler} and {partyRead:a} that drafts the {nextVignette}. Focus mode fades the rest of the page when a section opens." },
-  { id: "meeting", label: "{Battle} kit (meetings)", what: "{Battle:plain} exercises by {coop} phase, each with a facilitator and suggested pairs." },
+  {
+    id: "boss",
+    get label() {
+      return glossed("bossRoom", labelWord("bossRoom", true), "scenario voting");
+    },
+    what: "Run a common situation with the {party} or {guild:a}: everyone votes privately on the three strengths it calls on, talks it through and votes again. Builds the {Bestiary} (what the work calls on), a gap map, a growth plan and private {Matchup} evidence. {Raid:many} are trees of decision points and branches ({Normal} and {Heroic}), with a thinking map for each {crawler} and {partyRead:a} that drafts the {nextVignette}. Focus mode fades the rest of the page when a section opens.",
+  },
+  {
+    id: "raids",
+    get label() {
+      return glossed("raid", labelWord("raid", true), "wargames");
+    },
+    what: "Every {raid} in your library, in the starter pack you chose, with its work category, tree state and how many times it has run. Set up the session in one click for the {guild} in view or the whole {party}, or add the example {raid} to run one on day one.",
+  },
+  {
+    id: "meeting",
+    get label() {
+      return battleKitName();
+    },
+    what: "{Battle:plain} exercises by {coop} phase, each with a facilitator and suggested pairs.",
+  },
 ] as const;
 
 export const ENCOUNTER_TABS = inWords(ENCOUNTER_TAB_TEXT);
 
 export type EncounterTabId = (typeof ENCOUNTER_TABS)[number]["id"];
+
+/** An Encounters tab as written, picked by id (never by its place in the list). Its label is read when the text is filled. */
+const encounterTab = (id: EncounterTabId) => ENCOUNTER_TAB_TEXT.find((t) => t.id === id)!;
+/** An Encounters tab's line for the rulebook: "Raids (wargames): Every Raid in your library…". */
+const encounterTabLine = (id: EncounterTabId) => `${encounterTab(id).label}: ${encounterTab(id).what}`;
 
 export interface Feature {
   /** The page as it appears in the app's navigation or footer. */
@@ -85,17 +111,22 @@ const FEATURE_TEXT: Feature[] = [
   {
     page: "{Encounters}",
     path: "/encounters",
-    what: "{Party} exercises: {BossRoom:many} (scenario voting) and the {Battle} kit (meetings). {BossRoom:many} show what the work calls on, where the gaps are and who could lead, mentor or grow.",
-    parts: [
-      `${ENCOUNTER_TAB_TEXT[1].label}: ${ENCOUNTER_TAB_TEXT[1].what}`,
-      "Set up once: pick the {party}'s kind of work for a starter pack, then duplicate the {BossRoom:many} template form (or build it from the steps), link it, and send one test vote. A SharePoint {Loadout:many} list or the form's Excel workbook also work.",
-      "Room library: starter packs for seven roles, your own rooms with an authoring check, archive and duplicate, pressure coverage, and Gestalt's {lootBox:many} for rooms.",
-      "Sessions: silent read, {vote1}, round robin (why lines without names), discussion (you speak last), {vote2}, then the reveal: #3, #2, #1, domain split, shift, agreement, Contested and the {approachRound}. Presenting mode is on while it runs.",
-      "References: a panel's votes or Gestalt's approved draft (Judgment), or other {party:many}' pooled {vote2} (Consensus).",
-      "{Raid:many}: the scenario reacts to the approach the {party} chose; the {party} counters; adaptation and gap cover; merge; after-action review.",
-      "{Bestiary}, gap map (Covered, Critical gap, Untapped, Low priority), growth plan with one-click {quest:many} and {alliance:many}, and Share and Private exports.",
-      "{Matchup} (private, never while presenting): evidence for Lead, Support and Stretch, a watch-out and a checklist, plus an Outcome log.",
-    ],
+    get what() {
+      return `{Party} exercises: ${encounterTab("boss").label}, ${encounterTab("raids").label} and the ${encounterTab("meeting").label}. {BossRoom:many} show what the work calls on, where the gaps are and who could lead, mentor or grow.`;
+    },
+    get parts() {
+      return [
+        encounterTabLine("raids"),
+        encounterTabLine("meeting"),
+        "Set up once: pick the {party}'s kind of work for a starter pack, then duplicate the {BossRoom:many} template form (or build it from the steps), link it, and send one test vote. A SharePoint {Loadout:many} list or the form's Excel workbook also work.",
+        "Room library: starter packs for seven roles, your own rooms with an authoring check, archive and duplicate, pressure coverage, and Gestalt's {lootBox:many} for rooms.",
+        "Sessions: silent read, {vote1}, round robin (why lines without names), discussion (you speak last), {vote2}, then the reveal: #3, #2, #1, domain split, shift, agreement, Contested and the {approachRound}. Presenting mode is on while it runs.",
+        "References: a panel's votes or Gestalt's approved draft (Judgment), or other {party:many}' pooled {vote2} (Consensus).",
+        "{Raid:many}: the scenario reacts to the approach the {party} chose; the {party} counters; adaptation and gap cover; merge; after-action review.",
+        "{Bestiary}, gap map (Covered, Critical gap, Untapped, Low priority), growth plan with one-click {quest:many} and {alliance:many}, and Share and Private exports.",
+        "{Matchup} (private, never while presenting): evidence for Lead, Support and Stretch, a watch-out and a checklist, plus an Outcome log.",
+      ];
+    },
   },
   {
     page: "{Guild:many}",

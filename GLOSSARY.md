@@ -253,7 +253,7 @@ Plain: focus mode
 ## Encounters
 
 **Encounters**:
-Exercises the whole Party (or a Guild) does together: Boss Rooms and the Battle kit.
+Exercises the whole Party (or a Guild) does together: Boss Rooms, Raids and the Battle kit.
 Plain: group exercises
 _Avoid_: Activities, workshops, games
 
@@ -308,7 +308,7 @@ Peer managers or strong performers who vote on a Boss Room in advance to form a 
 Plain: panel
 
 **Raid**:
-A Boss Room played as a wargame: action, the boss's reaction, the Party's counteraction, a merge and an after-action review.
+A Boss Room played as a wargame: action, the boss's reaction, the Party's counteraction, a merge and an after-action review. The example Raid, "Outage at a top account", is the app's own Raid that a Manager adds from the Raids tab in one click: it arrives as their own room, its tree locked once it passes the names check, and adding it again never makes a second copy (it brings an archived one back). Call it the example Raid, not a sample, demo or template (ADR 0019).
 Plain: wargame
 
 **Reaction**:
