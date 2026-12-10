@@ -554,7 +554,7 @@ const STEPS = [
   register,
   connect,
   build,
-  // The local route's step goes here, when that route lands.
+  // The On this computer route's step goes here, when that route lands.
   save,
   publish,
   updates,
