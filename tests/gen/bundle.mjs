@@ -3,7 +3,7 @@
 // Every entry is bundled with the same options (node platform, ESM with the .mjs extension, the app's tsconfig, the
 // `@` and xlsx aliases, the company file in effect, the pinned clock, the company and Skin stubs and the import.meta.glob stub injected, the
 // generated connector client kept external and pointed at the stub connector client, tests/gen/stub/generated.mjs,
-// copied into <outdir>). esbuild comes from <checkout>'s own package file
+// copied into <outdir>; a suite scripts and reads that one stand-in through tests/gen/lib/connectors.ts). esbuild comes from <checkout>'s own package file
 // (tests/tools/esbuild.mjs; default: this checkout); its self-test (bundle.test.mjs) points it at a throwaway one.
 import fs from "node:fs";
 import path from "node:path";
@@ -17,10 +17,12 @@ const COMPANY_FILES = {
 };
 // The suites' sources import the generated connector client as "../../generated"; in the bundle that import is kept
 // out and pointed at the stub beside it. Done while esbuild resolves (no rewrite of the written files, no sed).
+// A suite's own import of the stub (tests/gen/lib/connectors.ts, to script it and read its call log) is pointed at the same
+// file, so the suite and the app under test share one stand-in, not a second copy bundled into the suite.
 const stubConnectorClient = {
   name: "stub-connector-client",
   setup(build) {
-    build.onResolve({ filter: /^\.\.\/\.\.\/generated$/ }, () => ({ path: "./generated.mjs", external: true }));
+    build.onResolve({ filter: /^\.\.\/\.\.\/generated$|(^|\/)stub\/generated\.mjs$/ }, () => ({ path: "./generated.mjs", external: true }));
   },
 };
 
