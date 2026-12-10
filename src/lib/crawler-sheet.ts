@@ -14,7 +14,7 @@ import { recognitionStyle } from "@/lib/playbook";
 import { isNatural } from "@/lib/ranks";
 import { openFollowUps, type PersonNotes } from "@/lib/manager-notes";
 import { lastTalked, recurringTopics, strainCues } from "@/lib/note-signals";
-import { cadencePhrase, type DuelInfo } from "@/lib/duels";
+import { PAST_DAYS, cadencePhrase, type DuelInfo } from "@/lib/duels";
 import { pathById, pathName } from "@/lib/paths";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { pairInsights } from "@/lib/partners";
@@ -472,7 +472,7 @@ function buildPrep({ person, plan, roster, insights, notes, me, calendar, today 
       ? [{
           label: "From your calendar",
           text: `${calendar.next ? fill`next {duel} ${formatDate(calendar.next, "EEE, MMM d · h:mm a")}` : fill("no {duel} booked in the next two weeks")}${
-            calendar.count60 ? `; ${calendar.count60} in the last 60 days${cadence ? `, ${cadence}` : ""}` : ""
+            calendar.count60 ? `; ${calendar.count60} in the last ${PAST_DAYS} days${cadence ? `, ${cadence}` : ""}` : ""
           }.`,
         }]
       : []),
