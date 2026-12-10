@@ -37,7 +37,8 @@ export function loop(): Step[] {
             text: circleShortNames().length
               ? `Recognize ${listOf(circleShortNames())}${perf ? `, and bring all ${countWord(circles.length)} circles of impact to ${perf.name}` : ""}.`
               : `Recognize impact in all ${countWord(circles.length)} circles of impact${perf ? `, and bring it to ${perf.name}` : ""}.`,
-            to: "/people",
+            // The sheet's last section: the circles, Performance conversation prep and the {adventureLog}.
+            to: "/people#crawler-connect",
             link: "{Crawler:many}",
           },
         ]
@@ -54,7 +55,8 @@ const LOOP_START: Step[] = [
         ? `Leadership proficiencies: which of the ${countWord(PRACTICES.length)} leadership practices each {crawler}'s strengths carry, no title needed.`
         : `Leadership principles: which of the ${countWord(COMPANY_MODEL.principles.length)} leadership principles each {crawler}'s strengths carry, no title needed.`;
     },
-    to: "/people",
+    // A Crawler's sheet at its Lead section (lib/deep-link lands there), as the jump bar and This week write it.
+    to: "/people#crawler-lead",
     link: "{Crawler:many}",
   },
 ];
@@ -66,7 +68,7 @@ const LOOP_GROW: Step[] = [
     get text() {
       return `A path for what they want next, a ${campaignName()} in three floors, and {quest:a} with check-ins.`;
     },
-    to: "/people",
+    to: "/people#crawler-grow",
     link: "{Crawler:many}",
   },
   {

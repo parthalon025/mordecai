@@ -13,6 +13,8 @@ import type { DevelopmentPlan } from "@/lib/development";
 import { CIRCLE_IDS, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal, without } from "./lib/company";
 import { flexFor, pairPrinciples } from "@/lib/flex";
 import { glossary, loop, ruleStack, welcome } from "@/lib/handbook-content";
+import { FEATURES } from "@/lib/features";
+import { circlesOfImpact } from "@/lib/company-model";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { bySkin, leakedWord, onCompanySkin } from "./lib/skin";
 import { eachString } from "./lib/walk";
@@ -282,6 +284,24 @@ await without(["supportReferral"], () => {
   ok(/## Model · Coach · Care \(what the manager adds\)/.test(rb) === !UNDER_TEST_COMPANY && /## Three circles of impact/.test(rb) === !UNDER_TEST_COMPANY, "the rulebook has Manager expectations and circles of impact only when the company has them");
 }
 await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Culture and values: an empty rule stack"));
+
+/* ---------- The handbook's loop links open the page they name, at the section their step is about ---------- */
+// The sheet's sections, as the jump bar and the Lead and Grow links elsewhere (This week, Matchup, Loot boxes) write them.
+const LOOP_SECTION: Record<string, string> = { "See how they lead": "/people#crawler-lead", "Grow them": "/people#crawler-grow", "Count every kind of impact": "/people#crawler-connect" };
+const loopLinks = (where: string) => {
+  const steps = loop();
+  for (const st of steps) {
+    const page = FEATURES.find((f) => f.path === st.to.split("#")[0]);
+    ok(!!page && page.page === st.link, `${where}: "${st.title}" opens a page the app has and names it as the nav does (${st.to}, "${st.link}" vs "${page?.page}")`);
+    const section = LOOP_SECTION[st.title];
+    ok(section ? st.to === section : !st.to.includes("#"), `${where}: "${st.title}" opens ${section ?? "its page, with no section"} (${st.to})`);
+  }
+  ok(steps.some((x) => x.title === "See how they lead") && steps.some((x) => x.title === "Grow them"), `${where}: the loop leads and grows`);
+  ok(steps.some((x) => x.title === "Count every kind of impact") === circlesOfImpact().length > 0, `${where}: the impact step only with circles of impact`);
+};
+loopLinks("loop");
+await without(["performanceConversation"], () => loopLinks("loop with no Performance conversation"));
+await without(["circlesOfImpact"], () => loopLinks("loop with no circles of impact"));
 
 /* ---------- Worked examples: Principle prose follows the company file ---------- */
 // Strongest principles worked by hand from each company file (weights #1 = 4, #2–5 = 3):
