@@ -145,7 +145,7 @@ ok(signOff(undefined) === "Thanks,", "not signed in: plain sign-off");
   ok(photo("Zoe Nguyen", [linked("Zoë Nguyen", "zoe")], undefined) === "lookup:none", "accents are kept: Zoe is not the linked Zoë, so the name fallback applies");
 
   // A Crawler linked to another source: initials, never searched.
-  const elsewhere = { ...crawler("Dee Roe"), identity: { kind: "elsewhere" as const, source: "hr-system" } } as Person;
+  const elsewhere = { ...crawler("Dee Roe"), identity: readIdentity({ source: "hr-system" }) } as Person;
   ok(photo("Dee Roe", [elsewhere], found(person("dee", "Dee Roe"))) === "no-lookup:none", "linked elsewhere: no photo, no lookup, whatever a lookup would say");
 
   // An entra-id identity missing its ID or address reads as no identity, so the name fallback applies.

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { GESTALT_TEST, NAMESAKE_PHOTOS, PARTY_ROSTER, testDay } from "../harness.mjs";
+import { GESTALT_TEST, NAMESAKE_PHOTOS, ROSTER, testDay } from "../harness.mjs";
 import { pdfContent } from "../pdf-ink.mjs";
 
 // The check-in is the 28th of the month after the pinned test clock (TEST_NOW).
@@ -99,12 +99,6 @@ await step("Entra ID: photos, job titles, coverage and invite", async () => {
   check(covText.includes("Jordan Park") && covText.includes("Sam Okafor") && !covText.includes("Elena Ruiz-Ortega"), "missing teammates listed");
   const photos = await app.locator('img[src^="data:image/png;base64,"]').count();
   check(photos >= 2, `Entra ID photos rendered (${photos})`);
-  // Each person already known by Entra ID is asked for by that ID; none of them is searched for by name (#89).
-  const log = (await state(page)).calls;
-  const photoOf = new Set(log.filter((c) => c.op === "UserPhoto_V2").map((c) => decodeURIComponent(/\/users\/([^/?]+)/.exec(new URL(c.url).pathname)?.[1] ?? "")));
-  check(["u-jordan", "u-sam", "u-me"].every((id) => photoOf.has(id)), `a photo request by Entra ID for each "No profile yet" person and the signed-in Manager (${[...photoOf]})`);
-  const searched = log.filter((c) => c.op === "SearchUserV2").map((c) => String(c.q.searchTerm));
-  check(!searched.some((t) => /jordan park|sam okafor|dana whitfield/i.test(t)), `no name search for them (${searched})`);
   await cov.getByRole("button", { name: "Recruit 2" }).click();
   const dlg = app.getByRole("dialog", { name: /Recruit crawlers/ });
   await dlg.waitFor();
@@ -123,7 +117,7 @@ await step("Entra ID: photos, job titles, coverage and invite", async () => {
 // A namesake in Entra ID (#89): the harness serves a second person with a linked Crawler's name and another with a "No profile yet" person's name,
 // each with a different photo. Priya's Entra ID is seeded because the match on read links only on a single exact match.
 await step("Entra ID: a namesake never takes a photo, hides one or costs a search", async () => {
-  const roster = { ...PARTY_ROSTER, people: PARTY_ROSTER.people.map((p) => (p.name === "Priya Shah" ? { ...p, identity: { source: "entra-id", id: "u-priya", mail: "priya.shah@contoso.com" } } : p)) };
+  const roster = { ...ROSTER, people: ROSTER.people.map((p) => (p.name === "Priya Shah" ? { ...p, identity: { source: "entra-id", id: "u-priya", mail: "priya.shah@contoso.com" } } : p)) };
   const { app, page, ctx } = await open("?variant=raw&namesakes=1", { files: { "/Team Strengths Tracker/roster.json": JSON.stringify(roster) } });
   await partyReady(app);
   const cov = app.locator("section", { has: app.getByRole("heading", { name: /^Level/ }) });
@@ -144,6 +138,7 @@ await step("Entra ID: a namesake never takes a photo, hides one or costs a searc
   check(["u-priya", "u-jordan", "u-sam", "u-me"].every((id) => photoOf.has(id)) && !photoOf.has("u-priya2") && !photoOf.has("u-jordan2"), `photos asked for by each person's own Entra ID, never a namesake's (${[...photoOf]})`);
   const searched = log.filter((c) => c.op === "SearchUserV2").map((c) => String(c.q.searchTerm));
   check(!searched.some((t) => /priya shah|jordan park|sam okafor|dana whitfield/i.test(t)), `no name search for the linked Crawler or the people from Entra ID (${searched})`);
+  check(searched.some((t) => /avery brooks|marcus lee|elena ruiz/i.test(t)), `a Crawler still unlinked is searched by name, so the log shows name searches (${searched})`);
   await ctx.close();
 });
 

@@ -37,6 +37,12 @@
 //                       "window" (answered), "console" (a real console) or "redirected" (no answer: the installer took
 //                       standard output away from the window, where the real tool's prompts and sign-in would never reach
 //                       the person).
+//   CI                  true (exactly; a scenario's Env sets it): what the real 1.1.0 does then. It reads CI=true as "don't
+//                       ask questions" and as "sign in as a service principal" (the path of its MS_CLI_USE_SP_AUTH switch), and
+//                       nothing turns that off. Without the three MS_CLI_SP_ credentials, every call but --version fails before
+//                       it does anything else: the service-principal sentence (serviceOnly below) and a "Session ID" line,
+//                       printed as fail() prints a failure, then exit 4. Check-only mode ignores CI: the installer lint runs
+//                       there in GitHub Actions, where CI=true, and only asks whether a call fits the snapshot.
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -76,12 +82,22 @@ function finish(code, ...lines) {
 const red = (text) => process.stderr.write(`${styleText("red", text, { stream: process.stderr })}\n`);
 
 // A failed command, printed as cmr-cli 1.1.0 prints one (its Cli-*.js catch): the message in red on the error stream, a
-// "Details: <server message>" line when the service gave one, then "Session ID: <id>", each a print of its own. Exit code 1.
-function fail(message, details = "") {
+// "Details: <server message>" line when the service gave one, then "Session ID: <id>", each a print of its own. Exit code 1
+// unless the tool's own code for that failure differs (4 for the service-principal refusal).
+function fail(message, details = "", exit = 1) {
   red(message);
   if (details) red(`Details: ${details}`);
   red(`Session ID: ${crypto.randomUUID()}`);
-  finish(1);
+  finish(exit);
+}
+
+// CI=true makes the real 1.1.0 sign in as a service principal, and without its three credentials every call but --version
+// fails with this sentence, exit 4 (checked on 2026-12-10 with an empty profile). See CI in the environment list above.
+const serviceOnly =
+  "Service principal environment variables MS_CLI_SP_CLIENT_ID, MS_CLI_SP_CLIENT_SECRET, and MS_CLI_SP_TENANT_ID must be set to non-blank values. Provide all three credentials for service-principal authentication, or disable SP/CI authentication to use user authentication. Selected service-principal authentication does not fall back to a cached identity.";
+if (env.CI === "true" && !checkOnly && !(argv.length === 1 && argv[0] === "--version")) {
+  extra.ci = "service-principal";
+  fail(serviceOnly, "", 4);
 }
 
 /**

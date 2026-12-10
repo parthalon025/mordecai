@@ -131,7 +131,7 @@ function person(name, top, dom, seed) {
   const rest = ALL.filter((t) => !top.includes(t)).sort((a, b) => ((a.charCodeAt(1) * seed) % 17) - ((b.charCodeAt(1) * seed) % 17) || a.localeCompare(b));
   return { name, themes: [...top, ...rest].map((t, i) => ({ rank: i + 1, theme: t, domain: TD[t] })), dominantDomains: dom };
 }
-const ROSTER = {
+export const ROSTER = {
   people: [
     person("Avery Brooks", ["Achiever", "Focus", "Discipline", "Responsibility", "Learner", "Arranger", "Relator", "Analytical", "Belief", "Developer"], ["Executing"], 3),
     person("Priya Shah", ["Woo", "Communication", "Activator", "Relator", "Analytical", "Positivity", "Includer", "Strategic", "Command", "Focus"], ["Influencing"], 5),
@@ -162,7 +162,6 @@ const DIR = [
   ["u-riley", "Riley Chen", "Riley", "Team Lead", "Customer Success"],
   ["u-kai", "Kai Long", "Kai", "Engineer", "Customer Success"],
 ].map(([id, displayName, givenName, jobTitle, department]) => ({ id, displayName, givenName, jobTitle, department, mail: displayName.toLowerCase().replace(/[^a-z]+/g, ".") + "@contoso.com" }));
-export const PARTY_ROSTER = ROSTER;
 const TEAM_IDS = ["u-avery", "u-priya", "u-marcus", "u-elena", "u-jordan", "u-sam"];
 // Every shape of report: 1–34 themes, domain ties, unicode names, all consent states.
 function shaped(name, themes, consent) {
@@ -466,8 +465,8 @@ function handle(p) {
       return json(200, { value: [] });
     }
     // The host sends an image as base64 with bodyEncoding "base64"; @microsoft/cmr-apps hands the app its bytes.
-    if (op === "UserPhoto_V2" && NAMESAKE_PHOTO) return NAMESAKE_PHOTO[uid] ? { status: 200, headers: { "content-type": "image/png" }, body: NAMESAKE_PHOTO[uid], bodyEncoding: "base64" } : json(404, { message: "no photo" });
-    if (op === "UserPhoto_V2") return uid === "u-avery" || uid === "u-priya" ? { status: 200, headers: { "content-type": "image/png" }, body: PNG, bodyEncoding: "base64" } : json(404, { message: "no photo" });
+    const photoOf = NAMESAKE_PHOTO ?? { "u-avery": PNG, "u-priya": PNG };
+    if (op === "UserPhoto_V2") return photoOf[uid] ? { status: 200, headers: { "content-type": "image/png" }, body: photoOf[uid], bodyEncoding: "base64" } : json(404, { message: "no photo" });
   }
   if (src === "office365" && op === "GetEventsCalendarViewV3") {
     if (!params.get("cal")) return json(200, { value: [] });
