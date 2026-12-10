@@ -224,7 +224,7 @@ function Get-ToolTreeDrift([string]$Setup, [string]$LockFile) {
 
 # What a double-click gets from Explorer, rebuilt from the registry, with every per-user folder moved into the sandbox.
 # Nothing of this shell's own environment (Git Bash, pwsh 7's PSModulePath, MORDECAI_*) leaks in.
-function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache) {
+function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache, [switch]$Bare) {
   $e = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
   $skip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|HOME.*)$'
   foreach ($scope in 'Machine', 'User') {
@@ -241,6 +241,9 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   }
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  # A bare computer's machine and user PATH lose every folder that holds Git, Node.js, npm or winget (Get-BarePath); what the run
+  # adds in front stays: the stand-in winget and the PowerShell shims (New-Shims -Bare adds no npm shim: npm needs Node.js).
+  if ($Bare) { $machinePath = Get-BarePath $machinePath; $userPath = Get-BarePath $userPath }
   $e['Path'] = (@($PathFirst) + @($machinePath, $userPath) | Where-Object { $_ }) -join ';'
   $e['PSModulePath'] = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
   $drive = Split-Path -Qualifier $Sandbox.Home
@@ -272,34 +275,40 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   return $e
 }
 
+# Compiles one of the harness's C# stand-ins (tests/installer/*.cs) into a console program. Windows PowerShell's Add-Type still
+# writes a console program (csc of .NET Framework); pwsh's cannot.
+function Build-HarnessExe([string]$Source, [string]$Exe) {
+  $env:HARNESS_CS_SOURCE = $Source
+  $env:HARNESS_CS_EXE = $Exe
+  try {
+    & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command 'Add-Type -Path $env:HARNESS_CS_SOURCE -OutputAssembly $env:HARNESS_CS_EXE -OutputType ConsoleApplication'
+  } finally { Remove-Item Env:HARNESS_CS_SOURCE, Env:HARNESS_CS_EXE -ErrorAction SilentlyContinue }
+  if (-not (Test-Path -LiteralPath $Exe)) { throw "Could not build $Exe from $(Split-Path -Leaf $Source)." }
+}
+
 # PATH shims, written into the sandbox: npm that fakes the app's install and build (-FakeBuild; without it the shim fakes nothing
 # but still refuses to install the setup tool from the registry, fake-npm.mjs); a powershell.exe Windows can't run
 # (-BlockPowerShell); or one that runs scripts under an execution policy as Group Policy would (-PolicyPowerShell, with
 # HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
-function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [switch]$PolicyPowerShell) {
+function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [switch]$PolicyPowerShell, [switch]$Bare) {
   if ($PolicyPowerShell) {
     $dir = Join-Path $Sandbox.Harness 'shim-policy-powershell'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $exe = Join-Path $dir 'powershell.exe'
-    if (-not (Test-Path -LiteralPath $exe)) {
-      # Windows PowerShell's Add-Type still writes a console program (csc of .NET Framework); pwsh's cannot.
-      $env:HARNESS_CS_SOURCE = Join-Path $PSScriptRoot 'policy-powershell.cs'
-      $env:HARNESS_CS_EXE = $exe
-      try {
-        & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command 'Add-Type -Path $env:HARNESS_CS_SOURCE -OutputAssembly $env:HARNESS_CS_EXE -OutputType ConsoleApplication'
-      } finally { Remove-Item Env:HARNESS_CS_SOURCE, Env:HARNESS_CS_EXE -ErrorAction SilentlyContinue }
-      if (-not (Test-Path -LiteralPath $exe)) { throw 'Could not build the execution-policy powershell.exe (policy-powershell.cs).' }
-    }
+    if (-not (Test-Path -LiteralPath $exe)) { Build-HarnessExe (Join-Path $PSScriptRoot 'policy-powershell.cs') $exe }
     $first = @($dir)
   } else { $first = @() }
-  # Every run has the npm shim, fake build or real: it guards the setup tool's install (fake-npm.mjs).
-  $dir = Join-Path $Sandbox.Harness $(if ($FakeBuild) { 'shim-npm' } else { 'shim-npm-real' })
-  New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  $fake = Join-Path $PSScriptRoot 'fake-npm.mjs'
-  $mode = if ($FakeBuild) { '' } else { '--real-build ' }
-  [IO.File]::WriteAllText((Join-Path $dir 'npm.cmd'), "@echo off`r`nnode `"$fake`" $mode%*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
-  [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" $mode@args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
-  $first += $dir
+  # Every run but a bare computer's has the npm shim, fake build or real: it guards the setup tool's install (fake-npm.mjs). A bare
+  # computer has no Node.js, so it has no npm either, and the shim (a node script) could not run on it.
+  if (-not $Bare) {
+    $dir = Join-Path $Sandbox.Harness $(if ($FakeBuild) { 'shim-npm' } else { 'shim-npm-real' })
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $fake = Join-Path $PSScriptRoot 'fake-npm.mjs'
+    $mode = if ($FakeBuild) { '' } else { '--real-build ' }
+    [IO.File]::WriteAllText((Join-Path $dir 'npm.cmd'), "@echo off`r`nnode `"$fake`" $mode%*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
+    [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" $mode@args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
+    $first += $dir
+  }
   if ($BlockPowerShell) {
     # Not a program: Windows refuses to start it, as it does a PowerShell that policy blocks.
     $dir = Join-Path $Sandbox.Harness 'shim-blocked-powershell'
@@ -308,6 +317,125 @@ function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [swit
     $first += $dir
   }
   return $first
+}
+
+# ---- A bare computer: no Git, no Node.js, a stand-in winget ----
+
+# What a computer that has never had Git or Node.js looks like to an installer: PATH without them, a Program Files folder of
+# the run's own (ProgramFiles in its environment, where install-windows.cmd looks for them after an install) and a winget that
+# records the request and installs nothing. The real winget never starts, the real Program Files folder is never written
+# (Get-BarePath only checks which PATH folders hold the programs; Get-RealFootprint watches Git and Node.js there), and no
+# download page opens (the installer only opens one when it finds no winget).
+$script:BareProbes = @('git.exe', 'node.exe', 'npm.cmd', 'winget.exe')
+
+# $Path without the folders that hold Git, Node.js, npm or winget (WindowsApps, where winget's alias lives, included).
+function Get-BarePath([string]$Path) {
+  $keep = foreach ($entry in ($Path -split ';' | Where-Object { $_ })) {
+    $expanded = [Environment]::ExpandEnvironmentVariables($entry)
+    $has = $false
+    foreach ($name in $script:BareProbes) { if (Test-Path -LiteralPath (Join-Path $expanded $name) -ErrorAction SilentlyContinue) { $has = $true; break } }
+    if (-not $has) { $entry }
+  }
+  return ($keep -join ';')
+}
+
+# The first file cmd would run for $Name, looking along $Path (each folder: the name as given, then with each PATHEXT).
+function Resolve-OnPath([string]$Name, [string]$Path) {
+  $exts = @('') + @(($env:PATHEXT -split ';' | Where-Object { $_ }))
+  foreach ($entry in ($Path -split ';' | Where-Object { $_ })) {
+    foreach ($ext in $exts) {
+      $candidate = Join-Path ([Environment]::ExpandEnvironmentVariables($entry)) "$Name$ext"
+      if (Test-Path -LiteralPath $candidate -PathType Leaf -ErrorAction SilentlyContinue) { return $candidate }
+    }
+  }
+  return $null
+}
+
+# Why a yes to "Install it now?" must not be sent: the first winget on $Path is not the stand-in in $StandInDir, so install-windows.cmd
+# would run the real winget (or, with none on PATH, this is an answer the run could never have been asked for). $null when $Send
+# is not a yes or the stand-in is the winget the run finds.
+function Get-WingetRisk([string]$Send, [string]$Path, [string]$StandInDir) {
+  if ($Send -notmatch '^\s*[Yy]') { return $null }
+  $found = Resolve-OnPath 'winget' $Path
+  if ($found -and $StandInDir -and (Split-Path -Parent $found) -eq $StandInDir) { return $null }
+  $where = if ($found) { "the first winget on its PATH is $found" } else { 'no winget is on its PATH' }
+  return "the console answers yes to 'Install it now?', but $where, not the stand-in winget in ${StandInDir}: the real winget would start"
+}
+
+# What install-windows.cmd's window holds when it asks "Install it now?" for each program it can install: its step line and its
+# "Mordecai needs ..." line, as the driver sees them (Invoke-Installer matches every rule against what was printed since the
+# last answer, not the bare question). The self-test checks these against install-windows.cmd.
+$script:InstallQuestion = 'Install it now? Press Y to install or N to cancel: '
+function Get-InstallPrompts {
+  return @(
+    @{ Step = 'Git'; Name = 'Git' },
+    @{ Step = 'Node.js'; Name = 'Node.js (version 24 or newer)' }
+  ) | ForEach-Object { "`r`n==== Checking for $($_.Step)`r`n`r`nMordecai needs $($_.Name). Windows may ask for permission; click Yes.`r`n$script:InstallQuestion" }
+}
+
+# Whether the console answers could run the real winget: for each question install-windows.cmd asks (Get-InstallPrompts), the
+# rule the driver would take (the first whose Prompt fits the end of the text, as Invoke-Installer picks it) is tested with
+# Get-WingetRisk. The first reason found, or $null when the answers are safe. Invoke-Installer tests again where the answer is typed.
+function Get-UnsafeWingetAnswer([object[]]$Console, [string]$Path, [string]$StandInDir) {
+  foreach ($pending in (Get-InstallPrompts)) {
+    $rule = @($Console) | Where-Object { $pending -match ($_.Prompt + '\s*$') } | Select-Object -First 1
+    if (-not $rule) { continue }
+    $risk = Get-WingetRisk "$($rule.Send)" $Path $StandInDir
+    if ($risk) { return $risk }
+  }
+  return $null
+}
+
+# Builds the stand-in winget (winget-standin.cs) as winget.exe in $Dir. Returns its folder, program and log.
+function New-StandInWinget([string]$Dir) {
+  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+  $exe = Join-Path $Dir 'winget.exe'
+  if (-not (Test-Path -LiteralPath $exe)) { Build-HarnessExe (Join-Path $PSScriptRoot 'winget-standin.cs') $exe }
+  return [pscustomobject]@{ Dir = $Dir; Exe = $exe; Log = Join-Path $Dir 'winget-calls.jsonl' }
+}
+
+# Everything under $Dir as sorted "relative path|size" lines (folders as "path\|dir"): what a folder holds, to see it unchanged.
+function Get-FolderListing([string]$Dir) {
+  if (-not (Test-Path -LiteralPath $Dir)) { return @() }
+  $root = (Resolve-Path -LiteralPath $Dir).Path.TrimEnd('\')
+  return @(Get-ChildItem -LiteralPath $Dir -Recurse -Force | Sort-Object FullName | ForEach-Object {
+    $rel = $_.FullName.Substring($root.Length + 1)
+    if ($_.PSIsContainer) { "$rel\|dir" } else { "$rel|$($_.Length)" }
+  })
+}
+
+# The sandbox of a bare computer: a Program Files folder, the stand-in winget and its log. .Before is the folder's listing before the run.
+function New-BareComputer($Sandbox) {
+  $programFiles = Join-Path $Sandbox.Dir 'ProgramFiles'
+  New-Item -ItemType Directory -Force -Path $programFiles | Out-Null
+  $winget = New-StandInWinget (Join-Path $Sandbox.Harness 'shim-winget')
+  return [pscustomobject]@{ ProgramFiles = $programFiles; Winget = $winget; Before = (Get-FolderListing $programFiles) }
+}
+
+# The checks after a run on a bare computer. $WingetCalls are the stand-in's calls of this run, $WingetIds the package ids the run
+# must have asked for, in order, each by one `install --id <id>` request. Nothing may have been installed: the Program Files
+# folder is as it was. Returns the failures.
+function Test-BareComputer {
+  param([object[]]$WingetCalls = @(), [string[]]$WingetIds = @(), [string[]]$ProgramFilesBefore = @(), [string[]]$ProgramFilesAfter = @())
+  $f = [Collections.Generic.List[string]]::new()
+  $calls = @($WingetCalls)
+  $ids = @($WingetIds)
+  if ($calls.Count -ne $ids.Count) {
+    $asked = if ($calls.Count) { ($calls | ForEach-Object { "winget $($_.argv -join ' ')" }) -join ' | ' } else { 'nothing' }
+    $f.Add("winget was asked $($calls.Count) time(s), but this run must ask $($ids.Count) install request(s) ($($ids -join ', ')); it asked: $asked")
+  } else {
+    for ($i = 0; $i -lt $ids.Count; $i++) {
+      $argv = @($calls[$i].argv)
+      $at = [Array]::IndexOf($argv, '--id')
+      if ($argv.Count -lt 3 -or $argv[0] -ne 'install' -or $at -lt 0 -or $at + 1 -ge $argv.Count -or $argv[$at + 1] -cne $ids[$i]) {
+        $f.Add("winget request $($i + 1) is not 'install --id $($ids[$i])': winget $($argv -join ' ')")
+      }
+    }
+  }
+  if (($ProgramFilesBefore -join "`n") -ne ($ProgramFilesAfter -join "`n")) {
+    $f.Add("the sandbox Program Files folder changed (before: $(@($ProgramFilesBefore).Count) entries, after: $(@($ProgramFilesAfter).Count): $((@($ProgramFilesAfter) | Where-Object { $ProgramFilesBefore -notcontains $_ }) -join ', ')): nothing may be installed")
+  }
+  return @($f)
 }
 
 # ---- The real computer: nothing of a run may land there ----
@@ -323,8 +451,14 @@ function Get-RealFootprint {
   $setupState = if (Test-Path -LiteralPath $setup) {
     (Get-ChildItem -LiteralPath $setup -Force | Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.LastWriteTimeUtc.Ticks)" }) -join ';'
   } else { '' }
+  # Git and Node.js in the real Program Files folder, where a real winget would put (or upgrade) them: size and stamp, '' when missing.
+  $programFiles = (@('Git\cmd\git.exe', 'nodejs\node.exe') | ForEach-Object {
+    $item = Get-Item -LiteralPath (Join-Path $env:ProgramFiles $_) -ErrorAction SilentlyContinue
+    if ($item) { "$_|$($item.Length)|$($item.LastWriteTimeUtc.Ticks)" } else { "$_|" }
+  }) -join ';'
   & schtasks.exe /Query /TN $script:TaskName *> $null
   return [pscustomobject]@{
+    ProgramFiles = $programFiles
     Files = $files
     Task = ($LASTEXITCODE -eq 0)
     Setup = $setupState
@@ -353,6 +487,7 @@ function Compare-RealFootprint($Before, $After = $null) {
     & schtasks.exe /Delete /TN $script:TaskName /F *> $null
     $problems += "registered the real scheduled task '$($script:TaskName)' (removed)"
   }
+  if ("$($after.ProgramFiles)" -ne "$($Before.ProgramFiles)") { $problems += "changed Git or Node.js in the real Program Files folder (before: $($Before.ProgramFiles); after: $($after.ProgramFiles)): a real winget ran" }
   if ($after.Setup -ne $Before.Setup) { $problems += "changed the real setup folder $env:LOCALAPPDATA\MordecaiSetup" }
   if ($after.AppDir -and -not $Before.AppDir) { $problems += "made $env:USERPROFILE\Mordecai on the real computer" }
   return $problems
@@ -503,6 +638,8 @@ function Invoke-DialogRule($Dialog, $Rule) {
 # Done; Symptom }. A rule with Symptom = $true marks the run red with what the dialog or line says; Done marks the end.
 # $WindowChecks: a folder (FAKE_MS_WINDOW) where each "(fake ms: window check <id>)" line the black window shows is answered
 # with a file named <id>, while the fake ms that printed it waits (Test-MsConsole). LastDialog is the text of the last dialog.
+# $WingetStandIn: the stand-in winget's folder. A yes to "Install it now?" is not typed while the first winget on the run's PATH
+# is anything else (the run ends with that as its symptom): the real winget would start.
 function Invoke-Installer {
   param(
     [string]$File,
@@ -513,7 +650,8 @@ function Invoke-Installer {
     [int]$IdleSeconds = 180,
     [int]$TimeoutSeconds = 900,
     [scriptblock]$Say = { param($line) },
-    [string]$WindowChecks = ''
+    [string]$WindowChecks = '',
+    [string]$WingetStandIn = ''
   )
   $start = Get-Date
   $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\cmd.exe'), "/c `"`"$File`" 2>&1`"")
@@ -624,6 +762,14 @@ function Invoke-Installer {
         if ($rule) {
           $consumed = $text.Length
           $line = (($pending -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+          $risk = if ($pending -match 'Install it now\?[^\r\n]*$') { Get-WingetRisk "$($rule.Send)" $Environment['Path'] $WingetStandIn } else { $null }
+          if ($risk) {
+            if (-not $result.Symptom) { $result.Symptom = "refused to answer '$line': $risk" }
+            & $note "console: $line -> refused ($risk)"
+            $proc.StandardInput.Close(); $stdinOpen = $false
+            $lastActivity = Get-Date
+            continue
+          }
           if ($rule.Symptom -and -not $result.Symptom) { $result.Symptom = $line }
           if ($rule.Done) { $result.Done = $true }
           if ($rule.Close) {
