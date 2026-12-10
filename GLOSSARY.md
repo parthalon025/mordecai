@@ -6,7 +6,7 @@ A strengths-based leadership playbook for managers, built from each person's Cli
 
 Every entry below is a Skin word (`tests/gen/skin.ts` checks each has a Dungeon word and a Plain word). Where Mordecai runs is not a Skin word, so its one term sits here:
 
-**On this computer**: Mordecai running from a small program on the Manager's own computer, reading Microsoft 365 with the Manager's own sign-in, beside the usual way of running inside Microsoft 365 (Copilot Managed Runtime). Forms votes and Ask Gestalt stay Microsoft 365 only. _Avoid_: local mode, desktop app, offline. Decision: `docs/adr/0015-on-this-computer-route.md`; design: `docs/specs/local-route.md`.
+**On this computer**: Mordecai running from a small program on the Manager's own computer, reading Microsoft 365 with the Manager's own sign-in, beside the usual way of running inside Microsoft 365 (Copilot Managed Runtime). Forms votes and Ask Gestalt stay Microsoft 365 only. _Avoid_: local mode, desktop app, offline. Decision: `docs/adr/0017-on-this-computer-route.md`; design: `docs/specs/local-route.md`.
 
 ## People and groups
 

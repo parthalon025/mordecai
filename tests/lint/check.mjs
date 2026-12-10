@@ -114,10 +114,10 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
 
 /* ---------- 3. The Copilot Managed Runtime stylesheet ignores the On this computer route ---------- */
 // Tailwind scans the repo for utility names, so a file the local route adds could change the stylesheet CMR ships
-// (docs/adr/0015-on-this-computer-route.md). src/index.css keeps the automatic scan, because a source("../src") narrowing
+// (docs/adr/0017-on-this-computer-route.md). src/index.css keeps the automatic scan, because a source("../src") narrowing
 // dropped 12 utilities that only docs named, and excludes each of these paths (relative to src/index.css).
 const LOCAL_ROUTE_PATHS = [
-  "./lib/local-route", "../local", "../tests/local", "../vite.config.local.ts", "../docs/specs/local-route.md", "../docs/adr/0015-on-this-computer-route.md",
+  "./lib/local-route", "../local", "../tests/local", "../vite.config.local.ts", "../docs/specs/local-route.md", "../docs/adr/0017-on-this-computer-route.md",
   // The local route's logic suites and lint (tests/gen/local-*.ts, tests/lint/local-route.mjs and its self-test).
   "../tests/gen/local-*.ts", "../tests/lint/local-route*.mjs",
 ];
