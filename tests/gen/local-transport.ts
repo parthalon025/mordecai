@@ -157,7 +157,7 @@ const probes = callTable<Probes>({
   "probe.read": {
     fields: { path: "required" },
     args: (raw) => ({ path: drivePath(raw.path).encoded }),
-    run: async (args, ctx) => ({ text: new TextDecoder().decode(okGraph(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${args.path}:/content`, expect: "bytes" })).bytes) }),
+    run: async (args, ctx) => ({ text: new TextDecoder().decode(okGraph(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${args.path}:/content`, expect: "bytes", safeToRepeat: true })).bytes) }),
   },
   "probe.save": {
     fields: { path: "required", text: "required" },
@@ -166,7 +166,7 @@ const probes = callTable<Probes>({
       return { path: drivePath(raw.path).encoded, text: raw.text };
     },
     run: async (args, ctx) => {
-      okGraph(await ctx.graph.request({ method: "PUT", path: `/me/drive/root:/${args.path}:/content`, body: new TextEncoder().encode(args.text), expect: "json" }));
+      okGraph(await ctx.graph.request({ method: "PUT", path: `/me/drive/root:/${args.path}:/content`, body: new TextEncoder().encode(args.text), expect: "json", safeToRepeat: true }));
       return { saved: true };
     },
   },

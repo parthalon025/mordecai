@@ -30,7 +30,7 @@ const probes = callTable<TestCalls>({
     fields: { path: "required" },
     args: (raw) => ({ path: drivePath(raw.path).encoded }),
     run: async (args, ctx) => {
-      const res = okGraph(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${args.path}:/content`, expect: "bytes" }));
+      const res = okGraph(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${args.path}:/content`, expect: "bytes", safeToRepeat: true }));
       return { text: new TextDecoder().decode(res.bytes) };
     },
   },
@@ -42,7 +42,7 @@ const probes = callTable<TestCalls>({
       return { term: raw.term, top: raw.top };
     },
     run: async (args, ctx) => {
-      const res = okGraph(await ctx.graph.request({ method: "GET", path: "/users", query: { $filter: `startswith(displayName,'${args.term.replaceAll("'", "''")}')`, $top: String(args.top ?? 10) }, expect: "json" }));
+      const res = okGraph(await ctx.graph.request({ method: "GET", path: "/users", query: { $filter: `startswith(displayName,'${args.term.replaceAll("'", "''")}')`, $top: String(args.top ?? 10) }, expect: "json", safeToRepeat: true }));
       return { names: ((res.json as { value?: { displayName: string }[] }).value ?? []).map((u) => u.displayName) };
     },
   },
