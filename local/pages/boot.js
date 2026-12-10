@@ -1,0 +1,128 @@
+// Page boot for Mordecai On this computer (docs/specs/local-route.md, section 4.4). Plain JS: it cannot import the
+// wire contract, so tests/gen/local-pages.ts holds the constants below equal to local/src/wire.ts. DOM through
+// createElement and textContent only.
+// 1. A launch redemption (mordecai-session meta): keep the secret in sessionStorage and move to the app.
+// 2. No secret, or the program no longer knows it: "Open Mordecai from its icon".
+// 3. Ask the program for the sign-in state and show the screen it calls for.
+// 4. Signed in: start the heartbeat and import the app's entry script.
+
+const BASE = "/mordecai/";
+const SESSION_PATH = "/mordecai/api/session";
+const SIGN_IN_PATH = "/mordecai/api/sign-in";
+const SESSION_HEADER = "X-Mordecai-Session";
+const SESSION_STORAGE_KEY = "mordecai.localSession";
+const SIGN_IN_POLL_MS = 1000;
+
+const TEXT = {
+  noSession: {
+    title: "Open Mordecai from its icon",
+    body: "This window only works when Mordecai opens it. Close it and start Mordecai from its icon.",
+  },
+  notSetUp: {
+    title: "Mordecai isn't set up for your organization yet",
+    body: "Your IT department needs to register Mordecai with Microsoft and give you a client ID. The Mordecai guide lists what to send them.",
+  },
+  signIn: {
+    title: "Sign in with your work account",
+    body: "Mordecai reads your directory, files and calendar from Microsoft 365 with your own account. Your browser opens so you can sign in.",
+    button: "Sign in",
+    pending: "Finish signing in in your browser, then come back here.",
+    failed: "Sign-in didn't finish. Try again.",
+  },
+  network: {
+    title: "Mordecai can't reach Microsoft 365 from this computer",
+    body: "Check your internet connection. If your company uses a proxy, ask IT for its address and add it to Mordecai's settings file. The Mordecai guide shows where.",
+  },
+};
+
+const secret = () => sessionStorage.getItem(SESSION_STORAGE_KEY);
+
+/** Replaces the status screen with a heading, a line, and optional extra lines and a button. */
+function screen(text, extra = [], button = null) {
+  document.querySelector(".mordecai-status")?.remove();
+  const box = document.createElement("main");
+  box.className = "mordecai-status";
+  const title = document.createElement("h1");
+  title.textContent = text.title;
+  const body = document.createElement("p");
+  body.textContent = text.body;
+  box.append(title, body);
+  for (const line of extra) {
+    const p = document.createElement("p");
+    p.className = "mordecai-status-note";
+    p.setAttribute("role", "status");
+    p.textContent = line;
+    box.append(p);
+  }
+  if (button) box.append(button);
+  document.body.append(box);
+}
+
+/** The program's sign-in state, "ended" when it no longer knows this window, or null when it can't be reached. */
+async function readState() {
+  try {
+    const res = await fetch(SESSION_PATH, { headers: { [SESSION_HEADER]: secret() ?? "" }, credentials: "same-origin" });
+    if (res.status === 401) return "ended";
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function noSession() {
+  sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  screen(TEXT.noSession);
+}
+
+function start(state) {
+  document.querySelector(".mordecai-status")?.remove();
+  setInterval(() => void readState(), state.heartbeatMs);
+  const entry = document.querySelector('meta[name="mordecai-entry"]')?.getAttribute("content");
+  if (entry) void import(entry);
+}
+
+function signInScreen(state) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = TEXT.signIn.button;
+  const notes = state.failed ? [TEXT.signIn.failed] : state.pending ? [TEXT.signIn.pending] : [];
+  screen(TEXT.signIn, notes, button);
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      await fetch(SIGN_IN_PATH, { method: "POST", headers: { "Content-Type": "application/json", [SESSION_HEADER]: secret() ?? "" }, body: "{}", credentials: "same-origin" });
+    } catch {
+      return noSession();
+    }
+    screen(TEXT.signIn, [TEXT.signIn.pending], button);
+    for (;;) {
+      await new Promise((r) => setTimeout(r, SIGN_IN_POLL_MS));
+      const next = await readState();
+      if (next === "ended" || next === null) return noSession();
+      if (next.signedIn) return start(next);
+      if (next.failed) {
+        button.disabled = false;
+        return screen(TEXT.signIn, [TEXT.signIn.failed], button);
+      }
+    }
+  });
+}
+
+async function boot() {
+  const meta = document.querySelector('meta[name="mordecai-session"]');
+  if (meta) {
+    sessionStorage.setItem(SESSION_STORAGE_KEY, meta.getAttribute("content") ?? "");
+    meta.remove();
+    location.replace(BASE);
+    return;
+  }
+  if (document.querySelector('meta[name="mordecai-screen"]') || !secret()) return noSession();
+  const state = await readState();
+  if (state === "ended" || state === null) return noSession();
+  if (!state.configured) return screen(TEXT.notSetUp);
+  if (state.network) return screen(TEXT.network);
+  if (!state.signedIn) return signInScreen(state);
+  start(state);
+}
+
+void boot();

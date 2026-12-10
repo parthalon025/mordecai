@@ -3,10 +3,14 @@
 set -e
 cd "$(dirname "$0")/.."
 node node_modules/typescript/bin/tsc -p tsconfig.app.json --noEmit
-node node_modules/eslint/bin/eslint.js . --quiet --ignore-pattern '.claude/**'
+node node_modules/typescript/bin/tsc -p local/tsconfig.json --noEmit
+node node_modules/typescript/bin/tsc -p local/tsconfig.vite.json --noEmit
+node node_modules/eslint/bin/eslint.js . --quiet --ignore-pattern '.claude/**' --ignore-pattern 'local/dist/**'
 node tests/wording/check.mjs
 node tests/wording/check.test.mjs
 node tests/lint/check.mjs
+node tests/lint/local-route.mjs
+node tests/lint/local-route.test.mjs
 node tests/lint/names.mjs
 node tests/lint/installer.mjs
 node tests/tools/default-out.test.mjs

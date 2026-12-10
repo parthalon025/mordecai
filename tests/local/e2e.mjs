@@ -1,0 +1,119 @@
+// The On this computer journey in a real browser, by hand (CI runs no browser; the result goes in the commit message):
+//   npm --prefix local run build && node tests/local/e2e.mjs
+// Starts tests/local/start-test-server.ts (the real program over the fake Graph and fake tokens, a temp data folder),
+// then: /mordecai/ with no session shows "Open Mordecai from its icon"; the launch URL leads to the sign-in screen;
+// "Sign in" leads to the Party overview, whose Coverage lists the three seeded reports; a deep link renders and still
+// renders after a reload. Asserts the Graph log holds GET /v1.0/me and a directReports request, every page request
+// stayed on the program's origin (or api.github.com, blocked here), and no CSP violation or "Refused to" line.
+// Playwright and Chromium come from tests/e2e/browser.mjs; the page clock is pinned like the harness's. Output (a
+// screenshot on failure) goes to E2E_OUT, default tests/tools/default-out.mjs "e2e-local". No fixed sleeps.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { chromePath, loadCapture, pinClock, resolvePlaywright, TEST_NOW, TEST_TZ } from "../e2e/browser.mjs";
+import { defaultOut } from "../tools/default-out.mjs";
+import { loadSkins } from "../wording/skin-registry.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const APP = path.resolve(HERE, "../..");
+const OUT = process.env.E2E_OUT || defaultOut("e2e-local");
+const WAIT_MS = 60_000;
+fs.mkdirSync(OUT, { recursive: true });
+if (!fs.existsSync(path.join(APP, "local/dist/index.html"))) {
+  console.error("e2e: no local/dist/index.html. Build it first: npm --prefix local run build");
+  process.exit(1);
+}
+const { START_SKIN } = await loadSkins();
+const PARTY = START_SKIN.words.party.one;
+const GUILDS = START_SKIN.words.guild.many;
+
+let fails = 0;
+const ok = (c, what) => {
+  console.log(`${c ? "ok  " : "FAIL"} ${what}`);
+  if (!c) fails++;
+};
+
+// 1. The test server, on a free port with a temp data folder.
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-local-e2e-"));
+const child = spawn(process.execPath, [path.join(HERE, "start-test-server.ts"), "--dir", dir], {
+  cwd: APP,
+  env: { ...process.env, MORDECAI_LOCAL_TEST: "1" },
+  stdio: ["pipe", "pipe", "inherit"],
+});
+const first = await new Promise((resolve, reject) => {
+  createInterface({ input: child.stdout }).once("line", resolve);
+  child.once("exit", (code) => reject(new Error(`test server exited (${code})`)));
+});
+const { port, launchUrl } = JSON.parse(first);
+const origin = `http://127.0.0.1:${port}`;
+
+const { chromium } = resolvePlaywright(await loadCapture(), APP);
+const browser = await chromium.launch({ executablePath: chromePath(), args: ["--no-sandbox"] });
+const violations = [];
+const refused = [];
+const outside = [];
+let page;
+try {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: TEST_TZ });
+  await pinClock(ctx, TEST_NOW.getTime());
+  await ctx.exposeBinding("__mordecaiCsp", (_source, line) => violations.push(line));
+  await ctx.addInitScript(() => document.addEventListener("securitypolicyviolation", (e) => window.__mordecaiCsp(`${e.violatedDirective} ${e.blockedURI}`)));
+  // Only the program's origin is reachable; the update check's api.github.com is blocked, anything else is recorded.
+  await ctx.route("**/*", (route) => {
+    const url = route.request().url();
+    if (url.startsWith(`${origin}/`)) return route.continue();
+    if (!url.startsWith("https://api.github.com/")) outside.push(url);
+    return route.abort();
+  });
+  page = await ctx.newPage();
+  page.on("console", (m) => /Refused to/.test(m.text()) && refused.push(m.text()));
+
+  // 2. The journey.
+  await page.goto(`${origin}/mordecai/`);
+  await page.getByRole("heading", { name: "Open Mordecai from its icon" }).waitFor({ timeout: WAIT_MS });
+  ok(true, 'no session: "Open Mordecai from its icon"');
+
+  await page.goto(launchUrl);
+  await page.getByRole("heading", { name: "Sign in with your work account" }).waitFor({ timeout: WAIT_MS });
+  ok(new URL(page.url()).pathname === "/mordecai/" && !page.url().includes("code="), "the launch URL lands on /mordecai/ without the code, at the sign-in screen");
+  ok(!(await page.content()).includes("mordecai-session"), "no secret left in the page");
+
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("heading", { name: `${PARTY} overview` }).waitFor({ timeout: WAIT_MS });
+  ok(true, `"Sign in" leads to "${PARTY} overview"`);
+
+  const missing = page.locator("h3", { hasText: "No profile yet" }).locator("xpath=..");
+  await missing.getByText("Marcus Lee").waitFor({ timeout: WAIT_MS });
+  const coverage = await missing.innerText();
+  ok(["Avery Brooks", "Priya Shah", "Marcus Lee"].every((n) => coverage.includes(n)), "Coverage names the three seeded reports");
+
+  await page.goto(`${origin}/mordecai/guilds`);
+  await page.getByRole("heading", { level: 1, name: GUILDS }).waitFor({ timeout: WAIT_MS });
+  ok(true, `a deep link (/mordecai/guilds) renders "${GUILDS}"`);
+  await page.reload();
+  await page.getByRole("heading", { level: 1, name: GUILDS }).waitFor({ timeout: WAIT_MS });
+  ok(true, "the deep link renders again after a reload");
+} catch (e) {
+  ok(false, `journey: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+  if (page) await page.screenshot({ path: path.join(OUT, "failure.png"), fullPage: true }).catch(() => {});
+} finally {
+  await browser.close();
+  child.stdin.end();
+  await new Promise((resolve) => (child.exitCode !== null ? resolve() : child.once("exit", resolve)));
+}
+
+// 3. What went over the wire and what the browser refused.
+const graphLog = fs.readFileSync(path.join(dir, "graph-log.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+ok(graphLog.some((e) => e.method === "GET" && e.path === "/v1.0/me"), "the Graph log has GET /v1.0/me");
+ok(graphLog.some((e) => e.method === "GET" && /\/directReports$/.test(e.path)), "the Graph log has a directReports request");
+ok(outside.length === 0, `every page request went to ${origin} or api.github.com (${outside.slice(0, 3).join(", ")})`);
+ok(violations.length === 0, `zero securitypolicyviolation events (${violations.slice(0, 3).join("; ")})`);
+ok(refused.length === 0, `zero "Refused to" console lines (${refused.slice(0, 2).join("; ")})`);
+if (fails) {
+  console.log(`e2e: ${fails} failed (output in ${OUT})`);
+  process.exit(1);
+}
+console.log("e2e ok");

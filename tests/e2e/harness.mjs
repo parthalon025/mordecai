@@ -7,39 +7,22 @@ import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
-import { spawn, execFileSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { defaultOut } from "../tools/default-out.mjs";
+import { chromePath, loadCapture, pinClock, resolvePlaywright, TEST_NOW, TEST_TZ } from "./browser.mjs";
 import { loadSkins } from "../wording/skin-registry.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-/** The one test clock: every browser context starts at this instant (America/Chicago) and time runs on from it.
- *  Fixtures and checks derive dates from it. E2E_NOW (any Date-parsable string) moves it. */
-export const TEST_TZ = "America/Chicago";
-export const TEST_NOW = new Date(process.env.E2E_NOW || "2026-10-15T15:00:00-05:00");
-if (Number.isNaN(TEST_NOW.getTime())) throw new Error(`E2E_NOW is not a date: ${process.env.E2E_NOW}`);
+// The one test clock (tests/e2e/browser.mjs), which fixtures and checks derive dates from.
+export { TEST_NOW, TEST_TZ };
 /** yyyy-MM-dd for TEST_NOW + n days, as the app sees it in TEST_TZ. */
 export function testDay(n = 0) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TEST_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(TEST_NOW).map((x) => [x.type, x.value]));
   const d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day + n));
   return d.toISOString().slice(0, 10);
 }
-// Playwright helpers ship with the App Builder skill, whose folder moves between sessions:
-// CAPTURE_MJS wins, else search /opt/workspace-config/.github for app-generation/references/visual-qa/capture.mjs.
-// Without it (a plain clone, Windows) the harness starts the dev server and finds Playwright itself, below.
-const findCapture = () => {
-  if (process.env.CAPTURE_MJS) return process.env.CAPTURE_MJS;
-  const root = "/opt/workspace-config/.github", tail = "app-generation/references/visual-qa/capture.mjs";
-  const q = [root];
-  for (let depth = 0; q.length && depth < 4; depth++) for (const d of q.splice(0)) {
-    if (fs.existsSync(path.join(d, tail))) return pathToFileURL(path.join(d, tail)).href;
-    try { for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) q.push(path.join(d, e.name)); } catch { /* unreadable */ }
-  }
-  return null;
-};
-const capturePath = findCapture();
-// A CAPTURE_MJS given as a plain path (not a file: URL) must still import on Windows.
-const capture = capturePath ? await import(/^[a-z]:[\\/]/i.test(capturePath) || capturePath.startsWith("/") ? pathToFileURL(capturePath).href : capturePath) : null;
+// The App Builder skill's capture helpers, when present (tests/e2e/browser.mjs); without them the harness starts the dev server.
+const capture = await loadCapture();
 /** The registered Skins, and the one the app starts on (src/lib/skins/index.ts): a run on any other is seeded in the settings file. */
 export const { SKINS, START_SKIN } = await loadSkins();
 
@@ -69,29 +52,6 @@ export const compareVersions = (a, b) => { const x = a.split(".").map(Number), y
 const OUT = process.env.E2E_OUT || defaultOut("e2e");
 fs.mkdirSync(OUT, { recursive: true });
 let appUrl;
-
-/** Playwright: the App Builder skill's copy, else one installed in this app, else the global npm one. */
-function resolvePlaywright() {
-  if (capture) return capture.resolvePlaywright();
-  const tries = [APP];
-  try { tries.push(path.join(execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["root", "-g"], { encoding: "utf8", shell: process.platform === "win32" }).trim(), "/")); } catch { /* no npm */ }
-  for (const dir of tries) {
-    for (const name of ["playwright", "playwright-core"]) {
-      try { return createRequire(path.join(dir, "x.js"))(name); } catch { /* try the next */ }
-    }
-  }
-  throw new Error("Playwright not found: install it (npm i -g playwright) or set CAPTURE_MJS");
-}
-
-/**
- * Chromium: E2E_CHROME wins, then the App Builder image's copy, else Playwright's own download
- * (npx playwright install chromium), which is where Windows and macOS runs find it.
- */
-function chromePath() {
-  if (process.env.E2E_CHROME) return process.env.E2E_CHROME;
-  const baked = `${process.env.AETHER_DOCGEN_BROWSERS_PATH || "/opt/docgen-browsers"}/chromium-1208/chrome-linux64/chrome`;
-  return fs.existsSync(baked) ? baked : undefined;
-}
 
 /** The app under the path the App Builder preview serves it at (/v1/dev/): the skill's server, E2E_URL, or a Vite we start. */
 async function startApp() {
@@ -614,7 +574,7 @@ export async function startHarness() {
   // Port 0 = any free port, so back-to-back runs never clash. E2E_PORT pins one if needed.
   await new Promise((ok) => server.listen(Number(process.env.E2E_PORT || 0), "localhost", ok));
   const port = server.address().port;
-  const { chromium } = resolvePlaywright();
+  const { chromium } = resolvePlaywright(capture, APP);
   const browser = await chromium.launch({
     executablePath: chromePath(),
     args: ["--no-sandbox"],
@@ -642,17 +602,7 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
     const ctx = await h.browser.newContext({ viewport: opts.viewport || { width: 1440, height: 1000 }, colorScheme: opts.dark ? "dark" : "light", acceptDownloads: true, timezoneId: TEST_TZ });
     contexts.push(ctx);
     for (const origin of [`http://localhost:${h.port}`, appUrl.origin]) await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
-    // Pinned clock: Date starts at TEST_NOW and keeps running. Only Date moves; timers, requestAnimationFrame
-    // and performance.now stay real (Playwright's clock.install fakes those too and stalls the app's animations).
-    await ctx.addInitScript((pin) => {
-      const Real = Date, offset = pin - Real.now();
-      class Pinned extends Real {
-        constructor(...a) { if (a.length) super(...a); else super(Real.now() + offset); }
-        static now() { return Real.now() + offset; }
-      }
-      Object.defineProperty(Pinned, "name", { value: "Date" });
-      globalThis.Date = Pinned;
-    }, TEST_NOW.getTime());
+    await pinClock(ctx, TEST_NOW.getTime());
     // Older steps test what's inside sections, so they start with every collapsible section open.
     // The progressive-disclosure step passes { collapsed: true } to test the real defaults.
     if (!opts.collapsed) {

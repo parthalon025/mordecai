@@ -5,6 +5,8 @@
 // 2. Single owners in src: only src/lib/copy-text.ts touches the clipboard (navigator.clipboard, execCommand), and only
 //    src/lib/save-file.ts builds a download (`a.download`, `<a download>`). Elsewhere they fail in the host iframe (a Copy button
 //    that says "copied" and copies nothing, a save that goes nowhere). Use <CopyButton> / copyText / saveBlob / saveTextFile.
+//    No markup from strings (docs/specs/local-route.md, threat 6): dangerouslySetInnerHTML only in the LOCKED chart.tsx
+//    (its own fixed style rules); innerHTML, outerHTML, insertAdjacentHTML and document.write nowhere in src or local/pages.
 // 3. src/index.css leaves the On this computer route's files out of Tailwind's scan, so the CMR stylesheet never changes.
 // The checks in 2 and 3 are proven on sample sources every run (SELF_TESTS, CSS_SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
@@ -24,16 +26,22 @@ const OWNERS = {
   clipboard: ["src/lib/copy-text.ts"],
   // pdf-export-button.tsx is a LOCKED template file with its own PDF download.
   download: ["src/lib/save-file.ts", "src/components/pdf-export-button.tsx"],
+  // chart.tsx is a LOCKED template file whose <style> holds the chart's own colour rules.
+  html: ["src/components/ui/chart.tsx"],
+  markup: [],
 };
 const USE = {
   clipboard: "copy through <CopyButton> (@/components/copy-button) or copyText (@/lib/copy-text), never the clipboard or execCommand directly",
   download: "save through saveBlob / saveTextFile (@/lib/save-file), never a hand-built download link",
+  html: "render text through React or textContent; connector data is untrusted (threat 6)",
+  markup: "build elements with createElement and textContent; connector data is untrusted (threat 6)",
 };
 
 /** The calls in one source file that belong to another module. `rel` is the path from the app root, with forward slashes. */
 function bypasses(rel, text) {
   const S = ts.SyntaxKind;
-  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const kind = rel.endsWith("x") ? ts.ScriptKind.TSX : /\.m?js$/.test(rel) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, kind);
   const found = [];
   const hit = (n, kind, what) => {
     if (!OWNERS[kind].includes(rel)) found.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${what}: ${USE[kind]}`);
@@ -47,6 +55,9 @@ function bypasses(rel, text) {
     else if (ts.isBinaryExpression(n) && n.operatorToken.kind === S.EqualsToken && nameOf(n.left) === "download") hit(n, "download", "a.download");
     else if (ts.isCallExpression(n) && nameOf(n.expression) === "setAttribute" && ts.isStringLiteralLike(n.arguments[0] ?? n) && n.arguments[0]?.text === "download") hit(n, "download", 'setAttribute("download")');
     else if (ts.isJsxAttribute(n) && n.name.getText() === "download" && n.parent.parent.tagName?.getText() === "a") hit(n, "download", "<a download>");
+    else if (ts.isJsxAttribute(n) && n.name.getText() === "dangerouslySetInnerHTML") hit(n, "html", "dangerouslySetInnerHTML");
+    else if (["innerHTML", "outerHTML", "insertAdjacentHTML"].includes(nameOf(n))) hit(n, "markup", nameOf(n));
+    else if (ts.isCallExpression(n) && ["write", "writeln"].includes(nameOf(n.expression)) && /(^|\.)document$/.test(n.expression.expression.getText())) hit(n, "markup", "document.write");
     ts.forEachChild(n, visit);
   };
   visit(sf);
@@ -69,6 +80,17 @@ const SELF_TESTS = [
   ["the save module may not use the clipboard", "src/lib/save-file.ts", 'navigator.clipboard.writeText("x");', 1],
   ["comments and strings are not code", "src/x.ts", '// navigator.clipboard.writeText(x); a.download = f\nconst s = "document.execCommand(\'copy\')";', 0],
   ["clipboardData and a download attribute on a button are not it", "src/x.tsx", "const f = (e: ClipboardEvent) => e.clipboardData?.setData('text/plain', 'x'); export const B = () => <button download=\"x\">x</button>;", 0],
+  ["dangerouslySetInnerHTML", "src/x.tsx", "export const D = (p: { h: string }) => <div dangerouslySetInnerHTML={{ __html: p.h }} />;", 1],
+  ["the chart may set its style rules", "src/components/ui/chart.tsx", "export const S = () => <style dangerouslySetInnerHTML={{ __html: css }} />;", 0],
+  ["the chart may not use innerHTML", "src/components/ui/chart.tsx", "el.innerHTML = css;", 1],
+  ["el.innerHTML = x", "src/x.ts", "el.innerHTML = name;", 1],
+  ["reading outerHTML", "src/x.ts", "const h = el.outerHTML;", 1],
+  ['el["innerHTML"]', "src/x.ts", 'el["innerHTML"] = name;', 1],
+  ["insertAdjacentHTML", "src/x.ts", 'el.insertAdjacentHTML("beforeend", name);', 1],
+  ["document.write", "src/x.ts", "document.write(name);", 1],
+  ["window.document.writeln", "src/x.ts", "window.document.writeln(name);", 1],
+  ["innerHTML in the page boot", "local/pages/boot.js", "box.innerHTML = text;", 1],
+  ["textContent, a stream write and markup words in strings are fine", "local/pages/boot.js", 'box.textContent = "innerHTML"; stream.write(x); // document.write(x)', 0],
 ];
 for (const [name, rel, source, want] of SELF_TESTS) {
   const got = bypasses(rel, source).length;
@@ -76,7 +98,7 @@ for (const [name, rel, source, want] of SELF_TESTS) {
 }
 
 const bad = [];
-const srcFiles = walk(path.join(APP, "src")).filter((f) => /\.(ts|tsx)$/.test(f));
+const srcFiles = [...walk(path.join(APP, "src")).filter((f) => /\.(ts|tsx)$/.test(f)), ...walk(path.join(APP, "local", "pages")).filter((f) => f.endsWith(".js"))];
 for (const f of srcFiles) bad.push(...bypasses(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
 
 /* ---------- 1. Test lint ---------- */
@@ -94,7 +116,11 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
 // Tailwind scans the repo for utility names, so a file the local route adds could change the stylesheet CMR ships
 // (docs/adr/0015-on-this-computer-route.md). src/index.css keeps the automatic scan, because a source("../src") narrowing
 // dropped 12 utilities that only docs named, and excludes each of these paths (relative to src/index.css).
-const LOCAL_ROUTE_PATHS = ["./lib/local-route", "../local", "../tests/local", "../vite.config.local.ts", "../docs/specs/local-route.md", "../docs/adr/0015-on-this-computer-route.md"];
+const LOCAL_ROUTE_PATHS = [
+  "./lib/local-route", "../local", "../tests/local", "../vite.config.local.ts", "../docs/specs/local-route.md", "../docs/adr/0015-on-this-computer-route.md",
+  // The local route's logic suites and lint (tests/gen/local-*.ts, tests/lint/local-route.mjs and its self-test).
+  "../tests/gen/local-*.ts", "../tests/lint/local-route*.mjs",
+];
 function stylesheetProblems(css) {
   const code = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const found = [];
@@ -119,4 +145,4 @@ for (const [name, css, want] of CSS_SELF_TESTS) {
 bad.push(...stylesheetProblems(fs.readFileSync(path.join(APP, "src", "index.css"), "utf8")));
 
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src files, ${SELF_TESTS.length + CSS_SELF_TESTS.length} self-tests)`);
+console.log(`test lint ok (${srcFiles.length} src and page files, ${SELF_TESTS.length + CSS_SELF_TESTS.length} self-tests)`);

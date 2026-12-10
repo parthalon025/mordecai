@@ -1,0 +1,14 @@
+{
+  "name": "mordecai-on-this-computer",
+  "private": true,
+  "type": "module",
+  "description": "Mordecai On this computer: serves the built app on 127.0.0.1 and answers its connector operations with the Manager's own Microsoft 365 sign-in (docs/specs/local-route.md).",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "cd .. && node node_modules/vite/bin/vite.js build --config vite.config.local.ts",
+    "smoke": "cd .. && node tests/local/smoke.ts",
+    "test:e2e": "cd .. && node tests/local/e2e.mjs"
+  }
+}

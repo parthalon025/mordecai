@@ -1,0 +1,52 @@
+/* Status screens of Mordecai On this computer (local/pages/boot.js). Colours and radius are the app's own custom
+   properties from src/index.css; spacing and type sizes are defined once here, because Tailwind emits its own only
+   while some utility uses them. tests/lint/local-route.mjs fails a colour or a bare length outside this block. */
+:root {
+  --status-space-1: 0.5rem;
+  --status-space-2: 1rem;
+  --status-space-3: 1.5rem;
+  --status-space-4: 3rem;
+  --status-text-sm: 0.875rem;
+  --status-text-lg: 1.5rem;
+  --status-measure: 36rem;
+}
+
+.mordecai-status {
+  box-sizing: border-box;
+  max-width: var(--status-measure);
+  margin: var(--status-space-4) auto;
+  padding: var(--status-space-3);
+  color: var(--foreground);
+  background: var(--background);
+  font-family: system-ui, sans-serif;
+}
+
+.mordecai-status h1 {
+  margin: 0 0 var(--status-space-2);
+  font-size: var(--status-text-lg);
+}
+
+.mordecai-status p {
+  margin: 0 0 var(--status-space-2);
+  line-height: 1.5;
+}
+
+.mordecai-status .mordecai-status-note {
+  color: var(--muted-foreground);
+  font-size: var(--status-text-sm);
+}
+
+.mordecai-status button {
+  padding: var(--status-space-1) var(--status-space-2);
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--primary-foreground);
+  background: var(--primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mordecai-status button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

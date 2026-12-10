@@ -43,6 +43,14 @@ jobs:
       - name: Production build
         run: bun run build
 
+      # The On this computer build (base /mordecai/, the data SDK aliased to src/lib/local-route) and its browserless
+      # smoke over the fake Graph (docs/specs/local-route.md, section 9). The browser journey runs by hand.
+      - name: On this computer build
+        run: node node_modules/vite/bin/vite.js build --config vite.config.local.ts
+
+      - name: On this computer smoke
+        run: node tests/local/smoke.ts
+
       - name: Upload logic suite logs
         if: failure()
         uses: actions/upload-artifact@v4

@@ -17,7 +17,7 @@ const WORKERS = Math.max(1, Number(process.env.E2E_WORKERS || Math.min(4, os.cpu
 const SPECS = path.join(HERE, "specs");
 const TIMINGS = path.join(OUT, "timings.json");
 // Changing any of these can break every page, so they select every spec.
-const GLOBAL = ["src/components/app-shell.tsx", "src/routes.tsx", "src/lib/features.ts", "tests/e2e/harness.mjs", "tests/e2e/run.mjs"];
+const GLOBAL = ["src/components/app-shell.tsx", "src/routes.tsx", "src/lib/features.ts", "tests/e2e/harness.mjs", "tests/e2e/browser.mjs", "tests/e2e/run.mjs"];
 
 const all = [];
 for (const f of fs.readdirSync(SPECS).filter((f) => f.endsWith(".mjs") && !f.startsWith("_")).sort()) {
