@@ -187,11 +187,17 @@ function Invoke-Ms {
   else { $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" tee-errors "' + $MsErrors + '" ' + ($words -join ' ') }
   $color = $env:FORCE_COLOR
   $env:FORCE_COLOR = '1'
+  # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
+  # service principal", and then refuses every call but --version with a service-principal error. Windows holds one CI
+  # whatever its letter case; it comes back after the call with its own name, so Git, npm and Node.js still see it.
+  $ci = Get-Item -LiteralPath Env:CI -ErrorAction SilentlyContinue
+  if ($ci) { Remove-Item -LiteralPath Env:CI }
   try {
     if ($Read) { $out = (& cmd.exe /d /c '%MORDECAI_MS_CALL%') | Out-String } else { & cmd.exe /d /c '%MORDECAI_MS_CALL%' }
     $code = $LASTEXITCODE
   } finally {
     $env:FORCE_COLOR = $color
+    if ($ci) { [Environment]::SetEnvironmentVariable($ci.Name, $ci.Value) }
   }
   $script:MsSaid = ''
   $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }

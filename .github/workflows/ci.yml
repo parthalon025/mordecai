@@ -185,16 +185,20 @@ jobs:
 
       # The Mac installer calls Microsoft's setup tool only through ms_call (install-mac.sh). Taken out by name and run on
       # its own under bash 3.2 against a stand-in tool, it must leave the tool's standard output (its prompts) where it
-      # was, return the tool's exit code, and keep the error stream in the file a stop reads "Microsoft said" from.
+      # was, return the tool's exit code, and keep the error stream in the file a stop reads "Microsoft said" from. With
+      # CI=true set, as a deployment pipeline sets it, the tool must not receive CI (it would sign in as a service principal
+      # and refuse every call but --version), and the shell that called ms_call must still have it.
       - name: ms_call runs under bash 3.2
         run: |
           t="$RUNNER_TEMP/ms-call"
           mkdir -p "$t"
           sed -n '/^ms_call() {$/,/^}$/p' scripts/install/install-mac.sh > "$t/ms_call.sh"
           grep -q '^ms_call() {$' "$t/ms_call.sh" || { echo "::error::scripts/install/install-mac.sh has no ms_call() function"; exit 1; }
-          # The stand-in: a prompt on standard output, then an error line and a session line on the error stream, exit 1.
+          # The stand-in: records the CI it received, prints a prompt on standard output, then an error line and a session
+          # line on the error stream, exit 1.
           cat > "$t/ms" <<'STUB'
           #!/usr/bin/env bash
+          printf '%s\n' "${CI-unset}" > /t/tool-ci.txt
           printf 'Choose a connection for shared_x: \n'
           printf '\033[31mThe API is blocked by policy (stand-in).\033[39m\n' >&2
           printf '\033[31mSession ID: 00000000-0000-4000-8000-000000000000\033[39m\n' >&2
@@ -206,11 +210,15 @@ jobs:
           MS=/t/ms
           MS_ERRORS=/t/ms-error.txt
           . /t/ms_call.sh
+          export CI=true
           ms_call app add data-source --connector shared_x --as action > /t/stdout.txt 2> /t/window-errors.txt
           echo "$?" > /t/status.txt
+          printf '%s\n' "${CI-unset}" > /t/shell-ci.txt
           RUN
           docker run --rm -v "$t:/t" bash:3.2 bash /t/run.sh
           ok=yes
+          [ "$(cat "$t/tool-ci.txt")" = unset ] || { echo "::error::ms_call passed CI=$(cat "$t/tool-ci.txt") to the setup tool, which then signs in as a service principal"; ok=no; }
+          [ "$(cat "$t/shell-ci.txt")" = true ] || { echo "::error::ms_call took CI from the rest of setup, not only from the setup tool"; ok=no; }
           grep -q 'Choose a connection for shared_x' "$t/stdout.txt" || { echo "::error::the prompt didn't stay on standard output"; ok=no; }
           ! grep -q 'Choose a connection' "$t/ms-error.txt" || { echo "::error::the prompt went into the error file"; ok=no; }
           [ "$(cat "$t/status.txt")" != 0 ] || { echo "::error::ms_call returned 0 for a call that exited 1"; ok=no; }

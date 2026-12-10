@@ -108,10 +108,13 @@ first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
 # output stay on the Terminal window, where the tool asks its questions and signs in. Its error stream goes through tee to
 # ms-error.txt in the setup folder and on to the window as it comes, so a stop can add what Microsoft said (ms_said).
 # FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found. The exit code is the tool's.
+# CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
+# service principal", and then refuses every call but --version with a service-principal error. The unset is in the tool's
+# own subshell, so the rest of setup (Git, npm, Node.js) keeps CI.
 # CI runs this function by itself under bash 3.2 (.github/workflows/ci.yml): keep its name and keep it to one function.
 ms_call() {
   local status
-  { FORCE_COLOR=1 "$MS" "$@" 2>&1 1>&3 3>&- | tee "$MS_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
+  { ( unset CI; FORCE_COLOR=1 exec "$MS" "$@" ) 2>&1 1>&3 3>&- | tee "$MS_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   return "$status"
 }
 
