@@ -433,8 +433,8 @@ function SessionView({ s }: { s: Session }) {
               <RefreshCw aria-hidden="true" className="size-4" /> Check now
             </Button>
           )}
-          {/* At a tied decision point the leader picks; the split is recorded, never shown. */}
-          {a.tie && <TiePick line={a.tie.line} leaders={rv.approaches.leaders} order={s.approachOrder} value={flow.chosen} onPick={(id) => save(a.tie!.pick(id))} />}
+          {/* At a tie, or with no "Most like me" answers, the Manager picks; the split is recorded, never shown. */}
+          {a.tie && <TiePick line={a.tie.line} options={a.tie.options} order={s.approachOrder} value={flow.chosen} onPick={(id) => save(a.tie!.pick(id))} />}
           {a.releaseReaction && (
             <Button disabled={a.releaseReaction.disabled} onClick={() => save(a.releaseReaction!.next())}>
               <Swords aria-hidden="true" className="size-4" /> {a.releaseReaction.label}

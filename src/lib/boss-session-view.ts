@@ -280,12 +280,16 @@ export function branchesNotTaken(s: Session): { id: string; text: string }[] {
 
 /* ---------- Raid tree: ties, path, Walk a path ---------- */
 
-/** The shared-screen line at a tied decision point. No names, no counts. */
+/**
+ * The shared-screen line at a decision point the Manager decides: a tie, or no leading option at all, which means
+ * Vote 2 had no "Most like me" answer. Empty when one option leads. No names, no counts.
+ */
 export function tieLine(result: { leaders: ApproachId[] }): string {
+  if (!result.leaders.length) return `No "Most like me" answers: the ${midWord("manager")} decides`;
   return result.leaders.length > 1 ? "Tie: the leader decides" : "";
 }
 
-/** Vote 2 "most like me" counts per option, recorded when the leader breaks a tie. */
+/** Vote 2 "most like me" counts per option, recorded when the Manager decides (all zero when nobody answered). */
 export function tieSplit(result: { counts: Record<ApproachId, { most: number }> }): Partial<Record<ApproachId, number>> {
   return Object.fromEntries(APPROACH_IDS.map((id) => [id, result.counts[id].most]));
 }
@@ -385,7 +389,7 @@ export interface SessionFlow {
   /** "Boss Room · Raid · Category · Party". */
   kicker: string;
   raid: RaidState;
-  /** The current move's option: the clear winner or the leader's pick. */
+  /** The current move's option: the clear winner, or the Manager's pick at a tie or with no "Most like me" answers. */
   chosen: ApproachId | null;
   tie: boolean;
   /** The Session with that option recorded. */
@@ -419,7 +423,8 @@ export interface SessionFlow {
     advance: { label: string; to: SessionStatus } | null;
     reveal: boolean;
     checkNow: boolean;
-    tie: { line: string; pick: (id: ApproachId) => Session } | null;
+    /** The Manager's pick at a decision point: its shared-screen line, the options offered (the tied ones, or all four with no "Most like me" answers) and the choice. */
+    tie: { line: string; options: ApproachId[]; pick: (id: ApproachId) => Session } | null;
     releaseReaction: FlowAction | null;
     playTurn2: FlowAction | null;
     merge: FlowAction | null;
@@ -450,8 +455,11 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
   const curIdx = STEPS.findIndex((x) => x.id === st);
   const plan = legacyPlan(s.room);
 
-  const pick = chosenApproach(i.approaches, isRaid ? (cur?.chosen ?? null) : s.chosen);
   const chosenId = isRaid ? (cur?.chosen ?? null) : s.chosen;
+  // At a Raid decision point where Vote 2 had no "Most like me" answer, no option leads: the Manager decides among all
+  // four, and the saved choice is the Party's, recorded like a tie's. A Single room closes without one.
+  const noAnswers = isRaid && s.currentMove !== "merge" && !i.approaches.leaders.length;
+  const pick = noAnswers ? { id: chosenId, tie: true } : chosenApproach(i.approaches, chosenId);
   const decided = pick.id ? chooseApproach(s, pick.id, pick.tie, pick.tie ? tieSplit(i.approaches) : undefined) : s;
   const after = s.tree ? raidNext(decided) : null;
   const turn2Legacy = (cur?.turn ?? 1) < 2;
@@ -528,7 +536,13 @@ export function sessionFlow(s: Session, i: FlowInput): SessionFlow {
       advance: adv ? { label: adv[0], to: adv[1] } : null,
       reveal: st === "vote2",
       checkNow: st === "vote1" || st === "vote2",
-      tie: raidControls ? { line: tieLine(i.approaches), pick: (id) => chooseApproach(s, id, true, tieSplit(i.approaches)) } : null,
+      tie: raidControls
+        ? {
+            line: noAnswers || i.approaches.leaders.length ? tieLine(i.approaches) : "",
+            options: noAnswers ? [...APPROACH_IDS] : i.approaches.leaders,
+            pick: (id) => chooseApproach(s, id, true, tieSplit(i.approaches)),
+          }
+        : null,
       releaseReaction: raidControls && !isCounter ? { label: "Release the reaction", disabled: !pick.id || !(s.tree || plan?.locked), next: () => startCounter(decided, rerun) } : null,
       playTurn2,
       merge,

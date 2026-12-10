@@ -12,8 +12,8 @@ import { withDecisions } from "@/lib/raid-canvas";
 import { RaidCanvas } from "@/components/boss/raid-canvas";
 import { labelWord, lowerWord, midWord } from "@/lib/skin";
 
-/** The shared-screen line at a tied decision point, and the leader's pick. Neither shows names or counts. */
-export function TiePick({ line, leaders, order, value, onPick }: { line: string; leaders: ApproachId[]; order: ApproachId[]; value: ApproachId | null; onPick: (id: ApproachId) => void }) {
+/** The shared-screen line at a decision point the Manager decides (a tie, or no "Most like me" answers), and the pick among the options offered. Neither shows names or counts. */
+export function TiePick({ line, options, order, value, onPick }: { line: string; options: ApproachId[]; order: ApproachId[]; value: ApproachId | null; onPick: (id: ApproachId) => void }) {
   if (!line) return null;
   // Voters saw shuffled letters; the pick uses the same letters.
   const label = (id: ApproachId) => APPROACH_IDS[order.indexOf(id)] ?? id;
@@ -27,7 +27,7 @@ export function TiePick({ line, leaders, order, value, onPick }: { line: string;
       </Label>
       <NativeSelect id="tie-pick" size="sm" value={value ?? ""} onChange={(e) => e.target.value && onPick(e.target.value as ApproachId)}>
         <NativeSelectOption value="">Choose…</NativeSelectOption>
-        {[...leaders].sort((a, b) => label(a).localeCompare(label(b))).map((id) => (
+        {[...options].sort((a, b) => label(a).localeCompare(label(b))).map((id) => (
           <NativeSelectOption key={id} value={id}>
             Option {label(id)}
           </NativeSelectOption>
