@@ -602,7 +602,7 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
         Saw = @("Start now\? Press Y to start[\s\S]*==== Checking for Git[\s\S]*Mordecai needs Git\.[\s\S]*Install it now\? Press Y to install[\s\S]*==== Installing Git[\s\S]*this window can't find it yet")
         NotSaw = @('download page opens now', '==== Checking for Node', 'Mordecai needs Node')
         LastSaw = @('Close this window and double-click Install-Mordecai again')
-        NoMsCalls = @('--version', 'auth login', 'app init', 'app add data-source', 'app deploy')
+        NoMsCalls = @('--version', 'auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
       })
   }
 }

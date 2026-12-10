@@ -1,4 +1,4 @@
-// winget.exe for the installer harness's bare-computer scenarios (tests/installer, Bare = $true).
+// winget.exe for the installer harness's bare-computer scenarios (tests/installer, Bare = @('<package id>', ...)).
 // The harness compiles it into the sandbox and puts it first on the installer's PATH, so the real winget never starts.
 // It records the arguments it was given, one JSON line per call, in the file HARNESS_WINGET_LOG names, and installs
 // nothing: no file is written anywhere but that log. A real exe, not a .cmd file: a batch file that runs another batch

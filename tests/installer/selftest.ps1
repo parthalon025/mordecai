@@ -2,8 +2,9 @@
 <#
 .SYNOPSIS
   Checks the installer harness's guards on the real computer and the clipboard, and how it reads an installer's last
-  message, the verdict of a stop and where the setup tool's standard output went, without running an installer and
-  without touching anything real: pwsh -File tests/installer/selftest.ps1. Windows only (the harness loads UI Automation).
+  message, the verdict of a stop, where the setup tool's standard output went, the bare computer's PATH, the refusal of a yes to
+  "Install it now?" where the real winget would start, the stand-in winget and the bare computer's checks, without running an
+  installer and without touching anything real: pwsh -File tests/installer/selftest.ps1. Windows only (the harness loads UI Automation).
 #>
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'harness.psm1') -Force -DisableNameChecking
@@ -26,6 +27,17 @@ $changed = & $copy $same { param($c) $c.Files[$file] = [datetime]'2026-02-02' }
 Expect 'a real icon that changed is reported' (@(Compare-RealFootprint $same $changed).Count -eq 1)
 $setup = & $copy $same { param($c) $c.Setup = 'b|2' }
 Expect 'a changed real setup folder is reported' (@(Compare-RealFootprint $same $setup).Count -eq 1)
+$git = 'Git\cmd\git.exe|100|1;nodejs\node.exe|'
+$withGit = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = $git }
+$sameGit = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = $git }
+Expect 'Git and Node.js in the real Program Files folder as they were: no problem' (@(Compare-RealFootprint $withGit $sameGit).Count -eq 0)
+$upgraded = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = 'Git\cmd\git.exe|100|2;nodejs\node.exe|' }
+$found = @(Compare-RealFootprint $withGit $upgraded)
+Expect "a git.exe in the real Program Files folder with a new stamp is reported (got: $found)" ($found.Count -eq 1 -and $found[0] -match 'real Program Files')
+$installed = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = 'Git\cmd\git.exe|100|1;nodejs\node.exe|5|9' }
+Expect 'a node.exe that appeared in the real Program Files folder is reported' (@(Compare-RealFootprint $withGit $installed).Count -eq 1)
+$live = Get-RealFootprint
+Expect 'the real footprint reads the real Program Files folder (two entries)' (@("$($live.ProgramFiles)" -split ';').Count -eq 2)
 
 # ---- The clipboard after an installer phase ----
 
@@ -110,6 +122,38 @@ try {
   Expect 'a rule about another question is not an answer to "Install it now?"' ($null -eq (Get-UnsafeWingetAnswer $unrelated $realFirst $standIn))
   Expect 'the first rule that fits the question decides, as the driver picks it (no before yes)' ($null -eq (Get-UnsafeWingetAnswer ($no + $yes) $realFirst $standIn))
   Expect 'the first rule that fits the question decides, as the driver picks it (yes before no)' ($null -ne (Get-UnsafeWingetAnswer ($yes + $no) $realFirst $standIn))
+  # The driver matches rules against everything printed since the last answer, not the bare question: so does the guard.
+  $yesForGit = @(@{ Prompt = 'Mordecai needs Git\.[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  $yesForStep = @(@{ Prompt = '==== Checking for Git[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  $yesForNode = @(@{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  $catchAllNo = @(@{ Prompt = '.'; Send = 'N' })
+  $catchAllYes = @(@{ Prompt = '.'; Send = 'Y' })
+  Expect 'a yes whose Prompt starts at "Mordecai needs Git" is refused with the real winget first' ($null -ne (Get-UnsafeWingetAnswer $yesForGit $realFirst $standIn))
+  Expect 'a yes whose Prompt starts at the step line is refused with the real winget first' ($null -ne (Get-UnsafeWingetAnswer $yesForStep $realFirst $standIn))
+  Expect 'a yes for Node.js only is refused with the real winget first' ($null -ne (Get-UnsafeWingetAnswer $yesForNode $realFirst $standIn))
+  Expect 'a yes whose Prompt starts at "Mordecai needs Git" is allowed with the stand-in first' ($null -eq (Get-UnsafeWingetAnswer $yesForGit $standInFirst $standIn))
+  Expect 'a catch-all no before a yes decides as the driver would: allowed' ($null -eq (Get-UnsafeWingetAnswer ($catchAllNo + $yes) $realFirst $standIn))
+  Expect 'a catch-all yes before a no decides as the driver would: refused' ($null -ne (Get-UnsafeWingetAnswer ($catchAllYes + $no) $realFirst $standIn))
+  # The text the guard tests is the text install-windows.cmd prints (a reworded installer must change the harness with it).
+  $cmdText = [IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\install\install-windows.cmd'))
+  Expect 'install-windows.cmd still asks "Install it now? Press Y to install or N to cancel: "' ($cmdText.Contains('choice /c YN /n /m "Install it now? Press Y to install or N to cancel: "'))
+  Expect 'install-windows.cmd still says "Mordecai needs %~1. Windows may ask for permission; click Yes."' ($cmdText.Contains('echo Mordecai needs %~1. Windows may ask for permission; click Yes.'))
+  Expect 'install-windows.cmd still installs Git and Node.js through :install_program with these names' ($cmdText.Contains('echo ==== Checking for Git') -and $cmdText.Contains('echo ==== Checking for Node.js') -and $cmdText.Contains('call :install_program "Git" "Git.Git"') -and $cmdText.Contains('call :install_program "Node.js (version 24 or newer)"'))
+  # Where the answer is typed, the same test runs on the run's real PATH.
+  Expect 'Get-WingetRisk: a yes with the real winget first is refused' ($null -ne (Get-WingetRisk 'Y' $realFirst $standIn))
+  Expect 'Get-WingetRisk: a yes with the stand-in first is allowed' ($null -eq (Get-WingetRisk 'y' $standInFirst $standIn))
+  Expect 'Get-WingetRisk: a no is allowed whatever is on PATH' ($null -eq (Get-WingetRisk 'N' $realFirst $standIn))
+  Expect 'Get-WingetRisk: a yes in a run with no stand-in is refused even when a winget is first' ($null -ne (Get-WingetRisk 'Y' $standInFirst ''))
+  # A plan may not click Install in a dialog (the PowerShell route's "Install it now?"): refused before any click.
+  $clicked = try { Invoke-DialogRule $null @{ Click = 'Install' }; 'no error' } catch { $_.Exception.Message }
+  Expect "a dialog rule that clicks Install is refused (got: $clicked)" ($clicked -match "may not click 'Install'")
+  # A bare computer has no npm shim (npm needs Node.js); the other runs do.
+  $shimSandbox = [pscustomobject]@{ Harness = Join-Path $scratch 'shim-sandbox' }
+  New-Item -ItemType Directory -Force -Path $shimSandbox.Harness | Out-Null
+  $bareShims = @(New-Shims $shimSandbox -FakeBuild -Bare)
+  Expect "a bare computer's shims hold no npm (got: $bareShims)" ($bareShims.Count -eq 0 -and -not (Test-Path (Join-Path $shimSandbox.Harness 'shim-npm')))
+  $shims = @(New-Shims $shimSandbox -FakeBuild)
+  Expect "another run's shims hold the npm shim (got: $shims)" ($shims.Count -eq 1 -and (Test-Path (Join-Path $shims[0] 'npm.cmd')))
 
   # The stand-in winget records what it was asked and installs nothing, whatever the arguments hold.
   $built = New-StandInWinget (Join-Path $scratch 'built')
@@ -117,13 +161,20 @@ try {
   $listing = Get-FolderListing $programFiles
   $asked = @('install', '--id', 'Git.Git', '-e', '--silent', 'a "quoted" word', '100%', 'Zoë')
   $argLine = ($asked | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+  # Started as the installer starts it on a bare computer: ProgramFiles names the sandbox folder.
   $env:HARNESS_WINGET_LOG = $built.Log
-  try { $p = Start-Process -FilePath $built.Exe -ArgumentList $argLine -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $scratch 'winget-out.txt') } finally { Remove-Item Env:HARNESS_WINGET_LOG }
+  $realProgramFiles = $env:ProgramFiles
+  $env:ProgramFiles = $programFiles
+  try { $p = Start-Process -FilePath $built.Exe -ArgumentList $argLine -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $scratch 'winget-out.txt') } finally { Remove-Item Env:HARNESS_WINGET_LOG; $env:ProgramFiles = $realProgramFiles }
   Expect "the stand-in winget exits 0 (got: $($p.ExitCode))" ($p.ExitCode -eq 0)
   $calls = @(Read-JsonLines $built.Log)
   Expect "the stand-in winget logs one call (got: $($calls.Count))" ($calls.Count -eq 1)
   Expect "the stand-in winget logs its arguments exactly (got: $($calls[0].argv -join ' | '))" ($calls.Count -eq 1 -and ($calls[0].argv -join '|') -eq ($asked -join '|'))
-  Expect 'the stand-in winget installs nothing in the sandbox Program Files folder' ((Get-FolderListing $programFiles) -join "`n" -eq $listing -join "`n")
+  Expect 'the stand-in winget installs nothing in the sandbox Program Files folder' (((Get-FolderListing $programFiles) -join "`n") -eq ($listing -join "`n"))
+  # The check above can fail: the listing of a folder that gained a file differs.
+  [IO.File]::WriteAllText((Join-Path $programFiles 'installed.txt'), 'x')
+  Expect 'a sandbox Program Files folder that gained a file lists differently' (((Get-FolderListing $programFiles) -join "`n") -ne ($listing -join "`n"))
+  Remove-Item -LiteralPath (Join-Path $programFiles 'installed.txt')
 
   # The checks after a bare run: one install request for the ids the scenario names, and Program Files as it was.
   $install = { param($id) [pscustomobject]@{ argv = @('install', '--id', $id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements') } }
