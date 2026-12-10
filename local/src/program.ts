@@ -60,7 +60,7 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
     me = null;
   });
   const meId = () => {
-    me ??= deps.graph.request({ method: "GET", path: "/me", query: { $select: "id" }, expect: "json" }).then((r) => {
+    me ??= deps.graph.request({ method: "GET", path: "/me", query: { $select: "id" }, expect: "json", safeToRepeat: true }).then((r) => {
       const id = (ok(r).json as { id?: unknown } | undefined)?.id;
       if (typeof id !== "string" || !id) throw new Error("no id");
       return id;
