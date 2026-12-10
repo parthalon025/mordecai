@@ -191,12 +191,17 @@ export const DOMAIN_GAP_MOVE: Record<Domain, string> = fromSkin(() => fillAll(DO
 
 /* ---------- Psychological safety prompts by party make-up ---------- */
 
+/** A Domain holding less than this share of a Party's Top 5 themes is a blind spot. */
+export const BLIND_SPOT_SHARE = 0.15;
+/** A Domain holding this share of a Party's Top 5 themes or more dominates (under pressure, and in the prompts). */
+export const DOMINANT_SHARE = 0.35;
+
 export function safetyPrompts(domainShare: Record<Domain, number>): string[] {
   const out: string[] = [];
-  if (domainShare.Influencing >= 0.35) out.push("Strong voices are common here: use round-robins so quieter people speak first.");
-  if (domainShare["Relationship Building"] >= 0.35) out.push("This {party} values harmony: invite dissent explicitly ('what's the strongest argument against?').");
-  if (domainShare.Executing >= 0.35) out.push("Delivery pressure can hide mistakes: thank people for raising problems early.");
-  if (domainShare["Strategic Thinking"] >= 0.35) out.push("Ideas get debated hard: separate critiquing the idea from the person.");
+  if (domainShare.Influencing >= DOMINANT_SHARE) out.push("Strong voices are common here: use round-robins so quieter people speak first.");
+  if (domainShare["Relationship Building"] >= DOMINANT_SHARE) out.push("This {party} values harmony: invite dissent explicitly ('what's the strongest argument against?').");
+  if (domainShare.Executing >= DOMINANT_SHARE) out.push("Delivery pressure can hide mistakes: thank people for raising problems early.");
+  if (domainShare["Strategic Thinking"] >= DOMINANT_SHARE) out.push("Ideas get debated hard: separate critiquing the idea from the person.");
   out.push("Admit one of your own mistakes this week to show it's safe to do the same.");
   return out.map((t) => fill(t));
 }
@@ -268,26 +273,26 @@ export function teamingPrompts(share: Record<Domain, number>, stage: TeamStage |
       ? solo
         ? "Write down purpose, priorities and their role, and ask them to say it back in their own words."
         : "Write down purpose, priorities and roles, and ask each {crawler} to say them back."
-      : share.Executing < 0.15
+      : share.Executing < BLIND_SPOT_SHARE
         ? "Few top themes here are Executing: give every priority one owner and a date."
-        : share["Strategic Thinking"] >= 0.35
+        : share["Strategic Thinking"] >= DOMINANT_SHARE
           ? "Ideas are plentiful here: narrow them to three priorities everyone can repeat."
           : "Revisit purpose and the top three priorities each month, and confirm who owns what.";
   const act = solo
     ? "Make speaking up easy in every {duel:plain}: ask for one risk or idea, and thank them for it."
     : stage === "storming"
       ? "Keep disagreement about the work, and coach {crawler:many} through it rather than settling it for them."
-      : share.Influencing >= 0.35
+      : share.Influencing >= DOMINANT_SHARE
         ? "Before debate, ask each {crawler} for their view in a minute or less, quietest first."
-        : share["Relationship Building"] >= 0.35
+        : share["Relationship Building"] >= DOMINANT_SHARE
           ? "Before you agree, ask someone to argue the other side."
-          : share["Relationship Building"] < 0.15
+          : share["Relationship Building"] < BLIND_SPOT_SHARE
             ? "Pair {crawler:many} to coach each other on one skill this month."
             : "Thank the first {crawler} who raises a risk, so others follow.";
   const adapt =
     stage === "performing"
       ? "Run one experiment per cycle with an owner, and debrief what it taught you."
-      : share.Executing >= 0.35
+      : share.Executing >= DOMINANT_SHARE
         ? "Fast finishers skip debriefs: book 15 minutes after each milestone."
         : stage === "norming"
           ? "After each milestone, compare what you intended with what happened."
