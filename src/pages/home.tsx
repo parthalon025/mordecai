@@ -402,7 +402,7 @@ function CheckIns({ people }: { people: Person[] }) {
 function MissingRow({ m }: { m: DirectoryPerson }) {
   return (
     <li className="flex items-center gap-3 py-2">
-      <Avatar name={m.displayName} size="md" />
+      <Avatar name={m.displayName} entraId={m.id} size="md" />
       <span className="min-w-0 flex-1">
         <span className="block wrap-anywhere font-medium">{m.displayName}</span>
         {m.jobTitle && <span className="block wrap-anywhere text-xs text-muted-foreground">{m.jobTitle}</span>}
@@ -515,7 +515,7 @@ function Coverage({ people }: { people: Person[] }) {
               <ul className="mt-1 divide-y text-sm">
                 {missing.map((m) => (
                   <li key={m.id} className="flex items-center gap-3 py-2">
-                    <Avatar name={m.displayName} size="md" />
+                    <Avatar name={m.displayName} entraId={m.id} size="md" />
                     <span className="min-w-0 flex-1">
                       <span className="block wrap-anywhere font-medium">{m.displayName}</span>
                       {m.jobTitle && <span className="block wrap-anywhere text-xs text-muted-foreground">{m.jobTitle}</span>}
