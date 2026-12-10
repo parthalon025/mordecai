@@ -50,3 +50,12 @@
   opacity: 0.6;
   cursor: default;
 }
+
+/* The approval link on the not-approved screen: text to select and send to IT, never a link to follow. */
+.mordecai-status .mordecai-status-link {
+  display: block;
+  margin: 0 0 var(--status-space-2);
+  font-size: var(--status-text-sm);
+  overflow-wrap: anywhere;
+  user-select: all;
+}

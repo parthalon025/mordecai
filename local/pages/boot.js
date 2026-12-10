@@ -38,6 +38,12 @@ const TEXT = {
     title: "Mordecai can't reach Microsoft 365 from this computer",
     body: "Check your internet connection. If your company uses a proxy, ask IT for its address and add it to Mordecai's settings file. The Mordecai guide shows where.",
   },
+  // The organization's IT has not approved Mordecai. Shown by endWindow: the window keeps no session, so after IT approves, the Manager starts Mordecai again from its icon.
+  notApproved: {
+    title: "Your organization hasn't approved Mordecai yet",
+    body: "Send IT the approval link below. When IT has approved it, close this window and start Mordecai again from its icon.",
+    linkLabel: "Approval link for IT",
+  },
   stopped: {
     title: "Mordecai stopped on this computer",
     body: "Start it again with the Mordecai icon. You can close this window.",
@@ -46,8 +52,8 @@ const TEXT = {
 
 const secret = () => sessionStorage.getItem(SESSION_STORAGE_KEY);
 
-/** Replaces the status screen with a heading, a line, and optional extra lines and a button. */
-function screen(text, extra = [], button = null) {
+/** Replaces the status screen with a heading, a line, and optional extra lines, a button and a link shown as text (never a navigation: the window must stay). */
+function screen(text, extra = [], button = null, link = null) {
   document.querySelector(".mordecai-status")?.remove();
   const box = document.createElement("main");
   box.className = "mordecai-status";
@@ -62,6 +68,14 @@ function screen(text, extra = [], button = null) {
     p.setAttribute("role", "status");
     p.textContent = line;
     box.append(p);
+  }
+  if (link) {
+    const label = document.createElement("p");
+    label.textContent = text.linkLabel;
+    const address = document.createElement("code");
+    address.className = "mordecai-status-link";
+    address.textContent = link;
+    box.append(label, address);
   }
   if (button) box.append(button);
   document.body.append(box);
@@ -85,13 +99,13 @@ function noSession() {
 
 let heartbeat = null;
 
-/** Once the app runs: the program stopped, or no longer knows this window. Say which, set the app aside and stop asking. */
-function endWindow(text) {
+/** The window is over: the program stopped, no longer knows this window, or the organization has not approved Mordecai. Say which, set the app aside and stop asking. */
+function endWindow(text, link = null) {
   clearInterval(heartbeat);
   window.removeEventListener("focus", check);
   sessionStorage.removeItem(SESSION_STORAGE_KEY);
   sessionStorage.removeItem(ACCOUNT_STORAGE_KEY);
-  screen(text);
+  screen(text, [], null, link);
   for (const el of document.body.children) if (!el.classList.contains("mordecai-status")) el.hidden = true;
 }
 
@@ -135,6 +149,7 @@ function signInScreen(state) {
       await new Promise((r) => setTimeout(r, SIGN_IN_POLL_MS));
       const next = await readState();
       if (next === "ended" || next === null) return noSession();
+      if (next.notApproved) return endWindow(TEXT.notApproved, next.approvalLink);
       if (next.signedIn) return start(next);
       if (next.failed) {
         button.disabled = false;
@@ -156,6 +171,7 @@ async function boot() {
   const state = await readState();
   if (state === "ended" || state === null) return noSession();
   if (!state.configured) return screen(TEXT.notSetUp);
+  if (state.notApproved) return endWindow(TEXT.notApproved, state.approvalLink);
   if (state.network) return screen(TEXT.network);
   if (!state.signedIn) return signInScreen(state);
   start(state);

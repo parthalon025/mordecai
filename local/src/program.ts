@@ -6,7 +6,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import type { Config } from "./config.ts";
+import { approvalLink, type Config } from "./config.ts";
 import { createControlGate, type ControlRequest, type ControlRoute } from "./control.ts";
 import type { GraphPort } from "./graph.ts";
 import { BASE_HEADERS, createHttpServer, decide, normalize, readBody, type PageRoute } from "./http.ts";
@@ -183,8 +183,12 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
     }
     req.resume();
     switch (route) {
-      case "session":
-        return json(res, 200, { ...(await deps.tokens.state()), heartbeatMs: HEARTBEAT_MS, account });
+      case "session": {
+        const state = await deps.tokens.state();
+        // The approval link rides only with "not approved": it carries the client id, which nothing else on the page needs.
+        const link = state.notApproved ? approvalLink(deps.config) : null;
+        return json(res, 200, { ...state, ...(link ? { approvalLink: link } : {}), heartbeatMs: HEARTBEAT_MS, account });
+      }
       case "launch": {
         const code = new URL(req.url ?? "", "http://127.0.0.1").searchParams.get("code") ?? "";
         const secret = sessions.redeem(code);

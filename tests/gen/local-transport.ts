@@ -3,7 +3,7 @@
 // the failures it makes itself (each message the connector-error Module's sentence), one sign-in episode shared by
 // concurrent calls, the account fence, and no navigation ever.
 import path from "node:path";
-import { routeFailure, routeFailureMessage } from "@/lib/connector-error";
+import { connectorErrorMessage, routeFailure, routeFailureMessage } from "@/lib/connector-error";
 import { createTransport, pageTransport } from "@/lib/local-route/transport";
 import { productName } from "@/lib/skin";
 import { OP_PATH, SESSION_HEADER, SESSION_PATH, SIGN_IN_PATH, SIGN_IN_POLL_MS, SIGN_IN_WINDOW_MS, type OpResponse } from "../../local/src/wire.ts";
@@ -112,6 +112,33 @@ const state = (over: { signedIn?: boolean; failed?: boolean } = {}) => json({ co
   ok(moves.length === 0, "a sign-in episode never navigates");
 }
 
+/* ---------- Not approved: the program's wire code passes through as its own kind ---------- */
+const NOT_APPROVED = { success: false, error: { status: 403, code: "notApproved", message: "Your organization hasn't approved this app yet." } };
+{
+  const { transport, sent } = scripted((url) => (url === OP_PATH ? json(NOT_APPROVED) : json({})));
+  const r = await transport.send(CALL);
+  ok(!r.success && JSON.stringify(r.error) === JSON.stringify(NOT_APPROVED.error), "the program's notApproved answer passes through as it came");
+  ok(routeFailure(r.error) === "notApproved", `the app reads it as its own kind (${routeFailure(r.error)})`);
+  ok(connectorErrorMessage(r.error, "OneDrive") === routeFailureMessage("notApproved") && /approv/i.test(said("notApproved")), `the page shows the not-approved sentence (${said("notApproved")})`);
+  ok(sent.length === 1 && sent[0]!.url === OP_PATH, "with no sign-in started: asking again will not help");
+}
+{
+  // Consent required appears while a sign-in is under way: the episode stops at its first check, instead of waiting out five minutes.
+  let notApproved = false;
+  const { transport, sent, clock } = scripted((url) => {
+    if (url === SIGN_IN_PATH) return json({});
+    if (url === SESSION_PATH) {
+      notApproved = true;
+      return json({ configured: true, signedIn: false, pending: false, failed: false, network: false, notApproved: true, approvalLink: "https://login.example/x", heartbeatMs: 60_000, account: 0 });
+    }
+    return json(notApproved ? NOT_APPROVED : NEEDS_SIGN_IN);
+  });
+  const r = await transport.send(CALL);
+  ok(r.error?.code === "notApproved" && routeFailure(r.error) === "notApproved", `a sign-in that finds the organization has not approved ends with the notApproved kind (${r.error?.code})`);
+  ok(sent.filter((s) => s.url === SESSION_PATH).length === 1 && clock() === SIGN_IN_POLL_MS, `after one check, not the 5-minute window (${clock()} ms)`);
+  ok(sent.filter((s) => s.url === OP_PATH).length === 2 && moves.length === 0, "the call is asked once more, and nothing navigates");
+}
+
 /* ---------- The account fence: once the program refuses the window's counter, the window refuses every call ---------- */
 const FENCED = { success: false, error: { status: 401, code: "accountChanged", message: "The work account signed in on this computer changed." } };
 {
@@ -198,6 +225,42 @@ const serve = (tokens = createFakeTokens()) => startTestServer({ repo: REPO, dis
   ok(moves.length === 0, "and the page stayed: nothing navigated or reloaded");
   const next = await pageTransport.send(READ);
   ok(next.success && (await openWindow(port, server.program.issueLaunchCode())).account === window.account, "the same account signing in again leaves the counter and the window as they were");
+  await server.program.stop();
+}
+
+{
+  // The organization has not approved Mordecai: the fake token port answers consent required, and no request reaches the fake Graph.
+  const server = await serve();
+  const port = server.program.port;
+  const window = await openWindow(port, server.program.issueLaunchCode());
+  asPage(port, window);
+  ok((await pageTransport.send(READ)).success, "approved: a call reads through the page transport");
+  server.tokens.consentRequired = true;
+  const requests = server.graph.log.length;
+  const refused = await pageTransport.send(READ);
+  ok(!refused.success && refused.error?.status === 403 && refused.error.code === "notApproved" && routeFailure(refused.error) === "notApproved", `over the program, a call answers the notApproved kind (${refused.error?.code})`);
+  ok(connectorErrorMessage(refused.error, "OneDrive") === said("notApproved") && server.graph.log.length === requests, "with the not-approved sentence, and no request reaches the fake Graph");
+  ok(server.tokens.signIns === 0, "and no sign-in began");
+  await server.program.stop();
+}
+
+{
+  // A Graph status no handler maps keeps its status and reaches the page as the route code graphError, which reads as its class's fixed sentence, never Graph's own text.
+  const server = await serve();
+  const port = server.program.port;
+  const window = await openWindow(port, server.program.issueLaunchCode());
+  asPage(port, window);
+  const sentences = new Set<string>();
+  for (const status of [403, 404, 409, 412, 410, 500, 503]) {
+    server.graph.failures.length = 0;
+    server.graph.failures.push({ match: /./, status, times: 1 });
+    const r = await pageTransport.send(READ);
+    const sentence = connectorErrorMessage(r.error, "OneDrive");
+    sentences.add(sentence);
+    ok(!r.success && r.error?.status === status && r.error.code === "graphError" && routeFailure(r.error) === null, `a ${status} keeps its status and reaches the page as graphError (${r.error?.status} ${r.error?.code})`);
+    ok(!sentence.includes("SECRET-GRAPH-MESSAGE") && /not found/i.test(sentence) === (status === 404), `its sentence never carries Graph's text, and says "not found" only for 404 (${sentence})`);
+  }
+  ok(sentences.size > 3, `each class of status has its own fixed sentence (${sentences.size} kinds)`);
   await server.program.stop();
 }
 

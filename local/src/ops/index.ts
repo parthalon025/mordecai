@@ -6,7 +6,7 @@
 // the app calls, counted from typed calls in src. A typed call is checked before any Graph request: its name, the exact
 // set of its arguments, then their values.
 import { GraphRefused } from "../graph.ts";
-import { NetworkUnreachable, SignInRequired } from "../tokens.ts";
+import { ConsentRequired, NetworkUnreachable, SignInRequired } from "../tokens.ts";
 import type { OpResponse, WireCode, WireError } from "../wire.ts";
 import { BadParameter, callTable, checkedArgs, GraphFailure, type AnyCallTable, type Handler, type OpContext } from "./handler.ts";
 import { getFileContentByPath, getFileMetadataByPath } from "./onedrive.ts";
@@ -64,6 +64,7 @@ const MESSAGES: Partial<Record<WireCode, string>> = {
   badParameter: "The request had a value this computer can't use.",
   signInRequired: "Your Microsoft 365 sign-in has ended.",
   networkUnreachable: "Microsoft 365 can't be reached from this computer.",
+  notApproved: "Your organization hasn't approved this app yet.",
   graphError: "Something went wrong on this computer. Try again.",
   accountChanged: "The work account signed in on this computer changed.",
 };
@@ -109,6 +110,7 @@ async function run(key: string, parameters: unknown, ctx: OpContext, calls: AnyC
     return { success: true, data: await handler.run(args, ctx) };
   } catch (e) {
     if (e instanceof SignInRequired) return failure(401, "signInRequired");
+    if (e instanceof ConsentRequired) return failure(403, "notApproved");
     if (e instanceof NetworkUnreachable) return failure(503, "networkUnreachable");
     if (e instanceof BadParameter) return failure(400, "badParameter");
     if (e instanceof GraphFailure) return failure(e.status, e.code, e.message);

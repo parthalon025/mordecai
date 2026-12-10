@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readConfig } from "../../local/src/config.ts";
+import { readConfig, type Config } from "../../local/src/config.ts";
 import { CONTROL_KEY_BYTES, recordText } from "../../local/src/control.ts";
 import { writeRecordFile } from "../../local/src/data-dir-node.ts";
 import { createGraph } from "../../local/src/graph.ts";
@@ -80,7 +80,7 @@ export interface TestServer {
   launchUrl(): string;
 }
 
-export async function startTestServer(opts: { repo?: string; dir?: string; distDir?: string; graph?: FakeGraph; tokens?: FakeTokens; fullProfiles?: boolean; calls?: AnyCallTable; idle?: { ms: number; onIdle(): void }; now?: () => number; control?: { key?: Uint8Array; onStopped?(): void } } = {}): Promise<TestServer> {
+export async function startTestServer(opts: { repo?: string; dir?: string; distDir?: string; graph?: FakeGraph; tokens?: FakeTokens; fullProfiles?: boolean; config?: Partial<Config>; calls?: AnyCallTable; idle?: { ms: number; onIdle(): void }; now?: () => number; control?: { key?: Uint8Array; onStopped?(): void } } = {}): Promise<TestServer> {
   if (process.env[TEST_FLAG] !== "1") throw new Error(`${TEST_FLAG}=1 is required`);
   const dir = opts.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-local-test-"));
   const repo = opts.repo ?? REPO;
@@ -91,7 +91,7 @@ export async function startTestServer(opts: { repo?: string; dir?: string; distD
   const onStopped = opts.control?.onStopped ?? (() => {});
   const { config } = readConfig(null, {});
   const program = await startProgram({
-    config: { ...config, port: 0, fullProfiles: opts.fullProfiles ?? false },
+    config: { ...config, ...opts.config, port: 0, fullProfiles: opts.fullProfiles ?? false },
     tokens,
     graph: createGraph({ cloud: "global", tokens, fetch: graph.fetch, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) }),
     log: createFileLog({ file: path.join(dir, "program.log"), now }),

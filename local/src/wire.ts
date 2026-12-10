@@ -36,6 +36,8 @@ export type WireCode =
   | "nameAlreadyExists"
   | "attachmentTooLarge"
   | "graphError"
+  /** The organization's IT has not approved Mordecai; the page transport passes it through as the "notApproved" kind (src/lib/connector-error.ts). */
+  | "notApproved"
   /** The account fence: the call carried an account counter older than the program's (section 18). */
   | "accountChanged";
 
@@ -80,6 +82,10 @@ export interface SessionState {
   pending: boolean;
   failed: boolean;
   network: boolean;
+  /** An admin's consent is required: the organization's IT has not approved Mordecai. The window shows the approval link. */
+  notApproved: boolean;
+  /** Only with `notApproved`: the link IT opens to approve Mordecai, built from the settings (config.ts approvalLink). */
+  approvalLink?: string;
   heartbeatMs: number;
   /** The account counter: it goes up at every sign-out and every change of signed-in account (the account fence). */
   account: number;

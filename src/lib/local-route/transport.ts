@@ -37,7 +37,8 @@ export interface Transport {
    * (no connection, or an answer that is not the program's) and, for a request a guard refuses, its status.
    * "signInRequired" starts the one sign-in episode every concurrent call shares: one sign-in post, then a session
    * check each SIGN_IN_POLL_MS for up to SIGN_IN_WINDOW_MS, then the call is retried once; if the sign-in never
-   * finishes (or fails), the original failure comes back.
+   * finishes (or fails), the original failure comes back. A check that finds the organization has not approved Mordecai
+   * ends the episode there, and the retry carries the program's "notApproved" answer back.
    * The account fence: once the program refuses the window's account counter ("accountChanged": sign-out, or another
    * account signed in since boot started the app), the window refuses every later call itself, with no request, and
    * each refusal says to open the app again from its icon. It does not reload: a program that took over a stopped
@@ -87,7 +88,11 @@ export function createTransport(deps: TransportDeps): Transport {
     return failure(401, "accountChanged");
   }
 
-  /** One sign-in for every call that needs it: post the sign-in request once, then check the session each second until it finishes. */
+  /**
+   * One sign-in for every call that needs it: post the sign-in request once, then check the session each second until
+   * it finishes. True when the call is worth asking again: signed in, or the organization has not approved Mordecai
+   * (no sign-in will finish, and the program answers the call with its notApproved code).
+   */
   async function signIn(): Promise<boolean> {
     const secret = deps.secret();
     if (!secret) return false;
@@ -100,7 +105,7 @@ export function createTransport(deps: TransportDeps): Transport {
         const res = await deps.fetch(SESSION_PATH, { headers: { [SESSION_HEADER]: secret }, credentials: "same-origin" });
         if (!res.ok) return false;
         const state = (await res.json()) as SessionState;
-        if (state.signedIn) return true;
+        if (state.signedIn || state.notApproved) return true;
         if (state.failed) return false;
       }
     } catch {

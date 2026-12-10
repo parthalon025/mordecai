@@ -100,10 +100,17 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     // The program stopped while a window was open (spec #94, story 17).
     "Mordecai stopped on this computer",
     "Start it again with the Mordecai icon. You can close this window.",
+    // The organization's IT has not approved Mordecai (spec #94, story 12; section 4.5). Skin-neutral: only "Mordecai", no Skin word, no "team".
+    "Your organization hasn't approved Mordecai yet",
+    "Send IT the approval link below. When IT has approved it, close this window and start Mordecai again from its icon.",
+    "Approval link for IT",
   ];
   // The not-set-up screen reads, title then line: the owner's sentence (spec #94, story 13). It no longer says IT registers Mordecai or hands out a client id.
   ok(`${SPEC[2]}. ${SPEC[3]}` === "Mordecai isn't set up on this computer yet. Reinstall it from the Mordecai download, or ask IT for Mordecai's settings.", "the not-set-up screen reads as the owner's sentence");
-  ok(!said.some((s) => /register|client ID|your organization/i.test(s)), "no screen tells the Manager that IT registers Mordecai or gives out a client id");
+  ok(![SPEC[2]!, SPEC[3]!].some((s) => /register|client ID|your organization/i.test(s)), "the not-set-up screen does not tell the Manager that IT registers Mordecai or gives out a client id");
+  ok(!said.some((s) => /register|client ID/i.test(s)), "and no screen does");
+  // The ask is the approval, which main's page sentence also names (src/lib/connector-error.ts routeFailureMessage "notApproved"): two sentences, one meaning.
+  ok(/approved/i.test(SPEC[13]!) && /approval/i.test(SPEC[14]!) && /\bIT\b/.test(SPEC[14]!) && /icon/.test(SPEC[14]!) && /approval link/i.test(SPEC[15]!), "the not-approved screen asks IT for the approval, and says to start Mordecai again from its icon");
   for (const s of SPEC) ok(said.includes(s), `boot.js says "${s.slice(0, 40)}…"`);
   ok(said.length === SPEC.length, `boot.js says nothing else (${said.length} sentences)`);
   const docs = [launchDocument("A".repeat(43)), noSessionDocument()].map((d) => d.replace(/<[^>]+>/g, " "));
@@ -169,9 +176,12 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
       clearInterval: (id: unknown) => void cleared.push(id),
     });
     await import(`${pathToFileURL(path.join(REPO, "local/pages/boot.js")).href}?window=${++opened}`);
-    const started = await until(() => beats.length === 1);
+    // The app starts (a heartbeat is set) or a status screen takes the window; either settles boot.js.
+    await until(() => beats.length === 1 || doc.querySelector(".mordecai-status") !== null);
+    const started = beats.length === 1;
     const shown = () => ({ title: doc.querySelector(".mordecai-status h1")?.textContent ?? null, body: doc.querySelector(".mordecai-status p")?.textContent ?? null });
-    return { win, doc, root, beats, cleared, moves, started, shown };
+    const lines = () => [...doc.querySelectorAll(".mordecai-status p, .mordecai-status code")].map((el) => el.textContent ?? "");
+    return { win, doc, root, beats, cleared, moves, started, shown, lines };
   };
 
   // Stop: the program goes; the next heartbeat says so.
@@ -230,6 +240,45 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     ok(w.shown().title === "Open Mordecai from its icon", `it says to open Mordecai from its icon ("${w.shown().title}")`);
     ok(w.root.hidden === true && w.moves.length === 0, "the app is set aside, and nothing reloads or navigates");
     ok(w.cleared.includes(1) && w.win.sessionStorage.length === 0, `the heartbeat stops and the window forgets its session and its account counter (${w.win.sessionStorage.length} kept)`);
+    await w.win.happyDOM.close();
+    await server.program.stop();
+  }
+  // Not approved: the organization's IT has not approved Mordecai. The window shows the approval link and nothing else.
+  // A fixed dummy client id: no real one is ever in the repo.
+  const CLIENT = "11111111-2222-4333-8444-555555555555";
+  const LINK = `https://login.microsoftonline.com/common/adminconsent?client_id=${CLIENT}`;
+  const NOT_APPROVED = { title: "Your organization hasn't approved Mordecai yet", body: "Send IT the approval link below. When IT has approved it, close this window and start Mordecai again from its icon." };
+
+  // The first answer already says so: boot.js ends the window before it starts the app.
+  {
+    const tokens = createFakeTokens({ signedIn: false });
+    tokens.consentRequired = true;
+    const server = await startTestServer({ repo: REPO, distDir: dist, tokens, config: { clientId: CLIENT }, control: { key: KEY } });
+    const port = server.program.port;
+    const w = await openAppWindow(port, await openSession(port, server.program.issueLaunchCode()));
+    ok(!w.started && w.shown().title === NOT_APPROVED.title && w.shown().body === NOT_APPROVED.body, `the first answer says not approved: the not-approved screen (${w.shown().title})`);
+    ok(w.lines().join("|") === `${NOT_APPROVED.body}|Approval link for IT|${LINK}`, `it shows the approval link built from the settings (${w.lines().join("|")})`);
+    ok(w.doc.querySelector(".mordecai-status button") === null && w.beats.length === 0, "with no sign-in button, and no heartbeat started");
+    ok(w.root.hidden === true && [...w.doc.body.children].every((el) => el.classList.contains("mordecai-status") || (el as unknown as { hidden: boolean }).hidden), "the app is set aside: the approval link is the only thing on the page");
+    ok(w.win.sessionStorage.length === 0, `the window keeps no session and no account counter (${w.win.sessionStorage.length} kept)`);
+    ok(w.moves.length === 0, "and nothing reloads or navigates");
+    await w.win.happyDOM.close();
+    await server.program.stop();
+  }
+
+  // The usual case: consent is found during sign-in, which the poll sees.
+  {
+    const tokens = createFakeTokens({ signedIn: false, completeAfterMs: null });
+    const server = await startTestServer({ repo: REPO, distDir: dist, tokens, config: { clientId: CLIENT }, control: { key: KEY } });
+    const port = server.program.port;
+    const w = await openAppWindow(port, await openSession(port, server.program.issueLaunchCode()));
+    ok(!w.started && w.shown().title === "Sign in with your work account", "a window not yet signed in shows the sign-in screen");
+    tokens.consentRequired = true;
+    (w.doc.querySelector(".mordecai-status button") as unknown as { click(): void }).click();
+    ok(await until(() => w.shown().title === NOT_APPROVED.title, 5000), `the sign-in finds the organization has not approved Mordecai: the not-approved screen (${w.shown().title})`);
+    ok(w.lines().join("|") === `${NOT_APPROVED.body}|Approval link for IT|${LINK}`, "with the approval link");
+    ok(w.doc.querySelector(".mordecai-status button") === null && w.beats.length === 0, "the sign-in button is gone, and no heartbeat started");
+    ok(w.root.hidden === true && w.win.sessionStorage.length === 0 && w.moves.length === 0, "the app is set aside, the window keeps no session, and nothing navigates");
     await w.win.happyDOM.close();
     await server.program.stop();
   }

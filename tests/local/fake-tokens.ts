@@ -1,7 +1,7 @@
 // A fake TokenProvider for the test entry and the logic suites: two invented accounts whose tokens are the literal
 // "test-token" (Elena Ruiz) and "test-token-b" (Avery Brooks), which only tests/local/fake-graph.ts accepts.
 // Never imported by anything in local/ (tests/lint/local-route.mjs).
-import { NetworkUnreachable, SignInRequired, type TokenProvider } from "../../local/src/tokens.ts";
+import { ConsentRequired, NetworkUnreachable, SignInRequired, type TokenProvider } from "../../local/src/tokens.ts";
 
 export const ACCOUNT_TOKENS = { elena: "test-token", avery: "test-token-b" } as const;
 export type FakeAccount = keyof typeof ACCOUNT_TOKENS;
@@ -11,6 +11,8 @@ export interface FakeTokens extends TokenProvider {
   pending: boolean;
   failed: boolean;
   network: boolean;
+  /** The organization has not approved Mordecai: the token port answers that an admin's consent is required, and sign-in cannot finish. */
+  consentRequired: boolean;
   account: FakeAccount;
   /** Calls to token(), and those that asked for a forced refresh. */
   calls: number;
@@ -32,17 +34,19 @@ export function createFakeTokens(opts: { signedIn?: boolean; account?: FakeAccou
     pending: false,
     failed: false,
     network: false,
+    consentRequired: false,
     account: opts.account ?? "elena",
     calls: 0,
     forced: 0,
     signIns: 0,
     async state() {
-      return { configured: true, signedIn: t.signedIn, pending: t.pending, failed: t.failed, network: t.network };
+      return { configured: true, signedIn: t.signedIn, pending: t.pending, failed: t.failed, network: t.network, notApproved: t.consentRequired };
     },
     async token(o) {
       t.calls++;
       if (o?.forceRefresh) t.forced++;
       if (t.network) throw new NetworkUnreachable();
+      if (t.consentRequired) throw new ConsentRequired();
       if (!t.signedIn) throw new SignInRequired();
       return ACCOUNT_TOKENS[t.account];
     },
@@ -50,6 +54,11 @@ export function createFakeTokens(opts: { signedIn?: boolean; account?: FakeAccou
       t.signIns++;
       t.pending = true;
       t.failed = false;
+      // An interactive sign-in that is answered with "consent required" never finishes: the state says not approved instead.
+      if (t.consentRequired) {
+        t.pending = false;
+        return;
+      }
       const after = opts.completeAfterMs === undefined ? 0 : opts.completeAfterMs;
       if (after !== null) setTimeout(() => t.signInAs(t.account), after);
     },

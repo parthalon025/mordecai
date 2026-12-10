@@ -4,9 +4,9 @@
 import type { SessionState } from "./wire.ts";
 
 export interface TokenProvider {
-  /** Sign-in state for the page; `heartbeatMs` and `account` are filled in by the program. */
-  state(): Promise<Omit<SessionState, "heartbeatMs" | "account">>;
-  /** The Manager's Graph token. Throws SignInRequired or NetworkUnreachable. */
+  /** Sign-in state for the page; `heartbeatMs`, `account` and `approvalLink` are filled in by the program. `notApproved` is true from the moment a sign-in answers that an admin's consent is required until a sign-in or a token succeeds. */
+  state(): Promise<Omit<SessionState, "heartbeatMs" | "account" | "approvalLink">>;
+  /** The Manager's Graph token. Throws SignInRequired, ConsentRequired or NetworkUnreachable. */
   token(opts?: { forceRefresh?: boolean }): Promise<string>;
   /** Starts the interactive sign-in, or re-opens the pending one. Resolves once it has started. */
   beginSignIn(): Promise<void>;
@@ -20,6 +20,14 @@ export class SignInRequired extends Error {
   constructor() {
     super("Sign-in required.");
     this.name = "SignInRequired";
+  }
+}
+
+/** The organization's IT has not approved Mordecai (the consent-required error, or the sign-in errors AADSTS65001 and AADSTS90094): the page shows the approval link. */
+export class ConsentRequired extends Error {
+  constructor() {
+    super("An administrator's consent is required.");
+    this.name = "ConsentRequired";
   }
 }
 
@@ -40,7 +48,7 @@ export function createSignedOutTokens(opts: { configured: boolean }): TokenProvi
   let failed = false;
   return {
     async state() {
-      return { configured: opts.configured, signedIn: false, pending: false, failed, network: false };
+      return { configured: opts.configured, signedIn: false, pending: false, failed, network: false, notApproved: false };
     },
     async token() {
       throw new SignInRequired();

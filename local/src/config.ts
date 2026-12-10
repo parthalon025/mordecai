@@ -101,3 +101,22 @@ export function readConfig(text: string | null, env: Record<string, string | und
   }
   return { config, problems };
 }
+
+/** Each cloud's sign-in host (the one place besides msal-tokens.ts that names a login host: tests/lint/local-route.mjs). */
+const SIGN_IN_HOSTS: Record<Cloud, string> = {
+  global: "https://login.microsoftonline.com",
+  usgov: "https://login.microsoftonline.us",
+  "usgov-dod": "https://login.microsoftonline.us",
+};
+
+/**
+ * The link an organization's IT opens to approve Mordecai once, built from the client id and the cloud's sign-in host,
+ * or null when no client id is set. "organizations" is a sign-in audience, not a tenant the consent page knows, so it
+ * becomes "common"; a tenant the Manager set is kept. Assumption: the consent page takes the tenant of the Manager's own
+ * organization in that place (to be confirmed in the owner's first live check, spec section 21).
+ */
+export function approvalLink(config: Pick<Config, "clientId" | "tenant" | "cloud">): string | null {
+  if (!config.clientId) return null;
+  const tenant = config.tenant === "organizations" ? "common" : config.tenant;
+  return `${SIGN_IN_HOSTS[config.cloud]}/${tenant}/adminconsent?client_id=${config.clientId}`;
+}

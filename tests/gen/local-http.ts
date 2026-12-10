@@ -440,6 +440,37 @@ const provenAnswer = (res: { headers: http.IncomingHttpHeaders; nonce: string },
   await server.program.stop();
 }
 
+/* ---------- Not approved: the token port says an admin's consent is required (spec section 11) ---------- */
+{
+  // A fixed dummy client id: no real one is ever in the repo.
+  const CLIENT = "11111111-2222-4333-8444-555555555555";
+  const tokens = createFakeTokens();
+  const server = await startTestServer({ repo: REPO, distDir: dist, tokens, config: { clientId: CLIENT } });
+  const port = server.program.port;
+  const secret = await openSession(port, server.program.issueLaunchCode());
+  const state = async () => JSON.parse((await raw(port, { path: SESSION_PATH, headers: { [SESSION_HEADER]: secret } })).body) as { notApproved: boolean; approvalLink?: string; account: number };
+  const profile = async () => {
+    const res = await raw(port, { method: "POST", path: OP_PATH, headers: { ...pageHeaders(port, secret), "Content-Type": "application/json" }, body: JSON.stringify({ tableName: "office365users", operationName: "MyProfile_V2", parameters: {}, account: (await state()).account }) });
+    return JSON.parse(res.body) as { success: boolean; error?: { status: number; code: string; message: string } };
+  };
+  const before = await state();
+  ok(before.notApproved === false && before.approvalLink === undefined, "approved: the session state says so and carries no approval link");
+  ok((await profile()).success, "and a call is answered");
+  tokens.consentRequired = true;
+  const requests = server.graph.log.length;
+  const refused = await state();
+  ok(refused.notApproved === true, "the token port answers consent required: the session state carries notApproved");
+  ok(refused.approvalLink === `https://login.microsoftonline.com/common/adminconsent?client_id=${CLIENT}`, `with the approval link built from the settings (${refused.approvalLink})`);
+  const call = await profile();
+  ok(!call.success && call.error?.status === 403 && call.error.code === "notApproved", `an app call answers the wire code notApproved (${call.error?.status} ${call.error?.code})`);
+  ok(server.graph.log.length === requests, "without reaching Graph");
+  ok(!/Mordecai|team/i.test(call.error?.message ?? "") && !call.error?.message.includes(CLIENT), `its message carries no client id and no product word (${call.error?.message})`);
+  tokens.consentRequired = false;
+  const approved = await state();
+  ok(approved.notApproved === false && approved.approvalLink === undefined, "once the organization approves, the state clears and so does the link");
+  await server.program.stop();
+}
+
 /* ---------- The operation endpoint: typed calls and connector names share the one name check and dispatch ---------- */
 {
   // The typed calls are the test-only ones of tests/local/probe-calls.ts, handed to the program while its own table is empty.

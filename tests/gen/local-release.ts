@@ -107,8 +107,8 @@ const stateOf = async (port: number, secret: string) => JSON.parse((await raw(po
 /* ---------- The signed-out token port ---------- */
 {
   const t = createSignedOutTokens({ configured: true });
-  ok(JSON.stringify(await t.state()) === JSON.stringify({ configured: true, signedIn: false, pending: false, failed: false, network: false }), "signed out: configured, not signed in, nothing pending");
-  ok(JSON.stringify(await createSignedOutTokens({ configured: false }).state()) === JSON.stringify({ configured: false, signedIn: false, pending: false, failed: false, network: false }), "no client id: not configured");
+  ok(JSON.stringify(await t.state()) === JSON.stringify({ configured: true, signedIn: false, pending: false, failed: false, network: false, notApproved: false }), "signed out: configured, not signed in, nothing pending");
+  ok(JSON.stringify(await createSignedOutTokens({ configured: false }).state()) === JSON.stringify({ configured: false, signedIn: false, pending: false, failed: false, network: false, notApproved: false }), "no client id: not configured");
   let thrown: unknown = null;
   try { await t.token(); } catch (e) { thrown = e; }
   ok(thrown instanceof SignInRequired, "a token request answers sign-in required");

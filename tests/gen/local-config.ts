@@ -1,6 +1,6 @@
 // The program's settings (local/src/config.ts, docs/specs/local-route.md section 8): each setting's validation, the
 // environment winning over config.json, problems named by key and never by value, and no data-folder setting.
-import { DEFAULT_PORT, DEFAULTS, ENV_OVERRIDES, readConfig } from "../../local/src/config.ts";
+import { approvalLink, DEFAULT_PORT, DEFAULTS, ENV_OVERRIDES, readConfig } from "../../local/src/config.ts";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -71,6 +71,28 @@ for (const [key, raw, want] of cases) {
   ok(readConfig(file({ surprise: 1, port: null }), {}).problems.length === 0, "unknown keys and nulls are ignored");
   const dataDir = readConfig(file({ dataDir: "C:/elsewhere" }), { MORDECAI_LOCAL_DATA_DIR: "C:/elsewhere" });
   ok(!JSON.stringify(dataDir.config).includes("elsewhere") && !Object.values(ENV_OVERRIDES).includes("MORDECAI_LOCAL_DATA_DIR"), "MORDECAI_LOCAL_DATA_DIR and a dataDir key have no effect");
+}
+
+// The approval link (spec section 8): built at run time from the client id and the cloud's sign-in host, for IT to open.
+// A fixed dummy id: no real client id is ever in the repo.
+{
+  const base = { ...DEFAULTS, clientId: ID };
+  ok(approvalLink(base) === `https://login.microsoftonline.com/common/adminconsent?client_id=${ID}`, 'global cloud, tenant "organizations": the global sign-in host, tenant "common" (organizations is no tenant of the consent page)');
+  ok(approvalLink({ ...base, cloud: 'usgov' }) === `https://login.microsoftonline.us/common/adminconsent?client_id=${ID}`, 'US Government: its own sign-in host');
+  ok(approvalLink({ ...base, cloud: 'usgov-dod' }) === `https://login.microsoftonline.us/common/adminconsent?client_id=${ID}`, 'US Government DoD: the same sign-in host');
+  ok(approvalLink({ ...base, tenant: 'contoso.example' }) === `https://login.microsoftonline.com/contoso.example/adminconsent?client_id=${ID}`, 'a tenant the Manager set is kept');
+  ok(approvalLink({ ...DEFAULTS }) === null, 'no client id, no link');
+}
+
+// The approval link (spec section 8): built at run time from the client id and the cloud's sign-in host, for IT to open.
+// ID is a fixed dummy: no real client id is ever in the repo.
+{
+  const base = { ...DEFAULTS, clientId: ID };
+  ok(approvalLink(base) === `https://login.microsoftonline.com/common/adminconsent?client_id=${ID}`, `global cloud, tenant "organizations": the global sign-in host and the consent page's "common"`);
+  ok(approvalLink({ ...base, cloud: "usgov" }) === `https://login.microsoftonline.us/common/adminconsent?client_id=${ID}`, "US Government: its own sign-in host");
+  ok(approvalLink({ ...base, cloud: "usgov-dod" }) === `https://login.microsoftonline.us/common/adminconsent?client_id=${ID}`, "US Government DoD: the same sign-in host");
+  ok(approvalLink({ ...base, tenant: "contoso.example" }) === `https://login.microsoftonline.com/contoso.example/adminconsent?client_id=${ID}`, "a tenant the Manager set is kept");
+  ok(approvalLink({ ...DEFAULTS }) === null, "no client id, no link");
 }
 
 console.log(`local-config: ${checks - fails}/${checks} checks passed`);
