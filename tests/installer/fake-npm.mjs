@@ -95,4 +95,17 @@ function main() {
   finish(result.status ?? 1, false);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+/**
+ * Whether Node was started on this file. Node names a module by its real path, but argv[1] keeps the path the caller typed, which
+ * can reach the checkout through a junction or a symbolic link (the harness's shim uses its own folder): compare real paths, with
+ * the function Node's loader uses. A miss here would let every npm call through the shim end at once with nothing done.
+ */
+function startedHere() {
+  try {
+    return Boolean(process.argv[1]) && fs.realpathSync(path.resolve(process.argv[1])) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+if (startedHere()) main();

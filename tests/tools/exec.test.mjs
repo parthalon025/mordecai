@@ -3,10 +3,12 @@
 // runs against the real Adapter (scripts/install/setup/exec.mjs) and against the routing Adapter's pass-through for Git
 // (tests/installer/routing-exec.mjs): it starts Node, directly and through a script that starts it, with arguments holding
 // spaces, quotes, percent signs and accented letters, in each mode, with input, a working folder and environment changes, and
-// checks the ok rule and the captured output. Then the routing cases: Git commits land in the temp folder and nowhere else; the
-// setup tool's install is answered from the lock (the stand-in laid under the pinned name and version, npm never started) and its
-// calls run that stand-in; the app's install and build get the stand-in npm's rules, the build failing on an unlisted import;
-// every other call is canned and recorded; a failed k-th call leaves the calls after it answering normally.
+// checks the ok rule, the captured output, an unknown mode (it throws) and, on Windows, PATH as cmd.exe reads it. Then the
+// routing cases: Git commits land in the temp folder and nowhere else; the setup tool's install is answered from the lock (the
+// stand-in laid under the pinned name and version, npm never started) and its calls run that stand-in; the app's install and build
+// get the stand-in npm's rules, the build failing on an unlisted import, and the stand-in npm's own command runs when reached
+// through a link; every other call is canned and recorded; a failed k-th call leaves the calls after it answering normally; a
+// command with a line break, a carriage return or a NUL is refused on every route; and nothing passed through starts npm.
 // It runs on Linux CI and on Windows, and ends with one summary line naming the platform.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -17,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { prepareTool } from "../../scripts/install/setup-check.mjs";
 import { realExec } from "../../scripts/install/setup/exec.mjs";
 import { pinnedCli } from "../installer/mac-harness.mjs";
-import { routingExec } from "../installer/routing-exec.mjs";
+import { routingExec, within } from "../installer/routing-exec.mjs";
 
 const WINDOWS = process.platform === "win32";
 let bad = 0;
@@ -117,6 +119,17 @@ const SHIM = path.join(programs, WINDOWS ? `${SHIM_NAME}.cmd` : SHIM_NAME);
 if (WINDOWS) fs.writeFileSync(SHIM, `@ECHO off\r\n"${process.execPath}" "%~dp0\\echo.mjs" %*\r\n`);
 else fs.writeFileSync(SHIM, `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/echo.mjs" "$@"\n`, { mode: 0o755 });
 
+// For PATH as cmd.exe reads it, on Windows: the program and its script again in a folder whose name holds a semicolon, and a folder
+// holding only a file of the script's name with no ending, as npm's folder holds an sh script named npm beside npm.cmd.
+const SEMICOLON_PROGRAMS = path.join(scratch, "programs; with a semicolon");
+const NO_ENDINGS = path.join(scratch, "no endings");
+if (WINDOWS) {
+  fs.mkdirSync(SEMICOLON_PROGRAMS);
+  for (const file of [ECHO, SHIM]) fs.copyFileSync(file, path.join(SEMICOLON_PROGRAMS, path.basename(file)));
+  fs.mkdirSync(NO_ENDINGS);
+  fs.writeFileSync(path.join(NO_ENDINGS, SHIM_NAME), `#!/bin/sh\nexec node "$(dirname "$0")/echo.mjs" "$@"\n`);
+}
+
 // What a Manager can type, and what a path can hold: spaces, quotes, percent signs (one naming a variable that is set), accented
 // letters, cmd.exe's own special characters, a trailing backslash and an empty argument.
 process.env.MORDECAI_EXEC_CONTRACT_SET = "set by the caller, é";
@@ -134,6 +147,9 @@ const HARD_ARGS = [
   "",
   "x=\"y z\"",
 ];
+
+// A captured output past Node's 1 MiB default, which the Adapters must give back whole.
+const LONG_OUTPUT = 3 * 1024 * 1024;
 
 /** The contract, against one Adapter. `adapter` says how a window child builds the same Adapter. */
 function contract(name, exec, adapter) {
@@ -155,8 +171,8 @@ function contract(name, exec, adapter) {
     check(`${name}: capture: out is the standard output, then the error stream`, report !== null && result.out === `${JSON.stringify(report)}\n${ERROR_LINE}`, show(result));
     check(`${name}: capture: the argument arrives`, JSON.stringify(report?.args) === JSON.stringify(["plain"]), show(report));
     // npm and the setup tool can print more than Node keeps by default (1 MiB) before it stops the program.
-    const long = exec({ program: process.execPath, args: ["-e", "process.stdout.write('x'.repeat(3 * 1024 * 1024))"], mode: "capture" });
-    check(`${name}: capture: a long output comes back whole`, long.ok === true && long.out.length === 3 * 1024 * 1024, `ok ${long.ok}, ${long.out.length} characters`);
+    const long = exec({ program: process.execPath, args: ["-e", `process.stdout.write('x'.repeat(${LONG_OUTPUT}))`], mode: "capture" });
+    check(`${name}: capture: a long output comes back whole`, long.ok === true && long.out.length === LONG_OUTPUT, `ok ${long.ok}, ${long.out.length} characters`);
   }
 
   // ---- Every argument arrives as one argument, exactly as written ----
@@ -187,6 +203,18 @@ function contract(name, exec, adapter) {
   for (const [how, program] of [["a name found nowhere", "mordecai-no-such-program"], ["a path to no file", path.join(programs, "no such program.exe")]]) {
     const { result } = inWindow(adapter, { program, args: ["x"], mode: "capture" });
     check(`${name}: ${how} is not ok`, result?.ok === false, show(result));
+  }
+  // A mode the Interface does not name is a mistake in the caller, not something the computer did: it throws, and nothing starts.
+  {
+    lastReport();
+    let thrown = null;
+    try {
+      exec(node(["skip", "0"], ["an unknown mode"], { mode: "silent" }));
+    } catch (error) {
+      thrown = error;
+    }
+    check(`${name}: an unknown mode throws, naming the modes`, thrown instanceof TypeError && /show, quiet or capture/.test(thrown.message), String(thrown));
+    check(`${name}: and nothing starts`, lastReport() === null, "the program ran");
   }
 
   // ---- The modes: show shares the window, quiet shows nothing, capture returns the output and shows nothing ----
@@ -247,6 +275,19 @@ function contract(name, exec, adapter) {
   }
   const found = exec({ program: SHIM_NAME, args: ["skip", "0", "by name"], mode: "capture", env: { PATH: `${programs}${path.delimiter}${process.env.PATH}` } });
   check(`${name}: a bare program name is found on the command's own PATH`, found.ok && JSON.stringify(parse(found.out)?.args) === JSON.stringify(["by name"]), show(found));
+  if (WINDOWS) {
+    // PATH as cmd.exe reads it: a folder in quotes (a semicolon inside them is part of its name) or after spaces is searched, and
+    // only a file with one of PATHEXT's endings starts, so a file with no ending earlier on PATH hides nothing.
+    for (const [how, entry] of [
+      ["written in quotes", `"${programs}"`],
+      ["in quotes, its name holding a semicolon", `"${SEMICOLON_PROGRAMS}"`],
+      ["after spaces", `  ${programs}`],
+      ["after a folder holding a file of that name with no ending", `${NO_ENDINGS};${programs}`],
+    ]) {
+      const result = exec({ program: SHIM_NAME, args: ["skip", "0", how], mode: "capture", env: { PATH: `${entry};${process.env.PATH}` } });
+      check(`${name}: a bare program name is found in a PATH folder ${how}`, result.ok && JSON.stringify(parse(result.out)?.args) === JSON.stringify([how]), show(result));
+    }
+  }
 }
 
 const REAL = { module: fileURLToPath(new URL("../../scripts/install/setup/exec.mjs", import.meta.url)), name: "realExec" };
@@ -263,7 +304,6 @@ contract("routing", routingExec(ROUTING.options), ROUTING);
 // GIT_DIR and GIT_INDEX_FILE set). Only ever on a folder inside the scratch folder.
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
 const gitHere = (dir, ...args) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", env: cleanEnv() });
-const within = (root, file) => !path.relative(root, file).startsWith("..") && !path.isAbsolute(path.relative(root, file));
 const routingRoot = (label) => {
   const dir = path.join(scratch, `routing ${label} é`);
   fs.mkdirSync(dir, { recursive: true });
@@ -376,12 +416,22 @@ fs.writeFileSync(MARKER, 'import fs from "node:fs";\nfs.writeFileSync(process.ar
   check("routing: the failed call is recorded as the fault", JSON.stringify(answers) === JSON.stringify(["canned", "fault", "pass through", "git"]), JSON.stringify(answers));
 }
 
-// An npm first on PATH that only marks that it started: every npm case runs with it, and none may start it.
+// An npm and an npx first on PATH that only mark that one started: every npm case runs with them, and none may start them. They
+// name their script and the mark from their own folder (%~dp0): cmd.exe reads a batch file's bytes in the console's code page, so
+// an accented path written into one names no file, and a trap written that way could never mark anything.
 const TRAP = path.join(scratch, "trap npm");
 const REAL_NPM_STARTED = path.join(scratch, "an npm started");
 fs.mkdirSync(TRAP);
-if (WINDOWS) fs.writeFileSync(path.join(TRAP, "npm.cmd"), `@ECHO off\r\n"${process.execPath}" "${MARKER}" "${REAL_NPM_STARTED}"\r\n`);
-else fs.writeFileSync(path.join(TRAP, "npm"), `#!/bin/sh\nexec "${process.execPath}" "${MARKER}" "${REAL_NPM_STARTED}"\n`, { mode: 0o755 });
+fs.copyFileSync(MARKER, path.join(TRAP, "marker.mjs"));
+for (const command of ["npm", "npx"]) {
+  if (WINDOWS) fs.writeFileSync(path.join(TRAP, `${command}.cmd`), `@ECHO off\r\n"${process.execPath}" "%~dp0marker.mjs" "%~dp0..\\${path.basename(REAL_NPM_STARTED)}"\r\n`);
+  else fs.writeFileSync(path.join(TRAP, command), `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/marker.mjs" "$(dirname "$0")/../${path.basename(REAL_NPM_STARTED)}"\n`, { mode: 0o755 });
+}
+// The trap itself works: started on its own, it marks. Without this, every "never started" check below could pass on a broken trap.
+if (WINDOWS) spawnSync(`"${path.join(TRAP, "npm.cmd")}"`, ["--version"], { shell: true, encoding: "utf8" });
+else spawnSync(path.join(TRAP, "npm"), ["--version"], { encoding: "utf8" });
+check("routing: the trap npm marks when it starts", fs.existsSync(REAL_NPM_STARTED), "the trap npm did not mark");
+fs.rmSync(REAL_NPM_STARTED, { force: true });
 const TRAP_ENV = { PATH: `${TRAP}${path.delimiter}${process.env.PATH}` };
 const FAKE_NPM = fileURLToPath(new URL("../installer/fake-npm.mjs", import.meta.url));
 
@@ -405,6 +455,14 @@ const FAKE_NPM = fileURLToPath(new URL("../installer/fake-npm.mjs", import.meta.
   check("routing: the build fails on an import of a package package.json doesn't list", failed.ok === false && failed.out.includes(rollup), show(failed));
   const cli = spawnSync(process.execPath, [FAKE_NPM, "run", "build"], { cwd: app, encoding: "utf8" });
   check("routing: with the same words as the harness's stand-in npm (one set of rules)", cli.status === 1 && `${cli.stdout}${cli.stderr}` === failed.out, show(cli));
+  // The harness's shim starts the stand-in npm by the path it was given, which can reach the checkout through a link (a junction
+  // on Windows, a symbolic link elsewhere): Node names the module by its real path, the command line keeps the link's. The command
+  // still runs, so its refusal of the setup tool without its lock still holds.
+  const linked = path.join(scratch, "the harness through a link");
+  fs.symlinkSync(path.dirname(FAKE_NPM), linked, WINDOWS ? "junction" : "dir");
+  const viaLink = spawnSync(process.execPath, [path.join(linked, path.basename(FAKE_NPM)), "install", "--prefix", path.join(root, "setup"), "@microsoft/cmr-cli@1.1.0"], { cwd: app, encoding: "utf8" });
+  fs.rmSync(linked);
+  check("routing: the stand-in npm reached through a link still refuses the setup tool without its lock", viaLink.status === 1 && viaLink.stderr.includes("without its lock"), show(viaLink));
 
   const byName = npm(["install", "--prefix", path.join(root, "setup"), "@microsoft/cmr-cli@1.1.0"]);
   check("routing: the setup tool asked for by name, without its lock, is refused", byName.ok === false && byName.out.includes("without its lock"), show(byName));
@@ -491,6 +549,69 @@ const readLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8")
   answers.push("refused");
   const recorded = exec.calls().map((call) => call.answer);
   check("routing: the setup tool's calls are recorded", JSON.stringify(recorded) === JSON.stringify(answers), JSON.stringify(recorded));
+}
+
+// A command no Adapter starts: a program or an argument holding a line break, a carriage return or a NUL is not ok, with no output,
+// on every route, as the real Adapter answers it on any computer. Nothing runs, nothing is built and no stand-in is laid.
+{
+  const root = routingRoot("unstartable");
+  const app = path.join(root, "app");
+  fs.mkdirSync(app);
+  fs.writeFileSync(path.join(app, "package.json"), JSON.stringify({ name: "app" }));
+  const tools = path.join(root, "MordecaiSetup");
+  prepareTool(tools, SPEC, () => {}, LOCK_DIR);
+  const started = path.join(root, "a passed-through program started");
+  const exec = routingExec({ root, passThrough: [process.execPath] });
+  for (const [what, bad] of [["a line break", "two\nlines"], ["a carriage return", "two\rlines"], ["a NUL", "two\0lines"]]) {
+    for (const [how, command] of [
+      ["a canned program", { program: "schtasks", args: ["/TN", bad] }],
+      ["a canned program's own name", { program: `schtasks${bad}`, args: ["/Query"] }],
+      ["npm", { program: "npm", args: ["--version", bad], cwd: app, env: TRAP_ENV }],
+      ["the app's build", { program: "npm", args: ["run", "build", `--note=${bad}`], cwd: app, env: TRAP_ENV }],
+      ["the setup tool's install", { program: "npm", args: ["ci", "--prefix", tools, `--note=${bad}`], env: TRAP_ENV }],
+      ["a passed-through program", { program: process.execPath, args: [MARKER, started, bad] }],
+    ]) {
+      const result = exec({ ...command, mode: "capture" });
+      check(`routing: ${how} with ${what} is not ok, with no output`, result.ok === false && result.out === "", show(result));
+    }
+  }
+  const answers = [...new Set(exec.calls().map((call) => call.answer))];
+  check("routing: each is recorded as refused", JSON.stringify(answers) === JSON.stringify(["refused"]), JSON.stringify(answers));
+  check("routing: no build, no stand-in laid, nothing started", !fs.existsSync(path.join(app, "dist")) && !fs.existsSync(path.join(tools, "node_modules")) && !fs.existsSync(started) && !fs.existsSync(REAL_NPM_STARTED), "something ran");
+}
+
+// The routing Adapter never starts the real npm or the setup tool, even when a test asks it to pass one through: naming npm, npx or
+// ms in passThrough throws; no program it starts is handed npm's own script (npm-cli.js, npx-cli.js, wherever it lives); and Git
+// passed through still runs only in the temp folder.
+{
+  const root = routingRoot("never npm");
+  for (const program of ["npm", "npx", "ms", "NPM.CMD", path.join(TRAP, WINDOWS ? "npm.cmd" : "npm")]) {
+    let made = null;
+    try {
+      made = routingExec({ root, passThrough: [program] });
+    } catch {
+      // the Adapter refused the option, as it should
+    }
+    if (made) made({ program, args: ["--version"], cwd: root, mode: "capture", env: TRAP_ENV });
+    check(`routing: passing ${path.basename(program)} through throws`, made === null, "routingExec took it");
+  }
+  check("routing: and the npm first on PATH stays unstarted", !fs.existsSync(REAL_NPM_STARTED), "the npm first on PATH started");
+
+  // Stand-ins named as npm's own scripts that only mark that one started.
+  for (const script of ["npm-cli.js", "npx-cli.js"]) {
+    fs.writeFileSync(path.join(TRAP, script), `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(REAL_NPM_STARTED)}, "started");\n`);
+  }
+  const exec = routingExec({ root, passThrough: [process.execPath] });
+  for (const script of ["npm-cli.js", "npx-cli.js"]) {
+    const viaNode = exec({ program: process.execPath, args: [path.join(TRAP, script), "--version"], cwd: root, mode: "capture", env: TRAP_ENV });
+    check(`routing: a passed-through program handed ${script} is not ok, and never started`, viaNode.ok === false && !fs.existsSync(REAL_NPM_STARTED), show(viaNode));
+  }
+  check("routing: and is recorded as refused", JSON.stringify(exec.calls().map((call) => call.answer)) === JSON.stringify(["refused", "refused"]), JSON.stringify(exec.calls()));
+
+  const outside = path.join(scratch, "outside the temp folder");
+  const gitThrough = routingExec({ root, passThrough: ["git"] });
+  const status = gitThrough({ program: "git", args: ["status"], cwd: outside, mode: "capture" });
+  check("routing: Git passed through still runs only in the temp folder", status.ok === false && gitThrough.calls()[0]?.answer === "refused", show(status));
 }
 
 console.log(`exec contract (${process.platform}): ${passed} checks passed, ${bad} failed`);
