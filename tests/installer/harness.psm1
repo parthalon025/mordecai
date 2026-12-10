@@ -272,24 +272,32 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   return $e
 }
 
+# Compiles one of this folder's console programs (policy-powershell.cs, recording-powershell.cs) to $Exe. Windows PowerShell's
+# Add-Type still writes a console program (csc of .NET Framework); pwsh's cannot.
+function Build-ShimProgram([string]$Source, [string]$Exe) {
+  if (Test-Path -LiteralPath $Exe) { return }
+  $env:HARNESS_CS_SOURCE = Join-Path $PSScriptRoot $Source
+  $env:HARNESS_CS_EXE = $Exe
+  try {
+    & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command 'Add-Type -Path $env:HARNESS_CS_SOURCE -OutputAssembly $env:HARNESS_CS_EXE -OutputType ConsoleApplication'
+  } finally { Remove-Item Env:HARNESS_CS_SOURCE, Env:HARNESS_CS_EXE -ErrorAction SilentlyContinue }
+  if (-not (Test-Path -LiteralPath $Exe)) { throw "Could not build $Exe ($Source)." }
+}
+
+# Where the recording powershell.exe of a sandbox puts the command line of every start (recording-powershell.cs).
+function Get-PowerShellStartsDir($Sandbox) { Join-Path $Sandbox.Harness 'shim-blocked-powershell\starts' }
+
 # PATH shims, written into the sandbox: npm that fakes the app's install and build (-FakeBuild; without it the shim fakes nothing
-# but still refuses to install the setup tool from the registry, fake-npm.mjs); a powershell.exe Windows can't run
-# (-BlockPowerShell); or one that runs scripts under an execution policy as Group Policy would (-PolicyPowerShell, with
-# HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
-function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [switch]$PolicyPowerShell) {
+# but still refuses to install the setup tool from the registry, fake-npm.mjs); and for PowerShell one of: $Blocked 'recording',
+# a powershell.exe that records the command line of every start, answers nothing and so makes the run red for any start but
+# the route check (recording-powershell.cs, Test-PowerShellStarts); $Blocked 'file', one Windows can't run, which is what
+# fresh-node proves the route check against; or -PolicyPowerShell, one that runs scripts under an execution policy as Group
+# Policy would (HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
+function New-Shims($Sandbox, [switch]$FakeBuild, [ValidateSet('', 'recording', 'file')][string]$Blocked = '', [switch]$PolicyPowerShell) {
   if ($PolicyPowerShell) {
     $dir = Join-Path $Sandbox.Harness 'shim-policy-powershell'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $exe = Join-Path $dir 'powershell.exe'
-    if (-not (Test-Path -LiteralPath $exe)) {
-      # Windows PowerShell's Add-Type still writes a console program (csc of .NET Framework); pwsh's cannot.
-      $env:HARNESS_CS_SOURCE = Join-Path $PSScriptRoot 'policy-powershell.cs'
-      $env:HARNESS_CS_EXE = $exe
-      try {
-        & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command 'Add-Type -Path $env:HARNESS_CS_SOURCE -OutputAssembly $env:HARNESS_CS_EXE -OutputType ConsoleApplication'
-      } finally { Remove-Item Env:HARNESS_CS_SOURCE, Env:HARNESS_CS_EXE -ErrorAction SilentlyContinue }
-      if (-not (Test-Path -LiteralPath $exe)) { throw 'Could not build the execution-policy powershell.exe (policy-powershell.cs).' }
-    }
+    Build-ShimProgram 'policy-powershell.cs' (Join-Path $dir 'powershell.exe')
     $first = @($dir)
   } else { $first = @() }
   # Every run has the npm shim, fake build or real: it guards the setup tool's install (fake-npm.mjs).
@@ -300,14 +308,48 @@ function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [swit
   [IO.File]::WriteAllText((Join-Path $dir 'npm.cmd'), "@echo off`r`nnode `"$fake`" $mode%*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
   [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" $mode@args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
   $first += $dir
-  if ($BlockPowerShell) {
-    # Not a program: Windows refuses to start it, as it does a PowerShell that policy blocks.
+  if ($Blocked) {
     $dir = Join-Path $Sandbox.Harness 'shim-blocked-powershell'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    [IO.File]::WriteAllText((Join-Path $dir 'powershell.exe'), "PowerShell is blocked on this computer (tests/installer).`r`n")
+    if ($Blocked -eq 'recording') {
+      Build-ShimProgram 'recording-powershell.cs' (Join-Path $dir 'powershell.exe')
+    } else {
+      # Not a program: Windows refuses to start it, as it does a PowerShell that policy blocks.
+      [IO.File]::WriteAllText((Join-Path $dir 'powershell.exe'), "PowerShell is blocked on this computer (tests/installer).`r`n")
+    }
     $first += $dir
   }
   return $first
+}
+
+# The one PowerShell start a run on the blocked route may make: the .cmd files' check of whether PowerShell answers
+# (Install-Mordecai.cmd, Get-Mordecai.cmd and Uninstall-Mordecai.cmd; tests/lint/installer.mjs holds all three to it).
+# The arguments only: what follows the program's name.
+$script:RouteCheckArguments = '-NoProfile -NonInteractive -Command "if ($ExecutionContext.SessionState.LanguageMode -eq ''FullLanguage'') { ''ok'' }"'
+
+# The command line of every start the recording powershell.exe saw, in start order, from index $Skip on (an earlier phase's).
+function Get-PowerShellStarts([string]$StartsDir, [int]$Skip = 0) {
+  if (-not (Test-Path -LiteralPath $StartsDir)) { return @() }
+  return @(Get-ChildItem -LiteralPath $StartsDir -File | Sort-Object Name | Select-Object -Skip $Skip |
+    ForEach-Object { ([IO.File]::ReadAllText($_.FullName)).Trim() })
+}
+
+# The command line without the program's name: the first word, or the quoted path, comes off.
+function Get-StartArguments([string]$CommandLine) {
+  $line = $CommandLine.Trim()
+  if ($line.StartsWith('"')) {
+    $end = $line.IndexOf('"', 1)
+    return $(if ($end -lt 0) { '' } else { $line.Substring($end + 1).Trim() })
+  }
+  $space = $line.IndexOf(' ')
+  return $(if ($space -lt 0) { '' } else { $line.Substring($space + 1).Trim() })
+}
+
+# What a run that must never use PowerShell did with it: one problem per start that isn't the route check, naming the
+# command line it saw. Empty when the route check was the only start (or there was none).
+function Test-PowerShellStarts([string[]]$Starts) {
+  return @($Starts | Where-Object { $_ } | Where-Object { (Get-StartArguments $_) -ne $script:RouteCheckArguments } |
+    ForEach-Object { "PowerShell was started where it is blocked, with the command line: $_" })
 }
 
 # ---- The real computer: nothing of a run may land there ----
@@ -894,4 +936,4 @@ function Set-InternetZone([string]$Folder) {
   }
 }
 
-Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath
+Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath, RouteCheckArguments

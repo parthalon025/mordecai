@@ -54,6 +54,9 @@
 // command and an unknown type. A dropped command or a renamed flag in Microsoft's tool then turns CI red, not a real install.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
+// The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
+// PowerShell answers. The installer harness's recording PowerShell (tests/installer/recording-powershell.cs) fails a run for
+// any other start, comparing against RouteCheckArguments in tests/installer/harness.psm1; each .cmd's line must be that text.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -1095,6 +1098,32 @@ function lint() {
   }
   if (!/Register-ScheduledTask -TaskName \$\(if \(\$env:MORDECAI_TASK_NAME\)/.test(fs.readFileSync(path.join(APP, "scripts/install/install-windows.ps1"), "utf8"))) {
     failures.push("scripts/install/install-windows.ps1: Register-ScheduledTask must take its name from MORDECAI_TASK_NAME when it is set (the installer harness).");
+  }
+
+  // ---- The route check: the .cmd files' one PowerShell start, as the harness's recording PowerShell expects it ----
+
+  // The arguments of the route check in a .cmd file's `for /f` line, or null when it has none.
+  const routeCheckIn = (text) => /\('powershell\.exe (.+?) 2\^>nul'\)/.exec(text)?.[1] ?? null;
+  // The arguments the harness expects (a PowerShell single-quoted string, where '' is one quote), or null.
+  const harnessRouteCheck = (text) => /^\$script:RouteCheckArguments = '(.*)'\s*$/m.exec(text)?.[1]?.replaceAll("''", "'") ?? null;
+  const routeCheckProblems = (rel, cmdText, harnessText) => {
+    const want = harnessRouteCheck(harnessText);
+    if (want === null) return [`tests/installer/harness.psm1: RouteCheckArguments is missing, so the recording PowerShell has no route check to allow.`];
+    const got = routeCheckIn(cmdText);
+    return got === want ? [] : [`${rel}: its PowerShell route check (${got ?? "none"}) isn't the harness's RouteCheckArguments (${want}); the recording PowerShell would fail every blocked-route run on it.`];
+  };
+  {
+    const harnessText = fs.readFileSync(path.join(APP, "tests/installer/harness.psm1"), "utf8");
+    const line = `for /f %%r in ('powershell.exe -NoProfile -NonInteractive -Command "if (1) { 'ok' }" 2^>nul') do set "PS_OK=%%r"`;
+    const harnessLine = `$script:RouteCheckArguments = '-NoProfile -NonInteractive -Command "if (1) { ''ok'' }"'`;
+    const proof = (what, got, want) => { if (got !== want) failures.push(`self-test: ${what}: expected ${want} route check problem(s), got ${got}`); };
+    proof("a .cmd line that is the harness's", routeCheckProblems("fixture.cmd", line, harnessLine).length, 0);
+    proof("a .cmd line with another command", routeCheckProblems("fixture.cmd", line.replace("(1)", "(2)"), harnessLine).length, 1);
+    proof("a .cmd with no route check", routeCheckProblems("fixture.cmd", "echo hi", harnessLine).length, 1);
+    proof("a harness with no RouteCheckArguments", routeCheckProblems("fixture.cmd", line, "").length, 1);
+    for (const rel of ["Install-Mordecai.cmd", "Get-Mordecai.cmd", "Uninstall-Mordecai.cmd"]) {
+      failures.push(...routeCheckProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), harnessText));
+    }
   }
 
   for (const h of foreignSdkImports(APP)) {

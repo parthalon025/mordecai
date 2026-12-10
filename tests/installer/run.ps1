@@ -89,9 +89,11 @@ try {
   $phases = @($def.Phases)
   for ($i = 0; $i -lt $phases.Count; $i++) {
     $ph = $phases[$i]
-    $blocked = $ph.PowerShell -eq 'blocked'
+    # 'blocked': a powershell.exe that records every start and answers nothing; 'blocked-file': one Windows can't start.
+    $blocked = $ph.PowerShell -in 'blocked', 'blocked-file'
+    $shell = if ($ph.PowerShell -eq 'blocked') { 'recording' } elseif ($blocked) { 'file' } else { '' }
     $policy = if ("$($ph.PowerShell)" -like 'policy-*') { "$($ph.PowerShell)".Substring(7) } else { $null }
-    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -BlockPowerShell:$blocked -PolicyPowerShell:([bool]$policy)
+    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy)
     $recorded = Read-Setting $sandbox 'app-dir'
     $phaseZip = $zip
     $phaseVersion = $version
@@ -166,12 +168,13 @@ try {
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache
 
-    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($blocked) { ', PowerShell blocked' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })"
+    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })"
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
     Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
+    $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
     # The uninstaller asks Task Scheduler about the weekly check by name; its copy in the setup folder must take the
     # harness's throwaway name (MORDECAI_TASK_NAME), or it would find, list and delete the real task.
@@ -186,9 +189,16 @@ try {
     } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
+    # Every start of PowerShell this phase made on the blocked route, and the ones that weren't the route check.
+    $psStarts = @(if ($shell -eq 'recording') { Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox) $psStartsBefore })
+    $psProblems = @(Test-PowerShellStarts $psStarts)
 
     Log "`n### What happened ($($r.Seconds) s, cmd exit code $($r.ExitCode))"
     $r.Events | ForEach-Object { Log $_ }
+    if ($shell -eq 'recording') {
+      Log "`n### PowerShell starts ($($psStarts.Count); the route check is the only one a run may make)"
+      $psStarts | ForEach-Object { Log $_ }
+    }
     Log "`n### Black window"
     Log $r.Transcript
     Log "`n### ms calls"
@@ -272,6 +282,11 @@ try {
     }
     elseif ($r.Symptom -or -not $r.Done) { $symptom = Get-StopSymptom $r -Node:$blocked }
     elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
+    # PowerShell started for anything but the route check is the verdict, whatever else the run did: it is the cause.
+    if ($psProblems.Count) {
+      $psProblems | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" }
+      $symptom = "$($psProblems[0])$(if ($psProblems.Count -gt 1) { " (and $($psProblems.Count - 1) more start$(if ($psProblems.Count -gt 2) { 's' }), see the log)" })$(if ($symptom) { "; the run also ended: $symptom" })"
+    }
     if ($symptom) { $where = $label; break }
   }
 
