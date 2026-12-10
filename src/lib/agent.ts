@@ -1,4 +1,4 @@
-import { connectorForbiddenMessage } from "./connector-error";
+import { connectorForbiddenMessage, routeFailure, routeFailureMessage } from "./connector-error";
 import { GESTALT_SET_UP, GESTALT_SETTINGS } from "./gestalt-settings";
 
 // Gestalt, the companion agent an organization builds in Copilot Studio (its schema name is in gestalt.config.json),
@@ -124,12 +124,15 @@ export async function askAgent(message: string, conversationId: string | null): 
 }
 
 /**
- * A user-safe explanation for a failed agent call. Setup problems (no agent, agent not
- * found, not callable, no access) get a specific next step; anything else
- * stays generic. The upstream message is never shown.
+ * A user-safe explanation for a failed agent call. A failure of the On this computer route reads as its kind first
+ * (connector-error.ts). Setup problems (no agent, agent not found, not callable, no access) get a specific next
+ * step; anything else stays generic. The upstream message is never shown.
  */
 export function agentErrorMessage(error: unknown, hasLink: boolean = !!GESTALT_SETTINGS.copilotUrl): string {
   if (error instanceof GestaltNotSetUpError) return `${AGENT_NAME} isn't set up in your organization. Everything else here works without it.`;
+  // A failure only the On this computer route gives reads as its kind, ahead of every status below: no failure under CMR carries one.
+  const onTheRoute = routeFailure(error);
+  if (onTheRoute) return routeFailureMessage(onTheRoute);
   const status =
     error && typeof error === "object" && typeof (error as { status?: unknown }).status === "number"
       ? (error as { status: number }).status

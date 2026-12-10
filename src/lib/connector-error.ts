@@ -3,12 +3,18 @@
 // policy is named as such so the user knows to ask an administrator; every
 // other failure stays generic. The upstream message is never echoed: a policy
 // block's body carries tenant and environment ids.
+//
+// It is also the one reader of the failures only the On this computer route gives (spec #94, "Failure reading"): a thrown
+// error carrying one of the route's codes reads as one of seven kinds, each with its own sentence, and a Graph error no
+// handler maps reads by its status class. Under CMR (Microsoft 365) no failure carries those codes, so every failure
+// there reads as before.
 import { CONNECTOR_POLICY_STATUS } from "./connector-policy-monitor";
+import { productName } from "@/lib/skin";
 
 const CONNECTOR_POLICY_MARKER =
   "data loss prevention (dlp) or advanced connector policies";
 
-function field(error: object, key: "status" | "message" | "cause"): unknown {
+function field(error: object, key: "status" | "code" | "message" | "cause"): unknown {
   return key in error ? (error as Record<string, unknown>)[key] : undefined;
 }
 
@@ -25,11 +31,94 @@ export function isConnectorPolicyBlock(error: unknown, depth = 0): boolean {
   return isConnectorPolicyBlock(field(error, "cause"), depth + 1);
 }
 
+/** The route's failure kinds: what a Manager is told, whatever the call (the program's wire codes map to them below). */
+export type RouteFailure = "microsoft365Only" | "stopped" | "signIn" | "network" | "tooLarge" | "notHere" | "notApproved";
+
+const KIND_OF_CODE: Record<string, RouteFailure> = {
+  microsoft365Only: "microsoft365Only",
+  programStopped: "stopped",
+  sessionEnded: "stopped",
+  signInRequired: "signIn",
+  networkUnreachable: "network",
+  attachmentTooLarge: "tooLarge",
+  notOnThisComputerYet: "notHere",
+  unknownOperation: "notHere",
+  unsupportedQuery: "notHere",
+  badParameter: "notHere",
+  notApproved: "notApproved",
+};
+/** The code of a Graph error no handler maps: it keeps the status, which the sentences read by class. */
+const GRAPH_CODE = "graphError";
+
+/** The first error in this one's cause chain (itself first, three causes down at most) whose code is a route code, or null: a CMR failure has none. */
+function routeError(error: unknown, depth = 0): { code: string; error: object } | null {
+  if (!error || typeof error !== "object" || depth > 3) return null;
+  const code = field(error, "code");
+  if (typeof code === "string" && (code === GRAPH_CODE || Object.hasOwn(KIND_OF_CODE, code))) return { code, error };
+  return routeError(field(error, "cause"), depth + 1);
+}
+
+/** Which of the route's kinds this failure is, read from its code and never from a status; null for every other failure. */
+export function routeFailure(error: unknown): RouteFailure | null {
+  const found = routeError(error);
+  return found && Object.hasOwn(KIND_OF_CODE, found.code) ? KIND_OF_CODE[found.code]! : null;
+}
+
+/** The one sentence for each route kind; the route's own words live only here. Each shows the Skin's product name where the Dungeon Skin shows Mordecai. */
+export function routeFailureMessage(kind: RouteFailure): string {
+  const product = productName();
+  switch (kind) {
+    case "microsoft365Only":
+      return `This works only in ${product} for Microsoft 365, not on this computer.`;
+    case "stopped":
+      // wording-ok: the name of the icon the installer creates, the same in every Skin
+      return `${product} stopped on this computer. Start it again with the Mordecai icon.`;
+    case "signIn":
+      return "Your Microsoft 365 sign-in has ended. Sign in again in the window that opened.";
+    case "network":
+      return "Can't reach Microsoft 365 from this computer. Check your connection or proxy.";
+    case "tooLarge":
+      return "The PDF is too big to email from this computer. Download it and send it yourself.";
+    case "notHere":
+      return `This doesn't work on this computer yet. It works in ${product} for Microsoft 365.`;
+    case "notApproved":
+      return `Your organization hasn't approved ${product} to read your Microsoft 365 data. Ask an administrator for the approval, then sign in again.`;
+  }
+}
+
+/**
+ * The sentence for a Graph error no handler maps, by the class of its status, or null when the failure is worth repeating (a timeout,
+ * throttling or a server failure: the generic sentence says to try again) or the status is no HTTP failure. Never Graph's own text,
+ * and only 404 says "not found".
+ */
+function graphStatusMessage(status: number): string | null {
+  if (!Number.isInteger(status) || status < 400 || status > 599) return null;
+  if (status === 408 || status === 429 || status >= 500) return null;
+  switch (status) {
+    case 401:
+      return "Microsoft 365 turned down your sign-in for this request. Sign in again, then try again.";
+    case 403:
+      return "Microsoft 365 refused this request. Ask the owner of what you asked for to share it with you.";
+    case 404:
+      return "That was not found in Microsoft 365. It may have been moved or deleted.";
+    case 409:
+    case 412:
+      return "That changed in Microsoft 365 while you were working. Reload, then try again.";
+    default:
+      return "Microsoft 365 didn't accept this request. Trying again won't change that.";
+  }
+}
+
 export function connectorErrorMessage(error: unknown, connector: string): string {
+  const kind = routeFailure(error);
+  if (kind) return routeFailureMessage(kind);
   if (isConnectorPolicyBlock(error)) {
     return `${connector} is blocked by your organization's data policy for this environment. Ask an administrator to allow the ${connector} connector, then reload the app.`;
   }
-  return `Couldn't load data from ${connector}. Try again.`;
+  const graph = routeError(error);
+  const status = graph ? field(graph.error, "status") : undefined;
+  const byClass = typeof status === "number" ? graphStatusMessage(status) : null;
+  return byClass ?? `Couldn't load data from ${connector}. Try again.`;
 }
 
 /**
