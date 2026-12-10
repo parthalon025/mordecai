@@ -645,16 +645,34 @@ export async function startHarness() {
   return { browser, port, close: async () => { await browser.close(); server.close(); await app.stop(); } };
 }
 
+/** A step's name in a run on `skin`: a run on any but the start Skin names each step "<step> (<Skin name>)". */
+const stepName = (name, skin) => (skin === START_SKIN.id ? name : `${name} (${SKINS.find((s) => s.id === skin)?.name ?? skin})`);
+/** What a run gives a spec's `steps()` that is a value, not a browser helper. */
+const runValues = (skin) => ({ skin, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay });
+
 /**
- * Per-spec run: its own results, console errors and browser contexts, so specs can run in parallel.
- * Returns what a spec's `steps()` receives. `only` = "a|b" step-name filter.
+ * The names a run of a spec's `steps` on `skin` gives its steps, in order, exactly as a full run names them (names built
+ * from constants or in loops, and the Skin's name). It calls `steps` with a `step` that only records the name: no step
+ * body runs, and any browser helper called outside a step throws, so nothing opens a browser or needs a dev server.
  */
+export async function stepNames(steps, skin = START_SKIN.id) {
+  const names = [];
+  const values = { ...runValues(skin), step: async (name) => { names.push(stepName(name, skin)); } };
+  const noBrowser = (key) => () => { throw new Error(`${key}() outside a step: step names are learned without a browser`); };
+  await steps(new Proxy(values, { get: (v, key) => (key in v ? v[key] : noBrowser(String(key))) }));
+  return names;
+}
+
 /**
- * One spec's run. `skin` is the id of the Skin the app starts on (the registry's start Skin, or another seeded in
- * the settings file): a spec that exports `skins` runs once per Skin, and a run on any but the start Skin names
- * each step "<step> (<Skin name>)".
+ * One spec's run: its own results, console errors and browser contexts, so specs can run in parallel. Returns what
+ * a spec's `steps()` receives as `api`. `pick` lists the steps to run, by the names `stepNames` gives (a run knows
+ * them before it starts, so a step's setup can run with it); every other step is left out, and `unreached()` lists
+ * the picked steps the run never came to. With no `pick`, every step runs. `skin` is the id of the Skin the app
+ * starts on (the registry's start Skin, or another seeded in the settings file): a spec that exports `skins` runs
+ * once per Skin.
  */
-export function createRun(h, spec, only = "", skin = START_SKIN.id) {
+export function createRun(h, spec, pick = null, skin = START_SKIN.id) {
+  const picked = pick && new Set(pick), reached = new Set();
   const results = [], consoleErrors = [], contexts = [];
   let current = "";
   function check(cond, what) {
@@ -736,8 +754,9 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
     return { ctx, page, app, github };
   }
   async function step(name, fn) {
-    if (skin !== START_SKIN.id) name = `${name} (${SKINS.find((s) => s.id === skin)?.name ?? skin})`;
-    if (only && !only.split("|").some((o) => name.toLowerCase().includes(o.toLowerCase()))) return;
+    name = stepName(name, skin);
+    if (picked && !picked.has(name)) return;
+    reached.add(name);
     current = name;
     const t = Date.now();
     try {
@@ -753,5 +772,6 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
   const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
   // errorsIn(step): the console errors the browser logged while that step ran, without the step-name prefix.
   const errorsIn = (name) => consoleErrors.filter((e) => e.startsWith(`[${name}] `)).map((e) => e.slice(name.length + 3));
-  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
+  const unreached = () => (pick ? pick.filter((name) => !reached.has(name)) : []);
+  return { results, consoleErrors, closeAll, unreached, api: { ...runValues(skin), step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn } };
 }
