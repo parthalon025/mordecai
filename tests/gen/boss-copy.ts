@@ -9,6 +9,7 @@ import { fill } from "@/lib/skin";
 import { DATA_FILES, ENCOUNTER_TABS, FEATURES, TACTICS_TABS } from "@/lib/features";
 import { newSession, goTo, revealNow, startCounter, chooseApproach, startMerge, windowFor, revealFor } from "@/lib/boss-session";
 import { STARTER_ROOMS } from "@/lib/boss-content";
+import { EXAMPLE_RAID_TITLE } from "@/lib/raid-store";
 import { discussionPrompts } from "@/components/boss/reveal";
 import { reveal } from "@/lib/boss-engine";
 import { bossWeekItems, bossMoves, calledUponLines, guidingImpact } from "@/lib/boss-integrations";
@@ -180,6 +181,8 @@ ok(
   `1.15.0 items lead to the Raids tab (got ${v1150?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
 );
 ok(!!v1150 && /one click/i.test(v1150.items[1]!.text) && /never adds a second/.test(v1150.items[1]!.text) && /check and lock it in the Room library/.test(v1150.items[1]!.text), "1.15.0 says the example takes one click, never adds a second copy, and when to check and lock it");
+// The note names the example by the title the app reads from its copy (raid-example.json), so a retitle shows here.
+ok(!!v1150 && v1150.items[1]!.text.includes(`"${EXAMPLE_RAID_TITLE}"`), `1.15.0 names the example by its title, "${EXAMPLE_RAID_TITLE}"`);
 ok(!!v1150 && !v1150.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.15.0 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).

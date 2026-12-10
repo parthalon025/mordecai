@@ -30,13 +30,13 @@ export function clockFor(s: Session, status: SessionStatus): number {
 export const DEFAULT_SESSION_SETTINGS: Readonly<Session["settings"]> = { wantToLead: true, approachRound: true, managerVotes: false, excludeManager: true };
 
 /** Who plays a Session set up now: the Guild in view, else the whole Party (every Crawler in the roster). */
-export function whoPlays(guild: { key: string; name: string; members: string[] } | undefined, party: string[]): Session["group"] {
+export function whoPlays(guild: Session["group"] | undefined, party: string[]): Session["group"] {
   return guild ? { key: guild.key, name: guild.name, members: guild.members } : { key: "", name: labelWord("party"), members: party };
 }
 
 export interface NewSessionInput {
   room: Room;
-  group: { key: string; name: string; members: string[] };
+  group: Session["group"];
   settings: Session["settings"];
   cursor: number;
   sessionCount: number;

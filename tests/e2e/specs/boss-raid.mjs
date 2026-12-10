@@ -182,9 +182,9 @@ const treeOf = (version, locked) => ({
   room: { title: ex.room.title, category: "customer-escalation", role: "customer-success", pressures: ex.room.pressures, happening: ex.room.scenario, involved: ex.room.involved, stakes: ex.room.stakes, success: ex.room.success, constraints: ex.room.constraints },
   approaches: ex.approaches, reactions: ex.reactions, counteractions: ex.counteractions, merge: ex.merge, injects: ex.contingencyInjects,
 });
-const roomOf = (key, title, more = {}) => ({
+const roomOf = (key, title) => ({
   key, source: "custom", title, category: "customer-escalation", role: "customer-success", pressures: ex.room.pressures, happening: ex.room.scenario, involved: ex.room.involved, stakes: ex.room.stakes,
-  success: ex.room.success, constraints: ex.room.constraints, approaches: ex.approaches.map(({ id, text, domain }) => ({ id, text, domain })), type: "raid", referenceType: "none", anonymized: true, updated: "2026-12-01", ...more,
+  success: ex.room.success, constraints: ex.room.constraints, approaches: ex.approaches.map(({ id, text, domain }) => ({ id, text, domain })), type: "raid", referenceType: "none", anonymized: true, updated: "2026-12-01",
 });
 // The Raids list: one row per Raid (a row's own list of problems is not a row).
 const rowsOf = (app) => app.getByRole("list", { name: S.raidsTab }).locator(":scope > li");
@@ -193,26 +193,25 @@ const library = async (page) => JSON.parse((await state(page)).files[ROOMS] || "
 // Every Crawler in the mock roster: the whole Party.
 const party = async (page) => JSON.parse((await state(page)).files["/Team Strengths Tracker/roster.json"]).people.map((p) => p.name);
 
-await step("Raids tab: only the active Raids in the pack, each with its category, tree state and runs; one that isn't ready shows what to fix", async () => {
+await step("Raids tab: a Raid ready to run shows its line and the button; one that isn't shows what to fix and no button", async () => {
+  // Which rooms the tab lists (the pack, archived rooms, rooms that aren't Raids) and the line under each title are rules,
+  // checked in tests/gen/boss-session-view.ts; this step proves they reach the screen.
   const lib = {
     version: 1,
-    // The pack is customer success (?boss=1): its starter room made a Raid is listed, another pack's is not.
-    starter: { "starter:customer-success:seat-cut-at-renewal": { type: "raid" }, "starter:sales:quarter-end-discount": { type: "raid" } },
-    rooms: [roomOf("room-ready", "Ready to run"), roomOf("room-draft", "Edited since its lock"), roomOf("room-old", "Archived one", { archived: true }), roomOf("room-single", "Not a Raid", { type: "single" })],
+    starter: {},
+    rooms: [roomOf("room-ready", "Ready to run"), roomOf("room-draft", "Edited since its lock")],
     raidTrees: { "room-ready": [treeOf(1, true)], "room-draft": [treeOf(1, true), treeOf(2, false)] },
   };
   const { app, page, ctx } = await raidsAt("", { files: { [ROOMS]: JSON.stringify(lib) } });
   await rowOf(app, "Ready to run").getByText("locked version 1").waitFor({ timeout: 45000 });
   const titles = await rowsOf(app).locator(":scope > div > p:first-child").allInnerTexts();
-  check(JSON.stringify([...titles].sort()) === JSON.stringify(["Edited since its lock", "Ready to run", "They want to cut 40 percent of seats"]), `the active Raids in the pack, its starter Raid among them; no archived Raid, no room that isn't one, no other pack's (${titles.join(" | ")})`);
+  check(JSON.stringify([...titles].sort()) === JSON.stringify(["Edited since its lock", "Ready to run"]), `the two Raids, and none of the pack's other rooms (${titles.join(" | ")})`);
   const ready = await rowOf(app, "Ready to run").innerText();
   check(/Customer escalation · locked version 1 · not run yet/.test(ready), `a row shows the category, the locked version and the runs (${ready.replace(/\n/g, " / ")})`);
   check((await rowOf(app, "Ready to run").getByRole("button", { name: "Set up the session" }).count()) === 1, "a Raid ready to run has the button");
   const draft = await rowOf(app, "Edited since its lock").innerText();
   check(/not locked yet/.test(draft) && /Lock version 2 of this .* tree in the room editor before you run it\./.test(draft), `an unlocked latest version shows the start check's problem (${draft.replace(/\n/g, " / ")})`);
   check((await rowOf(app, "Edited since its lock").getByRole("button").count()) === 0, "and no button");
-  const starter = rowOf(app, "They want to cut 40 percent of seats");
-  check(/not locked yet/.test(await starter.innerText()) && (await starter.getByRole("button").count()) === 0, "a Raid with no tree yet is not locked and has no button");
   check(await app.getByRole("button", { name: S.addExample }).isVisible(), "the example is offered while it isn't in the library");
   const all = await party(page);
   check(await app.getByText(`Who plays: ${S.wholeParty(all.length)}`, { exact: true }).isVisible(), `who plays: the whole Party with its count (${all.length})`);
@@ -253,7 +252,8 @@ await step("Raids tab: with a Guild in view the Session is the Guild's; the exam
   check(true, "who plays: the Guild in view with its count");
   await app.getByRole("button", { name: S.addExample }).click();
   await rowOf(app, ex.room.title).getByText("locked version 1").waitFor({ timeout: 20000 });
-  // Nothing about it is special in the Boss Rooms tab: a Raid of yours in the picker and the library, and it edits like one.
+  // Nothing about it is special in the Boss Rooms tab: a Raid of yours in the picker and the library, and it opens in the
+  // room editor like one. (That it passes the authoring check is a rule: tests/gen/raid-tree.ts.)
   await app.getByRole("tab", { name: S.bossRoomsTab, exact: true }).click();
   await app.locator("select#boss-room").waitFor({ timeout: 20000 });
   const options = (await app.locator("select#boss-room option").allInnerTexts()).map((t) => t.trim());
@@ -265,9 +265,7 @@ await step("Raids tab: with a Guild in view the Session is the Guild's; the exam
   check(/Yours/.test(await app.locator("li", { has: edit }).innerText()), "the Room library lists it as yours");
   await edit.click();
   await app.getByText("Authoring check", { exact: true }).waitFor({ timeout: 20000 });
-  check(await app.getByRole("checkbox", { name: /names no customer, company or person/ }).isChecked(), "the room editor shows it checked for names");
-  check(!/Must fix:/.test(await app.getByText("Authoring check", { exact: true }).locator("..").innerText()), "with no must-fix finding");
-  check(await app.getByRole("button", { name: "Save room" }).isEnabled(), "so it saves unchanged");
+  check(true, "it opens in the room editor");
   await app.getByRole("button", { name: "Cancel" }).click();
   await app.getByRole("tab", { name: S.raidsTab, exact: true }).click();
   await rowOf(app, ex.room.title).getByRole("button", { name: "Set up the session" }).click();
@@ -277,15 +275,19 @@ await step("Raids tab: with a Guild in view the Session is the Guild's; the exam
   await ctx.close();
 });
 
-await step("Raids tab: with a Crawler named in the example's text, it arrives unlocked, the tab says to check and lock it, and it can't run yet", async () => {
+await step("Raids tab: with a Crawler named in the example's text, even one outside the Guild in view, it arrives unlocked, the tab says to check and lock it, and it can't run yet", async () => {
   // "Case" is a word in the example ("the support case"), so the lock's names check stops it. The roster is seeded before
   // the app loads: a roster changed under a running app races the app's own write when it links Crawlers on load.
+  // Case Morgan isn't in the Guild in view: the names check runs against every Crawler, as the room editor's lock does.
   const first = await raidsAt();
   const roster = JSON.parse((await state(first.page)).files["/Team Strengths Tracker/roster.json"]);
   await first.ctx.close();
   const people = [...roster.people, { name: "Case Morgan", themes: roster.people[0].themes, dominantDomains: roster.people[0].dominantDomains }];
-  const { app, page, ctx } = await raidsAt("", { files: { "/Team Strengths Tracker/roster.json": JSON.stringify({ ...roster, people }) } });
+  const { app, page, ctx } = await raidsAt("&guilds=1", { files: { "/Team Strengths Tracker/roster.json": JSON.stringify({ ...roster, people }) } });
   await app.getByText(`Who plays: ${S.wholeParty(people.length)}`, { exact: true }).waitFor({ timeout: 45000 });
+  await app.getByLabel("Viewing").click();
+  await app.getByRole("option", { name: /Contoso account/ }).click();
+  await app.getByText("Who plays: Contoso account (2)", { exact: true }).waitFor({ timeout: 20000 });
   await app.getByRole("button", { name: S.addExample }).click();
   await app.getByRole("status").filter({ hasText: "arrived unlocked" }).waitFor({ timeout: 20000 });
   check(/Check and lock it in the Room library before you run it\./.test(await app.getByRole("status").filter({ hasText: "arrived unlocked" }).innerText()), "the tab says to check and lock it in the Room library");

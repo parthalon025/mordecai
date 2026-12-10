@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
+import { ROSTER_KEY, useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
+import { fetchRoster } from "@/lib/roster";
 import { useCrawlerResolutions, useMe } from "@/hooks/use-directory";
 import { useScope } from "@/hooks/use-guilds";
 import { deleteWhyText, EMPTY_BOSS, fetchRoomsFile, fetchSessions, fetchTotals, library, saveRoom, saveSession, thresholdsOf, type BossSettings } from "@/lib/boss-store";
@@ -121,10 +122,14 @@ export function useBossChanges() {
       void qc.invalidateQueries({ queryKey: TOTALS_KEY });
     },
   });
-  /** Adds the example Raid against every Crawler's name; the room and its tree arrive together (raid-store). */
+  /**
+   * Adds the example Raid; the room and its tree arrive together (raid-store). Its names check runs against every Crawler
+   * in the roster, read here rather than passed in, so a Guild in view or a roster still loading can never narrow it
+   * (ADR 0019: the lock can't be skipped).
+   */
   const example = useMutation({
     scope: { id: "boss-rooms" },
-    mutationFn: (names: string[]) => addExampleRaid(names),
+    mutationFn: async () => addExampleRaid((await qc.ensureQueryData({ queryKey: ROSTER_KEY, queryFn: fetchRoster })).people.map((p) => p.name)),
     onError: fail,
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ROOMS_KEY });

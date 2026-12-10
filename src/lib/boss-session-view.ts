@@ -71,12 +71,27 @@ export function raidState(s: Session, sessions: Session[]): RaidState {
   };
 }
 
-/** Panel votes so far ("2 panel votes"). */
 /** Who a Session ran for: a Guild's name, or the whole Party in the Skin's word (whatever word was saved). */
 export const groupName = (g: Session["group"]) => (g.key ? g.name : labelWord("party"));
 /** Who will play, before a Session is set up: "Contoso account (2)", "the whole party (8)". */
 export const whoPlaysLine = (g: Session["group"]) => (g.key ? `${g.name} (${g.members.length})` : `the whole ${midWord("party")} (${g.members.length})`);
 
+/** The Sessions played on a room. */
+export const runsOf = (sessions: Session[], roomKey: string) => sessions.filter((s) => s.roomKey === roomKey);
+
+/**
+ * A Raids tab row's line under its title: the room's work category, its tree state and its runs, as in
+ * "Customer escalation · locked version 2 · run 3×". The tree state is the latest tree version's: "locked version n",
+ * or "not locked yet" (also for a Raid with no tree yet). `history` is undefined while the versions load; `failed`
+ * when they couldn't be read.
+ */
+export function raidRowLine(room: Pick<Room, "category">, history: RaidTree[] | undefined, failed: boolean, runs: number): string {
+  const latest = history?.at(-1);
+  const tree = failed ? `the ${midWord("raid")} tree could not be read` : !history ? `checking the ${midWord("raid")} tree…` : latest?.locked ? `locked version ${latest.version}` : "not locked yet";
+  return `${CATEGORY_LABEL[room.category]} · ${tree} · ${runs ? `run ${runs}×` : "not run yet"}`;
+}
+
+/** Panel votes so far ("2 panel votes"). */
 export const panelVotes = (s: Session) => s.loadouts.filter((l) => l.flags.panel).length;
 export const panelVotesText = (n: number) => plural(n, "panel vote");
 

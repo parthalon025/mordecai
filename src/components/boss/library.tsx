@@ -16,6 +16,7 @@ import { useAppStore } from "@/lib/store";
 import { CATEGORY_IDS, CATEGORY_LABEL, PRESSURE_LABEL, ROLE_IDS, ROLE_LABEL } from "@/lib/boss-content";
 import { checkRoom, packPressures, PRESSURES, wordCount } from "@/lib/boss-engine";
 import { inPack, newId } from "@/lib/boss-store";
+import { runsOf } from "@/lib/boss-session-view";
 import { localToday } from "@/lib/day";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { type ApproachId, type Pressure, type Room } from "@/lib/boss-types";
@@ -190,7 +191,7 @@ export function RoomLibrary() {
   const pack = useMemo(() => inPack(rooms, boss.role), [rooms, boss.role]);
   const visible = pack.filter((r) => !!r.archived === showArchived);
   const cover = packPressures(pack);
-  const runs = (key: string) => (sessions.data ?? []).filter((s) => s.roomKey === key);
+  const runs = (key: string) => runsOf(sessions.data ?? [], key);
   return (
     <Disclosure
       id="boss-library"

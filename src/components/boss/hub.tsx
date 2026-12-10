@@ -45,6 +45,16 @@ const STATUS_LABEL: Record<Session["status"], string> = fromSkin(() => ({
 /** The development-only note, naming Boss Rooms in the Skin's words. */
 export const notForReview = () => `${labelWord("bossRoom", true)} is a development tool. Its data is not for performance reviews, hiring, promotion or pay.`;
 
+/** "Who plays: …" before a Session is set up; the Sessions form and the Raids tab both show it. */
+export function WhoPlays({ group }: { group: Session["group"] }) {
+  return (
+    <p>
+      <span className="font-medium">Who plays: </span>
+      {whoPlaysLine(group)}
+    </p>
+  );
+}
+
 function StartSession() {
   const { rooms } = useBossRooms();
   const { boss, source } = useBossSettings();
@@ -91,10 +101,7 @@ function StartSession() {
           {boss.role && <p className="text-xs text-muted-foreground">Showing the {ROLE_LABEL[boss.role]} pack and your own rooms.</p>}
         </div>
         <div className="space-y-2 text-sm">
-          <p>
-            <span className="font-medium">Who plays: </span>
-            {whoPlaysLine(group)}
-          </p>
+          <WhoPlays group={group} />
           {guild && (
             <label className="flex items-center gap-2">
               <Switch checked={wholeParty} onCheckedChange={setWholeParty} aria-label={`Run it for the whole ${midWord("party")} instead`} />

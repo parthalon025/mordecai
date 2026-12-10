@@ -59,6 +59,11 @@ export function inPack<R extends Pick<Room, "role" | "source">>(rooms: R[], role
   return role ? rooms.filter((r) => r.role === role || r.source !== "starter") : rooms;
 }
 
+/** What the Raids tab lists: the Raids in the chosen pack (`inPack`) that aren't archived. */
+export function raidsInPack<R extends Pick<Room, "role" | "source" | "type" | "archived">>(rooms: R[], role: RoleId | ""): R[] {
+  return inPack(rooms, role).filter((r) => r.type === "raid" && !r.archived);
+}
+
 /** The library: starter rooms (with the manager's overlays) plus their own rooms. */
 export function library(file: RoomsFile): Room[] {
   const starters = STARTER_ROOMS.map((r) => ({ ...r, ...(file.starter[r.key] ?? {}) }));

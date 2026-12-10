@@ -53,7 +53,7 @@ function EncountersView({ roster }: { roster: Roster }) {
             <BossRoomsTab />
           </TabsContent>
           <TabsContent value="raids">
-            <RaidsTab />
+            <RaidsTab people={roster.people} />
           </TabsContent>
           <TabsContent value="meeting">
             <MeetingTab people={roster.people} />
