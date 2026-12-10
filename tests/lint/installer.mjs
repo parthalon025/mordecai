@@ -499,6 +499,9 @@ function lint() {
     // the refusal of a command the tool doesn't know, as the contract snapshot recorded it from the pinned tool (NO_COLOR),
     // and as the installers get it (FORCE_COLOR: each line a red print): its first line, never the session line
     ...(contract ? [contract.probe.stderr, contract.probe.stderr.trimEnd().split("\n").map(red).join("")].map((text) => [text, contract.probe.stderr.split("\n")[0]]) : []),
+    // cmd.exe couldn't find the tool to start: Windows' words, never "Microsoft said"
+    ["'C:\\Users\\x\\.mordecai-setup\\node_modules\\.bin\\ms.cmd' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", ""],
+    ["The system cannot find the path specified.\r\n", ""],
     // no colour and no error named: the last line that isn't a session line
     ["Something went wrong (fake).\nSession ID: 0f8e3c2a\n", "Something went wrong (fake)."],
     // colour codes, control characters and a spinner's carriage returns out; at most 300 characters on one line
@@ -515,20 +518,35 @@ function lint() {
     const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
     if (!ok) failures.push(`self-test: setup-check.mjs error-line gave exit ${run.status} and ${JSON.stringify(run.stdout)} for: ${JSON.stringify(text)}`);
   }
+  // The relay the Windows installers run every setup tool call through: the program's error stream on this window as it comes
+  // and whole in the file, its exit code ours; a program that can't start gives exit 1 and the file its error.
+  if (process.platform === "win32") {
+    const errors = path.join(os.tmpdir(), `mordecai-tee-errors-${process.pid}.txt`);
+    const tee = (...program) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "tee-errors", errors, ...program], { encoding: "utf8" });
+    try {
+      const run = tee(process.execPath, "-e", "console.log('out');console.error('\\x1b[31mred line\\x1b[39m');process.exit(3)");
+      if (run.status !== 3 || !/out/.test(run.stdout) || !/^red line\r?\n$/.test(run.stderr) || !fs.readFileSync(errors, "utf8").includes("red line")) {
+        failures.push(`self-test: setup-check.mjs tee-errors gave exit ${run.status}, standard output ${JSON.stringify(run.stdout)}, error stream ${JSON.stringify(run.stderr)}, file ${JSON.stringify(fs.readFileSync(errors, "utf8"))}`);
+      }
+      const missing = tee(path.join(os.tmpdir(), "mordecai-no-such-tool", "ms.cmd"), "--version");
+      if (missing.status !== 1 || !fs.readFileSync(errors, "utf8").trim()) failures.push(`self-test: setup-check.mjs tee-errors on a tool that isn't there gave exit ${missing.status}`);
+    } finally {
+      fs.rmSync(errors, { force: true });
+    }
+  }
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-installer-lint-"));
   try {
-    // Whether gestalt.config.json names an agent (the installers say what is still missing from it). The same cases are
-    // run through the app's own reader in tests/gen/gestalt.ts, so the two can't drift apart.
+    // Whether gestalt.config.json names an agent (the installers say what is still missing from it): the cases that depend on
+    // reading the file. What a schema name may look like is one table in tests/gen/gestalt.ts, which runs this same command
+    // (setup-check.mjs gestalt) and the app's own reader on every row and requires them to agree, edge lengths and characters
+    // included.
     const gestaltApp = path.join(fixture, "gestalt-app");
     fs.mkdirSync(gestaltApp, { recursive: true });
     {
       const GESTALT_FILE_TESTS = [
-        [undefined, false], // no file: a copy set up before 1.13.2
+        [undefined, false], // no file: a copy set up with 1.13.2 or earlier
         ['{"schema":"","environmentId":"","copilotUrl":""}', false], // the file a copy ships with
         ['{"schema":"Default_Gestalt_1a2b3c"}', true],
-        ['{"schema":"  Default_Gestalt_1a2b3c "}', true],
-        ['{"schema":"has space"}', false],
-        ['{"schema":42}', false],
         ["[]", false],
         ["{not json", false],
       ];
@@ -829,18 +847,80 @@ function lint() {
 
   // ---- Seventh rule: a failed save stops the install, and the agent tooling stays out of the release ----
 
-  // Each installer saves to Git in one place (Save-ToGit, commitAll, save_to_git), which tests the exit code of git add and
-  // git commit and stops with "Couldn't save your copy". A second, unchecked git add would let a lock file or a full disk
-  // fall through to the upload, which then blames Microsoft (tests/installer: git-add-fails).
-  for (const [rel, add, saved] of [
-    ["scripts/install/install-windows.ps1", /&\s+git add\b/g, /Couldn't save your copy/],
-    ["scripts/install/install-windows.mjs", /git\(\["add"/g, /Couldn't save your copy/],
-    ["scripts/install/install-mac.sh", /^\s*(?!#).*\bgit add\b/gm, /Couldn't save your copy/],
-  ]) {
-    const text = fs.readFileSync(path.join(APP, rel), "utf8");
-    if ((text.match(add) ?? []).length !== 1 || !saved.test(text)) {
-      failures.push(`${rel}: git add must run once, inside the save helper that stops with "Couldn't save your copy" when it or git commit fails.`);
+  // Each installer saves to Git in one place (Save-ToGit, commitAll, save_to_git): the one git add, in any spelling, with the
+  // exit code of git add and git commit tested there, a stop that says "Couldn't save your copy" and names the line Git
+  // started with error: or fatal: (a warning can come before it). A second, unchecked git add anywhere else would let a lock
+  // file or a full disk fall through to the upload, which then blames Microsoft (tests/installer: git-add-fails). The three
+  // installers also turn Git's commit signing off for their own process, so a computer that signs every commit with no signer
+  // that works here doesn't stop setup, or the setup tool's own commit, at a save.
+  const SAVE_HELPERS = {
+    ps: { body: /^function Save-ToGit\b/, add: /(^|[\s;&(|])git(\.exe)?\s+add\b/, exit: /\$LASTEXITCODE/, said: /\^\(error\|fatal\):/, unsigned: /GIT_CONFIG_KEY_[\s\S]*commit\.gpgsign[\s\S]*GIT_CONFIG_VALUE_/ },
+    js: { body: /^function commitAll\(/, add: /\bgit\b[^\n]*["']add["']/, exit: /\.ok\b/, said: /\^\(error\|fatal\):/, unsigned: /GIT_CONFIG_KEY_[\s\S]*commit\.gpgsign[\s\S]*GIT_CONFIG_VALUE_/ },
+    sh: { body: /^save_to_git\(\) \{$/, add: /\bgit\s+add\b/, exit: /\bif\b/, said: /\^\(error\|fatal\):/, unsigned: /GIT_CONFIG_KEY_[\s\S]*commit\.gpgsign[\s\S]*GIT_CONFIG_VALUE_|GIT_CONFIG_KEY_\$[\s\S]*commit\.gpgsign/ },
+  };
+  /** The problems with how one installer's text saves to Git (rel names it in the messages). */
+  function saveProblems(rel, lang, text) {
+    const { body, add, exit, said, unsigned } = SAVE_HELPERS[lang];
+    const problems = [];
+    let inside = false;
+    let helper = "";
+    let outside = 0;
+    let within = 0;
+    text.split(/\r?\n/).forEach((line, index) => {
+      if (inside) {
+        helper += `${line}\n`;
+        if (/^\}/.test(line)) inside = false;
+        else if (!COMMENT[lang].test(line) && add.test(line)) within++;
+        return;
+      }
+      if (body.test(line)) {
+        inside = true;
+        helper = `${line}\n`;
+        return;
+      }
+      if (!COMMENT[lang].test(line) && add.test(line)) {
+        outside++;
+        problems.push(`${rel}: line ${index + 1} runs git add outside the save helper: ${line.trim()}`);
+      }
+    });
+    if (!helper) problems.push(`${rel}: the save helper (${body.source}) is missing.`);
+    else {
+      if (within !== 1) problems.push(`${rel}: the save helper must run git add once, not ${within} times.`);
+      if (!exit.test(helper) || !/Couldn't save your copy/.test(helper)) problems.push(`${rel}: the save helper must test the exit code of git add and git commit and stop with "Couldn't save your copy".`);
+      if (!said.test(helper)) problems.push(`${rel}: the save helper must quote the first line Git starts with error: or fatal:, not a warning that comes before it.`);
     }
+    if (outside === 0 && !unsigned.test(text)) problems.push(`${rel}: setup's own Git commits must be unsigned (GIT_CONFIG_KEY_n=commit.gpgsign, GIT_CONFIG_VALUE_n=false), so a computer that signs every commit doesn't stop setup at a save.`);
+    return problems;
+  }
+  {
+    const HELPER_OK = {
+      ps: "$env:GIT_CONFIG_KEY_0 = 'commit.gpgsign'\n$env:GIT_CONFIG_VALUE_0 = 'false'\nfunction Save-ToGit([string]$Message) {\n  $out = (& git add -A 2>&1)\n  if ($LASTEXITCODE -ne 0) {\n    $said = @($lines | Where-Object { $_ -match '^(error|fatal):' })[0]\n    Stop-Setup \"Couldn't save your copy.\"\n  }\n}\nSave-ToGit 'x'\n",
+      js: 'env.GIT_CONFIG_KEY_0 = "commit.gpgsign";\nenv.GIT_CONFIG_VALUE_0 = "false";\nfunction commitAll(message) {\n  const result = git(["add", "-A"], "capture");\n  if (!result.ok) {\n    const said = lines.find((line) => /^(error|fatal):/.test(line));\n    stopSetup("Couldn\'t save your copy.");\n  }\n}\ncommitAll("x");\n',
+      sh: 'export "GIT_CONFIG_KEY_$N=commit.gpgsign" "GIT_CONFIG_VALUE_$N=false"\nsave_to_git() {\n  if out="$(git add -A 2>&1)"; then :; fi\n  said="$(printf x | awk \'/^(error|fatal):/ { print; exit }\')"\n  stop "Couldn\'t save your copy."\n}\nsave_to_git "x"\n',
+    };
+    const BYPASSES = {
+      ps: ["git add -A", "& git add -A", "& git.exe add -A", "Start-Process git -ArgumentList 'x'; git  add ."],
+      js: ['git(["add", "-A"]);', 'run("git", ["add", "-A"]);', 'spawnSync("git", ["add", "."]);'],
+      sh: ["git add -A", "cd x && git add -A", "if git add .; then :; fi"],
+    };
+    for (const lang of ["ps", "js", "sh"]) {
+      const ok = saveProblems("fixture", lang, HELPER_OK[lang]);
+      if (ok.length) failures.push(`self-test: a checked save helper (${lang}) gave problems: ${ok.join(" | ")}`);
+      for (const bypass of BYPASSES[lang]) {
+        if (!saveProblems("fixture", lang, `${HELPER_OK[lang]}${bypass}\n`).length) failures.push(`self-test: an unchecked ${bypass} (${lang}) went unnoticed`);
+      }
+      if (!saveProblems("fixture", lang, HELPER_OK[lang].replace(/error\|fatal/, "x")).length) failures.push(`self-test: a save helper that quotes the first line, not the error line (${lang}), went unnoticed`);
+      if (!saveProblems("fixture", lang, HELPER_OK[lang].replace("Couldn't save your copy", "Done")).length) failures.push(`self-test: a save helper that never stops (${lang}) went unnoticed`);
+      if (!saveProblems("fixture", lang, HELPER_OK[lang].replace(/commit\.gpgsign/, "x")).length) failures.push(`self-test: installer commits that may be signed (${lang}) went unnoticed`);
+    }
+  }
+  for (const [rel, lang] of [["scripts/install/install-windows.ps1", "ps"], ["scripts/install/install-windows.mjs", "js"], ["scripts/install/install-mac.sh", "sh"]]) {
+    failures.push(...saveProblems(rel, lang, fs.readFileSync(path.join(APP, rel), "utf8")));
+  }
+  // With the lock handed over, a tool check that exits 1 (the unlocked install) is a check that failed to run, not a reason to
+  // install the tool's newest parts without the lock.
+  for (const [rel, re] of [["scripts/install/install-windows.ps1", /\$toolCheck -eq 1 -and \$CliLock\.Count/], ["scripts/install/install-mac.sh", /\[ "\$TOOL_CHECK" -ne 1 \] \|\| \[ -n "\$\{MORDECAI_CLI_PACKAGE:-\}" \]/]]) {
+    if (!re.test(fs.readFileSync(path.join(APP, rel), "utf8"))) failures.push(`${rel}: with the setup tool's lock handed over, a tool check that asks for the unlocked install must stop setup (the eighth rule).`);
   }
   // .claude holds the agent skills for working on this repository; the release zip (git archive) must not carry it.
   if (!/^\.claude\s+export-ignore\s*$/m.test(fs.readFileSync(path.join(APP, ".gitattributes"), "utf8"))) {
@@ -880,12 +960,12 @@ function lint() {
     if (read.problem) failures.push(`${rel}: ${read.problem} The installers install the tool from this lock (${pin}): regenerate it, as its package.json says.`);
     else failures.push(...lockAddressProblems(`${rel}/package-lock.json`, read.lock));
     for (const [file, lockDir, ci] of [
-      ["scripts/install/install-windows.ps1", /Join-Path \$PSScriptRoot 'cli'/, /& npm ci --prefix \$Tools\b/],
-      ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npm\(\["ci", "--prefix", tools\b/],
-      ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm ci --prefix "\$TOOLS"/],
+      ["scripts/install/install-windows.ps1", /Join-Path \$PSScriptRoot 'cli'/, /& npm ci --prefix \$Tools\b[^\n]*--ignore-scripts/],
+      ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npm\(\["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/],
+      ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
     ]) {
       const text = fs.readFileSync(path.join(APP, file), "utf8");
-      if (!lockDir.test(text) || !ci.test(text)) failures.push(`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix (the eighth rule).`);
+      if (!lockDir.test(text) || !ci.test(text)) failures.push(`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`);
     }
   }
 

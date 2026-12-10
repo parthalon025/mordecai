@@ -15,6 +15,13 @@ $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Pa
 $CliPackage = if ($env:MORDECAI_CLI_PACKAGE) { $env:MORDECAI_CLI_PACKAGE } else { '@microsoft/cmr-cli@1.1.0' }
 $SetupCheck = Join-Path $PSScriptRoot 'setup-check.mjs'
 $Ms = Join-Path $Tools 'node_modules\.bin\ms.cmd'
+# Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
+# at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
+$GitSettings = 0
+if ("$($env:GIT_CONFIG_COUNT)" -match '^\d+$') { $GitSettings = [int]$env:GIT_CONFIG_COUNT }
+Set-Item -Path "Env:GIT_CONFIG_KEY_$GitSettings" -Value 'commit.gpgsign'
+Set-Item -Path "Env:GIT_CONFIG_VALUE_$GitSettings" -Value 'false'
+$env:GIT_CONFIG_COUNT = "$($GitSettings + 1)"
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
 # The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
@@ -163,9 +170,10 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # Every call to Microsoft's setup tool goes through Invoke-Ms, each argument written out at the call site (a variable in double
 # quotes, so it is always one argument; tests/lint/installer.mjs checks every call against the contract). Standard input and
 # output stay on the black window, where the tool asks its questions and signs in, so call it as a statement of its own:
-# its output caught in a variable would take them away (only -Read does that, below). cmd runs the tool so that only its
-# error stream goes to ms-error.txt in the setup folder (PowerShell 5.1 can't send one stream of a program to a file);
-# that text is written to the black window after the call. When the call failed, $MsSaid is the line a stop adds after
+# its output caught in a variable would take them away (only -Read does that, below). Only its error stream is kept, in
+# ms-error.txt in the setup folder (PowerShell 5.1 can't send one stream of a program to a file): setup-check.mjs tee-errors
+# runs the tool and shows that stream on the black window as it comes, so a sign-in link printed while the call waits is seen
+# (-Read has cmd write it to the file, and shows it after the call). When the call failed, $MsSaid is the line a stop adds after
 # "Microsoft said:" (setup-check.mjs error-line), or '' when the tool said nothing a person can use. FORCE_COLOR=1 keeps
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
 # colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's.
@@ -175,7 +183,8 @@ function Invoke-Ms {
   param([switch]$Read)
   $words = @($Ms) + @($args) | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }
   # Handed to cmd in a variable, so PowerShell's own quoting never touches the arguments; cmd expands % only once.
-  $env:MORDECAI_MS_CALL = ($words -join ' ') + ' 2>"' + $MsErrors + '"'
+  if ($Read) { $env:MORDECAI_MS_CALL = ($words -join ' ') + ' 2>"' + $MsErrors + '"' }
+  else { $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" tee-errors "' + $MsErrors + '" ' + ($words -join ' ') }
   $color = $env:FORCE_COLOR
   $env:FORCE_COLOR = '1'
   try {
@@ -186,7 +195,7 @@ function Invoke-Ms {
   }
   $script:MsSaid = ''
   $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
-  if ($errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
+  if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
   if ($code -ne 0 -and $errors.Trim()) {
     # Through files, so the line keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
     $saidFile = [IO.Path]::GetTempFileName()
@@ -241,7 +250,10 @@ function Save-ToGit([string]$Message) {
   }
   if ($exit -ne 0) {
     Write-Host $out
-    $said = ($out -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 1)
+    # The line Git names the cause on starts with error: or fatal:; a warning (CRLF, say) can come before it.
+    $lines = @($out -split '\r?\n' | Where-Object { $_.Trim() })
+    $said = @($lines | Where-Object { $_ -match '^(error|fatal):' })[0]
+    if (-not $said) { $said = $lines[0] }
     $detail = if ($said) { " Git said: $($said.Trim())" } else { '' }
     Stop-Setup "Couldn't save your copy. Close any other program that has the Mordecai folder open.$detail"
   }
@@ -308,13 +320,16 @@ Write-Step "Getting Microsoft's setup tool"
 $CliLock = @(if (-not $env:MORDECAI_CLI_PACKAGE) { Join-Path $PSScriptRoot 'cli' })
 & node $SetupCheck tool $Tools $CliPackage @CliLock
 $toolCheck = $LASTEXITCODE
+# With the lock handed over, a tool that asks for the unlocked install (1) is a check that failed to run: stop, never install the
+# tool's newest parts without the lock.
+if ($toolCheck -eq 1 -and $CliLock.Count) { $toolCheck = 4 }
 if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $Tools. Close any other window that uses it, then double-click Install-Mordecai again." }
 if ($toolCheck -eq 1) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
   & npm install --prefix $Tools $CliPackage --no-fund --no-audit
   if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
 } elseif ($toolCheck -eq 3) {
-  & npm ci --prefix $Tools --no-fund --no-audit
+  & npm ci --prefix $Tools --no-fund --no-audit --ignore-scripts
   if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
 } elseif ($toolCheck -ne 0) {
   Stop-Setup -FreshStart ("This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\install\cli is missing or was changed. The black window says what is wrong.`r`n`r`n" +

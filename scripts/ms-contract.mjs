@@ -42,7 +42,7 @@ const normalize = (text) =>
 
 // The options in a help text's "Options:" section: { flags, long, alias, value } where value is true (takes a value),
 // "optional" (may take one) or false.
-function parseOptions(help) {
+export function parseOptions(help) {
   const options = [];
   for (const line of section(help, "Options")) {
     const m = /^ {2}(-[^\s,]+(?:, -[^\s,]+)?(?: (?:<[^>]+>|\[[^\]]+\]))?)(?: {2,}|$)/.exec(line);
@@ -59,7 +59,7 @@ function parseOptions(help) {
   return options;
 }
 // The names in a help text's "Types:" section ("data-source", "link create").
-const parseTypes = (help) => section(help, "Types").map((line) => /^ {2}(\S+(?: \S+)*?)(?: {2,}|$)/.exec(line)?.[1]).filter(Boolean);
+export const parseTypes = (help) => section(help, "Types").map((line) => /^ {2}(\S+(?: \S+)*?)(?: {2,}|$)/.exec(line)?.[1]).filter(Boolean);
 // The lines of one section, from its heading to the next blank line.
 function section(help, heading) {
   const lines = help.split("\n");
@@ -70,7 +70,7 @@ function section(help, heading) {
 }
 // Whether the usage line takes positional arguments after the command path (`ms app share <principal...>`). The tool itself
 // takes a command there ([command]), a group a type (<type>), and neither counts.
-function takesPositional(help, commandPath) {
+export function takesPositional(help, commandPath) {
   const usage = /^Usage: ms(.*)$/m.exec(help)?.[1] ?? "";
   const rest = usage.replace(` ${commandPath}`, "");
   return !/\[command\]/.test(rest) && !/<type>/.test(rest) && /<[^>]+>/.test(rest);

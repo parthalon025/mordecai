@@ -8,6 +8,11 @@
 #               policy-remotesigned: scripts run under that execution policy, as when Group Policy sets it (it outranks
 #               the installers' -ExecutionPolicy Bypass; policy-powershell.cs)
 #   Motw        $true: the unzipped release is marked as downloaded from the internet, as Explorer's Extract All marks it
+#   Release     a release tag (v1.13.2): this phase installs that release as published, from the repository's history: its own
+#               Get-Mordecai.cmd or Install-Mordecai.cmd and installers, with the fake ms package as MORDECAI_CLI_PACKAGE, as every
+#               install ran before the setup tool's lock existed. The later phases update it with this working tree's release.
+#               Check = 'released' skips the checks (the release itself isn't under test).
+#   ToolReplaced  $true: an update from such a release, whose setup folder isn't the lock's, replaces the tool, once, with npm ci.
 #   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
@@ -25,8 +30,8 @@
 #   MsCalls     regexes for ms calls this run must have made, matched against each call's arguments joined by spaces
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
-#   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up before 1.13.2
-#               lacks: the update brings in the release's empty one)
+#   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
+#               or earlier lacks: the update brings in the release's empty one)
 #   NoMsCalls   ms verbs this run must never have reached (['app deploy']: a stop before publishing), as the log names them
 # Every phase is also held to Test-MsConsole: signing in, registering and adding a connector ran with standard output on the
 # black window, where the real tool draws its prompts.
@@ -151,13 +156,7 @@ $OwnGestaltSettings = {
   param($Sandbox, $AppDir)
   [IO.File]::WriteAllText((Join-Path $AppDir 'gestalt.config.json'), "{`n  `"schema`": `"Default_Gestalt_harness`",`n  `"environmentId`": `"`",`n  `"copilotUrl`": `"`"`n}`n")
 }
-# A copy set up before 1.13.2 has no gestalt.config.json at all (the release added it). The updaters must bring the release's
-# in, and the build must not need the file to be there.
-$CopyBefore1_13_2 = {
-  param($Sandbox, $AppDir)
-  Remove-Item -LiteralPath (Join-Path $AppDir 'gestalt.config.json') -Force
-}
-# Sets up what an install from before 1.13.2 looks like: Copilot Studio connected, no remembered answer about Gestalt.
+# Sets up what an install from before 1.13.3 looks like: Copilot Studio connected, no remembered answer about Gestalt.
 $ForgetGestaltAnswer = {
   param($Sandbox, $AppDir)
   Remove-Item -LiteralPath (Join-Path $Sandbox.Setup 'gestalt') -Force
@@ -396,7 +395,7 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
       @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode + @('Next, Mordecai connects to Microsoft Copilot Studio\.'); NotSaw = @('connects to 1 Microsoft services') + $NoFirstInstallWords + $GestaltOffWords; Gestalt = 'added'; Check = 'update' })
   }
   'update-keeps-gestalt-ps' = @{
-    Description = 'A copy that already has the Copilot Studio connection (set up before 1.13.2, so no remembered answer), updated with no MORDECAI_GESTALT: the connection stays, nothing is added or removed.'
+    Description = 'A copy that already has the Copilot Studio connection (set up with 1.13.2 or earlier, so no remembered answer), updated with no MORDECAI_GESTALT: the connection stays, nothing is added or removed.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
       @{ Entry = 'package'; Before = $ForgetGestaltAnswer; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
@@ -420,19 +419,35 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
       @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw; Gestalt = 'remembered'; Check = 'update' })
   }
   'update-from-1.13.2' = @{
-    Description = 'A copy set up before 1.13.2 has no gestalt.config.json. Its Update icon and a newly downloaded Get-Mordecai.cmd (the two that run the newest updater) must bring the release''s empty file in and still build, for real: the app reads it at build time.'
+    Description = 'Release 1.13.2 as published (its installers, its Get-Mordecai.cmd, the setup tool installed unlocked, Copilot Studio connected, no gestalt.config.json), then the Update icon it left, which runs 1.13.2''s own Get-Mordecai.cmd against this working tree''s release: the setup tool is replaced once, from the lock, the release''s empty gestalt.config.json comes in, the connection stays, and the real build works without it.'
     Expect = 'green'
     RealBuild = $true
-    Phases = @(@{ Entry = 'get-mordecai'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; Before = $CopyBefore1_13_2; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' },
-      @{ Entry = 'get-mordecai'; Before = $CopyBefore1_13_2; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'get-mordecai'; Release = 'v1.13.2'; Check = 'released' },
+      @{ Entry = 'update-icon'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
   }
   'update-from-1.13.2-node' = @{
-    Description = 'update-from-1.13.2 where PowerShell is blocked (Get-Mordecai.cmd and install-windows.mjs).'
+    Description = 'update-from-1.13.2 where PowerShell is blocked (1.13.2''s install-windows.mjs, then this release''s).'
     Expect = 'green'
     RealBuild = $true
-    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $CopyBefore1_13_2; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Release = 'v1.13.2'; Check = 'released' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+  }
+  'update-from-1.13.2-get' = @{
+    Description = 'update-from-1.13.2 through a newly downloaded Get-Mordecai.cmd (this working tree''s) instead of the Update icon.'
+    Expect = 'green'
+    RealBuild = $true
+    Phases = @(@{ Entry = 'get-mordecai'; Release = 'v1.13.2'; Check = 'released' },
+      @{ Entry = 'get-mordecai'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+  }
+  'fault-tool-unlocked' = @{
+    Description = 'fresh-ps where the installer takes the unlocked path for the setup tool (MORDECAI_CLI_PACKAGE names the tool by its registry name, so setup-check hands no lock): npm asked for the tool from the registry, which would run Microsoft''s real CLI in the sandbox. The harness refuses the call and the run is red. Proves the guard behind the cli-lock-* scenarios.'
+    Expect = "red: Setup stopped: Couldn't download Microsoft's setup tool ..."
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_CLI_PACKAGE = '@microsoft/cmr-cli@1.1.0' }; Check = 'fresh' })
+  }
+  'fault-tool-unlocked-node' = @{
+    Description = 'fault-tool-unlocked where PowerShell is blocked (install-windows.mjs).'
+    Expect = "red: the installer ended without finishing; its last line: ..."
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_CLI_PACKAGE = '@microsoft/cmr-cli@1.1.0' }; Check = 'fresh' })
   }
   'uninstall-gestalt' = @{
     Description = 'gestalt-added-ps, then the Uninstall Mordecai icon: the remembered Gestalt answer goes with the rest of the setup folder.'

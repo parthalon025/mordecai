@@ -35,6 +35,13 @@ function Remove-OldHarnessFiles([int]$Days = 14) {
     ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# The version a release tag (v1.13.2) carries in src/lib/versions.ts.
+function Get-TagVersion([string]$Tag) {
+  $m = [regex]::Match(((& git -C $script:RepoRoot show "${Tag}:src/lib/versions.ts") -join "`n"), 'version: "(\d+\.\d+\.\d+)"')
+  if (-not $m.Success) { throw "No version in src/lib/versions.ts at $Tag." }
+  return $m.Groups[1].Value
+}
+
 function Get-AppVersion {
   $m = [regex]::Match((Get-Content (Join-Path $script:RepoRoot 'src\lib\versions.ts') -Raw), 'version: "(\d+\.\d+\.\d+)"')
   if (-not $m.Success) { throw 'No version in src/lib/versions.ts.' }
@@ -89,7 +96,13 @@ function Remove-Sandbox($Sandbox) {
 # The working tree (tracked and untracked files, minus .gitignore) as a zip, the way release.yml makes Mordecai.zip with
 # git archive. A throwaway index keeps the repository's own index and stash untouched. $Replace: repository paths whose
 # content in the zip comes from another file (the setup tool's lock that resolves the tool to the fake ms package).
-function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch, [hashtable]$Replace = @{}) {
+# $Tag: a release tag (v1.13.2) instead of the working tree: that release as published, from the repository's own history.
+function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch, [hashtable]$Replace = @{}, [string]$Tag = '') {
+  if ($Tag) {
+    & git -C $script:RepoRoot archive --format=zip "--prefix=$Prefix/" -o $Destination $Tag
+    if ($LASTEXITCODE -ne 0) { throw "git archive of $Tag failed (is the tag fetched?)." }
+    return $Destination
+  }
   $index = Join-Path $Scratch 'archive-index'
   $saved = $env:GIT_INDEX_FILE
   try {
@@ -259,7 +272,8 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   return $e
 }
 
-# PATH shims, written into the sandbox: npm that fakes the app's install and build; a powershell.exe Windows can't run
+# PATH shims, written into the sandbox: npm that fakes the app's install and build (-FakeBuild; without it the shim fakes nothing
+# but still refuses to install the setup tool from the registry, fake-npm.mjs); a powershell.exe Windows can't run
 # (-BlockPowerShell); or one that runs scripts under an execution policy as Group Policy would (-PolicyPowerShell, with
 # HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
 function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [switch]$PolicyPowerShell) {
@@ -278,14 +292,14 @@ function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [swit
     }
     $first = @($dir)
   } else { $first = @() }
-  if ($FakeBuild) {
-    $dir = Join-Path $Sandbox.Harness 'shim-npm'
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $fake = Join-Path $PSScriptRoot 'fake-npm.mjs'
-    [IO.File]::WriteAllText((Join-Path $dir 'npm.cmd'), "@echo off`r`nnode `"$fake`" %*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
-    [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" @args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
-    $first += $dir
-  }
+  # Every run has the npm shim, fake build or real: it guards the setup tool's install (fake-npm.mjs).
+  $dir = Join-Path $Sandbox.Harness $(if ($FakeBuild) { 'shim-npm' } else { 'shim-npm-real' })
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $fake = Join-Path $PSScriptRoot 'fake-npm.mjs'
+  $mode = if ($FakeBuild) { '' } else { '--real-build ' }
+  [IO.File]::WriteAllText((Join-Path $dir 'npm.cmd'), "@echo off`r`nnode `"$fake`" $mode%*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
+  [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" $mode@args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
+  $first += $dir
   if ($BlockPowerShell) {
     # Not a program: Windows refuses to start it, as it does a PowerShell that policy blocks.
     $dir = Join-Path $Sandbox.Harness 'shim-blocked-powershell'
@@ -703,11 +717,12 @@ function Test-MsConsole([object[]]$Calls) {
   return , $f
 }
 
-# The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls (logged
-# only with the fake build). Returns the failures.
+# The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls. Returns the
+# failures. -ToolReplaced: an update from a release whose setup folder doesn't match this one's lock (1.13.2 installed the tool
+# unlocked), so it installs the tool from the lock, once, with npm ci.
 function Test-Install {
   param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Path,
-    [switch]$Update, [switch]$AddsAllowed, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
+    [switch]$Update, [switch]$AddsAllowed, [switch]$ToolReplaced, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
     # What the run did about Copilot Studio: none (not asked for: never tried, not in ms.config.json), added (asked for and
     # connected), failed (asked for, the add failed, the install still finished), kept (a connection the copy already had stays
     # while this run didn't ask for it: no add, no remove), remembered (asked for by the remembered answer, and the connection is
@@ -728,7 +743,11 @@ function Test-Install {
   $deploys = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app deploy' })
   if ($Update) {
     # The setup folder already holds the right tool: an update that installs it again misreads the folder.
-    if ($NpmCalls | Where-Object { $_.argv -contains '--prefix' -and ($_.argv -contains 'install' -or $_.argv -contains 'ci') }) { $f.Add("an update installed Microsoft's setup tool again") }
+    $toolInstalls = @($NpmCalls | Where-Object { $_.argv -contains '--prefix' -and ($_.argv -contains 'install' -or $_.argv -contains 'ci') })
+    if ($ToolReplaced) {
+      $locked = @($toolInstalls | Where-Object { $_.argv -contains 'ci' })
+      if ($locked.Count -ne 1 -or $toolInstalls.Count -ne 1) { $f.Add("the update was to replace the earlier setup tool with one npm ci from the lock, but npm installed the tool $($toolInstalls.Count) time(s) ($($locked.Count) with ci)") }
+    } elseif ($toolInstalls.Count) { $f.Add("an update installed Microsoft's setup tool again") }
     if ($inits.Count) { $f.Add("an update ran 'ms app init' $($inits.Count) time(s); it must keep the app it registered") }
     if ($adds.Count -and -not $AddsAllowed) { $f.Add("an update added data sources again: $($adds -join ', ')") }
   } else {

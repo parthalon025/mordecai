@@ -82,6 +82,9 @@ try {
   $toolLock = New-HarnessToolLock $sandbox $cliPackage
   $zip = New-ReleaseZip -Destination (Join-Path $sandbox.Harness 'Mordecai.zip') -Prefix "Mordecai-$version" -Scratch $sandbox.Harness -Replace @{ $ToolLockPath = $toolLock }
   Log "Release zip: $zip (version $version)`nFake ms CLI: $cliPackage`nSetup tool lock in the zip: $toolLock"
+  # A phase with Release = '<tag>' installs that release as published (1.13.2's own installers, Get-Mordecai.cmd and Update icon);
+  # the tool is the fake ms package through MORDECAI_CLI_PACKAGE, as every install was before the lock existed.
+  $oldReleases = @{}
 
   $phases = @($def.Phases)
   for ($i = 0; $i -lt $phases.Count; $i++) {
@@ -90,13 +93,24 @@ try {
     $policy = if ("$($ph.PowerShell)" -like 'policy-*') { "$($ph.PowerShell)".Substring(7) } else { $null }
     $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -BlockPowerShell:$blocked -PolicyPowerShell:([bool]$policy)
     $recorded = Read-Setting $sandbox 'app-dir'
+    $phaseZip = $zip
+    $phaseVersion = $version
+    if ($ph.Release) {
+      if (-not $oldReleases.ContainsKey($ph.Release)) {
+        $tagVersion = Get-TagVersion $ph.Release
+        $oldReleases[$ph.Release] = @{ Version = $tagVersion; Zip = New-ReleaseZip -Destination (Join-Path $sandbox.Harness "Mordecai-$($ph.Release).zip") -Prefix "Mordecai-$tagVersion" -Scratch $sandbox.Harness -Tag $ph.Release }
+        Log "Release $($ph.Release) as published: $($oldReleases[$ph.Release].Zip) (version $tagVersion)"
+      }
+      $phaseZip = $oldReleases[$ph.Release].Zip
+      $phaseVersion = $oldReleases[$ph.Release].Version
+    }
     $titles = @('Mordecai setup')
     $dialogs = $SetupDialogs
     switch ($ph.Entry) {
       'package' {
-        $appDir = Join-Path $sandbox.Home "Documents\Mordecai-$version"
+        $appDir = Join-Path $sandbox.Home "Documents\Mordecai-$phaseVersion"
         if (-not (Test-Path -LiteralPath $appDir)) {
-          [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $sandbox.Home 'Documents'))
+          [IO.Compression.ZipFile]::ExtractToDirectory($phaseZip, (Join-Path $sandbox.Home 'Documents'))
           if ($ph.Motw) { Set-InternetZone $appDir }
         }
         $file = Join-Path $appDir 'Install-Mordecai.cmd'
@@ -104,7 +118,11 @@ try {
       'get-mordecai' {
         $appDir = Join-Path $sandbox.Home 'Mordecai'
         $file = Join-Path $sandbox.Home 'Downloads\Get-Mordecai.cmd'
-        Copy-Item -LiteralPath (Join-Path $RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force
+        if ($ph.Release) {
+          # That release's own Get-Mordecai.cmd, as its zip carries it.
+          $archive = [IO.Compression.ZipFile]::OpenRead($phaseZip)
+          try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("Mordecai-$phaseVersion/Get-Mordecai.cmd"), $file, $true) } finally { $archive.Dispose() }
+        } else { Copy-Item -LiteralPath (Join-Path $RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force }
       }
       'update-icon' { $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Update Mordecai.cmd' }
       'uninstall' {
@@ -142,7 +160,8 @@ try {
       New-Item -ItemType Directory -Force -Path $phaseCache | Out-Null
     }
     $extra = @{ MORDECAI_DIR = $appDir }
-    if ($ph.Entry -in 'get-mordecai', 'update-icon') { $extra['MORDECAI_ARCHIVE'] = $zip }
+    if ($ph.Entry -in 'get-mordecai', 'update-icon') { $extra['MORDECAI_ARCHIVE'] = $phaseZip }
+    if ($ph.Release) { $extra['MORDECAI_CLI_PACKAGE'] = $cliPackage }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache
@@ -201,6 +220,9 @@ try {
     # what the setup tool itself printed in the black window above it.
     $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +
       @($ph.LastNotSaw | Where-Object { $_ } | Where-Object { $last -match $_ } | ForEach-Object { "the last message showed: $([regex]::Match($last, $_).Value.Trim())" }))
+    # The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock: it
+    # would have run Microsoft's real CLI (fake-npm.mjs refuses it, so the run is red whatever the installer did next).
+    $seen = @($seen) + @($npmCalls | Where-Object { $_.refused } | ForEach-Object { "the installer tried to install the setup tool without its lock (npm $($_.argv -join ' '))" })
     # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
     $notOnWindow = Test-MsConsole $calls
     $seen = @($seen) + @($notOnWindow)
@@ -209,7 +231,9 @@ try {
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }
       $failures = switch ($ph.Check) {
         'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Gestalt $gestalt }
-        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls -Gestalt $gestalt }
+        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt }
+        # An earlier release's own install (Release = '<tag>'): the setup that finished is the starting point, not a thing under test.
+        'released' { @() }
         # A first install run again after it stopped: registering and connecting were done, so it does neither again.
         'resume' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls -Gestalt $gestalt }
         # The same for a run that stopped while connecting: it registers nothing again but connects what was left.

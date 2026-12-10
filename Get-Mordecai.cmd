@@ -75,7 +75,7 @@ echo Updating your Mordecai in "%DEST%"
 rem Keeps what makes the app yours: ms.config.json, gestalt.config.json (the organization's own Gestalt), generated and the Git history.
 robocopy "%SRC%" "%DEST%" /E /NFL /NDL /NJH /NJS /NP /XD .git generated node_modules dist /XF ms.config.json gestalt.config.json >nul
 if errorlevel 8 goto copy_failed
-rem A copy set up before 1.13.2 has no gestalt.config.json: the release's empty one goes in, only when the app folder has none.
+rem A copy set up with 1.13.2 or earlier has no gestalt.config.json: the release's empty one goes in, only when the app folder has none.
 robocopy "%SRC%" "%DEST%" gestalt.config.json /XC /XN /XO /NFL /NDL /NJH /NJS /NP >nul
 :copied
 if errorlevel 8 goto copy_failed

@@ -21,6 +21,12 @@ const tools = env.MORDECAI_SETUP_DIR || path.join(env.LOCALAPPDATA || appDir, "M
 // package.json lists, so the tool's own package.json edit during registering changes nothing).
 const cliPackage = env.MORDECAI_CLI_PACKAGE || "@microsoft/cmr-cli@1.1.0";
 const msPath = path.join(tools, "node_modules", ".bin", "ms.cmd");
+// Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
+// at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
+const gitSettings = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? "") ? Number(env.GIT_CONFIG_COUNT) : 0;
+env[`GIT_CONFIG_KEY_${gitSettings}`] = "commit.gpgsign";
+env[`GIT_CONFIG_VALUE_${gitSettings}`] = "false";
+env.GIT_CONFIG_COUNT = String(gitSettings + 1);
 // The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 const originalAppId = "ae965b09-e8d9-4df7-838a-94b9628c18d7";
 // The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
@@ -67,21 +73,33 @@ function run(program, args, mode = "show") {
 }
 /**
  * Every call to Microsoft's setup tool, each argument written out at the call site: ms("app", "deploy"). Standard input and
- * output stay on this window, where the tool asks its questions and signs in. Its error stream is piped here and written to
- * this window after the call; when the call failed, said is the line a stop adds after "Microsoft said:" (errorLine in
- * setup-check.mjs), or "" when the tool said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the
- * pipe, which is how that line is found. ms.read(...) also returns what the tool printed, without colour codes (whether
- * anyone is signed in, the app's link, a share link).
+ * output stay on this window, where the tool asks its questions and signs in. Its error stream is kept in ms-error.txt in the
+ * setup folder: setup-check.mjs tee-errors runs the tool and shows that stream on this window as it comes, so a sign-in link
+ * printed while the call waits is seen (ms.read, whose standard output is piped, shows its error stream after the call). When
+ * the call failed, said is the line a stop adds after "Microsoft said:" (errorLine in setup-check.mjs), or "" when the tool
+ * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
+ * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
+ * share link).
  */
 function msCall(read, args) {
-  const result = spawnSync([quote(msPath), ...args.map(quote)].join(" "), {
-    shell: true,
-    stdio: ["inherit", read ? "pipe" : "inherit", "pipe"],
-    encoding: "utf8",
-    env: { ...env, FORCE_COLOR: "1" },
-  });
-  const errors = result.stderr ?? "";
+  const errorsFile = path.join(tools, "ms-error.txt");
+  const result = read
+    ? spawnSync([quote(msPath), ...args.map(quote)].join(" "), {
+        shell: true,
+        stdio: ["inherit", "pipe", "pipe"],
+        encoding: "utf8",
+        env: { ...env, FORCE_COLOR: "1" },
+      })
+    : spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, msPath, ...args], {
+        stdio: "inherit",
+        env: { ...env, FORCE_COLOR: "1" },
+      });
+  let errors = result.stderr ?? "";
   if (errors) fs.writeSync(2, errors);
+  if (!read) {
+    errors = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
+    fs.rmSync(errorsFile, { force: true });
+  }
   const ok = result.status === 0;
   return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors) };
 }
@@ -142,8 +160,6 @@ function step(text) {
   console.log(`\n==== ${text}`);
 }
 
-// freshStart: running again would stop at the same place (the text says to start over), so it doesn't say it picks up
-// where it stopped.
 // freshStart: running again would stop at the same place (the text says to start over). said: what Microsoft's setup tool
 // said when the call before the stop failed (ms(...).said), added after the plain words; nothing when it said nothing.
 function stopSetup(text, { freshStart = false, said = "" } = {}) {
@@ -204,7 +220,7 @@ if (toolReady === "install") {
     stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
   }
 } else if (toolReady === "install-locked") {
-  if (!npm(["ci", "--prefix", tools, "--no-fund", "--no-audit"]).ok) stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
+  if (!npm(["ci", "--prefix", tools, "--no-fund", "--no-audit", "--ignore-scripts"]).ok) stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
 }
 const toolStarts = ms("--version");
 if (!toolStarts.ok) stopSetup("Microsoft's setup tool didn't start.", { said: toolStarts.said });
@@ -254,7 +270,9 @@ function commitAll(message) {
   }
   if (!result.ok) {
     console.log(result.out.trimEnd());
-    const said = result.out.split(/\r?\n/).find((line) => line.trim());
+    // The line Git names the cause on starts with error: or fatal:; a warning (CRLF, say) can come before it.
+    const lines = result.out.split(/\r?\n/);
+    const said = lines.find((line) => /^(error|fatal):/.test(line)) ?? lines.find((line) => line.trim());
     stopSetup(
       `Couldn't save your copy. Close any other program that has the Mordecai folder open.${said ? ` Git said: ${said.trim()}` : ""}`,
     );

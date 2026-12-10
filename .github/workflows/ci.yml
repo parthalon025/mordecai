@@ -79,7 +79,7 @@ jobs:
       - name: package-lock.json is unchanged
         run: git diff --exit-code package-lock.json
 
-      # A copy set up before 1.13.2 has no gestalt.config.json (and its generated/ may hold no Copilot Studio client). The app
+      # A copy set up with 1.13.2 or earlier has no gestalt.config.json (and its generated/ may hold no Copilot Studio client). The app
       # reads both with a glob, so it still builds; a static import of either would stop every such update at "Building the app".
       - name: npm run build without gestalt.config.json
         run: |
@@ -121,8 +121,9 @@ jobs:
   # command; the installer lint and the harness's fake ms hold the installers to that file. Made twice (the runs must match,
   # so a difference is drift, never noise), then compared with the committed snapshot. When they differ, or none is
   # committed, the fresh one is uploaded: review it and commit it as scripts/install/cli/contract.json. No dependency on the
-  # gate, so a pin change yields its snapshot in the same run while the lint is red. Windows: the installers' main platform
-  # and the tool's launcher they run. Nothing signs in: the maker runs only the version, help and the one unknown command,
+  # gate, so a pin change yields its snapshot in the same run while the lint is red. Windows is the installers' main platform;
+  # the maker runs node on the tool's own start file, not the .cmd launcher the installers use, and the help text is the same on
+  # any platform (a Linux run of the lock gave the same snapshot). Nothing signs in: the maker runs only the version, help and the one unknown command,
   # with no console input, a short time limit, the tool's remote reporting off and its profile folders in a temporary folder.
   ms-contract:
     name: Microsoft's setup tool matches the contract snapshot

@@ -36,6 +36,12 @@
 //   <what ms printed on its error stream> | node scripts/install/setup-check.mjs error-line
 //     0  the line a stop adds after "Microsoft said:" is printed (errorLine below)
 //     1  the text holds no such line: nothing is printed, and the stop says only its own words
+//   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
+//     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
+//     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
+//     program's. How the Windows installers run every setup tool call that isn't read: a sign-in fallback link or a prompt's
+//     error must not wait for the call to end, and a stop still adds the line the tool said (error-line, above).
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -438,6 +444,9 @@ function plainLine(text) {
   return line.length > ERROR_LINE_MAX ? `${line.slice(0, ERROR_LINE_MAX - 3)}...` : line;
 }
 
+// cmd.exe's own refusal when it can't find the tool to run: Windows' words, not the tool's, so never "Microsoft said".
+const CMD_REFUSAL = /is not recognized as an internal or external command|^operable program or batch file\.?$|^The system cannot find the (?:path|file) specified\.?$/i;
+
 const linesOf = (text) =>
   String(text)
     .split(/\r\n|\r|\n/)
@@ -486,7 +495,8 @@ function colouredPrints(text) {
  *    between them). When the next red print starts with "Details:", its text is added. Tails and session lines (Session
  *    ID, Operation ID) are never the message: a run of only session lines gives no line.
  *  - With no red: the first line that starts with "error:" or names an error ("TypeError: ..."), else the last line that
- *    isn't blank or a session line.
+ *    isn't blank or a session line. cmd.exe's "... is not recognized as an internal or external command, operable program
+ *    or batch file." or "The system cannot find the path specified." (the tool isn't there to start) is Windows' own text and gives no line.
  */
 export function errorLine(text) {
   const all = String(text ?? "");
@@ -506,7 +516,7 @@ export function errorLine(text) {
     const said = details && /^Details:/i.test(details[0]) ? `${prints[at][0]} ${details.join(" ")}` : prints[at][0];
     return plainLine(said);
   }
-  const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line));
+  const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
   return lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
 }
 
@@ -517,6 +527,43 @@ function readStdin() {
   } catch {
     return "";
   }
+}
+
+/**
+ * Runs a program with this process's input and output and returns, through process.exit, its exit code: the program's error
+ * stream is shown on this process's error stream line by line as it comes (colour codes dropped) and written whole to the
+ * errors file. A program that can't start gives the file its error and exit code 1.
+ */
+function teeErrors([file, ...words]) {
+  const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
+  const out = fs.openSync(file, "w");
+  let pending = "";
+  const show = (text) => process.stderr.write(withoutColour(text));
+  const finish = (code) => {
+    if (pending) show(pending);
+    fs.closeSync(out);
+    process.exit(code);
+  };
+  // cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word).
+  const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${line}"`], {
+    stdio: ["inherit", "inherit", "pipe"],
+    windowsVerbatimArguments: true,
+  });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    fs.writeSync(out, chunk);
+    pending += chunk;
+    const cut = pending.lastIndexOf("\n");
+    if (cut >= 0) {
+      show(pending.slice(0, cut + 1));
+      pending = pending.slice(cut + 1);
+    }
+  });
+  child.on("error", (error) => {
+    fs.writeSync(out, `${error.message}\n`);
+    finish(1);
+  });
+  child.on("close", (code) => finish(code ?? 1));
 }
 
 function main([command, folder, spec, lockDir]) {
@@ -544,4 +591,8 @@ function main([command, folder, spec, lockDir]) {
   return 2;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === "tee-errors" && rest.length >= 2) teeErrors(rest);
+  else process.exit(main(process.argv.slice(2)));
+}

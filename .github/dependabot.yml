@@ -4,6 +4,9 @@
 # update can lock versions younger than 7 days, which the company npm feed doesn't serve yet: CI's
 # "Company npm feed has every locked package" job (scripts/check-npm-feed.mjs) stays red until they
 # reach it. It also leaves bun.lock behind: run bun install --lockfile-only in the same pull request.
+# Security updates also reach scripts/install/cli/package-lock.json, the setup tool's lock: the same 7-day rule holds it in that
+# job, and the lock must keep @microsoft/cmr-cli at the installers' pin (the installer lint's eighth rule). It is installed
+# exactly as locked, so a pull request that moves it also remakes the contract snapshot (scripts/ms-contract.mjs).
 version: 2
 updates:
   - package-ecosystem: github-actions

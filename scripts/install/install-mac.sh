@@ -15,6 +15,12 @@ CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/cmr-cli@1.1.0}"
 SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
 MS_ERRORS="$TOOLS/ms-error.txt"   # what the last ms call printed on its error stream (ms_call)
+trap 'rm -f "$MS_ERRORS"' EXIT     # the setup folder keeps only the tool, as on Windows
+# Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
+# at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
+GIT_SETTINGS="${GIT_CONFIG_COUNT:-0}"
+case "$GIT_SETTINGS" in '' | *[!0-9]*) GIT_SETTINGS=0 ;; esac
+export "GIT_CONFIG_KEY_$GIT_SETTINGS=commit.gpgsign" "GIT_CONFIG_VALUE_$GIT_SETTINGS=false" "GIT_CONFIG_COUNT=$((GIT_SETTINGS + 1))"
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 ORIGINAL_APP_ID="ae965b09-e8d9-4df7-838a-94b9628c18d7"
 # The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
@@ -130,7 +136,7 @@ npm_trouble() {
   local source
   source="$(npm config get registry 2>/dev/null | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
   if [ -n "$source" ] && [ "$source" != registry.npmjs.org ]; then
-    printf "Couldn't download %s. Your organization's package source (%s) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nInstall the newest Mordecai the way INSTALL.md says and try again, or show your IT admin the lines starting with \"npm error\" in the Terminal window." "$1" "$source"
+    printf "Couldn't download %s. Your organization's package source (%s) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with \"npm error\" in the Terminal window." "$1" "$source"
   else
     printf "Couldn't download %s. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong." "$1"
   fi
@@ -147,7 +153,9 @@ save_to_git() {
     out="$(git commit -q --no-verify -m "$1" 2>&1)" && return 0
   fi
   printf '%s\n' "$out"
-  said="$(printf '%s\n' "$out" | awk 'NF { print; exit }')"
+  # The line Git names the cause on starts with error: or fatal:; a warning (CRLF, say) can come before it.
+  said="$(printf '%s\n' "$out" | awk '/^(error|fatal):/ { print; exit }')"
+  [ -n "$said" ] || said="$(printf '%s\n' "$out" | awk 'NF { print; exit }')"
   stop "Couldn't save your copy. Close any other program that has the Mordecai folder open.${said:+ Git said: $said}"
 }
 
@@ -200,6 +208,9 @@ else
   node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE" "$APP_DIR/scripts/install/cli"
 fi
 TOOL_CHECK=$?
+# With the lock handed over, a tool that asks for the unlocked install (1) is a check that failed to run: stop, never install the
+# tool's newest parts without the lock.
+[ "$TOOL_CHECK" -ne 1 ] || [ -n "${MORDECAI_CLI_PACKAGE:-}" ] || TOOL_CHECK=4
 case "$TOOL_CHECK" in
   0) ;;
   1)
@@ -207,10 +218,10 @@ case "$TOOL_CHECK" in
     npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")"
     ;;
   2) stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again." ;;
-  3) npm ci --prefix "$TOOLS" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")" ;;
+  3) npm ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")" ;;
   *) stop "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed. The Terminal window says what is wrong.
 
-Install the newest Mordecai the way INSTALL.md says." fresh ;;
+Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai." fresh ;;
 esac
 ms_call --version || stop "Microsoft's setup tool didn't start.$(ms_said)"
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
@@ -320,7 +331,7 @@ $APP_DIR
 and the setup folder:
 $TOOLS
 
-Then install Mordecai again the way INSTALL.md says." fresh
+Then run the Terminal line in INSTALL.md (The quickest way) again." fresh
 npm install --no-fund --no-audit || stop "$(npm_trouble "the parts the app is built from")"
 npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 

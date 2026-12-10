@@ -1,7 +1,9 @@
 // Gestalt's settings and the chat's failure words (src/lib/gestalt.ts, agent.ts, connector-error.ts): a copy ships with no
 // agent named, so "Gestalt isn't set up in your organization" is the default; an organization's own agent is read from
 // gestalt.config.json and checked; each failed call says what is wrong in plain words and never blames the wrong thing.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import shipped from "../../gestalt.config.json";
 import { AgentUnreachableError, GestaltNotSetUpError, agentErrorMessage, askAgent, isAgentUnreachable, readReply, unreachableReason } from "@/lib/agent";
@@ -42,14 +44,28 @@ for (const [what, raw] of [
 ] as const) {
   ok(!gestaltSetUp(readGestaltSettings(raw)), `${what} is not set up`);
 }
-// The same cases the installers' check runs (gestaltNamed in scripts/install/setup-check.mjs, proven in tests/lint/installer.mjs):
-// what the installer says about gestalt.config.json and what the app does with it can't differ.
-for (const [text, want] of [
+// One table for what counts as a named agent. The app's reader (readGestaltSettings) and the installers' check (the command
+// "setup-check.mjs gestalt <app folder>", which says what is still missing when setup ends) run on every row and must give the
+// same answer, with the want written out: the rule is a literal in each, so a change to one alone fails here. The edges are
+// the 128 character limit, the characters either side of a letter, digit or underscore, and inner whitespace.
+const NAMED_ROWS: ReadonlyArray<readonly [string, boolean]> = [
   ['{"schema":"","environmentId":"","copilotUrl":""}', false], ['{"schema":"Default_Gestalt_1a2b3c"}', true], ['{"schema":"  Default_Gestalt_1a2b3c "}', true],
   ['{"schema":"has space"}', false], ['{"schema":42}', false], ["[]", false],
-] as const) {
-  ok(gestaltSetUp(readGestaltSettings(JSON.parse(text))) === want, `gestalt.config.json ${text} is ${want ? "" : "not "}set up, as the installers read it`);
-}
+  [JSON.stringify({ schema: "a".repeat(128) }), true], [JSON.stringify({ schema: "a".repeat(129) }), false],
+  ['{"schema":"Gestalt-1"}', false], ['{"schema":"Gestalt.1"}', false], ['{"schema":"_9Z"}', true], [JSON.stringify({ schema: "a\tb" }), false], [JSON.stringify({ schema: "a\nb" }), false],
+  ['{"schema":"é"}', false],
+];
+const probe = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-gestalt-"));
+try {
+  for (const [text, want] of NAMED_ROWS) {
+    const app = readGestaltSettings(JSON.parse(text));
+    fs.writeFileSync(path.join(probe, "gestalt.config.json"), text);
+    const installer = spawnSync(process.execPath, [path.join(root ?? ".", "scripts", "install", "setup-check.mjs"), "gestalt", probe], { encoding: "utf8" });
+    const shown = text.length > 60 ? `${text.slice(0, 30)}... (${text.length} characters)` : text;
+    ok(gestaltSetUp(app) === want, `the app reads gestalt.config.json ${shown} as ${want ? "" : "not "}set up`);
+    ok((installer.status === 0) === want, `and so do the installers (setup-check.mjs gestalt exited ${installer.status})`);
+  }
+} finally { fs.rmSync(probe, { recursive: true, force: true }); }
 ok(readGestaltSettings({ ...SET, environmentId: "not an id!" }).environmentId === "", "an environment that isn't an id is left out, not guessed");
 for (const bad of ["javascript:alert(1)", "http://example.com/chat", "//example.com/chat", "/chat", "data:text/html,x", "not a link", "mailto:a@b.c"]) {
   ok(readGestaltSettings({ ...SET, copilotUrl: bad }).copilotUrl === "", `a link that is not https is dropped: ${bad}`);

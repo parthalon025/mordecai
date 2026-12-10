@@ -67,7 +67,7 @@ try {
     Write-Host "Updating your Mordecai in $Dest"
     & robocopy $src $Dest /E /NFL /NDL /NJH /NJS /NP /XD .git generated node_modules dist /XF ms.config.json gestalt.config.json | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Couldn't copy the new version into $Dest." }
-    # A copy set up before 1.13.2 has no gestalt.config.json: the release's empty one goes in, only when the app folder has none.
+    # A copy set up with 1.13.2 or earlier has no gestalt.config.json: the release's empty one goes in, only when the app folder has none.
     & robocopy $src $Dest gestalt.config.json /XC /XN /XO /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Couldn't copy the new version into $Dest." }
   }
