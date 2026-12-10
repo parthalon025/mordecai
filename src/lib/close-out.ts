@@ -112,8 +112,8 @@ const REMOVERS: Remover[] = [
   {
     file: "loot",
     leftover: true,
-    count: async (who) => ({ lootBoxes: lootNaming(await fetchLootRaw(), who.names) }),
-    remove: (who) => removeLootNaming(who.names),
+    count: async (who) => ({ lootBoxes: lootNaming(await fetchLootRaw(), who.names, await staying(who)) }),
+    remove: async (who) => removeLootNaming(who.names, await staying(who)),
   },
   {
     file: "roster",

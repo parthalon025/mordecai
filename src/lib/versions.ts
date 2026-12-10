@@ -47,6 +47,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.14.6",
+    date: "2026-12-10",
+    name: "Remove finds their name anywhere in {lootBox:many}",
+    summary: "When you remove {crawler:a}, {product} now deletes every {lootBox} that names them anywhere in its words, not only the ones about them.",
+    items: [
+      {
+        title: "Remove deletes {lootBox:many} that name them in their words",
+        text: "Before, Remove took out only the {lootBox:many} Gestalt had marked as about {crawler:a}. A {lootBox} for the whole {party}, or for a room, that named them in its title or its text stayed in the file Gestalt reads. Now Remove counts and deletes every {lootBox} whose words name them, whatever field Gestalt put the words in, and Clear leftovers does the same for someone who left earlier. A first name that another {crawler} who stays also has is not enough; the full name is. The rest of the file stays as it was.",
+        to: "/people",
+      },
+    ],
+  },
+  {
     version: "1.14.5",
     date: "2026-12-10",
     name: "You choose when nobody answers, and Remove reaches why lines others wrote",

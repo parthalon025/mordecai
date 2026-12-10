@@ -1,4 +1,4 @@
-import { nameKey, namesMatch } from "@/lib/names";
+import { namedIn, nameKey, namesMatch } from "@/lib/names";
 import { fromModel } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
@@ -200,24 +200,40 @@ function askedNames(o: Record<string, unknown>): string[] {
 const aboutAnyOf = (entry: unknown, names: readonly string[]) =>
   !!entry && typeof entry === "object" && askedNames(entry as Record<string, unknown>).some((n) => names.some((x) => namesMatch(x, n)));
 
+/** Every string in a value as written, under any field name, however deep: Gestalt's words arrive under several field names, a Boss Room box keeps its own in a payload. */
+function stringsIn(v: unknown, out: string[] = []): string[] {
+  if (typeof v === "string") out.push(v);
+  else if (Array.isArray(v)) for (const x of v) stringsIn(x, out);
+  else if (v && typeof v === "object") for (const x of Object.values(v)) stringsIn(x, out);
+  return out;
+}
+
+/**
+ * Whether a box names any of these people (ADR 0013): in the names it says it is about, or anywhere in its words, by Remove's text rule
+ * (names.ts). `keep` is everyone who stays: their names are never found alone. Party-wide boxes that name no one stay.
+ */
+const namesAnyOf = (entry: unknown, names: readonly string[], keep: readonly string[]) =>
+  aboutAnyOf(entry, names) || (!!entry && typeof entry === "object" && stringsIn(entry).some((s) => namedIn(s, names, { keep })));
+
 /** Every person Gestalt's file (read raw, any shape) says its boxes are about: names only, never the words it writes for the whole Party. */
 export function lootNamesIn(raw: unknown): string[] {
   return entriesOf(raw).flatMap((e) => (e && typeof e === "object" ? askedNames(e as Record<string, unknown>).filter((n) => !isPartyWord(n)) : []));
 }
 
-/** How many boxes in Gestalt's file (read raw, any shape) name any of these people. */
-export function lootNaming(raw: unknown, names: readonly string[]): number {
-  return entriesOf(raw).filter((e) => aboutAnyOf(e, names)).length;
+/** How many boxes in Gestalt's file (read raw, any shape) name any of these people, in what they are about or anywhere in their words. `keep` is everyone who stays. */
+export function lootNaming(raw: unknown, names: readonly string[], keep: readonly string[] = []): number {
+  return entriesOf(raw).filter((e) => namesAnyOf(e, names, keep)).length;
 }
 
 /**
- * Remove (ADR 0013): Gestalt's file without the boxes that name these people (a box about two people goes whole). Gestalt's file is
- * Gestalt's: this is the one write the app makes to it, and only when a box names one of them. Every other field and box is kept.
+ * Remove (ADR 0013): Gestalt's file without the boxes that name these people, in what they are about or anywhere in their words (a box
+ * about two people goes whole). Gestalt's file is Gestalt's: this is the one write the app makes to it, and only when a box names one of
+ * them. Every other field and box is kept. `stay` is everyone who stays.
  */
-export async function removeLootNaming(names: readonly string[]): Promise<void> {
-  if (lootNaming(await fetchLootRaw(), names) === 0) return;
+export async function removeLootNaming(names: readonly string[], stay: readonly string[] = []): Promise<void> {
+  if (lootNaming(await fetchLootRaw(), names, stay) === 0) return;
   return mutateJson<unknown>(LOOT_PATH, { boxes: [] }, (cur) => {
-    const keep = (xs: unknown[]) => xs.filter((e) => !aboutAnyOf(e, names));
+    const keep = (xs: unknown[]) => xs.filter((e) => !namesAnyOf(e, names, stay));
     if (Array.isArray(cur)) return keep(cur);
     const key = listKey(cur);
     return key ? { ...(cur as Record<string, unknown>), [key]: keep((cur as Record<string, unknown>)[key] as unknown[]) } : cur;
