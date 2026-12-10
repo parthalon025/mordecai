@@ -9,8 +9,9 @@ cd "$APP_DIR" || exit 1
 
 TOOLS="${MORDECAI_SETUP_DIR:-$HOME/.mordecai-setup}"   # where Microsoft's `ms` tool goes, outside the app
 # Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
-# (tests/lint/installer.mjs checks all three installers name the same one).
-CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/managed-apps-cli@0.32.2}"
+# (tests/lint/installer.mjs checks all three installers name the same one, and that it is the version
+# package.json lists, so the tool's own package.json edit during registering changes nothing).
+CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/cmr-cli@1.1.0}"
 SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
@@ -127,7 +128,7 @@ fi
 
 step "Getting Microsoft's setup tool"
 # The tool already in the setup folder must be the one this version needs: a different one (an earlier
-# Mordecai installed Microsoft's renamed tool) is removed and the right one installed.
+# Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
 node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE"
 TOOL_CHECK=$?
 [ "$TOOL_CHECK" -ne 2 ] || stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again."
@@ -196,9 +197,10 @@ fi
 # ---- 6. Build and publish ----
 
 step "Building the app (a few minutes)"
-# The connector code in generated must be written for the SDK in package.json. A copy that a different
-# version of Microsoft's setup tool connected can't be built, and running the installer again keeps
-# that code, so the only way on is a fresh start.
+# The connector code in generated must be written for the SDK in package.json. Code an earlier Mordecai
+# connected imports the SDK under Microsoft's earlier name: setup-check converts it and says so here.
+# Code for any other package can't be built, and running the installer again keeps that code, so the
+# only way on is a fresh start.
 node "$SETUP_CHECK" sdk "$APP_DIR" || stop "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.
 
 Delete this folder:

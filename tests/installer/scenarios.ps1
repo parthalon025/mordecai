@@ -9,7 +9,12 @@
 #               the installers' -ExecutionPolicy Bypass; policy-powershell.cs)
 #   Motw        $true: the unzipped release is marked as downloaded from the internet, as Explorer's Extract All marks it
 #   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
-#   Check       fresh | update | uninstalled: what must be true afterwards (harness.psm1: Test-Install, Test-Uninstalled)
+#   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
+#               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
+#               again (Test-Install -Update's checks).
+#   ExpectStop  a regex: this run must stop there ("Setup stopped" dialog, or the black window on the node path); the stop
+#               isn't a symptom, and the next phase runs. Check is skipped.
+#   Saw/NotSaw  regexes the dialogs and the black window of this run must (not) show
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
@@ -57,29 +62,33 @@ $ConsoleAnswers = @(
   @{ Prompt = 'Press any key to continue \. \. \. '; Close = $true }
 )
 
-# What a Mordecai before 1.13.2 left in the setup folder: Microsoft's renamed setup tool, @microsoft/cmr-cli 1.1.0, whose
-# code generator writes for an SDK this app doesn't use. Its ms only answers --version, so a run that keeps it stops.
-$SeedRenamedTool = {
+# What a Mordecai from before Microsoft's rename left in the setup folder: the setup tool under its earlier name,
+# @microsoft/managed-apps-cli 0.32.2. Its ms only answers --version, so a run that keeps it stops.
+$SeedEarlierTool = {
   param($Sandbox, $AppDir)
   $put = { param($rel, $text) $p = Join-Path $Sandbox.Setup $rel; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, $text) }
-  & $put 'package.json' '{ "dependencies": { "@microsoft/cmr-cli": "^1.1.0" } }'
+  & $put 'package.json' '{ "dependencies": { "@microsoft/managed-apps-cli": "^0.32.2" } }'
   & $put 'package-lock.json' '{ "name": "MordecaiSetup", "lockfileVersion": 3, "packages": {} }'
-  & $put 'node_modules\@microsoft\cmr-cli\package.json' '{ "name": "@microsoft/cmr-cli", "version": "1.1.0", "bin": { "ms": "dist/Bin.js" } }'
-  & $put 'node_modules\.bin\ms.cmd' ((@('@echo off', 'if "%~1"=="--version" (echo 1.1.0& exit /b 0)',
+  & $put 'node_modules\@microsoft\managed-apps-cli\package.json' '{ "name": "@microsoft/managed-apps-cli", "version": "0.32.2", "bin": { "ms": "dist/Bin.js" } }'
+  & $put 'node_modules\.bin\ms.cmd' ((@('@echo off', 'if "%~1"=="--version" (echo 0.32.2& exit /b 0)',
     'echo The setup tool an earlier Mordecai installed (a stand-in, tests/installer). 1>&2', 'exit /b 1', '') -join "`r`n"))
   & $put 'check-updates' 'no'
   & $put 'logs\earlier-run.log' "A log an earlier run left (tests/installer).`r`n"
 }
 
-# What the renamed setup tool does to the connector code when it connects a data source: every import of the SDK becomes
-# one of @microsoft/cmr-apps, which package.json doesn't list.
-$RegenerateForRenamedSdk = {
-  param($Sandbox, $AppDir)
-  Get-ChildItem -LiteralPath (Join-Path $AppDir 'generated') -Recurse -File | ForEach-Object {
+# Rewrites every import of "@microsoft/<sdk>/data" in the app's generated/ to $To. An update keeps generated/.
+function Set-GeneratedSdk([string]$AppDir, [string]$To) {
+  Get-ChildItem -LiteralPath (Join-Path $AppDir 'generated') -Recurse -File -Filter '*.ts' | ForEach-Object {
     $text = [IO.File]::ReadAllText($_.FullName)
-    if ($text.Contains('@microsoft/managed-apps/data')) { [IO.File]::WriteAllText($_.FullName, $text.Replace('@microsoft/managed-apps/data', '@microsoft/cmr-apps/data')) }
+    $next = [regex]::Replace($text, '([''"])@microsoft/[^''"/]+/data\1', { param($m) "$($m.Groups[1].Value)$To/data$($m.Groups[1].Value)" })
+    if ($next -ne $text) { [IO.File]::WriteAllText($_.FullName, $next) }
   }
 }
+# The connector code of a copy an earlier Mordecai connected: written for the SDK under its earlier name.
+$GeneratedForEarlierSdk = { param($Sandbox, $AppDir) Set-GeneratedSdk $AppDir '@microsoft/managed-apps' }
+# Connector code for a Microsoft package no rename covers.
+$GeneratedForUnknownSdk = { param($Sandbox, $AppDir) Set-GeneratedSdk $AppDir '@microsoft/other-sdk' }
+
 
 @{
   'fresh-ps' = @{
@@ -165,14 +174,26 @@ $RegenerateForRenamedSdk = {
     Phases = @(@{ Entry = 'package'; NpmCache = 'empty'; Env = @{ npm_config_registry = 'https://packagefeedproxy.microsoft.io/npm/' }; Check = 'fresh' })
   }
   'cli-mismatch' = @{
-    Description = 'fresh-ps where the setup folder holds a different setup tool (cmr-cli 1.1.0): it is replaced, the setup files beside it stay.'
+    Description = 'fresh-ps where the setup folder holds the tool under its earlier name (managed-apps-cli 0.32.2): it is replaced by the pinned one, the setup files beside it stay.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Before = $SeedRenamedTool; SetupFilesKept = @('check-updates', 'logs\earlier-run.log'); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Before = $SeedEarlierTool; SetupFilesKept = @('check-updates', 'logs\earlier-run.log'); Check = 'fresh' })
+  }
+  'sdk-convert' = @{
+    Description = 'fresh-ps, then an update whose generated/ imports the SDK under its earlier name (@microsoft/managed-apps/data): converted, said, built.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'package'; Before = $GeneratedForEarlierSdk; Saw = @('written for @microsoft/managed-apps, which Microsoft renamed @microsoft/cmr-apps\. Converted \d+ files? to the new name'); Check = 'update' })
+  }
+  'sdk-convert-node' = @{
+    Description = 'sdk-convert where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Before = $GeneratedForEarlierSdk; Saw = @('written for @microsoft/managed-apps, which Microsoft renamed @microsoft/cmr-apps\. Converted \d+ files? to the new name'); Check = 'update' })
   }
   'sdk-mismatch' = @{
-    Description = 'fresh-ps, then an update whose generated/ the renamed setup tool rewrote (@microsoft/cmr-apps/data): stops with plain words.'
+    Description = 'fresh-ps, then an update whose generated/ imports a Microsoft package no rename covers (@microsoft/other-sdk/data): stops with plain words.'
     Expect = "red: Setup stopped: This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it."
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Before = $RegenerateForRenamedSdk; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Before = $GeneratedForUnknownSdk; Check = 'update' })
   }
   'policy-remotesigned-get' = @{
     Description = 'Get-Mordecai.cmd where Group Policy sets RemoteSigned: its own download carries no internet mark, so it runs.'

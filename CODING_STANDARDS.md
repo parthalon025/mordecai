@@ -22,9 +22,11 @@ Mechanical rules are checks, not standards: wording (`tests/wording`), types, li
 ## Releases
 - A user-visible change updates `RELEASES` in `src/lib/versions.ts` (semantic versions; MINOR = new features), and through it the rulebook Gestalt reads. What a release needs (its entry, a content block in `tests/gen/boss-copy.ts`, the wording rules) is in the header comment of `src/lib/versions.ts`. A new page or tab updates `FEATURES`.
 - A hard-to-reverse decision gets an ADR in `docs/adr/`.
+- A release that changes Microsoft's SDK or setup tool (package name or version) is accepted by its first real install, not by the harness's fake `ms`: `ms app deploy` publishes the pushed commit, and on freshly generated code a OneDrive and a SharePoint file write, each followed by a read, work (ADR 0014).
 
 ## Installers
 - `install-windows.ps1` and `install-windows.mjs` leave the same app behind, so a change to one lands in both: its steps, and the icons and settings files it writes. `install-mac.sh` follows where the step exists on Mac. (The 1.13.1 Defender bug was half this drift: the `.mjs` wrote a working Update icon, the `.ps1` a blocked one.)
+- The installers' default setup tool is pinned to an exact version, is the code-generating partner of the SDK in `package.json`, and is the version `package.json`'s devDependencies list (the installer lint checks all three). A rename of Microsoft's SDK goes in `SDK_RENAMES` in `scripts/install/setup-check.mjs`, so copies connected under the earlier name convert on update.
 - Company computers install from a feed that serves a version only once it is 7 days old. CI's "Company npm feed has every locked package" job is red while `package-lock.json` locks a younger one; it clears itself once they age, so re-run it after the date it prints rather than wave it through (1.13.2 was that lock).
 
 ## Design vocabulary

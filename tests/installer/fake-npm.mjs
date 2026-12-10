@@ -32,8 +32,9 @@ if (appInstall) {
   finish(0, true);
 }
 
-// What the real build does with code in generated/ that imports a package package.json doesn't depend on (the
-// renamed setup tool writes "@microsoft/cmr-apps/data"): Rollup can't resolve it and vite stops.
+// What the real build does with code in generated/ that imports a package package.json doesn't depend on (a setup
+// tool for another SDK wrote it, or an earlier one that the installers' conversion didn't cover): Rollup can't
+// resolve it and vite stops.
 function unresolvedImport() {
   const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
   const declared = { ...manifest.dependencies, ...manifest.devDependencies };

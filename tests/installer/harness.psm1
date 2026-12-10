@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace MordecaiHarness -Name Win32 -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr hWnd);
+[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr hWnd, uint msg, System.IntPtr wParam, System.IntPtr lParam);
 '@
 
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -91,16 +92,37 @@ function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch)
   return $Destination
 }
 
-# The fake ms CLI as a package file, so the installer's "npm install --prefix" copies it like a registry download.
+# The ms CLI the installers install by default (install-windows.ps1's $CliPackage fallback, read as the installer lint
+# reads it): @{ Name; Version }.
+function Get-PinnedCli {
+  $text = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'scripts\install\install-windows.ps1') -Raw
+  $m = [regex]::Match($text, '\$CliPackage = if \(\$env:MORDECAI_CLI_PACKAGE\) \{ \$env:MORDECAI_CLI_PACKAGE \} else \{ ''(@?[^@'']+)@(\d+\.\d+\.\d+)'' \}')
+  if (-not $m.Success) { throw 'No pinned default ms CLI (name@1.2.3) in scripts/install/install-windows.ps1.' }
+  return @{ Name = $m.Groups[1].Value; Version = $m.Groups[2].Value }
+}
+
+# The fake ms CLI as a package file, so the installer's "npm install --prefix" copies it like a registry download. It is
+# packed under the name and version the installers pin, so their check of the setup folder (setup-check.mjs tool) sees
+# the tool they ask for and replaces any other, as with the real one.
 function New-FakeMsPackage([string]$Destination, [string]$NpmCache) {
+  $pin = Get-PinnedCli
+  $source = Join-Path $Destination 'fake-ms'
+  Remove-Item -LiteralPath $source -Recurse -Force -ErrorAction SilentlyContinue
+  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fake-ms') -Destination $source -Recurse
+  $manifestPath = Join-Path $source 'package.json'
+  $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+  $manifest['name'] = $pin.Name
+  $manifest['version'] = $pin.Version
+  [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
   $npmCli = Join-Path (Split-Path (Get-Command node -CommandType Application | Select-Object -First 1).Source) 'node_modules\npm\bin\npm-cli.js'
   $saved = $env:npm_config_cache
   try {
     $env:npm_config_cache = $NpmCache
-    $name = (& node $npmCli pack (Join-Path $PSScriptRoot 'fake-ms') --pack-destination $Destination --silent 2>$null | Select-Object -Last 1)
+    $name = (& node $npmCli pack $source --pack-destination $Destination --silent 2>$null | Select-Object -Last 1)
   } finally { $env:npm_config_cache = $saved }
   $file = Join-Path $Destination "$name".Trim()
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) { throw 'npm pack of tests/installer/fake-ms failed.' }
+  Remove-Item -LiteralPath $source -Recurse -Force
   return $file
 }
 
@@ -295,6 +317,20 @@ function Read-Dialog($Window) {
   } catch { return $null }
 }
 
+# Presses a button or radio button through UI Automation ($Pattern: InvokePattern or SelectionItemPattern). UI Automation
+# can refuse on a busy or unshown desktop ("Operation is not valid due to the current state of the object", "Hot key is
+# already registered"); the control's own click message still works then. BM_CLICK = 0xF5.
+function Invoke-Control($Element, $Pattern) {
+  try {
+    $p = $Element.GetCurrentPattern($Pattern::Pattern)
+    if ($Pattern -eq [Windows.Automation.InvokePattern]) { $p.Invoke() } else { $p.Select() }
+  } catch {
+    $h = [IntPtr]$Element.Current.NativeWindowHandle
+    if ($h -eq [IntPtr]::Zero -or -not [MordecaiHarness.Win32]::PostMessage($h, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)) { throw }
+    Start-Sleep -Milliseconds 150
+  }
+}
+
 function Invoke-DialogRule($Dialog, $Rule, [bool]$TaskAllowed) {
   $click = $Rule.Click
   if ($click -in $script:NeverClick -or ($click -eq 'Check weekly' -and -not $TaskAllowed)) { throw "The plan may not click '$click'." }
@@ -305,11 +341,11 @@ function Invoke-DialogRule($Dialog, $Rule, [bool]$TaskAllowed) {
   if ($Rule.Choose) {
     $radio = $Dialog.Radios | Where-Object { $_.Current.Name -eq $Rule.Choose } | Select-Object -First 1
     if (-not $radio) { throw "No choice '$($Rule.Choose)' in: $($Dialog.Text)" }
-    $radio.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Invoke-Control $radio ([Windows.Automation.SelectionItemPattern])
   }
   $button = $Dialog.Buttons | Where-Object { $_.Current.Name -eq $click } | Select-Object -First 1
   if (-not $button) { throw "No '$click' button in: $($Dialog.Text)" }
-  $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Invoke-Control $button ([Windows.Automation.InvokePattern])
   $until = (Get-Date).AddSeconds(10)
   while ([MordecaiHarness.Win32]::IsWindow($Dialog.Handle) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100 }
   return -not [MordecaiHarness.Win32]::IsWindow($Dialog.Handle)
@@ -534,6 +570,14 @@ function Test-Install {
   if ($Calls | Where-Object { $_.wouldOpenBrowser }) { $f.Add("'ms app play' ran without --no-browser (it would open a browser)") }
   if ('app play' -notin $verbs) { $f.Add("'ms app play --no-browser' never ran, so there is no link to copy") }
 
+  # Registering writes the CLI into package.json's devDependencies; the release already lists it there, so the app's
+  # package.json stays the release's (an edit would be committed into the person's copy and differ on every update).
+  $appManifest = Join-Path $AppDir 'package.json'
+  $norm = { param($p) ([IO.File]::ReadAllText($p)) -replace "`r`n", "`n" }
+  if ((Test-Path -LiteralPath $appManifest) -and (& $norm $appManifest) -ne (& $norm (Join-Path $script:RepoRoot 'package.json'))) {
+    $f.Add("the app's package.json differs from the release's (the setup tool's devDependency edit changed it)")
+  }
+
   $config = Join-Path $AppDir 'ms.config.json'
   if (-not (Test-Path -LiteralPath $config)) { $f.Add("no ms.config.json in $AppDir") }
   else {
@@ -551,6 +595,14 @@ function Test-Install {
   }
   foreach ($n in 'Update Mordecai.cmd', 'Uninstall Mordecai.cmd') {
     if (-not (Test-Path -LiteralPath (Join-Path $Sandbox.Setup $n))) { $f.Add("setup folder has no '$n'") }
+  }
+  # The setup folder holds the tool the installers pin, and only it (the harness's stand-in is packed under that name).
+  $pin = Get-PinnedCli
+  $toolDeps = @(((Get-Content -LiteralPath (Join-Path $Sandbox.Setup 'package.json') -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json -AsHashtable)?['dependencies'] ?? @{}).Keys)
+  $toolManifest = Join-Path $Sandbox.Setup "node_modules\$($pin.Name -replace '/', '\')\package.json"
+  $toolVersion = if (Test-Path -LiteralPath $toolManifest) { (Get-Content -LiteralPath $toolManifest -Raw | ConvertFrom-Json).version } else { $null }
+  if ($toolDeps.Count -ne 1 -or $toolDeps[0] -ne $pin.Name -or $toolVersion -ne $pin.Version) {
+    $f.Add("the setup folder holds $(if ($toolDeps.Count) { $toolDeps -join ', ' } else { 'no tool' })$(if ($toolVersion) { " ($($pin.Name) $toolVersion)" }), not the pinned $($pin.Name) $($pin.Version)")
   }
   if ($Path -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
 

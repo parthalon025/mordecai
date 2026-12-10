@@ -9,6 +9,9 @@
 //        package.json and package-lock.json; the installer's own files beside them stay).
 //     2  a different tool is there and couldn't be removed
 //   node scripts/install/setup-check.mjs sdk <app folder>
+//     First converts the generated folder's imports of an SDK Microsoft renamed (SDK_RENAMES) when package.json
+//     lists the new name and not the old one, and says so. An update keeps generated/, so a copy connected by an
+//     earlier setup tool still imports the old name. Then:
 //     0  every Microsoft package the generated folder imports is one package.json depends on
 //     1  it isn't: each such import is printed
 import fs from "node:fs";
@@ -21,6 +24,15 @@ import { gunzipSync } from "node:zlib";
 export const CODEGEN_PARTNER = {
   "@microsoft/managed-apps": "@microsoft/managed-apps-cli",
   "@microsoft/cmr-apps": "@microsoft/cmr-cli",
+};
+
+/**
+ * Microsoft's renames of the SDK: old name -> new name. The same modules under a new name (November 2026: the
+ * /data client the generated code imports is the same code, docs/adr/0014), so an import of the old name in
+ * generated/ is rewritten to the new one. Nothing else in the file changes.
+ */
+export const SDK_RENAMES = {
+  "@microsoft/managed-apps": "@microsoft/cmr-apps",
 };
 
 const NAME = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
@@ -111,30 +123,76 @@ const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](@microsoft
 /** The Microsoft packages a source text imports, by package name (no subpath). */
 export const microsoftImports = (text) => [...new Set([...String(text).matchAll(IMPORT)].map((m) => m[1]))];
 
+// Every package package.json names, in any dependency list.
+function declaredPackages(appDir) {
+  const manifest = readJson(path.join(appDir, "package.json")) ?? {};
+  return new Set(
+    ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].flatMap((k) => Object.keys(manifest[k] ?? {})),
+  );
+}
+
+// The source files in the app's generated folder (none when there is no such folder), each as { full, rel }.
+function generatedSources(appDir) {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(c|m)?(j|t)sx?$/.test(entry.name)) found.push({ full, rel: path.relative(appDir, full).split(path.sep).join("/") });
+    }
+  };
+  const generated = path.join(appDir, "generated");
+  if (fs.existsSync(generated)) walk(generated);
+  return found;
+}
+
 /**
  * Every import in the app's generated folder of a Microsoft package that package.json doesn't depend on, as
  * { file (relative to the app folder, with forward slashes), pkg }. Empty when there is no generated folder.
  */
 export function foreignSdkImports(appDir) {
-  const manifest = readJson(path.join(appDir, "package.json")) ?? {};
-  const declared = new Set(
-    ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].flatMap((k) => Object.keys(manifest[k] ?? {})),
-  );
+  const declared = declaredPackages(appDir);
   const hits = [];
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (/\.(c|m)?(j|t)sx?$/.test(entry.name)) {
-        for (const pkg of microsoftImports(fs.readFileSync(full, "utf8"))) {
-          if (!declared.has(pkg)) hits.push({ file: path.relative(appDir, full).split(path.sep).join("/"), pkg });
-        }
+  for (const { full, rel } of generatedSources(appDir)) {
+    for (const pkg of microsoftImports(fs.readFileSync(full, "utf8"))) if (!declared.has(pkg)) hits.push({ file: rel, pkg });
+  }
+  return hits;
+}
+
+/** The renames that apply to this app: { from, to } for each SDK_RENAMES entry whose new name package.json lists and old name it doesn't. */
+export function sdkRenamesFor(appDir) {
+  const declared = declaredPackages(appDir);
+  return Object.entries(SDK_RENAMES)
+    .filter(([from, to]) => declared.has(to) && !declared.has(from))
+    .map(([from, to]) => ({ from, to }));
+}
+
+/** The text with each import of `from` (the package or a subpath of it) importing `to` instead. */
+export function renameImports(text, from, to) {
+  const escaped = from.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const specifier = new RegExp(String.raw`(\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])${escaped}(?=['"/])`, "g");
+  return String(text).replace(specifier, (_, lead, quote) => `${lead}${quote}${to}`);
+}
+
+/**
+ * Rewrites the generated folder's imports of a renamed SDK (sdkRenamesFor) to its new name. Returns
+ * [{ from, to, files }] for each rename that changed at least one file (files relative, with forward slashes).
+ */
+export function convertSdkImports(appDir) {
+  const done = [];
+  for (const { from, to } of sdkRenamesFor(appDir)) {
+    const files = [];
+    for (const { full, rel } of generatedSources(appDir)) {
+      const text = fs.readFileSync(full, "utf8");
+      const next = renameImports(text, from, to);
+      if (next !== text) {
+        fs.writeFileSync(full, next);
+        files.push(rel);
       }
     }
-  };
-  const generated = path.join(appDir, "generated");
-  if (fs.existsSync(generated)) walk(generated);
-  return hits;
+    if (files.length) done.push({ from, to, files });
+  }
+  return done;
 }
 
 // ---- Run by the installers ----
@@ -159,8 +217,16 @@ export function prepareTool(tools, spec, say = console.log) {
   return "install";
 }
 
-/** Whether the app's generated folder fits package.json; each import that doesn't goes to `say`. */
-export function sdkFits(appDir, say = console.log) {
+/**
+ * Gets the app's generated folder ready to build against package.json: converts the imports of a renamed SDK
+ * (convertSdkImports, told to `say`), then checks every Microsoft import is a package package.json lists. Each
+ * one that isn't goes to `say`. Returns whether the folder fits.
+ */
+export function prepareSdk(appDir, say = console.log) {
+  for (const c of convertSdkImports(appDir)) {
+    const n = c.files.length;
+    say(`The connector code in the generated folder was written for ${c.from}, which Microsoft renamed ${c.to}. Converted ${n} file${n === 1 ? "" : "s"} to the new name.`);
+  }
   const hits = foreignSdkImports(appDir);
   for (const h of hits) say(`${h.file} imports ${h.pkg}, which package.json doesn't list.`);
   return hits.length === 0;
@@ -168,7 +234,7 @@ export function sdkFits(appDir, say = console.log) {
 
 function main([command, folder, spec]) {
   if (command === "tool" && folder && spec) return { ready: 0, install: 1, stuck: 2 }[prepareTool(folder, spec)];
-  if (command === "sdk" && folder) return sdkFits(folder) ? 0 : 1;
+  if (command === "sdk" && folder) return prepareSdk(folder) ? 0 : 1;
   console.log("Usage: node setup-check.mjs tool <setup folder> <package spec> | sdk <app folder>");
   return 2;
 }

@@ -57,6 +57,16 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   ok(lenses()[0]?.label === "Customers first", "decision checks use the loaded file's culture lenses");
 }
 
+/* ---------- SharePoint hands the file back as bytes (the data SDK does for application/octet-stream) ---------- */
+{
+  const { sp, drive } = manager({});
+  const bytes = new TextEncoder().encode(text(TEST_COMPANY_FILE));
+  setSharePointAdapter({ ...sp, readByPath: async () => ({ success: true, data: bytes }) });
+  const r = await loadCompany();
+  ok(r.status === "ready" && r.from === "SharePoint" && labels({ model: { principles: r.model.principles } }) === TEST_COMPANY, `a company file read as bytes loads (got ${r.status})`);
+  ok(drive.files.get(LAST_GOOD_PATH) === text(TEST_COMPANY_FILE), "and its last good copy is the file's text");
+}
+
 /* ---------- SharePoint can't be reached: the last good copy ---------- */
 {
   const { sp } = manager({}, { [LAST_GOOD_PATH]: text(TEST_COMPANY_FILE) });

@@ -153,15 +153,30 @@ try {
     $calls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
 
     $failures = @()
-    if (-not $r.Symptom -and $r.Done) {
+    # ExpectStop: this phase must stop where the regex says (what the person reads: the "Setup stopped" dialog, or the
+    # black window's last lines on the node path). A stop it expects isn't a symptom, and the next phase runs.
+    $stopped = $r.Symptom -or -not $r.Done
+    if ($ph.ExpectStop) {
+      $said = if ($r.Symptom) { $r.Symptom } else { $r.Transcript }
+      if (-not $stopped) { $failures += "it finished, but this run must stop: $($ph.ExpectStop)" }
+      elseif ($said -notmatch $ph.ExpectStop) { $symptom = if ($r.Symptom) { $r.Symptom } else { "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" } }
+      else { Log "`n### Stopped as expected ($($ph.ExpectStop))"; Write-Host "   stopped as expected: $($ph.ExpectStop)" }
+    }
+    # Saw / NotSaw: what the person must (not) be shown in this run, matched against the dialogs and the black window.
+    $shown = "$($r.Events -join "`n")`n$($r.Transcript)"
+    $seen = @(@($ph.Saw | Where-Object { $_ } | Where-Object { $shown -notmatch $_ } | ForEach-Object { "the person was never shown: $_" }) +
+      @($ph.NotSaw | Where-Object { $_ } | Where-Object { $shown -match $_ } | ForEach-Object { "the person was shown: $([regex]::Match($shown, $_).Value.Trim())" }))
+    if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $path = if ($blocked) { 'node' } else { 'ps' }
       $failures = switch ($ph.Check) {
         'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path }
         'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls }
+        # A first install run again after it stopped: registering and connecting were done, so it does neither again.
+        'resume' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls }
         'uninstalled' { Test-Uninstalled -Sandbox $sandbox -AppDir $appDir }
         default { throw "Unknown check '$($ph.Check)'." }
       }
-      $failures = @($failures)
+      $failures = @($seen) + @($failures)
       foreach ($k in $kept.Keys) {
         $p = Join-Path $sandbox.Setup $k
         $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
@@ -173,7 +188,12 @@ try {
       Write-Host "   checks ($($ph.Check)): $(if ($failures.Count) { "$($failures.Count) failed" } else { 'all passed' })"
       $failures | ForEach-Object { Write-Host "     FAIL $_" }
     }
-    if ($r.Symptom) { $symptom = $r.Symptom }
+    if ($ph.ExpectStop) {
+      $failures = @($failures) + @($seen)
+      if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" } }
+      if (-not $symptom -and $failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
+    }
+    elseif ($r.Symptom) { $symptom = $r.Symptom }
     elseif (-not $r.Done) { $symptom = "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" }
     elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     if ($symptom) { $where = $label; break }

@@ -1,7 +1,8 @@
 // What the directory lookups mean for the Party, without the hooks: whose Party the directory shows, which
-// lookups run, the sign-off, the manager's own Profile, and the vote group's sign-in addresses.
+// lookups run, the sign-off, the manager's own Profile, the vote group's sign-in addresses, and a profile photo in every
+// shape the data SDK returns it.
 import { directoryTeam, teamLookups, signOff, myProfile, foundIds, votingGroup, type Lookup } from "@/lib/directory-team";
-import type { DirectoryPerson, OrgTree, Resolution } from "@/lib/directory";
+import { photoDataUrl, type DirectoryPerson, type OrgTree, type Resolution } from "@/lib/directory";
 import type { Person } from "@/lib/roster";
 
 let fails = 0, checks = 0;
@@ -114,6 +115,24 @@ ok(signOff(undefined) === "Thanks,", "not signed in: plain sign-off");
   ok(!votingGroup({ all, resolved, names: [], me: undefined, rosterLoaded: true }).ready, "not signed in: not ready");
   ok(!votingGroup({ all: [], resolved: new Map(), names: [], me, rosterLoaded: false }).ready, "roster still loading: not ready");
   ok(votingGroup({ all: [], resolved: new Map(), names: [], me, rosterLoaded: true }).ready, "empty Party: ready at once");
+}
+
+/* ---------- A profile photo in every shape the data SDK returns it ---------- */
+{
+  // A 1x1 PNG: its base64 starts "iVBOR". @microsoft/cmr-apps 1.1.0 returns an image response as bytes (a Uint8Array),
+  // the SDK before it as base64 text.
+  const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+  const b64 = btoa(String.fromCharCode(...png));
+  const url = `data:image/png;base64,${b64}`;
+  ok(photoDataUrl(png) === url, `bytes (Uint8Array) become a PNG data: URL (got ${photoDataUrl(png)?.slice(0, 40)})`);
+  const padded = new Uint8Array(png.length + 7);
+  padded.set(png, 5);
+  ok(photoDataUrl(padded.subarray(5, 5 + png.length)) === url, "a view into a larger buffer reads only its own bytes");
+  ok(photoDataUrl(png.buffer.slice(0)) === url, "an ArrayBuffer reads the same");
+  ok(photoDataUrl(b64) === url && photoDataUrl(`data:image/png;base64,${b64}`) === url, "base64 text, bare or as a data: URL, reads the same");
+  ok(photoDataUrl(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))?.startsWith("data:image/jpeg;base64,") === true, "JPEG bytes are a JPEG");
+  ok(photoDataUrl(new Uint8Array(0)) === null && photoDataUrl("") === null, "no bytes: no photo");
+  ok(photoDataUrl("<html>not a photo</html>") === null && photoDataUrl(null) === null && photoDataUrl(42) === null, "text that isn't base64, or no data: no photo");
 }
 
 console.log(`${checks - fails}/${checks} checks passed`);

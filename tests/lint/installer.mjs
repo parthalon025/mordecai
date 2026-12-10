@@ -13,21 +13,36 @@
 // This rule flags those lines (each pattern was checked against bash:3.2 in Docker). A line that
 // is meant to stay carries "# bash4-ok: <reason>" and only after bash 3.2 ran it fine. Comment lines are exempt.
 //
-// Third rule: the three installers install one and the same default ms CLI, pinned to an exact version, and it is
-// the code-generating partner of the SDK package.json depends on (CODEGEN_PARTNER in scripts/install/setup-check.mjs).
-// Microsoft renamed the SDK and its CLI in November 2026; the renamed cmr-cli writes imports of @microsoft/cmr-apps,
-// which this app doesn't depend on, so every first install's npm run build would fail (1.13.2). An unpinned name
-// installs whatever npm finds newest on the day, and the installers' check of the setup folder can only compare an
-// exact version.
+// Third rule: the three installers install one and the same default ms CLI, pinned to an exact version; it is the
+// code-generating partner of the SDK package.json depends on (CODEGEN_PARTNER in scripts/install/setup-check.mjs),
+// and its version is the one package.json's devDependencies list for it. Microsoft renamed the SDK and its CLI in
+// November 2026 (@microsoft/managed-apps -> @microsoft/cmr-apps, managed-apps-cli -> cmr-cli). A CLI whose partner
+// isn't the app's SDK writes imports package.json doesn't list, so every first install's npm run build fails
+// (1.13.2). An unpinned name installs whatever npm finds newest on the day, and the installers' check of the setup
+// folder can only compare an exact version. Registering (ms app init) writes the CLI into package.json's
+// devDependencies; with the same version already there, that edit changes nothing (docs/adr/0014).
 // Fourth rule: no file in generated/ imports a Microsoft package package.json doesn't list. The installers run the
-// same check (setup-check.mjs sdk) before building a copy that an earlier setup tool regenerated.
-// Both are proven on fixtures every run, and so is the setup folder check the installers run (setup-check.mjs tool).
+// same check (setup-check.mjs sdk) before building, after converting imports of the SDK's earlier name (SDK_RENAMES)
+// that a copy connected by an earlier Mordecai still has.
+// Both are proven on fixtures every run, and so are that conversion and the setup folder check the installers run
+// (setup-check.mjs tool).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { CODEGEN_PARTNER, clearTool, foreignSdkImports, microsoftImports, parseSpec, toolState, wantedTool } from "../../scripts/install/setup-check.mjs";
+import {
+  CODEGEN_PARTNER,
+  clearTool,
+  foreignSdkImports,
+  microsoftImports,
+  parseSpec,
+  prepareSdk,
+  renameImports,
+  SDK_RENAMES,
+  toolState,
+  wantedTool,
+} from "../../scripts/install/setup-check.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RUNS = /\b(iex|invoke-expression)\b/i;
@@ -120,13 +135,13 @@ const CLI_DEFAULTS = [
   ["scripts/install/install-mac.sh", /CLI_PACKAGE="\$\{MORDECAI_CLI_PACKAGE:-([^}"]+)\}"/],
 ];
 // The problems with the installers' default CLI specs (installer -> spec, undefined when not found) given the app's
-// package.json dependencies. Empty when they agree.
-function cliPinProblems(specs, dependencies) {
+// package.json. Empty when they agree.
+function cliPinProblems(specs, manifest) {
   const problems = [];
   for (const [file, spec] of Object.entries(specs)) if (!spec) problems.push(`${file}: no default ms CLI found (MORDECAI_CLI_PACKAGE's fallback).`);
   const found = [...new Set(Object.values(specs).filter(Boolean))];
   if (found.length > 1) problems.push(`The installers' default ms CLIs differ: ${found.join(", ")}. All three must install the same one.`);
-  const sdks = Object.keys(dependencies ?? {}).filter((d) => d in CODEGEN_PARTNER);
+  const sdks = Object.keys(manifest?.dependencies ?? {}).filter((d) => d in CODEGEN_PARTNER);
   if (sdks.length !== 1) problems.push(`package.json must depend on exactly one of ${Object.keys(CODEGEN_PARTNER).join(", ")} (it depends on ${sdks.join(", ") || "neither"}).`);
   for (const spec of found) {
     const p = parseSpec(spec);
@@ -134,30 +149,43 @@ function cliPinProblems(specs, dependencies) {
     if (p?.name && sdks.length === 1 && p.name !== CODEGEN_PARTNER[sdks[0]]) {
       problems.push(`The default ms CLI ${p.name} writes code for a different SDK than package.json's ${sdks[0]}: use ${CODEGEN_PARTNER[sdks[0]]}.`);
     }
+    // Only for the one exact pin the three agree on: the other problems above already cover the rest.
+    const dev = manifest?.devDependencies?.[p?.name];
+    if (found.length === 1 && p?.name && p.version && dev !== p.version) {
+      problems.push(`package.json's devDependencies must list ${p.name} at the installers' version, "${p.version}" (it lists ${dev ? `"${dev}"` : "none"}): registering writes it there.`);
+    }
   }
   return problems;
 }
+const CMR = { "@microsoft/cmr-apps": "1.1.0" };
+const PIN = "@microsoft/cmr-cli@1.1.0";
+const DEV = { "@microsoft/cmr-cli": "1.1.0" };
 const MA = { "@microsoft/managed-apps": "0.5.11" };
-const PIN = "@microsoft/managed-apps-cli@0.32.2";
+const MA_PIN = "@microsoft/managed-apps-cli@0.32.2";
+const all = (spec) => ({ a: spec, b: spec, c: spec });
 const CLI_PIN_TESTS = [
-  [{ a: PIN, b: PIN, c: PIN }, MA, 0],
-  [{ a: "@microsoft/cmr-cli@1.1.0", b: "@microsoft/cmr-cli@1.1.0", c: "@microsoft/cmr-cli@1.1.0" }, { "@microsoft/cmr-apps": "1.0.0" }, 0],
-  [{ a: "@microsoft/cmr-cli", b: "@microsoft/cmr-cli", c: "@microsoft/cmr-cli" }, MA, 2], // main before 1.13.2: unpinned, wrong partner
-  [{ a: PIN, b: PIN, c: "@microsoft/managed-apps-cli@0.32.1" }, MA, 1],
-  [{ a: "@microsoft/managed-apps-cli@^0.32.2", b: "@microsoft/managed-apps-cli@^0.32.2", c: "@microsoft/managed-apps-cli@^0.32.2" }, MA, 1],
-  [{ a: "@microsoft/managed-apps-cli@latest", b: "@microsoft/managed-apps-cli@latest", c: "@microsoft/managed-apps-cli@latest" }, MA, 1],
-  [{ a: "@microsoft/cmr-cli@1.1.0", b: "@microsoft/cmr-cli@1.1.0", c: "@microsoft/cmr-cli@1.1.0" }, MA, 1],
-  [{ a: PIN, b: PIN, c: undefined }, MA, 1],
-  [{ a: PIN, b: PIN, c: PIN }, { ...MA, "@microsoft/cmr-apps": "1.0.0" }, 1],
-  [{ a: PIN, b: PIN, c: PIN }, { react: "19.0.0" }, 1],
+  [all(PIN), { dependencies: CMR, devDependencies: DEV }, 0],
+  [all(MA_PIN), { dependencies: MA, devDependencies: { "@microsoft/managed-apps-cli": "0.32.2" } }, 0], // the pair before the rename
+  [all("@microsoft/cmr-cli"), { dependencies: MA }, 2], // main before 1.13.2: unpinned, wrong partner
+  [all(PIN), { dependencies: MA, devDependencies: DEV }, 1], // a mismatched pair: cmr-cli writes for cmr-apps
+  [all(MA_PIN), { dependencies: CMR, devDependencies: { "@microsoft/managed-apps-cli": "0.32.2" } }, 1], // and the other way round
+  [{ a: PIN, b: PIN, c: "@microsoft/cmr-cli@1.0.0" }, { dependencies: CMR, devDependencies: DEV }, 1],
+  [all("@microsoft/cmr-cli@^1.1.0"), { dependencies: CMR, devDependencies: DEV }, 1],
+  [all("@microsoft/cmr-cli@latest"), { dependencies: CMR, devDependencies: DEV }, 1],
+  [{ a: PIN, b: PIN, c: undefined }, { dependencies: CMR, devDependencies: DEV }, 1],
+  [all(PIN), { dependencies: { ...CMR, ...MA }, devDependencies: DEV }, 1],
+  [all(PIN), { dependencies: { react: "19.0.0" }, devDependencies: DEV }, 1],
+  [all(PIN), { dependencies: CMR }, 1], // the CLI missing from devDependencies
+  [all(PIN), { dependencies: CMR, devDependencies: { "@microsoft/cmr-cli": "1.0.0" } }, 1], // another version there
+  [all(PIN), { dependencies: CMR, devDependencies: { "@microsoft/cmr-cli": "^1.1.0" } }, 1], // a range there
 ];
-for (const [specs, deps, want] of CLI_PIN_TESTS) {
-  const got = cliPinProblems(specs, deps).length;
-  if (got !== want) failures.push(`self-test: expected ${want} CLI pin problem(s), got ${got}, for ${JSON.stringify(specs)} with ${Object.keys(deps).join(", ")}`);
+for (const [specs, manifest, want] of CLI_PIN_TESTS) {
+  const got = cliPinProblems(specs, manifest).length;
+  if (got !== want) failures.push(`self-test: expected ${want} CLI pin problem(s), got ${got}, for ${JSON.stringify(specs)} with ${JSON.stringify(manifest)}`);
 }
 const appManifest = JSON.parse(fs.readFileSync(path.join(APP, "package.json"), "utf8"));
 const cliSpecs = Object.fromEntries(CLI_DEFAULTS.map(([rel, re]) => [rel, re.exec(fs.readFileSync(path.join(APP, rel), "utf8"))?.[1]]));
-failures.push(...cliPinProblems(cliSpecs, appManifest.dependencies));
+failures.push(...cliPinProblems(cliSpecs, appManifest));
 
 // ---- Fourth rule, and the setup folder check: proven on fixtures, then generated/ checked ----
 
@@ -193,13 +221,53 @@ try {
   };
   const expect = (what, ok) => { if (!ok) failures.push(`self-test: ${what}`); };
   // generated/ against package.json
-  put("app/package.json", JSON.stringify({ dependencies: MA }));
-  put("app/generated/services/A.ts", "import { getClient } from '@microsoft/managed-apps/data';\n");
-  expect("generated/ that imports the SDK package.json lists passes", foreignSdkImports(path.join(fixture, "app")).length === 0);
-  put("app/generated/services/B.ts", "import type { IOperationResult } from '@microsoft/cmr-apps/data';\nimport { getClient } from '@microsoft/cmr-apps/data';\n");
-  const hits = foreignSdkImports(path.join(fixture, "app"));
-  expect(`generated/ that imports @microsoft/cmr-apps is named once (got ${JSON.stringify(hits)})`, hits.length === 1 && hits[0].file === "generated/services/B.ts" && hits[0].pkg === "@microsoft/cmr-apps");
+  const app = path.join(fixture, "app");
+  const read = (rel) => fs.readFileSync(path.join(fixture, rel), "utf8");
+  put("app/package.json", JSON.stringify({ dependencies: CMR, devDependencies: DEV }));
+  put("app/generated/services/A.ts", "import { getClient } from '@microsoft/cmr-apps/data';\n");
+  expect("generated/ that imports the SDK package.json lists passes", foreignSdkImports(app).length === 0);
+  // A copy an earlier Mordecai connected: generated/ imports the SDK under its earlier name.
+  const earlier = "import type { IOperationResult } from '@microsoft/managed-apps/data';\nimport { getClient } from \"@microsoft/managed-apps/data\";\n// written by @microsoft/managed-apps-cli\n";
+  put("app/generated/services/B.ts", earlier);
+  const hits = foreignSdkImports(app);
+  expect(`generated/ that imports @microsoft/managed-apps is named once (got ${JSON.stringify(hits)})`, hits.length === 1 && hits[0].file === "generated/services/B.ts" && hits[0].pkg === "@microsoft/managed-apps");
   expect("no generated/ folder passes", foreignSdkImports(fixture).length === 0);
+  // The conversion: only the renamed SDK's import specifiers, only when package.json lists the new name and not the old.
+  expect("the rename table holds only Microsoft's SDK rename", JSON.stringify(SDK_RENAMES) === JSON.stringify({ "@microsoft/managed-apps": "@microsoft/cmr-apps" }));
+  const RENAME_TESTS = [
+    ["import { a } from '@microsoft/managed-apps/data';", "import { a } from '@microsoft/cmr-apps/data';"],
+    ['export * from "@microsoft/managed-apps";', 'export * from "@microsoft/cmr-apps";'],
+    ["const m = await import('@microsoft/managed-apps/app');", "const m = await import('@microsoft/cmr-apps/app');"],
+    ["const r = require('@microsoft/managed-apps/data')", "const r = require('@microsoft/cmr-apps/data')"],
+    ["import { a } from '@microsoft/managed-apps-cli/x';", null], // another package whose name starts the same
+    ['const s = "@microsoft/managed-apps/data";', null], // a string, not an import
+    ["// from @microsoft/managed-apps/data", null],
+  ];
+  for (const [text, want] of RENAME_TESTS) {
+    const got = renameImports(text, "@microsoft/managed-apps", "@microsoft/cmr-apps");
+    expect(`rename gives ${want ?? "the text unchanged"} for: ${text} (got ${got})`, got === (want ?? text));
+  }
+  let said = [];
+  expect("generated/ in the earlier name is converted and then fits", prepareSdk(app, (m) => said.push(m)) === true);
+  expect(`the conversion is said in plain words (got ${JSON.stringify(said)})`, said.length === 1 && /written for @microsoft\/managed-apps, which Microsoft renamed @microsoft\/cmr-apps\. Converted 1 file/.test(said[0]));
+  expect("the converted file imports the new name, and nothing else in it changed", read("app/generated/services/B.ts") === earlier.replace(/'@microsoft\/managed-apps\/data'/, "'@microsoft/cmr-apps/data'").replace(/"@microsoft\/managed-apps\/data"/, '"@microsoft/cmr-apps/data"'));
+  expect("the file already in the new name is untouched", read("app/generated/services/A.ts") === "import { getClient } from '@microsoft/cmr-apps/data';\n");
+  said = [];
+  expect("a second run converts nothing and fits", prepareSdk(app, (m) => said.push(m)) === true && said.length === 0);
+  put("app/generated/services/C.ts", "import { x } from '@microsoft/other-sdk/data';\n");
+  said = [];
+  expect("an import of a package still unlisted after the conversion doesn't fit", prepareSdk(app, (m) => said.push(m)) === false);
+  expect(`and it is named (got ${JSON.stringify(said)})`, said.length === 1 && said[0] === "generated/services/C.ts imports @microsoft/other-sdk, which package.json doesn't list.");
+  expect("an unknown package is never converted", read("app/generated/services/C.ts") === "import { x } from '@microsoft/other-sdk/data';\n");
+  fs.rmSync(path.join(app, "generated", "services", "C.ts"));
+  // package.json still on the earlier name (an app this release didn't build): nothing is converted.
+  put("app/package.json", JSON.stringify({ dependencies: MA }));
+  put("app/generated/services/B.ts", earlier);
+  said = [];
+  expect("with the earlier name in package.json, nothing is converted", prepareSdk(app, (m) => said.push(m)) === false && read("app/generated/services/B.ts") === earlier);
+  put("app/package.json", JSON.stringify({ dependencies: { ...CMR, ...MA } }));
+  said = [];
+  expect("with both names in package.json, nothing is converted", prepareSdk(app, (m) => said.push(m)) === true && said.length === 0 && read("app/generated/services/B.ts") === earlier);
   // The setup folder: which tool it holds, and what is cleared when it is the wrong one
   const tools = path.join(fixture, "MordecaiSetup");
   const want = wantedTool(PIN);
@@ -208,15 +276,15 @@ try {
     put(`MordecaiSetup/package.json`, JSON.stringify({ dependencies: { [name]: `^${version}` } }));
     put(`MordecaiSetup/node_modules/${name}/package.json`, JSON.stringify({ name, version }));
   };
-  install("@microsoft/managed-apps-cli", "0.32.2");
-  expect("the pinned tool passes", toolState(tools, want).state === "ok");
-  expect("a bare name passes any version", toolState(tools, wantedTool("@microsoft/managed-apps-cli")).state === "ok");
-  expect("another version is different", toolState(tools, wantedTool("@microsoft/managed-apps-cli@0.33.0")).state === "different");
+  install("@microsoft/cmr-cli", "1.1.0");
+  expect("the pinned tool passes, also when its package.json asks for a range (as npm writes it)", toolState(tools, want).state === "ok");
+  expect("a bare name passes any version", toolState(tools, wantedTool("@microsoft/cmr-cli")).state === "ok");
+  expect("another version is different", toolState(tools, wantedTool("@microsoft/cmr-cli@1.2.0")).state === "different");
   for (const f of ["app-dir", "installed-version", "Update Mordecai.cmd", "logs/setup.log"]) put(`MordecaiSetup/${f}`, "kept");
   clearTool(tools);
-  install("@microsoft/cmr-cli", "1.1.0");
+  install("@microsoft/managed-apps-cli", "0.32.2");
   const now = toolState(tools, want);
-  expect(`cmr-cli 1.1.0 is different and named (got ${JSON.stringify(now)})`, now.state === "different" && now.found === "@microsoft/cmr-cli 1.1.0");
+  expect(`managed-apps-cli 0.32.2 is different and named (got ${JSON.stringify(now)})`, now.state === "different" && now.found === "@microsoft/managed-apps-cli 0.32.2");
   clearTool(tools);
   expect("clearing removes the tool's node_modules, package.json and package-lock.json", ["node_modules", "package.json", "package-lock.json"].every((f) => !fs.existsSync(path.join(tools, f))));
   expect("clearing keeps the installer's own files", ["app-dir", "installed-version", "Update Mordecai.cmd", "logs/setup.log"].every((f) => fs.existsSync(path.join(tools, f))));

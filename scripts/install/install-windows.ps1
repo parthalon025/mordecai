@@ -10,8 +10,9 @@ Set-Location $AppDir
 
 $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }
 # Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
-# (tests/lint/installer.mjs checks all three installers name the same one).
-$CliPackage = if ($env:MORDECAI_CLI_PACKAGE) { $env:MORDECAI_CLI_PACKAGE } else { '@microsoft/managed-apps-cli@0.32.2' }
+# (tests/lint/installer.mjs checks all three installers name the same one, and that it is the version
+# package.json lists, so the tool's own package.json edit during registering changes nothing).
+$CliPackage = if ($env:MORDECAI_CLI_PACKAGE) { $env:MORDECAI_CLI_PACKAGE } else { '@microsoft/cmr-cli@1.1.0' }
 $SetupCheck = Join-Path $PSScriptRoot 'setup-check.mjs'
 $Ms = Join-Path $Tools 'node_modules\.bin\ms.cmd'
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
@@ -204,7 +205,7 @@ if ((Get-NodeMajor) -lt 24) {
 
 Write-Step "Getting Microsoft's setup tool"
 # The tool already in the setup folder must be the one this version needs: a different one (an earlier
-# Mordecai installed Microsoft's renamed tool) is removed and the right one installed.
+# Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
 & node $SetupCheck tool $Tools $CliPackage
 $toolCheck = $LASTEXITCODE
 if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $Tools. Close any other window that uses it, then double-click Install-Mordecai again." }
@@ -280,9 +281,10 @@ if ($missing.Count -gt 0) {
 # ---- 6. Build and publish ----
 
 Write-Step 'Building the app (a few minutes)'
-# The connector code in generated must be written for the SDK in package.json. A copy that a different
-# version of Microsoft's setup tool connected can't be built, and running the installer again keeps
-# that code, so the only way on is a fresh start.
+# The connector code in generated must be written for the SDK in package.json. Code an earlier Mordecai
+# connected imports the SDK under Microsoft's earlier name: setup-check converts it and says so here.
+# Code for any other package can't be built, and running the installer again keeps that code, so the
+# only way on is a fresh start.
 & node $SetupCheck sdk $AppDir
 if ($LASTEXITCODE -ne 0) {
   Stop-Setup ("This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.`r`n`r`n" +

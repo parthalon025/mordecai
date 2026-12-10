@@ -176,7 +176,15 @@ export async function fetchOrgTree(rootId: string): Promise<OrgTree> {
 export async function fetchPhoto(id: string): Promise<string | null> {
   const result = await Office365UsersService.UserPhoto_V2(id);
   if (!result.success) return null; // no photo set is normal
-  const data: unknown = result.data;
+  return photoDataUrl(result.data);
+}
+
+/**
+ * A photo the connector returned, as a data: URL, or null when it isn't one. The data SDK hands back
+ * an image as bytes (a Uint8Array, since @microsoft/cmr-apps 1.1.0) or as base64 text, bare or as a
+ * data: URL (earlier SDKs).
+ */
+export function photoDataUrl(data: unknown): string | null {
   let b64 = "";
   if (typeof data === "string") b64 = data.startsWith("data:") ? data.slice(data.indexOf(",") + 1) : data;
   else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {

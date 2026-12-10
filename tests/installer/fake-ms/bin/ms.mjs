@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 // A stand-in for Microsoft's ms CLI (@microsoft/cmr-cli 1.1.0) for the installer harness (tests/installer/run.ps1),
 // which installs it through MORDECAI_CLI_PACKAGE. It never reaches Microsoft: it logs every call and does just enough
-// of what the installers read back (ms.config.json, a git remote, exit codes, a URL).
+// of what the installers read back (ms.config.json, a git remote, exit codes, a URL), and the two edits the real CLI
+// makes to the app's files: "app init" writes the CLI into package.json's devDependencies, and "app add data-source"
+// regenerates generated/ for its SDK (imports of "@microsoft/cmr-apps/data").
+// The harness packs it under the name and version the installers pin (New-FakeMsPackage), so the installers' check of
+// the setup folder sees the tool they ask for; --version, the devDependency and the SDK follow that name.
 //
 // Environment (the harness sets these):
 //   FAKE_MS_LOG         JSON lines, one per call: { at, argv, cwd, exit, ...what it did }
@@ -33,6 +37,11 @@ const interactive = env.FAKE_MS_INTERACTIVE !== "0" && !argv.includes("--non-int
 const CONFIG = "ms.config.json";
 const URL_BASE = "https://apps.fake-ms.invalid";
 const BOOLEAN_FLAGS = new Set(["no-browser", "json", "non-interactive", "open-browser", "force-reauth", "help", "version"]);
+// This package's own name and version, as the harness packed it.
+const self = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+// The SDK this CLI's code generator writes for: managed-apps-cli wrote @microsoft/managed-apps, cmr-cli writes
+// @microsoft/cmr-apps (scripts/install/setup-check.mjs, CODEGEN_PARTNER).
+const SDK = self.name === "@microsoft/managed-apps-cli" ? "@microsoft/managed-apps" : "@microsoft/cmr-apps";
 
 // "app add data-source --connector shared_x --as action" -> words [app, add, data-source], flags { connector, as }
 const words = [];
@@ -83,11 +92,48 @@ function needConfig() {
   return config;
 }
 
+// What the real "app init" does to package.json: the CLI goes into devDependencies at its own version, and the CLI
+// under its earlier name comes out. Written only when that changes something, in npm's shape (2 spaces, sorted keys).
+// Returns "unchanged", "changed" or "none" (no package.json).
+function recordSelf() {
+  if (!fs.existsSync("package.json")) return "none";
+  const text = fs.readFileSync("package.json", "utf8");
+  const manifest = JSON.parse(text);
+  const dev = { ...manifest.devDependencies, [self.name]: self.version };
+  if (self.name !== "@microsoft/managed-apps-cli") delete dev["@microsoft/managed-apps-cli"];
+  manifest.devDependencies = Object.fromEntries(Object.keys(dev).sort((a, b) => a.localeCompare(b, "en")).map((k) => [k, dev[k]]));
+  const next = `${JSON.stringify(manifest, null, 2)}\n`;
+  if (next === text) return "unchanged";
+  fs.writeFileSync("package.json", next);
+  return "changed";
+}
+
+// What the real code generator leaves in generated/: every service imports this CLI's SDK. Returns the files changed.
+function regenerate() {
+  const changed = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (/\.ts$/.test(e.name)) {
+        const text = fs.readFileSync(full, "utf8");
+        const next = text.replace(/(['"])@microsoft\/[^'"/]+\/data\1/g, (_, q) => `${q}${SDK}/data${q}`);
+        if (next !== text) {
+          fs.writeFileSync(full, next);
+          changed.push(path.relative(process.cwd(), full).split(path.sep).join("/"));
+        }
+      }
+    }
+  };
+  if (fs.existsSync("generated")) walk("generated");
+  return changed;
+}
+
 const verb = words.join(" ");
 
 if (flags.version === true || verb === "version") {
   if (fails.has("version")) finish(1, "Error: the fake ms CLI was told to fail (FAKE_MS_FAIL=version).");
-  finish(0, "1.1.0 (mordecai-fake-ms)");
+  finish(0, `${self.version} (mordecai-fake-ms)`);
 }
 
 if (flags.help === true || words.length === 0) {
@@ -130,7 +176,7 @@ if (verb === "app init") {
   if (!fs.existsSync(".git")) git(["init", "-q"]);
   if (git(["remote", "get-url", "origin"]).status === 0) git(["remote", "set-url", "origin", bare]);
   else git(["remote", "add", "origin", bare]);
-  Object.assign(extra, { appId, remote: bare, environmentId });
+  Object.assign(extra, { appId, remote: bare, environmentId, packageJson: recordSelf() });
   finish(0, "A new platform-managed git repo will be provisioned and linked to the app.", "Configured the platform-managed git remote and credentials.", `Created ${CONFIG} for ${flags["display-name"]}.`);
 }
 
@@ -153,6 +199,7 @@ if (verb === "app add data-source") {
     id: `/providers/Microsoft.PowerApps/apis/${api}`,
   };
   writeConfig(config);
+  extra.regenerated = regenerate();
   finish(0, `Added data source '${name}' (${flags.as || "action"}).`);
 }
 

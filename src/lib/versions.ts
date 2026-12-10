@@ -53,7 +53,7 @@ const RELEASE_TEXT: Release[] = [
     items: [
       {
         title: "Install on work computers",
-        text: "Many work computers download the parts an app is built from through the company's own package source, which holds new versions back for about a week. {product} 1.13.1 needed parts too new for it, so the installer stopped at \"Building the app\" and wrongly blamed the internet connection. It now uses parts those sources have, says in plain words when one holds a part back, and replaces a setup tool of the wrong version instead of building with it. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
+        text: "Many work computers download the parts an app is built from through the company's own package source, which holds new versions back for about a week. {product} 1.13.1 needed parts too new for it, so the installer stopped at \"Building the app\" and wrongly blamed the internet connection. It now uses parts those sources have and says in plain words when one holds a part back, and a copy set up before keeps its connections when it updates. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
         to: "/handbook",
       },
     ],
