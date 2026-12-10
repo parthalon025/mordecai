@@ -21,7 +21,13 @@
 //    (a fixed-size box) carries `// cut-ok: <reason>` or `{/* cut-ok: <reason> */}` on its line or the line above.
 // 5. No hand-typed "Top 5" in a src string: the term is the Skin's Top 5 word, and Gallup's report names are GALLUP_REPORTS
 //    (src/lib/report-import.ts). Elsewhere a literal one carries `// top5-ok: <reason>`.
-// The checks in 2 to 5 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS); a rule that stops matching fails the gate.
+// 6. Only listed Modules reach the generated clients (the connectors' generated/ folder): MAY_REACH_GENERATED lists each Module with the
+//    clients it may name. An import, an export-from or a dynamic import of generated/ (by client name, by file path, or the whole folder as
+//    a namespace, `export *` or a bare import) from any other Module fails, naming the Module and the client; so does a client the Module
+//    is not listed for. A glob string that names generated/ counts as an import everywhere except the agent Module, whose glob may name
+//    only the Copilot Studio client (MAY_GLOB_GENERATED). An entry that no longer holds fails too, so the list shrinks as each area moves
+//    onto its CMR Adapter Module. The check is here, not in the ESLint config (a protected scaffold file).
+// The checks in 2 to 6 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -305,13 +311,183 @@ for (const [name, rule, rel, source, want] of TEXT_SELF_TESTS) {
   if (got !== want) { console.error(`lint self-test failed: "${name}" gave ${got} hit(s), wanted ${want}`); process.exit(1); }
 }
 
+/* ---------- 6. Only listed Modules reach the generated clients ---------- */
+// The Modules that reach a generated client today, each with the clients it may name. An area move swaps its Modules for the
+// area's CMR Adapter Module, so every entry here goes away or shrinks; a new Module is never added to get past the gate.
+const MAY_REACH_GENERATED = {
+  "src/lib/boss-forms.ts": ["MicrosoftFormsService"],
+  "src/lib/boss-sources.ts": ["ExcelOnline_Business_Service", "SharePointService"],
+  "src/lib/calendar.ts": ["Office365OutlookService"],
+  "src/lib/directory.ts": ["Office365UsersService"],
+  "src/lib/drive.ts": ["OneDriveforBusinessService", "SharePointService"],
+  "src/lib/duels.ts": ["Office365OutlookService"],
+  "src/lib/email.ts": ["Office365OutlookService"],
+};
+// The one Module that may glob the generated folder, and the only client its glob may name: Ask Gestalt's optional Copilot Studio client.
+// Anywhere else a glob string that names the generated folder counts as an import.
+const MAY_GLOB_GENERATED = { "src/lib/agent.ts": ["MicrosoftCopilotStudioService"] };
+const GENERATED_USE = "only the Modules listed in MAY_REACH_GENERATED (tests/lint/check.mjs) reach the generated clients; go through the Module that owns that connector";
+
+/** The path inside generated/ that `spec`, written in the source file `rel`, names ("" for the folder itself), or null when it names something else. */
+function generatedPath(rel, spec) {
+  let p = spec.replace(/^!/, "");
+  if (p.startsWith("@/")) p = "src/" + p.slice(2);
+  else if (p.startsWith("/")) p = p.slice(1);
+  else if (p.startsWith(".")) p = path.posix.join(path.posix.dirname(rel), p);
+  else return null;
+  p = path.posix.normalize(p);
+  return p === "generated" || p.startsWith("generated/") ? p.slice("generated".length + 1) : null;
+}
+
+/** The client a path inside generated/ names: the file's name (services/X, models/X), or "*" for the folder itself, which holds every client. */
+const clientOf = (inner) => (/^(?:services|models)\/[^/]+$/.test(inner) ? inner.split("/")[1].replace(/\.tsx?$/, "") : "*");
+
+/** The strings in a glob call's first argument (one string, an array of them, or a template with its holes read as "*"). */
+function globStrings(arg) {
+  const out = [];
+  const visit = (n) => {
+    if (ts.isStringLiteralLike(n)) out.push(n.text);
+    else if (ts.isTemplateExpression(n)) out.push(n.head.text + n.templateSpans.map((t) => "*" + t.literal.text).join(""));
+    else ts.forEachChild(n, visit);
+  };
+  if (arg) visit(arg);
+  return out;
+}
+
+/** The generated clients one source file reaches, each as { n, client, glob }: the client's name as written, or "*" for all of them; `glob` is the glob string when it came from one. */
+function reachedClients(rel, text) {
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const found = [];
+  const visit = (n) => {
+    const from = (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteralLike(n.moduleSpecifier) ? generatedPath(rel, n.moduleSpecifier.text) : null;
+    if (from !== null) {
+      const named = ts.isImportDeclaration(n) ? n.importClause?.namedBindings : n.exportClause;
+      const names = named && (ts.isNamedImports(named) || ts.isNamedExports(named)) ? named.elements.map((e) => (e.propertyName ?? e.name).text) : [];
+      // A file's own path names its client whatever is taken from it; the folder's index names each client taken by name, or all of them.
+      if (clientOf(from) !== "*") found.push({ n, client: clientOf(from) });
+      else if (names.length) for (const client of names) found.push({ n, client });
+      else found.push({ n, client: "*" });
+    } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isStringLiteralLike(n.arguments[0] ?? n)) {
+      const inner = generatedPath(rel, n.arguments[0].text);
+      if (inner !== null) found.push({ n, client: clientOf(inner) });
+    }
+    else if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isMetaProperty(n.expression.expression) && /^glob(?:Eager)?$/.test(n.expression.name.text)) {
+      for (const glob of globStrings(n.arguments[0])) {
+        const inner = generatedPath(rel, glob);
+        if (inner !== null) found.push({ n, client: clientOf(inner), glob });
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return { sf, found };
+}
+
+const clientLabel = (client) => (client === "*" ? "every generated client" : `the generated client ${client}`);
+
+/** One source file's reach: `hits` for what is not on its list ("<rel>:<line>: <rel> reaches <client>: <use>"), and `clients` it names that are. */
+function reachOf(rel, text, list) {
+  const { sf, found } = reachedClients(rel, text);
+  const hits = [];
+  const clients = new Set();
+  for (const { n, client, glob } of found) {
+    if (((glob === undefined ? list : MAY_GLOB_GENERATED)[rel] ?? []).includes(client)) { clients.add(client); continue; }
+    hits.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${rel} reaches ${glob === undefined ? clientLabel(client) : `the generated clients with the glob "${glob}"`}: ${GENERATED_USE}`);
+  }
+  return { hits, clients };
+}
+const reaches = (rel, text, list = MAY_REACH_GENERATED) => reachOf(rel, text, list).hits;
+
+/** Every hit across the source files ({ rel: text }), and each entry of `list` that no longer holds (a Module that is gone, or a client it no longer reaches), so the list shrinks as the code does. */
+function reachesAll(files, list = MAY_REACH_GENERATED) {
+  const out = [];
+  const reached = {};
+  for (const [rel, text] of Object.entries(files)) {
+    const { hits, clients } = reachOf(rel, text, list);
+    out.push(...hits);
+    reached[rel] = clients;
+  }
+  for (const [rel, clients] of Object.entries(list)) {
+    for (const client of clients) if (!reached[rel]?.has(client)) out.push(`${rel}: MAY_REACH_GENERATED (tests/lint/check.mjs) lists ${clientLabel(client)} for ${rel}, which no longer reaches it: remove it from the list`);
+  }
+  return out;
+}
+
+const REACH_SELF_TESTS = [
+  // [name, rel, source, number of hits, words every hit must hold (the Module and the client)]
+  ["a Module off the list imports a client by name", "src/lib/x.ts", 'import { OneDriveforBusinessService } from "../../generated";', 1, ["src/lib/x.ts", "OneDriveforBusinessService"]],
+  ["a hit for each client a Module off the list names", "src/lib/x.ts", 'import { Office365UsersService, MicrosoftFormsService } from "../../generated";', 2, ["src/lib/x.ts"]],
+  ["a client renamed on import is named by its own name", "src/lib/x.ts", 'import { Office365UsersService as U } from "../../generated";', 1, ["src/lib/x.ts", "Office365UsersService"]],
+  ["a listed Module may name its own clients", "src/lib/drive.ts", 'import { OneDriveforBusinessService, SharePointService } from "../../generated";', 0, []],
+  ["a listed Module may not name another Module's client", "src/lib/drive.ts", 'import { OneDriveforBusinessService, Office365UsersService } from "../../generated";', 1, ["src/lib/drive.ts", "Office365UsersService"]],
+  ["a client's own file by path", "src/lib/x.ts", 'import { S } from "../../generated/services/Office365OutlookService";', 1, ["src/lib/x.ts", "Office365OutlookService"]],
+  ["a client's model by path", "src/lib/x.ts", 'import type { M } from "../../generated/models/SharePointModel";', 1, ["src/lib/x.ts", "SharePointModel"]],
+  ["a client, re-exported by name", "src/lib/x.ts", 'export { SharePointService } from "../../generated";', 1, ["src/lib/x.ts", "SharePointService"]],
+  ["a client, dynamic import by path", "src/lib/x.ts", 'const m = await import("../../generated/services/SharePointService");', 1, ["src/lib/x.ts", "SharePointService"]],
+  ["every client, as a namespace", "src/lib/x.ts", 'import * as G from "../../generated"; export const all = G;', 1, ["src/lib/x.ts", "every generated client"]],
+  ["every client, as export *", "src/lib/x.ts", 'export * from "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
+  ["every client, as export * as", "src/lib/x.ts", 'export * as G from "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
+  ["every client, as a bare import", "src/lib/x.ts", 'import "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
+  ["every client, as a dynamic import of the folder", "src/lib/x.ts", 'const g = await import("../../generated");', 1, ["src/lib/x.ts", "every generated client"]],
+  ["a listed Module may not take every client", "src/lib/drive.ts", 'import * as G from "../../generated"; export const all = G;', 1, ["src/lib/drive.ts", "every generated client"]],
+  ["the path counts from the file, and the folder is generated/ at the app root", "src/lib/deep/x.ts", 'import { A } from "../../../generated/services/SharePointService"; import { B } from "../../generated/services/SharePointService"; import { C } from "../generated";', 1, ["src/lib/deep/x.ts", "SharePointService"]],
+  ["an alias into src is not the generated folder", "src/lib/x.ts", 'import { A } from "@/lib/generated-names"; import { B } from "generated-things";', 0, []],
+  ["a glob naming the generated folder, outside the agent Module", "src/lib/x.ts", 'const all = import.meta.glob("../../generated/services/*.ts");', 1, ["src/lib/x.ts", "../../generated/services/*.ts"]],
+  ["a glob for a single client's file, outside the agent Module", "src/lib/x.ts", 'const f = import.meta.glob("../../generated/services/MicrosoftCopilotStudioService.ts");', 1, ["src/lib/x.ts", "MicrosoftCopilotStudioService.ts"]],
+  ["a glob naming the folder, eager", "src/lib/x.ts", 'const all = import.meta.glob("../../generated/**", { eager: true });', 1, ["src/lib/x.ts"]],
+  ["a glob among several, one of them the generated folder", "src/lib/x.ts", 'const all = import.meta.glob(["./*.ts", "../../generated/services/*.ts"]);', 1, ["src/lib/x.ts", "../../generated/services/*.ts"]],
+  ["a glob with an exclusion naming the folder", "src/lib/x.ts", 'const all = import.meta.glob(["./*.ts", "!../../generated/models/*.ts"]);', 1, ["src/lib/x.ts"]],
+  ["a glob from the app root", "src/lib/x.ts", 'const all = import.meta.glob("/generated/services/*.ts");', 1, ["src/lib/x.ts"]],
+  ["a glob built in a template", "src/lib/x.ts", 'const all = import.meta.glob(`../../generated/services/${"*"}.ts`);', 1, ["src/lib/x.ts"]],
+  ["a glob that does not name the folder", "src/lib/x.ts", 'const a = import.meta.glob("./skins/*.ts"); const b = import.meta.glob("../../src/assets/generated-*.png");', 0, []],
+  ["the agent Module's glob for the Copilot Studio client passes", "src/lib/agent.ts", 'const found = import.meta.glob("../../generated/services/MicrosoftCopilotStudioService.ts");', 0, []],
+  ["the agent Module's glob for any other client fails", "src/lib/agent.ts", 'const found = import.meta.glob("../../generated/services/*.ts");', 1, ["src/lib/agent.ts", "../../generated/services/*.ts"]],
+  ["the agent Module may not import the client", "src/lib/agent.ts", 'import { MicrosoftCopilotStudioService } from "../../generated";', 1, ["src/lib/agent.ts", "MicrosoftCopilotStudioService"]],
+  ["a listed Module may not glob the folder", "src/lib/drive.ts", 'const all = import.meta.glob("../../generated/services/OneDriveforBusinessService.ts");', 1, ["src/lib/drive.ts", "OneDriveforBusinessService.ts"]],
+  ["comments and strings are not imports", "src/lib/x.ts", '// import { SharePointService } from "../../generated";\nconst s = \'import { SharePointService } from "../../generated"\';', 0, []],
+];
+for (const [name, rel, source, want, words] of REACH_SELF_TESTS) {
+  const found = reaches(rel, source);
+  const missing = found.flatMap((h) => words.filter((w) => !h.includes(w)));
+  if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}`); process.exit(1); }
+}
+
+const SAMPLE_LIST = { "src/lib/drive.ts": ["OneDriveforBusinessService", "SharePointService"], "src/lib/email.ts": ["Office365OutlookService"] };
+const REACH_ALL_TESTS = [
+  // [name, files ({ rel: source }), list, number of hits, words every hit must hold]
+  ["every file is read: the one off the list fails, the listed ones pass", {
+    "src/lib/drive.ts": 'import { OneDriveforBusinessService, SharePointService } from "../../generated";',
+    "src/lib/email.ts": 'import { Office365OutlookService } from "../../generated";',
+    "src/lib/new-thing.ts": 'import { Office365UsersService } from "../../generated";',
+  }, SAMPLE_LIST, 1, ["src/lib/new-thing.ts", "Office365UsersService"]],
+  ["a listed client its Module no longer reaches is a stale entry", {
+    "src/lib/drive.ts": 'import { OneDriveforBusinessService } from "../../generated";',
+    "src/lib/email.ts": 'import { Office365OutlookService } from "../../generated";',
+  }, SAMPLE_LIST, 1, ["src/lib/drive.ts", "SharePointService", "MAY_REACH_GENERATED"]],
+  ["a listed Module that no longer exists is a stale entry", {
+    "src/lib/drive.ts": 'import { OneDriveforBusinessService, SharePointService } from "../../generated";',
+  }, SAMPLE_LIST, 1, ["src/lib/email.ts", "Office365OutlookService", "MAY_REACH_GENERATED"]],
+  ["a listed client reached by its file's path is not stale", {
+    "src/lib/drive.ts": 'import { O } from "../../generated/services/OneDriveforBusinessService"; import { S } from "../../generated/services/SharePointService";',
+    "src/lib/email.ts": 'import { Office365OutlookService } from "../../generated";',
+  }, SAMPLE_LIST, 0, []],
+];
+for (const [name, files, list, want, words] of REACH_ALL_TESTS) {
+  const found = reachesAll(files, list);
+  const missing = found.flatMap((h) => words.filter((w) => !h.includes(w)));
+  if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}`); process.exit(1); }
+}
+
 const bad = [];
 const srcFiles = walk(path.join(APP, "src")).filter((f) => /\.(ts|tsx)$/.test(f));
+const srcTexts = {};
 for (const f of srcFiles) {
   const rel = path.relative(APP, f).replaceAll("\\", "/");
   const text = fs.readFileSync(f, "utf8");
   bad.push(...bypasses(rel, text), ...cuts(rel, text), ...top5s(rel, text));
+  srcTexts[rel] = text;
 }
+bad.push(...reachesAll(srcTexts));
 const styleSheets = walk(path.join(APP, "src")).filter((f) => f.endsWith(".css"));
 for (const f of styleSheets) bad.push(...cuts(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
 
@@ -339,4 +515,4 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
   });
 }
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
+console.log(`test lint ok (${srcFiles.length} src files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
