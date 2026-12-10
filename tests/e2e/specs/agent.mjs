@@ -65,15 +65,17 @@ await step("Agent skills in the app: add, record pairing, remove", async () => {
 });
 
 await step("A copy with no Gestalt: the chat is explained, never offered, and Copilot Studio is never called", async () => {
-  const r = await open("?variant=raw");
+  // lootEmpty: the Loot box card is there with no boxes in it, on the start Skin with the extras switch on (the defaults), whose own
+  // empty-card lines tell a manager to ask Gestalt: a copy without Gestalt must show the plain line instead.
+  const r = await open("?variant=raw&lootEmpty=1");
   const { app, page } = r;
   await partyReady(app);
   check(!(await app.getByRole("button", { name: /^Ask Gestalt/ }).count()), "no Ask Gestalt button on the Party page");
   const loot = app.locator("section#loot");
-  if (await loot.count()) {
-    const lt = await loot.innerText();
-    check(/No suggestions from Gestalt yet/.test(lt) && !/Ask it for/.test(lt), "the Loot box card doesn't tell a manager to ask a Gestalt that isn't there");
-  }
+  await loot.waitFor({ timeout: LOAD_MS });
+  const lt = await loot.innerText();
+  check(/No suggestions from Gestalt yet\. If your organization has Gestalt/.test(lt), "the Loot box card says plainly there is nothing from Gestalt yet");
+  check(!/(tell|get|ask) Gestalt|Gestalt is (standing by|thinking)/i.test(lt.replace(/If your organization has Gestalt/i, "")), "the Loot box card doesn't tell a manager to ask a Gestalt that isn't there");
   await app.getByRole("button", { name: "About Gestalt", exact: true }).click();
   const sheet = app.getByRole("dialog", { name: /Gestalt/ });
   await sheet.getByRole("heading", { name: "Gestalt isn't set up in your organization" }).waitFor({ timeout: 15000 });
@@ -90,6 +92,21 @@ await step("A copy with no Gestalt: the chat is explained, never offered, and Co
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Marcus Lee" }).click();
   await app.getByRole("heading", { name: "Marcus Lee", level: 1 }).waitFor({ timeout: LOAD_MS });
   check(!(await app.getByRole("button", { name: /^Ask about/ }).count()), "no Ask about button on a Crawler's page");
+  const s = await state(page);
+  check(s.agent.length === 0 && !s.calls.some((c) => c.op === "ExecuteCopilotAsyncV2"), "Copilot Studio was never called");
+  await r.ctx.close();
+});
+
+await step("An agent named without the Copilot Studio connection: Ask Gestalt stays off, so no question can fail", async () => {
+  // gestalt.config.json names an agent, but ms.config.json lists no Copilot Studio connection (setup added none, or Microsoft refused it).
+  const r = await open("?variant=raw", { gestalt: true, noCopilotConnection: true });
+  const { app, page } = r;
+  await partyReady(app);
+  check(!(await app.getByRole("button", { name: /^Ask Gestalt/ }).count()), "no Ask Gestalt button: the chat could never reach the agent");
+  await app.getByRole("button", { name: "About Gestalt", exact: true }).click();
+  const sheet = app.getByRole("dialog", { name: /Gestalt/ });
+  await sheet.getByRole("heading", { name: "Gestalt isn't set up in your organization" }).waitFor({ timeout: 15000 });
+  check(!(await sheet.getByRole("textbox").count()), "no chat box");
   const s = await state(page);
   check(s.agent.length === 0 && !s.calls.some((c) => c.op === "ExecuteCopilotAsyncV2"), "Copilot Studio was never called");
   await r.ctx.close();

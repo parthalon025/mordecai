@@ -37,7 +37,7 @@ build() { # build <outdir> <company> <skin> <entry...>
   [ "$company" = test-company ] && file="$APP/tests/fixtures/company/test-company.company.json"
   "$ESB" "$@" --bundle --platform=node --format=esm --outdir="$dir" --out-extension:.js=.mjs --log-level=error \
     --tsconfig="$APP/tsconfig.app.json" "--alias:company-file-in-effect=$file" --alias:@="$APP/src" --alias:xlsx=xlsx/xlsx.mjs \
-    --inject:"$HERE/stub/clock.mjs" --inject:"$HERE/stub/company.ts" --inject:"$HERE/stub/skin.ts" \
+    --inject:"$HERE/stub/clock.mjs" --inject:"$HERE/stub/company.ts" --inject:"$HERE/stub/skin.ts" --inject:"$HERE/stub/glob.mjs" --define:import.meta.glob=viteGlobStub \
     "--define:process.env.GEN_COMPANY=\"$company\"" "--define:process.env.GEN_SKIN=\"$skin\"" "--external:../../generated"
   sed -i 's#from "\.\./\.\./generated"#from "./generated.mjs"#g' $(ls "$dir"/*.mjs | grep -v '/generated\.mjs$')
 }

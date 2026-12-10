@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { extraLines, useExtraLines, useFun } from "@/lib/fun";
 import { announceBox, checkLine, emptyLine } from "@/lib/loot-announcer";
 import { toast } from "sonner";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 import { Disclosure } from "@/components/strengths/disclosure";
 import { fromSkin, fill } from "@/lib/skin";
 
@@ -223,7 +224,8 @@ export function PartyLoot({ people }: { people: Person[] }) {
               if (!voice || r.isError) return;
               const n = claims.data && r.data !== undefined ? lootView(parseLoot(r.data, people).boxes, claims.data, ctx, { inScope: (x) => names.has(x) }).fresh.length : fresh.length;
               const lines = extraLines();
-              if (lines) toast(n ? lines.newLoot : lines.noNewLoot, { description: checkLine(n, `${Date.now()}`) });
+              // The Skin's check lines talk to Gestalt ("Gestalt is thinking"), so a copy without one gets only the plain title.
+              if (lines) toast(n ? lines.newLoot : lines.noNewLoot, { description: GESTALT_SET_UP ? checkLine(n, `${Date.now()}`) : undefined });
             })
           }
           disabled={isFetching}
@@ -234,10 +236,10 @@ export function PartyLoot({ people }: { people: Person[] }) {
       }
     >
       {isError ? (
-        <p className="mt-2 text-sm">Couldn't read Gestalt's file in your OneDrive. Ask Gestalt to rewrite it, then check again.</p>
+        <p className="mt-2 text-sm">Couldn't read Gestalt's file in your OneDrive. {GESTALT_SET_UP ? "Ask Gestalt to rewrite it, then check again." : "Check again in a moment."}</p>
       ) : fresh.length === 0 && kept.length === 0 ? (
         <p className="mt-2 text-sm text-muted-foreground">
-          {lines
+          {lines && GESTALT_SET_UP
             ? `${emptyLine(people.map((p) => p.name).join("|"))} ${lines.lootDrops}`
             : fill("No suggestions from Gestalt yet. If your organization has Gestalt, its insights and suggestions about {crawler:a} or the {party} drop here and on each {characterSheet}.")}
         </p>

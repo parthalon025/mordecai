@@ -6,7 +6,8 @@ import path from "node:path";
 import shipped from "../../gestalt.config.json";
 import { AgentUnreachableError, GestaltNotSetUpError, agentErrorMessage, askAgent, isAgentUnreachable } from "@/lib/agent";
 import { connectorErrorMessage, connectorForbiddenMessage, isConnectorPolicyBlock } from "@/lib/connector-error";
-import { NO_GESTALT, gestaltSetUp, readGestaltSettings } from "@/lib/gestalt";
+import { NO_GESTALT, copilotStudioConnected, gestaltSetUp, readGestaltSettings } from "@/lib/gestalt";
+import msConfig from "../../ms.config.json";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -40,6 +41,14 @@ for (const [what, raw] of [
   ["a name 200 long", { schema: "a".repeat(200) }],
 ] as const) {
   ok(!gestaltSetUp(readGestaltSettings(raw)), `${what} is not set up`);
+}
+// The same cases the installers' check runs (gestaltNamed in scripts/install/setup-check.mjs, proven in tests/lint/installer.mjs):
+// what the installer says about gestalt.config.json and what the app does with it can't differ.
+for (const [text, want] of [
+  ['{"schema":"","environmentId":"","copilotUrl":""}', false], ['{"schema":"Default_Gestalt_1a2b3c"}', true], ['{"schema":"  Default_Gestalt_1a2b3c "}', true],
+  ['{"schema":"has space"}', false], ['{"schema":42}', false], ["[]", false],
+] as const) {
+  ok(gestaltSetUp(readGestaltSettings(JSON.parse(text))) === want, `gestalt.config.json ${text} is ${want ? "" : "not "}set up, as the installers read it`);
 }
 ok(readGestaltSettings({ ...SET, environmentId: "not an id!" }).environmentId === "", "an environment that isn't an id is left out, not guessed");
 for (const bad of ["javascript:alert(1)", "http://example.com/chat", "//example.com/chat", "/chat", "data:text/html,x", "not a link", "mailto:a@b.c"]) {
@@ -75,6 +84,24 @@ ok(isAgentUnreachable(status(404)) && isAgentUnreachable(status(400)) && isAgent
 ok(!isAgentUnreachable(status(500)) && !isAgentUnreachable(status(403)) && !isAgentUnreachable(new Error("x")), "a passing failure or a 403 does not");
 ok(says(status(500)) === "Couldn't reach Gestalt. Try again in a moment.", "anything else stays generic");
 ok(!/1234|tenant|upstream/.test([401, 403, 404, 500].map((s) => says(status(s))).join(" ")), "the upstream message is never shown");
+
+// A copy without the connection: Microsoft's SDK answers with a plain Error that has no status. Trying again can never work, so the
+// panel hands off to Microsoft 365 Copilot and says why, instead of "Couldn't reach Gestalt. Try again in a moment."
+const notConnected = new Error("Execute failed: Connection reference not found: microsoftcopilotstudio");
+ok(isAgentUnreachable(notConnected), "a missing Copilot Studio connection is the \"can't be called\" state, which hands off");
+ok(/Copilot Studio isn't connected to this copy/.test(says(notConnected)) && !/Try again/.test(says(notConnected)), `and says so, without telling the manager to try again (got ${says(notConnected)})`);
+ok(!isAgentUnreachable(new Error("Execute failed: something else")), "other plain errors stay passing failures");
+
+// ---- Whether this copy has the Copilot Studio connection (ms.config.json, read at build time) ----
+
+const ref = (source: string) => ({ dataSets: {}, dataSources: [source], displayName: source, id: `/providers/Microsoft.PowerApps/apis/shared_${source}` });
+ok(copilotStudioConnected({ a: ref("office365"), b: ref("microsoftcopilotstudio") }), "a connection to the data source counts");
+ok(copilotStudioConnected({ a: { id: "/providers/Microsoft.PowerApps/apis/shared_microsoftcopilotstudio" } }), "or one whose id is the connector's");
+ok(!copilotStudioConnected({ a: ref("office365"), b: ref("sharepointonline") }), "the six every copy has are not it");
+for (const [what, raw] of [["nothing", undefined], ["null", null], ["a list", [ref("microsoftcopilotstudio")]], ["a string", "microsoftcopilotstudio"], ["no connections", {}], ["a connection that isn't an object", { a: 5, b: null }]] as const) {
+  ok(!copilotStudioConnected(raw), `${what} is not connected`);
+}
+ok(Object.keys(msConfig.connectionReferences).length >= 6, "the repository's own ms.config.json lists the connections the reader looks at");
 
 // ---- Connector errors ----
 

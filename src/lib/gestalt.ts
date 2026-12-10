@@ -43,3 +43,20 @@ export function readGestaltSettings(raw: unknown): GestaltSettings {
 
 /** Does this organization have its own Gestalt, so the chat has an agent to call? */
 export const gestaltSetUp = (s: GestaltSettings): boolean => s.schema !== "";
+
+/** The data source the setup tool registers for Copilot Studio in ms.config.json. */
+export const COPILOT_STUDIO_SOURCE = "microsoftcopilotstudio";
+
+/**
+ * Does this copy have the Copilot Studio connection? `refs` is ms.config.json's connectionReferences, read at build time. An
+ * organization can name its agent in gestalt.config.json without the connector (a default install adds none, or Microsoft
+ * refused it): the chat could never reach the agent then, so Ask Gestalt stays off instead of failing on every question.
+ */
+export function copilotStudioConnected(refs: unknown): boolean {
+  if (!refs || typeof refs !== "object" || Array.isArray(refs)) return false;
+  return Object.values(refs as Record<string, unknown>).some((ref) => {
+    if (!ref || typeof ref !== "object") return false;
+    const { dataSources, id } = ref as { dataSources?: unknown; id?: unknown };
+    return (Array.isArray(dataSources) && dataSources.includes(COPILOT_STUDIO_SOURCE)) || (typeof id === "string" && id.endsWith(`shared_${COPILOT_STUDIO_SOURCE}`));
+  });
+}

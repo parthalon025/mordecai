@@ -235,6 +235,8 @@ if (params.get("diverse")) {
 }
 if (params.get("notes")) put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "avery brooks": { notes: [{ id: "n1", date: "2026-09-01", talked: "Quarterly priorities. SECRET-NOTE-TEXT", quest: "Draft shared", followUps: [{ id: "f1", text: "Send the Q3 roadmap", done: false }, { id: "f2", text: "Book the offsite", done: true }] }], recognitions: [{ id: "r1", date: "2026-08-01", how: "Thanked in all-hands" }] } } }));
 if (!params.get("noRoster")) put(ROSTER_PATH, JSON.stringify(roster, null, 2));
+// An empty loot file: the Loot box card is there, with no boxes in it (what a copy shows before any suggestion exists).
+if (params.get("lootEmpty")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.stringify({ schemaVersion: 1, boxes: [] }));
 if (params.get("loot")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.stringify({ schemaVersion: 1, boxes: [
   { id: "g-1", created: "2026-10-20", about: ["Priya Shah"], kind: "duel", title: "Ask who they'd like to win over next", text: "Their Woo and Communication light up when there's someone new to bring in. Ask which partner they'd most like to win over this quarter.", themes: ["Woo", "Communication"], principle: "energy" },
   { id: "g-2", created: "2026-10-21", about: ["Priya Shah"], kind: "quest", title: "Run the partner kickoff", text: "Lead the next partner kickoff end to end, using Woo to open doors.", themes: ["Woo", "Activator"], principle: "success" },
@@ -666,6 +668,11 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
           if (!localStorage.getItem("mordecai.open")) localStorage.setItem("mordecai.open", JSON.stringify(Object.fromEntries(ids.map((i) => [i, true]))));
         } catch {}
       }, DISCLOSURE_IDS);
+    }
+    // opts.noCopilotConnection: a copy whose ms.config.json lists no Copilot Studio connection (a default install, or Microsoft
+    // refused the connector). The app reads the connections at build time, so the harness answers that module's request.
+    if (opts.noCopilotConnection) {
+      await ctx.route((u) => u.pathname.endsWith("/ms.config.json"), (route) => route.fulfill({ status: 200, contentType: "text/javascript", headers: { "cache-control": "no-store" }, body: "export const connectionReferences = {};\nexport default { connectionReferences };" }));
     }
     // opts.gestalt: an organization with its own Gestalt (GESTALT_TEST). The app reads gestalt.config.json as a module, so the
     // harness answers that one request; with no opts.gestalt it is the file the copy ships with.

@@ -8,8 +8,11 @@ export const AGENT_NAME = "Gestalt";
 // Required by the synchronous "execute and wait" API but not used by it.
 const NOTIFICATION_PLACEHOLDER = "https://notificationurlplaceholder";
 
-/** What the generated Copilot Studio client gives back for a call (its response type is void; see readReply). */
-interface CopilotStudioService {
+/**
+ * What the generated Copilot Studio client gives back for a call (its response type is void; see readReply). The client is
+ * reached through a glob, so tsc can't compare this with the generated signature: tests/lint/check.mjs does (tests/lint/copilot-client.types.ts).
+ */
+export interface CopilotStudioService {
   ExecuteCopilotAsyncV2(
     copilot: string,
     body: Record<string, unknown>,
@@ -52,6 +55,11 @@ export class AgentUnreachableError extends Error {
 // The connector reports an unsupported agent as a normal, unfinished reply
 // carrying this sentence, not as an HTTP error.
 const UNSUPPORTED_AGENT = /doesn'?t support agents built with the GitHub Copilot harness/i;
+
+// What Microsoft's SDK throws, as a plain Error with no status, when the app has no connection for the data source (a copy
+// whose organization never allowed the connector). Trying again can never work, so it is handled as "can't be called".
+const NOT_CONNECTED = /Connection reference not found/i;
+const isNotConnected = (error: unknown): boolean => error instanceof Error && NOT_CONNECTED.test(error.message);
 
 export interface AgentReply {
   text: string;
@@ -111,6 +119,8 @@ export async function askAgent(message: string, conversationId: string | null): 
  */
 export function agentErrorMessage(error: unknown): string {
   if (error instanceof GestaltNotSetUpError) return `${AGENT_NAME} isn't set up in your organization. Everything else here works without it.`;
+  if (isNotConnected(error))
+    return `Copilot Studio isn't connected to this copy, so ${AGENT_NAME} can't be called from here. Whoever set it up can turn it on once IT allows the Copilot Studio connector (see the install guide). Chat with ${AGENT_NAME} in Microsoft 365 Copilot instead.`;
   const status =
     error && typeof error === "object" && typeof (error as { status?: unknown }).status === "number"
       ? (error as { status: number }).status
@@ -126,7 +136,7 @@ export function agentErrorMessage(error: unknown): string {
 
 /** True when the error means the agent can't be called from the app at all (not a passing failure). */
 export function isAgentUnreachable(error: unknown): boolean {
-  if (error instanceof AgentUnreachableError) return true;
+  if (error instanceof AgentUnreachableError || isNotConnected(error)) return true;
   const status =
     error && typeof error === "object" && typeof (error as { status?: unknown }).status === "number"
       ? (error as { status: number }).status
