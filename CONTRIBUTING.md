@@ -52,6 +52,7 @@ running; see [tests/README.md](tests/README.md).
 | Rules for coding agents | [AGENTS.md](AGENTS.md) |
 | Template stack, scripts and layout | [docs/app-builder-template.md](docs/app-builder-template.md) |
 | The feature tour and README pictures (retake with `node scripts/readme-shots.mjs`) | [docs/features.md](docs/features.md), [docs/images/](docs/images/) |
+| Architecture maps and their README pictures (rebuild with `python3 docs/architecture/tools/render.py`) | [docs/architecture/](docs/architecture/) |
 
 ## Making a change
 
