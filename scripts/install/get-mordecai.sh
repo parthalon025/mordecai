@@ -6,7 +6,8 @@
 # keeping what makes the app yours (ms.config.json, gestalt.config.json, generated, the Git history), then publish.
 # Which Mordecai: the newest release, tagged v<version> (such as v1.8.0). Before the first release
 # exists, or when GitHub doesn't answer, the branch the installer recorded (main). MORDECAI_BRANCH set
-# by hand (for testing) always downloads that branch.
+# by hand (for testing) always downloads that branch. MORDECAI_ARCHIVE set by the installer harness (tests/installer)
+# names a Mordecai zip on this computer to use instead of any lookup or download; a Manager never sets it.
 set -euo pipefail
 
 # The installer records where it put the app and where updates come from, so every way of
@@ -28,19 +29,25 @@ latest_release() {
   printf '%s\n' "${url##*/releases/tag/}" | grep -Ex 'v[0-9]+\.[0-9]+\.[0-9]+' || true
 }
 TAG=""
-[ -n "${MORDECAI_BRANCH:-}" ] || TAG="$(latest_release "$REPO")"
+[ -n "${MORDECAI_ARCHIVE:-}" ] || [ -n "${MORDECAI_BRANCH:-}" ] || TAG="$(latest_release "$REPO")"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-if [ -n "$TAG" ]; then
-  echo "Downloading Mordecai ${TAG#v}..."
-  URL="https://github.com/$REPO/archive/refs/tags/$TAG.zip"
+if [ -n "${MORDECAI_ARCHIVE:-}" ]; then
+  echo "Using the Mordecai zip $MORDECAI_ARCHIVE"
+  got() { cp "$MORDECAI_ARCHIVE" "$WORK/mordecai.zip"; }
 else
-  echo "Downloading the latest Mordecai..."
-  URL="https://github.com/$REPO/archive/refs/heads/$BRANCH.zip"
+  if [ -n "$TAG" ]; then
+    echo "Downloading Mordecai ${TAG#v}..."
+    URL="https://github.com/$REPO/archive/refs/tags/$TAG.zip"
+  else
+    echo "Downloading the latest Mordecai..."
+    URL="https://github.com/$REPO/archive/refs/heads/$BRANCH.zip"
+  fi
+  got() { curl -fsSL -o "$WORK/mordecai.zip" "$URL"; }
 fi
-if ! curl -fsSL -o "$WORK/mordecai.zip" "$URL"; then
+if ! got; then
   echo "Setup stopped: couldn't download Mordecai. Check your internet connection and try again."
   exit 1
 fi
