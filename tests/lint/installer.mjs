@@ -26,6 +26,11 @@
 // that a copy connected by an earlier Mordecai still has.
 // Both are proven on fixtures every run, and so are that conversion and the setup folder check the installers run
 // (setup-check.mjs tool).
+// Fifth rule: whether anyone is signed in is read from `ms auth status --json` (and setup-check.mjs auth), never from
+// the exit code alone: cmr-cli 1.1.0 exits 0 signed in or out, so a check of the exit code skips the sign-in step and
+// the browser sign-in comes unannounced inside `ms app init`.
+// The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
+// MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,8 +45,10 @@ import {
   prepareSdk,
   renameImports,
   SDK_RENAMES,
+  signedOut,
   toolState,
   wantedTool,
+  writeFileWhole,
 } from "../../scripts/install/setup-check.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -213,6 +220,20 @@ const tarball = (files) => {
   }
   return gzipSync(Buffer.concat([...parts, Buffer.alloc(1024)]));
 };
+// Whether "ms auth status --json" says nobody is signed in. cmr-cli 1.1.0 exits 0 either way: only this JSON tells.
+const SIGNED_OUT_TESTS = [
+  ['{"success":true,"signedIn":false,"activeAccount":null,"accounts":[]}', true],
+  ['{"success":true,"signedIn":false}\r\n', true],
+  ['Warning: something\n{"success":true,"signedIn":false}\n', true],
+  ['{"success":true,"signedIn":true,"activeAccount":{"username":"a@b.c"}}', false],
+  ["Not signed in. Run `ms auth login` to authenticate.", false], // text, not JSON: the tool's exit code decides
+  ["", false],
+  ["{not json", false],
+  ['{"success":true}', false],
+];
+for (const [text, want] of SIGNED_OUT_TESTS) {
+  if (signedOut(text) !== want) failures.push(`self-test: expected signedOut ${want} for: ${JSON.stringify(text)}`);
+}
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-installer-lint-"));
 try {
   const put = (rel, text) => {
@@ -248,15 +269,15 @@ try {
     expect(`rename gives ${want ?? "the text unchanged"} for: ${text} (got ${got})`, got === (want ?? text));
   }
   let said = [];
-  expect("generated/ in the earlier name is converted and then fits", prepareSdk(app, (m) => said.push(m)) === true);
+  expect("generated/ in the earlier name is converted and then fits", prepareSdk(app, (m) => said.push(m)) === "fits");
   expect(`the conversion is said in plain words (got ${JSON.stringify(said)})`, said.length === 1 && /written for @microsoft\/managed-apps, which Microsoft renamed @microsoft\/cmr-apps\. Converted 1 file/.test(said[0]));
   expect("the converted file imports the new name, and nothing else in it changed", read("app/generated/services/B.ts") === earlier.replace(/'@microsoft\/managed-apps\/data'/, "'@microsoft/cmr-apps/data'").replace(/"@microsoft\/managed-apps\/data"/, '"@microsoft/cmr-apps/data"'));
   expect("the file already in the new name is untouched", read("app/generated/services/A.ts") === "import { getClient } from '@microsoft/cmr-apps/data';\n");
   said = [];
-  expect("a second run converts nothing and fits", prepareSdk(app, (m) => said.push(m)) === true && said.length === 0);
+  expect("a second run converts nothing and fits", prepareSdk(app, (m) => said.push(m)) === "fits" && said.length === 0);
   put("app/generated/services/C.ts", "import { x } from '@microsoft/other-sdk/data';\n");
   said = [];
-  expect("an import of a package still unlisted after the conversion doesn't fit", prepareSdk(app, (m) => said.push(m)) === false);
+  expect("an import of a package still unlisted after the conversion doesn't fit", prepareSdk(app, (m) => said.push(m)) === "foreign");
   expect(`and it is named (got ${JSON.stringify(said)})`, said.length === 1 && said[0] === "generated/services/C.ts imports @microsoft/other-sdk, which package.json doesn't list.");
   expect("an unknown package is never converted", read("app/generated/services/C.ts") === "import { x } from '@microsoft/other-sdk/data';\n");
   fs.rmSync(path.join(app, "generated", "services", "C.ts"));
@@ -264,10 +285,32 @@ try {
   put("app/package.json", JSON.stringify({ dependencies: MA }));
   put("app/generated/services/B.ts", earlier);
   said = [];
-  expect("with the earlier name in package.json, nothing is converted", prepareSdk(app, (m) => said.push(m)) === false && read("app/generated/services/B.ts") === earlier);
+  expect("with the earlier name in package.json, nothing is converted", prepareSdk(app, (m) => said.push(m)) === "foreign" && read("app/generated/services/B.ts") === earlier);
   put("app/package.json", JSON.stringify({ dependencies: { ...CMR, ...MA } }));
   said = [];
-  expect("with both names in package.json, nothing is converted", prepareSdk(app, (m) => said.push(m)) === true && said.length === 0 && read("app/generated/services/B.ts") === earlier);
+  expect("with both names in package.json, nothing is converted", prepareSdk(app, (m) => said.push(m)) === "fits" && said.length === 0 && read("app/generated/services/B.ts") === earlier);
+  // A file that can't be written (open in another program, read-only): the installers stop with their own words, not a
+  // stack trace, and not the "delete everything" ones. Running again finishes the rest.
+  put("app/package.json", JSON.stringify({ dependencies: CMR }));
+  put("app/generated/services/B.ts", earlier);
+  put("app/generated/services/D.ts", earlier);
+  put("app/generated/services/E.ts", earlier);
+  let writes = 0;
+  const failsOnSecond = (file, text) => {
+    if (++writes === 2) throw new Error(`EPERM: operation not permitted, open '${file}'`);
+    writeFileWhole(file, text);
+  };
+  said = [];
+  expect("a write that fails is \"stuck\", not a foreign import", prepareSdk(app, (m) => said.push(m), failsOnSecond) === "stuck");
+  expect(`and the reason is said (got ${JSON.stringify(said)})`, said.length === 1 && /^EPERM/.test(said[0]));
+  const converted = ["B", "D", "E"].filter((n) => !read(`app/generated/services/${n}.ts`).includes("@microsoft/managed-apps/data"));
+  expect(`the file written before the failure is converted whole, the others untouched (converted: ${converted})`, converted.length === 1 && ["B", "D", "E"].every((n) => /^import/.test(read(`app/generated/services/${n}.ts`))));
+  expect("no staged file is left beside them", fs.readdirSync(path.join(app, "generated", "services")).every((f) => !f.endsWith(".mordecai-new")));
+  said = [];
+  expect("running again converts the rest and fits", prepareSdk(app, (m) => said.push(m)) === "fits" && /Converted 2 files/.test(said[0] ?? ""));
+  expect("then nothing mentions the earlier name", ["B", "D", "E"].every((n) => !read(`app/generated/services/${n}.ts`).includes("@microsoft/managed-apps/data")));
+  for (const n of ["B", "D", "E"]) fs.rmSync(path.join(app, "generated", "services", `${n}.ts`));
+  put("app/package.json", JSON.stringify({ dependencies: CMR, devDependencies: DEV }));
   // The setup folder: which tool it holds, and what is cleared when it is the wrong one
   const tools = path.join(fixture, "MordecaiSetup");
   const want = wantedTool(PIN);
@@ -297,6 +340,43 @@ try {
 } finally {
   fs.rmSync(fixture, { recursive: true, force: true });
 }
+// ---- Fifth rule: the sign-in state is read from --json ----
+
+const AUTH_STATUS = /\bauth\b["',\s]+status\b/;
+const authStatusHit = (line) => !/^\s*(#|\/\/|rem\b)/i.test(line) && AUTH_STATUS.test(line) && !line.includes("--json");
+const AUTH_TESTS = [
+  ["& $Ms auth status *> $null", true],
+  ['if ! "$MS" auth status >/dev/null 2>&1; then', true],
+  ['if (!ms(["auth", "status"], "quiet").ok) {', true],
+  ["$authText = (& $Ms auth status --json 2>$null | Out-String)", false],
+  ['const authStatus = ms(["auth", "status", "--json"], "capture");', false],
+  ["# says what `ms auth status` exits with", false],
+  ["// Microsoft's cmr-cli answers auth status with 0", false],
+];
+for (const [line, want] of AUTH_TESTS) {
+  if (authStatusHit(line) !== want) failures.push(`self-test: expected ${want ? "a hit" : "no hit"} for: ${line}`);
+}
+for (const rel of ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"]) {
+  const lines = fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/);
+  lines.forEach((line, i) => {
+    if (authStatusHit(line)) failures.push(`${rel}:${i + 1}: asks "ms auth status" without --json; cmr-cli 1.1.0 exits 0 when signed out, so the exit code can't tell. Read --json through setup-check.mjs (auth / signedOut).`);
+  });
+  if (!lines.some((line) => AUTH_STATUS.test(line) && line.includes("--json") && !/^\s*(#|\/\/)/.test(line))) failures.push(`${rel}: never asks "ms auth status --json".`);
+}
+
+// ---- The task name seam: nothing the harness runs may touch the real weekly task ----
+
+// The index of the first line matching `re` in a file's non-comment lines, or -1.
+const firstLine = (rel, re) => fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/).findIndex((line) => !/^\s*(#|rem\b)/i.test(line) && re.test(line));
+const seamAt = firstLine("Uninstall-Mordecai.cmd", /MORDECAI_TASK_NAME/);
+const queryAt = firstLine("Uninstall-Mordecai.cmd", /\bschtasks\b/i);
+if (seamAt < 0 || (queryAt >= 0 && queryAt < seamAt)) {
+  failures.push("Uninstall-Mordecai.cmd: MORDECAI_TASK_NAME must set the task's name before the first schtasks call, so the installer harness (tests/installer) never queries or deletes the real 'Mordecai update check' task.");
+}
+if (!/Register-ScheduledTask -TaskName \$\(if \(\$env:MORDECAI_TASK_NAME\)/.test(fs.readFileSync(path.join(APP, "scripts/install/install-windows.ps1"), "utf8"))) {
+  failures.push("scripts/install/install-windows.ps1: Register-ScheduledTask must take its name from MORDECAI_TASK_NAME when it is set (the installer harness).");
+}
+
 for (const h of foreignSdkImports(APP)) {
   failures.push(`${h.file} imports ${h.pkg}, which package.json doesn't list: it was generated by a setup tool for another SDK (the third rule names the right one).`);
 }

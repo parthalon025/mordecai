@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { prepareSdk, prepareTool } from "./setup-check.mjs";
+import { prepareSdk, prepareTool, signedOut } from "./setup-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, "..", "..");
@@ -114,9 +114,11 @@ function step(text) {
   console.log(`\n==== ${text}`);
 }
 
-function stopSetup(text) {
+// freshStart: running again would stop at the same place (the text says to start over), so it doesn't say it picks up
+// where it stopped.
+function stopSetup(text, freshStart = false) {
   console.log(`\nSetup stopped: ${text}`);
-  console.log("Fix the problem and double-click Install-Mordecai again: it picks up where it stopped.");
+  if (!freshStart) console.log("Fix the problem and double-click Install-Mordecai again: it picks up where it stopped.");
   process.exit(1);
 }
 
@@ -162,7 +164,10 @@ if (!ms(["--version"]).ok) stopSetup("Microsoft's setup tool didn't start.");
 // ---- 3. Sign in ----
 
 step("Signing in to Microsoft 365");
-if (!ms(["auth", "status"], "quiet").ok) {
+// Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
+// in its --json text (signedOut reads it). A tool that exits 1 when signed out still counts as signed out.
+const authStatus = ms(["auth", "status", "--json"], "capture");
+if (!authStatus.ok || signedOut(authStatus.out)) {
   pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
   if (!ms(["auth", "login"]).ok) {
     stopSetup(
@@ -234,10 +239,17 @@ step("Building the app (a few minutes)");
 // connected imports the SDK under Microsoft's earlier name: prepareSdk converts it and says so here.
 // Code for any other package can't be built, and running the installer again keeps that code, so the
 // only way on is a fresh start.
-if (!prepareSdk(appDir)) {
+const sdkReady = prepareSdk(appDir);
+if (sdkReady === "stuck") {
+  stopSetup(
+    `Couldn't change the connector code in ${appDir}. Close any program that has files in the Mordecai folder open, then double-click Install-Mordecai again.`,
+  );
+}
+if (sdkReady !== "fits") {
   stopSetup(
     "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.\n" +
       `Delete this folder:\n${appDir}\nand the setup folder:\n${tools}\nThen download Get-Mordecai.cmd again and double-click it.`,
+    true,
   );
 }
 if (!npm(["install", "--no-fund", "--no-audit"]).ok) {
@@ -271,6 +283,8 @@ const updater = [
   "rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.",
   "rem It runs a copy of Get-Mordecai.cmd, so the update never changes a file while it runs.",
   "setlocal",
+  "rem app-dir is UTF-8: without this, a folder name with accents is read wrongly and the copy fails.",
+  "chcp 65001 >nul",
   'if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\\MordecaiSetup")',
   'set /p APPDIR=<"%TOOLS%\\app-dir"',
   'set "RUN=%TEMP%\\mordecai-update-%RANDOM%.cmd"',

@@ -62,15 +62,19 @@ choose() {
 
 step() { printf '\n==== %s\n' "$1"; }
 
+# stop "text" [fresh]: with a second word, running again would stop at the same place (the text says to start over),
+# so the dialog doesn't say it picks up where it stopped.
 stop() {
   printf '\nSetup stopped: %s\n' "$1"
+  AGAIN=" You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped."
+  [ -z "${2:-}" ] || AGAIN=""
   osascript -e 'on run argv' \
     -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button "OK" with icon caution' \
     -e 'end run' "Setup stopped.
 
 $1
 
-The Terminal window shows the details. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped." "$TITLE" >/dev/null 2>&1
+The Terminal window shows the details.$AGAIN" "$TITLE" >/dev/null 2>&1
   exit 1
 }
 
@@ -143,7 +147,15 @@ fi
 # ---- 3. Sign in ----
 
 step "Signing in to Microsoft 365"
-if ! "$MS" auth status >/dev/null 2>&1; then
+# Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
+# in its --json text (setup-check.mjs auth reads it). A tool that exits 1 when signed out still counts as signed out.
+SIGNED_OUT=no
+AUTH_TEXT="$("$MS" auth status --json 2>/dev/null)" || SIGNED_OUT=yes
+if [ "$SIGNED_OUT" = no ]; then
+  printf '%s\n' "$AUTH_TEXT" | node "$SETUP_CHECK" auth
+  [ $? -ne 1 ] || SIGNED_OUT=yes
+fi
+if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
   "$MS" auth login || stop "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
 fi
@@ -203,14 +215,17 @@ step "Building the app (a few minutes)"
 # connected imports the SDK under Microsoft's earlier name: setup-check converts it and says so here.
 # Code for any other package can't be built, and running the installer again keeps that code, so the
 # only way on is a fresh start.
-node "$SETUP_CHECK" sdk "$APP_DIR" || stop "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.
+node "$SETUP_CHECK" sdk "$APP_DIR"
+SDK_CHECK=$?
+[ "$SDK_CHECK" -ne 2 ] || stop "Couldn't change the connector code in $APP_DIR. Close any program that has files in the Mordecai folder open, then double-click Install-Mordecai again."
+[ "$SDK_CHECK" -eq 0 ] || stop "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.
 
 Delete this folder:
 $APP_DIR
 and the setup folder:
 $TOOLS
 
-Then install Mordecai again the way INSTALL.md says."
+Then install Mordecai again the way INSTALL.md says." fresh
 npm install --no-fund --no-audit || stop "$(npm_trouble "the parts the app is built from")"
 npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 

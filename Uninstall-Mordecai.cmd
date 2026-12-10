@@ -29,6 +29,8 @@ for /f %%r in ('powershell.exe -NoProfile -NonInteractive -Command "if ($Executi
 rem ---- What is on this computer: the same places the installers use ----
 
 set "TASK=Mordecai update check"
+rem MORDECAI_TASK_NAME stands in for the task's name (the installer harness, tests/installer, so a test never asks about the real one).
+if defined MORDECAI_TASK_NAME set "TASK=%MORDECAI_TASK_NAME%"
 if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\MordecaiSetup")
 set "APPDIR=%MORDECAI_DIR%"
 if not defined APPDIR if exist "%TOOLS%\app-dir" set /p APPDIR=<"%TOOLS%\app-dir"

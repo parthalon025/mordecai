@@ -123,10 +123,13 @@ function Read-Choice([string]$prompt, [string[]]$options) {
 
 function Write-Step([string]$text) { Write-Host ''; Write-Host "==== $text" -ForegroundColor Cyan }
 
-function Stop-Setup([string]$text) {
+# -FreshStart: running again would stop at the same place (the text says to start over), so the dialog doesn't say it
+# picks up where it stopped.
+function Stop-Setup([string]$text, [switch]$FreshStart) {
   Write-Host ''
   Write-Host "Setup stopped: $text" -ForegroundColor Yellow
-  Show-Info "Setup stopped.`r`n`r`n$text`r`n`r`nThe black window shows the details. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped."
+  $again = if ($FreshStart) { '' } else { ' You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped.' }
+  Show-Info "Setup stopped.`r`n`r`n$text`r`n`r`nThe black window shows the details.$again"
   exit 1
 }
 
@@ -223,8 +226,12 @@ if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft's setup tool didn't start." }
 # ---- 3. Sign in ----
 
 Write-Step 'Signing in to Microsoft 365'
-& $Ms auth status *> $null
-if ($LASTEXITCODE -ne 0) {
+# Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
+# in its --json text (setup-check.mjs auth reads it). A tool that exits 1 when signed out still counts as signed out.
+$authText = (& $Ms auth status --json 2>$null | Out-String)
+$authExit = $LASTEXITCODE
+$authText | & node $SetupCheck auth
+if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
   Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
   & $Ms auth login
   if ($LASTEXITCODE -ne 0) { Stop-Setup "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you." }
@@ -289,8 +296,10 @@ Write-Step 'Building the app (a few minutes)'
 # Code for any other package can't be built, and running the installer again keeps that code, so the
 # only way on is a fresh start.
 & node $SetupCheck sdk $AppDir
-if ($LASTEXITCODE -ne 0) {
-  Stop-Setup ("This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.`r`n`r`n" +
+$sdkCheck = $LASTEXITCODE
+if ($sdkCheck -eq 2) { Stop-Setup "Couldn't change the connector code in $AppDir. Close any program that has files in the Mordecai folder open, then double-click Install-Mordecai again." }
+if ($sdkCheck -ne 0) {
+  Stop-Setup -FreshStart ("This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.`r`n`r`n" +
     "Delete this folder:`r`n$AppDir`r`nand the setup folder:`r`n$Tools`r`n`r`nThen download Get-Mordecai.cmd again and double-click it.")
 }
 & npm install --no-fund --no-audit
@@ -343,6 +352,8 @@ function Set-Updates {
       'rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.',
       'rem It runs a copy of Get-Mordecai.cmd, so the update never changes a file while it runs.',
       'setlocal',
+      'rem app-dir is UTF-8: without this, a folder name with accents is read wrongly and the copy fails.',
+      'chcp 65001 >nul',
       'if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\MordecaiSetup")',
       'set /p APPDIR=<"%TOOLS%\app-dir"',
       'set "RUN=%TEMP%\mordecai-update-%RANDOM%.cmd"',
@@ -390,7 +401,7 @@ function Set-Updates {
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $checker + '"')
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '10:00'
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName 'Mordecai update check' -Action $action -Trigger $trigger -Settings $settings -Description 'Asks whether to update Mordecai when a new version is out.' -Force -ErrorAction Stop | Out-Null
+    Register-ScheduledTask -TaskName $(if ($env:MORDECAI_TASK_NAME) { $env:MORDECAI_TASK_NAME } else { 'Mordecai update check' }) -Action $action -Trigger $trigger -Settings $settings -Description 'Asks whether to update Mordecai when a new version is out.' -Force -ErrorAction Stop | Out-Null
     return $true
   } catch {
     Write-Host $_.Exception.Message

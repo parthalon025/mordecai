@@ -1,5 +1,6 @@
-// The installers' two checks that read package files, which bash 3.2 on a Mac can't do: whether the setup
-// folder holds the right one of Microsoft's setup tools, and whether the generated folder fits package.json.
+// The installers' three checks that read files or JSON, which bash 3.2 on a Mac can't do: whether the setup
+// folder holds the right one of Microsoft's setup tools, whether the generated folder fits package.json, and
+// whether `ms auth status --json` says someone is signed in.
 // install-windows.ps1 and install-mac.sh run it with node; install-windows.mjs imports it. The installer lint
 // (tests/lint/installer.mjs) runs the same functions on the repository and proves them on fixtures.
 //
@@ -13,7 +14,12 @@
 //     lists the new name and not the old one, and says so. An update keeps generated/, so a copy connected by an
 //     earlier setup tool still imports the old name. Then:
 //     0  every Microsoft package the generated folder imports is one package.json depends on
-//     1  it isn't: each such import is printed
+//     1  it isn't: each such import is printed (only a fresh start gets past that)
+//     2  a file couldn't be written (in use, or read-only): the conversion is safe to run again
+//   <ms auth status --json> | node scripts/install/setup-check.mjs auth
+//     0  signed in, or the text doesn't say (the tool's own exit code decides then)
+//     1  the tool says nobody is signed in. Microsoft's cmr-cli 1.1.0 exits 0 either way and says it in this JSON;
+//        an earlier tool exited 1 when signed out.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -174,23 +180,44 @@ export function renameImports(text, from, to) {
   return String(text).replace(specifier, (_, lead, quote) => `${lead}${quote}${to}`);
 }
 
+/** Writes a file by writing a new one beside it and renaming that over it, so a failure never leaves half a file. */
+export function writeFileWhole(file, text) {
+  const staged = `${file}.mordecai-new`;
+  try {
+    fs.writeFileSync(staged, text);
+    fs.renameSync(staged, file);
+  } catch (error) {
+    fs.rmSync(staged, { force: true });
+    throw error;
+  }
+}
+
 /**
  * Rewrites the generated folder's imports of a renamed SDK (sdkRenamesFor) to its new name. Returns
  * [{ from, to, files }] for each rename that changed at least one file (files relative, with forward slashes).
+ * Every file is read and rewritten in memory first, so one that can't be read changes nothing. A write that
+ * fails throws: the files before it are converted and the rest aren't, and a second run finishes the rest.
+ * `write` is how a file is written (writeFileWhole; a test passes one that fails).
  */
-export function convertSdkImports(appDir) {
-  const done = [];
+export function convertSdkImports(appDir, write = writeFileWhole) {
+  const planned = [];
   for (const { from, to } of sdkRenamesFor(appDir)) {
-    const files = [];
+    const changes = [];
     for (const { full, rel } of generatedSources(appDir)) {
       const text = fs.readFileSync(full, "utf8");
       const next = renameImports(text, from, to);
-      if (next !== text) {
-        fs.writeFileSync(full, next);
-        files.push(rel);
-      }
+      if (next !== text) changes.push({ full, rel, next });
     }
-    if (files.length) done.push({ from, to, files });
+    if (changes.length) planned.push({ from, to, changes });
+  }
+  const done = [];
+  for (const { from, to, changes } of planned) {
+    const files = [];
+    for (const { full, rel, next } of changes) {
+      write(full, next);
+      files.push(rel);
+    }
+    done.push({ from, to, files });
   }
   return done;
 }
@@ -220,22 +247,57 @@ export function prepareTool(tools, spec, say = console.log) {
 /**
  * Gets the app's generated folder ready to build against package.json: converts the imports of a renamed SDK
  * (convertSdkImports, told to `say`), then checks every Microsoft import is a package package.json lists. Each
- * one that isn't goes to `say`. Returns whether the folder fits.
+ * one that isn't goes to `say`. "fits": ready to build. "foreign": it imports a package package.json doesn't
+ * list, which only a fresh start fixes. "stuck": a file couldn't be written (`say` was told why); running the
+ * installer again converts the rest.
  */
-export function prepareSdk(appDir, say = console.log) {
-  for (const c of convertSdkImports(appDir)) {
-    const n = c.files.length;
-    say(`The connector code in the generated folder was written for ${c.from}, which Microsoft renamed ${c.to}. Converted ${n} file${n === 1 ? "" : "s"} to the new name.`);
+export function prepareSdk(appDir, say = console.log, write = writeFileWhole) {
+  try {
+    for (const c of convertSdkImports(appDir, write)) {
+      const n = c.files.length;
+      say(`The connector code in the generated folder was written for ${c.from}, which Microsoft renamed ${c.to}. Converted ${n} file${n === 1 ? "" : "s"} to the new name.`);
+    }
+  } catch (error) {
+    say(error instanceof Error ? error.message : String(error));
+    return "stuck";
   }
   const hits = foreignSdkImports(appDir);
   for (const h of hits) say(`${h.file} imports ${h.pkg}, which package.json doesn't list.`);
-  return hits.length === 0;
+  return hits.length === 0 ? "fits" : "foreign";
+}
+
+/**
+ * Whether the text `ms auth status --json` printed says nobody is signed in: a line that is a JSON object with
+ * "signedIn": false. Text that says nothing of the kind (an earlier tool, a warning, nothing) is not "signed out".
+ */
+export function signedOut(text) {
+  return String(text ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("{"))
+    .some((line) => {
+      try {
+        return JSON.parse(line)?.signedIn === false;
+      } catch {
+        return false;
+      }
+    });
+}
+
+// What was piped in; nothing when there is no input to read.
+function readStdin() {
+  try {
+    return fs.readFileSync(0, "utf8");
+  } catch {
+    return "";
+  }
 }
 
 function main([command, folder, spec]) {
   if (command === "tool" && folder && spec) return { ready: 0, install: 1, stuck: 2 }[prepareTool(folder, spec)];
-  if (command === "sdk" && folder) return prepareSdk(folder) ? 0 : 1;
-  console.log("Usage: node setup-check.mjs tool <setup folder> <package spec> | sdk <app folder>");
+  if (command === "sdk" && folder) return { fits: 0, foreign: 1, stuck: 2 }[prepareSdk(folder)];
+  if (command === "auth") return signedOut(readStdin()) ? 1 : 0;
+  console.log("Usage: node setup-check.mjs tool <setup folder> <package spec> | sdk <app folder> | auth (reads ms auth status --json)");
   return 2;
 }
 
