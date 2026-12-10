@@ -53,7 +53,7 @@ export const PENDING: readonly string[] = [
   "office365.SendEmailV2",
   "microsoftforms.GetFormDetailsById",
   "microsoftforms.GetFormResponseById",
-  "microsoftcopilotstudio.ExecuteCopilotAsyncV2",
+  // Not microsoftcopilotstudio.ExecuteCopilotAsyncV2: the SDK stand-in answers it in the page, so the program never knows it.
 ];
 
 const NAME = /^[A-Za-z0-9_]{1,64}$/;

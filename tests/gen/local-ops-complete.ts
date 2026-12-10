@@ -3,11 +3,12 @@
 // the TypeScript checker resolves to an operation of a generated client (generated/services), named as the client sends
 // it, "<dataSourceName>.<operation>". A call made on a local variable, an alias or a client found with a glob counts too.
 // What answers them: the program's typed call table (CALLS), its remaining connector names (OPS, and PENDING for the ones
-// it does not answer yet). A new call in the app fails here until one of them takes it. It shrinks as each area moves
-// and is deleted with the last connector name.
+// it does not answer yet), and the SDK stand-in, which answers Copilot Studio in the page (ANSWERED_IN_PAGE). A new call
+// in the app fails here until one of them takes it. It shrinks as each area moves and is deleted with the last connector name.
 import { createRequire } from "node:module";
 import path from "node:path";
 import type * as TS from "typescript";
+import { ANSWERED_IN_PAGE } from "@/lib/local-route/data-client";
 import { CALLS, dispatch, OPS, PENDING } from "../../local/src/ops/index.ts";
 
 let fails = 0, checks = 0;
@@ -83,16 +84,21 @@ ok(called.size === 28, `the app calls 28 connector operations (${called.size}: $
 ok(called.get("microsoftcopilotstudio.ExecuteCopilotAsyncV2")?.has("src/lib/agent.ts") === true, "Ask Gestalt's call is counted, made on a local variable on the client the agent Module finds with a glob");
 ok(called.has("office365users.UserProfile_V2"), "release 1.14.0's person lookup by directory id is counted");
 
-/* ---------- What answers them: the typed call table, then the remaining connector names ---------- */
+/* ---------- What answers them: the typed call table, the remaining connector names, and the page ---------- */
 const typed = Object.keys(CALLS);
-const names: [string, readonly string[]][] = [["the typed call table", typed], ["the program's connector names", Object.keys(OPS)], ["the program's pending names", PENDING]];
+const inPage = Object.keys(ANSWERED_IN_PAGE);
+const names: [string, readonly string[]][] = [
+  ["the typed call table", typed], ["the program's connector names", Object.keys(OPS)], ["the program's pending names", PENDING], ["the page", inPage],
+];
 const answered = new Map<string, string>();
 for (const [where, list] of names) for (const key of list) {
   ok(!answered.has(key), `${key} is answered once (${answered.get(key)} and ${where})`);
   answered.set(key, where);
 }
-for (const key of called.keys()) ok(answered.has(key), `${key} is answered by the program or pending`);
+for (const key of called.keys()) ok(answered.has(key), `${key} is answered by the program, pending, or answered in the page`);
 for (const [key, where] of answered) if (where !== "the typed call table") ok(called.has(key), `${key} (${where}) is an operation the app calls`);
+ok(inPage.join() === "microsoftcopilotstudio.ExecuteCopilotAsyncV2", `Copilot Studio counts as answered in the page, and only it (${inPage.join(", ")})`);
+ok(ANSWERED_IN_PAGE["microsoftcopilotstudio.ExecuteCopilotAsyncV2"]?.code === "microsoft365Only", "with the Microsoft-365-only failure");
 ok(typed.length === 0, `the typed call table is empty until the wire Module's list reaches this branch with the Files move (${typed.join(", ")})`);
 ok(Object.keys(OPS).sort().join() === [
   "office365users.DirectReports_V2", "office365users.Manager_V2", "office365users.MyProfile_V2", "office365users.SearchUserV2", "office365users.UserPhoto_V2",
@@ -105,6 +111,11 @@ for (const key of PENDING) {
   const [tableName, operationName] = key.split(".");
   const r = await dispatch({ tableName, operationName, parameters: {} }, ctx);
   ok(r.success === false && r.error?.status === 501 && r.error.code === "notOnThisComputerYet", `${key}: 501 notOnThisComputerYet`);
+}
+for (const key of inPage) {
+  const [tableName, operationName] = key.split(".");
+  const r = await dispatch({ tableName, operationName, parameters: {} }, ctx);
+  ok(r.error?.status === 400 && r.error.code === "unknownOperation", `${key}, answered in the page, is a name the program does not know (${r.error?.status} ${r.error?.code})`);
 }
 const unknown = await dispatch({ tableName: "office365users", operationName: "UpdateMyProfile", parameters: {} }, ctx);
 ok(unknown.error?.status === 400 && unknown.error.code === "unknownOperation", "an operation the app never calls: 400 unknownOperation");
