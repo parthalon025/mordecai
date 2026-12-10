@@ -12,14 +12,14 @@ import { glossed, labelWord, lowerWord, midWord, termCount } from "@/lib/skin";
 // How Boss Rooms shows up across Mordecai: This week, Lead this week, the
 // character sheet and Connect prep. Pure functions over plain data.
 
-/** A gap's mentor for the weekly lists: one in scope, else any but the Manager; none when only the Manager fits. */
-function mentorOf(g: GapPlan, inScope: (name: string) => boolean, isManager: (name: string) => boolean): string | undefined {
-  return g.mentors.find(inScope) ?? g.mentors.find((m) => !isManager(m));
+/** A gap's mentor for the weekly lists: the first among the people they cover (so never the Manager); none when no one there fits. */
+function mentorOf(g: GapPlan, inScope: (name: string) => boolean): string | undefined {
+  return g.mentors.find(inScope);
 }
 
 /**
  * This week's Boss Rooms rows. `inScope` is the weekly lists' scope (weeklyScope's `covers`: the people on screen
- * minus the Manager), and `isManager` keeps the Manager from being named as a mentor.
+ * minus the Manager), so a mentor is picked among them; `isManager` turns a Stretch guide who is the Manager into "you".
  */
 export function bossWeekItems(
   sessions: Session[],
@@ -45,7 +45,7 @@ export function bossWeekItems(
     items.push({ id: `bx-${r.key}`, kind: "boss-rerun", priority: 2, title: `Rerun "${r.title}"`, detail: "A quarter since its last session. See how demand has shifted.", to: "/encounters?tab=boss" });
   for (const g of plan) {
     const started = plans.some((p) => p.leadTheme === g.theme && p.status !== "done" && g.learners.some((l) => l.name === p.person));
-    const mentor = mentorOf(g, inScope, isManager);
+    const mentor = mentorOf(g, inScope);
     if (!started && g.learners.some((l) => inScope(l.name)))
       items.push({ id: `bg-${g.theme}`, kind: "boss-gap", priority: 2, title: `Start growing ${g.theme}`, detail: `A critical gap. ${termCount(g.learners.length, "crawler")} ${g.learners.length === 1 ? "is" : "are"} in the growth zone${mentor ? `; ${firstName(mentor)} could mentor` : ""}.`, to: "/encounters?tab=boss#boss-gaps" });
   }
@@ -56,16 +56,16 @@ export function bossWeekItems(
   return items;
 }
 
-/** Model · Coach · Care moves from gaps and accepted Leads, about the people in scope (never pairing the Manager with anyone). */
-export function bossMoves(sessions: Session[], plan: GapPlan[], inScope: (name: string) => boolean, isManager: (name: string) => boolean = () => false): { model: string[]; coach: string[]; care: string[] } {
+/** Model · Coach · Care moves from gaps and accepted Leads, about the people in scope (with weeklyScope's `covers`, never the Manager). */
+export function bossMoves(sessions: Session[], plan: GapPlan[], inScope: (name: string) => boolean): { model: string[]; coach: string[]; care: string[] } {
   const model: string[] = [];
   const coach: string[] = [];
   const care: string[] = [];
   const recent = [...sessions].filter((s) => s.decisions.some((d) => d.role === "lead" && inScope(d.name))).sort((a, b) => b.date.localeCompare(a.date))[0];
   const lead = recent?.decisions.find((d) => d.role === "lead" && inScope(d.name));
   if (recent && lead) model.push(`Ask ${firstName(lead.name)} to narrate how they'd lead "${recent.room.title}" in your next ${glossed("battle", labelWord("battle"), "meeting")}, so others can learn the approach.`);
-  const g = plan.find((x) => mentorOf(x, inScope, isManager) && x.learners.some((l) => inScope(l.name)));
-  if (g) coach.push(`Pair ${firstName(mentorOf(g, inScope, isManager)!)} with ${firstName(g.learners.find((l) => inScope(l.name))!.name)} on real work that calls on ${g.theme}, a critical gap.`);
+  const g = plan.find((x) => mentorOf(x, inScope) && x.learners.some((l) => inScope(l.name)));
+  if (g) coach.push(`Pair ${firstName(mentorOf(g, inScope)!)} with ${firstName(g.learners.find((l) => inScope(l.name))!.name)} on real work that calls on ${g.theme}, a critical gap.`);
   else if (plan[0]) model.push(`Model ${plan[0].theme} yourself this week: it's a critical gap with no natural mentor in view.`);
   const counts = new Map<string, Set<RoomCategory>>();
   for (const s of sessions)

@@ -119,7 +119,7 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
     const scope = weeklyScope(people, me);
     const counts = leadCounts(people, plans.data ?? [], notes.data, duels.byName, today, me);
     const base = teamMcc({ people: scope.people, stage, ...counts });
-    const extra = bossMoves(boss.sessions, boss.plan, scope.covers, scope.isManager);
+    const extra = bossMoves(boss.sessions, boss.plan, scope.covers);
     return { model: [...base.model, ...extra.model], coach: [...base.coach, ...extra.coach], care: [...base.care, ...extra.care] };
   }, [people, me, plans.data, notes.data, stage, today, duels.byName, boss.sessions, boss.plan]);
 

@@ -67,6 +67,13 @@ export interface WeekExtras {
   me?: Person;
 }
 
+/** A Crawler's last Duel (1:1): the later of their last Duel note and the calendar's last Duel, as a local day ("" for neither). */
+export function lastDuelDay(pn: PersonNotes, calendarLast?: string): string {
+  const noted = lastDate(pn.notes);
+  const met = calendarLast ? localDay(calendarLast) : "";
+  return met > noted ? met : noted;
+}
+
 /* ---------- Who the weekly lists cover ---------- */
 
 export interface WeeklyScope {
@@ -216,7 +223,7 @@ export function thisWeek(
         const d = daysBetween(today, calNext);
         items.push({ id: `ds-${p.name}`, kind: "duel-soon", priority: d <= 1 ? 0 : 1, person: p.name, title: fill`{Duel} with ${first} ${d === 0 ? "today" : d === 1 ? "tomorrow" : `on ${weekday(calNext)}`}`, detail: fill("Open their {duel prep:plain}.") });
       }
-      const effective = calLast > last1 ? calLast : last1;
+      const effective = lastDuelDay(pn, cal?.last);
       if (calLast && calLast > last1 && daysBetween(calLast, today) <= FOLLOW_UP_WINDOW_DAYS) {
         items.push({ id: `nd-${p.name}`, kind: "notes-due", priority: 2, person: p.name, title: fill`Add notes from your {duel} with ${first}`, detail: fill`{Duel} on ${formatDate(calLast, "EEE, MMM d")}; no notes yet.` });
       } else if (!effective || daysBetween(effective, today) >= DUEL_GAP_DAYS) {
@@ -283,9 +290,7 @@ export function leadCounts(
     if (!plan) out.noQuest++;
     else if (plan.checkIn && plan.checkIn < today) out.overdueQuests++;
     const pn = notesFor(notes, p.name);
-    const noted = lastDate(pn.notes);
-    const met = duels[p.name]?.last ? localDay(duels[p.name]!.last!) : "";
-    const l1 = met > noted ? met : noted;
+    const l1 = lastDuelDay(pn, duels[p.name]?.last);
     if (!l1 || daysBetween(l1, today) >= DUEL_GAP_DAYS) out.needOneOnOne++;
     const lr = lastDate(pn.recognitions);
     if (!lr || daysBetween(lr, today) >= RECOGNITION_GAP_DAYS) out.needRecognition++;

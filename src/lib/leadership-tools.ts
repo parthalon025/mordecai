@@ -28,7 +28,8 @@ import {
 import { lastDate, notesFor, type PersonNotes } from "@/lib/manager-notes";
 import { strainCues } from "@/lib/note-signals";
 import { PATHS, pathById, pathMoves, pathName } from "@/lib/paths";
-import { DUEL_GAP_DAYS, RECOGNITION_GAP_DAYS, daysBetween, localDay } from "@/lib/day";
+import { DUEL_GAP_DAYS, RECOGNITION_GAP_DAYS, daysBetween } from "@/lib/day";
+import { lastDuelDay } from "@/lib/this-week";
 import { otherPrinciplesCount, practiceWithThemes } from "@/lib/practices";
 import { personHref, type Person } from "@/lib/roster";
 import { synergies } from "@/lib/synergy";
@@ -145,10 +146,7 @@ export function careCheck(people: Person[], ctx: CareContext) {
     .map((p) => {
       const pn = notesFor(ctx.notes, p.name);
       const cues: string[] = [];
-      const noted = lastDate(pn.notes);
-      const duel = ctx.duels[p.name]?.last;
-      const met = duel ? localDay(duel) : "";
-      const l1 = met > noted ? met : noted;
+      const l1 = lastDuelDay(pn, ctx.duels[p.name]?.last);
       if (!l1) cues.push(fill("no {duel:plain} notes yet"));
       else if (daysBetween(l1, today) >= DUEL_GAP_DAYS) cues.push(fill`last {duel:plain} ${formatDate(l1, "MMM d")}`);
       for (const s of strainCues(pn, today)) cues.push(`you wrote "${s.cue}" on ${formatDate(s.date, "MMM d")}`);
