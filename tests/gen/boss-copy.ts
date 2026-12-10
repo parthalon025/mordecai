@@ -1,7 +1,7 @@
 // Boss Rooms copy, loot, the session state machine and the rulebook.
 // Runs under every Skin.
 import { BOSS_LINES, pickLine } from "@/lib/boss-voice";
-import { parseBossLoot } from "@/lib/boss-loot";
+import { readLoot } from "@/lib/loot-reader";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { glossary } from "@/lib/handbook-content";
 import { RELEASES, APP_VERSION, compareVersions } from "@/lib/versions";
@@ -154,11 +154,25 @@ ok(/share a name with someone else in Entra ID/.test(v1143.summary) && /someone 
 ok(/no profile yet/.test(v1143.items[0]!.text) && /in the top bar/.test(v1143.items[0]!.text) && /person's own Entra ID/.test(v1143.items[0]!.text), "1.14.3 names who is helped and why");
 ok(/exactly one person in Entra ID has exactly that name/.test(v1143.items[0]!.text) && /initials/.test(v1143.items[0]!.text), "1.14.3 says what a name with no Entra ID behind it still needs");
 ok(!v1143.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(v1143.name + v1143.summary), "1.14.3 wording");
-// 1.15.0: a Raids tab on Encounters, and the example Raid added ready to run in one click (#77).
+// 1.14.4 (#97 items 1 to 3): the Party's Loot card no longer counts good boxes for rooms as left out, and the newest boxes for
+// rooms show in a long file. The note says what the Manager sees (the count, more than 200 boxes, the file's layout) and that
+// {product} shows the newest 300 (it never trims Gestalt's file), and takes the Skin's words for the Party, the box and the Raid.
+// It sits directly above 1.14.3 (#89): 1.14.2 (#146) slots in below 1.14.3, so what follows this entry cannot change.
+const v1144 = RELEASES.find((r) => r.version === "1.14.4")!;
+ok(RELEASES[RELEASES.indexOf(v1144) + 1] === v1143, `release 1.14.4 follows 1.14.3 (got ${RELEASES[RELEASES.indexOf(v1144) + 1]?.version})`);
+ok(v1144.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Loot boxes for your rooms read right /encounters?tab=boss#boss-library", plain: "Gestalt's suggestions for your rooms read right /encounters?tab=boss#boss-library" }), `1.14.4 items (got ${v1144.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/no longer counted as left out/.test(v1144.summary) && /newest ones show/.test(v1144.summary), "1.14.4's summary says the left-out count and the newest boxes");
+ok(/more than 200/.test(v1144.items[0]!.text) && /still counted as left out/.test(v1144.items[0]!.text), "1.14.4 names the 200 that cut boxes and what is still counted");
+ok(new RegExp(bySkin({ dungeon: "newest 300 loot boxes in all", plain: "newest 300 Gestalt's suggestions in all" })).test(v1144.items[0]!.text) && !/file keeps/.test(v1144.items[0]!.text), "1.14.4 says the app shows the newest 300 in the Skin's word, and never that the file keeps them");
+ok(new RegExp(bySkin({ dungeon: "Raid inject lists", plain: "Wargame inject lists" })).test(v1144.items[0]!.text), "1.14.4 names the inject lists in the Skin's word for the Raid");
+ok(bySkin({ dungeon: true, plain: !/\bbox/i.test(`${v1144.name} ${v1144.summary} ${v1144.items[0]!.title} ${v1144.items[0]!.text}`) }), "1.14.4 shows no box under the Plain Skin");
+ok(!v1144.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(v1144.name + v1144.summary), "1.14.4 wording");
+// 1.15.0: a Raids tab on Encounters, and the example Raid added ready to run in one click (#77). It sits above 1.14.4; a 1.14
+// patch that merges later may come between them, so the check is "above", not "directly above".
 const v1150 = RELEASES.find((r) => r.version === "1.15.0");
 ok(
-  v1150?.name === bySkin({ dungeon: "A Raids tab, with an example Raid to run", plain: "A Wargames tab, with an example wargame to run" }) && RELEASES[RELEASES.indexOf(v1150) + 1] === v1143,
-  `release 1.15.0 follows 1.14.3 (got ${v1150?.name}, then ${RELEASES[RELEASES.indexOf(v1150!) + 1]?.version})`,
+  v1150?.name === bySkin({ dungeon: "A Raids tab, with an example Raid to run", plain: "A Wargames tab, with an example wargame to run" }) && RELEASES.indexOf(v1150) < RELEASES.indexOf(v1144),
+  `release 1.15.0 sits above 1.14.4 (got ${v1150?.name}, at ${RELEASES.indexOf(v1150!)})`,
 );
 ok(
   v1150?.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
@@ -216,8 +230,10 @@ const raw = { boxes: [
   { id: "b6", kind: "duel", room: "r1" },
   "junk",
 ] };
-const parsed = parseBossLoot(raw, ["Priya Shah"], "2026-10-27");
+const read = readLoot(raw, [{ name: "Priya Shah", themes: [], dominantDomains: [], consentDate: "" }], "2026-10-27");
+const parsed = read.boss;
 ok(parsed.length === 3, `parsed boss loot ${parsed.map((p) => p.id)}`);
+ok(read.skipped === 4 && read.boxes.length === 0, `the entries that fail their checks are counted, the good ones are not: ${read.skipped}`);
 const d = parsed.find((p) => p.id === "b1")!;
 ok(d.draft!.happening.length <= 1200 && d.draft!.category === "customer-escalation" && d.draft!.pressures.join() === "time", "draft capped and cleaned");
 ok(parsed.find((p) => p.id === "b2")!.reference!.points.Woo === 2, "reference points 3/2/1");
