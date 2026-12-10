@@ -7,6 +7,8 @@ import { CONTROL_ROUTES, type ControlRequest, type ControlRoute } from "./contro
 import { MAX_OP_BODY_BYTES, SESSION_HEADER } from "./wire.ts";
 
 export type RouteName = "launch" | "boot" | "status" | "asset" | "shell" | "session" | "signIn" | "op" | "console" | "control";
+/** The routes a page reaches: every route but the launcher's control. */
+export type PageRoute = Exclude<RouteName, "control">;
 export interface NormalizedRequest {
   method: string;
   /** The URL's path, as sent (percent-encoding kept). */
@@ -16,7 +18,7 @@ export interface NormalizedRequest {
 }
 export type Decision =
   | { reject: 401 | 403 | 404 | 413 | 415 }
-  | { route: Exclude<RouteName, "control">; bodyCap: number; authenticated: boolean }
+  | { route: PageRoute; bodyCap: number; authenticated: boolean }
   /** A control request whose proof the program admitted (control.ts). */
   | { route: "control"; name: ControlRoute; request: ControlRequest; bodyCap: number; authenticated: boolean };
 
@@ -24,7 +26,7 @@ export const SERVER_LIMITS = { headersTimeout: 10_000, requestTimeout: 30_000, k
 export const CONSOLE_BODY_BYTES = 64 * 1024;
 export const SMALL_BODY_BYTES = 4 * 1024;
 
-const API: Record<string, { method: string; route: Exclude<RouteName, "control">; cap: number }> = {
+const API: Record<string, { method: string; route: PageRoute; cap: number }> = {
   "/mordecai/api/session": { method: "GET", route: "session", cap: 0 },
   "/mordecai/api/sign-in": { method: "POST", route: "signIn", cap: SMALL_BODY_BYTES },
   "/mordecai/api/op": { method: "POST", route: "op", cap: MAX_OP_BODY_BYTES },

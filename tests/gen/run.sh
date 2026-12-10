@@ -10,7 +10,7 @@
 # "// Runs under every Skin." also runs as "<suite>@plain": a third pass bundles it on Microsoft's file with
 # the plain Skin in use (stub/skin.ts).
 # A suite with the line "// Runs on the local route." runs only in a fourth pass, into $OUT/local (bundle.mjs --local): the
-# generated client is bundled for real, its SDK's data and telemetry modules aliased to the On this computer stand-ins
+# generated client is bundled for real, its SDK's data and telemetry modules aliased to the On this computer SDK stand-in
 # (src/lib/local-route/), so app modules reach a program the suite starts in process, over the fake Graph (tests/local/fake-graph.ts).
 # Naming a suite runs every variant; "<suite>@test-company" or "<suite>@plain" runs only that one.
 # GEN_JOBS=n runs up to n suites at once (default 1; capped at the CPU count).

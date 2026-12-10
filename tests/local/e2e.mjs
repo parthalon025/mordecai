@@ -8,18 +8,17 @@
 // stayed on the program's origin (or api.github.com, blocked here), and no CSP violation or "Refused to" line.
 // Playwright and Chromium come from tests/e2e/browser.mjs; the page clock is pinned like the harness's. Output (a
 // screenshot on failure) goes to E2E_OUT, default tests/tools/default-out.mjs "e2e-local". No fixed sleeps.
-import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { answerIsProven, CONTROL_ROUTES, controlRequestHeaders, NONCE_BYTES, NONCE_HEADER, readRecord, RECORD_FILE } from "../../local/src/control.ts";
+import { CONTROL_ROUTES, readRecord, RECORD_FILE } from "../../local/src/control.ts";
 import { chromePath, loadCapture, pinClock, resolvePlaywright, TEST_NOW, TEST_TZ } from "../e2e/browser.mjs";
 import { defaultOut } from "../tools/default-out.mjs";
 import { loadSkins } from "../wording/skin-registry.mjs";
+import { controlAsLauncher } from "./session.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, "../..");
@@ -55,17 +54,6 @@ const { port, launchUrl } = JSON.parse(first);
 const origin = `http://127.0.0.1:${port}`;
 const exited = new Promise((resolve) => child.once("exit", resolve));
 child.stdin.on("error", () => {}); // the program may have ended on its own (the stop step) before stdin closes
-
-/** A control request as the launcher sends it: no Origin, no Sec-Fetch-Site; the answer's status and headers. */
-const sendControl = (route, headers) =>
-  new Promise((resolve, reject) => {
-    const req = http.request(`${origin}${route.path}`, { method: route.method, headers }, (res) => {
-      res.resume();
-      res.on("end", () => resolve(res));
-    });
-    req.on("error", reject);
-    req.end();
-  });
 
 const { chromium } = resolvePlaywright(await loadCapture(), APP);
 const browser = await chromium.launch({ executablePath: chromePath(), args: ["--no-sandbox"] });
@@ -127,11 +115,8 @@ try {
   const shown = page.url();
   const moves = [];
   page.on("framenavigated", (frame) => frame === page.mainFrame() && moves.push(frame.url()));
-  const stop = CONTROL_ROUTES.stop;
-  const asked = { method: stop.method, path: stop.path, port, time: Date.now(), nonce: crypto.randomBytes(NONCE_BYTES) };
-  const headers = controlRequestHeaders(record.key, asked);
-  const answer = await sendControl(stop, headers);
-  ok(answer.statusCode === 200 && answerIsProven(record.key, { ...asked, nonce: headers[NONCE_HEADER] }, answer.headers, record.pid), "a proven stop is answered, and the answer is proven");
+  const answer = await controlAsLauncher(port, record.key, CONTROL_ROUTES.stop, record.pid);
+  ok(answer.status === 200 && answer.proven, "a proven stop is answered, and the answer is proven");
   await exited;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("heading", { name: "Mordecai stopped on this computer" }).waitFor({ timeout: WAIT_MS });

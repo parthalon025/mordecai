@@ -1,6 +1,7 @@
 // The typed call table's compile-time cases (docs/specs/local-route.md, section 20). Nothing here runs: the gate's
 // `tsc -p local/tsconfig.json` is the test, and a "// @ts-expect-error" line that stops erroring is itself an error.
-// The list of calls below is test-only: the wire Module's real list (FilesCalls) came with the Files move, and #121 binds the table to it.
+// The list of calls below is test-only; the program's own table (CALLS) binds to the wire Module's list (FilesCalls) with
+// the first local Files ticket (#121).
 import type { CallSpec, CallTable } from "../../local/src/ops/handler.ts";
 
 type TestCalls = {

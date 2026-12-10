@@ -6,11 +6,10 @@ import path from "node:path";
 import { routeFailure, routeFailureMessage } from "@/lib/connector-error";
 import { createTransport, pageTransport } from "@/lib/local-route/transport";
 import { productName } from "@/lib/skin";
-import { BadParameter, callTable, ok as okGraph, type CallSpec } from "../../local/src/ops/handler.ts";
-import { drivePath } from "../../local/src/ops/onedrive.ts";
 import { OP_PATH, SESSION_HEADER, SESSION_PATH, SIGN_IN_PATH, SIGN_IN_POLL_MS, SIGN_IN_WINDOW_MS, type OpResponse } from "../../local/src/wire.ts";
 import { createFakeGraph, type FakeGraph } from "../local/fake-graph.ts";
 import { createFakeTokens } from "../local/fake-tokens.ts";
+import { PROBE_CALLS } from "../local/probe-calls.ts";
 import { asPage, openWindow } from "../local/session.ts";
 import { sampleDist, startTestServer } from "../local/start-test-server.ts";
 
@@ -148,33 +147,12 @@ const FENCED = { success: false, error: { status: 401, code: "accountChanged", m
 /* ---------- Over the program, the fake Graph and fake tokens: the window's own transport ---------- */
 process.env.MORDECAI_LOCAL_TEST = "1";
 const REPO = path.resolve(process.cwd(), "../..");
-type Probes = {
-  "probe.read": CallSpec<{ path: string }, { text: string }>;
-  "probe.save": CallSpec<{ path: string; text: string }, { saved: true }>;
-};
-/** Test-only calls that read and write a OneDrive file: the wire Module's real list (FilesCalls) came with the Files move, and #121 binds the table to it. */
-const probes = callTable<Probes>({
-  "probe.read": {
-    fields: { path: "required" },
-    args: (raw) => ({ path: drivePath(raw.path).encoded }),
-    run: async (args, ctx) => ({ text: new TextDecoder().decode(okGraph(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${args.path}:/content`, expect: "bytes", safeToRepeat: true })).bytes) }),
-  },
-  "probe.save": {
-    fields: { path: "required", text: "required" },
-    args: (raw) => {
-      if (typeof raw.text !== "string") throw new BadParameter("text");
-      return { path: drivePath(raw.path).encoded, text: raw.text };
-    },
-    run: async (args, ctx) => {
-      okGraph(await ctx.graph.request({ method: "PUT", path: `/me/drive/root:/${args.path}:/content`, body: new TextEncoder().encode(args.text), expect: "json", safeToRepeat: true }));
-      return { saved: true };
-    },
-  },
-});
+// Typed calls that read and write a OneDrive file: the test-only ones of tests/local/probe-calls.ts, which the test
+// entry hands the program while its own table is empty.
 const READ = { tableName: "probe", operationName: "read", parameters: { path: "/Party/notes.json" } };
 const save = (text: string) => ({ tableName: "probe", operationName: "save", parameters: { path: "/Party/notes.json", text } });
 const fileText = (g: FakeGraph) => new TextDecoder().decode(g.files.get("/Party/notes.json")!.content);
-const serve = (tokens = createFakeTokens()) => startTestServer({ repo: REPO, distDir: sampleDist(), calls: probes, tokens, graph: createFakeGraph({ files: { "/Party/notes.json": "Elena's notes" } }) });
+const serve = (tokens = createFakeTokens()) => startTestServer({ repo: REPO, distDir: sampleDist(), calls: PROBE_CALLS, tokens, graph: createFakeGraph({ files: { "/Party/notes.json": "Elena's notes" } }) });
 
 {
   // After a second fake account signs in, a call from the first account's window is refused before any request reaches the fake Graph.

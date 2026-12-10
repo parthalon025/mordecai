@@ -4,17 +4,16 @@
 // "sign-in required" until real sign-in arrives; the program exits after 15 minutes without authenticated activity; a
 // refused setting is logged by name only (docs/specs/local-route.md sections 7 and 8). The Graph Adapter here is the
 // real one over a `fetch` that fails the suite if anything reaches it.
-import crypto from "node:crypto";
 import net from "node:net";
 import path from "node:path";
-import { answerIsProven, controlRequestHeaders, readRecord } from "../../local/src/control.ts";
+import { CONTROL_ROUTES, readRecord } from "../../local/src/control.ts";
 import { createGraph } from "../../local/src/graph.ts";
 import { logLine, type Log, type LogEntry } from "../../local/src/log.ts";
 import { FOLDER_OPEN_SENTENCE } from "../../local/src/data-dir.ts";
 import { runRelease, type ReleaseDeps } from "../../local/src/release.ts";
 import { createSignedOutTokens, SignInRequired } from "../../local/src/tokens.ts";
 import { IDLE_EXIT_MS, SESSION_HEADER, SESSION_PATH } from "../../local/src/wire.ts";
-import { op, openSession, openWindow, raw } from "../local/session.ts";
+import { controlAsLauncher, op, openSession, openWindow, raw } from "../local/session.ts";
 import { sampleDist } from "../local/start-test-server.ts";
 
 let fails = 0, checks = 0;
@@ -49,13 +48,10 @@ interface Run {
 async function proven(text: string, route: { method: string; path: string }, time: number) {
   const record = readRecord(text);
   if (!record) throw new Error("not a record");
-  const nonce = crypto.randomBytes(16);
-  const headers = controlRequestHeaders(record.key, { ...route, port: record.port, time, nonce });
-  const res = await raw(record.port, { method: route.method, path: route.path, headers });
-  return { ...res, proven: answerIsProven(record.key, { ...route, port: record.port, time, nonce: nonce.toString("base64url") }, res.headers, record.pid) };
+  return controlAsLauncher(record.port, record.key, route, record.pid, time);
 }
-const HEALTH = { method: "GET", path: "/mordecai/control/health" };
-const STOP = { method: "POST", path: "/mordecai/control/stop" };
+const HEALTH = CONTROL_ROUTES.health;
+const STOP = CONTROL_ROUTES.stop;
 /** A release over a fake folder (`folder`: ok, or the sentence it fails with), fake settings text and a fake clock. */
 async function release(opts: { settings?: Record<string, unknown> | string | null; env?: Record<string, string>; folder?: "ok" | string; port?: number; recordFails?: boolean } = {}) {
   const port = opts.port ?? (await freePort());

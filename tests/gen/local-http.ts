@@ -1,19 +1,23 @@
 // The program's HTTP Interface (docs/specs/local-route.md, section 4): every check of 4.2 with a request that passes
 // and one that fails, in the order the program applies them; launch codes and sessions; the shell never carrying a
-// secret; the server's limits; the launcher's control requests and their proofs (threat 5); and the idle exit, which
-// only authenticated activity holds off (threat 14).
+// secret; the server's limits; the launcher's control requests and their proofs (threat 5); the operation endpoint,
+// where typed calls and connector names share the one name check and dispatch; and the idle exit, which only
+// authenticated activity holds off (threat 14).
 import crypto from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { answerIsProven, controlRequestHeaders } from "../../local/src/control.ts";
 import { createHttpServer, decide, SERVER_LIMITS, type NormalizedRequest } from "../../local/src/http.ts";
+import { PENDING } from "../../local/src/ops/index.ts";
 import { createSessions, LAUNCH_CODE_MS } from "../../local/src/session.ts";
 import { CSP } from "../../local/src/shell.ts";
 import { HEARTBEAT_MS, IDLE_EXIT_MS, MAX_OP_BODY_BYTES, OP_PATH, SECRET_BYTES, SESSION_HEADER, SESSION_PATH, SIGN_IN_PATH } from "../../local/src/wire.ts";
+import { createFakeGraph, ELENA } from "../local/fake-graph.ts";
 import { createFakeTokens } from "../local/fake-tokens.ts";
+import { PROBE_CALLS } from "../local/probe-calls.ts";
 import { sampleDist, SAMPLE_ENTRY, startTestServer } from "../local/start-test-server.ts";
-import { openSession, pageHeaders, raw } from "../local/session.ts";
+import { op, openSession, openWindow, pageHeaders, raw } from "../local/session.ts";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -433,6 +437,35 @@ const provenAnswer = (res: { headers: http.IncomingHttpHeaders; nonce: string },
   ok((await counter()) === now, "the same account signing in again leaves the counter as it was");
   await tokens.signOut();
   ok((await counter()) > now, "a sign-out moves it on");
+  await server.program.stop();
+}
+
+/* ---------- The operation endpoint: typed calls and connector names share the one name check and dispatch ---------- */
+{
+  // The typed calls are the test-only ones of tests/local/probe-calls.ts, handed to the program while its own table is empty.
+  const graph = createFakeGraph({ files: { "/a/b.json": '{"hello":"world"}' } });
+  const server = await startTestServer({ repo: REPO, distDir: dist, graph, calls: PROBE_CALLS });
+  const port = server.program.port;
+  const window = await openWindow(port, server.program.issueLaunchCode());
+  const typed = await op(port, window, "probe", "read", { path: "/a/b.json" });
+  ok(typed.success && (typed.data as { text: string }).text === '{"hello":"world"}', "the endpoint answers a typed call");
+  const connector = await op(port, window, "office365users", "MyProfile_V2", {});
+  ok(connector.success && (connector.data as { id: string }).id === ELENA.id, "and a connector name");
+  const requests = graph.log.length;
+  const unknown = await op(port, window, "probe", "nothing", {});
+  ok(unknown.error?.status === 400 && unknown.error.code === "unknownOperation", `an unknown name: 400 unknownOperation (${unknown.error?.status})`);
+  const renamed = await op(port, window, "probe", "read", { file: "/a/b.json" });
+  ok(renamed.error?.status === 400 && renamed.error.code === "badParameter", `a renamed parameter: 400 badParameter (${renamed.error?.status})`);
+  const [table, operation] = PENDING[0]!.split(".") as [string, string];
+  const pending = await op(port, window, table, operation, {});
+  ok(pending.error?.status === 501 && pending.error.code === "notOnThisComputerYet", `a pending connector name: 501 notOnThisComputerYet (${pending.error?.status})`);
+  const notJson = await raw(port, { method: "POST", path: OP_PATH, headers: { ...pageHeaders(port, window.secret), "Content-Type": "application/json" }, body: "{not json" });
+  const notJsonAnswer = JSON.parse(notJson.body) as { error?: { status: number; code: string } };
+  ok(notJson.status === 200 && notJsonAnswer.error?.status === 400 && notJsonAnswer.error.code === "badParameter", `a body that is not JSON: 400 badParameter inside a 200 (${notJsonAnswer.error?.status})`);
+  ok(graph.log.length === requests, `none of those four reached Graph (${graph.log.length - requests})`);
+  graph.failures.push({ match: /./, status: 409 });
+  const conflict = await op(port, window, "probe", "read", { path: "/a/b.json" });
+  ok(conflict.error?.status === 409 && conflict.error.code === "graphError", `a typed call keeps a Graph failure's status (${conflict.error?.status})`);
   await server.program.stop();
 }
 

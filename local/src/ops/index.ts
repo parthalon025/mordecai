@@ -13,9 +13,9 @@ import { getFileContentByPath, getFileMetadataByPath } from "./onedrive.ts";
 import { directReports, manager, myProfile, searchUser, userPhoto } from "./users.ts";
 
 /**
- * The typed calls, over a list of calls. The wire Module's list (FilesCalls in src/lib/wire-shapes.ts) came with the Files
- * move; this table stays empty until the first local Files ticket (#121) binds it to that list, so a call without a
- * handler fails to compile (tests/local/call-table-types.ts).
+ * The typed calls. Empty until the first local Files ticket (#121) binds this table to the wire Module's list of calls
+ * (FilesCalls in src/lib/wire-shapes.ts, which came with the Files move; docs/specs/local-route.md, section 20); then a
+ * call without a handler fails to compile (tests/local/call-table-types.ts).
  */
 export type WireCalls = Record<never, never>;
 export const CALLS: AnyCallTable = callTable<WireCalls>({});
@@ -77,7 +77,8 @@ export const accountChanged = (): OpResponse => failure(401, "accountChanged");
 
 /**
  * The answer to one POST /api/op body: a handler's result, or a failure with a status the app branches on. Never throws.
- * A typed call and a connector name pass the one name check below; `calls` is the typed table (a test passes its own).
+ * A typed call and a connector name pass the one name check below. `calls` is the typed table: CALLS, or while
+ * CALLS is empty a test-only one (tests/local/probe-calls.ts), passed here or through the test entry.
  */
 export async function dispatch(body: unknown, ctx: OpContext, calls: AnyCallTable = CALLS): Promise<OpResponse> {
   const started = Date.now();
@@ -96,15 +97,16 @@ export async function dispatch(body: unknown, ctx: OpContext, calls: AnyCallTabl
 async function run(key: string, parameters: unknown, ctx: OpContext, calls: AnyCallTable): Promise<OpResponse> {
   const typed = Object.hasOwn(calls, key) ? calls[key] : undefined;
   if (!typed && PENDING.includes(key)) return failure(501, "notOnThisComputerYet");
-  const connector = !typed && Object.hasOwn(OPS, key) ? OPS[key] : undefined;
-  if (!typed && !connector) return failure(400, "unknownOperation");
+  // A connector name's handler is a function; a typed call's is its fields, args and run.
+  const handler = typed ?? (Object.hasOwn(OPS, key) ? OPS[key] : undefined);
+  if (!handler) return failure(400, "unknownOperation");
   if (parameters !== undefined && (parameters === null || typeof parameters !== "object" || Array.isArray(parameters))) return failure(400, "badParameter");
   const params = (parameters ?? {}) as Record<string, unknown>;
   try {
-    if (connector) return await connector(params, ctx);
+    if (typeof handler === "function") return await handler(params, ctx);
     // A typed call: the exact arguments, then their values, then the handler; a refusal here has sent no request.
-    const args = typed!.args(checkedArgs(typed!.fields, params) as never);
-    return { success: true, data: await typed!.run(args as never, ctx) };
+    const args = handler.args(checkedArgs(handler.fields, params));
+    return { success: true, data: await handler.run(args, ctx) };
   } catch (e) {
     if (e instanceof SignInRequired) return failure(401, "signInRequired");
     if (e instanceof NetworkUnreachable) return failure(503, "networkUnreachable");

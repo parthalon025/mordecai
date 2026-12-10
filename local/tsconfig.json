@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["main.ts", "launch.ts", "stage.ts", "src", "../tests/local", "../tests/gen/local-graph.ts"]
+  "include": ["main.ts", "launch.ts", "stage.ts", "src", "../tests/local"]
 }

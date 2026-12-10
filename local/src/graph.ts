@@ -25,9 +25,10 @@ export interface GraphRequest {
   body?: unknown;
   expect: "json" | "bytes" | "none";
   /**
-   * Whether sending this call twice does no harm, stated by every call. A read, or a write that sets or removes
-   * something (PUT, DELETE), is safe. A write that adds something each time it arrives (send mail, create an
-   * event, add a list item) is not.
+   * Whether sending this call twice does no harm, stated by every call. A read, an unconditional PUT or a DELETE is
+   * safe. A write that adds something each time (send mail, create an event, add a list item) is not, and neither is
+   * a conditional write (If-Match, or @microsoft.graph.conflictBehavior=fail): after a 503 it may have gone through,
+   * and its repeat answers 412 or 409, which the Drive loop would read as someone else's change.
    */
   safeToRepeat: boolean;
 }
@@ -47,7 +48,7 @@ export interface GraphBatchRequest {
   query?: Record<string, string>;
   /** Sent as JSON. */
   body?: unknown;
-  /** As on a direct call. */
+  /** As on a direct call (GraphRequest.safeToRepeat): a conditional write is not safe to repeat. */
   safeToRepeat: boolean;
 }
 export interface GraphPort {
