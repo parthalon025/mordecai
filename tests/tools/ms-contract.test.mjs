@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseOptions, parseTypes, takesPositional } from "../../scripts/ms-contract.mjs";
+import { parseOptions, parseTypes, takesPositional, toolEnv } from "../../scripts/ms-contract.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const contract = JSON.parse(fs.readFileSync(path.join(APP, "scripts", "install", "cli", "contract.json"), "utf8"));
@@ -53,5 +53,14 @@ assert.equal(takesPositional("Usage: ms [options] [command]\n", ""), false, "the
 assert.equal(takesPositional("Usage: ms app add [options] <type>\n", "app add"), false, "a group takes a type, not a positional argument");
 assert.deepEqual(parseTypes("Usage: ms app add <type>\n\nTypes:\n  data-source   Add a connector\n  link create   Make a link\n\nOptions:\n  -h, --help\n"), ["data-source", "link create"]);
 assert.deepEqual(parseTypes("Usage: ms app deploy\n"), []);
+
+// The tool runs as on a Manager's computer, also inside a GitHub Actions job: CI=true makes it pick service-principal sign-in and
+// answer `ms app add --help` with an error, so the maker drops CI along with the tool's own settings.
+const env = toolEnv({ CI: "true", ci: "1", MS_CLI_USE_SP_AUTH: "true", FORCE_COLOR: "1", NODE_OPTIONS: "--x", PATH: "/bin" }, "/p");
+for (const k of ["CI", "ci", "MS_CLI_USE_SP_AUTH", "FORCE_COLOR", "NODE_OPTIONS"]) assert.equal(env[k], undefined, `${k} reaches the tool`);
+assert.equal(env.PATH, "/bin");
+assert.equal(env.HOME, "/p");
+assert.equal(env.USERPROFILE, "/p");
+assert.equal(env.NO_COLOR, "1");
 
 console.log(`ms-contract parsers: ok (${checked} command paths re-parsed from the snapshot)`);

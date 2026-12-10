@@ -76,10 +76,15 @@ export function takesPositional(help, commandPath) {
   return !/\[command\]/.test(rest) && !/<type>/.test(rest) && /<[^>]+>/.test(rest);
 }
 
-function run(tool, args, cwd, profile) {
-  const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^(MS_CLI_|FORCE_COLOR$|NODE_OPTIONS$)/i.test(k)) delete env[k];
-  Object.assign(env, {
+/**
+ * The tool's environment: a Manager's computer, with the profile folders moved into `profile`. CI is dropped because the tool
+ * reads CI=true (which GitHub Actions sets) as "sign in as a service principal", and then answers `ms app add --help` with a
+ * service-principal error instead of the help a Manager sees.
+ */
+export function toolEnv(base, profile) {
+  const env = { ...base };
+  for (const k of Object.keys(env)) if (/^(MS_CLI_|CI$|FORCE_COLOR$|NODE_OPTIONS$)/i.test(k)) delete env[k];
+  return Object.assign(env, {
     NO_COLOR: "1",
     MS_CLI_REMOTE_TELEMETRY: "0",
     HOME: profile,
@@ -87,6 +92,10 @@ function run(tool, args, cwd, profile) {
     APPDATA: path.join(profile, "AppData", "Roaming"),
     LOCALAPPDATA: path.join(profile, "AppData", "Local"),
   });
+}
+
+function run(tool, args, cwd, profile) {
+  const env = toolEnv(process.env, profile);
   // node on the file the tool's ms command starts, so the time limit stops the tool itself (a shell in between would be
   // stopped and leave the tool running).
   const result = spawnSync(process.execPath, [tool, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: SECONDS * 1000, windowsHide: true });
