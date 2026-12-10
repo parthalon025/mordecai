@@ -54,6 +54,9 @@
 // command and an unknown type. A dropped command or a renamed flag in Microsoft's tool then turns CI red, not a real install.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
+// The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
+// PowerShell answers. The installer harness's recording PowerShell (tests/installer/recording-powershell.cs) fails a run for
+// any other start, comparing against RouteCheckArguments in tests/installer/harness.psm1; each .cmd's line must be that text.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -1095,6 +1098,62 @@ function lint() {
   }
   if (!/Register-ScheduledTask -TaskName \$\(if \(\$env:MORDECAI_TASK_NAME\)/.test(fs.readFileSync(path.join(APP, "scripts/install/install-windows.ps1"), "utf8"))) {
     failures.push("scripts/install/install-windows.ps1: Register-ScheduledTask must take its name from MORDECAI_TASK_NAME when it is set (the installer harness).");
+  }
+
+  // ---- The route check: the .cmd files' one PowerShell start, as the harness's recording PowerShell expects it ----
+
+  // The arguments of the route check in a .cmd file: the `for /f` line that sets PS_OK, which a file has exactly one of. Another
+  // PowerShell `for /f` (the popup helper's) is not it. { got: the arguments or null, count: how many such lines }.
+  const ROUTE_CHECK_LINE = /\('powershell\.exe (.+?) 2\^>nul'\) do set "PS_OK=%%r"/g;
+  const routeCheckIn = (text) => {
+    const found = [...text.matchAll(ROUTE_CHECK_LINE)];
+    return { got: found[0]?.[1] ?? null, count: found.length };
+  };
+  // The arguments the harness expects (a PowerShell single-quoted string, where '' is one quote), or null.
+  const harnessRouteCheck = (text) => /^\$script:RouteCheckArguments = '(.*)'\s*$/m.exec(text)?.[1]?.replaceAll("''", "'") ?? null;
+  const routeCheckProblems = (rel, cmdText, harnessText) => {
+    const want = harnessRouteCheck(harnessText);
+    if (want === null) return [`tests/installer/harness.psm1: RouteCheckArguments is missing, so the recording PowerShell has no route check to allow.`];
+    const { got, count } = routeCheckIn(cmdText);
+    if (count > 1) return [`${rel}: it has ${count} PowerShell route checks (the lines that set PS_OK); it must have exactly one, the only PowerShell start a blocked-route run may make.`];
+    return got === want ? [] : [`${rel}: its PowerShell route check (${got ?? "none"}) isn't the harness's RouteCheckArguments (${want}); the recording PowerShell would fail every blocked-route run on it.`];
+  };
+  {
+    const harnessText = fs.readFileSync(path.join(APP, "tests/installer/harness.psm1"), "utf8");
+    const line = `for /f %%r in ('powershell.exe -NoProfile -NonInteractive -Command "if (1) { 'ok' }" 2^>nul') do set "PS_OK=%%r"`;
+    const popup = `for /f %%r in ('powershell.exe -Command "x" 2^>nul') do set "ANSWER=%%r"`;
+    const harnessLine = `$script:RouteCheckArguments = '-NoProfile -NonInteractive -Command "if (1) { ''ok'' }"'`;
+    const proof = (what, got, want) => { if (got !== want) failures.push(`self-test: ${what}: expected ${want} route check problem(s), got ${got}`); };
+    proof("a .cmd line that is the harness's", routeCheckProblems("fixture.cmd", line, harnessLine).length, 0);
+    proof("a .cmd line with another command", routeCheckProblems("fixture.cmd", line.replace("(1)", "(2)"), harnessLine).length, 1);
+    proof("a .cmd with no route check", routeCheckProblems("fixture.cmd", "echo hi", harnessLine).length, 1);
+    proof("a harness with no RouteCheckArguments", routeCheckProblems("fixture.cmd", line, "").length, 1);
+    proof("another PowerShell for /f line before the route check", routeCheckProblems("fixture.cmd", `${popup}\n${line}`, harnessLine).length, 0);
+    proof("another PowerShell for /f line that is not the route check, alone", routeCheckProblems("fixture.cmd", popup, harnessLine).length, 1);
+    proof("two route check lines", routeCheckProblems("fixture.cmd", `${line}\n${line}`, harnessLine).length, 1);
+    for (const rel of ["Install-Mordecai.cmd", "Get-Mordecai.cmd", "Uninstall-Mordecai.cmd"]) {
+      failures.push(...routeCheckProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), harnessText));
+    }
+  }
+
+  // ---- PowerShell is started by its bare name: the recording PowerShell sees only starts that find it through PATH ----
+
+  // Every non-comment line that starts PowerShell by a path (a folder before powershell.exe) or as pwsh; the recording
+  // PowerShell (tests/installer) is found through PATH, so a start by path, or pwsh, would run unrecorded on a blocked route.
+  const unrecordedStarts = (text) => text.split(/\r?\n/).filter((l) => !/^\s*(rem\b|::|\/\/|#)/i.test(l) && (/[\\/]powershell(\.exe)?\b/i.test(l) || /\bpwsh(\.exe)?\b/i.test(l)));
+  {
+    const proof = (what, got, want) => { if (got !== want) failures.push(`self-test: ${what}: expected ${want} unrecorded PowerShell start(s), got ${got}`); };
+    proof("the bare program name", unrecordedStarts('powershell.exe -NoProfile -File "%~dp0x.ps1"').length, 0);
+    proof("a start by full path", unrecordedStarts('"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile').length, 1);
+    proof("a start by a forward-slash path", unrecordedStarts('C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile').length, 1);
+    proof("a start as pwsh", unrecordedStarts("pwsh -NoProfile -File x.ps1").length, 1);
+    proof("a path named in a cmd comment", unrecordedStarts("rem C:\\Windows\\powershell.exe is not used").length, 0);
+    proof("a path named in a script comment", unrecordedStarts("// C:\\Windows\\powershell.exe is not used").length, 0);
+    for (const rel of ["Install-Mordecai.cmd", "Get-Mordecai.cmd", "Uninstall-Mordecai.cmd", "scripts/install/install-windows.cmd", "scripts/install/install-windows.mjs"]) {
+      for (const l of unrecordedStarts(fs.readFileSync(path.join(APP, rel), "utf8"))) {
+        failures.push(`${rel}: starts PowerShell by a path or as pwsh (${l.trim().slice(0, 100)}); it must name the bare 'powershell.exe', the only start the installer harness's recording PowerShell sees.`);
+      }
+    }
   }
 
   for (const h of foreignSdkImports(APP)) {
