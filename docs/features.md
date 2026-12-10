@@ -474,7 +474,7 @@ The rest of Mordecai.
 
 **Why:** You have a question about the people you lead.
 
-**How:** Click **Ask Gestalt** in the top bar and pick a suggested question or type your own.
+**How:** Click **Ask Gestalt** in the top bar and pick a suggested question or type your own. This only appears where your organization has its own Gestalt; otherwise the button reads **About Gestalt** and says Gestalt isn't set up in your organization.
 
 **What you get:** An answer from Gestalt, the companion agent, or a link to it in Microsoft 365 Copilot when the app can't reach it directly.
 

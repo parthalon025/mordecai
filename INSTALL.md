@@ -11,14 +11,15 @@ stays in their own OneDrive.
 ## Before you start
 
 **Ask your IT admin to confirm these three things, and the optional fourth.** You can't change them
-yourself.
+yourself. (Gestalt, the optional companion agent, needs a fifth thing, and only if your organization
+has its own; see [Optional extras](#optional-extras).)
 
 1. **Copilot Managed Runtime is turned on for your organization.** Your organization's Microsoft 365
    needs it before any app like this can be published.
-2. **Your data policy allows these seven Microsoft connectors** for Copilot Managed Runtime apps:
-   OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint,
-   Office 365 Users and Microsoft Copilot Studio. If one is blocked, Mordecai shows a one-line
-   "blocked by your organization's policy" banner that names it.
+2. **Your data policy allows these six Microsoft connectors** for Copilot Managed Runtime apps:
+   OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint
+   and Office 365 Users. All six are on Microsoft's default allowed list. If one is blocked, Mordecai
+   shows a one-line "blocked by your organization's policy" banner that names it.
 3. **Which environment to use.** Leave this out to use your own developer environment; you need the
    environment's ID only if IT wants the app somewhere else.
 4. **Optional: Mordecai may check GitHub for a new version.** Ask IT to add `https://api.github.com`
@@ -156,7 +157,7 @@ code for you. To use an environment IT gave you, add `--environment-id <the ID>`
 
 ## Step 5: Connect it to Microsoft 365
 
-Mordecai reads and writes through seven Microsoft connectors. Add each one. Copy and run these one
+Mordecai reads and writes through six Microsoft connectors. Add each one. Copy and run these one
 at a time:
 
 ```bash
@@ -166,7 +167,6 @@ ms app add data-source --connector shared_microsoftforms --as action
 ms app add data-source --connector shared_office365 --as action
 ms app add data-source --connector shared_sharepointonline --as action
 ms app add data-source --connector shared_office365users --as action
-ms app add data-source --connector shared_microsoftcopilotstudio --as action
 ```
 
 Each one asks you to pick a connection. Choose **create a new one** the first time and sign in when
@@ -180,7 +180,6 @@ asked.
 | Office 365 Outlook | Finds upcoming Duels (1:1s) on your calendar; sends emails you choose to send |
 | SharePoint | Reads your company file; optional Boss Room and Bestiary lists |
 | Office 365 Users | Names, emails and your org chart |
-| Microsoft Copilot Studio | Talks to Gestalt, the optional companion agent (see Optional extras) |
 
 Then check that the app still builds:
 
@@ -257,11 +256,24 @@ Give `--access edit` only to someone who will help you publish updates.
 - **Boss Rooms (scenario voting)** need a Microsoft Form you own. Mordecai walks you through it the
   first time you open Encounters.
 - **Gestalt** is an optional companion agent in Microsoft 365 Copilot, built in Copilot Studio.
-  Mordecai works fully without it. Gestalt doesn't come with your copy: the app is set up to call
-  the original author's agent, which only exists in their organization, so **Ask Gestalt** can't
-  reach it from yours. To use Gestalt, someone in your organization builds their own agent in
-  Copilot Studio, and `AGENT_SCHEMA` and `AGENT_COPILOT_URL` in `src/lib/agent.ts` are changed to
-  point at it.
+  Mordecai works fully without it, and a default install doesn't touch it: it adds no Copilot Studio
+  connector, so nobody is asked to consent to one, and **Ask Gestalt** is replaced by **About
+  Gestalt**, which says Gestalt isn't set up in your organization. Gestalt doesn't come with your
+  copy; it only exists where an organization has built its own agent in Copilot Studio. If yours has:
+  1. Allow the **Microsoft Copilot Studio** connector in your data policy. It isn't on Microsoft's
+     default allowed list, so IT has to add it.
+  2. Run the installer with `MORDECAI_GESTALT=1` set (the installer remembers the answer in its
+     setup folder, so later updates don't need it). It adds the connector as its last step. If
+     Microsoft refuses it, setup carries on and ends by saying **Ask Gestalt is off**. To add it by
+     hand instead:
+     ```bash
+     ms app add data-source --connector shared_microsoftcopilotstudio --as action
+     ```
+  3. Put your agent in `gestalt.config.json` in the app folder: `schema` (the agent's schema
+     name), `environmentId` and `copilotUrl` (the https link people open in Microsoft 365 Copilot).
+     All three are empty by default, and updates leave this file as you made it.
+
+  Updates never remove a Copilot Studio connection a copy already has.
 
 ## How your copy works with Microsoft 365
 

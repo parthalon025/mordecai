@@ -191,7 +191,10 @@ The installer asks its questions in pop-up windows. [INSTALL.md](INSTALL.md) has
 Gestalt is an optional companion agent in Microsoft 365 Copilot, built in Copilot Studio. It reads the
 files in your folder and leaves **Loot boxes** (suggestions) for you to claim or toss. Nothing it
 suggests takes effect until you claim it. **Ask Gestalt** in the top bar opens a chat with it, or a
-link to it in Microsoft 365 Copilot when the app can't reach it directly.
+link to it in Microsoft 365 Copilot when the app can't reach it directly. Gestalt only exists where an
+organization has built its own: a default install doesn't add its connector, and the button reads
+**About Gestalt** and says it isn't set up. Everything else works the same ([INSTALL.md](INSTALL.md#optional-extras)
+says how to turn it on).
 
 Gestalt is never allowed to open your Boss Room Session details or your private notes. Mordecai
 keeps a rulebook file in the folder that tells Gestalt what it may read and write, and rewrites it
