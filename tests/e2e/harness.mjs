@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { defaultOut } from "../tools/default-out.mjs";
 import { loadSkins } from "../wording/skin-registry.mjs";
+import { countCall, countJourney, newCounts } from "./connector-counts.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The one test clock: every browser context starts at this instant (America/Chicago) and time runs on from it.
  *  Fixtures and checks derive dates from it. E2E_NOW (any Date-parsable string) moves it. */
@@ -364,6 +365,8 @@ function handle(p) {
   let parsed = body;
   if (typeof body === "string") { try { parsed = JSON.parse(body); } catch { parsed = body; } }
   S.calls.push({ src, op, method: p.method, url: p.url, q, body, headers: p.headers });
+  // The run counts each journey's connector operations (connector-counts.mjs); the binding is there when the harness made the context.
+  if (window.__e2eCalled) window.__e2eCalled(src, op).catch(() => {});
   if (src === "onedriveforbusiness") {
     if (op === "GetFileContentByPath") {
       if (S.fail.roster && q.path === ROSTER_PATH) return json(500, { error: { message: "simulated outage" } });
@@ -656,6 +659,9 @@ export async function startHarness() {
  */
 export function createRun(h, spec, only = "", skin = START_SKIN.id) {
   const results = [], consoleErrors = [], contexts = [];
+  // Connector operations per journey ("<spec>: <step>"), counted as the host mock answers them. A call belongs to the step
+  // that opened its browser context, and counts are read after every context is closed, so a late call is never lost to the next step.
+  const counts = newCounts();
   let current = "";
   function check(cond, what) {
     results.push({ test: current, ok: !!cond, what });
@@ -664,6 +670,9 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
   async function open(query = "", opts = {}) {
     const ctx = await h.browser.newContext({ viewport: opts.viewport || { width: 1440, height: 1000 }, colorScheme: opts.dark ? "dark" : "light", acceptDownloads: true, timezoneId: TEST_TZ });
     contexts.push(ctx);
+    const journey = `${spec}: ${current || "(outside a step)"}`;
+    countJourney(counts, journey);
+    await ctx.exposeBinding("__e2eCalled", (_source, src, op) => countCall(counts, journey, src, op));
     for (const origin of [`http://localhost:${h.port}`, appUrl.origin]) await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     // Pinned clock: Date starts at TEST_NOW and keeps running. Only Date moves; timers, requestAnimationFrame
     // and performance.now stay real (Playwright's clock.install fakes those too and stalls the app's animations).
@@ -753,5 +762,5 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
   const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
   // errorsIn(step): the console errors the browser logged while that step ran, without the step-name prefix.
   const errorsIn = (name) => consoleErrors.filter((e) => e.startsWith(`[${name}] `)).map((e) => e.slice(name.length + 3));
-  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
+  return { results, consoleErrors, counts, closeAll, api: { skin, step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
 }
