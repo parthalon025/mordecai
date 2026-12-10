@@ -19,8 +19,8 @@ const TEXT = {
     body: "This window only works when Mordecai opens it. Close it and start Mordecai from its icon.",
   },
   notSetUp: {
-    title: "Mordecai isn't set up for your organization yet",
-    body: "Your IT department needs to register Mordecai with Microsoft and give you a client ID. The Mordecai guide lists what to send them.",
+    title: "Mordecai isn't set up on this computer yet",
+    body: "Reinstall it from the Mordecai download, or ask IT for Mordecai's settings.",
   },
   signIn: {
     title: "Sign in with your work account",
