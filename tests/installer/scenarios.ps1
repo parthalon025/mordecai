@@ -318,7 +318,7 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords; Check = 'fresh' })
   }
   'update-node' = @{
-    Description = 'fresh-node, then Install-Mordecai.cmd again with PowerShell still blocked.'
+    Description = 'A first install where PowerShell is blocked, then Install-Mordecai.cmd again with PowerShell still blocked.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
       @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
@@ -473,7 +473,7 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
     Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'uninstall'; Check = 'uninstalled' })
   }
   'uninstall-node' = @{
-    Description = 'fresh-node, then the Uninstall Mordecai icon where PowerShell is blocked: the question is asked in the black window and PowerShell is started for nothing but the route check.'
+    Description = 'A first install where PowerShell is blocked, then the Uninstall Mordecai icon where it is still blocked: the question is asked in the black window and PowerShell is started for nothing but the route check.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
       @{ Entry = 'uninstall'; PowerShell = 'blocked'; Console = @(@{ Prompt = 'Press Y to uninstall or N to cancel: '; Send = 'Y' }, @{ Prompt = 'Press any key to continue \. \. \. '; Close = $true; Done = $true }); Saw = @('Mordecai is uninstalled'); Check = 'uninstalled' })

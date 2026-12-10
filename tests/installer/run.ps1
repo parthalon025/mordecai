@@ -190,8 +190,9 @@ try {
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
     # Every start of PowerShell this phase made on the blocked route, and the ones that weren't the route check.
-    $psStarts = @(if ($shell -eq 'recording') { Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox) $psStartsBefore })
-    $psProblems = @(Test-PowerShellStarts $psStarts)
+    $ps = Get-PowerShellStartsVerdict (Get-PowerShellStartsDir $sandbox) $psStartsBefore
+    $psStarts = @($ps.Starts)
+    $psProblems = @($ps.Problems)
 
     Log "`n### What happened ($($r.Seconds) s, cmd exit code $($r.ExitCode))"
     $r.Events | ForEach-Object { Log $_ }
@@ -285,7 +286,7 @@ try {
     # PowerShell started for anything but the route check is the verdict, whatever else the run did: it is the cause.
     if ($psProblems.Count) {
       $psProblems | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" }
-      $symptom = "$($psProblems[0])$(if ($psProblems.Count -gt 1) { " (and $($psProblems.Count - 1) more start$(if ($psProblems.Count -gt 2) { 's' }), see the log)" })$(if ($symptom) { "; the run also ended: $symptom" })"
+      $symptom = Get-PowerShellStartsSymptom $psProblems $symptom
     }
     if ($symptom) { $where = $label; break }
   }

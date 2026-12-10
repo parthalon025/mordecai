@@ -284,8 +284,11 @@ function Build-ShimProgram([string]$Source, [string]$Exe) {
   if (-not (Test-Path -LiteralPath $Exe)) { throw "Could not build $Exe ($Source)." }
 }
 
-# Where the recording powershell.exe of a sandbox puts the command line of every start (recording-powershell.cs).
-function Get-PowerShellStartsDir($Sandbox) { Join-Path $Sandbox.Harness 'shim-blocked-powershell\starts' }
+# The folder of a sandbox's recording powershell.exe, and (below it) where that program puts the command line of every
+# start (recording-powershell.cs). The file-mode stand-in has a folder of its own: the two modes build their program only
+# when the file isn't there, so a shared folder would give one mode the other's program.
+function Get-RecordingPowerShellDir($Sandbox) { Join-Path $Sandbox.Harness 'shim-recording-powershell' }
+function Get-PowerShellStartsDir($Sandbox) { Join-Path (Get-RecordingPowerShellDir $Sandbox) 'starts' }
 
 # PATH shims, written into the sandbox: npm that fakes the app's install and build (-FakeBuild; without it the shim fakes nothing
 # but still refuses to install the setup tool from the registry, fake-npm.mjs); and for PowerShell one of: $Blocked 'recording',
@@ -309,7 +312,7 @@ function New-Shims($Sandbox, [switch]$FakeBuild, [ValidateSet('', 'recording', '
   [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" $mode@args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
   $first += $dir
   if ($Blocked) {
-    $dir = Join-Path $Sandbox.Harness 'shim-blocked-powershell'
+    $dir = if ($Blocked -eq 'recording') { Get-RecordingPowerShellDir $Sandbox } else { Join-Path $Sandbox.Harness 'shim-blocked-powershell-file' }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     if ($Blocked -eq 'recording') {
       Build-ShimProgram 'recording-powershell.cs' (Join-Path $dir 'powershell.exe')
@@ -350,6 +353,22 @@ function Get-StartArguments([string]$CommandLine) {
 function Test-PowerShellStarts([string[]]$Starts) {
   return @($Starts | Where-Object { $_ } | Where-Object { (Get-StartArguments $_) -ne $script:RouteCheckArguments } |
     ForEach-Object { "PowerShell was started where it is blocked, with the command line: $_" })
+}
+
+# What one phase of a blocked-route run did with PowerShell: its starts (from index $Skip on, an earlier phase's) and the
+# ones that weren't the route check.
+function Get-PowerShellStartsVerdict([string]$StartsDir, [int]$Skip = 0) {
+  $starts = @(Get-PowerShellStarts $StartsDir $Skip)
+  return [pscustomobject]@{ Starts = $starts; Problems = @(Test-PowerShellStarts $starts) }
+}
+
+# The run's symptom with the stray starts in front: a start of PowerShell where it is blocked is the cause, whatever else the
+# run did, so the run's own symptom, if it had one, follows '; the run also ended:'. No stray start leaves it as it was.
+function Get-PowerShellStartsSymptom([string[]]$Problems, [string]$Symptom = '') {
+  $Problems = @($Problems | Where-Object { $_ })
+  if (-not $Problems.Count) { return $Symptom }
+  $more = if ($Problems.Count -gt 1) { " (and $($Problems.Count - 1) more start$(if ($Problems.Count -gt 2) { 's' }), see the log)" } else { '' }
+  return "$($Problems[0])$more$(if ($Symptom) { "; the run also ended: $Symptom" })"
 }
 
 # ---- The real computer: nothing of a run may land there ----
