@@ -183,24 +183,32 @@ export function npmCliPath(nodeExecPath = process.execPath) {
 }
 
 /**
+ * The stand-in setup tool laid out in `folder` as the package of the tool it stands in for: tests/installer/fake-ms with its
+ * package.json renamed to `name` and `version`, and the contract snapshot added (contract.json, which FAKE_MS_CONTRACT names). The
+ * harness packs it (makeFakeMsPackage); the routing exec Adapter (routing-exec.mjs) lays it in a setup folder as npm ci would.
+ */
+export function layFakeMs(folder, { name, version }) {
+  fs.rmSync(folder, { recursive: true, force: true });
+  fs.cpSync(path.join(HERE, "fake-ms"), folder, { recursive: true });
+  const contract = path.join(REPO_ROOT, CONTRACT_PATH);
+  if (!fs.existsSync(contract)) throw new Error(`${CONTRACT_PATH} is missing: make it with node scripts/ms-contract.mjs.`);
+  fs.copyFileSync(contract, path.join(folder, "contract.json"));
+  const manifestPath = path.join(folder, "package.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.name = name;
+  manifest.version = version;
+  manifest.files = [...manifest.files, "contract.json"];
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  return folder;
+}
+
+/**
  * The stand-in setup tool as a package file, so the installer's `npm ci --prefix` copies it like a registry download. It is packed
  * under the name and version the installer pins, so setup-check.mjs sees the tool it asks for; the contract snapshot goes into the
  * package, and FAKE_MS_CONTRACT names the copy npm installs in the setup folder.
  */
 export function makeFakeMsPackage(destination, npmCache) {
-  const pin = pinnedCli();
-  const source = path.join(destination, "fake-ms");
-  fs.rmSync(source, { recursive: true, force: true });
-  fs.cpSync(path.join(HERE, "fake-ms"), source, { recursive: true });
-  const contract = path.join(REPO_ROOT, CONTRACT_PATH);
-  if (!fs.existsSync(contract)) throw new Error(`${CONTRACT_PATH} is missing: make it with node scripts/ms-contract.mjs.`);
-  fs.copyFileSync(contract, path.join(source, "contract.json"));
-  const manifestPath = path.join(source, "package.json");
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  manifest.name = pin.name;
-  manifest.version = pin.version;
-  manifest.files = [...manifest.files, "contract.json"];
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  const source = layFakeMs(path.join(destination, "fake-ms"), pinnedCli());
   const out = spawnSync(process.execPath, [npmCliPath(), "pack", source, "--pack-destination", destination, "--silent"], { encoding: "utf8", env: { ...process.env, npm_config_cache: npmCache } });
   const name = (out.stdout || "").trim().split("\n").pop()?.trim();
   const file = name ? path.join(destination, name) : "";
