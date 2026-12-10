@@ -158,6 +158,7 @@ const TEXT_SELF_TESTS = [
   ["truncate on a name", cuts, "src/x.tsx", 'export const N = ({ n }: { n: string }) => <span className="block truncate font-medium">{n}</span>;', 1],
   ["line-clamp-2 in a class-joining call", cuts, "src/x.tsx", 'export const N = ({ on }: { on: boolean }) => <p className={cn("text-sm", on && "line-clamp-2")}>x</p>;', 1],
   ["an arbitrary line-clamp", cuts, "src/x.ts", "const c = `text-sm line-clamp-[3] ${x}`;", 1],
+  ["a class list with capitals and commas inside an arbitrary value", cuts, "src/x.ts", 'const c = "grid-cols-[1fr,Auto] truncate";', 1],
   ["text-ellipsis in a class string", cuts, "src/x.ts", 'const CELL = "max-w-xs overflow-hidden text-ellipsis";', 1],
   ["text-overflow: ellipsis in a style sheet", cuts, "src/x.css", ".name {\n  text-overflow: ellipsis;\n}", 1],
   ["a style sheet marked with a block comment", cuts, "src/x.css", ".name {\n  /* cut-ok: a fixed-size tile */\n  text-overflow: ellipsis;\n}", 0],
