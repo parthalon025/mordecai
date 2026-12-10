@@ -1,4 +1,5 @@
 import { frameText } from "./_boss.mjs";
+import { landedOnSheet } from "./_landing.mjs";
 
 export const covers = [
   "src/components/strengths/disclosure.tsx",
@@ -215,23 +216,8 @@ await step("Top bar: open page named, others icons with a floating label", async
 });
 
 await step("Handbook: every loop link opens its target", async () => {
-  // In view under the top bar (and the jump bar on a Crawler's sheet) and focused: the deep-link landing (lib/deep-link).
-  const landed = async (page, id) =>
-    page
-      .frame({ url: /\/v1\/dev\// })
-      .waitForFunction(
-        (id) => {
-          const el = document.getElementById(id);
-          const bar = document.querySelector("main nav[aria-label$=\"'s sheet\"]");
-          if (!el || !bar || document.activeElement !== el) return false;
-          const top = el.getBoundingClientRect().top;
-          const under = bar.getBoundingClientRect().bottom;
-          return top >= under - 1 && top <= under + 40 && top < window.innerHeight;
-        },
-        id,
-        { timeout: LOAD_MS },
-      )
-      .then(() => true, () => false);
+  // In view under the top bar and the jump bar, and focused: the deep-link landing (lib/deep-link).
+  const landed = (page, id) => landedOnSheet(page, id, LOAD_MS);
   const runs = [
     { query: "?variant=raw", handbook: "Player's handbook", steps: 6, where: "Dungeon" },
     { query: "?variant=raw&company=test-company", handbook: "Handbook", steps: 5, where: "test company (Plain, no circles of impact)" },

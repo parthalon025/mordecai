@@ -2,6 +2,7 @@
 import path from "node:path";
 
 import { pdfContent } from "../pdf-ink.mjs";
+import { landedOnSheet } from "./_landing.mjs";
 import { APP_VERSION, RELEASE_VERSIONS, RELEASE_NAMES } from "../harness.mjs";
 
 export const covers = [
@@ -208,25 +209,7 @@ await step("Deeper and personal: deep link, flex, synergies, thrive, notes, cale
   await settled(page);
   const jump = app.getByRole("navigation", { name: "Priya's sheet" });
   // Landed: the region holds focus and its top sits just under the top bar and the jump bar, inside the window.
-  // Polled, not settled: a smooth scroll is no animation the settled signal sees.
-  const landed = async (id, what) => {
-    const ok = await page
-      .frame({ url: /\/v1\/dev\// })
-      .waitForFunction(
-        (id) => {
-          const el = document.getElementById(id);
-          const bar = document.querySelector("nav[aria-label=\"Priya's sheet\"]");
-          if (!el || !bar || document.activeElement !== el) return false;
-          const top = el.getBoundingClientRect().top;
-          const under = bar.getBoundingClientRect().bottom;
-          return top >= under - 1 && top <= under + 40 && top < window.innerHeight;
-        },
-        id,
-        { timeout: LOAD_MS },
-      )
-      .then(() => true, () => false);
-    check(ok, `${what}: in view under the top bar and the jump bar, and focused`);
-  };
+  const landed = async (id, what) => check(await landedOnSheet(page, id, LOAD_MS), `${what}: in view under the top bar and the jump bar, and focused`);
   await landed("crawler-duel", "\"Duel soon\" opens the Duel region");
   check((await app.locator("[data-focus-look=faded]").count()) === 0, "a deep link starts no Focus mode: nothing fades");
   const width = page.viewportSize();
