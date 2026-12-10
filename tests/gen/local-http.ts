@@ -405,6 +405,37 @@ const provenAnswer = (res: { headers: http.IncomingHttpHeaders; nonce: string },
   ok(stopped === 1, `and it says so once to whoever started it (${stopped})`);
 }
 
+/* ---------- The account fence at the operation endpoint ---------- */
+{
+  const tokens = createFakeTokens();
+  const server = await startTestServer({ repo: REPO, distDir: dist, tokens });
+  const port = server.program.port;
+  const secret = await openSession(port, server.program.issueLaunchCode());
+  const counter = async () => (JSON.parse((await raw(port, { path: SESSION_PATH, headers: { [SESSION_HEADER]: secret } })).body) as { account: number }).account;
+  const call = async (envelope: Record<string, unknown>) => {
+    const res = await raw(port, { method: "POST", path: OP_PATH, headers: { ...pageHeaders(port, secret), "Content-Type": "application/json" }, body: JSON.stringify({ tableName: "office365users", operationName: "MyProfile_V2", parameters: {}, ...envelope }) });
+    return { status: res.status, answer: JSON.parse(res.body) as { success: boolean; error?: { status: number; code: string } } };
+  };
+  const first = await counter();
+  ok(Number.isInteger(first), `GET session reports the account counter (${first})`);
+  ok((await call({ account: first })).answer.success, "a call carrying the current counter is answered");
+  const requests = server.graph.log.length;
+  tokens.signInAs("avery");
+  const now = await counter();
+  ok(now > first, `a different account signing in moves the counter on (${first} to ${now})`);
+  const stale = await call({ account: first });
+  ok(stale.status === 200 && !stale.answer.success && stale.answer.error?.status === 401 && stale.answer.error.code === "accountChanged", "a stale counter: refused as accountChanged, inside a 200 like every operation result");
+  const missing = await call({});
+  ok(missing.answer.error?.code === "accountChanged", "an envelope with no counter is refused the same way");
+  ok((await call({ account: String(now) })).answer.error?.code === "accountChanged", "and one whose counter is not a number");
+  ok(server.graph.log.length === requests, `none of them reached Graph (${server.graph.log.length - requests})`);
+  tokens.signInAs("avery");
+  ok((await counter()) === now, "the same account signing in again leaves the counter as it was");
+  await tokens.signOut();
+  ok((await counter()) > now, "a sign-out moves it on");
+  await server.program.stop();
+}
+
 /* ---------- Idle exit on a fake clock: only authenticated activity counts ---------- */
 for (const heartbeats of [false, true]) {
   let now = 5_000_000;

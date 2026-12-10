@@ -14,7 +14,7 @@ import { FOLDER_OPEN_SENTENCE } from "../../local/src/data-dir.ts";
 import { runRelease, type ReleaseDeps } from "../../local/src/release.ts";
 import { createSignedOutTokens, SignInRequired } from "../../local/src/tokens.ts";
 import { IDLE_EXIT_MS, SESSION_HEADER, SESSION_PATH } from "../../local/src/wire.ts";
-import { op, openSession, raw } from "../local/session.ts";
+import { op, openSession, openWindow, raw } from "../local/session.ts";
 import { sampleDist } from "../local/start-test-server.ts";
 
 let fails = 0, checks = 0;
@@ -148,10 +148,11 @@ for (const [what, settings] of [["no settings file", null], ["settings with no c
 {
   const { run, program, port } = await release({ settings: { clientId: ID } });
   const live = program!;
-  const secret = await sessionOf(live);
-  const state = await stateOf(port, secret);
+  // A window as boot.js leaves it (its secret and the account counter), so the call passes the account fence.
+  const window = await openWindow(live.port, live.issueLaunchCode());
+  const state = await stateOf(port, window.secret);
   ok(state.configured === true && state.signedIn === false && state.pending === false, "with a client id the window is asked to sign in");
-  const answer = await op(port, secret, "office365users", "MyProfile_V2");
+  const answer = await op(port, window, "office365users", "MyProfile_V2");
   ok(!answer.success && answer.error?.code === "signInRequired" && answer.error.status === 401, "an app call answers sign-in required");
   ok(run.fetched === 0, "and no request left the computer");
   await live.stop();

@@ -75,10 +75,14 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
 /* ---------- boot.js: the wire constants, the sentences, DOM by textContent ---------- */
 {
   const constant = (name: string) => /^const (\w+) = (.+);$/m.exec(BOOT.slice(BOOT.indexOf(`const ${name} =`)))?.[2];
-  for (const name of ["BASE", "SESSION_PATH", "SIGN_IN_PATH", "SESSION_HEADER", "SESSION_STORAGE_KEY", "SIGN_IN_POLL_MS"] as const) {
+  for (const name of ["BASE", "SESSION_PATH", "SIGN_IN_PATH", "SESSION_HEADER", "SESSION_STORAGE_KEY", "ACCOUNT_STORAGE_KEY", "SIGN_IN_POLL_MS"] as const) {
     const v = constant(name);
     ok(v !== undefined && JSON.stringify(WIRE[name]) === v, `boot.js ${name} equals the wire contract (${v})`);
   }
+  // The account fence: the window keeps the counter of the state it starts the app with, and nothing later rewrites it
+  // (the browser journey, tests/local/e2e.mjs, proves the app then reaches the program with it).
+  const start = BOOT.slice(BOOT.indexOf("function start(state)"), BOOT.indexOf("\n}", BOOT.indexOf("function start(state)")));
+  ok(/sessionStorage\.setItem\(ACCOUNT_STORAGE_KEY, String\(state\.account\)\)/.test(start) && BOOT.match(/sessionStorage\.setItem\(ACCOUNT_STORAGE_KEY/g)?.length === 1, "boot.js keeps the account counter once, when it starts the app (it only drops it after, in endWindow)");
   const block = BOOT.slice(BOOT.indexOf("const TEXT = {"), BOOT.indexOf("\n};", BOOT.indexOf("const TEXT = {")));
   const said = [...block.matchAll(/^\s+\w+: "((?:[^"\\]|\\.)*)",?$/gm)].map((m) => m[1]!);
   const SPEC = [
@@ -178,6 +182,7 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     const port = server.program.port;
     const w = await openAppWindow(port, await openSession(port, server.program.issueLaunchCode()));
     ok(w.started && w.shown().title === null && !w.root.hidden, "a window boot.js started: the app shows, with its heartbeat set");
+    ok(w.win.sessionStorage.getItem(WIRE.ACCOUNT_STORAGE_KEY) !== null, "and it keeps the account counter its calls carry");
     await w.beats[0]!();
     ok(w.shown().title === null && !w.root.hidden, "a heartbeat while the program runs changes nothing");
     ok(await control(port, { method: "POST", path: "/mordecai/control/stop" }), "the launcher's proven stop is answered");
@@ -187,7 +192,7 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     ok(w.shown().title === "Mordecai stopped on this computer" && w.shown().body === "Start it again with the Mordecai icon. You can close this window.", `it says Mordecai stopped and that its icon starts it again ("${w.shown().title}")`);
     ok(w.root.hidden === true, "the app is set aside, not reloaded");
     ok(w.moves.length === 0, `the window never reloads or navigates (${w.moves.join(", ")})`);
-    ok(w.cleared.includes(1) && w.win.sessionStorage.getItem(WIRE.SESSION_STORAGE_KEY) === null, "the heartbeat stops and the window forgets its session");
+    ok(w.cleared.includes(1) && w.win.sessionStorage.length === 0, `the heartbeat stops and the window forgets its session and its account counter (${w.win.sessionStorage.length} kept)`);
     await w.win.happyDOM.close();
   }
 
@@ -203,7 +208,7 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     ok(await until(() => w.shown().title !== null), "the window, looked at again, brings up a status screen at once");
     ok(w.shown().title === "Open Mordecai from its icon", `it says to open Mordecai from its icon ("${w.shown().title}")`);
     ok(w.root.hidden === true && w.moves.length === 0, "the app is set aside, and nothing reloads or navigates");
-    ok(w.win.sessionStorage.getItem(WIRE.SESSION_STORAGE_KEY) === null, "the window forgets its ended session");
+    ok(w.win.sessionStorage.length === 0, `the window forgets its ended session and its account counter (${w.win.sessionStorage.length} kept)`);
     await w.win.happyDOM.close();
     await server.program.stop();
   }

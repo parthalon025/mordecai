@@ -4,7 +4,7 @@
 // 1. A launch redemption (mordecai-session meta): keep the secret in sessionStorage and move to the app.
 // 2. No secret, or the program no longer knows it: "Open Mordecai from its icon".
 // 3. Ask the program for the sign-in state and show the screen it calls for.
-// 4. Signed in: start the heartbeat and import the app's entry script.
+// 4. Signed in: keep the account counter, start the heartbeat and import the app's entry script.
 // 5. Then, at each heartbeat and whenever the window is looked at again: a program that has stopped, or that no longer
 //    knows this window (after a sign-out), turns the window into the screen that says so. The app is set aside, never
 //    reloaded: the window never navigates on its own, so whatever answers on the port number later cannot put a page
@@ -15,6 +15,7 @@ const SESSION_PATH = "/mordecai/api/session";
 const SIGN_IN_PATH = "/mordecai/api/sign-in";
 const SESSION_HEADER = "X-Mordecai-Session";
 const SESSION_STORAGE_KEY = "mordecai.localSession";
+const ACCOUNT_STORAGE_KEY = "mordecai.localAccount";
 const SIGN_IN_POLL_MS = 1000;
 
 const TEXT = {
@@ -89,6 +90,7 @@ function endWindow(text) {
   clearInterval(heartbeat);
   window.removeEventListener("focus", check);
   sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  sessionStorage.removeItem(ACCOUNT_STORAGE_KEY);
   screen(text);
   for (const el of document.body.children) if (!el.classList.contains("mordecai-status")) el.hidden = true;
 }
@@ -101,6 +103,8 @@ async function check() {
 }
 
 function start(state) {
+  // The account fence: the app's calls carry the account counter of this state, the one the app starts with.
+  sessionStorage.setItem(ACCOUNT_STORAGE_KEY, String(state.account));
   document.querySelector(".mordecai-status")?.remove();
   heartbeat = setInterval(check, state.heartbeatMs);
   window.addEventListener("focus", check);

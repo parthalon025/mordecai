@@ -1,14 +1,15 @@
 // Runs on the local route.
 // The Office 365 Users calls end to end (docs/specs/local-route.md, sections 6 and 16): the app's own directory
-// functions -> the generated client -> the shim -> a program in this process -> the real Graph Adapter -> the fake
-// Graph. Exact requests, basic and extended fields, paging past 200, people only, 403 manager as none, the search
-// filter, photos, a second account, and $batch coalescing.
+// functions -> the generated client -> the stand-in and the page transport -> a program in this process -> the real
+// Graph Adapter -> the fake Graph. Exact requests, basic and extended fields, paging past 200, people only, 403
+// manager as none, the search filter, photos, a second account (the first account's window fenced off, a window
+// opened again reading the new Manager), and $batch coalescing.
 import path from "node:path";
 import { fetchDirectReports, fetchManager, fetchMe, fetchOrgTree, fetchPhoto, searchPeople } from "@/lib/directory";
 import { Office365UsersService } from "../../generated/services/Office365UsersService";
 import { AVERY, createFakeGraph, ELENA, manyPeople, MARCUS, PRIYA, SEED_PEOPLE, type FakeGraph, type FakePerson } from "../local/fake-graph.ts";
 import { createFakeTokens, type FakeTokens } from "../local/fake-tokens.ts";
-import { asPage, openSession } from "../local/session.ts";
+import { asPage, openWindow } from "../local/session.ts";
 import { sampleDist, startTestServer, type TestServer } from "../local/start-test-server.ts";
 
 let fails = 0, checks = 0;
@@ -21,7 +22,7 @@ const quiet = () => { const e = console.error, w = console.warn; console.error =
 /** A program over a fake Graph holding `people`, with this process acting as its window. */
 async function open(people: FakePerson[], opts: { fullProfiles?: boolean; pageSize?: number; tokens?: FakeTokens } = {}): Promise<TestServer & { graph: FakeGraph }> {
   const server = await startTestServer({ repo: REPO, distDir: dist, graph: createFakeGraph({ people, pageSize: opts.pageSize }), fullProfiles: opts.fullProfiles, tokens: opts.tokens });
-  asPage(server.program.port, await openSession(server.program.port, server.program.issueLaunchCode()));
+  asPage(server.program.port, await openWindow(server.program.port, server.program.issueLaunchCode()));
   return server;
 }
 const lines = (g: FakeGraph) => g.log.map((e) => `${e.method} ${e.path}${e.query ? `?${e.query}` : ""}`);
@@ -96,10 +97,17 @@ const selectOf = (line: string) => /\$select=([^&]*)/.exec(line)?.[1] ?? "";
   ok(!lines(g).some((l) => l.includes("directReports")), "no report lookup went alone");
   ok(answered[1]!.map((p) => p.displayName).join() === "Dana O'Brien" && answered[4]!.length === 3, "each caller gets its own answer from the batch");
 
-  // A second account: sign out, then Avery signs in; her own reports come from /me/directReports.
+  // A second account: sign out, then Avery signs in. Elena's window is fenced off before any request; a window opened
+  // again from the icon reads Avery's own reports from /me/directReports.
   await server.tokens.signOut();
   server.tokens.signInAs("avery");
   g.log.length = 0;
+  const restore = quiet();
+  let fenced: unknown = null;
+  try { await fetchDirectReports(ELENA.id); } catch (e) { fenced = e; }
+  restore();
+  ok((fenced as { code?: string } | null)?.code === "accountChanged" && g.log.length === 0, `Elena's window gets the account fence and sends nothing to Graph (${(fenced as { code?: string } | null)?.code}, ${g.log.length} requests)`);
+  asPage(server.program.port, await openWindow(server.program.port, server.program.issueLaunchCode()));
   const hers = await fetchDirectReports(AVERY.id);
   ok(hers.length === 0, "Avery has no reports");
   ok(lines(g)[0] === "GET /v1.0/me?$select=id" && lines(g).some((l) => l.startsWith("GET /v1.0/me/directReports?")), `after the account changes, the new Manager's id is read again and her reports come from /me (${lines(g).join(" | ")})`);

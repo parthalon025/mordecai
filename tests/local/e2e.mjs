@@ -130,7 +130,7 @@ try {
   await page.getByRole("heading", { name: "Mordecai stopped on this computer" }).waitFor({ timeout: WAIT_MS });
   ok(await page.locator("#root").isHidden(), 'the window says "Mordecai stopped on this computer" and sets the app aside');
   ok(moves.length === 0 && page.url() === shown, `the window did not navigate (${moves.join(", ")})`);
-  ok((await page.evaluate(() => sessionStorage.length)) === 0, "the window dropped its session secret");
+  ok((await page.evaluate(() => sessionStorage.length)) === 0, "the window dropped its session secret and its account counter");
 } catch (e) {
   ok(false, `journey: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
   if (page) await page.screenshot({ path: path.join(OUT, "failure.png"), fullPage: true }).catch(() => {});

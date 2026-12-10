@@ -2,7 +2,7 @@
 // API with the page's headers (same-origin Origin and Sec-Fetch-Site, the session header). `raw` sends exactly the
 // request a test describes (any Host, any header), for the guard checks.
 import http from "node:http";
-import { OP_PATH, SESSION_HEADER, SESSION_STORAGE_KEY, type OpResponse } from "../../local/src/wire.ts";
+import { ACCOUNT_STORAGE_KEY, OP_PATH, SESSION_HEADER, SESSION_PATH, SESSION_STORAGE_KEY, type OpResponse } from "../../local/src/wire.ts";
 
 /** Node's own fetch, kept before a suite puts the page's fetch in its place (asPage). */
 const nativeFetch = globalThis.fetch;
@@ -35,6 +35,21 @@ export async function openSession(port: number, code: string): Promise<string> {
   return secret;
 }
 
+/** A window as boot.js leaves it when it starts the app: the session secret, and the account counter the program reported then. */
+export interface PageWindow {
+  secret: string;
+  account: number;
+}
+
+/** What boot.js does for a window once the program is signed in: redeem the launch code, then keep the account counter from GET SESSION_PATH. */
+export async function openWindow(port: number, code: string): Promise<PageWindow> {
+  const secret = await openSession(port, code);
+  const res = await raw(port, { path: SESSION_PATH, headers: { [SESSION_HEADER]: secret } });
+  const account = (JSON.parse(res.body) as { account?: unknown }).account;
+  if (res.status !== 200 || typeof account !== "number" || !Number.isInteger(account)) throw new Error(`the program reported no account counter (${res.status})`);
+  return { secret, account };
+}
+
 /** The headers a same-origin fetch from the page sends. */
 export const pageHeaders = (port: number, secret: string | null): Record<string, string> => ({
   Origin: `http://127.0.0.1:${port}`,
@@ -56,24 +71,25 @@ export function pageFetch(port: number): typeof fetch {
 }
 
 /**
- * Makes this process look like the window to the shim (src/lib/local-route/data-client.ts), which reads its
- * globals at each call: a sessionStorage holding `secret` (null: none) and the page's fetch.
+ * Makes this process look like the window to the page transport (src/lib/local-route/transport.ts), which reads its
+ * globals at each call: a sessionStorage holding the window's secret and account counter (null: neither) and the
+ * page's fetch.
  */
-export function asPage(port: number, secret: string | null): void {
-  const store = new Map<string, string>(secret ? [[SESSION_STORAGE_KEY, secret]] : []);
+export function asPage(port: number, window: PageWindow | null): void {
+  const store = new Map<string, string>(window ? [[SESSION_STORAGE_KEY, window.secret], [ACCOUNT_STORAGE_KEY, String(window.account)]] : []);
   Object.assign(globalThis, {
     sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) },
     fetch: pageFetch(port),
   });
 }
 
-/** POST /api/op from the page. */
-export async function op(port: number, secret: string, tableName: string, operationName: string, parameters?: Record<string, unknown>): Promise<OpResponse> {
+/** POST /api/op from a window, with its account counter in the envelope. */
+export async function op(port: number, window: PageWindow, tableName: string, operationName: string, parameters?: Record<string, unknown>): Promise<OpResponse> {
   const res = await raw(port, {
     method: "POST",
     path: OP_PATH,
-    headers: { ...pageHeaders(port, secret), "Content-Type": "application/json" },
-    body: JSON.stringify({ tableName, operationName, parameters }),
+    headers: { ...pageHeaders(port, window.secret), "Content-Type": "application/json" },
+    body: JSON.stringify({ tableName, operationName, parameters, account: window.account }),
   });
   if (res.status !== 200) throw new Error(`op answered HTTP ${res.status}`);
   return JSON.parse(res.body) as OpResponse;
