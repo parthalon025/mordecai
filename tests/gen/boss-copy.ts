@@ -158,7 +158,7 @@ ok(!v1143.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !
 // 1.14.4 (#97 items 1 to 3): the Party's Loot card no longer counts good boxes for rooms as left out, and the newest boxes for
 // rooms show in a long file. The note says what the Manager sees (the count, more than 200 boxes, the file's layout) and that
 // {product} shows the newest 300 (it never trims Gestalt's file), and takes the Skin's words for the Party, the box and the Raid.
-// It sits directly above 1.14.3 (#89): 1.14.2 (#146) slots in below 1.14.3, so what follows this entry cannot change.
+// It sits directly above 1.14.3 (#89). No 1.14.2 was published: 1.14.5 (#53, #66 and #80, PR #146) sits above this entry.
 const v1144 = RELEASES.find((r) => r.version === "1.14.4")!;
 ok(RELEASES[RELEASES.indexOf(v1144) + 1] === v1143, `release 1.14.4 follows 1.14.3 (got ${RELEASES[RELEASES.indexOf(v1144) + 1]?.version})`);
 ok(v1144.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Loot boxes for your rooms read right /encounters?tab=boss#boss-library", plain: "Gestalt's suggestions for your rooms read right /encounters?tab=boss#boss-library" }), `1.14.4 items (got ${v1144.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
@@ -184,6 +184,26 @@ ok(!!v1150 && /one click/i.test(v1150.items[1]!.text) && /never adds a second/.t
 // The note names the example by the title the app reads from its copy (raid-example.json), so a retitle shows here.
 ok(!!v1150 && v1150.items[1]!.text.includes(`"${EXAMPLE_RAID_TITLE}"`), `1.15.0 names the example by its title, "${EXAMPLE_RAID_TITLE}"`);
 ok(!!v1150 && !v1150.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.15.0 wording");
+// 1.14.5: a Raid decision point with no "Most like me" answers lets the Manager choose (#66), and Remove replaces a leaver's
+// name with "[person]" in why lines other Crawlers wrote (#80, ADR 0018).
+const v1145 = RELEASES.find((r) => r.version === "1.14.5")!;
+ok(RELEASES[RELEASES.indexOf(v1145) + 1] === v1144, `release 1.14.5 follows 1.14.4 (got ${RELEASES[RELEASES.indexOf(v1145) + 1]?.version})`);
+ok(
+  v1145.items.map((i) => `${i.title} ${i.to}`).join("; ") === 'Choose when nobody answers "Most like me" /encounters?tab=boss; Remove takes their name out of why lines others wrote /people',
+  `1.14.5 items (got ${v1145.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(
+  /you choose the option yourself, from all four/.test(v1145.items[0]!.text) && /the only way on was to delete the/.test(v1145.items[0]!.text) &&
+    v1145.items[0]!.text.includes(bySkin({ dungeon: "opens the Merge", plain: "opens the shared sequel" })),
+  `1.14.5's first item: you choose from all four, what the choice plays, and that delete was the only way on (got ${v1145.items[0]!.text})`,
+);
+ok(!/\bleader/i.test(v1145.name + v1145.summary + v1145.items[0]!.text), "1.14.5 never calls the Manager the leader");
+ok(
+  v1145.items[1]!.text.includes('"[person]" in place of their name') &&
+    bySkin({ dungeon: /a why line another crawler wrote that names them keeps its words/, plain: /a why line another person wrote that names them keeps its words/ }).test(v1145.items[1]!.text),
+  `1.14.5's second item: other Crawlers' why lines keep their words with "[person]" (got ${v1145.items[1]!.text})`,
+);
+ok(!v1145.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.5 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);
