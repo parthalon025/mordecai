@@ -105,13 +105,18 @@ for (const term of ["no-such-term", "agent|no-such-term"]) {
   const { runs, status, out } = picks(term);
   check(`"${term}" fails before anything runs and names the part that matched nothing`, status !== 0 && runs.size === 0 && out.includes("no-such-term") && !out.includes('"agent"'));
 }
+// A blank part (a stray "|") is part of every step's name, so it would pick every run: it fails and says why.
+for (const term of ["|agent", "agent|", "agent| |party"]) {
+  const { runs, status, out } = picks(term);
+  check(`"${term}" fails before anything runs and says it has a blank part`, status !== 0 && runs.size === 0 && out.includes("blank part"));
+}
 
-// A run knows its steps before it starts (createRun's pick, by the names stepNames learns). No step here needs a browser.
+// A run knows its steps before it starts (createRun's pick, by the names learnStepNames learns). No step here needs a browser.
 {
-  const { createRun, stepNames } = await import("./harness.mjs");
+  const { createRun, learnStepNames } = await import("./harness.mjs");
   const ran = [];
   const spec = async ({ step }) => { for (const n of ["one", "two", "three"]) await step(n, async () => { ran.push(n); }); };
-  const names = await stepNames(spec);
+  const names = await learnStepNames(spec);
   check("step names are learned without running a step", same(names, ["one", "two", "three"]) && ran.length === 0);
   const picked = createRun(null, "walk", ["one", "two"]);
   await spec(picked.api);
@@ -123,12 +128,12 @@ for (const term of ["no-such-term", "agent|no-such-term"]) {
   // A step whose name comes from what an earlier step did is named one way while learning and another while running.
   let calls = 0;
   const drifting = async ({ step }) => { await step(`call ${++calls}`, async () => {}); };
-  const drifted = createRun(null, "walk", await stepNames(drifting));
+  const drifted = createRun(null, "walk", await learnStepNames(drifting));
   await drifting(drifted.api);
   check("a picked step the run never reaches is reported, not passed over", same(drifted.unreached(), ["call 1"]));
   // A run on any but the start Skin names each step "<step> (<Skin name>)", while learning and while running alike.
   const other = SKINS.find((s) => s.id !== START_SKIN.id);
-  const onOther = await stepNames(spec, other.id);
+  const onOther = await learnStepNames(spec, other.id);
   check("on another Skin a step's name ends with that Skin's name in brackets", same(onOther, ["one", "two", "three"].map((n) => `${n} (${other.name})`)));
   ran.length = 0;
   const skinRun = createRun(null, "walk", onOther.slice(0, 2), other.id);
@@ -136,8 +141,21 @@ for (const term of ["no-such-term", "agent|no-such-term"]) {
   check("a run on another Skin runs the steps picked by those names", same(ran, ["one", "two"]) && skinRun.unreached().length === 0);
   // A run picks its steps by name, so a spec that names two steps alike can't be picked from: a step after the match would run.
   const twice = async ({ step }) => { for (const n of ["Open the page", "Save", "Open the page", "Delete"]) await step(n, async () => {}); };
-  const refused = await stepNames(twice).then(() => "", (e) => e.message);
+  const refused = await learnStepNames(twice).then(() => "", (e) => e.message);
   check("a spec with two steps of one name can't be learned, and the error names the step", refused.includes('"Open the page"'));
+}
+
+// Every step term learns the step names of every spec, so one spec whose names can't be learned (two steps named alike,
+// a browser helper outside a step) would stop every step term. The gate keeps each spec learnable on each of its Skins.
+{
+  const { learnStepNames } = await import("./harness.mjs");
+  for (const f of fs.readdirSync(SPECS).filter((f) => f.endsWith(".mjs") && !f.startsWith("_")).sort()) {
+    const mod = await import(new URL(`./specs/${f}`, import.meta.url).href);
+    for (const skin of mod.skins || [START_SKIN.id]) {
+      const why = await learnStepNames(mod.steps, skin).then((names) => (names.length ? "" : "no steps"), (e) => e.message);
+      check(`${f.replace(/\.mjs$/, "")}${skin === START_SKIN.id ? "" : `@${skin}`}: step names are learned${why ? ` (${why})` : ""}`, !why);
+    }
+  }
 }
 
 process.exit(bad ? 1 : 0);

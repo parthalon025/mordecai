@@ -656,7 +656,7 @@ const runValues = (skin) => ({ skin, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TE
  * body runs, and any browser helper called outside a step throws, so nothing opens a browser or needs a dev server.
  * A name used twice throws too: a run picks its steps by name, so a later step of that name would run with the first.
  */
-export async function stepNames(steps, skin = START_SKIN.id) {
+export async function learnStepNames(steps, skin = START_SKIN.id) {
   const names = [];
   const step = async (name) => {
     name = stepName(name, skin);
@@ -671,7 +671,7 @@ export async function stepNames(steps, skin = START_SKIN.id) {
 
 /**
  * One spec's run: its own results, console errors and browser contexts, so specs can run in parallel. Returns what
- * a spec's `steps()` receives as `api`. `pick` lists the steps to run, by the names `stepNames` gives (a run knows
+ * a spec's `steps()` receives as `api`. `pick` lists the steps to run, by the names `learnStepNames` gives (a run knows
  * them before it starts, so a step's setup can run with it); every other step is left out, and `unreached()` lists
  * the picked steps the run never came to. With no `pick`, every step runs. `skin` is the id of the Skin the app
  * starts on (the registry's start Skin, or another seeded in the settings file): a spec that exports `skins` runs

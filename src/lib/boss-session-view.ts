@@ -390,7 +390,7 @@ export interface SessionFlow {
   /** "Boss Room · Raid · Category · Party". */
   kicker: string;
   raid: RaidState;
-  /** The current move's option: the clear winner, or the Manager's pick at a tie or with no "Most like me" answers. */
+  /** The current move's option: the one that leads Vote 2, or the Manager's pick at a tie or with no "Most like me" answers. */
   chosen: ApproachId | null;
   tie: boolean;
   /** The Session with that option recorded. */

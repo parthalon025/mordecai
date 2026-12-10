@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { HERE, APP, OUT, EXPECTED_ERRORS, START_SKIN, startHarness, createRun, stepNames } from "./harness.mjs";
+import { HERE, APP, OUT, EXPECTED_ERRORS, START_SKIN, startHarness, createRun, learnStepNames } from "./harness.mjs";
 
 const args = process.argv.slice(2);
 const CHANGED = args.includes("--changed");
@@ -66,11 +66,12 @@ if (CHANGED) {
  * What `term` picks among `runs` (every run, or the ones --changed picked): run name -> the steps it runs, each marked
  * `setup` when it runs only because a later step matched, or null for a run that runs whole. A part equal to a spec's
  * or a run's name (any case, spaces trimmed) picks those runs whole and matches no step. Any other part is part of a
- * step's name (any case), and a run with a matching step runs every step up to its last match. `nothing` lists the
- * parts that match no spec, run or step name in any spec.
+ * step's name (any case), and a run with a matching step runs every step up to its last match. `unmatchedParts` lists
+ * the parts that match no spec, run or step name in any spec. A blank part (a stray "|") would match every step, so it throws.
  */
 async function termPicks(term, runs) {
   const parts = term.split("|");
+  if (parts.some((p) => !p.trim())) throw new Error(`"${term}" has a blank part, which would match every step: drop the stray "|"`);
   const named = (part, s) => [s.spec, s.name].some((n) => n.toLowerCase() === part.trim().toLowerCase());
   const runParts = parts.filter((p) => all.some((s) => named(p, s)));
   const stepParts = parts.filter((p) => !runParts.includes(p));
@@ -79,11 +80,11 @@ async function termPicks(term, runs) {
   const names = new Map();
   if (stepParts.length) {
     for (const s of all) {
-      try { names.set(s.name, await stepNames(s.steps, s.skin)); } catch (e) { throw new Error(`can't learn the step names of ${s.name}: ${e.message}`); }
+      try { names.set(s.name, await learnStepNames(s.steps, s.skin)); } catch (e) { throw new Error(`can't learn the step names of ${s.name}: ${e.message}`); }
     }
   }
   const everyStep = [...names.values()].flat();
-  const nothing = stepParts.filter((p) => !everyStep.some((n) => inStep(p, n)));
+  const unmatchedParts = stepParts.filter((p) => !everyStep.some((n) => inStep(p, n)));
   const picks = new Map();
   for (const s of runs) {
     if (runParts.some((p) => named(p, s))) { picks.set(s.name, null); continue; }
@@ -91,15 +92,15 @@ async function termPicks(term, runs) {
     const last = steps.findLastIndex(matches);
     if (last >= 0) picks.set(s.name, steps.slice(0, last + 1).map((name) => ({ name, setup: !matches(name) })));
   }
-  return { picks, nothing, names };
+  return { picks, unmatchedParts, names };
 }
 
 // With a term: run name -> the names of the steps it runs, or null to run it whole. Runs it leaves out don't start.
 const plan = new Map();
 if (TERM) {
-  const { picks, nothing, names } = await termPicks(TERM, picked).catch((e) => { console.error(`e2e: ${e.message}`); process.exit(1); });
-  if (nothing.length) {
-    console.error(`e2e: no spec, run or step name matches ${nothing.map((p) => `"${p}"`).join(", ")}, so nothing would be tested.`);
+  const { picks, unmatchedParts, names } = await termPicks(TERM, picked).catch((e) => { console.error(`e2e: ${e.message}`); process.exit(1); });
+  if (unmatchedParts.length) {
+    console.error(`e2e: no spec, run or step name matches ${unmatchedParts.map((p) => `"${p}"`).join(", ")}, so nothing would be tested.`);
     process.exit(1);
   }
   if (!picks.size) {

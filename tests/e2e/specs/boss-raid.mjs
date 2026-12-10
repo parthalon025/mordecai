@@ -146,7 +146,8 @@ await step("Live Raid: Walk a path is private and off in Presenting mode", async
   await r.ctx.close();
 });
 
-// Its own page and Session, so it runs alone with the term "no approach answers".
+// It opens its own page and Session, so it needs nothing from the steps before it. The term "no approach answers"
+// still runs those earlier steps first, as setup, like any step term.
 await step("Live Raid: no approach answers from a Party of 8, the Manager chooses and that reaction plays", async () => {
   const n = await open("?boss=1&bossRaid=1&bossTree=1&route=" + encodeURIComponent("tactics?tab=boss"));
   const { app, page } = n;
