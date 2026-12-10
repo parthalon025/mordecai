@@ -1,5 +1,8 @@
-// Drive module (memory adapter) and the features that keep Party files through it.
-import { createMemoryDrive, setDriveAdapter, readJson, mutateJson, writeText, mutateFile, readFile, deleteFile, lookupFile } from "@/lib/drive";
+// The Drive Module's Files contract (the base caller, spec #94) and the features that keep Party files through it.
+import { createMemoryDrive, createMemorySharePoint, setDriveAdapter, setSharePointAdapter, writeText, readSharePointFile, writeSharePointFile } from "@/lib/drive";
+import { createFiles } from "@/lib/files-cmr";
+import { isDeepStrictEqual } from "node:util";
+import { filesContract, versionedMemoryFiles, type FilesHarness } from "./lib/files-contract";
 import { fetchPlans, savePlan, emptyPlan } from "@/lib/development";
 import { fetchGuilds, createGuild, setGuildMember, deleteGuild, GUILDS_PATH } from "@/lib/guilds";
 import { fetchSessions, saveSession, patchSession, deleteSessions, writeTotals, fetchTotals, SESSIONS_PATH } from "@/lib/boss-store";
@@ -19,66 +22,38 @@ const throwsWith = async (p: Promise<unknown>, test: (e: unknown) => boolean, wh
 };
 const quiet = () => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; return () => { console.error = e; console.warn = w; }; };
 
-/* ---------- Drive interface ---------- */
+/* ---------- The Files contract ---------- */
+// The base caller: the Microsoft 365 route's CMR Files Adapter over the memory drive and the memory SharePoint library, the
+// record of connector calls the logic suites run on. The versioned Adapter runs the cases only a version check reaches.
+function memoryFiles(): FilesHarness {
+  const d = createMemoryDrive();
+  const sp = createMemorySharePoint();
+  return {
+    files: createFiles(d, sp),
+    save: (path, text) => void d.files.set(path, text),
+    drop: (path) => void d.files.delete(path),
+    stored: (path) => d.files.get(path),
+    beforeNextWrite: (run) => { d.beforeWrite = run; },
+    saveSharePoint: (site, path, text) => void sp.files.set(`${site}|${path}`, text),
+    storedSharePoint: (site, path) => sp.files.get(`${site}|${path}`),
+  };
+}
+await filesContract("CMR over the memory drive", memoryFiles, { versionedWrites: false }, ok);
+await filesContract("a versioned Adapter", versionedMemoryFiles, { versionedWrites: true }, ok);
+
+/* ---------- The memory doubles log their connector calls ---------- */
 {
-  const d = createMemoryDrive({ "/F/a.json": { n: 1 } });
+  const d = createMemoryDrive({ "/F/notes.md": "# hi" });
+  const sp = createMemorySharePoint();
   setDriveAdapter(d);
-  ok((await readJson("/F/missing.json", { fb: true })).fb === true, "missing file reads as the fallback");
-  ok((await readJson<{ n: number }>("/F/a.json", { n: 0 })).n === 1, "read existing JSON");
-  d.files.set("/F/b64.json", btoa(JSON.stringify({ n: 2 })));
-  ok((await readJson<{ n: number }>("/F/b64.json", { n: 0 })).n === 2, "read base64 payload");
-  d.files.set("/F/bad.json", "{oops");
-  const restore = quiet();
-  await throwsWith(readJson("/F/bad.json", {}), (e) => e instanceof Error && e.message === "A saved file could not be read.", "unreadable file message");
-  d.failures.set("/F/a.json", { status: 500, message: "boom" });
-  await throwsWith(readJson("/F/a.json", {}), (e) => (e as { status: number }).status === 500, "non-404 read error is thrown as-is");
-  await throwsWith(mutateJson("/F/a.json", {}, (x) => x), (e) => (e as { status: number }).status === 500, "lookup error stops a write");
-  restore();
-  d.failures.clear();
-
-  await mutateJson<{ list: number[] }>("/F/new.json", { list: [] }, (c) => ({ list: [...c.list, 1] }));
-  ok(JSON.parse(d.files.get("/F/new.json")!).list.join() === "1", "mutate creates a missing file from the fallback");
-  ok(d.files.get("/F/new.json")!.includes("\n  "), "mutate writes pretty JSON");
-  await mutateJson<{ list: number[] }>("/F/new.json", { list: [] }, (c) => ({ list: [...c.list, 2] }));
-  ok(JSON.parse(d.files.get("/F/new.json")!).list.join() === "1,2", "mutate re-reads the latest copy");
-
-  // Someone else saves between our reads: the next change starts from their copy, nothing lost.
-  await mutateJson<{ list: number[] }>("/F/new.json", { list: [] }, (c) => { d.files.set("/F/new.json", JSON.stringify({ list: [...c.list, 99] })); return { list: [...c.list, 3] }; });
-  await mutateJson<{ list: number[] }>("/F/new.json", { list: [] }, (c) => ({ list: [...c.list, 4] }));
-  ok(JSON.parse(d.files.get("/F/new.json")!).list.join() === "1,2,3,4", `last writer wins, then later edits build on it: ${d.files.get("/F/new.json")}`);
-
-  // Create conflict: the file appears between lookup and create; one retry builds on their copy as an update.
-  d.beforeWrite = () => d.files.set("/F/race.json", JSON.stringify({ theirs: 1 }));
-  await mutateJson<Record<string, number>>("/F/race.json", {}, (c) => ({ ...c, mine: 1 }));
-  ok(d.files.get("/F/race.json") === JSON.stringify({ theirs: 1, mine: 1 }, null, 2), `create conflict retries as update on their copy: ${d.files.get("/F/race.json")}`);
-
-  d.beforeWrite = () => d.files.set("/F/race.md", "theirs");
-  await writeText("/F/race.md", "mine");
-  ok(d.files.get("/F/race.md") === "mine", "writeText create conflict retries as update");
-
-  // A conflict that persists (the file vanishes again) surfaces after the one retry.
-  d.failures.set("/F/stuck.json", { status: 409, message: "nameAlreadyExists" });
-  const r2 = quiet();
-  await throwsWith(mutateJson("/F/stuck.json", {}, () => ({ mine: 1 })), (e) => (e as { status: number }).status === 409, "a lasting conflict surfaces");
-  r2();
-  d.failures.delete("/F/stuck.json");
-
-  let threw = false;
-  try { await mutateJson("/F/new.json", { list: [] }, () => { throw new Error("nope"); }); } catch { threw = true; }
-  ok(threw && JSON.parse(d.files.get("/F/new.json")!).list.length === 4, "a throwing change writes nothing");
-
-  await writeText("/F/notes.md", "# hi");
+  setSharePointAdapter(sp);
   await writeText("/F/notes.md", "# hello");
-  ok(d.files.get("/F/notes.md") === "# hello", "writeText creates then replaces");
-  ok((await readFile("/F/notes.md")).data === "# hello", "readFile returns the raw payload");
-  ok((await lookupFile("/F/notes.md")).data?.Id !== undefined, "lookupFile finds the id");
-  await deleteFile("/F/notes.md");
-  await deleteFile("/F/notes.md");
-  ok(!d.files.has("/F/notes.md"), "deleteFile removes, and a second delete is a no-op");
-
-  let seen: unknown = "unset";
-  await mutateFile("/F/raw.txt", (raw) => { seen = raw; return "x"; });
-  ok(seen === undefined && d.files.get("/F/raw.txt") === "x", "mutateFile passes undefined for a new file");
+  await writeText("/F/new.md", "# new");
+  ok(isDeepStrictEqual(d.calls, [["lookup", ["/F/notes.md"]], ["update", ["id:/F/notes.md", "# hello"]], ["lookup", ["/F/new.md"]], ["create", ["/F", "new.md", "# new"]]]), `the memory drive logs each call in order: ${JSON.stringify(d.calls)}`);
+  await writeSharePointFile("https://example.sharepoint.com/sites/Studio", "/Shared Documents/Company/company.json", "{}");
+  await readSharePointFile("https://example.sharepoint.com/sites/Studio", "/Shared Documents/Company/company.json");
+  ok(isDeepStrictEqual(sp.calls, [["writeByPath", ["https://example.sharepoint.com/sites/Studio", "/Shared Documents/Company/company.json", "{}"]], ["readByPath", ["https://example.sharepoint.com/sites/Studio", "/Shared Documents/Company/company.json"]]]), `the memory SharePoint library logs each call in order: ${JSON.stringify(sp.calls)}`);
+  setSharePointAdapter(createMemorySharePoint());
 }
 
 /* ---------- Quests ---------- */
@@ -130,7 +105,9 @@ const quiet = () => { const e = console.error, w = console.warn; console.error =
   // Only a 404 status means "no roster yet" for the roster files.
   d.failures.set(ROSTER_PATH, { status: 400, message: "not found-ish" });
   const restore = quiet();
+  d.calls.length = 0;
   await throwsWith(upsertProfile("X", themes, [], ""), (e) => (e as { status: number }).status === 400, "roster write: message-only not-found still throws");
+  ok(!d.calls.some(([operation]) => operation === "create" || operation === "update"), `roster write: a message-only not-found is thrown before any write (${JSON.stringify(d.calls)})`);
   await throwsWith(fetchRoster(), (e) => (e as { status: number }).status === 400, "roster read: message-only not-found still throws");
   restore();
 }
