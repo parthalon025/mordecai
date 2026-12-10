@@ -2,7 +2,7 @@
 status: accepted (owner, 2026-12-09: build the route, ask only for the basic permissions); amended 2026-12-10 (owner, 2026-12-09: the Seam moves above the generated clients)
 ---
 
-# On this computer: a small program on the Manager's computer answers the app's connector operations
+# On this computer: a small program on the Manager's computer answers the app's typed calls (amended 2026-12-10: the Seam moved above the generated clients)
 
 Mordecai runs only inside Microsoft's Copilot Managed Runtime (CMR) today. The owner asked for a second way to run it, On this computer, where the same app reads the same OneDrive files with the Manager's own sign-in. CMR stays as it is. The full design is `docs/specs/local-route.md`.
 

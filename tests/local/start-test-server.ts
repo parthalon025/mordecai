@@ -1,16 +1,17 @@
 // The test entry: the real program (startProgram, the real Graph Adapter) over the fake Graph and fake tokens.
 // Refuses to run (exit 2) unless MORDECAI_LOCAL_TEST=1, so it can never stand in for the release entry
 // (docs/specs/local-route.md, threat 10). Run as a script it starts on a free port with a temp data folder, writes
-// every fake Graph request to <dir>/graph-log.jsonl and, as the release entry does, the running program's record to
-// <dir>/program.json; prints one JSON line {port, launchUrl, dir} and serves until its stdin closes, it is stopped, or
-// a proven control stop ends it. smoke.ts and the logic suites call startTestServer in process.
+// every fake Graph request to <dir>/graph-log.jsonl and, with the release entry's own writer, the running program's
+// record to <dir>/program.json; prints one JSON line {port, launchUrl, dir} and serves until its stdin closes, it is
+// stopped, or a proven control stop ends it. smoke.ts and the logic suites call startTestServer in process.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readConfig } from "../../local/src/config.ts";
-import { RECORD_FILE, recordText } from "../../local/src/control.ts";
+import { CONTROL_KEY_BYTES, recordText } from "../../local/src/control.ts";
+import { writeRecordFile } from "../../local/src/data-dir-node.ts";
 import { createGraph } from "../../local/src/graph.ts";
 import { createFileLog } from "../../local/src/log.ts";
 import type { AnyCallTable } from "../../local/src/ops/handler.ts";
@@ -86,7 +87,7 @@ export async function startTestServer(opts: { repo?: string; dir?: string; distD
   const graph = opts.graph ?? createFakeGraph({ files: appFiles(repo), sharePointFiles: appSharePointFiles(repo) });
   const tokens = opts.tokens ?? createFakeTokens();
   const now = opts.now ?? (() => Date.now());
-  const control = { key: opts.control?.key ?? new Uint8Array(crypto.randomBytes(32)), pid: process.pid };
+  const control = { key: opts.control?.key ?? new Uint8Array(crypto.randomBytes(CONTROL_KEY_BYTES)), pid: process.pid };
   const onStopped = opts.control?.onStopped ?? (() => {});
   const { config } = readConfig(null, {});
   const program = await startProgram({
@@ -117,7 +118,7 @@ if (path.basename(HERE) === "start-test-server.ts" && process.argv[1] && path.re
   const graphLog = path.join(dir, "graph-log.jsonl");
   graph.onRequest = (e) => fs.appendFileSync(graphLog, `${JSON.stringify(e)}\n`);
   const server = await startTestServer({ dir, graph, tokens: createFakeTokens({ signedIn: false, completeAfterMs: 300 }), control: { onStopped: () => stop() } });
-  fs.writeFileSync(path.join(dir, RECORD_FILE), recordText({ pid: server.control.pid, port: server.program.port, key: server.control.key }), { mode: 0o600 });
+  writeRecordFile(dir, recordText({ pid: server.control.pid, port: server.program.port, key: server.control.key }));
   console.log(JSON.stringify({ port: server.program.port, launchUrl: server.launchUrl(), dir }));
   // On the way out, the Manager's OneDrive as it ended (path -> text) for the e2e to read: what the app saved is in the fake Graph.
   function stop() {

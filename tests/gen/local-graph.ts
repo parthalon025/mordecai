@@ -1,6 +1,6 @@
-// The real Graph Adapter (local/src/graph.ts) over a fake fetch: every call stating whether repeating it is safe (this
-// suite is typechecked with the program, local/tsconfig.json), the pinned host per cloud, the bearer only on that
-// host, nextLink and redirect rules, the one retry rule (throttling, the server's wait, a write not safe to repeat),
+// The real Graph Adapter (local/src/graph.ts) over a fake fetch: the pinned host per cloud, the bearer only on that
+// host, nextLink and redirect rules, the one retry rule (throttling, the server's wait, a write not safe to repeat,
+// a conditional write among them; that every call states whether repeating it is safe is tests/local/graph-types.ts),
 // the batch call and throttling inside it, the 401 refresh, timeouts, error reduction and network failures; then the
 // op layer's status rule and the program log, which never holds a token, a launch code or a parameter value
 // (docs/specs/local-route.md, sections 3, 12 and 17).
@@ -83,16 +83,6 @@ const reportsOf = (n: number) => ({ method: "GET", path: `/users/${seg(personId(
   try { relativeUrl("/me", { "a&b": "1" }); } catch (e) { badKey = e instanceof GraphRefused; }
   ok(badKey, "a query key outside the allowed characters is refused");
   ok(relativeUrl("/users", { $filter: "startswith(displayName,'a&b')" }) === "/users?$filter=startswith(displayName%2C'a%26b')", "query values are encoded");
-}
-
-/* ---------- Every call states whether repeating it is safe ---------- */
-{
-  // The gate typechecks this suite with the program (local/tsconfig.json), so each line below must fail to compile.
-  const graph = createGraph({ cloud: "global", tokens: { token: async () => "test-token" }, sleep: async () => {}, fetch: (async () => new Response("{}", { status: 200 })) as typeof fetch });
-  // @ts-expect-error a call that states nothing about repeating does not compile
-  await graph.request({ method: "GET", path: "/me", expect: "json" });
-  // @ts-expect-error nor does a sub-request of a batch
-  await graph.batch([{ method: "GET", path: "/me" }]);
 }
 
 /* ---------- Bearer only on the pinned host; redirects ---------- */
@@ -184,6 +174,14 @@ const reportsOf = (n: number) => ({ method: "GET", path: `/users/${seg(personId(
   const busy = answering([429]);
   const r429 = await createGraph({ cloud: "global", tokens: testTokens, fetch: busy.fetch, sleep: writeTimer.sleep }).request(sendMail);
   ok(r429.status === 202 && busy.log.length === 2 && writeTimer.waits.join() === "1000", `a write not safe to repeat answered 429 is sent again after the server's wait (${busy.log.length} requests, waits ${writeTimer.waits})`);
+  // A conditional write (a version check): after a 503 it may have gone through, and sent again it would answer 412,
+  // which the Drive loop reads as someone else's newer copy and applies the change a second time. So it states that
+  // repeating it is not safe, and is sent once.
+  const versioned = { method: "PUT", path: "/me/drive/items/abc/content", headers: { "If-Match": '"{v1},1"' }, body: { note: "added" }, expect: "json", safeToRepeat: false } as const;
+  const conditional = answering([503]);
+  const putTimer = newTimer();
+  const sentOnce = await createGraph({ cloud: "global", tokens: testTokens, fetch: conditional.fetch, sleep: putTimer.sleep }).request(versioned);
+  ok(sentOnce.status === 503 && conditional.log.length === 1 && putTimer.waits.length === 0, `a write with If-Match answered 503 is never sent again (${conditional.log.length} requests)`);
 
   fake.failures.length = 0; fake.log.length = 0;
   fake.failures.push({ match: /^GET \/v1\.0\/me/, status: 401, times: 1 });

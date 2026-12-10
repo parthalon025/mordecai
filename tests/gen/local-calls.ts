@@ -1,53 +1,19 @@
-// The typed call table beside today's connector dispatch (docs/specs/local-route.md, section 20): a typed call and a
-// connector name both pass the endpoint's one name check and reach their handler; an unknown name is refused before any
-// request; an argument that fails validation sends nothing to Graph; Graph failures keep their status. The compile-time
-// half (a call with no handler does not compile) is tests/local/call-table-types.ts, run by the gate's tsc.
-// The list of calls here is test-only: the wire Module's real list reaches this branch with the Files move.
-import path from "node:path";
+// The typed call table beside today's connector dispatch (docs/specs/local-route.md, section 20), at the dispatch
+// Interface the operation endpoint calls: a typed call and a connector name both pass the one name check and reach
+// their handler; an unknown name is refused before any request; an argument that fails validation sends nothing to
+// Graph; Graph failures keep their status. The compile-time half (a call with no handler does not compile) is
+// tests/local/call-table-types.ts, run by the gate's tsc. The calls here are the test-only ones of
+// tests/local/probe-calls.ts, passed to dispatch as its table; the same calls through POST /api/op are local-http's.
 import { createGraph } from "../../local/src/graph.ts";
-import { BadParameter, callTable, ok as okGraph, type CallSpec, type OpContext } from "../../local/src/ops/handler.ts";
+import type { OpContext } from "../../local/src/ops/handler.ts";
 import { CALLS, dispatch, OPS, PENDING } from "../../local/src/ops/index.ts";
-import { drivePath } from "../../local/src/ops/onedrive.ts";
 import { NetworkUnreachable, SignInRequired } from "../../local/src/tokens.ts";
 import { createFakeGraph, ELENA, PRIYA, type FakeGraph } from "../local/fake-graph.ts";
 import { createFakeTokens } from "../local/fake-tokens.ts";
-import { op, openWindow } from "../local/session.ts";
-import { sampleDist, startTestServer } from "../local/start-test-server.ts";
+import { PROBE_CALLS as probes } from "../local/probe-calls.ts";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
-const REPO = path.resolve(process.cwd(), "../..");
-process.env.MORDECAI_LOCAL_TEST = "1";
-
-/* ---------- A test-only list of calls, and a handler for each ---------- */
-type TestCalls = {
-  "probe.read": CallSpec<{ path: string }, { text: string }>;
-  "probe.find": CallSpec<{ term: string; top?: number }, { names: string[] }>;
-  "probe.ping": CallSpec<Record<never, never>, { ok: true }>;
-};
-const probes = callTable<TestCalls>({
-  "probe.read": {
-    fields: { path: "required" },
-    args: (raw) => ({ path: drivePath(raw.path).encoded }),
-    run: async (args, ctx) => {
-      const res = okGraph(await ctx.graph.request({ method: "GET", path: `/me/drive/root:/${args.path}:/content`, expect: "bytes", safeToRepeat: true }));
-      return { text: new TextDecoder().decode(res.bytes) };
-    },
-  },
-  "probe.find": {
-    fields: { term: "required", top: "optional" },
-    args: (raw) => {
-      if (typeof raw.term !== "string" || raw.term === "" || raw.term.length > 100) throw new BadParameter("term");
-      if (raw.top !== undefined && (typeof raw.top !== "number" || !Number.isInteger(raw.top) || raw.top < 1)) throw new BadParameter("top");
-      return { term: raw.term, top: raw.top };
-    },
-    run: async (args, ctx) => {
-      const res = okGraph(await ctx.graph.request({ method: "GET", path: "/users", query: { $filter: `startswith(displayName,'${args.term.replaceAll("'", "''")}')`, $top: String(args.top ?? 10) }, expect: "json", safeToRepeat: true }));
-      return { names: ((res.json as { value?: { displayName: string }[] }).value ?? []).map((u) => u.displayName) };
-    },
-  },
-  "probe.ping": { fields: {}, args: () => ({}), run: async () => ({ ok: true }) },
-});
 
 const calling = (name: string, parameters?: unknown) => {
   const [tableName, operationName] = name.split(".");
@@ -161,28 +127,6 @@ function setup(over: { signedOut?: boolean } = {}): { graph: FakeGraph; ctx: OpC
   const shared = Object.keys(CALLS).filter((k) => Object.hasOwn(OPS, k) || PENDING.includes(k));
   ok(shared.length === 0, `no typed call shares a name with a connector operation (${shared})`);
   ok(Object.keys(CALLS).every((k) => /^[A-Za-z0-9_]{1,64}\.[A-Za-z0-9_]{1,64}$/.test(k)), "every typed call is named <area>.<method> in the connector's name form");
-}
-
-/* ---------- The endpoint: POST /api/op shares the check and the dispatch ---------- */
-{
-  const graph = createFakeGraph({ files: { "/a/b.json": '{"hello":"world"}' } });
-  const server = await startTestServer({ repo: REPO, distDir: sampleDist(), graph, calls: probes });
-  const port = server.program.port;
-  const window = await openWindow(port, server.program.issueLaunchCode());
-  const typed = await op(port, window, "probe", "read", { path: "/a/b.json" });
-  ok(typed.success && (typed.data as { text: string }).text === '{"hello":"world"}', "the endpoint answers a typed call");
-  const connector = await op(port, window, "office365users", "MyProfile_V2", {});
-  ok(connector.success && (connector.data as { id: string }).id === ELENA.id, "and a connector name");
-  const before = graph.log.length;
-  const unknown = await op(port, window, "probe", "nothing", {});
-  ok(unknown.error?.status === 400 && unknown.error.code === "unknownOperation", "and refuses an unknown name");
-  const renamed = await op(port, window, "probe", "read", { file: "/a/b.json" });
-  ok(renamed.error?.status === 400 && renamed.error.code === "badParameter", "and refuses a renamed parameter");
-  ok(graph.log.length === before, "with no request to Graph for either");
-  graph.failures.push({ match: /./, status: 409 });
-  const conflict = await op(port, window, "probe", "read", { path: "/a/b.json" });
-  ok(conflict.error?.status === 409, `and keeps a Graph failure's status (${conflict.error?.status})`);
-  await server.program.stop();
 }
 
 console.log(`local-calls: ${checks - fails}/${checks} checks passed`);

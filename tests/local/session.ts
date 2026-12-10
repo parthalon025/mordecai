@@ -1,7 +1,10 @@
 // Talking to a running program the way the window does: redeem a launch code for the session secret, then call the
 // API with the page's headers (same-origin Origin and Sec-Fetch-Site, the session header). `raw` sends exactly the
-// request a test describes (any Host, any header), for the guard checks.
+// request a test describes (any Host, any header), for the guard checks. `controlAsLauncher` talks to it the way the
+// launcher does (local/src/control.ts); local-http builds its proofs from the design's literal text instead, on purpose.
+import crypto from "node:crypto";
 import http from "node:http";
+import { answerIsProven, controlRequestHeaders, NONCE_BYTES } from "../../local/src/control.ts";
 import { ACCOUNT_STORAGE_KEY, OP_PATH, SESSION_HEADER, SESSION_PATH, SESSION_STORAGE_KEY, type OpResponse } from "../../local/src/wire.ts";
 
 /** Node's own fetch, kept before a suite puts the page's fetch in its place (asPage). */
@@ -25,6 +28,17 @@ export function raw(port: number, req: { method?: string; path: string; headers?
     r.on("error", reject);
     r.end(req.body);
   });
+}
+
+/**
+ * One control request as the launcher sends it (no Origin, no Sec-Fetch-Site, a fresh nonce, a proof under `key` for
+ * this port), and whether the answer is proven for `pid`. `time` is the request's clock, for a suite on a fake one.
+ */
+export async function controlAsLauncher(port: number, key: Uint8Array, route: { method: string; path: string }, pid: number, time = Date.now()): Promise<{ status: number; proven: boolean }> {
+  const nonce = crypto.randomBytes(NONCE_BYTES);
+  const headers = controlRequestHeaders(key, { ...route, port, time, nonce });
+  const res = await raw(port, { method: route.method, path: route.path, headers });
+  return { status: res.status, proven: answerIsProven(key, { ...route, port, time, nonce: nonce.toString("base64url") }, res.headers, pid) };
 }
 
 /** The session secret a launch code unlocks, read from the redemption document's mordecai-session meta. */

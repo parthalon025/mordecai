@@ -1,13 +1,15 @@
 // The On this computer program's data folder against the real Windows permission tool (local/src/data-dir-node.ts,
 // docs/specs/local-route.md section 8), on a temp folder and nothing else: made protected (inheritance removed, the
-// person, the system and administrators only), checked on a later start, then loosened two ways, and each time the
-// check fails with the sentence to ask IT to reinstall. Windows only; elsewhere it prints its skip line and passes.
+// person, the system and administrators only), checked on a later start, the running program's record written into it
+// as the release entry writes it, then loosened two ways, and each time the check fails with the sentence to ask IT to
+// reinstall. Windows only; elsewhere it prints its skip line and passes.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CONTROL_KEY_BYTES, readRecord, RECORD_FILE, recordText } from "../../local/src/control.ts";
 import { FOLDER_OPEN_SENTENCE, prepareDataDir } from "../../local/src/data-dir.ts";
-import { nodeDataDirPorts } from "../../local/src/data-dir-node.ts";
+import { nodeDataDirPorts, windowsToolPath, writeRecordFile } from "../../local/src/data-dir-node.ts";
 
 if (process.platform !== "win32") {
   console.log("skip: local-acl needs Windows (the real icacls); nothing was run");
@@ -24,8 +26,7 @@ const ok = (c, what) => {
   }
 };
 
-const system32 = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32");
-const icacls = (...args) => execFileSync(path.join(system32, "icacls.exe"), args, { windowsHide: true, encoding: "utf8" });
+const icacls = (...args) => execFileSync(windowsToolPath(process.env, "icacls"), args, { windowsHide: true, encoding: "utf8" });
 
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-local-acl-"));
 try {
@@ -42,6 +43,15 @@ try {
 
   const again = await prepareDataDir(ports);
   ok(again.ok, "a later start checks the same folder and passes");
+
+  const record = (port) => recordText({ pid: process.pid, port, key: new Uint8Array(CONTROL_KEY_BYTES).fill(7) });
+  writeRecordFile(dir, record(47821));
+  writeRecordFile(dir, record(47822));
+  const read = readRecord(fs.readFileSync(path.join(dir, RECORD_FILE), "utf8"));
+  ok(read?.pid === process.pid && read.port === 47822, `the program's record is written into the folder, a second write replacing the first (${read?.port})`);
+  ok(fs.readdirSync(dir).every((f) => !f.endsWith(".tmp")), "no temp file of the record is left behind");
+  const recordShown = icacls(path.join(dir, RECORD_FILE));
+  ok(!/Everyone|BUILTIN\\Users|Authenticated Users/i.test(recordShown) && /NT AUTHORITY\\SYSTEM:\(I\)\(F\)/.test(recordShown), "the record carries the folder's protection and nothing broader");
 
   icacls(dir, "/grant", "*S-1-5-32-545:(OI)(CI)R", "/q"); // BUILTIN\Users: read
   const loosened = await prepareDataDir(ports);
