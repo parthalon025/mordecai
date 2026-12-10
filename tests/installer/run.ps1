@@ -85,12 +85,18 @@ try {
   # A phase with Release = '<tag>' installs that release as published (1.13.2's own installers, Get-Mordecai.cmd and Update icon);
   # the tool is the fake ms package through MORDECAI_CLI_PACKAGE, as every install was before the lock existed.
   $oldReleases = @{}
+  # A phase with LeaveOut installs from this working tree's release without those files (a release cut before they existed).
+  $releasesWithout = @{}
 
   $phases = @($def.Phases)
   for ($i = 0; $i -lt $phases.Count; $i++) {
     $ph = $phases[$i]
     $blocked = $ph.PowerShell -eq 'blocked'
     $policy = if ("$($ph.PowerShell)" -like 'policy-*') { "$($ph.PowerShell)".Substring(7) } else { $null }
+    # The route this run must take (scenarios.ps1, Route): it picks the icon checks, the last-message reading and the route's
+    # own setup checks, and a run that takes the other one is red.
+    $route = if ($ph.Route) { "$($ph.Route)" } elseif ($blocked) { 'node' } else { 'ps' }
+    if ($route -notin 'ps', 'node') { throw "Unknown route '$route' (ps or node)." }
     $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -BlockPowerShell:$blocked -PolicyPowerShell:([bool]$policy)
     $recorded = Read-Setting $sandbox 'app-dir'
     $phaseZip = $zip
@@ -103,6 +109,15 @@ try {
       }
       $phaseZip = $oldReleases[$ph.Release].Zip
       $phaseVersion = $oldReleases[$ph.Release].Version
+    }
+    if ($ph.LeaveOut) {
+      if ($ph.Release) { throw 'LeaveOut changes this working tree''s release; a phase with Release installs that release as published.' }
+      $key = (@($ph.LeaveOut) | Sort-Object) -join '|'
+      if (-not $releasesWithout.ContainsKey($key)) {
+        $releasesWithout[$key] = New-ReleaseZip -Destination (Join-Path $sandbox.Harness "Mordecai-without-$($releasesWithout.Count + 1).zip") -Prefix "Mordecai-$version" -Scratch $sandbox.Harness -Replace @{ $ToolLockPath = $toolLock } -Leave @($ph.LeaveOut)
+        Log "Release zip without $(@($ph.LeaveOut) -join ', '): $($releasesWithout[$key])"
+      }
+      $phaseZip = $releasesWithout[$key]
     }
     $titles = @('Mordecai setup')
     $dialogs = $SetupDialogs
@@ -166,7 +181,7 @@ try {
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache
 
-    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($blocked) { ', PowerShell blocked' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })"
+    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($blocked) { ', PowerShell blocked' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($ph.Entry -ne 'uninstall') { ", $(if ($route -eq 'node') { 'Node.js' } else { 'PowerShell' }) route" })"
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
@@ -193,7 +208,7 @@ try {
     Log $r.Transcript
     Log "`n### ms calls"
     $calls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
-    $last = Get-LastMessage $r -Node:$blocked
+    $last = Get-LastMessage $r -Node:($route -eq 'node')
     Log "`n### Last message`n$last"
 
     $failures = @()
@@ -206,9 +221,11 @@ try {
       elseif ($said -notmatch $ph.ExpectStop) { $symptom = if ($r.Symptom) { $r.Symptom } else { "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" } }
       else { Log "`n### Stopped as expected ($($ph.ExpectStop))"; Write-Host "   stopped as expected: $($ph.ExpectStop)" }
     }
+    # The route the run took must be the one this phase declares (the uninstaller isn't part of the route check).
+    $seen = @(if ($ph.Entry -ne 'uninstall') { Test-Route $r $route | ForEach-Object { $_ } })
     # Saw / NotSaw: what the person must (not) be shown in this run, matched against the dialogs and the black window.
     $shown = "$($r.Events -join "`n")`n$($r.Transcript)"
-    $seen = @(@($ph.Saw | Where-Object { $_ } | Where-Object { $shown -notmatch $_ } | ForEach-Object { "the person was never shown: $_" }) +
+    $seen = @($seen) + @(@($ph.Saw | Where-Object { $_ } | Where-Object { $shown -notmatch $_ } | ForEach-Object { "the person was never shown: $_" }) +
       @($ph.NotSaw | Where-Object { $_ } | Where-Object { $shown -match $_ } | ForEach-Object { "the person was shown: $([regex]::Match($shown, $_).Value.Trim())" }))
     # NoMsCalls: ms verbs this run must never have reached (a run that stops before publishing makes no deploy call).
     $seen = @($seen) + @($ph.NoMsCalls | Where-Object { $_ } | Where-Object { $verb = $_; @($calls | Where-Object { (Get-MsVerb $_) -eq $verb }).Count } |
@@ -230,17 +247,16 @@ try {
     $notOnWindow = Test-MsConsole $calls
     $seen = @($seen) + @($notOnWindow)
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
-      $path = if ($blocked) { 'node' } else { 'ps' }
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }
       $failures = switch ($ph.Check) {
-        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Gestalt $gestalt }
-        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt }
+        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $route -Gestalt $gestalt }
+        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $route -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt }
         # An earlier release's own install (Release = '<tag>'): the setup that finished is the starting point, not a thing under test.
         'released' { @() }
         # A first install run again after it stopped: registering and connecting were done, so it does neither again.
-        'resume' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls -Gestalt $gestalt }
+        'resume' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $route -Update -NpmCalls $npmCalls -Gestalt $gestalt }
         # The same for a run that stopped while connecting: it registers nothing again but connects what was left.
-        'resume-connect' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -AddsAllowed -NpmCalls $npmCalls -Gestalt $gestalt }
+        'resume-connect' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $route -Update -AddsAllowed -NpmCalls $npmCalls -Gestalt $gestalt }
         'uninstalled' { Test-Uninstalled -Sandbox $sandbox -AppDir $appDir }
         default { throw "Unknown check '$($ph.Check)'." }
       }

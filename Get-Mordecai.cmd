@@ -2,7 +2,7 @@
 rem Windows: download this one file and double-click it to install or update Mordecai. See INSTALL.md.
 rem It downloads the newest Mordecai release with Windows' own curl and tar, then runs the installer
 rem in the downloaded copy: install-windows.ps1, or install-windows.cmd (Node.js) where PowerShell is
-rem blocked.
+rem blocked or won't run Mordecai's scripts (Group Policy allows only signed ones).
 rem Never give PowerShell a command line that downloads a script and runs it: Microsoft Defender
 rem blocks that as Trojan:PowerShell/Sacepos, and the window only says "Access is denied".
 rem tests/lint/installer.mjs checks for it.
@@ -85,6 +85,18 @@ rd /s /q "%WORK%" 2>nul
 set "MORDECAI_REPO=%REPO%"
 set "MORDECAI_BRANCH=%BRANCH%"
 if not "%PS_OK%"=="ok" goto install_without_powershell
+rem The second question, asked with the real thing: execution policy doesn't govern a command, so PowerShell can answer the
+rem first and then refuse the script file. PowerShell runs probe-windows.ps1, beside install-windows.ps1 in the copy it is
+rem about to run, the way it would run install-windows.ps1; no answer means it won't run the setup script either. Asked
+rem only after the first said yes, so a blocked PowerShell is never started twice. A release cut before the probe existed
+rem has none (this file is republished from main ahead of the next release): then the first answer stands, as before.
+if not exist "%DEST%\scripts\install\probe-windows.ps1" goto install_with_powershell
+set "PS_RUNS="
+for /f %%r in ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%DEST%\scripts\install\probe-windows.ps1" 2^>nul') do set "PS_RUNS=%%r"
+if "%PS_RUNS%"=="ok" goto install_with_powershell
+echo PowerShell on this computer won't run Mordecai's setup script, so Mordecai installs without it.
+goto install_without_powershell
+:install_with_powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%DEST%\scripts\install\install-windows.ps1"
 goto done
 :install_without_powershell

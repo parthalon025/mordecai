@@ -145,6 +145,18 @@ ok(v1141.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Sign in on any c
 ok(/automated builds or deployment pipelines/.test(v1141.summary) && /no longer stops at sign-in/.test(v1141.summary), "1.14.1's summary says where setup stopped, in plain words");
 ok(/running it again finishes the install/.test(v1141.items[0]!.text) && /download the one-file installer again from the install guide/.test(v1141.items[0]!.text), "1.14.1 says a stopped install finishes when run again, and to get the installer again");
 ok(!v1141.items.some((i) => /\bteams?\b|Microsoft|\bCI\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|\bCI\b/i.test(v1141.name + v1141.summary), "1.14.1 wording");
+// 1.14.4: on a computer whose PowerShell runs only signed scripts (#143), setup finishes in the black window instead of stopping
+// at PowerShell's refusal. The note says where in a Manager's words (never the policy's name), what is the same and what isn't
+// set up there, and tells whoever was stopped to get the newest copy and double-click again.
+const v1144 = RELEASES.find((r) => r.version === "1.14.4")!;
+ok(!!v1144 && RELEASES[RELEASES.indexOf(v1144) + 1] === v1141, `release 1.14.4 follows 1.14.1 (got ${RELEASES[RELEASES.indexOf(v1144) + 1]?.version})`);
+ok(v1144?.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Set up where only signed scripts run /handbook", `1.14.4 items (got ${v1144?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/runs only signed PowerShell scripts/.test(v1144?.summary ?? "") && /finishes in the black window/.test(v1144?.summary ?? ""), "1.14.4's summary says where setup stopped and how it finishes now, in plain words");
+ok(
+  /same questions/.test(v1144?.items[0]!.text ?? "") && /weekly check for new versions isn't set up/.test(v1144?.items[0]!.text ?? "") && /double-click it again/.test(v1144?.items[0]!.text ?? ""),
+  "1.14.4 says the questions are the same, the weekly check isn't set up there, and a stopped install finishes when run again",
+);
+ok(!!v1144 && !v1144.items.some((i) => /\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(v1144.name + v1144.summary), "1.14.4 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

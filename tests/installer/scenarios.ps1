@@ -7,11 +7,16 @@
 #   PowerShell  ok (default); blocked: a powershell.exe Windows can't start comes first on PATH; policy-allsigned or
 #               policy-remotesigned: scripts run under that execution policy, as when Group Policy sets it (it outranks
 #               the installers' -ExecutionPolicy Bypass; policy-powershell.cs)
+#   Route       ps | node: the route the run must take (install-windows.ps1 and its pop-ups, or install-windows.cmd and .mjs in
+#               the black window). Defaults from PowerShell: blocked means node, anything else ps. It picks the icon checks, the
+#               last-message reading and the route's own setup checks; a run that takes the other route is red.
 #   Motw        $true: the unzipped release is marked as downloaded from the internet, as Explorer's Extract All marks it
 #   Release     a release tag (v1.13.2): this phase installs that release as published, from the repository's history: its own
 #               Get-Mordecai.cmd or Install-Mordecai.cmd and installers, with the fake ms package as MORDECAI_CLI_PACKAGE, as every
 #               install ran before the setup tool's lock existed. The later phases update it with this working tree's release.
 #               Check = 'released' skips the checks (the release itself isn't under test).
+#   LeaveOut    repository paths the release zip this phase installs from leaves out (get-mordecai-no-probe: a release cut
+#               before scripts/install/probe-windows.ps1 existed). On the package entry it counts where the phase unzips first.
 #   ToolReplaced  $true: an update from such a release, whose setup folder isn't the lock's, replaces the tool, once, with npm ci.
 #   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
@@ -212,12 +217,20 @@ $SharePeopleConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "2`r`n" },
 $SharePeopleCall = '^app share ana@example\.com,ben@example\.com$'
 $ShareLinkDialogs = @(@{ Match = '^Mordecai is published\. Who else'; Choose = 'Anyone in my organization who has the link'; Click = 'OK' })
 $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
+# The line the black window shows on each way into the Node.js route: where PowerShell is blocked outright (Get-Mordecai.cmd
+# says it before downloading; Install-Mordecai.cmd says nothing), and where PowerShell starts but won't run Mordecai's setup
+# script (a Group Policy execution policy; both shells say it after their second question). The PowerShell route shows neither.
+$BlockedLine = 'PowerShell is blocked on this computer, so Mordecai installs without it\.'
+$FallbackLine = "PowerShell on this computer won't run Mordecai's setup script, so Mordecai installs without it\."
+$NoRouteLines = @($BlockedLine, $FallbackLine)
+# The Node.js route's closing words about the weekly check, which fit a blocked PowerShell and one that won't run scripts alike.
+$NoWeeklyCheckWords = 'The weekly check for new versions needs PowerShell scripts, so it isn''t set up on this computer\.'
 
 @{
   'fresh-ps' = @{
     Description = 'First install from the unzipped release (Install-Mordecai.cmd), PowerShell dialogs, fake build.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
   }
   'fault-deploy' = @{
     Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): setup stops in plain words, adds what Microsoft said with its details on one line and never the session ID, and goes no further.'
@@ -302,7 +315,7 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
   'get-mordecai-local' = @{
     Description = 'First install through Get-Mordecai.cmd, a local zip of this working tree standing in for the GitHub download.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'get-mordecai'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'get-mordecai'; NotSaw = $NoRouteLines; Check = 'fresh' })
   }
   'update-icon' = @{
     Description = 'fresh-ps, then the Update Mordecai icon (Update Mordecai.cmd -> a copy of Get-Mordecai.cmd), local zip.'
@@ -323,7 +336,7 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
   'get-mordecai-node' = @{
     Description = 'Get-Mordecai.cmd (local zip) where PowerShell is blocked.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Saw = @($BlockedLine); NotSaw = @($FallbackLine); Check = 'fresh' })
   }
   'signin-cli-1.1' = @{
     Description = 'Signed out, with "ms auth status" answering the way cmr-cli 1.1.0 does (exit 0, a warning; --json says signedIn false): the sign-in step must run.'
@@ -483,14 +496,14 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
       @{ Entry = 'update-icon'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
   }
   'policy-allsigned' = @{
-    Description = 'fresh-ps where Group Policy allows only signed scripts (AllSigned): PowerShell starts, but refuses install-windows.ps1.'
-    Expect = 'red: PowerShell said: File ...install-windows.ps1 cannot be loaded ... not digitally signed'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'policy-allsigned'; Check = 'fresh' })
+    Description = 'fresh-ps where Group Policy allows only signed scripts (AllSigned): PowerShell starts but won''t run Mordecai''s setup script, so Install-Mordecai.cmd says so in one line and sets Mordecai up on the Node.js route.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine, $NoWeeklyCheckWords); NotSaw = @($BlockedLine); Check = 'fresh' })
   }
   'policy-remotesigned' = @{
-    Description = 'fresh-ps where Group Policy sets RemoteSigned and the release was unzipped with Explorer (files marked as downloaded).'
-    Expect = 'red: PowerShell said: File ...install-windows.ps1 cannot be loaded ... not digitally signed'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'policy-remotesigned'; Motw = $true; Check = 'fresh' })
+    Description = 'policy-allsigned where Group Policy sets RemoteSigned and the release was unzipped with Explorer (files marked as downloaded).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'policy-remotesigned'; Motw = $true; Route = 'node'; Saw = @($FallbackLine); NotSaw = @($BlockedLine); Check = 'fresh' })
   }
   'company-feed' = @{
     Description = 'fresh-ps, real build, npm pointed at the company package feed (packagefeedproxy) with an empty cache, as on a company PC.'
@@ -586,5 +599,16 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
     Description = 'Get-Mordecai.cmd where Group Policy sets RemoteSigned: its own download carries no internet mark, so it runs.'
     Expect = 'green'
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'policy-remotesigned'; Check = 'fresh' })
+  }
+  'policy-allsigned-get' = @{
+    Description = 'Get-Mordecai.cmd where Group Policy allows only signed scripts (AllSigned), then the Update Mordecai icon: both say in one line that PowerShell won''t run the setup script and set Mordecai up, then update it, on the Node.js route.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine); NotSaw = @($BlockedLine); Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine) + $UpdateWordsNode; NotSaw = @($BlockedLine) + $NoFirstInstallWords; Check = 'update' })
+  }
+  'get-mordecai-no-probe' = @{
+    Description = 'Get-Mordecai.cmd where PowerShell runs scripts, against a release cut before the probe existed (no scripts\install\probe-windows.ps1; the getter on the installer release is republished from main ahead of the next release): the first answer stands, so it takes the PowerShell route as before, with no fallback line.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; LeaveOut = @('scripts/install/probe-windows.ps1'); Route = 'ps'; NotSaw = $NoRouteLines; Check = 'fresh' })
   }
 }

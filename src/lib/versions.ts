@@ -47,6 +47,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.14.4",
+    date: "2026-12-10",
+    name: "Setup finishes where only signed scripts run",
+    summary: "On a computer that runs only signed PowerShell scripts, setup no longer stops before it starts: it finishes in the black window.",
+    items: [
+      {
+        title: "Set up where only signed scripts run",
+        text: "Some companies let PowerShell run only signed scripts, or only signed ones among the files you download. On those computers, double-clicking the installer showed PowerShell's refusal in a black window and stopped before setup began. Setup now notices, says so in one line, and finishes in that window: it asks the same questions there instead of in pop-ups, and leaves the Update and Uninstall icons as before. Only the weekly check for new versions isn't set up, because it needs PowerShell scripts; update with the icon instead. If setup stopped this way before, download {product} or the one-file installer again from the install guide and double-click it again.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.14.1",
     date: "2026-12-10",
     name: "Setup signs you in on every computer",

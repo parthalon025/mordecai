@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
   Checks the installer harness's guards on the real computer and the clipboard, and how it reads an installer's last
-  message and where the setup tool's standard output went, without running an installer and
+  message, where the setup tool's standard output went and which route a run took, without running an installer and
   without touching anything real: pwsh -File tests/installer/selftest.ps1. Windows only (the harness loads UI Automation).
 #>
 $ErrorActionPreference = 'Stop'
@@ -62,6 +62,17 @@ $taken = @(Test-MsConsole @((& $call @('app', 'add', 'data-source', '--connector
 Expect "a connector added with standard output taken away is reported (got: $taken)" ($taken.Count -eq 1 -and $taken[0] -match 'taken away')
 $unknown = @(Test-MsConsole @((& $call @('auth', 'login') $null)) | ForEach-Object { $_ })
 Expect "a sign-in with no record of standard output is reported (got: $unknown)" ($unknown.Count -eq 1)
+
+# ---- The route a setup run took, against the one its phase declares ----
+
+$popUps = [pscustomobject]@{ LastDialog = 'This sets up your own copy of Mordecai' }
+$blackWindow = [pscustomobject]@{ LastDialog = $null }
+Expect 'pop-ups on the PowerShell route: no problem' (@(Test-Route $popUps 'ps' | ForEach-Object { $_ }).Count -eq 0)
+Expect 'the black window on the Node.js route: no problem' (@(Test-Route $blackWindow 'node' | ForEach-Object { $_ }).Count -eq 0)
+$fell = @(Test-Route $blackWindow 'ps' | ForEach-Object { $_ })
+Expect "a run that fell back to the black window without cause is reported (got: $fell)" ($fell.Count -eq 1 -and $fell[0] -match 'took the Node\.js route')
+$stayed = @(Test-Route $popUps 'node' | ForEach-Object { $_ })
+Expect "a run that showed pop-ups where it must fall back is reported (got: $stayed)" ($stayed.Count -eq 1 -and $stayed[0] -match 'took the PowerShell route')
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'

@@ -96,9 +96,11 @@ function Remove-Sandbox($Sandbox) {
 # The working tree (tracked and untracked files, minus .gitignore) as a zip, the way release.yml makes Mordecai.zip with
 # git archive. A throwaway index keeps the repository's own index and stash untouched. $Replace: repository paths whose
 # content in the zip comes from another file (the setup tool's lock that resolves the tool to the fake ms package).
-# $Tag: a release tag (v1.13.2) instead of the working tree: that release as published, from the repository's own history.
-function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch, [hashtable]$Replace = @{}, [string]$Tag = '') {
+# $Leave: repository paths the zip leaves out (a release cut before a file existed). $Tag: a release tag (v1.13.2) instead of
+# the working tree: that release as published, from the repository's own history.
+function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch, [hashtable]$Replace = @{}, [string[]]$Leave = @(), [string]$Tag = '') {
   if ($Tag) {
+    if ($Leave.Count) { throw 'A release as published (-Tag) is zipped whole: -Leave only changes this working tree''s release.' }
     & git -C $script:RepoRoot archive --format=zip "--prefix=$Prefix/" -o $Destination $Tag
     if ($LASTEXITCODE -ne 0) { throw "git archive of $Tag failed (is the tag fetched?)." }
     return $Destination
@@ -116,6 +118,12 @@ function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch,
       if ($LASTEXITCODE -ne 0) { throw "git hash-object of $($Replace[$rel]) failed." }
       & git -C $script:RepoRoot update-index --add --cacheinfo "100644,$blob,$rel"
       if ($LASTEXITCODE -ne 0) { throw "git update-index of $rel (into a throwaway index) failed." }
+    }
+    foreach ($rel in $Leave) {
+      # A path the release doesn't hold would leave nothing out, and the phase would test the whole release unawares.
+      if (-not (& git -C $script:RepoRoot ls-files -- $rel)) { throw "The release has no $rel to leave out." }
+      & git -C $script:RepoRoot update-index --force-remove -- $rel
+      if ($LASTEXITCODE -ne 0) { throw "git update-index --force-remove of $rel (from a throwaway index) failed." }
     }
     $tree = (& git -C $script:RepoRoot write-tree).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'git write-tree failed.' }
@@ -702,6 +710,17 @@ function Get-LastMessage($Result, [switch]$Node) {
   $at = [Math]::Max($t.LastIndexOf('Setup stopped:'), $t.LastIndexOf('==== Done'))
   if ($at -lt 0) { return '' }
   return $t.Substring($at)
+}
+
+# The route a setup run took, against the route its phase declares (ps: install-windows.ps1; node: install-windows.cmd and
+# .mjs), read from what the person saw: the PowerShell route asks in pop-ups (window title "Mordecai setup"), even to say it
+# stopped, and the Node.js route only in the black window. Returns the failures: a run that fell back to the black window
+# without cause, or showed pop-ups where it must fall back, is red rather than checked against the other route's checks.
+function Test-Route($Result, [ValidateSet('ps', 'node')][string]$Route) {
+  $took = if ($Result.LastDialog) { 'ps' } else { 'node' }
+  if ($took -eq $Route) { return , @() }
+  $names = @{ ps = 'the PowerShell route (pop-ups)'; node = 'the Node.js route (the black window)' }
+  return , @("it took $($names[$took]), but this run must take $($names[$Route])")
 }
 
 # Registering, adding a connector and signing in must run with standard output on the black window (or a console): the real

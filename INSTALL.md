@@ -88,11 +88,20 @@ something it adds what the tool said (see [If something goes wrong](#if-somethin
 that and double-click the installer again: it skips the steps that are already done. Running it
 again later is also how you publish a newer version (see [Updating](#updating-to-a-newer-version)).
 
-**If your organization blocks PowerShell.** Some work computers don't let PowerShell run. The
-Windows installers notice this and set Mordecai up without it: they download with Windows' own
-tools, and the setup runs on Node.js in the black window. The questions are the same, but you type
-the answers there instead of in pop-up windows. The **Update Mordecai** icon works the same way.
-Only the weekly check isn't set up, because it needs PowerShell: update with the icon instead.
+**If your organization blocks PowerShell, or lets it run only signed scripts.** Some work computers
+don't let PowerShell run at all. Others let it run only signed scripts, or only signed ones among the
+files you download, and Mordecai's scripts aren't signed. The Windows installers notice either and
+set Mordecai up without PowerShell: they download with Windows' own tools, and the setup runs on
+Node.js in the black window. Where PowerShell runs but won't run Mordecai's setup script, the window
+first says so in one line. The questions are the same, but you type the answers there instead of in
+pop-up windows. The **Update Mordecai** icon works the same way. Only the weekly check isn't set up,
+because it needs PowerShell scripts: update with the icon instead.
+
+**For your IT admin.** On Windows, setup runs on Node.js wherever PowerShell won't run Mordecai's
+scripts, for example where Group Policy lets it run only signed ones. To find out, it asks PowerShell
+to run a small script that sits beside the setup script, the same way it would run the setup script,
+and takes the Node.js route when PowerShell refuses it. Setup never removes the downloaded mark from a
+file and never hands a script's text to PowerShell as a command, so it doesn't work around your policy.
 
 The installer does exactly the steps below. Follow them by hand instead if you'd rather type the
 commands yourself.
@@ -407,6 +416,7 @@ What stays:
 | A stop that ends with "Microsoft said: ..." | The sentence above it is Mordecai's. The line after "Microsoft said:" is what Microsoft's setup tool reported when its call failed, cut down to one line: no colour codes, spinner frames, build-log lines or session IDs. It tells a blocked connector (a data policy block: the stop names the connector, so ask IT to allow it) from a sign-in refusal (an error code such as `AADSTS...`), a registration the environment refused (a wrong environment ID, a missing licence, or Copilot Managed Runtime switched off) and a publish that didn't finish (with the server's details when Microsoft gave them). Show your IT admin the whole message. The black window (Terminal on a Mac) keeps everything the tool printed, session IDs included, for whoever supports you. A stop with no "Microsoft said:" line means the tool failed without saying why: the sentence alone is all there is. |
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Access is denied" on Windows, then "Press any key to continue" | This is an older copy of Get-Mordecai.cmd or of the **Update Mordecai** icon: Microsoft Defender blocks the way they started PowerShell. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it. It also replaces the **Update Mordecai** icon with one that works. If your organization blocks PowerShell, it installs without it; if Git or Node.js can't be installed either, ask IT to install them. |
+| "File ...install-windows.ps1 cannot be loaded ... is not digitally signed" on Windows, then "Press any key to continue" | Your organization lets PowerShell run only signed scripts, and this copy of Mordecai is from before setup checked for that. Download the newest [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip) and double-click `Install-Mordecai.cmd` in it, or download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it: setup then runs on Node.js in the black window (see [If your organization blocks PowerShell](#the-easy-way-double-click-the-installer)). If the **Update Mordecai** icon stops this way, double-click it once more: the run that stopped already brought in the newest copy. |
 | The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |
 | Uninstall says something couldn't be removed | A program is still using it, often a terminal or File Explorer window open in that folder. Close it, then delete what it listed yourself. |
 | Anything else | [Open an issue](../../issues/new/choose). Describe the problem without pasting anyone's real report, name or "why" text. |
