@@ -325,7 +325,7 @@ $NoWeeklyCheckWords = 'The weekly check for new versions needs PowerShell script
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked: Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; NotSaw = $NoCopilotStudioWords; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
   }
   'update-node' = @{
     Description = 'fresh-node, then Install-Mordecai.cmd again with PowerShell still blocked.'
