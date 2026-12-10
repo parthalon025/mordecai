@@ -382,25 +382,15 @@ function killTree(pid) {
 }
 
 /**
- * What the entry reads as its standard input, and how the harness types into it. macOS's `script` refuses a standard input that is a
- * socket ("tcgetattr/ioctl: Operation not supported on socket"), which is what a Node child's pipe is; a named pipe (FIFO) is
- * accepted, as a file is. Windows has no mkfifo and no `script`: its pipe serves the self-test, which runs no `script`.
+ * What the entry reads as its standard input. macOS's `script` refuses a standard input that is a socket or a named pipe ("tcgetattr/ioctl:
+ * Operation not supported on socket", checked on a macOS 15 runner); it accepts /dev/null, and then puts the terminal's end-of-input mark in front of
+ * the entry, so the first read of the Terminal (the closing "Press Return to close this window") returns at once, as the Windows harness
+ * answers its closing "Press any key" by closing the input. "ignore" is that; "pipe" lets the harness type into a plain pipe, for the
+ * self-test, which runs no `script`.
  */
 function openInput(mode) {
-  if (mode === "pipe") return { stdio: "pipe", write: (child, text) => child.stdin.write(text), close: () => {} };
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-mac-input-"));
-  const fifo = path.join(dir, "input");
-  execFileSync("mkfifo", [fifo]);
-  // Read and write on one descriptor: the entry gets no end of input while the harness holds it open.
-  const fd = fs.openSync(fifo, fs.constants.O_RDWR);
-  return {
-    stdio: fd,
-    write: (_child, text) => fs.writeSync(fd, text),
-    close: () => {
-      fs.closeSync(fd);
-      fs.rmSync(dir, { recursive: true, force: true });
-    },
-  };
+  if (mode === "pipe") return { stdio: "pipe", write: (child, text) => child.stdin.write(text), typed: true };
+  return { stdio: "ignore", write: () => {}, typed: false };
 }
 
 /**
@@ -410,7 +400,7 @@ function openInput(mode) {
  * printed since the last answer. A run with no output and no dialog for `idleSeconds`, or running past `timeoutSeconds`, is killed
  * and ends red, naming where it stood.
  */
-export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSeconds = 120, timeoutSeconds = 600, pty = macPty, stdin = process.platform === "win32" ? "pipe" : "fifo", harnessDir, say = () => {}, quietMs = 400, unansweredSeconds = 15 }) {
+export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSeconds = 120, timeoutSeconds = 600, pty = macPty, stdin = "ignore", harnessDir, say = () => {}, quietMs = 400, unansweredSeconds = 15 }) {
   const [cmd, args] = pty(argv);
   const start = Date.now();
   const input = openInput(stdin);
@@ -478,7 +468,7 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
           consumed = text.length;
           if (rule.symptom && !result.symptom) result.symptom = lastLine;
           if (rule.done) result.done = true;
-          note(`console: ${lastLine} -> ${JSON.stringify(rule.send)}`);
+          note(`console: ${lastLine} -> ${input.typed ? JSON.stringify(rule.send) : "(the end of input answers it)"}`);
           try {
             input.write(child, rule.send);
           } catch {
@@ -508,7 +498,6 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
   };
   await poll();
   result.exitCode = await closed;
-  input.close();
   flush();
   result.transcript = clean();
   result.seconds = Math.round((Date.now() - start) / 1000);

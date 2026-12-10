@@ -211,7 +211,7 @@ expect("the pinned setup tool is read from the Mac installer", /^@microsoft\/[a-
 // ---- A run that waits for ever ends red, naming what it waited on ----
 
 const here = (argv) => [argv[0], argv.slice(1)];
-const quick = { pty: here, idleSeconds: 2, timeoutSeconds: 30, quietMs: 100, unansweredSeconds: 1 };
+const quick = { pty: here, stdin: "pipe", idleSeconds: 2, timeoutSeconds: 30, quietMs: 100, unansweredSeconds: 1 };
 const silent = await invokeEntry({ argv: [process.execPath, "-e", "console.log('==== Building the app'); setTimeout(() => {}, 60000)"], cwd: scratch, env: process.env, ...quick });
 expect("a run that goes silent is killed and ends red naming its last step", silent.killed && /^stuck: nothing happened for \d+ s after 'Building the app'/.test(silent.symptom ?? ""));
 const asks = await invokeEntry({ argv: [process.execPath, "-e", "process.stdout.write('Which one? '); setTimeout(() => {}, 60000)"], cwd: scratch, env: process.env, ...quick, unansweredSeconds: 1, idleSeconds: 20 });

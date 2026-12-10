@@ -252,9 +252,6 @@ jobs:
         with:
           node-version: 24
 
-      - name: DEBUG script experiments
-        run: node tests/installer/scripttry.mjs || true
-
       - name: The runner's own guards hold (fixtures; no installer runs)
         run: node tests/installer/mac-selftest.mjs
 
