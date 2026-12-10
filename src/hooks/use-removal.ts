@@ -3,9 +3,10 @@ import { SESSIONS_KEY } from "@/hooks/use-boss";
 import { GUILDS_KEY } from "@/hooks/use-guilds";
 import { LOOT_KEY } from "@/hooks/use-loot";
 import { INSIGHTS_KEY, NOTES_KEY, PLANS_KEY, ROSTER_KEY } from "@/hooks/use-team-data";
-import { planLeftovers, planRemoval, runLeftovers, runRemoval, type FileId, type Leavers, type MailOf, type RemovalPlan, type RemovalRun } from "@/lib/close-out";
+import { exactMail, leaversOf, planLeftovers, planRemoval, runLeftovers, runRemoval, type FileId, type Leavers, type MailOf, type RemovalPlan, type RemovalRun } from "@/lib/close-out";
 import { resolvePerson } from "@/lib/directory";
-import { namesMatch } from "@/lib/names";
+import { DIRECTORY, nameLookupKey } from "@/hooks/use-directory";
+import type { Person } from "@/lib/roster";
 
 // Remove and Clear leftovers in the app (ADR 0013). Each dialog counts from a fresh read every time it opens, and after a run every
 // query that reads a file the removal may have changed is read again. Its own module because it reads the query keys of the hooks
@@ -44,17 +45,25 @@ function useRemovalOf(key: readonly unknown[], plan: () => Promise<RemovalPlan>,
   };
 }
 
-/** Remove for one Crawler: what it would take, counted once `enabled` (after the directory lookup answers), and the run. */
+/** Remove for one Crawler: what it would take, counted once `enabled` (once who leaves is known), and the run. */
 export function useRemoval(who: Leavers, enabled: boolean): Removal {
   return useRemovalOf(["crawler", who.names, who.mails], () => planRemoval(who), () => runRemoval(who), enabled);
 }
 
+/**
+ * Remove for one Crawler, with who leaves worked out first (close-out's `leaversOf`): a linked Crawler's stored sign-in address, with no
+ * lookup, so counting starts at once and works while Entra ID is unreachable; otherwise the cached name lookup, only when it finds exactly them.
+ */
+export function useCrawlerRemoval(person: Person): Removal & { who: Leavers | undefined } {
+  const qc = useQueryClient();
+  const lookup = (name: string) => qc.fetchQuery({ queryKey: nameLookupKey(name), queryFn: () => resolvePerson(name), ...DIRECTORY });
+  const who = useQuery({ queryKey: ["leavers", person.name, person.identity ?? null], queryFn: () => leaversOf(person, lookup), gcTime: 0, staleTime: 0 });
+  const removal = useRemoval(who.data ?? { names: [person.name], mails: [] }, !!who.data);
+  return { ...removal, who: who.data };
+}
+
 /** A leftover person's sign-in address from the directory, when it finds exactly them; their Boss Room votes carry it. */
-const mailOf: MailOf = async (name) => {
-  const r = await resolvePerson(name);
-  // Only the same name counts: a lookup's one fuzzy hit must never hand over someone else's address.
-  return r.status === "found" && namesMatch(r.person.displayName, name) ? r.person.mail : undefined;
-};
+const mailOf: MailOf = async (name) => exactMail(name, await resolvePerson(name));
 
 /** Clear leftovers from earlier removals: what it would take, and the run. */
 export function useLeftovers(enabled: boolean): Removal {

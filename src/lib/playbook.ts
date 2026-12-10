@@ -7,6 +7,7 @@ import type { PathId } from "@/lib/paths";
 import { circlesOfImpact, performanceConversation, type Circle } from "@/lib/company-model";
 import { isNatural, weight } from "@/lib/ranks";
 import { countWord } from "@/lib/text";
+import { daysBetween } from "@/lib/day";
 
 export { weight };
 
@@ -630,16 +631,6 @@ export function recognitionStyle(p: Person): RecognitionStyle {
 }
 
 /* ---------- Alliance growth ---------- */
-
-function daysBetween(from: string, to: string): number {
-  const a = Date.parse(`${from}T00:00:00Z`);
-  const b = Date.parse(`${to}T00:00:00Z`);
-  return Number.isNaN(a) || Number.isNaN(b) ? NaN : Math.round((b - a) / 86_400_000);
-}
-
-export function daysSince(date: string, today: string): number {
-  return daysBetween(date, today);
-}
 
 /** The company's first circle of impact with this focus, if it has one. */
 const circleFor = (focus: Circle["focus"]) => circlesOfImpact().find((c) => c.focus === focus);

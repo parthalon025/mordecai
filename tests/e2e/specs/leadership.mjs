@@ -3,6 +3,7 @@ export const covers = [
   "src/lib/ranks.ts",
   "src/lib/leadership.ts",
   "src/lib/crawler-sheet.ts",
+  "src/components/strengths/person-insights.tsx",
   "src/components/strengths/leadership.tsx",
   "src/components/strengths/leadership-tools.tsx",
   "src/lib/leadership-tools.ts",
@@ -47,8 +48,11 @@ await step("Leadership: lead this week, Model · Coach · Care per person, Conne
   check(!/struggling/.test((await state(page)).files["/Team Strengths Tracker/roster.json"]), "readiness kept out of Gestalt's roster");
   check(await mcc.getByText(/Break it into smaller steps/).isVisible(), "confidence-building move matches readiness");
   const prep = app.locator("section", { has: app.getByRole("heading", { name: /Duel prep \(1:1\)/ }) });
-  check(/MODEL · COACH · CARE/i.test(await prep.innerText()) && /Coaching style/.test(await prep.innerText()), "1:1 prep includes Model · Coach · Care");
-  check(/Style: Coaching/.test(await prep.innerText()) && !/Style: Directing/.test(await prep.innerText()), "prep focus follows the readiness you set");
+  const prepText = await prep.innerText();
+  const count = (re) => (prepText.match(re) || []).length;
+  check(/MODEL · COACH · CARE/i.test(prepText) && /^Coach: /m.test(prepText) && count(/Building skill and confidence/g) === 1, "1:1 prep includes Model · Coach · Care, and the coaching how-to once");
+  const privateNotes = prep.locator("div[data-pdf-exclude]").filter({ hasText: /From your private notes/i });
+  check(/Style: Coaching/.test(prepText) && !/Style: Directing/.test(prepText) && count(/Learning, and finding it hard/gi) === 1 && /Learning, and finding it hard/.test(await privateNotes.innerText()), "prep focus follows the readiness you set, which shows only in your private notes");
   const con = app.locator("section", { has: app.getByRole("heading", { name: /Connect prep/ }) });
   const ct = await con.innerText();
   check(/Individual impact/i.test(ct) && /Contributing to others' success/i.test(ct) && /Building on others' work/i.test(ct), "three circles of impact");

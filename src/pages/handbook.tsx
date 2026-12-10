@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowRight, BookOpen, Bot, Copy, History, Layers, Repeat, Save, ScrollText } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -45,8 +45,8 @@ function GestaltRulebook() {
         Rulebook for Gestalt
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Gestalt, your Copilot Studio agent, reads this rulebook from your OneDrive so it speaks the same rules and knows every feature. {productName()} saves it
-        next to the roster automatically whenever its rules or features change. Save it yourself any time, or copy it to paste somewhere else.
+        Gestalt, the optional companion agent an organization can build in Copilot Studio, reads this rulebook from your OneDrive so it speaks the same rules and knows every feature. {productName()} saves it
+        next to the roster automatically whenever its rules or features change, whether or not your organization has Gestalt. Save it yourself any time, or copy it to paste somewhere else.
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={saveToOneDrive} disabled={saving}>
@@ -113,13 +113,6 @@ function VersionHistory() {
 export function HandbookPage() {
   const skin = useSkin();
   const lines = useExtraLines();
-  const { hash } = useLocation();
-  // Links like /handbook#versions land on that section once the page has drawn.
-  useEffect(() => {
-    if (!hash) return;
-    const t = window.setTimeout(() => document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: "start" }), 50);
-    return () => window.clearTimeout(t);
-  }, [hash]);
   const stack = ruleStack();
   const frame = expectationsFrame();
   const terms = glossary();

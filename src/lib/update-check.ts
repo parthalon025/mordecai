@@ -9,13 +9,14 @@
 // the browser's own). The browser itself still prints one "Refused to connect" line when the policy refuses it.
 
 import { compareVersions } from "@/lib/versions";
+import { DAY_MS } from "@/lib/day";
 
 /** The GitHub repository releases come from: the one the installer downloads from (scripts/install/). */
 export const UPDATE_REPO = "parthalon025/mordecai";
 /** GitHub's newest release of it. Drafts and pre-releases never count as the newest. */
 export const LATEST_RELEASE_URL = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
 /** One check counts this long: a browser asks GitHub at most once in it. */
-export const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+export const CHECK_EVERY_MS = DAY_MS;
 /** How long GitHub gets to answer before the check counts as failed. */
 export const CHECK_TIMEOUT_MS = 10_000;
 

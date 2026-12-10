@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useConfirm } from "@/hooks/use-confirm";
 import { useNotes, useNotesChanges } from "@/hooks/use-team-data";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { achieve } from "@/lib/fun";
 import { circlesOfImpact } from "@/lib/company-model";
 import { circleName, type CircleId } from "@/lib/paths";
@@ -44,7 +44,7 @@ export function RecognitionCard({ person }: { person: Person }) {
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    const recognition = recognitionDraft(how, circle, todayIso());
+    const recognition = recognitionDraft(how, circle, localToday());
     if (!recognition) return;
     recognize.mutate(
       { name: person.name, recognition },
@@ -165,7 +165,7 @@ export function RecognitionCard({ person }: { person: Person }) {
 
 function NoteForm({ person, onDone }: { person: Person; onDone: () => void }) {
   const { add } = useNotesChanges();
-  const [date, setDate] = useState(todayIso());
+  const [date, setDate] = useState(localToday());
   const [talked, setTalked] = useState("");
   const [quest, setQuest] = useState("");
   const [followUps, setFollowUps] = useState("");
@@ -192,7 +192,7 @@ function NoteForm({ person, onDone }: { person: Person; onDone: () => void }) {
     <form onSubmit={onSubmit} className="grid gap-3 rounded-lg border bg-muted/40 p-3 md:grid-cols-2">
       <div className="space-y-1.5">
         <Label htmlFor="note-date">Date</Label>
-        <Input id="note-date" type="date" value={date} max={todayIso()} onChange={(e) => setDate(e.target.value)} className="w-44" />
+        <Input id="note-date" type="date" value={date} max={localToday()} onChange={(e) => setDate(e.target.value)} className="w-44" />
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="note-quest">{fill("How their {quest} is going")}</Label>

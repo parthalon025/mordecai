@@ -40,7 +40,7 @@ function ContactLink({ href, icon: Icon, label, detail }: { href: string; icon: 
       <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold">{label}</span>
-        <span className="block truncate text-xs text-muted-foreground">{detail}</span>
+        <span className="block wrap-anywhere text-xs text-muted-foreground">{detail}</span>
       </span>
       {external && (
         <>

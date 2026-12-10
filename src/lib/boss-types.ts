@@ -198,7 +198,7 @@ export interface RaidMove {
   version?: "normal" | "heroic";
   /** The counteraction option the Party chose (Raid tree ID). */
   counteraction?: string;
-  /** Vote 2 "most like me" counts per option when the Party tied and the leader decided. */
+  /** Vote 2 "most like me" counts per option when the Manager decided: at a tie, or all zero when Vote 2 had no "Most like me" answer. */
   split?: Partial<Record<ApproachId, number>>;
   injects: string[];
 }

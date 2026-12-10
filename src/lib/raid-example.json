@@ -1,0 +1,61 @@
+{
+  "format": "mordecai.raid/1",
+  "room": {
+    "title": "Outage at a top account",
+    "category": "Critical escalation",
+    "pressures": ["time", "conflict"],
+    "scenario": "A top customer's production system has been down for three hours. Their CIO has emailed your executive sponsor directly, and the support case has bounced between two engineering groups. The customer's project lead calls you every 30 minutes for news. You own the relationship, but you cannot fix the code, and the engineering leads report to other managers. The next customer call starts in 30 minutes. What would you do in the next hour?",
+    "involved": "Customer CIO and project lead; your executive sponsor; two engineering leads; support",
+    "stakes": "Renewal in 4 months; outage still running; next customer call in 30 minutes",
+    "success": "Service restored, one clear owner on each side, and a CIO who trusts the plan",
+    "constraints": "You cannot fix the code; the engineering leads report to other managers"
+  },
+  "approaches": [
+    { "id": "A", "domain": "Executing", "text": "Get both engineering leads and support on one bridge now. Confirm a single owner and a fix plan, and track each action until service is back.", "goesTo": "R1" },
+    { "id": "B", "domain": "Influencing", "text": "Call the project lead and the CIO now and take ownership of all updates. Set a 30-minute update rhythm, and tell your sponsor exactly what you need from engineering.", "goesTo": "R2" },
+    { "id": "C", "domain": "Relationship Building", "text": "Call the project lead first and hear the business impact in their words. Show you are with them, then bring that impact to the engineering leads so they feel it too.", "goesTo": "R3" },
+    { "id": "D", "domain": "Strategic Thinking", "text": "Map who owns which part of the failure and why the case bounced. Choose the fastest path to restore, and plan the review that stops this pattern.", "goesTo": "R3" }
+  ],
+  "reactions": [
+    { "id": "R1", "turn": 1, "presses": "Relationship Building", "source": "Email", "normal": "Service is back at hour 5. The CIO emails your sponsor: \"I heard nothing from your side for two hours.\" Your sponsor forwards it to your VP and asks what happened.", "heroic": "Service is back at hour 5. The CIO tells your sponsor they no longer trust your updates and asks for a different contact on the account." },
+    { "id": "R2", "turn": 1, "presses": "Executing", "source": "Message", "normal": "The CIO is calmer after your call, but the fix stalls. The two engineering leads still dispute who owns the failing service, and nothing has changed in 40 minutes.", "heroic": "The CIO is calmer, but each engineering lead now says the other group caused the failure, and both have stopped work until someone above them decides." },
+    { "id": "R3", "turn": 1, "presses": "Executing", "source": "Phone call", "normal": "The project lead now backs you, but no one owns the fix. Your sponsor calls: the CIO wants a named owner and a restore time by the top of the hour.", "heroic": "The project lead backs you, but the outage spreads to a second system. Your sponsor wants a named owner and a restore time in 15 minutes." },
+    { "id": "T2A", "turn": 2, "presses": "Relationship Building", "source": "Meeting", "normal": "Your VP joins the next customer call. The CIO says the outage was bad, but the silence was worse, and asks how they can trust you on the next incident.", "heroic": "" },
+    { "id": "T2B", "turn": 2, "presses": "Executing", "source": "Ticket", "normal": "A fix is ready, but it needs a change window that only the customer's operations group can approve, and their approver is offline until tonight.", "heroic": "" },
+    { "id": "T2C", "turn": 2, "presses": "Executing", "source": "Report", "normal": "Engineering finds the root cause, but the full fix needs two weeks. A temporary workaround would restore service today with some risk of data delay.", "heroic": "" }
+  ],
+  "counteractions": [
+    { "id": "C1E", "turn": 1, "afterReaction": "R1", "domain": "Executing", "text": "Send a written timeline of every action and owner, and set a fixed update schedule for any future incident.", "goesTo": "T2A" },
+    { "id": "C1I", "turn": 1, "afterReaction": "R1", "domain": "Influencing", "text": "Call the CIO yourself, own the silence without excuses, and state exactly what changes now.", "goesTo": "T2A" },
+    { "id": "C1R", "turn": 1, "afterReaction": "R1", "domain": "Relationship Building", "text": "Meet the project lead and the CIO, listen to what the silence cost them, and agree together how updates work from now on.", "goesTo": "MERGE" },
+    { "id": "C1S", "turn": 1, "afterReaction": "R1", "domain": "Strategic Thinking", "text": "Find why updates stopped during the fix, and propose a change to how incidents are run for this account.", "goesTo": "T2A" },
+    { "id": "C2E", "turn": 1, "afterReaction": "R2", "domain": "Executing", "text": "Ask your sponsor to name one owner for the failing service within 10 minutes, and run the bridge to that owner's plan.", "goesTo": "MERGE" },
+    { "id": "C2I", "turn": 1, "afterReaction": "R2", "domain": "Influencing", "text": "Tell both engineering leads, on the bridge, what the stall costs the customer and what you need from each of them now.", "goesTo": "T2B" },
+    { "id": "C2R", "turn": 1, "afterReaction": "R2", "domain": "Relationship Building", "text": "Talk to each engineering lead alone, find what blocks them, and broker an agreement they can both accept.", "goesTo": "T2B" },
+    { "id": "C2S", "turn": 1, "afterReaction": "R2", "domain": "Strategic Thinking", "text": "Split the failure into parts, assign each part to the group that owns it, and show the path that restores service first.", "goesTo": "T2B" },
+    { "id": "C3E", "turn": 1, "afterReaction": "R3", "domain": "Executing", "text": "Name one engineering owner with your sponsor's support, get a restore time from them, and track it to closure.", "goesTo": "MERGE" },
+    { "id": "C3I", "turn": 1, "afterReaction": "R3", "domain": "Influencing", "text": "Give the CIO the most honest restore estimate you have, and ask your sponsor to push engineering for a named owner.", "goesTo": "T2C" },
+    { "id": "C3R", "turn": 1, "afterReaction": "R3", "domain": "Relationship Building", "text": "Ask the project lead to join the engineering bridge so both sides hear the same facts and choose an owner together.", "goesTo": "T2C" },
+    { "id": "C3S", "turn": 1, "afterReaction": "R3", "domain": "Strategic Thinking", "text": "Present two restore options with their risks, and ask the CIO to choose the trade-off they can accept.", "goesTo": "T2C" },
+    { "id": "T2AE", "turn": 2, "afterReaction": "T2A", "domain": "Executing", "text": "Commit to a named incident contact and a 30-minute update rule, and put both in writing today.", "goesTo": "MERGE" },
+    { "id": "T2AI", "turn": 2, "afterReaction": "T2A", "domain": "Influencing", "text": "Own the failure in front of the CIO and your VP, and state the three changes you make before the next incident.", "goesTo": "MERGE" },
+    { "id": "T2AR", "turn": 2, "afterReaction": "T2A", "domain": "Relationship Building", "text": "Ask the CIO what a good incident looks like to them, and build the next one around their answer.", "goesTo": "MERGE" },
+    { "id": "T2AS", "turn": 2, "afterReaction": "T2A", "domain": "Strategic Thinking", "text": "Propose a joint incident review with the customer to change how both sides escalate in future.", "goesTo": "MERGE" },
+    { "id": "T2BE", "turn": 2, "afterReaction": "T2B", "domain": "Executing", "text": "Prepare the change so it can run the minute the approver is back, and confirm a backup approver path.", "goesTo": "MERGE" },
+    { "id": "T2BI", "turn": 2, "afterReaction": "T2B", "domain": "Influencing", "text": "Ask the CIO to reach the approver directly and explain why the change cannot wait until tonight.", "goesTo": "MERGE" },
+    { "id": "T2BR", "turn": 2, "afterReaction": "T2B", "domain": "Relationship Building", "text": "Contact the customer's operations group, learn their approval rules, and find a person who can help today.", "goesTo": "MERGE" },
+    { "id": "T2BS", "turn": 2, "afterReaction": "T2B", "domain": "Strategic Thinking", "text": "Look for a partial fix that needs no change window, and compare it with waiting for tonight.", "goesTo": "MERGE" },
+    { "id": "T2CE", "turn": 2, "afterReaction": "T2C", "domain": "Executing", "text": "Apply the workaround with a rollback plan, and set checks for data delay every hour.", "goesTo": "MERGE" },
+    { "id": "T2CI", "turn": 2, "afterReaction": "T2C", "domain": "Influencing", "text": "Explain the risk to the CIO in plain words and recommend the workaround with a clear end date.", "goesTo": "MERGE" },
+    { "id": "T2CR", "turn": 2, "afterReaction": "T2C", "domain": "Relationship Building", "text": "Agree the choice with the project lead first, so the customer owns the decision with you.", "goesTo": "MERGE" },
+    { "id": "T2CS", "turn": 2, "afterReaction": "T2C", "domain": "Strategic Thinking", "text": "Weigh the workaround against the two-week fix, and plan how to stop this failure from coming back.", "goesTo": "MERGE" }
+  ],
+  "merge": {
+    "source": "Meeting",
+    "text": "Two weeks later, service is stable. The renewal review is next week. The CIO asks for service credits for the outage and a named executive contact for any future incident. Your sponsor asks what you recommend before the review."
+  },
+  "contingencyInjects": [
+    { "id": "X1", "purpose": "speed up", "source": "Message", "text": "The project lead messages: the CIO is joining the next call in 5 minutes." },
+    { "id": "X2", "purpose": "redirect", "source": "News", "text": "A second customer reports the same symptoms on the same service." }
+  ]
+}

@@ -11,7 +11,10 @@ Add-Type -Namespace MordecaiHarness -Name Win32 -MemberDefinition @'
 
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $script:OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
-$script:Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')
+# The six connectors every install needs. Microsoft Copilot Studio is the seventh and optional: only an organization with
+# its own Gestalt adds it (MORDECAI_GESTALT=1, or the 'gestalt' setting in the setup folder; docs/adr/0002).
+$script:Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')
+$script:GestaltConnector = 'microsoftcopilotstudio'
 # Buttons the harness never presses: they open a browser, run winget, or register a scheduled task.
 $script:NeverClick = @('Open Mordecai', 'Open download page', 'Install', 'Check weekly')
 $script:TaskName = 'Mordecai update check'
@@ -30,6 +33,13 @@ function Remove-OldHarnessFiles([int]$Days = 14) {
   $cutoff = (Get-Date).AddDays(-$Days)
   Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cutoff } |
     ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# The version a release tag (v1.13.2) carries in src/lib/versions.ts.
+function Get-TagVersion([string]$Tag) {
+  $m = [regex]::Match(((& git -C $script:RepoRoot show "${Tag}:src/lib/versions.ts") -join "`n"), 'version: "(\d+\.\d+\.\d+)"')
+  if (-not $m.Success) { throw "No version in src/lib/versions.ts at $Tag." }
+  return $m.Groups[1].Value
 }
 
 function Get-AppVersion {
@@ -61,6 +71,7 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
     Harness = Join-Path $dir 'harness'
     MsLog = Join-Path $dir 'harness\fake-ms.jsonl'
     NpmLog = Join-Path $dir 'harness\fake-npm.jsonl'
+    Window = Join-Path $dir 'harness\window-checks'
   }
   foreach ($d in @($sb.Temp, $sb.Roaming, (Join-Path $sb.Roaming 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $home_ 'Desktop'),
       (Join-Path $home_ 'Documents'), (Join-Path $home_ 'Downloads'), (Join-Path $sb.OneDrive 'Desktop'),
@@ -83,8 +94,15 @@ function Remove-Sandbox($Sandbox) {
 # ---- What the person downloads ----
 
 # The working tree (tracked and untracked files, minus .gitignore) as a zip, the way release.yml makes Mordecai.zip with
-# git archive. A throwaway index keeps the repository's own index and stash untouched.
-function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch) {
+# git archive. A throwaway index keeps the repository's own index and stash untouched. $Replace: repository paths whose
+# content in the zip comes from another file (the setup tool's lock that resolves the tool to the fake ms package).
+# $Tag: a release tag (v1.13.2) instead of the working tree: that release as published, from the repository's own history.
+function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch, [hashtable]$Replace = @{}, [string]$Tag = '') {
+  if ($Tag) {
+    & git -C $script:RepoRoot archive --format=zip "--prefix=$Prefix/" -o $Destination $Tag
+    if ($LASTEXITCODE -ne 0) { throw "git archive of $Tag failed (is the tag fetched?)." }
+    return $Destination
+  }
   $index = Join-Path $Scratch 'archive-index'
   $saved = $env:GIT_INDEX_FILE
   try {
@@ -93,6 +111,12 @@ function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch)
     if ($LASTEXITCODE -ne 0) { throw 'git read-tree failed.' }
     & git -C $script:RepoRoot add -A -- . ':(exclude).claude' 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'git add (into a throwaway index) failed.' }
+    foreach ($rel in $Replace.Keys) {
+      $blob = (& git -C $script:RepoRoot hash-object -w --path $rel -- $Replace[$rel]).Trim()
+      if ($LASTEXITCODE -ne 0) { throw "git hash-object of $($Replace[$rel]) failed." }
+      & git -C $script:RepoRoot update-index --add --cacheinfo "100644,$blob,$rel"
+      if ($LASTEXITCODE -ne 0) { throw "git update-index of $rel (into a throwaway index) failed." }
+    }
     $tree = (& git -C $script:RepoRoot write-tree).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'git write-tree failed.' }
   } finally {
@@ -115,16 +139,22 @@ function Get-PinnedCli {
 
 # The fake ms CLI as a package file, so the installer's "npm install --prefix" copies it like a registry download. It is
 # packed under the name and version the installers pin, so their check of the setup folder (setup-check.mjs tool) sees
-# the tool they ask for and replaces any other, as with the real one.
+# the tool they ask for and replaces any other, as with the real one. The contract snapshot (scripts/install/cli/contract.json)
+# goes into the package, and FAKE_MS_CONTRACT names the copy npm installs in the setup folder (Get-FakeMsContract): the fake
+# refuses every call it doesn't allow, as Microsoft's tool would.
 function New-FakeMsPackage([string]$Destination, [string]$NpmCache) {
   $pin = Get-PinnedCli
   $source = Join-Path $Destination 'fake-ms'
   Remove-Item -LiteralPath $source -Recurse -Force -ErrorAction SilentlyContinue
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fake-ms') -Destination $source -Recurse
+  $contract = Join-Path $script:RepoRoot $script:ContractPath
+  if (-not (Test-Path -LiteralPath $contract)) { throw "$($script:ContractPath) is missing: make it with node scripts/ms-contract.mjs." }
+  Copy-Item -LiteralPath $contract -Destination (Join-Path $source 'contract.json')
   $manifestPath = Join-Path $source 'package.json'
   $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
   $manifest['name'] = $pin.Name
   $manifest['version'] = $pin.Version
+  $manifest['files'] = @($manifest['files']) + 'contract.json'
   [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
   $npmCli = Join-Path (Split-Path (Get-Command node -CommandType Application | Select-Object -First 1).Source) 'node_modules\npm\bin\npm-cli.js'
   $saved = $env:npm_config_cache
@@ -138,11 +168,63 @@ function New-FakeMsPackage([string]$Destination, [string]$NpmCache) {
   return $file
 }
 
+# The repository path of the setup tool's lock, which the installers hand to setup-check.mjs and install with npm ci.
+$script:ToolLockPath = 'scripts/install/cli/package-lock.json'
+# The contract snapshot beside it (scripts/ms-contract.mjs), which the fake ms checks every call against.
+$script:ContractPath = 'scripts/install/cli/contract.json'
+
+# Where the fake ms's copy of the contract snapshot lands: in its package, which npm ci installs in the setup folder under
+# the pinned tool's name.
+function Get-FakeMsContract($Sandbox) {
+  $pin = Get-PinnedCli
+  return Join-Path $Sandbox.Setup ("node_modules\$($pin.Name)\contract.json" -replace '/', '\')
+}
+
+# The setup tool's lock as the release zip carries it in the sandbox: scripts/install/cli/package-lock.json with the tool
+# itself resolved to the fake ms package file (its checksum, and its own ms command), every other part as locked. So npm ci
+# installs the real parts the lock names (from the registry, or the company feed) and the stand-in in place of the tool.
+# Returns the file's path; $Sandbox.ToolLock remembers it for Test-Install.
+function New-HarnessToolLock($Sandbox, [string]$FakePackage) {
+  $pin = Get-PinnedCli
+  $lock = Get-Content -LiteralPath (Join-Path $script:RepoRoot $script:ToolLockPath) -Raw | ConvertFrom-Json -AsHashtable
+  $entry = $lock['packages']["node_modules/$($pin.Name)"]
+  if (-not $entry -or $entry['version'] -ne $pin.Version) { throw "$($script:ToolLockPath) doesn't lock $($pin.Name) $($pin.Version)." }
+  $fake = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fake-ms\package.json') -Raw | ConvertFrom-Json -AsHashtable
+  $entry['resolved'] = 'file:' + ((Resolve-Path -LiteralPath $FakePackage).Path -replace '\\', '/')
+  $entry['integrity'] = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($FakePackage)))
+  $entry['bin'] = $fake['bin']
+  $entry['engines'] = $fake['engines']
+  $dir = Join-Path $Sandbox.Harness 'tool-lock'
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $file = Join-Path $dir 'package-lock.json'
+  [IO.File]::WriteAllText($file, ($lock | ConvertTo-Json -Depth 50) + "`n", [Text.UTF8Encoding]::new($false))
+  $Sandbox | Add-Member -NotePropertyName ToolLock -NotePropertyValue $file -Force
+  return $file
+}
+
+# The parts of the setup folder's tree (npm's record, node_modules/.package-lock.json) that differ from a lock: another
+# version, a locked part that isn't there (optional ones, built for other computers, aside) or a part it doesn't name.
+# The same rule as treeDrift in scripts/install/setup-check.mjs. $null when npm left no record.
+function Get-ToolTreeDrift([string]$Setup, [string]$LockFile) {
+  $record = Join-Path $Setup 'node_modules\.package-lock.json'
+  if (-not (Test-Path -LiteralPath $record)) { return $null }
+  $installed = (Get-Content -LiteralPath $record -Raw | ConvertFrom-Json -AsHashtable)['packages']
+  $locked = (Get-Content -LiteralPath $LockFile -Raw | ConvertFrom-Json -AsHashtable)['packages']
+  $drift = [Collections.Generic.List[string]]::new()
+  foreach ($k in $locked.Keys) {
+    if (-not $k -or $locked[$k]['link']) { continue }
+    if (-not $installed.Contains($k)) { if (-not $locked[$k]['optional']) { $drift.Add("$k missing") } }
+    elseif ($installed[$k]['version'] -ne $locked[$k]['version']) { $drift.Add("$k $($installed[$k]['version']), not $($locked[$k]['version'])") }
+  }
+  foreach ($k in $installed.Keys) { if ($k -and -not $locked.Contains($k)) { $drift.Add("$k not in the lock") } }
+  return , $drift
+}
+
 # ---- The environment the installer sees ----
 
 # What a double-click gets from Explorer, rebuilt from the registry, with every per-user folder moved into the sandbox.
 # Nothing of this shell's own environment (Git Bash, pwsh 7's PSModulePath, MORDECAI_*) leaks in.
-function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache) {
+function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache, [switch]$Bare) {
   $e = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
   $skip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|HOME.*)$'
   foreach ($scope in 'Machine', 'User') {
@@ -159,6 +241,9 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   }
   $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  # A bare computer's machine and user PATH lose every folder that holds Git, Node.js, npm or winget (Get-BarePath); what the run
+  # adds in front stays: the stand-in winget and the PowerShell shims (New-Shims -Bare adds no npm shim: npm needs Node.js).
+  if ($Bare) { $machinePath = Get-BarePath $machinePath; $userPath = Get-BarePath $userPath }
   $e['Path'] = (@($PathFirst) + @($machinePath, $userPath) | Where-Object { $_ }) -join ';'
   $e['PSModulePath'] = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
   $drive = Split-Path -Qualifier $Sandbox.Home
@@ -182,36 +267,46 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   $e['FAKE_MS_LOG'] = $Sandbox.MsLog
   $e['FAKE_MS_STATE'] = $Sandbox.Harness
   $e['FAKE_MS_REMOTES'] = Join-Path $Sandbox.Harness 'remotes'
+  $e['FAKE_MS_CONTRACT'] = Get-FakeMsContract $Sandbox
+  # Where the harness answers the fake ms's window checks (Invoke-Installer -WindowChecks).
+  $e['FAKE_MS_WINDOW'] = $Sandbox.Window
   $e['FAKE_NPM_LOG'] = $Sandbox.NpmLog
   foreach ($k in $Extra.Keys) { if ($null -eq $Extra[$k]) { [void]$e.Remove($k) } else { $e[$k] = [string]$Extra[$k] } }
   return $e
 }
 
-# PATH shims, written into the sandbox: npm that fakes the app's install and build; a powershell.exe Windows can't run
+# Compiles one of the harness's C# stand-ins (tests/installer/*.cs) into a console program. Windows PowerShell's Add-Type still
+# writes a console program (csc of .NET Framework); pwsh's cannot.
+function Build-HarnessExe([string]$Source, [string]$Exe) {
+  $env:HARNESS_CS_SOURCE = $Source
+  $env:HARNESS_CS_EXE = $Exe
+  try {
+    & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command 'Add-Type -Path $env:HARNESS_CS_SOURCE -OutputAssembly $env:HARNESS_CS_EXE -OutputType ConsoleApplication'
+  } finally { Remove-Item Env:HARNESS_CS_SOURCE, Env:HARNESS_CS_EXE -ErrorAction SilentlyContinue }
+  if (-not (Test-Path -LiteralPath $Exe)) { throw "Could not build $Exe from $(Split-Path -Leaf $Source)." }
+}
+
+# PATH shims, written into the sandbox: npm that fakes the app's install and build (-FakeBuild; without it the shim fakes nothing
+# but still refuses to install the setup tool from the registry, fake-npm.mjs); a powershell.exe Windows can't run
 # (-BlockPowerShell); or one that runs scripts under an execution policy as Group Policy would (-PolicyPowerShell, with
 # HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
-function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [switch]$PolicyPowerShell) {
+function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [switch]$PolicyPowerShell, [switch]$Bare) {
   if ($PolicyPowerShell) {
     $dir = Join-Path $Sandbox.Harness 'shim-policy-powershell'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $exe = Join-Path $dir 'powershell.exe'
-    if (-not (Test-Path -LiteralPath $exe)) {
-      # Windows PowerShell's Add-Type still writes a console program (csc of .NET Framework); pwsh's cannot.
-      $env:HARNESS_CS_SOURCE = Join-Path $PSScriptRoot 'policy-powershell.cs'
-      $env:HARNESS_CS_EXE = $exe
-      try {
-        & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -NonInteractive -Command 'Add-Type -Path $env:HARNESS_CS_SOURCE -OutputAssembly $env:HARNESS_CS_EXE -OutputType ConsoleApplication'
-      } finally { Remove-Item Env:HARNESS_CS_SOURCE, Env:HARNESS_CS_EXE -ErrorAction SilentlyContinue }
-      if (-not (Test-Path -LiteralPath $exe)) { throw 'Could not build the execution-policy powershell.exe (policy-powershell.cs).' }
-    }
+    if (-not (Test-Path -LiteralPath $exe)) { Build-HarnessExe (Join-Path $PSScriptRoot 'policy-powershell.cs') $exe }
     $first = @($dir)
   } else { $first = @() }
-  if ($FakeBuild) {
-    $dir = Join-Path $Sandbox.Harness 'shim-npm'
+  # Every run but a bare computer's has the npm shim, fake build or real: it guards the setup tool's install (fake-npm.mjs). A bare
+  # computer has no Node.js, so it has no npm either, and the shim (a node script) could not run on it.
+  if (-not $Bare) {
+    $dir = Join-Path $Sandbox.Harness $(if ($FakeBuild) { 'shim-npm' } else { 'shim-npm-real' })
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $fake = Join-Path $PSScriptRoot 'fake-npm.mjs'
-    [IO.File]::WriteAllText((Join-Path $dir 'npm.cmd'), "@echo off`r`nnode `"$fake`" %*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
-    [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" @args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
+    $mode = if ($FakeBuild) { '' } else { '--real-build ' }
+    [IO.File]::WriteAllText((Join-Path $dir 'npm.cmd'), "@echo off`r`nnode `"$fake`" $mode%*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
+    [IO.File]::WriteAllText((Join-Path $dir 'npm.ps1'), "& node `"$fake`" $mode@args`r`nexit `$LASTEXITCODE`r`n", [Text.ASCIIEncoding]::new())
     $first += $dir
   }
   if ($BlockPowerShell) {
@@ -222,6 +317,125 @@ function New-Shims($Sandbox, [switch]$FakeBuild, [switch]$BlockPowerShell, [swit
     $first += $dir
   }
   return $first
+}
+
+# ---- A bare computer: no Git, no Node.js, a stand-in winget ----
+
+# What a computer that has never had Git or Node.js looks like to an installer: PATH without them, a Program Files folder of
+# the run's own (ProgramFiles in its environment, where install-windows.cmd looks for them after an install) and a winget that
+# records the request and installs nothing. The real winget never starts, the real Program Files folder is never written
+# (Get-BarePath only checks which PATH folders hold the programs; Get-RealFootprint watches Git and Node.js there), and no
+# download page opens (the installer only opens one when it finds no winget).
+$script:BareProbes = @('git.exe', 'node.exe', 'npm.cmd', 'winget.exe')
+
+# $Path without the folders that hold Git, Node.js, npm or winget (WindowsApps, where winget's alias lives, included).
+function Get-BarePath([string]$Path) {
+  $keep = foreach ($entry in ($Path -split ';' | Where-Object { $_ })) {
+    $expanded = [Environment]::ExpandEnvironmentVariables($entry)
+    $has = $false
+    foreach ($name in $script:BareProbes) { if (Test-Path -LiteralPath (Join-Path $expanded $name) -ErrorAction SilentlyContinue) { $has = $true; break } }
+    if (-not $has) { $entry }
+  }
+  return ($keep -join ';')
+}
+
+# The first file cmd would run for $Name, looking along $Path (each folder: the name as given, then with each PATHEXT).
+function Resolve-OnPath([string]$Name, [string]$Path) {
+  $exts = @('') + @(($env:PATHEXT -split ';' | Where-Object { $_ }))
+  foreach ($entry in ($Path -split ';' | Where-Object { $_ })) {
+    foreach ($ext in $exts) {
+      $candidate = Join-Path ([Environment]::ExpandEnvironmentVariables($entry)) "$Name$ext"
+      if (Test-Path -LiteralPath $candidate -PathType Leaf -ErrorAction SilentlyContinue) { return $candidate }
+    }
+  }
+  return $null
+}
+
+# Why a yes to "Install it now?" must not be sent: the first winget on $Path is not the stand-in in $StandInDir, so install-windows.cmd
+# would run the real winget (or, with none on PATH, this is an answer the run could never have been asked for). $null when $Send
+# is not a yes or the stand-in is the winget the run finds.
+function Get-WingetRisk([string]$Send, [string]$Path, [string]$StandInDir) {
+  if ($Send -notmatch '^\s*[Yy]') { return $null }
+  $found = Resolve-OnPath 'winget' $Path
+  if ($found -and $StandInDir -and (Split-Path -Parent $found) -eq $StandInDir) { return $null }
+  $where = if ($found) { "the first winget on its PATH is $found" } else { 'no winget is on its PATH' }
+  return "the console answers yes to 'Install it now?', but $where, not the stand-in winget in ${StandInDir}: the real winget would start"
+}
+
+# What install-windows.cmd's window holds when it asks "Install it now?" for each program it can install: its step line and its
+# "Mordecai needs ..." line, as the driver sees them (Invoke-Installer matches every rule against what was printed since the
+# last answer, not the bare question). The self-test checks these against install-windows.cmd.
+$script:InstallQuestion = 'Install it now? Press Y to install or N to cancel: '
+function Get-InstallPrompts {
+  return @(
+    @{ Step = 'Git'; Name = 'Git' },
+    @{ Step = 'Node.js'; Name = 'Node.js (version 24 or newer)' }
+  ) | ForEach-Object { "`r`n==== Checking for $($_.Step)`r`n`r`nMordecai needs $($_.Name). Windows may ask for permission; click Yes.`r`n$script:InstallQuestion" }
+}
+
+# Whether the console answers could run the real winget: for each question install-windows.cmd asks (Get-InstallPrompts), the
+# rule the driver would take (the first whose Prompt fits the end of the text, as Invoke-Installer picks it) is tested with
+# Get-WingetRisk. The first reason found, or $null when the answers are safe. Invoke-Installer tests again where the answer is typed.
+function Get-UnsafeWingetAnswer([object[]]$Console, [string]$Path, [string]$StandInDir) {
+  foreach ($pending in (Get-InstallPrompts)) {
+    $rule = @($Console) | Where-Object { $pending -match ($_.Prompt + '\s*$') } | Select-Object -First 1
+    if (-not $rule) { continue }
+    $risk = Get-WingetRisk "$($rule.Send)" $Path $StandInDir
+    if ($risk) { return $risk }
+  }
+  return $null
+}
+
+# Builds the stand-in winget (winget-standin.cs) as winget.exe in $Dir. Returns its folder, program and log.
+function New-StandInWinget([string]$Dir) {
+  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+  $exe = Join-Path $Dir 'winget.exe'
+  if (-not (Test-Path -LiteralPath $exe)) { Build-HarnessExe (Join-Path $PSScriptRoot 'winget-standin.cs') $exe }
+  return [pscustomobject]@{ Dir = $Dir; Exe = $exe; Log = Join-Path $Dir 'winget-calls.jsonl' }
+}
+
+# Everything under $Dir as sorted "relative path|size" lines (folders as "path\|dir"): what a folder holds, to see it unchanged.
+function Get-FolderListing([string]$Dir) {
+  if (-not (Test-Path -LiteralPath $Dir)) { return @() }
+  $root = (Resolve-Path -LiteralPath $Dir).Path.TrimEnd('\')
+  return @(Get-ChildItem -LiteralPath $Dir -Recurse -Force | Sort-Object FullName | ForEach-Object {
+    $rel = $_.FullName.Substring($root.Length + 1)
+    if ($_.PSIsContainer) { "$rel\|dir" } else { "$rel|$($_.Length)" }
+  })
+}
+
+# The sandbox of a bare computer: a Program Files folder, the stand-in winget and its log. .Before is the folder's listing before the run.
+function New-BareComputer($Sandbox) {
+  $programFiles = Join-Path $Sandbox.Dir 'ProgramFiles'
+  New-Item -ItemType Directory -Force -Path $programFiles | Out-Null
+  $winget = New-StandInWinget (Join-Path $Sandbox.Harness 'shim-winget')
+  return [pscustomobject]@{ ProgramFiles = $programFiles; Winget = $winget; Before = (Get-FolderListing $programFiles) }
+}
+
+# The checks after a run on a bare computer. $WingetCalls are the stand-in's calls of this run, $WingetIds the package ids the run
+# must have asked for, in order, each by one `install --id <id>` request. Nothing may have been installed: the Program Files
+# folder is as it was. Returns the failures.
+function Test-BareComputer {
+  param([object[]]$WingetCalls = @(), [string[]]$WingetIds = @(), [string[]]$ProgramFilesBefore = @(), [string[]]$ProgramFilesAfter = @())
+  $f = [Collections.Generic.List[string]]::new()
+  $calls = @($WingetCalls)
+  $ids = @($WingetIds)
+  if ($calls.Count -ne $ids.Count) {
+    $asked = if ($calls.Count) { ($calls | ForEach-Object { "winget $($_.argv -join ' ')" }) -join ' | ' } else { 'nothing' }
+    $f.Add("winget was asked $($calls.Count) time(s), but this run must ask $($ids.Count) install request(s) ($($ids -join ', ')); it asked: $asked")
+  } else {
+    for ($i = 0; $i -lt $ids.Count; $i++) {
+      $argv = @($calls[$i].argv)
+      $at = [Array]::IndexOf($argv, '--id')
+      if ($argv.Count -lt 3 -or $argv[0] -ne 'install' -or $at -lt 0 -or $at + 1 -ge $argv.Count -or $argv[$at + 1] -cne $ids[$i]) {
+        $f.Add("winget request $($i + 1) is not 'install --id $($ids[$i])': winget $($argv -join ' ')")
+      }
+    }
+  }
+  if (($ProgramFilesBefore -join "`n") -ne ($ProgramFilesAfter -join "`n")) {
+    $f.Add("the sandbox Program Files folder changed (before: $(@($ProgramFilesBefore).Count) entries, after: $(@($ProgramFilesAfter).Count): $((@($ProgramFilesAfter) | Where-Object { $ProgramFilesBefore -notcontains $_ }) -join ', ')): nothing may be installed")
+  }
+  return @($f)
 }
 
 # ---- The real computer: nothing of a run may land there ----
@@ -237,8 +451,14 @@ function Get-RealFootprint {
   $setupState = if (Test-Path -LiteralPath $setup) {
     (Get-ChildItem -LiteralPath $setup -Force | Sort-Object Name | ForEach-Object { "$($_.Name)|$($_.LastWriteTimeUtc.Ticks)" }) -join ';'
   } else { '' }
+  # Git and Node.js in the real Program Files folder, where a real winget would put (or upgrade) them: size and stamp, '' when missing.
+  $programFiles = (@('Git\cmd\git.exe', 'nodejs\node.exe') | ForEach-Object {
+    $item = Get-Item -LiteralPath (Join-Path $env:ProgramFiles $_) -ErrorAction SilentlyContinue
+    if ($item) { "$_|$($item.Length)|$($item.LastWriteTimeUtc.Ticks)" } else { "$_|" }
+  }) -join ';'
   & schtasks.exe /Query /TN $script:TaskName *> $null
   return [pscustomobject]@{
+    ProgramFiles = $programFiles
     Files = $files
     Task = ($LASTEXITCODE -eq 0)
     Setup = $setupState
@@ -267,6 +487,7 @@ function Compare-RealFootprint($Before, $After = $null) {
     & schtasks.exe /Delete /TN $script:TaskName /F *> $null
     $problems += "registered the real scheduled task '$($script:TaskName)' (removed)"
   }
+  if ("$($after.ProgramFiles)" -ne "$($Before.ProgramFiles)") { $problems += "changed Git or Node.js in the real Program Files folder (before: $($Before.ProgramFiles); after: $($after.ProgramFiles)): a real winget ran" }
   if ($after.Setup -ne $Before.Setup) { $problems += "changed the real setup folder $env:LOCALAPPDATA\MordecaiSetup" }
   if ($after.AppDir -and -not $Before.AppDir) { $problems += "made $env:USERPROFILE\Mordecai on the real computer" }
   return $problems
@@ -415,6 +636,10 @@ function Invoke-DialogRule($Dialog, $Rule) {
 # the first matching dialog rule and every console question with the first matching console rule, and returns what the
 # person would have seen. Rules: Dialogs @{ Match; Click; Fill; Choose; Done; Symptom }, Console @{ Prompt; Send; Close;
 # Done; Symptom }. A rule with Symptom = $true marks the run red with what the dialog or line says; Done marks the end.
+# $WindowChecks: a folder (FAKE_MS_WINDOW) where each "(fake ms: window check <id>)" line the black window shows is answered
+# with a file named <id>, while the fake ms that printed it waits (Test-MsConsole). LastDialog is the text of the last dialog.
+# $WingetStandIn: the stand-in winget's folder. A yes to "Install it now?" is not typed while the first winget on the run's PATH
+# is anything else (the run ends with that as its symptom): the real winget would start.
 function Invoke-Installer {
   param(
     [string]$File,
@@ -424,7 +649,9 @@ function Invoke-Installer {
     [string[]]$Titles = @('Mordecai setup'),
     [int]$IdleSeconds = 180,
     [int]$TimeoutSeconds = 900,
-    [scriptblock]$Say = { param($line) }
+    [scriptblock]$Say = { param($line) },
+    [string]$WindowChecks = '',
+    [string]$WingetStandIn = ''
   )
   $start = Get-Date
   $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\cmd.exe'), "/c `"`"$File`" 2>&1`"")
@@ -443,7 +670,7 @@ function Invoke-Installer {
 
   $result = [pscustomobject]@{
     Done = $false; Symptom = $null; Events = [Collections.Generic.List[string]]::new(); Transcript = ''
-    Seconds = 0; ExitCode = $null; Ids = @()
+    Seconds = 0; ExitCode = $null; Ids = @(); LastDialog = $null
   }
   $note = {
     param($line)
@@ -460,6 +687,7 @@ function Invoke-Installer {
   $stdinOpen = $true
   $handled = [Collections.Generic.HashSet[string]]::new()
   $stepsShown = 0
+  $checksAnswered = 0
   $exitedAt = $null
 
   try {
@@ -475,6 +703,13 @@ function Invoke-Installer {
       $text = $out.ToString()
       $steps = [regex]::Matches($text, '(?m)^==== (.+?)\r?$')
       for (; $stepsShown -lt $steps.Count; $stepsShown++) { & $note "step: $($steps[$stepsShown].Groups[1].Value)" }
+      if ($WindowChecks) {
+        $checks = [regex]::Matches($text, '\(fake ms: window check ([0-9a-f]{32})\)')
+        for (; $checksAnswered -lt $checks.Count; $checksAnswered++) {
+          [void](New-Item -ItemType Directory -Force -Path $WindowChecks)
+          [IO.File]::WriteAllText((Join-Path $WindowChecks $checks[$checksAnswered].Groups[1].Value), '')
+        }
+      }
       # Done once cmd has exited and its output has ended (or a leftover process holds it open for 5 s).
       if ($proc.HasExited) {
         if (-not $exitedAt) { $exitedAt = Get-Date }
@@ -492,6 +727,7 @@ function Invoke-Installer {
         $key = "$($d.Handle)|$($d.Text)"
         if (-not $handled.Add($key)) { continue }
         $lastActivity = Get-Date
+        $result.LastDialog = $d.Text
         $rule = $Dialogs | Where-Object { $d.Text -match $_.Match } | Select-Object -First 1
         $flat = ($d.Text -replace '\s*\n\s*', ' | ').Trim()
         if (-not $rule) {
@@ -526,6 +762,14 @@ function Invoke-Installer {
         if ($rule) {
           $consumed = $text.Length
           $line = (($pending -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+          $risk = if ($pending -match 'Install it now\?[^\r\n]*$') { Get-WingetRisk "$($rule.Send)" $Environment['Path'] $WingetStandIn } else { $null }
+          if ($risk) {
+            if (-not $result.Symptom) { $result.Symptom = "refused to answer '$line': $risk" }
+            & $note "console: $line -> refused ($risk)"
+            $proc.StandardInput.Close(); $stdinOpen = $false
+            $lastActivity = Get-Date
+            continue
+          }
           if ($rule.Symptom -and -not $result.Symptom) { $result.Symptom = $line }
           if ($rule.Done) { $result.Done = $true }
           if ($rule.Close) {
@@ -595,11 +839,53 @@ function Get-MsVerb($call) {
   return ($call.argv -join ' ')
 }
 
-# The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls (logged
-# only with the fake build). Returns the failures.
+# The installer's last message: on the PowerShell path its last dialog (Setup stopped, or the closing one); on the Node.js
+# path, where there are no dialogs, the black window from its last "Setup stopped:" or "==== Done" line on. What a stop or the
+# closing message tells the person, without the setup tool's own output the window shows above it.
+function Get-LastMessage($Result, [switch]$Node) {
+  if (-not $Node) { return "$($Result.LastDialog)" }
+  $t = "$($Result.Transcript)"
+  $at = [Math]::Max($t.LastIndexOf('Setup stopped:'), $t.LastIndexOf('==== Done'))
+  if ($at -lt 0) { return '' }
+  return $t.Substring($at)
+}
+
+# What a run that didn't finish shows the person, as the verdict's reason: the one place that reason is chosen (a dialog's own
+# "Setup stopped: <reason>" is built by Invoke-Installer's dialog rule). In order: a symptom a dialog or console rule already
+# set; on the Node.js path, where there are no dialogs, the last "Setup stopped:" line of the black window (the anchor
+# Get-LastMessage uses, and only its first line: the window prints the retry line right below it); else the window's last line, for a run that ended with no stop message.
+function Get-StopSymptom($Result, [switch]$Node) {
+  if ($Result.Symptom) { return "$($Result.Symptom)" }
+  $t = "$($Result.Transcript)"
+  $at = $t.LastIndexOf('Setup stopped:')
+  if ($Node -and $at -ge 0) { return @($t.Substring($at) -split '\r?\n')[0].Trim() }
+  return "the installer ended without finishing; its last line: $(Get-LastLine $t)"
+}
+
+# Registering, adding a connector and signing in must run with standard output on the black window (or a console): the real
+# tool draws its prompts there, and its spinners and sign-in check look at it. The fake records where it was (stdout); a call
+# whose standard output an installer took away is a prompt the person would never see. Returns the failures.
+function Test-MsConsole([object[]]$Calls) {
+  $f = [Collections.Generic.List[string]]::new()
+  foreach ($c in @($Calls | Where-Object { (Get-MsVerb $_) -in 'auth login', 'app init', 'app add data-source' })) {
+    $where = "$($c.stdout)"
+    if ($where -eq 'redirected') { $f.Add("'ms $($c.argv -join ' ')' ran with its standard output taken away from the black window, so its prompts would never show") }
+    elseif ($where -notin 'window', 'console') { $f.Add("'ms $(Get-MsVerb $c)' left no record of where its standard output went (the fake ms ran without FAKE_MS_WINDOW)") }
+  }
+  return , $f
+}
+
+# The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls. Returns the
+# failures. -ToolReplaced: an update from a release whose setup folder doesn't match this one's lock (1.13.2 installed the tool
+# unlocked), so it installs the tool from the lock, once, with npm ci.
 function Test-Install {
   param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Path,
-    [switch]$Update, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @())
+    [switch]$Update, [switch]$AddsAllowed, [switch]$ToolReplaced, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
+    # What the run did about Copilot Studio: none (not asked for: never tried, not in ms.config.json), added (asked for and
+    # connected), failed (asked for, the add failed, the install still finished), kept (a connection the copy already had stays
+    # while this run didn't ask for it: no add, no remove), remembered (asked for by the remembered answer, and the connection is
+    # already there: nothing added, the answer stays yes).
+    [ValidateSet('none', 'added', 'failed', 'kept', 'remembered')][string]$Gestalt = 'none')
   $f = [Collections.Generic.List[string]]::new()
   $verbs = @($Calls | ForEach-Object { Get-MsVerb $_ })
   $status = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'auth status' })
@@ -609,18 +895,31 @@ function Test-Install {
     $f.Add("signed out, but the sign-in step never ran ('ms auth status' exited $($status[0].exit) when signed out$how)")
   }
   $inits = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app init' })
-  $adds = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app add data-source' -and $_.exit -eq 0 } | ForEach-Object { $_.connector })
+  $addCalls = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app add data-source' })
+  $gestaltCalls = @($addCalls | Where-Object { $_.connector -eq $script:GestaltConnector })
+  $adds = @($addCalls | Where-Object { $_.exit -eq 0 -and $_.connector -ne $script:GestaltConnector } | ForEach-Object { $_.connector })
   $deploys = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app deploy' })
   if ($Update) {
     # The setup folder already holds the right tool: an update that installs it again misreads the folder.
-    if ($NpmCalls | Where-Object { $_.argv -contains '--prefix' -and $_.argv -contains 'install' }) { $f.Add("an update installed Microsoft's setup tool again") }
+    $toolInstalls = @($NpmCalls | Where-Object { $_.argv -contains '--prefix' -and ($_.argv -contains 'install' -or $_.argv -contains 'ci') })
+    if ($ToolReplaced) {
+      $locked = @($toolInstalls | Where-Object { $_.argv -contains 'ci' })
+      if ($locked.Count -ne 1 -or $toolInstalls.Count -ne 1) { $f.Add("the update was to replace the earlier setup tool with one npm ci from the lock, but npm installed the tool $($toolInstalls.Count) time(s) ($($locked.Count) with ci)") }
+    } elseif ($toolInstalls.Count) { $f.Add("an update installed Microsoft's setup tool again") }
     if ($inits.Count) { $f.Add("an update ran 'ms app init' $($inits.Count) time(s); it must keep the app it registered") }
-    if ($adds.Count) { $f.Add("an update added data sources again: $($adds -join ', ')") }
+    if ($adds.Count -and -not $AddsAllowed) { $f.Add("an update added data sources again: $($adds -join ', ')") }
   } else {
     if ($inits.Count -ne 1) { $f.Add("'ms app init' ran $($inits.Count) times, not once") }
     elseif ($inits[0].argv -notcontains $ExpectName) { $f.Add("'ms app init' got the name '$(($inits[0].argv)[([array]::IndexOf($inits[0].argv, '--display-name')) + 1])', not '$ExpectName'") }
     $missing = @($script:Connectors | Where-Object { $_ -notin $adds })
     if ($missing.Count) { $f.Add("data sources not added: $($missing -join ', ')") }
+  }
+  if ('app remove' -in $verbs) { $f.Add("'ms app remove' ran: an install or update never removes a connection") }
+  switch ($Gestalt) {
+    'none' { if ($gestaltCalls.Count) { $f.Add("Microsoft Copilot Studio was added without being asked for (MORDECAI_GESTALT, or the 'gestalt' setting)") } }
+    'added' { if (-not ($gestaltCalls | Where-Object { $_.exit -eq 0 })) { $f.Add('Microsoft Copilot Studio was asked for, but never connected') } }
+    'failed' { if (-not ($gestaltCalls | Where-Object { $_.exit -ne 0 })) { $f.Add('Microsoft Copilot Studio was asked for, but the add never failed (the scenario needs FAKE_MS_FAIL=data-source:microsoftcopilotstudio)') } }
+    { $_ -in 'kept', 'remembered' } { if ($gestaltCalls.Count) { $f.Add('a Copilot Studio connection the copy already had was added again') } }
   }
   if (-not ($deploys | Where-Object { $_.exit -eq 0 })) { $f.Add("'ms app deploy' never succeeded") }
   elseif (-not ($deploys | Where-Object { $_.exit -eq 0 -and $_.pushed })) { $f.Add("the commit deployed was never pushed to the app's git remote") }
@@ -642,9 +941,13 @@ function Test-Install {
     if ($text.Contains($script:OriginalAppId)) { $f.Add('ms.config.json still carries the original author''s app id') }
     $notIn = @($script:Connectors | Where-Object { $text -notmatch ('"(shared_)?' + $_ + '"') })
     if ($notIn.Count) { $f.Add("ms.config.json lacks connectors: $($notIn -join ', ')") }
+    $hasGestalt = $text -match ('"(shared_)?' + $script:GestaltConnector + '"')
+    if ($Gestalt -in 'added', 'kept', 'remembered' -and -not $hasGestalt) { $f.Add('ms.config.json lacks Microsoft Copilot Studio') }
+    if ($Gestalt -in 'none', 'failed' -and $hasGestalt) { $f.Add('ms.config.json holds Microsoft Copilot Studio, which this run did not connect') }
   }
 
-  $want = [ordered]@{ 'app-dir' = $AppDir; 'repo' = 'parthalon025/mordecai'; 'branch' = 'main'; 'installed-version' = $Version }
+  # The remembered answer: yes only when this run asked for Gestalt (the next update asks again), else no.
+  $want = [ordered]@{ 'app-dir' = $AppDir; 'repo' = 'parthalon025/mordecai'; 'branch' = 'main'; 'installed-version' = $Version; 'gestalt' = $(if ($Gestalt -in 'added', 'failed', 'remembered') { 'yes' } else { 'no' }) }
   foreach ($k in $want.Keys) {
     $v = Read-Setting $Sandbox $k
     if ($null -eq $v) { $f.Add("setup folder has no '$k'") }
@@ -660,6 +963,13 @@ function Test-Install {
   $toolVersion = if (Test-Path -LiteralPath $toolManifest) { (Get-Content -LiteralPath $toolManifest -Raw | ConvertFrom-Json).version } else { $null }
   if ($toolDeps.Count -ne 1 -or $toolDeps[0] -ne $pin.Name -or $toolVersion -ne $pin.Version) {
     $f.Add("the setup folder holds $(if ($toolDeps.Count) { $toolDeps -join ', ' } else { 'no tool' })$(if ($toolVersion) { " ($($pin.Name) $toolVersion)" }), not the pinned $($pin.Name) $($pin.Version)")
+  }
+  # Installed from the release's lock (scripts/install/cli, with the tool resolved to the stand-in): every part at its locked
+  # version, nothing else. An unlocked npm install picks the newest parts of the day, which a company feed may not have yet.
+  if ($Sandbox.ToolLock) {
+    $drift = Get-ToolTreeDrift $Sandbox.Setup $Sandbox.ToolLock
+    if ($null -eq $drift) { $f.Add("the setup folder has no record of what npm installed (node_modules\.package-lock.json), so the tool wasn't installed from the release's lock") }
+    elseif ($drift.Count) { $f.Add("the setup folder's tool isn't the release's lock: $(($drift | Select-Object -First 3) -join '; ')$(if ($drift.Count -gt 3) { " (and $($drift.Count - 3) more)" })") }
   }
   if ($Path -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
 
@@ -730,4 +1040,4 @@ function Set-InternetZone([string]$Folder) {
   }
 }
 
-Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId
+Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath

@@ -38,6 +38,7 @@
     "/Team Strengths Tracker/[\\w./-]+",
     "\\{\\{[\\w:-]+\\}\\}",
     "Microsoft Teams",
+    "Microsoft Copilot harness",
     "\\bTeams (chat|channel|meeting|call|message)",
     "Team Strengths Tracker",
     "Team Strengths Explorer",

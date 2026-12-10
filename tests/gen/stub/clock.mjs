@@ -1,5 +1,5 @@
 // Pins "now" for every logic suite (injected by run.sh), so code that reads today's date
-// (todayIso, isOverdue, loot lines, session timestamps) gives the same answer every day.
+// (localToday in src/lib/day.ts, isOverdue, loot lines, session timestamps) gives the same answer every day.
 // Same default as the e2e clock; GEN_NOW (or E2E_NOW) overrides. Time still moves forward from the pin.
 const RealDate = globalThis.Date;
 const PIN = RealDate.parse(process.env.GEN_NOW || process.env.E2E_NOW || "2026-10-15T15:00:00-05:00");

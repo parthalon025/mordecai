@@ -1,0 +1,271 @@
+#!/usr/bin/env node
+// Runs the real Mac installer entries end to end, unattended, in a throwaway sandbox, and says green or red. macOS only.
+//
+//   node tests/installer/mac-run.mjs --list
+//   node tests/installer/mac-run.mjs --scenario fresh [--keep] [--real-build]
+//
+// One scenario per run (mac-scenarios.mjs). The entry files of this working tree run as a Manager runs them (the Terminal line, the
+// unzipped release's Install-Mordecai.command, the Update and Uninstall Mordecai icons the installer leaves), each under a
+// pseudo-terminal, with HOME and TMPDIR in a sandbox, Microsoft's ms swapped for tests/installer/fake-ms, and every program the
+// installers call by bare name (osascript, pbcopy, open, launchctl, curl) swapped for a stand-in first on PATH (mac-standin.mjs).
+// Prints "VERDICT: green" or "VERDICT: red: <what the Manager would see>", whether that is what the scenario expects
+// ("EXPECTED: ..." or "UNEXPECTED: ..."), and the log's path. Exit code: 0 green, 1 red, 2 the harness itself failed (a missing or
+// unknown scenario, another operating system), 3 the verdict is not what the scenario expects. See tests/README.md.
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import {
+  GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, gitHistory, invokeEntry, keepEvidence,
+  macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msVerb, newSandbox, pinnedCli, platformProblem, readFootprint, readJsonLines, readRecords,
+  putWeeklyCheck, recordOffsets, removeOldHarnessFiles, removeSandbox, setting, stopSymptom, testInstall, testMsConsole, testUninstalled, treeHash, writeStandins,
+} from "./mac-harness.mjs";
+import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
+
+/** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
+export function verdictLines({ def, verdict, symptom }) {
+  const line = verdict === "green" ? "VERDICT: green" : `VERDICT: ${verdict}: ${symptom}`;
+  const expected = /^(green|red)/.exec(def.expect ?? "")?.[1] ?? null;
+  let expectLine = null;
+  if (verdict !== "error" && expected) {
+    if (verdict !== expected) expectLine = `UNEXPECTED: ${verdict}, but the scenario expects ${expected}`;
+    else if (verdict === "red" && def.expectSymptom && !new RegExp(def.expectSymptom).test(symptom ?? "")) expectLine = `UNEXPECTED: red, but not with the symptom the scenario expects (${def.expectSymptom}): ${symptom}`;
+    else expectLine = `EXPECTED: ${expected}, as the scenario says`;
+  }
+  const exit = expectLine?.startsWith("UNEXPECTED") ? 3 : verdict === "green" ? 0 : verdict === "red" ? 1 : 2;
+  return { line, expectLine, exit };
+}
+
+/** Runs one scenario. */
+export async function runScenario(name, { keep = false, realBuild = false, say = (line) => console.log(line) } = {}) {
+  const def = SCENARIOS[name];
+  for (const ph of def.phases) {
+    if (!ENTRIES.includes(ph.entry)) throw new Error(`Unknown entry '${ph.entry}' (${ENTRIES.join(", ")}).`);
+    if (!CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}).`);
+    if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
+  }
+  const started = Date.now();
+  let sandbox = null;
+  let verdict = "error";
+  let symptom = null;
+  let where = null;
+  let before = null;
+  let report = null;
+  const log = (text) => sandbox && fs.appendFileSync(sandbox.log, `${text}\n`);
+  try {
+    removeOldHarnessFiles();
+    const version = appVersion();
+    const pin = pinnedCli();
+    sandbox = newSandbox(name);
+    fs.writeFileSync(sandbox.log, "");
+    const real = realBuild || def.realBuild === true;
+    say(`Scenario ${name} (${real ? "real npm install + vite build" : "fake build"}): ${def.description}`);
+    say(`Sandbox ${sandbox.dir}`);
+    log(`# ${name} (${real ? "real npm install + vite build" : "fake build"})\n${def.description}\nExpect: ${def.expect}\nSandbox: ${sandbox.dir}\nStarted: ${new Date(started).toISOString()}\nRepository: ${REPO_ROOT}`);
+
+    before = readFootprint();
+    // The stand-in tool reaches the setup folder the way the real tool does: through the release's lock (scripts/install/cli), which
+    // the zip carries with the tool resolved to the stand-in's package file; npm ci installs the other parts as locked.
+    const cliPackage = makeFakeMsPackage(sandbox.harness, sandbox.npmCache);
+    const toolLock = makeToolLock(sandbox, cliPackage);
+    const zip = makeReleaseZip({ destination: path.join(sandbox.harness, "Mordecai.zip"), prefix: `Mordecai-${version}`, scratch: sandbox.harness, replace: { [TOOL_LOCK_PATH]: toolLock } });
+    log(`Release zip: ${zip} (version ${version})\nStand-in setup tool: ${cliPackage}\nSetup tool lock in the zip: ${toolLock}`);
+    const toolContract = path.join(sandbox.setup, "node_modules", ...pin.name.split("/"), "contract.json");
+
+    for (let i = 0; i < def.phases.length; i++) {
+      const ph = def.phases[i];
+      const bin = writeStandins(sandbox, { realBuild: real });
+      const recorded = setting(sandbox, "app-dir");
+      let appDir;
+      let file;
+      let argv;
+      const routes = {};
+      let dialogs = SETUP_DIALOGS;
+      switch (ph.entry) {
+        case "get-mordecai":
+          // The Terminal line: the getter's text goes to `bash -c`, not as a file.
+          appDir = path.join(sandbox.home, "Mordecai");
+          file = path.join(REPO_ROOT, GETTER_FILE);
+          argv = ["/bin/bash", "-c", fs.readFileSync(file, "utf8")];
+          break;
+        case "package":
+          appDir = path.join(sandbox.home, "Documents", `Mordecai-${version}`);
+          if (!fs.existsSync(appDir)) {
+            const unzip = spawnSync("/usr/bin/unzip", ["-q", zip, "-d", path.join(sandbox.home, "Documents")], { encoding: "utf8" });
+            if (unzip.status !== 0) throw new Error(`unzip of ${zip} failed: ${unzip.stderr}`);
+          }
+          file = path.join(appDir, "Install-Mordecai.command");
+          argv = [file];
+          break;
+        case "update-icon":
+          appDir = recorded;
+          file = path.join(sandbox.setup, "Update Mordecai.command");
+          argv = [file];
+          // The one address the icon asks for, at the repository and branch the setup folder records.
+          routes[`https://raw.githubusercontent.com/${setting(sandbox, "repo")}/${setting(sandbox, "branch")}/${GETTER_FILE}`] = path.join(REPO_ROOT, GETTER_FILE);
+          break;
+        case "uninstall":
+          appDir = recorded;
+          file = path.join(sandbox.setup, "Uninstall Mordecai.command");
+          argv = [file];
+          dialogs = UNINSTALL_DIALOGS;
+          break;
+      }
+      if (!appDir) throw new Error(`No app folder for entry '${ph.entry}': the setup folder records none.`);
+      if (ph.entry !== "get-mordecai" && !fs.existsSync(file)) throw new Error(`The installer file isn't there: ${file}`);
+      if (ph.before === "weekly-check") putWeeklyCheck(sandbox);
+      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes }));
+
+      // What the phase must leave as it was, read now.
+      const kept = {};
+      for (const k of ph.keeps ?? []) {
+        const p = path.join(appDir, k);
+        kept[k] = k === ".git" ? gitHistory(appDir) : k === "generated" ? treeHash(p) : fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
+      }
+
+      const extra = {};
+      if (["get-mordecai", "update-icon"].includes(ph.entry)) extra.MORDECAI_ARCHIVE = zip;
+      Object.assign(extra, ph.env ?? {});
+      const env = buildEnvironment({ sandbox, extra, pathFirst: [bin], toolContract });
+      const label = `run ${i + 1} of ${def.phases.length}: ${ph.entry}`;
+      say(`\n== ${label}`);
+      log(`\n## ${label}\nFile: ${file}\nApp folder: ${appDir}\nExtra environment: ${Object.keys(extra).sort().map((k) => `${k}=${extra[k]}`).join("; ")}`);
+      const msBefore = countLines(sandbox.msLog);
+      const npmBefore = countLines(sandbox.npmLog);
+      const offsets = recordOffsets(sandbox);
+
+      const r = await invokeEntry({
+        argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
+        idleSeconds: real ? 600 : 120, timeoutSeconds: real ? 2400 : 600, say: (line) => say(`   ${line}`),
+      });
+      const calls = readJsonLines(sandbox.msLog, msBefore);
+      const npmCalls = readJsonLines(sandbox.npmLog, npmBefore);
+      const records = readRecords(sandbox, offsets);
+      log(`\n### What happened (${r.seconds} s, exit code ${r.exitCode})`);
+      r.events.forEach(log);
+      log(`\n### Terminal\n${r.transcript}`);
+      log("\n### ms calls");
+      calls.forEach((c) => log(JSON.stringify(c)));
+      log("\n### Stand-in records");
+      for (const [k, v] of Object.entries(records)) v.forEach((x) => log(`${k}: ${JSON.stringify(x)}`));
+
+      const done = r.done || records.dialogs.some((d) => d.done);
+      const hasSymptom = Boolean(r.symptom) || records.dialogs.some((d) => d.symptom || d.rule === null) || records.problems.length > 0;
+      let failures = [];
+      if (hasSymptom || !done) {
+        symptom = stopSymptom(r, records);
+      } else {
+        const shown = `${r.events.join("\n")}\n${r.transcript}`;
+        failures = [
+          ...(ph.saw ?? []).filter((re) => !new RegExp(re).test(shown)).map((re) => `the Manager was never shown: ${re}`),
+          ...(ph.notSaw ?? []).filter((re) => new RegExp(re).test(shown)).map((re) => `the Manager was shown: ${new RegExp(re).exec(shown)[0].trim()}`),
+          ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
+          // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
+          ...npmCalls.filter((c) => c.refused).map((c) => `the installer tried to install the setup tool without its lock (npm ${c.argv.join(" ")})`),
+          // A call reached the setup tool with CI=true, which the stand-in refuses as the real one does.
+          ...calls.filter((c) => c.ci).map((c) => `the setup tool got CI=true and refused 'ms ${c.argv.join(" ")}' as a service-principal sign-in`),
+          ...testMsConsole(calls),
+        ];
+        const gestalt = ph.gestalt ?? "none";
+        if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock }));
+        else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
+        else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
+        if (ph.entry === "update-icon") {
+          const urls = records.curl.map((c) => c.url);
+          const want = Object.keys(routes);
+          if (urls.length !== want.length || urls.some((u, n) => u !== want[n])) failures.push(`the Update Mordecai icon asked for ${urls.length ? urls.join(", ") : "nothing"}, not just ${want.join(", ")}`);
+        } else if (records.curl.length) failures.push(`curl was asked for ${records.curl.map((c) => c.url).join(", ")}, though this entry needs no download (MORDECAI_ARCHIVE)`);
+        for (const [k, was] of Object.entries(kept)) {
+          const p = path.join(appDir, k);
+          if (k === ".git") {
+            const now = gitHistory(appDir);
+            if (was.some((sha) => !now.includes(sha))) failures.push("the app folder's Git history lost commits in the update");
+          } else {
+            const now = k === "generated" ? treeHash(p) : fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
+            if (now === null) failures.push(`the app folder lost '${k}'`);
+            else if (now !== was) failures.push(`the app folder's '${k}' was overwritten by the update`);
+          }
+        }
+        log(`\n### Checks (${ph.check})`);
+        log(failures.length ? failures.map((x) => `FAIL ${x}`).join("\n") : "all passed");
+        say(`   checks (${ph.check}): ${failures.length ? `${failures.length} failed` : "all passed"}`);
+        failures.forEach((x) => say(`     FAIL ${x}`));
+        if (failures.length) symptom = `check failed: ${failures[0]}${failures.length > 1 ? ` (and ${failures.length - 1} more, see the log)` : ""}`;
+      }
+      if (symptom) {
+        where = label;
+        break;
+      }
+    }
+
+    const touched = compareFootprint(before, readFootprint(before.home), { remove: true });
+    if (touched.length) {
+      log(`\n### The real computer\n${touched.join("\n")}`);
+      if (!symptom) symptom = `touched the real computer: ${touched.join("; ")}`;
+    }
+    verdict = symptom ? "red" : "green";
+  } catch (error) {
+    verdict = "error";
+    symptom = `harness: ${error.message}`;
+    log(`\n### Harness error\n${error.stack}`);
+  } finally {
+    let kept = true;
+    if (sandbox) {
+      if (verdict !== "green") keepEvidence(sandbox);
+      if (!keep) kept = !removeSandbox(sandbox);
+    }
+    const seconds = Math.round((Date.now() - started) / 1000);
+    const { line, expectLine, exit } = verdictLines({ def, verdict, symptom });
+    log(`\n${line}${expectLine ? `\n${expectLine}` : ""}${where ? `\nWHERE: ${where}` : ""}\nTIME: ${seconds} s`);
+    say("");
+    if (where) say(`WHERE: ${where}`);
+    say(`TIME: ${seconds} s`);
+    if (sandbox && kept) say(`SANDBOX: ${sandbox.dir}`);
+    if (sandbox) say(`LOG: ${sandbox.log}`);
+    say(line);
+    if (expectLine) say(expectLine);
+    report = { verdict, symptom, where, seconds, exit, line, expectLine };
+  }
+  return report;
+}
+
+async function main(argv) {
+  const args = { scenario: null, keep: false, realBuild: false, list: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--list") args.list = true;
+    else if (a === "--keep") args.keep = true;
+    else if (a === "--real-build") args.realBuild = true;
+    else if (a === "--scenario") args.scenario = argv[++i];
+    else {
+      console.log(`VERDICT: error: unknown argument '${a}' (--list shows the scenarios; run one with --scenario <name>)`);
+      return 2;
+    }
+  }
+  if (args.list) {
+    for (const k of Object.keys(SCENARIOS).sort()) console.log(`${k.padEnd(16)} ${SCENARIOS[k].description}  [expect ${SCENARIOS[k].expect}]`);
+    return 0;
+  }
+  if (!args.scenario) {
+    console.log("VERDICT: error: no scenario given (--list shows them; run one with --scenario <name>)");
+    return 2;
+  }
+  if (!SCENARIOS[args.scenario]) {
+    console.log(`VERDICT: error: no scenario '${args.scenario}' (--list shows them)`);
+    return 2;
+  }
+  const refusal = platformProblem();
+  if (refusal) {
+    console.log(`VERDICT: error: ${refusal}`);
+    return 2;
+  }
+  return (await runScenario(args.scenario, { keep: args.keep, realBuild: args.realBuild })).exit;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then((code) => process.exit(code), (error) => {
+    console.log(`VERDICT: error: harness: ${error.stack}`);
+    process.exit(2);
+  });
+}

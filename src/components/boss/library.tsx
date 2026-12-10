@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArchiveRestore, Bot, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { blurCard, focusCard, useFocusProps } from "@/lib/focus-mode";
@@ -15,8 +15,9 @@ import { useRoster } from "@/hooks/use-team-data";
 import { useAppStore } from "@/lib/store";
 import { CATEGORY_IDS, CATEGORY_LABEL, PRESSURE_LABEL, ROLE_IDS, ROLE_LABEL } from "@/lib/boss-content";
 import { checkRoom, packPressures, PRESSURES, wordCount } from "@/lib/boss-engine";
-import { newId } from "@/lib/boss-store";
-import { todayIso } from "@/lib/development";
+import { inPack, newId } from "@/lib/boss-store";
+import { runsOf } from "@/lib/boss-session-view";
+import { localToday } from "@/lib/day";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { type ApproachId, type Pressure, type Room } from "@/lib/boss-types";
 import { BossLoot } from "@/components/boss/loot";
@@ -25,6 +26,7 @@ import { roomFromTree } from "@/lib/raid-tree";
 import { blankRoom, forkIfNeeded } from "@/lib/boss-room";
 import { cn } from "@/lib/utils";
 import { labelWord, midWord } from "@/lib/skin";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 
 function Findings({ room }: { room: Room }) {
   const roster = useRoster();
@@ -45,12 +47,13 @@ function Findings({ room }: { room: Room }) {
           ))}
         </ul>
       )}
-      <p className="text-xs text-muted-foreground">Software can't tell whether a room has no right answer or points to one strength. Ask Gestalt for a review.</p>
+      <p className="text-xs text-muted-foreground">Software can't tell whether a room has no right answer or points to one strength.{GESTALT_SET_UP && " Ask Gestalt for a review."}</p>
     </div>
   );
 }
 
-export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => void }) {
+/** Edits one room. `onSaved` is called once the room is written, never on Cancel; the editor belongs to the room it opened with, so open each room under its own key. */
+export function RoomEditor({ initial, onDone, onSaved }: { initial: Room; onDone: () => void; onSaved?: () => void }) {
   const [room, setRoom] = useState<Room>(initial);
   const changes = useBossChanges();
   const openAgent = useAppStore((s) => s.openAgent);
@@ -65,9 +68,14 @@ export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => v
   }, []);
   const save = async () => {
     if (!room.title.trim()) return void toast.error("Give the room a title.");
-    const out = { ...forkIfNeeded(initial, room), updated: todayIso() };
-    await changes.room.mutateAsync(out);
+    const out = { ...forkIfNeeded(initial, room), updated: localToday() };
+    try {
+      await changes.room.mutateAsync(out);
+    } catch {
+      return; // the mutation has said "Couldn't save"; the editor stays open
+    }
     toast.success(forked ? "Saved as your own copy." : "Room saved.");
+    onSaved?.();
     onDone();
   };
   return (
@@ -157,17 +165,19 @@ export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => v
         <Button onClick={() => void save()} disabled={changes.room.isPending || mustFix.length > 0 || !room.anonymized}>
           Save room
         </Button>
-        <Button
-          variant="outline"
-          onClick={() =>
-            openAgent(
-              // wording-ok: "room-review loot box" is the kind of loot Gestalt reads, under every Skin
-              `Review my ${labelWord("bossRoom")} "${room.title}" (room key ${room.key}) against the ${midWord("bossRoom", true)} judgment rules: no right answer, and it doesn't point to one strength. Drop the review as a room-review loot box.\n\n${room.happening}`,
-            )
-          }
-        >
-          <Bot aria-hidden="true" className="size-4" /> Ask Gestalt to review
-        </Button>
+        {GESTALT_SET_UP && (
+          <Button
+            variant="outline"
+            onClick={() =>
+              openAgent(
+                // wording-ok: "room-review loot box" is the kind of loot Gestalt reads, under every Skin
+                `Review my ${labelWord("bossRoom")} "${room.title}" (room key ${room.key}) against the ${midWord("bossRoom", true)} judgment rules: no right answer, and it doesn't point to one strength. Drop the review as a room-review loot box.\n\n${room.happening}`,
+              )
+            }
+          >
+            <Bot aria-hidden="true" className="size-4" /> Ask Gestalt to review
+          </Button>
+        )}
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
@@ -182,12 +192,15 @@ export function RoomLibrary() {
   const { boss, save } = useBossSettings();
   const changes = useBossChanges();
   const confirm = useConfirm();
-  const [editing, setEditing] = useState<Room | null>(null);
+  // The room on screen, and what to call when it's saved (set only for a room opened from a Loot box). Each open gets its own `openId`, so a fresh editor.
+  const [editing, setEditing] = useState<{ room: Room; onSaved?: () => void; openId: number } | null>(null);
+  const opened = useRef(0);
+  const openRoom = (room: Room, onSaved?: () => void) => setEditing({ room, onSaved, openId: ++opened.current });
   const [showArchived, setShowArchived] = useState(false);
-  const pack = useMemo(() => rooms.filter((r) => (boss.role ? r.role === boss.role || r.source !== "starter" : true)), [rooms, boss.role]);
+  const pack = useMemo(() => inPack(rooms, boss.role), [rooms, boss.role]);
   const visible = pack.filter((r) => !!r.archived === showArchived);
   const cover = packPressures(pack);
-  const runs = (key: string) => (sessions.data ?? []).filter((s) => s.roomKey === key);
+  const runs = (key: string) => runsOf(sessions.data ?? [], key);
   return (
     <Disclosure
       id="boss-library"
@@ -208,7 +221,7 @@ export function RoomLibrary() {
               ))}
             </NativeSelect>
           </div>
-          <Button size="sm" onClick={() => setEditing(blankRoom())}>
+          <Button size="sm" onClick={() => openRoom(blankRoom())}>
             <Plus aria-hidden="true" className="size-4" /> Write a room
           </Button>
           <Button size="sm" variant="ghost" aria-pressed={showArchived} onClick={() => setShowArchived((v) => !v)}>
@@ -223,8 +236,8 @@ export function RoomLibrary() {
             </span>
           ))}
         </p>
-        <BossLoot onDraft={(r) => setEditing(r)} />
-        {editing && <RoomEditor initial={editing} onDone={() => setEditing(null)} />}
+        <BossLoot onDraft={openRoom} />
+        {editing && <RoomEditor key={editing.openId} initial={editing.room} onSaved={editing.onSaved} onDone={() => setEditing(null)} />}
         <ul className="divide-y rounded-lg border">
           {visible.map((r) => (
             <li key={r.key} className="flex flex-wrap items-center gap-2 p-2 text-sm">
@@ -241,10 +254,10 @@ export function RoomLibrary() {
                   {runs(r.key).length ? ` · run ${runs(r.key).length}×` : ""}
                 </p>
               </div>
-              <Button size="sm" variant="ghost" onClick={() => setEditing(r)} aria-label={`Edit ${r.title}`}>
+              <Button size="sm" variant="ghost" onClick={() => openRoom(r)} aria-label={`Edit ${r.title}`}>
                 <Pencil aria-hidden="true" className="size-4" />
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setEditing({ ...r, key: newId("room"), source: "custom", basedOn: r.source === "starter" ? r.key : r.basedOn, title: `${r.title} (copy)`, archived: false })} aria-label={`Duplicate ${r.title}`}>
+              <Button size="sm" variant="ghost" onClick={() => openRoom({ ...r, key: newId("room"), source: "custom", basedOn: r.source === "starter" ? r.key : r.basedOn, title: `${r.title} (copy)`, archived: false })} aria-label={`Duplicate ${r.title}`}>
                 <Copy aria-hidden="true" className="size-4" />
               </Button>
               <Button size="sm" variant="ghost" onClick={() => changes.room.mutate({ ...r, archived: !r.archived })} aria-label={`${r.archived ? "Restore" : "Archive"} ${r.title}`}>

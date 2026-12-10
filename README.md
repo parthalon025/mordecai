@@ -145,6 +145,12 @@ game words and the version history.
   setting it up once. A SharePoint list or the form's Excel workbook also work.
 - **Optional:** Gestalt, a companion agent in Microsoft 365 Copilot (see below).
 
+The map below shows who uses Mordecai and the Microsoft 365 services it reaches, always as the person signed
+in. Nothing runs outside your organization's Microsoft 365, apart from an optional check for a newer
+version on GitHub.
+
+![System context map: the Manager and Company admin use Mordecai, which runs in Copilot Managed Runtime inside the organization's Microsoft 365 and reaches OneDrive, SharePoint, Outlook, Office 365 Users and Microsoft Forms through connectors; Crawlers vote on their phones through Microsoft Forms](docs/architecture/images/01_context.png)
+
 ## Getting started
 
 To put your own copy into your organization's Microsoft 365:
@@ -186,12 +192,27 @@ The installer asks its questions in pop-up windows. [INSTALL.md](INSTALL.md) has
 - **Copilot drafts are a round trip you control.** For Raids, Mordecai copies a packet for
   you to paste into Copilot, then checks what comes back before you import it.
 
+Where each kind of data starts, where it's kept and what leaves your view:
+
+![Data flow map: Gallup reports, the directory, form responses and the Outlook calendar flow into Mordecai in the browser; it keeps the roster, private notes, Boss Room votes and totals in the Manager's OneDrive folder, reads the company file in SharePoint, and shares only totals; Gestalt reads totals and leaves Loot boxes](docs/architecture/images/05_dataflow.png)
+
+How a Crawler's private Boss Room vote becomes a record of totals only:
+
+![Sequence map of a Boss Room vote: the Manager opens a vote window, each Crawler votes in Microsoft Forms from their phone, Mordecai stores the answers privately in the Manager's OneDrive folder, and on closing writes totals with no names, optionally adding a totals row to the shared Bestiary list](docs/architecture/images/07_seq_vote.png)
+
+Who signs in as whom, and where access is checked:
+
+![Identity and security map: the Manager signs in with Microsoft Entra ID, Mordecai calls Microsoft 365 through the signed-in user's own connector connections under the IT admin's data policy, notes and Boss Room votes sit in a part of the OneDrive folder never shown to Gestalt, and the Company admin alone edits the company file](docs/architecture/images/04_identity.png)
+
 ## Gestalt, your companion agent
 
 Gestalt is an optional companion agent in Microsoft 365 Copilot, built in Copilot Studio. It reads the
 files in your folder and leaves **Loot boxes** (suggestions) for you to claim or toss. Nothing it
 suggests takes effect until you claim it. **Ask Gestalt** in the top bar opens a chat with it, or a
-link to it in Microsoft 365 Copilot when the app can't reach it directly.
+link to it in Microsoft 365 Copilot when the app can't reach it directly. Gestalt only exists where an
+organization has built its own: a default install doesn't add its connector, and the button reads
+**About Gestalt** and says it isn't set up. Everything else works the same ([INSTALL.md](INSTALL.md#optional-extras)
+says how to turn it on).
 
 Gestalt is never allowed to open your Boss Room Session details or your private notes. Mordecai
 keeps a rulebook file in the folder that tells Gestalt what it may read and write, and rewrites it
@@ -227,6 +248,32 @@ Everyone taking part in this project is expected to follow the [Code of Conduct]
 ## For developers
 
 How to build, test and change Mordecai is in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Architecture
+
+Mordecai's architecture maps are in [docs/architecture/](docs/architecture/): the
+[full package](docs/architecture/mordecai_architecture_0.1.html) with its decisions, review and risks,
+and an [editable draw.io file](docs/architecture/mordecai_architecture_0.1.drawio). The system context,
+data flow, Boss Room vote and identity maps are shown above. These are the others.
+
+**Logical capabilities:** what Mordecai must contain, layer by layer.
+
+![Logical capabilities map: what Mordecai contains in seven layers: experience, identity and access, business logic, AI and agents, integration, data and knowledge, and security, governance and operations](docs/architecture/images/02_capabilities.png)
+
+**Technology:** which product does each job, and which decision requires it.
+
+![Technology map: the Mordecai single-page app in Copilot Managed Runtime calls Power Platform connectors, which reach OneDrive, SharePoint, Forms, Excel, Outlook and Office 365 Users, each tagged with the decision record behind it](docs/architecture/images/03_technology.png)
+
+**A Manager opens Mordecai:** what happens between opening the app and the first screen.
+
+![Sequence map of a Manager opening Mordecai: sign-in through Entra ID, loading the app, reading team settings and the company file, and falling back to the last good copy if the company file can't be read](docs/architecture/images/06_seq_start.png)
+
+**Build, release and operations:** how a change reaches an organization's copy, and who sees a failure.
+
+![Build, release and operations map: a maintainer's change goes from the repository through CI and the release workflow to a GitHub release; an installing manager runs the installer, which downloads it and deploys it into Copilot Managed Runtime in their organization's Microsoft 365](docs/architecture/images/08_ops.png)
+
+To change a map, edit the spec and rebuild: [docs/architecture/tools/README.md](docs/architecture/tools/README.md)
+says how. The rebuild redraws these pictures too.
 
 ## License
 

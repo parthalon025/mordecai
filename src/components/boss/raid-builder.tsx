@@ -14,6 +14,7 @@ import type { Room } from "@/lib/boss-types";
 import { glossed, labelWord, midWord } from "@/lib/skin";
 import { focusCard, useFocusProps } from "@/lib/focus-mode";
 import { fetchRaidTrees, saveLockedRaid, saveRaidTree } from "@/lib/raid-store";
+import { raidTreesKey } from "@/hooks/use-boss";
 import {
   blankTree,
   INJECT_PURPOSES,
@@ -47,11 +48,9 @@ const NEW = "__new__";
 const OPTION_ORDER: Domain[] = ["Executing", "Influencing", "Relationship Building", "Strategic Thinking"];
 const DOMAIN_LETTER: Record<Domain, string> = { Executing: "E", Influencing: "I", "Relationship Building": "R", "Strategic Thinking": "S" };
 
-const treesKey = (roomKey: string) => ["raid-trees", roomKey];
-
 /** Loads the room's tree versions, then the builder. */
 export function RaidBuilder({ room, names, onImport }: { room: Room; names: string[]; onImport?: (tree: RaidTree) => void }) {
-  const q = useQuery({ queryKey: treesKey(room.key), queryFn: () => fetchRaidTrees(room.key) });
+  const q = useQuery({ queryKey: raidTreesKey(room.key), queryFn: () => fetchRaidTrees(room.key) });
   if (q.isPending) return <p className="text-sm text-muted-foreground">Loading the {midWord("raid")} tree…</p>;
   if (q.isError) return <p className="text-sm text-amber-300">The {midWord("raid")} tree could not be read. Try again in a moment.</p>;
   const history = q.data;
@@ -146,7 +145,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
       return h;
     },
     onSuccess: (h, lock) => {
-      qc.setQueryData(treesKey(room.key), h);
+      qc.setQueryData(raidTreesKey(room.key), h);
       const latest = h.at(-1)!;
       setDraft(latest);
       toast.success(lock ? `Version ${latest.version} locked. Save the room to play it.` : `${labelWord("raid")} tree saved as version ${latest.version}.`);
@@ -315,7 +314,7 @@ function Builder({ room, names, onImport, history, initial }: { room: Room; name
         room={room}
         names={names}
         onImported={(h) => {
-          qc.setQueryData(treesKey(room.key), h);
+          qc.setQueryData(raidTreesKey(room.key), h);
           const latest = h.at(-1)!;
           setDraft(latest);
           onImport?.(latest);

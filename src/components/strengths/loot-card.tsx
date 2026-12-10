@@ -4,7 +4,8 @@ import { Gift, Lock, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useClaims, useLoot, useLootActions } from "@/hooks/use-loot";
 import { useNotes } from "@/hooks/use-team-data";
-import { KIND, LOOT_KINDS, lootView, parseLoot, type LootBox, type LootContext, type Rarity, type SheetPlace } from "@/lib/loot";
+import { KIND, LOOT_KINDS, lootView, type LootBox, type LootContext, type Rarity, type SheetPlace } from "@/lib/loot";
+import { readLoot } from "@/lib/loot-reader";
 import { notesFor } from "@/lib/manager-notes";
 import { formatDate } from "@/lib/development";
 import { firstName, personHref, type Person } from "@/lib/roster";
@@ -13,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { extraLines, useExtraLines, useFun } from "@/lib/fun";
 import { announceBox, checkLine, emptyLine } from "@/lib/loot-announcer";
 import { toast } from "sonner";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 import { Disclosure } from "@/components/strengths/disclosure";
 import { fromSkin, fill } from "@/lib/skin";
 
@@ -213,7 +215,7 @@ export function PartyLoot({ people }: { people: Person[] }) {
           {fresh.length > 0 && <span className="ml-2 rounded-full bg-primary px-2 text-xs text-primary-foreground">{fresh.length} new</span>}
         </>
       }
-      summary={isError ? "Couldn't read Gestalt's file." : fresh.length || kept.length ? rarityLine(fresh) + (kept.length ? ` · ${kept.length} kept` : "") : "Nothing from Gestalt yet. Ask it for suggestions."}
+      summary={isError ? "Couldn't read Gestalt's file." : fresh.length || kept.length ? rarityLine(fresh) + (kept.length ? ` · ${kept.length} kept` : "") : "No suggestions from Gestalt yet."}
       actions={
         <Button
           size="sm"
@@ -221,9 +223,10 @@ export function PartyLoot({ people }: { people: Person[] }) {
           onClick={() =>
             void refetch().then((r) => {
               if (!voice || r.isError) return;
-              const n = claims.data && r.data !== undefined ? lootView(parseLoot(r.data, people).boxes, claims.data, ctx, { inScope: (x) => names.has(x) }).fresh.length : fresh.length;
+              const n = claims.data && r.data !== undefined ? lootView(readLoot(r.data, people).boxes, claims.data, ctx, { inScope: (x) => names.has(x) }).fresh.length : fresh.length;
               const lines = extraLines();
-              if (lines) toast(n ? lines.newLoot : lines.noNewLoot, { description: checkLine(n, `${Date.now()}`) });
+              // The Skin's check lines talk to Gestalt ("Gestalt is thinking"), so a copy without one gets only the plain title.
+              if (lines) toast(n ? lines.newLoot : lines.noNewLoot, { description: GESTALT_SET_UP ? checkLine(n, `${Date.now()}`) : undefined });
             })
           }
           disabled={isFetching}
@@ -234,12 +237,12 @@ export function PartyLoot({ people }: { people: Person[] }) {
       }
     >
       {isError ? (
-        <p className="mt-2 text-sm">Couldn't read Gestalt's file in your OneDrive. Ask Gestalt to rewrite it, then check again.</p>
+        <p className="mt-2 text-sm">Couldn't read Gestalt's file in your OneDrive. {GESTALT_SET_UP ? "Ask Gestalt to rewrite it, then check again." : "Check again in a moment."}</p>
       ) : fresh.length === 0 && kept.length === 0 ? (
         <p className="mt-2 text-sm text-muted-foreground">
-          {lines
+          {lines && GESTALT_SET_UP
             ? `${emptyLine(people.map((p) => p.name).join("|"))} ${lines.lootDrops}`
-            : fill("Nothing from Gestalt yet. Ask it for insights or suggestions about {crawler:a} or the {party}, and they'll drop here and on each {characterSheet}.")}
+            : fill("No suggestions from Gestalt yet. If your organization has Gestalt, its insights and suggestions about {crawler:a} or the {party} drop here and on each {characterSheet}.")}
         </p>
       ) : (
         <>

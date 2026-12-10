@@ -110,7 +110,8 @@ await step("Boss Rooms: Matchup, Bestiary, gap map, exports and the character sh
   check(true, "Party page Bestiary summary");
   const showAll = app.locator("#this-week").getByRole("button", { name: /Show all/ });
   if (await showAll.count()) await showAll.click();
-  check(/Check Priya's readiness/.test(await app.locator("#this-week").innerText()), "This week: check readiness");
+  // Priya's readiness check folds with her other rows into one
+  check(/4 things for Priya\nCheck readiness · /.test(await app.locator("#this-week").innerText()), "This week: check readiness");
   if ((await app.getByRole("button", { name: "Presenting" }).getAttribute("aria-pressed")) === "true") {
     await app.getByRole("button", { name: "Presenting" }).click();
     await app.getByRole("button", { name: "Show private sections" }).click();

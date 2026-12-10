@@ -9,14 +9,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Link } from "react-router-dom";
 import { useNotes, usePlans, useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
 import { campaignLog, connectReadiness, connectSeason, inPeriod, logSummary, type LogKind } from "@/lib/campaign-log";
-import { formatDate, todayIso } from "@/lib/development";
+import { formatDate } from "@/lib/development";
+import { addDays, localToday } from "@/lib/day";
 import { notesFor } from "@/lib/manager-notes";
 import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { countWord, capitalize } from "@/lib/text";
-import { addDays } from "@/lib/this-week";
 import { firstName, personHref, type Pairing, type Person } from "@/lib/roster";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/components/strengths/disclosure";
+import { revealSection } from "@/lib/deep-link";
 import { fromSkin, fill } from "@/lib/skin";
 
 /* ---------- The crawler page as a character sheet ---------- */
@@ -39,10 +40,28 @@ function sheetGroups(): { id: (typeof SHEET_GROUPS)[number]["id"]; label: string
   return SHEET_GROUPS.map((g) => (g.id === "connect" ? { ...g, label: perf?.name ?? fill("{AdventureLog}"), hint } : g));
 }
 
-/** Sticky chips that jump between the sheet's sections. */
+/**
+ * Sticky chips that jump between the sheet's sections (each moves focus to its region, lib/deep-link). The bar
+ * publishes its measured height (`--jump-h`), so a region lands below it even when it wraps onto two lines.
+ */
 export function SheetJumpBar({ first }: { first: string }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty("--jump-h", `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--jump-h");
+    };
+  }, []);
   return (
     <nav
+      ref={ref}
       aria-label={`${first}'s sheet`}
       className="sticky top-[var(--chrome-h,0px)] z-20 -mx-4 flex flex-wrap gap-1.5 border-b bg-background/95 px-4 py-2 backdrop-blur lg:-mx-6 lg:px-6"
       data-pdf-exclude
@@ -54,7 +73,7 @@ export function SheetJumpBar({ first }: { first: string }) {
           title={g.hint}
           onClick={(e) => {
             e.preventDefault();
-            document.getElementById(`crawler-${g.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+            revealSection(`crawler-${g.id}`);
           }}
           className="rounded-full border px-3 py-1 text-xs font-semibold tracking-wide uppercase hover:border-primary/60 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
         >
@@ -76,7 +95,7 @@ export function SheetGroup({ id, pdf = true, children }: { id: (typeof SHEET_GRO
       role="region"
       id={`crawler-${id}`}
       aria-label={g.label}
-      className="scroll-mt-[calc(var(--chrome-h,0px)+3.5rem)] space-y-4"
+      className="scroll-mt-[calc(var(--chrome-h,0px)+var(--jump-h,3rem)+0.5rem)] space-y-4"
       {...(pdf ? {} : { "data-pdf-exclude": true })}
     >
       <p className="flex items-baseline gap-2 border-b pb-1 font-mono text-xs tracking-[0.25em] text-primary uppercase" aria-hidden="true" data-pdf-exclude>
@@ -106,7 +125,7 @@ export function CampaignLogCard({ person }: { person: Person }) {
   const notes = useNotes();
   const roster = useRoster();
   const settings = useTeamSettings();
-  const today = todayIso();
+  const today = localToday();
   const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
   const perf = performanceConversation();
   const [period, setPeriod] = useState<Period>(perf ? "connect" : "90");
@@ -255,7 +274,7 @@ function DateField({ id, label, value, max, disabled, onCommit }: { id: string; 
 export function ConnectDates() {
   const settings = useTeamSettings();
   const save = useSaveTeamSettings();
-  const today = todayIso();
+  const today = localToday();
   const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
   const set = (patch: { connectDate?: string; lastConnectDate?: string }) =>
     save.mutate(patch, { onError: () => toast.error("Couldn't save to OneDrive. Try again.") });
@@ -294,7 +313,7 @@ export function ConnectSeasonCard({ people, pairings }: { people: Person[]; pair
   const settings = useTeamSettings();
   const notes = useNotes();
   const plans = usePlans();
-  const today = todayIso();
+  const today = localToday();
   const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
   const rows = useMemo(
     () =>

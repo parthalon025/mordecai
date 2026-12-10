@@ -5,6 +5,7 @@ import { THEME_GUIDE } from "@/lib/theme-guide";
 import { isNatural } from "@/lib/ranks";
 import { onSkin, fill } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
+import { GALLUP_REPORTS } from "@/lib/report-import";
 
 /* ---------- Recipients ---------- */
 
@@ -213,7 +214,7 @@ export function inviteEmailHtml(note: string): string {
 <h3 style="${H3}">How to add your profile</h3>
 <ol style="padding-left:18px;margin:0;">
   <li style="${P}">Find your CliftonStrengths report, or take the assessment if you haven't yet.</li>
-  <li style="${P}">Reply to this email with the PDF Gallup gives you (the "ALL_34" full report is best; "Top 5" works too), or just list your themes in rank order.</li>
+  <li style="${P}">Reply to this email with the PDF Gallup gives you (the "ALL_34" full report is best; "${GALLUP_REPORTS.top5}" works too), or just list your themes in rank order.</li>
 </ol>
 <p style="${P}margin-top:12px;">Every profile adds to our team picture across the four domains: ${domains}</p>
 <p style="${P}color:#52525b;">Sharing is optional, and your results are only added with your OK. I keep your name, ranked themes and domains, plus the personal descriptions from your report if you share the full PDF. They describe how you tend to work, not your performance.</p>`);
@@ -255,7 +256,7 @@ ${pair.axisLabel ? `<p style="${P}">${escapeHtml(pair.axisLabel)}</p>` : ""}
 export function all34EmailHtml(note: string): string {
   return wrap(`${noteBlock(note)}
 <h3 style="${H3}">Why the full 34</h3>
-<p style="${P}">Your Top 5 shows what you lead with. The full ranking also shows your supporting themes and the ones you lean on others for, which makes partner suggestions and development goals much more precise.</p>
+<p style="${P}">${fill("Your {top5} shows what you lead with.", PLAIN)} The full ranking also shows your supporting themes and the ones you lean on others for, which makes partner suggestions and development goals much more precise.</p>
 <p style="${P}">If you already have the full report, just share the "ALL_34" PDF. Sharing is optional.</p>`);
 }
 

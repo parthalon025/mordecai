@@ -1,4 +1,4 @@
-import { cleanText } from "@/lib/loot";
+import { cleanText, idWritten, lootDay, type Checked } from "@/lib/loot";
 import { themeFrom } from "@/lib/boss-engine";
 import { CATEGORY_IDS } from "@/lib/boss-content";
 import { DOMAINS, type Domain } from "@/lib/roster";
@@ -41,88 +41,100 @@ function namesIn(text: string, names: string[]): boolean {
   return names.some((n) => n.trim().length > 2 && t.includes(n.toLowerCase()));
 }
 
-export function parseBossLoot(raw: unknown, rosterNames: string[], today: string): BossLootBox[] {
-  const out: BossLootBox[] = [];
-  for (const b of a(o(raw).boxes).slice(0, 200)) {
-    const box = o(b);
-    const kind = box.kind as BossLootKind;
-    if (!BOSS_LOOT_KINDS.some((k) => k.id === kind)) continue;
-    const id = cleanText(box.id, 80);
-    if (!id) continue;
-    const room = cleanText(box.room, 120);
-    const title = cleanText(box.title, 120);
-    const p = o(box.payload);
-    const created = typeof box.created === "string" && /^\d{4}-\d{2}-\d{2}$/.test(box.created) ? box.created : "";
-    const base = { id, created, kind, room, title };
-    // A box that names a crawler is left out: Boss Rooms loot is about rooms, never people.
-    if (namesIn(JSON.stringify(box), rosterNames)) continue;
-    if (kind === "room-draft") {
-      const approaches: ApproachOption[] = a(p.approaches)
-        .slice(0, 4)
-        .map((x, i) => ({ id: APPROACH_IDS[i], text: cleanText(o(x).text, 200), domain: dom(o(x).domain) ?? DOMAINS[i] }));
-      if (approaches.length !== 4 || !cleanText(p.happening, 1200)) continue;
-      const category = (CATEGORY_IDS as string[]).includes(String(p.category)) ? (p.category as RoomCategory) : "customer-escalation";
-      out.push({
-        ...base,
-        draft: {
-          key: room || `gestalt-${id}`,
-          source: "gestalt",
-          title: cleanText(p.title, 120) || title,
-          category,
-          role: "general",
-          pressures: a(p.pressures).filter((x): x is Pressure => (PRESSURES as readonly string[]).includes(String(x))).slice(0, 3),
-          happening: cleanText(p.happening, 1200),
-          involved: cleanText(p.involved, 300),
-          stakes: cleanText(p.stakes, 300),
-          success: cleanText(p.success, 300),
-          constraints: cleanText(p.constraints, 300),
-          approaches,
-          type: "single",
-          referenceType: "none",
-          updated: today,
-        },
-      });
-    } else if (kind === "reference-draft") {
-      const top = a(p.top)
-        .slice(0, 3)
-        .map((x) => ({ theme: themeFrom(o(x).theme), reason: cleanText(o(x).reason, 200) }))
-        .filter((x) => x.theme);
-      if (top.length !== 3 || new Set(top.map((x) => x.theme)).size !== 3 || !room) continue;
-      out.push({ ...base, reference: { points: Object.fromEntries(top.map((x, i) => [x.theme, 3 - i])), top, phaseNote: cleanText(p.phaseNote, 300), label: "gestalt" } });
-    } else if (kind === "inject-list") {
-      if (!room) continue;
-      const reactions = a(p.reactions)
-        .slice(0, 3)
-        .map((x, i) => {
-          const r = o(x);
-          const set = (v: unknown) => ({ inject: cleanText(o(v).inject, 400), source: cleanText(o(v).source, 80) || "An email", presses: dom(o(v).presses) ?? DOMAINS[i] });
-          return { id: `r${i + 1}`, approaches: a(r.approaches).map(String).filter((z): z is ApproachId => (APPROACH_IDS as string[]).includes(z)), likely: set(r.likely), dangerous: set(r.dangerous) };
-        })
-        .filter((r) => r.likely.inject && r.dangerous.inject);
-      if (!reactions.length) continue;
-      const map = Object.fromEntries(APPROACH_IDS.map((ap) => [ap, reactions.find((r) => r.approaches.includes(ap))?.id ?? reactions[0].id])) as Record<ApproachId, string>;
-      const counter = a(p.counterOptions)
-        .slice(0, 4)
-        .map((x, i) => ({ id: APPROACH_IDS[i], text: cleanText(o(x).text, 200), domain: dom(o(x).domain) ?? DOMAINS[i] }));
-      out.push({
-        ...base,
-        raid: {
-          map,
-          reactions: reactions.map(({ id: rid, likely, dangerous }) => ({ id: rid, likely, dangerous })),
-          ...(counter.length === 4 ? { counterOptions: counter } : {}),
-          ...(cleanText(p.merge, 400) ? { merge: cleanText(p.merge, 400) } : {}),
-          locked: false,
-        },
-      });
-    } else if (kind === "room-review") {
-      if (!room) continue;
-      const notes = a(p.rules)
-        .slice(0, 6)
-        .map((x) => ({ rule: cleanText(o(x).rule, 80), pass: o(x).pass === true, note: cleanText(o(x).note, 300) }))
-        .filter((x) => x.rule);
-      if (!notes.length) continue;
-      out.push({ ...base, review: { pass: notes.every((n) => n.pass), notes, date: created || today } });
-    }
+/** The Boss Room kind an entry's written kind (lower-cased, trimmed) names, or null when it is not one of the four. */
+export const bossKindOf = (written: string): BossLootKind | null => BOSS_LOOT_KINDS.find((k) => k.id === written)?.id ?? null;
+
+/**
+ * One Boss Room entry of Gestalt's file, checked: the box it makes, or null when its payload is unusable or it names a
+ * Crawler. A pure check of the one entry: the reader (loot-reader.ts) decides which entries come here, gives every box its id
+ * (bossBoxWithId finishes a room draft's key from it), sorts, caps and counts what is left out. The day is lootDay's, as for
+ * every kind; a box that wrote no usable id is read and gets a derived one, as an ordinary box does.
+ */
+export function bossBoxOf(box: Record<string, unknown>, kind: BossLootKind, rosterNames: string[], today: string): Checked<BossLootBox> | null {
+  const created = lootDay(box);
+  const room = cleanText(box.room, 120);
+  const title = cleanText(box.title, 120);
+  const p = o(box.payload);
+  const base = { created, kind, room, title };
+  const checked = (made: Omit<BossLootBox, "id">): Checked<BossLootBox> => ({ box: made, written: idWritten(box), parts: ["room", kind, room, title, created] });
+  // A box that names a crawler is left out: Boss Rooms loot is about rooms, never people.
+  if (namesIn(JSON.stringify(box), rosterNames)) return null;
+  if (kind === "room-draft") {
+    const approaches: ApproachOption[] = a(p.approaches)
+      .slice(0, 4)
+      .map((x, i) => ({ id: APPROACH_IDS[i], text: cleanText(o(x).text, 200), domain: dom(o(x).domain) ?? DOMAINS[i] }));
+    if (approaches.length !== 4 || !cleanText(p.happening, 1200)) return null;
+    const category = (CATEGORY_IDS as string[]).includes(String(p.category)) ? (p.category as RoomCategory) : "customer-escalation";
+    return checked({
+      ...base,
+      draft: {
+        // A draft with no room key gets one from its final id (bossBoxWithId): the id is not known here.
+        key: room,
+        source: "gestalt",
+        title: cleanText(p.title, 120) || title,
+        category,
+        role: "general",
+        pressures: a(p.pressures).filter((x): x is Pressure => (PRESSURES as readonly string[]).includes(String(x))).slice(0, 3),
+        happening: cleanText(p.happening, 1200),
+        involved: cleanText(p.involved, 300),
+        stakes: cleanText(p.stakes, 300),
+        success: cleanText(p.success, 300),
+        constraints: cleanText(p.constraints, 300),
+        approaches,
+        type: "single",
+        referenceType: "none",
+        updated: today,
+      },
+    });
   }
-  return out;
+  if (kind === "reference-draft") {
+    const top = a(p.top)
+      .slice(0, 3)
+      .map((x) => ({ theme: themeFrom(o(x).theme), reason: cleanText(o(x).reason, 200) }))
+      .filter((x) => x.theme);
+    if (top.length !== 3 || new Set(top.map((x) => x.theme)).size !== 3 || !room) return null;
+    return checked({ ...base, reference: { points: Object.fromEntries(top.map((x, i) => [x.theme, 3 - i])), top, phaseNote: cleanText(p.phaseNote, 300), label: "gestalt" } });
+  }
+  if (kind === "inject-list") {
+    if (!room) return null;
+    const reactions = a(p.reactions)
+      .slice(0, 3)
+      .map((x, i) => {
+        const r = o(x);
+        const set = (v: unknown) => ({ inject: cleanText(o(v).inject, 400), source: cleanText(o(v).source, 80) || "An email", presses: dom(o(v).presses) ?? DOMAINS[i] });
+        return { id: `r${i + 1}`, approaches: a(r.approaches).map(String).filter((z): z is ApproachId => (APPROACH_IDS as string[]).includes(z)), likely: set(r.likely), dangerous: set(r.dangerous) };
+      })
+      .filter((r) => r.likely.inject && r.dangerous.inject);
+    if (!reactions.length) return null;
+    const map = Object.fromEntries(APPROACH_IDS.map((ap) => [ap, reactions.find((r) => r.approaches.includes(ap))?.id ?? reactions[0].id])) as Record<ApproachId, string>;
+    const counter = a(p.counterOptions)
+      .slice(0, 4)
+      .map((x, i) => ({ id: APPROACH_IDS[i], text: cleanText(o(x).text, 200), domain: dom(o(x).domain) ?? DOMAINS[i] }));
+    return checked({
+      ...base,
+      raid: {
+        map,
+        reactions: reactions.map(({ id: rid, likely, dangerous }) => ({ id: rid, likely, dangerous })),
+        ...(counter.length === 4 ? { counterOptions: counter } : {}),
+        ...(cleanText(p.merge, 400) ? { merge: cleanText(p.merge, 400) } : {}),
+        locked: false,
+      },
+    });
+  }
+  if (kind === "room-review") {
+    if (!room) return null;
+    const notes = a(p.rules)
+      .slice(0, 6)
+      .map((x) => ({ rule: cleanText(o(x).rule, 80), pass: o(x).pass === true, note: cleanText(o(x).note, 300) }))
+      .filter((x) => x.rule);
+    if (!notes.length) return null;
+    return checked({ ...base, review: { pass: notes.every((n) => n.pass), notes, date: created || today } });
+  }
+  return null;
+}
+
+/** The box once the reader has given it its final id: a room draft that has no room key opens under `gestalt-` and that id. */
+export function bossBoxWithId(box: Omit<BossLootBox, "id">, id: string): BossLootBox {
+  const draft = box.draft && !box.draft.key ? { ...box.draft, key: `gestalt-${id}` } : box.draft;
+  return { ...box, id, ...(draft ? { draft } : {}) };
 }

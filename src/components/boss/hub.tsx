@@ -1,6 +1,6 @@
-import { groupName, openSessionCount, sessionLinkLabel } from "@/lib/boss-session-view";
+import { groupName, openSessionCount, sessionLinkLabel, whoPlaysLine } from "@/lib/boss-session-view";
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { CheckCircle2, DoorOpen, Loader2, Play, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select";
 import { Disclosure } from "@/components/strengths/disclosure";
-import { useBossChanges, useBossRooms, useBossSessions, useBossSettings } from "@/hooks/use-boss";
+import { raidTreesKey, useBossRooms, useBossSessions, useBossSettings, useSetUpSession } from "@/hooks/use-boss";
 import { useScope } from "@/hooks/use-guilds";
 import { useRoster } from "@/hooks/use-team-data";
 import { VoteSourceSetup } from "@/components/boss/setup";
@@ -19,12 +19,11 @@ import { ExportsPanel } from "@/components/boss/exports";
 import { ClearFormDialog } from "@/components/boss/why-text";
 import { PartyThinkingMap } from "@/components/boss/thinking-map";
 import { CATEGORY_IDS, CATEGORY_LABEL, ROLE_IDS, ROLE_LABEL, STARTER_ROOMS } from "@/lib/boss-content";
-import { newSession, raidStartCheck } from "@/lib/boss-session";
+import { DEFAULT_SESSION_SETTINGS, raidStartCheck, whoPlays } from "@/lib/boss-session";
+import { inPack } from "@/lib/boss-store";
 import { fetchRaidTrees } from "@/lib/raid-store";
 import { useQuery } from "@tanstack/react-query";
-import { FormsError } from "@/lib/boss-forms";
-import { SourceError } from "@/lib/boss-sources";
-import { todayIso, formatDate } from "@/lib/development";
+import { formatDate } from "@/lib/development";
 import type { RoleId, Session } from "@/lib/boss-types";
 import { fromSkin, labelWord, midWord, productName } from "@/lib/skin";
 
@@ -46,55 +45,39 @@ const STATUS_LABEL: Record<Session["status"], string> = fromSkin(() => ({
 /** The development-only note, naming Boss Rooms in the Skin's words. */
 export const notForReview = () => `${labelWord("bossRoom", true)} is a development tool. Its data is not for performance reviews, hiring, promotion or pay.`;
 
+/** "Who plays: …" before a Session is set up; the Sessions form and the Raids tab both show it. */
+export function WhoPlays({ group }: { group: Session["group"] }) {
+  return (
+    <p>
+      <span className="font-medium">Who plays: </span>
+      {whoPlaysLine(group)}
+    </p>
+  );
+}
+
 function StartSession() {
-  const navigate = useNavigate();
   const { rooms } = useBossRooms();
-  const sessions = useBossSessions();
   const { boss, source } = useBossSettings();
-  const changes = useBossChanges();
   const roster = useRoster();
   const { guild } = useScope();
+  const { setUp, busy } = useSetUpSession();
   const [roomKey, setRoomKey] = useState("");
   const [wholeParty, setWholeParty] = useState(false);
-  const [want, setWant] = useState(true);
-  const [approach, setApproach] = useState(true);
-  const [managerVotes, setManagerVotes] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [want, setWant] = useState(DEFAULT_SESSION_SETTINGS.wantToLead);
+  const [approach, setApproach] = useState(DEFAULT_SESSION_SETTINGS.approachRound);
+  const [managerVotes, setManagerVotes] = useState(DEFAULT_SESSION_SETTINGS.managerVotes);
   const live = rooms.filter((r) => !r.archived);
-  const pack = boss.role ? live.filter((r) => r.role === boss.role || r.source !== "starter") : live;
+  const pack = inPack(live, boss.role);
   const room = live.find((r) => r.key === roomKey) ?? pack[0];
-  const people = roster.data?.people ?? [];
-  const useGuild = guild && !wholeParty;
-  const members = useGuild ? guild.members : people.map((p) => p.name);
+  const group = whoPlays(wholeParty ? undefined : guild, (roster.data?.people ?? []).map((p) => p.name));
+  const members = group.members;
   const isRaid = room?.type === "raid";
-  const trees = useQuery({ queryKey: ["raid-trees", room?.key ?? ""], queryFn: () => fetchRaidTrees(room!.key), enabled: isRaid });
+  const trees = useQuery({ queryKey: raidTreesKey(room?.key ?? ""), queryFn: () => fetchRaidTrees(room!.key), enabled: isRaid });
   const raidCheck = isRaid && trees.data ? raidStartCheck(trees.data) : null;
   const raidProblems = raidCheck?.problems ?? [];
   const raidBlocked = isRaid && !raidCheck?.tree;
 
-  const start = async () => {
-    if (!room || !source) return;
-    setBusy(true);
-    try {
-      const cursor = await source.startCursor(sessions.data ?? []);
-      const s = newSession({
-        room,
-        group: { key: useGuild ? guild!.key : "", name: useGuild ? guild!.name : labelWord("party"), members },
-        settings: { wantToLead: want, approachRound: approach, managerVotes, excludeManager: true },
-        cursor,
-        sessionCount: (sessions.data ?? []).length,
-        source: source.kind,
-        today: todayIso(),
-        tree: raidCheck?.tree ?? null,
-      });
-      await changes.session.mutateAsync(s);
-      navigate(`/boss/${s.id}`);
-    } catch (e) {
-      toast.error(e instanceof FormsError || e instanceof SourceError ? e.message : "Couldn't start the session. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const start = () => room && setUp({ room, group, settings: { ...DEFAULT_SESSION_SETTINGS, wantToLead: want, approachRound: approach, managerVotes }, tree: raidCheck?.tree ?? null });
 
   const byCategory = CATEGORY_IDS.map((c) => ({ c, rooms: pack.filter((r) => r.category === c) })).filter((g) => g.rooms.length);
   return (
@@ -118,10 +101,7 @@ function StartSession() {
           {boss.role && <p className="text-xs text-muted-foreground">Showing the {ROLE_LABEL[boss.role]} pack and your own rooms.</p>}
         </div>
         <div className="space-y-2 text-sm">
-          <p>
-            <span className="font-medium">Who plays: </span>
-            {useGuild ? `${guild!.name} (${members.length})` : `the whole ${midWord("party")} (${members.length})`}
-          </p>
+          <WhoPlays group={group} />
           {guild && (
             <label className="flex items-center gap-2">
               <Switch checked={wholeParty} onCheckedChange={setWholeParty} aria-label={`Run it for the whole ${midWord("party")} instead`} />
@@ -150,7 +130,7 @@ function StartSession() {
           ))}
         </ul>
       )}
-      <Button onClick={() => void start()} disabled={!room || !source || busy || members.length === 0 || raidBlocked}>
+      <Button onClick={() => void start()} disabled={!room || !source || busy !== null || members.length === 0 || raidBlocked}>
         {busy ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Play aria-hidden="true" className="size-4" />}
         Set up the session
       </Button>

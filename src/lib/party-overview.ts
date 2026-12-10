@@ -5,11 +5,14 @@ import type { DirectoryPerson, OrgMember, Resolution } from "@/lib/directory";
 import type { Guild } from "@/lib/guilds";
 import { nameKey } from "@/lib/names";
 import { isOverdue, type DevelopmentPlan } from "@/lib/development";
-import { DOMAINS, THEME_DOMAIN, domainCounts, firstName, isPartialProfile, type Domain, type Person } from "@/lib/roster";
+import { DOMAINS, DOMAIN_THEMES, THEME_DOMAIN, domainCounts, firstName, isPartialProfile, type Domain, type Person } from "@/lib/roster";
 import { COMPANY_MODEL, SHOWN_FIRST, type Principle } from "@/lib/company-model";
 import { principleShares } from "@/lib/leadership";
 import { PRINCIPLE_DOT, partyPractices } from "@/lib/practices";
 import { fill, productName } from "@/lib/skin";
+import { BLIND_SPOT_SHARE, DOMINANT_SHARE, OVERLAP_RISK, safetyPrompts, teamingPrompts, type TeamStage, type TeamingPhase } from "@/lib/coaching";
+import { coopRoles, type Role } from "@/lib/roles";
+import { THEME_GUIDE } from "@/lib/theme-guide";
 import { PLAIN } from "@/lib/skins";
 
 /** Natural themes (Top 5) and the "top 10" window the common-strengths table counts. */
@@ -25,7 +28,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 /* ---------- Hero ---------- */
 
 export function questStats(plans: DevelopmentPlan[]): { active: number; overdue: number } {
-  return { active: plans.filter((p) => p.status !== "done").length, overdue: plans.filter(isOverdue).length };
+  return { active: plans.filter((p) => p.status !== "done").length, overdue: plans.filter((p) => isOverdue(p)).length };
 }
 
 export interface BalanceRow {
@@ -319,5 +322,81 @@ export function partyPrinciples(people: Person[]): PartyPrinciples {
     first: first.map(column),
     rest: rest.map(column),
     lightest: COMPANY_MODEL.principles.find((p) => p.id === party.lightest)!,
+  };
+}
+
+/* ---------- Party insights ---------- */
+
+/** Party insights wait until the people on screen hold at least this many Profiles. */
+export const INSIGHTS_MIN_PROFILES = 3;
+/** A theme in the top 10 of at least this share of the people (and two or more of them) may be an overused strength. */
+export const OVERLAP_SHARE = 0.5;
+
+export interface InsightsWaiting {
+  state: "waiting";
+  /** Profiles on screen: people with at least one ranked theme. */
+  profiles: number;
+  needed: number;
+  more: number;
+  sentence: string;
+}
+
+export interface InsightsReady {
+  state: "ready";
+  /** People the insights are drawn from. */
+  n: number;
+  /** Each Domain's share of the Top 5 themes, 0–1. */
+  share: Record<Domain, number>;
+  /** Domains below the blind-spot share. */
+  gaps: Domain[];
+  /** Themes no one has in their top 10, by Domain. */
+  missing: { d: Domain; themes: string[] }[];
+  /** Themes shared by at least half the people (two or more), most shared first. */
+  overlaps: { theme: string; c: number; risk: string }[];
+  /** Domains at or above the dominant share. */
+  pressured: Domain[];
+  safety: string[];
+  teaming: Record<TeamingPhase, string>;
+  roles: Record<TeamingPhase, Role | null>;
+}
+
+/** A Profile counts toward the insights when it holds at least one ranked theme (a hand-edited roster entry may hold none). */
+const hasProfile = (p: Person) => p.themes.length > 0;
+
+/** What Party insights show for the people on screen (the Party, or the Guild in scope): a waiting note below INSIGHTS_MIN_PROFILES Profiles, otherwise the insights. */
+export function partyInsights(people: Person[], stage: TeamStage | ""): InsightsWaiting | InsightsReady {
+  const profiles = people.filter(hasProfile).length;
+  if (profiles < INSIGHTS_MIN_PROFILES) {
+    const more = INSIGHTS_MIN_PROFILES - profiles;
+    return {
+      state: "waiting",
+      profiles,
+      needed: INSIGHTS_MIN_PROFILES,
+      more,
+      sentence: fill(
+        `{Party} insights start at ${INSIGHTS_MIN_PROFILES} {profile:many}. ${more === 1 ? "Add one more {profile} to see them." : `Add ${more} more {profile:many} to see them.`}`,
+      ),
+    };
+  }
+  const n = people.length;
+  const count = new Map<string, number>();
+  for (const p of people) for (const t of p.themes) if (t.rank <= TOP_TEN) count.set(t.theme, (count.get(t.theme) ?? 0) + 1);
+  const top5 = DOMAINS.map((d) => ({ d, total: people.reduce((s, p) => s + domainCounts(p.themes, TOP_FIVE)[d], 0) }));
+  const sum = Math.max(1, top5.reduce((s, x) => s + x.total, 0));
+  const share = Object.fromEntries(top5.map((x) => [x.d, x.total / sum])) as Record<Domain, number>;
+  return {
+    state: "ready",
+    n,
+    share,
+    gaps: DOMAINS.filter((d) => share[d] < BLIND_SPOT_SHARE),
+    missing: DOMAINS.map((d) => ({ d, themes: DOMAIN_THEMES[d].filter((t) => !count.get(t)) })).filter((x) => x.themes.length),
+    overlaps: [...count.entries()]
+      .filter(([, c]) => c >= 2 && c / n >= OVERLAP_SHARE)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([theme, c]) => ({ theme, c, risk: OVERLAP_RISK[theme] ?? THEME_GUIDE[theme]?.watch ?? "" })),
+    pressured: DOMAINS.filter((d) => share[d] >= DOMINANT_SHARE),
+    safety: safetyPrompts(share),
+    teaming: teamingPrompts(share, stage, n),
+    roles: coopRoles(people),
   };
 }

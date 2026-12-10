@@ -7,8 +7,30 @@
 //    that says "copied" and copies nothing, a save that goes nowhere). Use <CopyButton> / copyText / saveBlob / saveTextFile.
 //    No markup from strings (docs/specs/local-route.md, threat 6): dangerouslySetInnerHTML only in the LOCKED chart.tsx
 //    (its own fixed style rules); innerHTML, outerHTML, insertAdjacentHTML and document.write nowhere in src or local/pages.
-// 3. src/index.css leaves the On this computer route's files out of Tailwind's scan, so the CMR stylesheet never changes.
-// The checks in 2 and 3 are proven on sample sources every run (SELF_TESTS, CSS_SELF_TESTS); a rule that stops matching fails the gate.
+//    The generated Copilot Studio client (Microsoft's connector for Gestalt) is optional: a copy whose organization has no Gestalt
+//    doesn't register the connector, so its generated/ may not hold the client, and a static import of it in src stops the whole app
+//    from building. src/lib/agent.ts reaches it through import.meta.glob, which finds the file or gives nothing; nothing else imports it,
+//    by name or as a namespace (`import * as G`, `G.MicrosoftCopilotStudioService`). Because that glob hides the client from tsc, a type
+//    check here (tests/lint/copilot-client.types.ts) proves the generated call still fits the shape agent.ts calls it with.
+// 3. Day maths in src: only src/lib/day.ts works out today, a local day, days between, added days, weekdays or ISO
+//    weeks. Elsewhere it flags a date's year, month, day or weekday parts (local or UTC, read or set), a timestamp cut
+//    to its date (`.slice(0, 10)` on a date, `.split("T")`), a "yyyy-MM-dd" format passed to a call, a day in
+//    milliseconds (86400000 in any spelling, 24 × 60 × 60 × 1000 in any order) and a day text with a time appended
+//    handed to Date or Date.parse ("T00:00:00"). Comments and copy don't count. A line that is not calendar-day maths
+//    carries `// day-ok: <reason>` on it or the line above. The template's unused dashboard helpers are exempt.
+// 4. No cut-off text in src: a `truncate`, `line-clamp-*` or `text-ellipsis` class, or `text-overflow: ellipsis` in a style sheet,
+//    cuts a name or sentence off with "…", unreadable on a shared screen or a touch screen. Let it wrap; a cut that is right
+//    (a fixed-size box) carries `// cut-ok: <reason>` or `{/* cut-ok: <reason> */}` on its line or the line above.
+// 5. No hand-typed "Top 5" in a src string: the term is the Skin's Top 5 word, and Gallup's report names are GALLUP_REPORTS
+//    (src/lib/report-import.ts). Elsewhere a literal one carries `// top5-ok: <reason>`.
+// 6. Only listed Modules reach the generated clients (the connectors' generated/ folder): MAY_REACH_GENERATED lists each Module with the
+//    clients it may name. An import, an export-from or a dynamic import of generated/ (by client name, by file path, or the whole folder as
+//    a namespace, `export *` or a bare import) from any other Module fails, naming the Module and the client; so does a client the Module
+//    is not listed for. A glob string that names generated/ counts as an import everywhere except the agent Module, whose glob may name
+//    only the Copilot Studio client (MAY_GLOB_GENERATED). An entry that no longer holds fails too, so the list shrinks as each area moves
+//    onto its CMR Adapter Module. The check is here, not in the ESLint config (a protected scaffold file).
+// 7. src/index.css leaves the On this computer route's files out of Tailwind's scan, so the CMR stylesheet never changes.
+// The checks in 2 to 7 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, CSS_SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -19,7 +41,8 @@ const APP = path.join(HERE, "..", "..");
 const E2E = path.join(HERE, "..", "e2e");
 const ts = createRequire(path.join(APP, "package.json"))("typescript");
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-const marked = (lines, i, tag) => [lines[i], lines[i - 1] || ""].some((l) => new RegExp(`//\\s*${tag}:\\s*\\S`).test(l));
+// A marker with a reason, as a line comment or a block comment (so it can sit inside JSX: {/* tag: reason */}).
+const marked = (lines, i, tag) => [lines[i], lines[i - 1] || ""].some((l) => new RegExp(`(?://|/\\*)\\s*${tag}:\\s*(?!\\*/)\\S`).test(l));
 
 /* ---------- 2. Single owners in src ---------- */
 const OWNERS = {
@@ -29,13 +52,34 @@ const OWNERS = {
   // chart.tsx is a LOCKED template file whose <style> holds the chart's own colour rules.
   html: ["src/components/ui/chart.tsx"],
   markup: [],
+  // The dashboard helpers are template scaffold the app doesn't use.
+  day: ["src/lib/day.ts", "src/lib/dashboard-data.ts", "src/lib/dashboard-charts.ts"],
+  copilot: [],
+  // The one place that may name the client's export, on the object the glob found.
+  copilotName: ["src/lib/agent.ts"],
 };
 const USE = {
   clipboard: "copy through <CopyButton> (@/components/copy-button) or copyText (@/lib/copy-text), never the clipboard or execCommand directly",
   download: "save through saveBlob / saveTextFile (@/lib/save-file), never a hand-built download link",
   html: "render text through React or textContent; connector data is untrusted (threat 6)",
   markup: "build elements with createElement and textContent; connector data is untrusted (threat 6)",
+  day: 'work days out with @/lib/day (localToday, localDay, dayOf, daysBetween, addDays, addMonths, weekdayOf, isoWeek, DAY_MS, shiftMoment, momentDays), or mark a line that is not calendar-day maths "// day-ok: <reason>"',
+  copilot: "the generated Copilot Studio client is optional (a copy without Gestalt doesn't have it): reach it only through import.meta.glob in src/lib/agent.ts, never an import",
+  copilotName: "the generated Copilot Studio client is optional (a copy without Gestalt doesn't have it): only src/lib/agent.ts, which finds it with import.meta.glob, may use MicrosoftCopilotStudioService",
 };
+/** Kinds a marker on the line, or the line above, lets through. */
+const MARKER = { day: "day-ok" };
+
+// 3. Day maths: only src/lib/day.ts works out today, a local day, days between, added days, weekdays or ISO weeks.
+const DATE_PARTS = new Set(["getFullYear", "getMonth", "getDate", "getDay", "getYear", "getUTCFullYear", "getUTCMonth", "getUTCDate", "getUTCDay",
+  "setFullYear", "setMonth", "setDate", "setYear", "setUTCFullYear", "setUTCMonth", "setUTCDate"]);
+const DAY_MS = 86_400_000;
+/** A name that holds a date or timestamp text (cutting a list to ten items is not day maths). */
+const DATE_NAME = /(date|day|iso|time|stamp|when|start|end|updated|created|^at$|At$|On$)/i;
+/** A format pattern for a day, made only of format letters and separators. */
+const DAY_FORMAT = /^[yMdHhmsSaxXT':.\-/ ]*yyyy[-/.]?MM[-/.]?dd[yMdHhmsSaxXT':.\-/ ]*$/;
+/** A time of day appended to a day text ("T00:00:00", "T12:00:00Z"). */
+const TIME_SUFFIX = /^T\d{2}:\d{2}/;
 
 /** The calls in one source file that belong to another module. `rel` is the path from the app root, with forward slashes. */
 function bypasses(rel, text) {
@@ -43,17 +87,70 @@ function bypasses(rel, text) {
   const kind = rel.endsWith("x") ? ts.ScriptKind.TSX : /\.m?js$/.test(rel) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, kind);
   const found = [];
+  const lines = text.split("\n");
   const hit = (n, kind, what) => {
-    if (!OWNERS[kind].includes(rel)) found.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${what}: ${USE[kind]}`);
+    const line = sf.getLineAndCharacterOfPosition(n.getStart()).line;
+    if (OWNERS[kind].includes(rel) || (MARKER[kind] && marked(lines, line, MARKER[kind]))) return;
+    found.push(`${rel}:${line + 1}: ${what}: ${USE[kind]}`);
   };
   const nameOf = (n) => (ts.isPropertyAccessExpression(n) ? n.name.text : ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) ? n.argumentExpression.text : "");
   const isNavigator = (e) => (ts.isIdentifier(e) && e.text === "navigator") || (ts.isPropertyAccessExpression(e) && e.name.text === "navigator"); // navigator, window.navigator, globalThis.navigator
+  const unwrap = (e) => (ts.isParenthesizedExpression(e) ? unwrap(e.expression) : e);
+  const isNumber = (e) => ts.isNumericLiteral(unwrap(e));
+  const numberOf = (e) => Number(unwrap(e).text.replaceAll("_", ""));
+  const isTimes = (e) => ts.isBinaryExpression(unwrap(e)) && unwrap(e).operatorToken.kind === S.AsteriskToken;
+  /** The factors of a chain of multiplications, parentheses removed. */
+  const factors = (e) => (isTimes(e) ? [...factors(unwrap(e).left), ...factors(unwrap(e).right)] : [unwrap(e)]);
+  /** The name a value is read from: an identifier, a property, or the receiver of toISOString(). */
+  const holder = (e) => {
+    e = unwrap(e);
+    if (ts.isCallExpression(e) && nameOf(e.expression) === "toISOString") return "iso";
+    return ts.isIdentifier(e) ? e.text : nameOf(e);
+  };
+  /** The literal texts of a template or a string concatenation. */
+  const literalParts = (e) => {
+    e = unwrap(e);
+    if (ts.isTemplateExpression(e)) return [e.head.text, ...e.templateSpans.map((s) => s.literal.text)];
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === S.PlusToken) return [...literalParts(e.left), ...literalParts(e.right)];
+    return ts.isStringLiteralLike(e) ? [e.text] : [];
+  };
+  const isDate = (e) => ts.isIdentifier(e) && e.text === "Date";
+  const dayMaths = (n) => {
+    if (ts.isCallExpression(n)) {
+      const name = nameOf(n.expression);
+      const [a, b] = n.arguments;
+      if (DATE_PARTS.has(name)) return `${name}()`;
+      if (["slice", "substring", "substr"].includes(name) && a && b && isNumber(a) && isNumber(b) && numberOf(a) === 0 && numberOf(b) === 10 && DATE_NAME.test(holder(n.expression.expression)))
+        return `${name}(0, 10) on a date`;
+      if (name === "split" && a && ts.isStringLiteralLike(a) && a.text === "T") return 'split("T")';
+      if (n.arguments.some((x) => ts.isStringLiteralLike(x) && DAY_FORMAT.test(x.text))) return 'a "yyyy-MM-dd" format';
+      if ((nameOf(n.expression) === "parse" && isDate(n.expression.expression)) || isDate(n.expression))
+        if (a && literalParts(a).some((t) => TIME_SUFFIX.test(t))) return "a day with a time appended, handed to Date";
+    }
+    if (ts.isNewExpression(n) && isDate(n.expression) && n.arguments?.[0] && literalParts(n.arguments[0]).some((t) => TIME_SUFFIX.test(t))) return "a day with a time appended, handed to Date";
+    if (ts.isNumericLiteral(n) && numberOf(n) === DAY_MS) return "a day in milliseconds";
+    if (isTimes(n) && !isTimes(n.parent)) {
+      const lits = factors(n).filter(isNumber).map(numberOf);
+      const all = lits.length === factors(n).length;
+      const need = [24, 60, 60, 1000];
+      const left = [...lits];
+      const has = need.every((x) => { const i = left.indexOf(x); return i >= 0 && left.splice(i, 1); });
+      if (has || (all && lits.reduce((p, x) => p * x, 1) === DAY_MS)) return "a day in milliseconds";
+    }
+    return "";
+  };
   const visit = (n) => {
+    const day = dayMaths(n);
+    if (day) hit(n, "day", day);
     if (nameOf(n) === "clipboard" && isNavigator(n.expression)) hit(n, "clipboard", "navigator.clipboard");
     else if (ts.isVariableDeclaration(n) && ts.isObjectBindingPattern(n.name) && n.initializer && isNavigator(n.initializer) && n.name.elements.some((e) => (e.propertyName ?? e.name).getText() === "clipboard")) hit(n, "clipboard", "navigator.clipboard");
     else if (ts.isCallExpression(n) && nameOf(n.expression) === "execCommand") hit(n, "clipboard", "execCommand");
     else if (ts.isBinaryExpression(n) && n.operatorToken.kind === S.EqualsToken && nameOf(n.left) === "download") hit(n, "download", "a.download");
     else if (ts.isCallExpression(n) && nameOf(n.expression) === "setAttribute" && ts.isStringLiteralLike(n.arguments[0] ?? n) && n.arguments[0]?.text === "download") hit(n, "download", 'setAttribute("download")');
+    else if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteralLike(n.moduleSpecifier) && /generated/.test(n.moduleSpecifier.text) && (/CopilotStudio/.test(n.getText()) || (ts.isImportDeclaration(n) && n.importClause?.namedBindings && ts.isNamespaceImport(n.importClause.namedBindings)) || (ts.isExportDeclaration(n) && !n.exportClause))) hit(n, "copilot", "import of the generated Copilot Studio client (a namespace import or export * of generated reaches it too)");
+    else if (nameOf(n) === "MicrosoftCopilotStudioService") hit(n, "copilotName", "MicrosoftCopilotStudioService");
+    else if (ts.isBindingElement(n) && (n.propertyName ?? n.name).getText() === "MicrosoftCopilotStudioService") hit(n, "copilotName", "MicrosoftCopilotStudioService");
+    else if (ts.isCallExpression(n) && n.expression.kind === S.ImportKeyword && ts.isStringLiteralLike(n.arguments[0] ?? n) && /generated.*CopilotStudio/.test(n.arguments[0]?.text ?? "")) hit(n, "copilot", "import() of the generated Copilot Studio client");
     else if (ts.isJsxAttribute(n) && n.name.getText() === "download" && n.parent.parent.tagName?.getText() === "a") hit(n, "download", "<a download>");
     else if (ts.isJsxAttribute(n) && n.name.getText() === "dangerouslySetInnerHTML") hit(n, "html", "dangerouslySetInnerHTML");
     else if (["innerHTML", "outerHTML", "insertAdjacentHTML"].includes(nameOf(n))) hit(n, "markup", nameOf(n));
@@ -74,6 +171,19 @@ const SELF_TESTS = [
   ["a.download = file", "src/x.ts", 'const a = document.createElement("a"); a.download = "f.txt";', 1],
   ['a.setAttribute("download")', "src/x.ts", 'a.setAttribute("download", "f.txt");', 1],
   ["<a download>", "src/x.tsx", 'export const L = () => <a href="/f" download="f.txt">f</a>;', 1],
+  ["Copilot Studio client by name", "src/lib/x.ts", 'import { MicrosoftCopilotStudioService } from "../../generated";', 1],
+  ["Copilot Studio client by path", "src/lib/x.ts", 'import { S } from "../../generated/services/MicrosoftCopilotStudioService";', 1],
+  ["Copilot Studio client, re-exported", "src/lib/x.ts", 'export { MicrosoftCopilotStudioService } from "../../generated";', 1],
+  ["Copilot Studio client, dynamic import", "src/lib/x.ts", 'const m = await import("../../generated/services/MicrosoftCopilotStudioService");', 1],
+  ["Copilot Studio client, namespace import", "src/lib/x.ts", 'import * as G from "../../generated"; export const call = G.MicrosoftCopilotStudioService.ExecuteCopilotAsyncV2;', 2],
+  ["Copilot Studio client, namespace import alone", "src/lib/x.ts", 'import * as G from "../../generated"; export const all = G;', 1],
+  ["Copilot Studio client, export *", "src/lib/x.ts", 'export * from "../../generated";', 1],
+  ["Copilot Studio client, destructured", "src/lib/x.ts", "const { MicrosoftCopilotStudioService: S } = generated;", 1],
+  ["Copilot Studio client, element access", "src/lib/x.ts", 'const S = generated["MicrosoftCopilotStudioService"];', 1],
+  ["agent.ts may name the client on what the glob found", "src/lib/agent.ts", "const s = (await load()).MicrosoftCopilotStudioService;", 0],
+  ["agent.ts may not import it", "src/lib/agent.ts", 'import { MicrosoftCopilotStudioService } from "../../generated";', 1],
+  ["the other connectors' clients are always there", "src/lib/x.ts", 'import { OneDriveforBusinessService } from "../../generated";', 0],
+  ["import.meta.glob finds the client or gives nothing", "src/lib/x.ts", 'const f = import.meta.glob("../../generated/services/MicrosoftCopilotStudioService.ts");', 0],
   ["the clipboard module may use the clipboard", "src/lib/copy-text.ts", 'navigator.clipboard.writeText("x"); document.execCommand("copy");', 0],
   ["the clipboard module may not build a download", "src/lib/copy-text.ts", 'a.download = "f.txt";', 1],
   ["the save module may build a download", "src/lib/save-file.ts", 'a.download = "f.txt";', 0],
@@ -91,15 +201,334 @@ const SELF_TESTS = [
   ["window.document.writeln", "src/x.ts", "window.document.writeln(name);", 1],
   ["innerHTML in the page boot", "local/pages/boot.js", "box.innerHTML = text;", 1],
   ["textContent, a stream write and markup words in strings are fine", "local/pages/boot.js", 'box.textContent = "innerHTML"; stream.write(x); // document.write(x)', 0],
+  // Day maths
+  ["a date's local parts", "src/x.ts", "const d = new Date(); const t = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;", 3],
+  ["a date's UTC parts and weekday", "src/x.ts", "const w = d.getUTCDay() || d.getDay(); const y = d.getUTCFullYear(); const m = d['getUTCMonth']();", 4],
+  ["setting a date's parts", "src/x.ts", "d.setDate(d.getDate() + 1); d.setUTCDate(1); d.setMonth(2); d.setFullYear(2027);", 5],
+  ["a timestamp cut to its date", "src/x.ts", "const a = new Date().toISOString().slice(0, 10); const b = s.date.slice(0, 10); const c = updatedAt.substring(0, 10);", 3],
+  ["a timestamp split at its T", "src/x.ts", 'const day = iso.split("T")[0];', 1],
+  ['a "yyyy-MM-dd" format', "src/x.ts", 'set(format(d, "yyyy-MM-dd")); formatDate(v, "yyyy-MM-dd\'T\'HH:mm");', 2],
+  ["a day in milliseconds, any spelling", "src/x.ts", "const a = 86400000, b = 86_400_000, c = 864e5, d = 8.64e7;", 4],
+  ["a day in milliseconds as a product, any order", "src/x.ts", "const a = 24 * 60 * 60 * 1000; const b = 1000 * 60 * 60 * 24; const c = (60 * 60) * 24 * 1000 * 7; const d = 86400 * 1000; const e = n * 24 * 60 * 60 * 1000;", 5],
+  ["a day text with a time appended, handed to Date", "src/x.ts", "const a = new Date(`${day}T00:00:00Z`); const b = Date.parse(`${day}T12:00:00`); const c = new Date(day + \"T00:00:00\");", 3],
+  ["the day module may do day maths", "src/lib/day.ts", "const t = `${d.getFullYear()}`; const n = 24 * 60 * 60 * 1000; const s = x.toISOString().slice(0, 10);", 0],
+  ["the dashboard helpers are exempt", "src/lib/dashboard-data.ts", 'const k = format(d, "yyyy-MM-dd"); d.setDate(d.getDate() - 1);', 0],
+  ["a day-ok marker passes, on the line or the line above", "src/x.ts", "const a = d.getDate(); // day-ok: a test of the marker\n// day-ok: an Excel serial date is days of time\nconst b = (v - 25569) * 86_400_000;", 0],
+  ["a day-ok marker needs a reason", "src/x.ts", "const a = d.getDate(); // day-ok:", 1],
+  ["a day-ok marker lets only day maths through", "src/x.ts", 'navigator.clipboard.writeText("x"); // day-ok: not a clipboard marker', 1],
+  ["comments and copy that mention dates are not day maths", "src/x.ts", '// d.getDate(); 24 * 60 * 60 * 1000; "yyyy-MM-dd"\nconst help = fill("Dates are written yyyy-MM-dd, like 2026-10-15T00:00:00."); const s = "86400000";', 0],
+  ["a timestamp cut to its time, a span in seconds and a top ten are not day maths", "src/x.ts", "const utc = (d: Date) => d.toISOString().slice(0, 19); const MAX_AGE = 60 * 60 * 24 * 7; const top = themes.slice(0, 10); const h = new Date().getHours(); const t = Date.UTC(2026, 0, 1);", 0],
 ];
 for (const [name, rel, source, want] of SELF_TESTS) {
   const got = bypasses(rel, source).length;
   if (got !== want) { console.error(`lint self-test failed: "${name}" gave ${got} hit(s), wanted ${want}`); process.exit(1); }
 }
 
+/* ---------- 3. No cut-off text, 4. No hand-typed Top 5 ---------- */
+// Files that may cut or say "Top 5", each with its reason, as the single owners above list the LOCKED PDF button.
+const MAY_CUT = [
+  // The shadcn primitives are template files; the caller's text decides what they hold.
+  "src/components/ui/",
+  // LOCKED template file: a fixed one-line title, not a name.
+  "src/components/connector-policy-banner.tsx",
+];
+const MAY_SAY_TOP5 = [
+  // A Skin's own words, Top 5 among them.
+  "src/lib/skins/",
+  // Reads and names Gallup's reports ("Top 5 or All 34"), which are Gallup's words, not the term.
+  "src/lib/report-import.ts",
+];
+const owns = (list, rel) => list.some((p) => (p.endsWith("/") ? rel.startsWith(p) : rel === p));
+const CUT = /(?<![\w-])(truncate|text-ellipsis|line-clamp-(?:\d+|\[[^\]\s]*\]))(?![\w-])/g;
+const TOP5 = /\btop(?: |\u00a0|\\u00a0|\\xa0|&nbsp;|&#160;)5(?!\d)/gi;
+const CUT_USE = 'let it wrap instead (min-w-0 wrap-anywhere), or mark "// cut-ok: <reason>" ({/* cut-ok: <reason> */} in JSX)';
+const TOP5_USE =
+  'say the Skin\'s Top 5 word ({top5} in fill, labelWord("top5") / midWord("top5")), or GALLUP_REPORTS (@/lib/report-import) for Gallup\'s report names, or mark "// top5-ok: <reason>"';
+
+/** A class list, not a sentence: no capital letter and no sentence punctuation outside arbitrary values ("[...]"). */
+const classLike = (s) => {
+  const bare = s.replace(/\[[^\]]*\]/g, "");
+  return !/[A-Z]/.test(bare) && !/[.!?,;:](?:\s|$)/.test(bare);
+};
+
+/** The string literals, template text and (with `jsxText`) JSX text of a source file, each with its raw text and where it starts. Comments, regular expressions and module paths are not among them. */
+function strings(rel, text, jsxText) {
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const out = [];
+  const visit = (n) => {
+    const isModulePath = n.parent && (ts.isImportDeclaration(n.parent) || ts.isExportDeclaration(n.parent)) && n.parent.moduleSpecifier === n;
+    if (!isModulePath && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n) || (jsxText && ts.isJsxText(n)))) {
+      out.push({ raw: n.getText(sf), start: n.getStart(sf), cooked: ts.isJsxText(n) ? n.text : n.text ?? "" });
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return { sf, out };
+}
+
+/** Each match of `re` in the strings `pick` keeps, unless marked with `tag`: "<rel>:<line>: <what>: <use>". */
+function hits(rel, text, re, tag, pick, what, use, jsxText) {
+  const lines = text.split("\n");
+  const { sf, out } = strings(rel, text, jsxText);
+  const found = [];
+  for (const s of out) {
+    if (!pick(s)) continue;
+    for (const m of s.raw.matchAll(re)) {
+      const line = sf.getLineAndCharacterOfPosition(s.start + m.index).line;
+      if (!marked(lines, line, tag)) found.push(`${rel}:${line + 1}: ${what(m[0])}: ${use}`);
+    }
+  }
+  return found;
+}
+
+/** Text cut off with an ellipsis: a class in a TS/TSX file, or text-overflow: ellipsis in a style sheet. */
+function cuts(rel, text) {
+  if (owns(MAY_CUT, rel)) return [];
+  if (rel.endsWith(".css")) {
+    const lines = text.split("\n");
+    return lines.flatMap((l, i) => (/text-overflow\s*:\s*ellipsis/.test(l) && !marked(lines, i, "cut-ok") ? [`${rel}:${i + 1}: text-overflow: ellipsis cuts text off: ${CUT_USE}`] : []));
+  }
+  return hits(rel, text, CUT, "cut-ok", (s) => classLike(s.cooked), (c) => `"${c}" cuts text off`, CUT_USE, false);
+}
+
+/** "Top 5" typed by hand in a string or JSX text. */
+function top5s(rel, text) {
+  if (owns(MAY_SAY_TOP5, rel)) return [];
+  return hits(rel, text, TOP5, "top5-ok", () => true, () => '"Top 5" typed by hand', TOP5_USE, true);
+}
+
+const TEXT_SELF_TESTS = [
+  // [name, rule, rel, source, number of hits]
+  ["truncate on a name", cuts, "src/x.tsx", 'export const N = ({ n }: { n: string }) => <span className="block truncate font-medium">{n}</span>;', 1],
+  ["line-clamp-2 in a class-joining call", cuts, "src/x.tsx", 'export const N = ({ on }: { on: boolean }) => <p className={cn("text-sm", on && "line-clamp-2")}>x</p>;', 1],
+  ["an arbitrary line-clamp", cuts, "src/x.ts", "const c = `text-sm line-clamp-[3] ${x}`;", 1],
+  ["a class list with capitals and commas inside an arbitrary value", cuts, "src/x.ts", 'const c = "grid-cols-[1fr,Auto] truncate";', 1],
+  ["text-ellipsis in a class string", cuts, "src/x.ts", 'const CELL = "max-w-xs overflow-hidden text-ellipsis";', 1],
+  ["text-overflow: ellipsis in a style sheet", cuts, "src/x.css", ".name {\n  text-overflow: ellipsis;\n}", 1],
+  ["a style sheet marked with a block comment", cuts, "src/x.css", ".name {\n  /* cut-ok: a fixed-size tile */\n  text-overflow: ellipsis;\n}", 0],
+  ["marked with a line comment on the line above", cuts, "src/x.ts", '// cut-ok: a fixed-size canvas node\nconst c = "line-clamp-2 block";', 0],
+  ["marked with a JSX block comment", cuts, "src/x.tsx", 'export const N = () => (\n  <div>\n    {/* cut-ok: a fixed-size canvas node */}\n    <span className="line-clamp-2">x</span>\n  </div>\n);', 0],
+  ["marked on the same line", cuts, "src/x.ts", 'const c = "truncate"; // cut-ok: the full value is the hover title', 0],
+  ["a block-comment marker with no reason", cuts, "src/x.tsx", 'export const N = () => (\n  <div>\n    {/* cut-ok: */}\n    <span className="truncate">x</span>\n  </div>\n);', 1],
+  ["a line-comment marker with no reason", cuts, "src/x.ts", '// cut-ok:\nconst c = "truncate";', 1],
+  ["truncated-row and the word in a sentence", cuts, "src/x.tsx", 'const c = "truncated-row flex"; export const N = () => <p title="Long names truncate.">Names never truncate here.</p>;', 0],
+  ["comments and identifiers are not classes", cuts, "src/x.ts", '// className="truncate"\nconst truncate = (s: string) => s; /* line-clamp-2 */', 0],
+  ["the shadcn primitives own their cuts", cuts, "src/components/ui/select.tsx", 'const c = "flex truncate";', 0],
+  ["the LOCKED connector policy banner", cuts, "src/components/connector-policy-banner.tsx", 'const c = "min-w-0 flex-1 truncate";', 0],
+  ["Top 5 in JSX text", top5s, "src/x.tsx", "export const H = () => <th>Top 5</th>;", 1],
+  ["top 5 mid-sentence in a template", top5s, "src/x.ts", "const s = `${n} in top 5, ${m} in 6–10`;", 1],
+  ["Top, a no-break space and 5", top5s, "src/x.ts", 'const s = "Top\\u00a05 only"; const t = "Top\u00a05";', 2],
+  ["Top and a no-break space entity in JSX", top5s, "src/x.tsx", "export const H = () => <th>Top&nbsp;5</th>;", 1],
+  ["Top 5 in a JSX attribute", top5s, "src/x.tsx", 'export const H = () => <th title="Top 5 only">x</th>;', 1],
+  ["other counts and a count built from a number", top5s, "src/x.ts", 'const a = "Top 10"; const b = "Top 3 only"; const c = `Top ${NATURAL_TOP}`; const d = "Top 50";', 0],
+  ["the band id top5", top5s, "src/x.ts", 'const b = "top5"; const r = { top5: 1 };', 0],
+  ["a comment and a regular expression", top5s, "src/x.ts", "// Top 5 report\n/** the Top 5 */\nconst re = /Top 5 for (.+)/;", 0],
+  ["a Skin's folder says its own Top 5 word", top5s, "src/lib/skins/plain-words.ts", 'const w = { top5: { one: "Top 5", many: "Top 5s" } };', 0],
+  ["the report import module names Gallup's reports", top5s, "src/lib/report-import.ts", 'export const GALLUP_REPORTS = "Top 5 or All 34";', 0],
+  ["marked top5-ok with a reason", top5s, "src/x.ts", "// top5-ok: the name of Gallup's download\nconst s = \"Top 5\";", 0],
+  ["marked top5-ok in JSX", top5s, "src/x.tsx", "export const H = () => (\n  <p>\n    {/* top5-ok: Gallup's report */}\n    Top 5\n  </p>\n);", 0],
+  ["marked top5-ok with no reason", top5s, "src/x.ts", '// top5-ok:\nconst s = "Top 5";', 1],
+];
+for (const [name, rule, rel, source, want] of TEXT_SELF_TESTS) {
+  const got = rule(rel, source).length;
+  if (got !== want) { console.error(`lint self-test failed: "${name}" gave ${got} hit(s), wanted ${want}`); process.exit(1); }
+}
+
+/* ---------- 6. Only listed Modules reach the generated clients ---------- */
+// The Modules that reach a generated client today, each with the clients it may name. An area move swaps its Modules for the
+// area's CMR Adapter Module, so every entry here goes away or shrinks; a new Module is never added to get past the gate.
+const MAY_REACH_GENERATED = {
+  "src/lib/boss-forms.ts": ["MicrosoftFormsService"],
+  "src/lib/boss-sources.ts": ["ExcelOnline_Business_Service", "SharePointService"],
+  "src/lib/calendar.ts": ["Office365OutlookService"],
+  "src/lib/directory.ts": ["Office365UsersService"],
+  "src/lib/drive.ts": ["OneDriveforBusinessService", "SharePointService"],
+  "src/lib/duels.ts": ["Office365OutlookService"],
+  "src/lib/email.ts": ["Office365OutlookService"],
+};
+// The one Module that may glob the generated folder, and the only client its glob may name: Ask Gestalt's optional Copilot Studio client.
+// Anywhere else a glob string that names the generated folder counts as an import.
+const MAY_GLOB_GENERATED = { "src/lib/agent.ts": ["MicrosoftCopilotStudioService"] };
+const GENERATED_USE = "only the Modules listed in MAY_REACH_GENERATED (tests/lint/check.mjs) reach the generated clients; go through the Module that owns that connector";
+
+/** The path inside generated/ that `spec`, written in the source file `rel`, names ("" for the folder itself), or null when it names something else. */
+function generatedPath(rel, spec) {
+  let p = spec.replace(/^!/, "");
+  if (p.startsWith("@/")) p = "src/" + p.slice(2);
+  else if (p.startsWith("/")) p = p.slice(1);
+  else if (p.startsWith(".")) p = path.posix.join(path.posix.dirname(rel), p);
+  else return null;
+  p = path.posix.normalize(p);
+  return p === "generated" || p.startsWith("generated/") ? p.slice("generated".length + 1) : null;
+}
+
+/** The client a path inside generated/ names: the file's name (services/X, models/X), or "*" for the folder itself, which holds every client. */
+const clientOf = (inner) => (/^(?:services|models)\/[^/]+$/.test(inner) ? inner.split("/")[1].replace(/\.tsx?$/, "") : "*");
+
+/** The strings in a glob call's first argument (one string, an array of them, or a template with its holes read as "*"). */
+function globStrings(arg) {
+  const out = [];
+  const visit = (n) => {
+    if (ts.isStringLiteralLike(n)) out.push(n.text);
+    else if (ts.isTemplateExpression(n)) out.push(n.head.text + n.templateSpans.map((t) => "*" + t.literal.text).join(""));
+    else ts.forEachChild(n, visit);
+  };
+  if (arg) visit(arg);
+  return out;
+}
+
+/** The generated clients one source file reaches, each as { n, client, glob }: the client's name as written, or "*" for all of them; `glob` is the glob string when it came from one. */
+function reachedClients(rel, text) {
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const found = [];
+  const visit = (n) => {
+    const from = (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteralLike(n.moduleSpecifier) ? generatedPath(rel, n.moduleSpecifier.text) : null;
+    if (from !== null) {
+      const named = ts.isImportDeclaration(n) ? n.importClause?.namedBindings : n.exportClause;
+      const names = named && (ts.isNamedImports(named) || ts.isNamedExports(named)) ? named.elements.map((e) => (e.propertyName ?? e.name).text) : [];
+      // A file's own path names its client whatever is taken from it; the folder's index names each client taken by name, or all of them.
+      if (clientOf(from) !== "*") found.push({ n, client: clientOf(from) });
+      else if (names.length) for (const client of names) found.push({ n, client });
+      else found.push({ n, client: "*" });
+    } else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && ts.isStringLiteralLike(n.arguments[0] ?? n)) {
+      const inner = generatedPath(rel, n.arguments[0].text);
+      if (inner !== null) found.push({ n, client: clientOf(inner) });
+    }
+    else if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isMetaProperty(n.expression.expression) && /^glob(?:Eager)?$/.test(n.expression.name.text)) {
+      for (const glob of globStrings(n.arguments[0])) {
+        const inner = generatedPath(rel, glob);
+        if (inner !== null) found.push({ n, client: clientOf(inner), glob });
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return { sf, found };
+}
+
+const clientLabel = (client) => (client === "*" ? "every generated client" : `the generated client ${client}`);
+
+/** One source file's reach: `hits` for what is not on its list ("<rel>:<line>: <rel> reaches <client>: <use>"), and `clients` it names that are. */
+function reachOf(rel, text, list) {
+  const { sf, found } = reachedClients(rel, text);
+  const hits = [];
+  const clients = new Set();
+  for (const { n, client, glob } of found) {
+    if (((glob === undefined ? list : MAY_GLOB_GENERATED)[rel] ?? []).includes(client)) { clients.add(client); continue; }
+    hits.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${rel} reaches ${glob === undefined ? clientLabel(client) : `the generated clients with the glob "${glob}"`}: ${GENERATED_USE}`);
+  }
+  return { hits, clients };
+}
+const reaches = (rel, text, list = MAY_REACH_GENERATED) => reachOf(rel, text, list).hits;
+
+/** Every hit across the source files ({ rel: text }), and each entry of `list` that no longer holds (a Module that is gone, or a client it no longer reaches), so the list shrinks as the code does. */
+function reachesAll(files, list = MAY_REACH_GENERATED) {
+  const out = [];
+  const reached = {};
+  for (const [rel, text] of Object.entries(files)) {
+    const { hits, clients } = reachOf(rel, text, list);
+    out.push(...hits);
+    reached[rel] = clients;
+  }
+  for (const [rel, clients] of Object.entries(list)) {
+    for (const client of clients) if (!reached[rel]?.has(client)) out.push(`${rel}: MAY_REACH_GENERATED (tests/lint/check.mjs) lists ${clientLabel(client)} for ${rel}, which no longer reaches it: remove it from the list`);
+  }
+  return out;
+}
+
+const REACH_SELF_TESTS = [
+  // [name, rel, source, number of hits, words every hit must hold (the Module and the client)]
+  ["a Module off the list imports a client by name", "src/lib/x.ts", 'import { OneDriveforBusinessService } from "../../generated";', 1, ["src/lib/x.ts", "OneDriveforBusinessService"]],
+  ["a hit for each client a Module off the list names", "src/lib/x.ts", 'import { Office365UsersService, MicrosoftFormsService } from "../../generated";', 2, ["src/lib/x.ts"]],
+  ["a client renamed on import is named by its own name", "src/lib/x.ts", 'import { Office365UsersService as U } from "../../generated";', 1, ["src/lib/x.ts", "Office365UsersService"]],
+  ["a listed Module may name its own clients", "src/lib/drive.ts", 'import { OneDriveforBusinessService, SharePointService } from "../../generated";', 0, []],
+  ["a listed Module may not name another Module's client", "src/lib/drive.ts", 'import { OneDriveforBusinessService, Office365UsersService } from "../../generated";', 1, ["src/lib/drive.ts", "Office365UsersService"]],
+  ["a client's own file by path", "src/lib/x.ts", 'import { S } from "../../generated/services/Office365OutlookService";', 1, ["src/lib/x.ts", "Office365OutlookService"]],
+  ["a client's model by path", "src/lib/x.ts", 'import type { M } from "../../generated/models/SharePointModel";', 1, ["src/lib/x.ts", "SharePointModel"]],
+  ["a client, re-exported by name", "src/lib/x.ts", 'export { SharePointService } from "../../generated";', 1, ["src/lib/x.ts", "SharePointService"]],
+  ["a client, dynamic import by path", "src/lib/x.ts", 'const m = await import("../../generated/services/SharePointService");', 1, ["src/lib/x.ts", "SharePointService"]],
+  ["every client, as a namespace", "src/lib/x.ts", 'import * as G from "../../generated"; export const all = G;', 1, ["src/lib/x.ts", "every generated client"]],
+  ["every client, as export *", "src/lib/x.ts", 'export * from "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
+  ["every client, as export * as", "src/lib/x.ts", 'export * as G from "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
+  ["every client, as a bare import", "src/lib/x.ts", 'import "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
+  ["every client, as a dynamic import of the folder", "src/lib/x.ts", 'const g = await import("../../generated");', 1, ["src/lib/x.ts", "every generated client"]],
+  ["a listed Module may not take every client", "src/lib/drive.ts", 'import * as G from "../../generated"; export const all = G;', 1, ["src/lib/drive.ts", "every generated client"]],
+  ["the path counts from the file, and the folder is generated/ at the app root", "src/lib/deep/x.ts", 'import { A } from "../../../generated/services/SharePointService"; import { B } from "../../generated/services/SharePointService"; import { C } from "../generated";', 1, ["src/lib/deep/x.ts", "SharePointService"]],
+  ["an alias into src is not the generated folder", "src/lib/x.ts", 'import { A } from "@/lib/generated-names"; import { B } from "generated-things";', 0, []],
+  ["a glob naming the generated folder, outside the agent Module", "src/lib/x.ts", 'const all = import.meta.glob("../../generated/services/*.ts");', 1, ["src/lib/x.ts", "../../generated/services/*.ts"]],
+  ["a glob for a single client's file, outside the agent Module", "src/lib/x.ts", 'const f = import.meta.glob("../../generated/services/MicrosoftCopilotStudioService.ts");', 1, ["src/lib/x.ts", "MicrosoftCopilotStudioService.ts"]],
+  ["a glob naming the folder, eager", "src/lib/x.ts", 'const all = import.meta.glob("../../generated/**", { eager: true });', 1, ["src/lib/x.ts"]],
+  ["a glob among several, one of them the generated folder", "src/lib/x.ts", 'const all = import.meta.glob(["./*.ts", "../../generated/services/*.ts"]);', 1, ["src/lib/x.ts", "../../generated/services/*.ts"]],
+  ["a glob with an exclusion naming the folder", "src/lib/x.ts", 'const all = import.meta.glob(["./*.ts", "!../../generated/models/*.ts"]);', 1, ["src/lib/x.ts"]],
+  ["a glob from the app root", "src/lib/x.ts", 'const all = import.meta.glob("/generated/services/*.ts");', 1, ["src/lib/x.ts"]],
+  ["a glob built in a template", "src/lib/x.ts", 'const all = import.meta.glob(`../../generated/services/${"*"}.ts`);', 1, ["src/lib/x.ts"]],
+  ["a glob that does not name the folder", "src/lib/x.ts", 'const a = import.meta.glob("./skins/*.ts"); const b = import.meta.glob("../../src/assets/generated-*.png");', 0, []],
+  ["the agent Module's glob for the Copilot Studio client passes", "src/lib/agent.ts", 'const found = import.meta.glob("../../generated/services/MicrosoftCopilotStudioService.ts");', 0, []],
+  ["the agent Module's glob for any other client fails", "src/lib/agent.ts", 'const found = import.meta.glob("../../generated/services/*.ts");', 1, ["src/lib/agent.ts", "../../generated/services/*.ts"]],
+  ["the agent Module may not import the client", "src/lib/agent.ts", 'import { MicrosoftCopilotStudioService } from "../../generated";', 1, ["src/lib/agent.ts", "MicrosoftCopilotStudioService"]],
+  ["a listed Module may not glob the folder", "src/lib/drive.ts", 'const all = import.meta.glob("../../generated/services/OneDriveforBusinessService.ts");', 1, ["src/lib/drive.ts", "OneDriveforBusinessService.ts"]],
+  ["comments and strings are not imports", "src/lib/x.ts", '// import { SharePointService } from "../../generated";\nconst s = \'import { SharePointService } from "../../generated"\';', 0, []],
+];
+for (const [name, rel, source, want, words] of REACH_SELF_TESTS) {
+  const found = reaches(rel, source);
+  const missing = found.flatMap((h) => words.filter((w) => !h.includes(w)));
+  if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}`); process.exit(1); }
+}
+
+const SAMPLE_LIST = { "src/lib/drive.ts": ["OneDriveforBusinessService", "SharePointService"], "src/lib/email.ts": ["Office365OutlookService"] };
+const REACH_ALL_TESTS = [
+  // [name, files ({ rel: source }), list, number of hits, words every hit must hold]
+  ["every file is read: the one off the list fails, the listed ones pass", {
+    "src/lib/drive.ts": 'import { OneDriveforBusinessService, SharePointService } from "../../generated";',
+    "src/lib/email.ts": 'import { Office365OutlookService } from "../../generated";',
+    "src/lib/new-thing.ts": 'import { Office365UsersService } from "../../generated";',
+  }, SAMPLE_LIST, 1, ["src/lib/new-thing.ts", "Office365UsersService"]],
+  ["a listed client its Module no longer reaches is a stale entry", {
+    "src/lib/drive.ts": 'import { OneDriveforBusinessService } from "../../generated";',
+    "src/lib/email.ts": 'import { Office365OutlookService } from "../../generated";',
+  }, SAMPLE_LIST, 1, ["src/lib/drive.ts", "SharePointService", "MAY_REACH_GENERATED"]],
+  ["a listed Module that no longer exists is a stale entry", {
+    "src/lib/drive.ts": 'import { OneDriveforBusinessService, SharePointService } from "../../generated";',
+  }, SAMPLE_LIST, 1, ["src/lib/email.ts", "Office365OutlookService", "MAY_REACH_GENERATED"]],
+  ["a listed client reached by its file's path is not stale", {
+    "src/lib/drive.ts": 'import { O } from "../../generated/services/OneDriveforBusinessService"; import { S } from "../../generated/services/SharePointService";',
+    "src/lib/email.ts": 'import { Office365OutlookService } from "../../generated";',
+  }, SAMPLE_LIST, 0, []],
+];
+for (const [name, files, list, want, words] of REACH_ALL_TESTS) {
+  const found = reachesAll(files, list);
+  const missing = found.flatMap((h) => words.filter((w) => !h.includes(w)));
+  if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}`); process.exit(1); }
+}
+
 const bad = [];
-const srcFiles = [...walk(path.join(APP, "src")).filter((f) => /\.(ts|tsx)$/.test(f)), ...walk(path.join(APP, "local", "pages")).filter((f) => f.endsWith(".js"))];
-for (const f of srcFiles) bad.push(...bypasses(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
+const srcFiles = walk(path.join(APP, "src")).filter((f) => /\.(ts|tsx)$/.test(f));
+const srcTexts = {};
+for (const f of srcFiles) {
+  const rel = path.relative(APP, f).replaceAll("\\", "/");
+  const text = fs.readFileSync(f, "utf8");
+  bad.push(...bypasses(rel, text), ...cuts(rel, text), ...top5s(rel, text));
+  srcTexts[rel] = text;
+}
+bad.push(...reachesAll(srcTexts));
+// The On this computer page files (local/pages) go through the single-owner rules too: no markup from strings there either.
+const pageFiles = walk(path.join(APP, "local", "pages")).filter((f) => f.endsWith(".js"));
+for (const f of pageFiles) bad.push(...bypasses(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
+const styleSheets = walk(path.join(APP, "src")).filter((f) => f.endsWith(".css"));
+for (const f of styleSheets) bad.push(...cuts(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
+
+/* ---------- The generated Copilot Studio client still fits the call agent.ts makes ---------- */
+// agent.ts finds the client with a glob, so tsc can't check the call. This compiles tests/lint/copilot-client.types.ts, which
+// assigns the generated class to agent.ts's own description of it. Skipped when the client isn't in generated/ (a copy without Gestalt).
+const GENERATED_CLIENT = path.join(APP, "generated", "services", "MicrosoftCopilotStudioService.ts");
+if (fs.existsSync(GENERATED_CLIENT)) {
+  const typesFile = path.join(HERE, "copilot-client.types.ts");
+  const config = ts.readConfigFile(path.join(APP, "tsconfig.app.json"), ts.sys.readFile);
+  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, APP);
+  const program = ts.createProgram({ rootNames: [typesFile], options: { ...parsed.options, noEmit: true, incremental: false, tsBuildInfoFile: undefined } });
+  const own = ts.getPreEmitDiagnostics(program, program.getSourceFile(typesFile));
+  for (const d of own) bad.push(`tests/lint/copilot-client.types.ts: ${ts.flattenDiagnosticMessageText(d.messageText, "\n")}\n  The generated Copilot Studio client no longer fits what src/lib/agent.ts calls (CopilotStudioService): change one to match the other.`);
+}
 
 /* ---------- 1. Test lint ---------- */
 for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
@@ -112,7 +541,7 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
   });
 }
 
-/* ---------- 3. The Copilot Managed Runtime stylesheet ignores the On this computer route ---------- */
+/* ---------- 7. The Copilot Managed Runtime stylesheet ignores the On this computer route ---------- */
 // Tailwind scans the repo for utility names, so a file the local route adds could change the stylesheet CMR ships
 // (docs/adr/0017-on-this-computer-route.md). src/index.css keeps the automatic scan, because a source("../src") narrowing
 // dropped 12 utilities that only docs named, and excludes each of these paths (relative to src/index.css).
@@ -145,4 +574,4 @@ for (const [name, css, want] of CSS_SELF_TESTS) {
 bad.push(...stylesheetProblems(fs.readFileSync(path.join(APP, "src", "index.css"), "utf8")));
 
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src and page files, ${SELF_TESTS.length + CSS_SELF_TESTS.length} self-tests)`);
+console.log(`test lint ok (${srcFiles.length} src files, ${pageFiles.length} page files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + CSS_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);

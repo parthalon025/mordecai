@@ -21,7 +21,7 @@ import { AddProfileButton } from "@/components/strengths/profile-dialog";
 import { ClearLeftoversButton } from "@/components/strengths/clear-leftovers-dialog";
 import { Avatar, DomainDot, OverdueBadge, StatusBadge } from "@/components/strengths/primitives";
 import { WithRoster } from "@/components/strengths/with-roster";
-import { useDirectoryPeople, useDirectoryTeam, useSignOff } from "@/hooks/use-directory";
+import { useCrawlerResolutions, useDirectoryTeam, useSignOff } from "@/hooks/use-directory";
 import { usePlans } from "@/hooks/use-team-data";
 import type { DirectoryPerson, OrgMember } from "@/lib/directory";
 import { useScope, useSharedGuilds, useTerms } from "@/hooks/use-guilds";
@@ -56,10 +56,11 @@ import {
   type Roster,
 } from "@/lib/roster";
 import { cn } from "@/lib/utils";
-import { word, fill } from "@/lib/skin";
+import { labelWord, midWord, word, fill } from "@/lib/skin";
 import { fittedPdfOptions } from "@/lib/pdf-fit";
 import { PartyCombosCard } from "@/components/strengths/synergy-cards";
 import { PartyLoot } from "@/components/strengths/loot-card";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 import { DisclosureControls } from "@/components/strengths/disclosure";
 
 /* ---------- Hero (dark stage) ---------- */
@@ -118,13 +119,13 @@ function DomainBalance({ people }: { people: Person[] }) {
 
 function MemberChip({ person, guilds }: { person: Person; guilds: Guild[] }) {
   return (
-    <li>
+    <li className="max-w-full min-w-0">
       <Link
         to={personHref(person.name)}
-        className="inline-flex items-center gap-2 rounded-full bg-zinc-900 py-1 pr-3 pl-1 text-sm text-white ring-1 ring-zinc-800 hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-zinc-100"
+        className="inline-flex max-w-full items-center gap-2 rounded-full bg-zinc-900 py-1 pr-3 pl-1 text-sm text-white ring-1 ring-zinc-800 hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-zinc-100"
       >
         <Avatar name={person.name} size="sm" domain={person.dominantDomains[0]} className="ring-2" />
-        <span>{person.name}</span>
+        <span className="min-w-0 wrap-anywhere">{person.name}</span>
         <ClassTag domain={person.dominantDomains[0]} />
         <MemberGuilds guilds={guilds} />
       </Link>
@@ -231,16 +232,18 @@ function Hero({ people, plans, plansLoaded }: { people: Person[]; plans: Develop
             )}
           </div>
 
-          <div data-pdf-exclude>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => openAgent(fill("Suggest strength pairings for the {party}"))}
-            >
-              <Bot aria-hidden="true" className="size-4" />
-              Ask Gestalt for {word("alliance", { many: true, lower: true })}
-            </Button>
-          </div>
+          {GESTALT_SET_UP && (
+            <div data-pdf-exclude>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => openAgent(fill("Suggest strength pairings for the {party}"))}
+              >
+                <Bot aria-hidden="true" className="size-4" />
+                Ask Gestalt for {word("alliance", { many: true, lower: true })}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </section>
@@ -262,12 +265,12 @@ function CommonStrengths({ people }: { people: Person[] }) {
         Most common strengths <span className="font-normal text-muted-foreground">· top 10</span>
       </h2>
       <table className="mt-3 w-full text-sm">
-        <caption className="sr-only">Number of people with each theme in their top 5 and in ranks 6 to 10</caption>
+        <caption className="sr-only">Number of people with each theme in their {midWord("top5")} and in ranks 6 to 10</caption>
         <thead>
           <tr className="text-left text-xs text-muted-foreground">
             <th scope="col" className="pb-1 font-medium">Theme</th>
             <th scope="col" className="w-2/5 pb-1 font-medium"><span className="sr-only">Share of {party}</span></th>
-            <th scope="col" className="pb-1 text-right font-medium">Top 5</th>
+            <th scope="col" className="pb-1 text-right font-medium">{labelWord("top5")}</th>
             <th scope="col" className="pb-1 text-right font-medium">6–10</th>
           </tr>
         </thead>
@@ -355,7 +358,7 @@ function CheckIns({ people }: { people: Person[] }) {
           {groups.map((g) => (
             <div key={g.keyResult || "__none"}>
               <div className="mb-1 flex items-center gap-3">
-                <h3 className="min-w-0 flex-1 truncate text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                <h3 className="min-w-0 flex-1 wrap-anywhere text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   {g.keyResult || "No key result"}
                 </h3>
                 <span className="text-xs tabular-nums" aria-label={g.doneLabel}>
@@ -374,8 +377,8 @@ function CheckIns({ people }: { people: Person[] }) {
               >
                 <Avatar name={p.person} size="md" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{p.person}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
+                  <span className="block wrap-anywhere font-medium">{p.person}</span>
+                  <span className="block wrap-anywhere text-xs text-muted-foreground">
                     {questLine(p)}
                   </span>
                 </span>
@@ -399,13 +402,13 @@ function CheckIns({ people }: { people: Person[] }) {
 function MissingRow({ m }: { m: DirectoryPerson }) {
   return (
     <li className="flex items-center gap-3 py-2">
-      <Avatar name={m.displayName} size="md" />
+      <Avatar name={m.displayName} entraId={m.id} size="md" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{m.displayName}</span>
-        {m.jobTitle && <span className="block truncate text-xs text-muted-foreground">{m.jobTitle}</span>}
+        <span className="block wrap-anywhere font-medium">{m.displayName}</span>
+        {m.jobTitle && <span className="block wrap-anywhere text-xs text-muted-foreground">{m.jobTitle}</span>}
       </span>
       <span data-pdf-exclude>
-        <AddProfileButton defaultName={m.displayName} label="Add" size="sm" variant="ghost" ariaLabel={`Add a profile for ${m.displayName}`} />
+        <AddProfileButton startPick={m} label="Add" size="sm" variant="ghost" ariaLabel={`Add a profile for ${m.displayName}`} />
       </span>
     </li>
   );
@@ -436,7 +439,7 @@ function Coverage({ people }: { people: Person[] }) {
   const { team, isPending, error, noTeam } = useDirectoryTeam();
   const { guild } = useScope();
   const { party } = useTerms();
-  const resolved = useDirectoryPeople(people.map((p) => p.name));
+  const resolved = useCrawlerResolutions(people);
   const signOff = useSignOff();
 
   const { guildLead, scope, members, covered, missing, pct, missingMail } = partyCoverage(people, team, guild, resolved.values());
@@ -512,14 +515,14 @@ function Coverage({ people }: { people: Person[] }) {
               <ul className="mt-1 divide-y text-sm">
                 {missing.map((m) => (
                   <li key={m.id} className="flex items-center gap-3 py-2">
-                    <Avatar name={m.displayName} size="md" />
+                    <Avatar name={m.displayName} entraId={m.id} size="md" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{m.displayName}</span>
-                      {m.jobTitle && <span className="block truncate text-xs text-muted-foreground">{m.jobTitle}</span>}
+                      <span className="block wrap-anywhere font-medium">{m.displayName}</span>
+                      {m.jobTitle && <span className="block wrap-anywhere text-xs text-muted-foreground">{m.jobTitle}</span>}
                     </span>
                     <span data-pdf-exclude>
                       <AddProfileButton
-                        defaultName={m.displayName}
+                        startPick={m}
                         label="Add"
                         size="sm"
                         variant="ghost"
@@ -544,7 +547,7 @@ function Coverage({ people }: { people: Person[] }) {
 
 function PartialProfiles({ people }: { people: Person[] }) {
   const partial = partialProfiles(people);
-  const resolved = useDirectoryPeople(partial.map((p) => p.name));
+  const resolved = useCrawlerResolutions(partial);
   const signOff = useSignOff();
   if (partial.length === 0) return null;
   const mail = partial
@@ -557,7 +560,7 @@ function PartialProfiles({ people }: { people: Person[] }) {
   return (
     <div className="mt-4 border-t pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold text-muted-foreground">Top 5 only · {partial.length}</h3>
+        <h3 className="text-xs font-semibold text-muted-foreground">{labelWord("top5")} only · {partial.length}</h3>
         {mail.length > 0 && (
           <span data-pdf-exclude>
             <EmailButton
@@ -578,13 +581,13 @@ function PartialProfiles({ people }: { people: Person[] }) {
       </div>
       <ul className="mt-1 flex flex-wrap gap-2">
         {partial.map((p) => (
-          <li key={p.name}>
+          <li key={p.name} className="max-w-full min-w-0">
             <Link
               to={personHref(p.name)}
-              className="inline-flex items-center gap-2 rounded-full border py-0.5 pr-2.5 pl-0.5 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+              className="inline-flex max-w-full items-center gap-2 rounded-full border py-0.5 pr-2.5 pl-0.5 text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
             >
               <Avatar name={p.name} size="sm" domain={p.dominantDomains[0]} />
-              <span>{p.name}</span>
+              <span className="min-w-0 wrap-anywhere">{p.name}</span>
               <ClassTag domain={p.dominantDomains[0]} />
               <span className="text-xs text-muted-foreground">{p.themes.length}/34</span>
             </Link>
@@ -602,7 +605,7 @@ function TeamOverview({ people, pairings, roster }: { people: Person[]; pairings
   const { guild } = useScope();
   const plansQuery = usePlans();
   const plans = (plansQuery.data ?? []).filter((p) => people.some((x) => x.name === p.person));
-  const resolved = useDirectoryPeople(people.map((p) => p.name));
+  const resolved = useCrawlerResolutions(people);
   const signOff = useSignOff();
   const teamMail = partyMail(people, (n) => resolved.get(n), plans);
   const share = overviewEmail(people, guild, signOff);

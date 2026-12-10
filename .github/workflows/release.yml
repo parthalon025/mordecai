@@ -52,7 +52,7 @@ jobs:
           fi
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         if: steps.commit.outputs.sha != ''
         with:
           ref: ${{ steps.commit.outputs.sha }}
@@ -87,7 +87,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         if: steps.version.outputs.version != ''
         with:
           node-version: 24

@@ -50,14 +50,14 @@ export function BestiaryPanel() {
             </NativeSelect>
           </div>
           <label className="flex items-center gap-2 text-sm">
-            <Switch checked={bias} onCheckedChange={setBias} /> Bias-adjusted (own Top 5 picks count half)
+            <Switch checked={bias} onCheckedChange={setBias} /> Bias-adjusted (own {midWord("top5")} picks count half)
           </label>
         </div>
         {b && (
           <>
             <p className="text-sm">
               <span className="font-medium">Confidence: {b.confidence}</span> · {b.sessions} {b.sessions === 1 ? "session" : "sessions"}, {b.votes} votes. Sessions older than two quarters count half.
-              {b.selfBias !== null && <> Self-bias: {pct(b.selfBias)} of #1 picks were in the voter's own Top 5.</>}
+              {b.selfBias !== null && <> Self-bias: {pct(b.selfBias)} of #1 picks were in the voter's own {midWord("top5")}.</>}
             </p>
             <div className="grid gap-4 lg:grid-cols-2">
               <div>

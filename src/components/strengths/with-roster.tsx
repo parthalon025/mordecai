@@ -12,10 +12,11 @@ import { scopeRoster } from "@/lib/guilds";
 import { useAppStore } from "@/lib/store";
 import type { Roster } from "@/lib/roster";
 import { fromSkin, fill } from "@/lib/skin";
+import { GALLUP_REPORTS } from "@/lib/report-import";
 
 const STEPS = fromSkin(() => [
   { icon: FileUp, title: "Add yourself first", text: fill("Import your own Gallup CliftonStrengths PDF. It unlocks the 'You and them' view for every {crawler}.") },
-  { icon: Users, title: fill("Add your {party}"), text: "Import each person's Top 5 or All 34 report, with their OK to share it." },
+  { icon: Users, title: fill("Add your {party}"), text: `Import each person's ${GALLUP_REPORTS.either} report, with their OK to share it.` },
   { icon: Target, title: fill("Start {quest:many} and {alliance:many}"), text: fill("Set a development {quest} for each person and pair people whose strengths complement each other.") },
 ]);
 
@@ -47,7 +48,7 @@ function Onboarding() {
         <AddProfileButton label={fill("Add your first {crawler}")} />
         <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
           <Swords aria-hidden="true" className="size-4" />
-          Gallup Top 5 or All 34 PDF, or type the themes
+          Gallup {GALLUP_REPORTS.either} PDF, or type the themes
         </span>
       </div>
     </div>
