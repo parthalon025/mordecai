@@ -3,10 +3,19 @@
 import { COMPANY_MODEL } from "@/lib/company-model";
 import { PRINCIPLE_DOT, leadWithThemes, naturalLeadership, practiceWithThemes } from "@/lib/practices";
 import { synergies } from "@/lib/synergy";
-import { parseRecipients, type SheetExtras } from "@/lib/email";
+import { parseRecipients, prepEmailHtml, type PrepSection, type SheetExtras } from "@/lib/email";
 import type { PersonInsights } from "@/lib/insights-store";
 import { firstSentence } from "@/lib/report-sections";
-import { STATUS_LABEL, formatDate, type DevelopmentPlan } from "@/lib/development";
+import { STATUS_LABEL, checkInPhrase, formatDate, isOverdue, type DevelopmentPlan } from "@/lib/development";
+import { READINESS, expectationsFrame, leadColumns, mccForPerson } from "@/lib/leadership";
+import { flexFor } from "@/lib/flex";
+import { DOMAIN_NEEDS, OPEN_QUESTIONS, PRESSURE_SIGNS, REFLECTION_QUESTIONS, STYLE_HOW, THEME_COACHING, suggestStyle } from "@/lib/coaching";
+import { recognitionStyle } from "@/lib/playbook";
+import { isNatural } from "@/lib/ranks";
+import { openFollowUps, type PersonNotes } from "@/lib/manager-notes";
+import { lastTalked, recurringTopics, strainCues } from "@/lib/note-signals";
+import { PAST_DAYS, cadencePhrase, type DuelInfo } from "@/lib/duels";
+import { pathById, pathName } from "@/lib/paths";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { pairInsights } from "@/lib/partners";
 import type { Resolution } from "@/lib/directory";
@@ -309,4 +318,197 @@ export function tacticsLinks(person: Person, roster: Roster): { to: string; labe
     ...(many ? [{ to: `/tactics?tab=friction&a=${q}`, label: `Work through friction with ${first}` }] : []),
     ...(many ? [{ to: `/tactics?tab=newcomer&person=${q}`, label: `${first}'s fit and onboarding buddy` }] : []),
   ];
+}
+
+/* ---------- Duel prep ---------- */
+
+export interface DuelPrepInput {
+  person: Person;
+  plan: DevelopmentPlan | undefined;
+  /** For their active Alliances. */
+  roster: Roster;
+  /** Their imported report text, or none. */
+  insights: PersonInsights | undefined;
+  /** The Manager's private notes about them (Private). */
+  notes: PersonNotes;
+  /** The Manager's own Profile, for the Flex line; none when it isn't on file. */
+  me: Person | undefined;
+  /** Their Duels on the Manager's calendar, or none. */
+  calendar: DuelInfo | undefined;
+  /** yyyy-MM-dd */
+  today: string;
+}
+
+type PrepLine = PrepSection["lines"][number];
+
+/** A private line; `strain` marks the possible-strain line, which the page shows in a warning colour. */
+export type PrivateLine = PrepLine & { strain?: true };
+
+export interface DuelPrepView {
+  /** "Next Duel …", the Quest check-in phrase, or "Prepared …". */
+  subtitle: string;
+  /** "From your private notes", in a fixed order: shown on screen only, never in the download or email. None when nothing is on file. */
+  privateLines: PrivateLine[];
+  /**
+   * The shared guidance, in order: Lead them this week (or the company's expectations frame), their report's
+   * "At their best" and "Thrives when", Focus, Motivate, Recognize, Ask, Watch for. Never holds text from the
+   * private notes. No two lines (private ones included) share a sentence, no line is empty, no section is empty.
+   */
+  sections: PrepSection[];
+  /** The prep email: the shared sections only, in plain words. */
+  emailHtml(note: string): string;
+}
+
+const lowerFirst = (t: string) => (t && /^[A-Z][a-z]/.test(t) ? t[0]!.toLowerCase() + t.slice(1) : t);
+
+/** A text's sentences, compared without case, runs of spaces or closing punctuation. */
+const sentencesOf = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .split(/[.?!]+(?=\s|$)/)
+    .map((s) => s.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+/**
+ * The texts Duel prep already shows, by sentence: a text repeats one that shares a sentence with it (labels are
+ * never compared). `keep` takes a text that is neither empty nor a repeat, and says whether it did.
+ */
+function shownOnce() {
+  const seen = new Set<string>();
+  const repeats = (text: string) => !text.trim() || sentencesOf(text).some((s) => seen.has(s));
+  return {
+    repeats,
+    keep: (text: string) => {
+      if (repeats(text)) return false;
+      sentencesOf(text).forEach((s) => seen.add(s));
+      return true;
+    },
+  };
+}
+
+/** What Duel prep shows about one Crawler: the private block first, then the shared guidance, each line once. */
+export function duelPrepView(input: DuelPrepInput): DuelPrepView {
+  return {
+    ...buildPrep(input),
+    emailHtml: (note) =>
+      onSkin(PLAIN, () => {
+        const v = buildPrep(input);
+        return prepEmailHtml(input.person.name, v.subtitle, v.sections, note);
+      }),
+  };
+}
+
+function buildPrep({ person, plan, roster, insights, notes, me, calendar, today }: DuelPrepInput): Omit<DuelPrepView, "emailHtml"> {
+  const top = person.themes.filter((t) => isNatural(t.rank));
+  const dominant = person.dominantDomains[0] ?? top[0]?.domain ?? "Strategic Thinking";
+  const overdue = plan ? isOverdue(plan, today) : false;
+  const readiness = READINESS.find((r) => r.id === notes.readiness?.level);
+
+  // Focus: the Readiness you set wins over the guess from Quest status, and is never quoted here (it is Private).
+  const { style, why } = readiness ? { style: readiness.style, why: fill("Follows the {readiness} you set.") } : suggestStyle(plan, overdue);
+  const focus: PrepLine[] = [{ label: `Style: ${style}`, text: `${why} ${STYLE_HOW[style]}` }];
+  if (plan?.goal) {
+    focus.push({ label: fill("{Quest}"), text: `${plan.goal} (${STATUS_LABEL[plan.status]}${plan.checkIn ? `, check-in ${formatDate(plan.checkIn, "MMM d")}` : ""}${overdue ? ", overdue" : ""})` });
+    if (plan.keyResult) focus.push({ label: "Key result", text: plan.keyResult });
+  } else {
+    focus.push({ label: fill("{Quest}"), text: "None yet. Agree one goal they'll lead with a top theme." });
+  }
+  const alliances = roster.pairingHistory.filter((h) => h.status === "active" && h.names.includes(person.name));
+  if (alliances.length) focus.push({ label: fill("{Alliance:many}"), text: alliances.map((a) => a.names.filter((n) => n !== person.name).join(", ")).join("; ") });
+  const flex = me && me.name !== person.name ? flexFor(me, person, readiness?.id ?? null) : null;
+  if (flex) focus.push({ label: fill("{Flex}"), text: flex.pulls[0] ? `Your ${flex.pulls[0].mine} and their ${flex.pulls[0].theirs}: ${flex.pulls[0].flex}` : flex.speak });
+
+  const motivate: PrepLine[] = DOMAIN_NEEDS[dominant].map((n) => ({ label: n.need, text: n.move }));
+  const recognize: PrepLine[] = top.slice(0, 3).map((t) => ({ label: t.theme, text: THEME_COACHING[t.theme]?.recognize ?? "" }));
+  const ask: PrepLine[] = top.slice(0, 2).map((t) => ({ label: t.theme, text: THEME_GUIDE[t.theme]?.ask ?? "" }));
+  ask.push({ text: OPEN_QUESTIONS[0]! }, { text: OPEN_QUESTIONS[4]! });
+  if (plan?.status === "in-progress") REFLECTION_QUESTIONS.forEach((q) => ask.push({ label: "Check-in", text: q }));
+  const watch: PrepLine[] = top.slice(0, 2).map((t) => {
+    const fromReport = insights?.themes[t.theme]?.blindSpots[0];
+    return { label: t.theme, text: fromReport ? firstSentence(fromReport) : (THEME_GUIDE[t.theme]?.watch ?? "") };
+  });
+  watch.push({ label: "Under pressure", text: PRESSURE_SIGNS[dominant] });
+  const syn = synergies(person, 1)[0];
+  if (syn) watch.push({ label: `${syn.a} + ${syn.b}`, text: syn.watch });
+  if (top[0]) watch.push({ label: "Drains", text: THEME_COACHING[top[0].theme]?.drains ?? "" });
+
+  const fromReport = (themes: RankedTheme[], part: "succeed" | "thrive", max: number) =>
+    themes
+      .map((t) => ({ label: t.theme, text: insights?.themes[t.theme]?.[part] }))
+      .filter((x): x is { label: string; text: string } => !!x.text)
+      .slice(0, max)
+      .map((x) => ({ label: x.label, text: firstSentence(x.text) }));
+
+  // Every section but Lead keeps each line once, in display order; Lead then yields to all of them.
+  const shown = shownOnce();
+  const rest: PrepSection[] = [
+    { title: "At their best (their report)", lines: fromReport(top, "succeed", 3) },
+    { title: "Thrives when (their report)", lines: fromReport(person.themes.filter((t) => t.rank <= TOP_TEN), "thrive", 2) },
+    { title: "Focus", lines: focus },
+    { title: "Motivate", lines: motivate },
+    { title: "Recognize", lines: recognize },
+    { title: "Ask", lines: ask },
+    { title: "Watch for", lines: watch },
+  ].map((s) => ({ ...s, lines: s.lines.filter((l) => shown.keep(l.text)) }));
+
+  // Lead them this week: one line per Manager expectation, the first of its candidates that doesn't repeat, or none.
+  // Built without their Path, so "What they want next" is never a candidate: it would say "Not discussed yet", or leak the Path.
+  const rs = recognitionStyle(person);
+  const mcc = mccForPerson(person, readiness?.id ?? "", `${rs.label}. ${rs.how}`);
+  const columns = leadColumns<PrepLine>(mcc);
+  const frame = expectationsFrame();
+  const candidates: { list: PrepLine[]; texts: string[] }[] = [
+    { list: mcc.model, texts: mcc.model.map((l) => l.text) },
+    { list: mcc.coach, texts: mcc.coach.filter((l) => l.label !== "Set readiness").map((l) => (l === mcc.coach[0] ? `${l.label}. ${l.text}` : l.text)) },
+    {
+      list: mcc.care,
+      texts: [
+        ...mcc.care.filter((l) => l.label === "Recharge").map((l) => `Help them recharge: ${lowerFirst(l.text)}`),
+        ...mcc.care.filter((l) => l.label !== "Recharge" && l.label !== "What they want next").map((l) => l.text),
+      ],
+    },
+  ];
+  const lead: PrepLine[] = [];
+  for (const c of candidates) {
+    const text = c.texts.find((t) => !shown.repeats(t));
+    if (text === undefined) continue;
+    shown.keep(text);
+    const label = frame ? columns.find((col) => c.list.some((l) => col.lines.includes(l)))?.label : undefined;
+    lead.push({ ...(label ? { label } : {}), text });
+  }
+  const sections = [{ title: frame || "Lead them this week", lines: lead }, ...rest].filter((s) => s.lines.length);
+
+  // The private block: a line that repeats a shared one, or an earlier private one, leaves the block, never the guidance.
+  const last = notes.notes[0];
+  const path = pathById(notes.path?.id);
+  const talked = lastTalked(notes);
+  const topics = recurringTopics(notes, person.name);
+  const strain = strainCues(notes, today);
+  const cadence = cadencePhrase(calendar?.cadenceDays);
+  const privateLines: PrivateLine[] = [
+    ...openFollowUps(notes).map((o) => ({ label: "Follow up", text: o.item.text })),
+    ...(last?.quest ? [{ label: fill`{Quest} last time (${formatDate(last.date, "MMM d")})`, text: last.quest }] : []),
+    ...(path ? [{ label: "Their path", text: `${pathName(path)}. Ask what energized them and what drained them since you last talked.` }] : []),
+    ...(readiness ? [{ label: fill("{Readiness}"), text: readiness.label }] : []),
+    ...(talked ? [{ label: `Last time (${formatDate(talked.date, "MMM d")})`, text: talked.text }] : []),
+    ...(topics.length ? [{ label: "Comes up often", text: `${topics.map((t) => fill`${t.word} (${t.notes} {duel:many})`).join(", ")}. Ask what's changed.` }] : []),
+    ...(strain.length
+      ? [{ label: "Possible strain", text: `you wrote ${strain.map((x) => `"${x.cue}" (${formatDate(x.date, "MMM d")})`).join(", ")}. Ask how they're doing, really.`, strain: true as const }]
+      : []),
+    ...(calendar
+      ? [{
+          label: "From your calendar",
+          text: `${calendar.next ? fill`next {duel} ${formatDate(calendar.next, "EEE, MMM d · h:mm a")}` : fill("no {duel} booked in the next two weeks")}${
+            calendar.count60 ? `; ${calendar.count60} in the last ${PAST_DAYS} days${cadence ? `, ${cadence}` : ""}` : ""
+          }.`,
+        }]
+      : []),
+  ].filter((l) => shown.keep(l.text));
+
+  const subtitle = calendar?.next
+    ? fill`Next {duel} ${formatDate(calendar.next, "EEE, MMM d · h:mm a")}`
+    : plan?.checkIn && plan.status !== "done"
+      ? `${checkInPhrase(plan)} ${formatDate(plan.checkIn, "EEE, MMM d")}`
+      : `Prepared ${formatDate(today, "EEE, MMM d")}`;
+  return { subtitle, privateLines, sections };
 }

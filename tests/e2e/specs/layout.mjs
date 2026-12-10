@@ -16,6 +16,9 @@ export const covers = [
   "src/components/strengths/leadership.tsx",
   "src/pages/handbook.tsx",
   "src/lib/handbook-content.ts",
+  "src/components/strengths/wrapping-tabs.tsx",
+  "src/pages/tactics.tsx",
+  "src/pages/encounters.tsx",
 ];
 
 /** A link's visible name, its "New" tag aside (the tag reads "NEW": innerText follows the CSS's capitals). */
@@ -353,6 +356,63 @@ await step("Leadership principles follow the company file at 390, 900 and 1280: 
     await atWidths(page, ["Principles and what carries them"], `${c.name} handbook`);
     await tall();
     await book.screenshot({ path: `${OUT}/principles-handbook-${c.name}.png` });
+    await ctx.close();
+  }
+});
+
+await step("Tabs wrap without covering the page on Tactics and Encounters at 390, 900 and 1280", async () => {
+  const frameOf = (page) => page.frame({ url: /\/v1\/dev\// });
+  // Every tab against the tab row's box, the row against the content card (the open tab's parent), and the page's width.
+  const measure = (page) =>
+    frameOf(page).evaluate(() => {
+      const list = document.querySelector("[role=tablist]");
+      const tabs = [...list.querySelectorAll("[role=tab]")].map((t) => ({ name: t.textContent.trim(), r: t.getBoundingClientRect() }));
+      const row = list.getBoundingClientRect();
+      const card = document.querySelector("[role=tabpanel]").parentElement.getBoundingClientRect();
+      return {
+        spill: tabs.filter(({ r }) => r.top < row.top - 0.5 || r.bottom > row.bottom + 0.5 || r.left < row.left - 0.5 || r.right > row.right + 0.5).map((t) => t.name),
+        rows: new Set(tabs.map(({ r }) => Math.round(r.top))).size,
+        rowBottom: Math.round(Math.max(row.bottom, ...tabs.map(({ r }) => r.bottom))),
+        cardTop: Math.round(card.top),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+  const checkTabs = async (page, what) => {
+    await settled(page);
+    const m = await measure(page);
+    check(m.spill.length === 0, `${what}: every tab lies inside the tab row (${m.spill.join(", ")} spill out)`);
+    check(m.rowBottom <= m.cardTop, `${what}: the content starts below the last row of tabs (${m.rows} row(s) end at ${m.rowBottom}px, content at ${m.cardTop}px)`);
+    check(m.overflow <= 1, `${what}: no sideways overflow (${m.overflow}px)`);
+  };
+  const tap = async (app, name, what) => {
+    // A tab under the content card can't take the click: Playwright finds the card in the way and gives up.
+    const tapped = await app.getByRole("tab", { name, exact: true }).click({ timeout: 5000 }).then(() => "", (e) => e.message.split("\n")[0]);
+    const opened = !tapped && (await app.getByRole("tab", { name, exact: true, selected: true }).waitFor({ timeout: 5000 }).then(() => true, () => false));
+    check(opened, `${what}: "${name}" can be tapped and opens${tapped ? ` (${tapped})` : ""}`);
+  };
+  const pages = [
+    { route: "tactics", skin: "", taps: ["Your leadership", "New crawler"] },
+    { route: "encounters", skin: "", taps: ["Battle kit (meetings)"] },
+    // Plain's Encounters tab names fit on one row at 390, so Plain is checked on Tactics.
+    { route: "tactics", skin: "&skin=plain", taps: ["New person"] },
+  ];
+  for (const pg of pages) {
+    const where = `${pg.route}${pg.skin ? " (Plain)" : ""}`;
+    const { app, page, ctx } = await open(`?variant=raw&route=${pg.route}${pg.skin}`, { viewport: { width: 390, height: 844 } });
+    await app.getByRole("tablist").waitFor({ timeout: LOAD_MS });
+    await checkTabs(page, `${where} at 390`);
+    for (const name of pg.taps) {
+      await tap(app, name, `${where} at 390`);
+      await checkTabs(page, `${where} at 390 with "${name}" open`);
+    }
+    if (!pg.skin) {
+      await shot(page, `tabs-${pg.route}-390`);
+      for (const width of [900, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await checkTabs(page, `${where} at ${width}`);
+        await shot(page, `tabs-${pg.route}-${width}`);
+      }
+    }
     await ctx.close();
   }
 });
