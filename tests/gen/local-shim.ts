@@ -1,15 +1,16 @@
 // Runs on the local route.
-// The shim (src/lib/local-route/data-client.ts, docs/specs/local-route.md section 3): the request it sends, bytes
-// decoding, the failures it makes itself (each message routeFailureMessage's sentence), one sign-in episode shared by
-// concurrent calls, and no navigation ever; then getClient against a real program, reading the page's globals at
-// each call.
+// The SDK stand-in (src/lib/local-route/data-client.ts, docs/specs/local-route.md section 3), until the areas move:
+// the generated client's connector operations go to the program through the window's page transport
+// (src/lib/local-route/transport.ts, proven in local-transport.ts), so they share its sign-in episode and its account
+// fence; the stand-in only reshapes the answer for the generated client (bytes become a Uint8Array). Then getClient
+// against a real program, reading the page's globals at each call.
 import path from "node:path";
-import { routeFailure, routeFailureMessage } from "@/lib/connector-error";
 import { createClient, getClient } from "@/lib/local-route/data-client";
-import { OP_PATH, SESSION_HEADER, SESSION_PATH, SIGN_IN_PATH, SIGN_IN_POLL_MS, SIGN_IN_WINDOW_MS, type OpResult } from "../../local/src/wire.ts";
+import { pageTransport, type Transport } from "@/lib/local-route/transport";
+import type { Call, OpResponse, OpResult } from "../../local/src/wire.ts";
 import { ELENA } from "../local/fake-graph.ts";
 import { createFakeTokens } from "../local/fake-tokens.ts";
-import { asPage, openSession } from "../local/session.ts";
+import { asPage, openWindow } from "../local/session.ts";
 import { sampleDist, startTestServer } from "../local/start-test-server.ts";
 
 let fails = 0, checks = 0;
@@ -22,114 +23,60 @@ const moves: string[] = [];
 Object.assign(globalThis, { location: { replace: (u: string) => moves.push(`replace ${u}`), assign: (u: string) => moves.push(`assign ${u}`), reload: () => moves.push("reload") } });
 
 const OP = { connectorOperation: { tableName: "office365users", operationName: "MyProfile_V2", parameters: { $select: "id" } } };
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-const said = (code: string) => routeFailureMessage(routeFailure({ code })!);
 
-/** A shim over a scripted fetch, on a clock that moves only when it sleeps. */
-function scripted(answer: (url: string, init: RequestInit) => Response | Promise<Response>, secret: string | null = "S".repeat(43)) {
-  const sent: { url: string; init: RequestInit }[] = [];
-  let clock = 0;
-  const client = createClient({
-    fetch: (async (u: string, init: RequestInit = {}) => { sent.push({ url: String(u), init }); return answer(String(u), init); }) as typeof fetch,
-    secret: () => secret,
-    sleep: async (ms) => { clock += ms; },
-    now: () => clock,
-  });
-  return { client, sent, clock: () => clock };
+/** A stand-in over a transport that answers from a script and keeps every call it was given. */
+function scripted(answer: OpResponse) {
+  const sent: Call[] = [];
+  const transport: Transport = { send: async (call) => { sent.push(call); return answer; } };
+  return { client: createClient(transport), sent };
 }
 
-/* ---------- The request ---------- */
+/* ---------- A connector operation is a call the transport carries; the answer is reshaped ---------- */
 {
-  const { client, sent } = scripted(() => json({ success: true, data: { id: "x" } }));
+  const { client, sent } = scripted({ success: true, data: { id: "x" } });
   const r = await client.executeAsync(OP);
   ok(r.success && (r.data as { id: string }).id === "x", "a result passes through");
-  const { url, init } = sent[0]!;
-  const headers = new Headers(init.headers);
-  ok(url === OP_PATH && init.method === "POST" && init.credentials === "same-origin", "POST to the op path, same-origin");
-  ok(headers.get("content-type") === "application/json" && headers.get(SESSION_HEADER) === "S".repeat(43), "JSON with the session header");
-  ok(init.body === JSON.stringify(OP.connectorOperation), "the body is the connector operation");
+  ok(sent.length === 1 && JSON.stringify(sent[0]) === JSON.stringify(OP.connectorOperation), "the connector operation is the call the transport carries");
 }
 {
-  const { client } = scripted(() => json({ success: true, bytes: Buffer.from("héllo").toString("base64"), fileName: "a.json" }));
+  const { client } = scripted({ success: true, bytes: Buffer.from("héllo").toString("base64"), fileName: "a.json" });
   const r = (await client.executeAsync(OP)) as OpResult<unknown>;
-  ok(r.data instanceof Uint8Array && new TextDecoder().decode(r.data as Uint8Array) === "héllo" && r.fileName === "a.json", "bytes become a Uint8Array");
+  ok(r.data instanceof Uint8Array && new TextDecoder().decode(r.data as Uint8Array) === "héllo" && r.fileName === "a.json", "bytes become a Uint8Array, with the file name");
 }
 {
-  const failure = { status: 404, code: "graphError", message: "The item was not found in Microsoft 365." };
-  const { client } = scripted(() => json({ success: false, error: failure }));
+  const failure = { status: 404, code: "graphError" as const, message: "The item was not found in Microsoft 365." };
+  const { client } = scripted({ success: false, error: failure });
   const r = await client.executeAsync(OP);
-  ok(!r.success && JSON.stringify(r.error) === JSON.stringify(failure), "a failed result keeps the program's status and message");
+  ok(!r.success && JSON.stringify(r.error) === JSON.stringify(failure), "a failed result keeps its status and message");
+  const empty = scripted({ success: true });
+  const none = await empty.client.executeAsync({});
+  ok(!none.success && none.error?.code === "badParameter" && empty.sent.length === 0, "no connector operation: bad parameter, and nothing is sent");
 }
 
-/* ---------- Failures the shim makes ---------- */
+/* ---------- getClient: the window's one transport, against a real program ---------- */
 {
-  const none = scripted(() => json({ success: true }), null);
-  const r = await none.client.executeAsync(OP);
-  ok(!r.success && r.error?.status === 401 && r.error.code === "sessionEnded" && r.error.message === said("sessionEnded") && none.sent.length === 0, "no secret: sessionEnded with no request");
-  const ended = await scripted(() => new Response("401", { status: 401 })).client.executeAsync(OP);
-  ok(ended.error?.status === 401 && ended.error.code === "sessionEnded" && ended.error.message === said("sessionEnded"), "HTTP 401: sessionEnded");
-  const down = await scripted(() => { throw new TypeError("Failed to fetch"); }).client.executeAsync(OP);
-  ok(down.error?.status === 503 && down.error.code === "programStopped" && down.error.message === said("programStopped"), "a network failure: programStopped");
-  const garbled = await scripted(() => new Response("<html>", { status: 200 })).client.executeAsync(OP);
-  ok(garbled.error?.code === "programStopped", "an answer that is not JSON: programStopped");
-  const guarded = await scripted(() => new Response("415", { status: 415 })).client.executeAsync(OP);
-  ok(!guarded.success && guarded.error?.status === 415 && guarded.error.message === said("badParameter"), "a refused request fails without throwing");
-  const empty = await scripted(() => json({ success: true })).client.executeAsync({});
-  ok(!empty.success && empty.error?.code === "badParameter", "no connector operation: badParameter");
-  ok(said("sessionEnded") === said("programStopped") && /stopped on this computer/.test(said("programStopped")), "an ended session and a stopped program say the same sentence");
-  ok(moves.length === 0, "no failure navigates or reloads");
-}
-
-/* ---------- One sign-in episode for concurrent calls ---------- */
-{
-  let signedIn = false;
-  let polls = 0;
-  const { client, sent } = scripted((url) => {
-    if (url === OP_PATH) return json(signedIn ? { success: true, data: { ok: 1 } } : { success: false, error: { status: 401, code: "signInRequired", message: "x" } });
-    if (url === SIGN_IN_PATH) return json({});
-    polls++;
-    if (polls === 3) signedIn = true;
-    return json({ configured: true, signedIn, pending: !signedIn, failed: false, network: false, heartbeatMs: 60000 });
-  });
-  const results = await Promise.all([client.executeAsync(OP), client.executeAsync(OP), client.executeAsync(OP)]);
-  ok(results.every((r) => r.success), "every call succeeds after the sign-in");
-  ok(sent.filter((s) => s.url === SIGN_IN_PATH).length === 1, `one POST sign-in for three calls (${sent.filter((s) => s.url === SIGN_IN_PATH).length})`);
-  ok(sent.filter((s) => s.url === OP_PATH).length === 6, "each call retried once");
-  ok(sent.filter((s) => s.url === SESSION_PATH).every((s) => new Headers(s.init.headers).get(SESSION_HEADER) === "S".repeat(43)), "the poll carries the session header");
-}
-{
-  const original = { status: 401, code: "signInRequired", message: "x" };
-  const never = scripted((url) => (url === OP_PATH ? json({ success: false, error: original }) : url === SIGN_IN_PATH ? json({}) : json({ configured: true, signedIn: false, pending: true, failed: false, network: false, heartbeatMs: 60000 })));
-  const r = await never.client.executeAsync(OP);
-  const polls = never.sent.filter((s) => s.url === SESSION_PATH).length;
-  ok(!r.success && JSON.stringify(r.error) === JSON.stringify(original), "after the window, the original failure comes back");
-  ok(polls === SIGN_IN_WINDOW_MS / SIGN_IN_POLL_MS && never.clock() === SIGN_IN_WINDOW_MS, `polled every ${SIGN_IN_POLL_MS} ms for the window (${polls} polls)`);
-  ok(never.sent.filter((s) => s.url === OP_PATH).length === 1, "no retry when the sign-in never finished");
-  const failed = scripted((url) => (url === OP_PATH ? json({ success: false, error: original }) : url === SIGN_IN_PATH ? json({}) : json({ configured: true, signedIn: false, pending: false, failed: true, network: false, heartbeatMs: 60000 })));
-  const f = await failed.client.executeAsync(OP);
-  ok(JSON.stringify(f.error) === JSON.stringify(original) && failed.sent.filter((s) => s.url === SESSION_PATH).length === 1, "a failed sign-in returns the original failure at once");
-  ok(moves.length === 0, "a sign-in episode never navigates");
-}
-
-/* ---------- getClient against the program, globals read at each call ---------- */
-{
-  const tokens = createFakeTokens({ signedIn: false, completeAfterMs: 0 });
+  const tokens = createFakeTokens({ completeAfterMs: 300 });
   const server = await startTestServer({ repo: REPO, distDir: sampleDist(), tokens });
   const port = server.program.port;
   const client = getClient({ any: "data sources" });
   ok(getClient(null) === client, "one client for every connector");
   asPage(port, null);
-  const before = await client.executeAsync(OP);
-  ok(before.error?.code === "sessionEnded", "with no session stored: sessionEnded");
-  asPage(port, await openSession(port, server.program.issueLaunchCode()));
-  const after = await client.executeAsync(OP);
-  ok(after.success && (after.data as { id?: string }).id === ELENA.id, "the window's session reaches the program; the sign-in episode ran and the call returned the Manager");
-  ok(tokens.signIns === 1, "one sign-in began");
-  asPage(port, "Z".repeat(43));
-  ok((await client.executeAsync(OP)).error?.code === "sessionEnded", "a session the program doesn't know: sessionEnded");
+  ok((await client.executeAsync(OP)).error?.code === "sessionEnded", "with no window stored: session ended");
+  const window = await openWindow(port, server.program.issueLaunchCode());
+  asPage(port, window);
+  const me = await client.executeAsync(OP);
+  ok(me.success && (me.data as { id?: string }).id === ELENA.id, "the window's session reaches the program, which returns the Manager");
+
+  tokens.signedIn = false;
+  const both = await Promise.all([client.executeAsync(OP), pageTransport.send(OP.connectorOperation)]);
+  ok(both.every((r) => r.success), "after the sign-in ends, both calls finish once it is done again");
+  ok(tokens.signIns === 1, `the stand-in and the page transport share one sign-in episode (${tokens.signIns} sign-ins began)`);
+
+  asPage(port, { ...window, secret: "Z".repeat(43) });
+  ok((await client.executeAsync(OP)).error?.code === "sessionEnded", "a session the program doesn't know: session ended");
   await server.program.stop();
-  asPage(port, "Z".repeat(43));
-  ok((await client.executeAsync(OP)).error?.code === "programStopped", "a stopped program: programStopped");
+  asPage(port, window);
+  ok((await client.executeAsync(OP)).error?.code === "programStopped", "a stopped program: program stopped");
   ok(moves.length === 0, "nothing navigated");
 }
 

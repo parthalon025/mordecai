@@ -30,7 +30,7 @@ export function isConnectorPolicyBlock(error: unknown, depth = 0): boolean {
  * A failure only the On this computer route gives (docs/specs/local-route.md, section 11), read from the error's
  * code; null for every other failure, which is all a failure under CMR ever is.
  */
-export type RouteFailure = "microsoft365Only" | "stopped" | "signIn" | "network" | "tooLarge" | "notHere";
+export type RouteFailure = "microsoft365Only" | "stopped" | "signIn" | "network" | "tooLarge" | "notHere" | "accountChanged";
 
 export function routeFailure(error: unknown): RouteFailure | null {
   const code = error && typeof error === "object" ? field(error, "code") : undefined;
@@ -46,6 +46,8 @@ export function routeFailure(error: unknown): RouteFailure | null {
       return "network";
     case "attachmentTooLarge":
       return "tooLarge";
+    case "accountChanged":
+      return "accountChanged";
     case "notOnThisComputerYet":
     case "unknownOperation":
     case "unsupportedQuery":
@@ -72,6 +74,10 @@ export function routeFailureMessage(kind: RouteFailure): string {
       return "The PDF is too big to email from this computer. Download it and send it yourself.";
     case "notHere":
       return `This doesn't work on this computer yet. It works in ${productName()} for Microsoft 365.`;
+    case "accountChanged":
+      // The account fence (docs/specs/local-route.md, section 18): sign-out, or a different account signing in.
+      // wording-ok: the name of the icon the installer creates, the same in every Skin
+      return `${productName()} was signed out, or another work account signed in, since this window opened. Open it again from the Mordecai icon.`;
   }
 }
 

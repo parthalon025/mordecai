@@ -11,7 +11,7 @@ import { drivePath } from "../../local/src/ops/onedrive.ts";
 import { NetworkUnreachable, SignInRequired } from "../../local/src/tokens.ts";
 import { createFakeGraph, ELENA, PRIYA, type FakeGraph } from "../local/fake-graph.ts";
 import { createFakeTokens } from "../local/fake-tokens.ts";
-import { op, openSession } from "../local/session.ts";
+import { op, openWindow } from "../local/session.ts";
 import { sampleDist, startTestServer } from "../local/start-test-server.ts";
 
 let fails = 0, checks = 0;
@@ -168,19 +168,19 @@ function setup(over: { signedOut?: boolean } = {}): { graph: FakeGraph; ctx: OpC
   const graph = createFakeGraph({ files: { "/a/b.json": '{"hello":"world"}' } });
   const server = await startTestServer({ repo: REPO, distDir: sampleDist(), graph, calls: probes });
   const port = server.program.port;
-  const secret = await openSession(port, server.program.issueLaunchCode());
-  const typed = await op(port, secret, "probe", "read", { path: "/a/b.json" });
+  const window = await openWindow(port, server.program.issueLaunchCode());
+  const typed = await op(port, window, "probe", "read", { path: "/a/b.json" });
   ok(typed.success && (typed.data as { text: string }).text === '{"hello":"world"}', "the endpoint answers a typed call");
-  const connector = await op(port, secret, "office365users", "MyProfile_V2", {});
+  const connector = await op(port, window, "office365users", "MyProfile_V2", {});
   ok(connector.success && (connector.data as { id: string }).id === ELENA.id, "and a connector name");
   const before = graph.log.length;
-  const unknown = await op(port, secret, "probe", "nothing", {});
+  const unknown = await op(port, window, "probe", "nothing", {});
   ok(unknown.error?.status === 400 && unknown.error.code === "unknownOperation", "and refuses an unknown name");
-  const renamed = await op(port, secret, "probe", "read", { file: "/a/b.json" });
+  const renamed = await op(port, window, "probe", "read", { file: "/a/b.json" });
   ok(renamed.error?.status === 400 && renamed.error.code === "badParameter", "and refuses a renamed parameter");
   ok(graph.log.length === before, "with no request to Graph for either");
   graph.failures.push({ match: /./, status: 409 });
-  const conflict = await op(port, secret, "probe", "read", { path: "/a/b.json" });
+  const conflict = await op(port, window, "probe", "read", { path: "/a/b.json" });
   ok(conflict.error?.status === 409, `and keeps a Graph failure's status (${conflict.error?.status})`);
   await server.program.stop();
 }

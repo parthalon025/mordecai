@@ -4,13 +4,14 @@
 // 1. A launch redemption (mordecai-session meta): keep the secret in sessionStorage and move to the app.
 // 2. No secret, or the program no longer knows it: "Open Mordecai from its icon".
 // 3. Ask the program for the sign-in state and show the screen it calls for.
-// 4. Signed in: start the heartbeat and import the app's entry script.
+// 4. Signed in: keep the account counter, start the heartbeat and import the app's entry script.
 
 const BASE = "/mordecai/";
 const SESSION_PATH = "/mordecai/api/session";
 const SIGN_IN_PATH = "/mordecai/api/sign-in";
 const SESSION_HEADER = "X-Mordecai-Session";
 const SESSION_STORAGE_KEY = "mordecai.localSession";
+const ACCOUNT_STORAGE_KEY = "mordecai.localAccount";
 const SIGN_IN_POLL_MS = 1000;
 
 const TEXT = {
@@ -75,6 +76,8 @@ function noSession() {
 }
 
 function start(state) {
+  // The account fence: the app's calls carry the account counter of this state, the one the app starts with.
+  sessionStorage.setItem(ACCOUNT_STORAGE_KEY, String(state.account));
   document.querySelector(".mordecai-status")?.remove();
   setInterval(() => void readState(), state.heartbeatMs);
   const entry = document.querySelector('meta[name="mordecai-entry"]')?.getAttribute("content");

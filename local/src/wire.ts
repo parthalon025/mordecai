@@ -1,6 +1,6 @@
-// The wire contract between the page (the shim in src/lib/local-route/data-client.ts and local/pages/boot.js) and
-// the program: paths, the session header, shared thresholds and the result shapes. Types and constants only, so
-// the shim can import it without pulling program code into the page (docs/specs/local-route.md, section 3).
+// The wire contract between the page (the page transport in src/lib/local-route/transport.ts, the stand-in beside it,
+// and local/pages/boot.js) and the program: paths, the session header, shared thresholds and the result shapes.
+// Types and constants only, so the page can import it without pulling program code in (docs/specs/local-route.md, section 3).
 
 export const BASE = "/mordecai/";
 export const OP_PATH = "/mordecai/api/op";
@@ -8,8 +8,10 @@ export const SESSION_PATH = "/mordecai/api/session";
 export const SIGN_IN_PATH = "/mordecai/api/sign-in";
 export const SESSION_HEADER = "X-Mordecai-Session";
 export const SESSION_STORAGE_KEY = "mordecai.localSession";
-// Thresholds shared by the shim, the program and boot.js; each lives here once (CODING_STANDARDS.md "Build for everyone").
-/** How long the shim polls for a finished sign-in, and the age at which a pending sign-in is superseded. */
+/** Where boot.js keeps the account counter it saw when it started the app; the page transport sends it with every call. */
+export const ACCOUNT_STORAGE_KEY = "mordecai.localAccount";
+// Thresholds shared by the page transport, the program and boot.js; each lives here once (CODING_STANDARDS.md "Build for everyone").
+/** How long the page transport polls for a finished sign-in, and the age at which a pending sign-in is superseded. */
 export const SIGN_IN_WINDOW_MS = 5 * 60_000;
 export const SIGN_IN_POLL_MS = 1_000;
 /** boot.js reads it from GET SESSION_PATH (plain JS cannot import TS). */
@@ -33,7 +35,9 @@ export type WireCode =
   | "badParameter"
   | "nameAlreadyExists"
   | "attachmentTooLarge"
-  | "graphError";
+  | "graphError"
+  /** The account fence: the call carried an account counter older than the program's (section 18). */
+  | "accountChanged";
 
 /** What the app reads from a failed result: `status` and `message` (src/lib/drive.ts, src/lib/directory.ts). */
 export interface WireError {
@@ -42,10 +46,15 @@ export interface WireError {
   message: string;
 }
 /** A typed call rides the same shape as a connector operation: `tableName` is its area and `operationName` its method ("files", "read"), `parameters` its arguments (ops/handler.ts CallTable). */
-export interface OpRequest {
+export interface Call {
   tableName: string;
   operationName: string;
   parameters?: Record<string, unknown>;
+}
+/** The body of POST OP_PATH: a call in its envelope, which the page transport (src/lib/local-route/transport.ts) fills in. */
+export interface OpRequest extends Call {
+  /** The account counter the window last saw (the account fence, docs/specs/local-route.md section 18). */
+  account: number;
 }
 export interface OpResult<T> {
   success: boolean;
@@ -72,4 +81,6 @@ export interface SessionState {
   failed: boolean;
   network: boolean;
   heartbeatMs: number;
+  /** The account counter: it goes up at every sign-out and every change of signed-in account (the account fence). */
+  account: number;
 }

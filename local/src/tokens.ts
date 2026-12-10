@@ -4,14 +4,14 @@
 import type { SessionState } from "./wire.ts";
 
 export interface TokenProvider {
-  /** Sign-in state for the page; `heartbeatMs` is filled in by the program. */
-  state(): Promise<Omit<SessionState, "heartbeatMs">>;
+  /** Sign-in state for the page; `heartbeatMs` and `account` are filled in by the program. */
+  state(): Promise<Omit<SessionState, "heartbeatMs" | "account">>;
   /** The Manager's Graph token. Throws SignInRequired or NetworkUnreachable. */
   token(opts?: { forceRefresh?: boolean }): Promise<string>;
   /** Starts the interactive sign-in, or re-opens the pending one. Resolves once it has started. */
   beginSignIn(): Promise<void>;
   signOut(): Promise<void>;
-  /** Sign-out, or a different account signing in: the program forgets who "me" is. */
+  /** Sign-out, or a different account signing in: the program forgets who "me" is and bumps its account counter. Signing in again as the same account is not a change. */
   onAccountChange(listener: () => void): void;
 }
 

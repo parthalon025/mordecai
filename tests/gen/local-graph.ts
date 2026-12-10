@@ -12,7 +12,7 @@ import type { OpResponse } from "../../local/src/wire.ts";
 import { createFakeGraph, DOWNLOAD_HOST, ELENA, FAKE_HOST, PRIYA } from "../local/fake-graph.ts";
 import { createFakeTokens } from "../local/fake-tokens.ts";
 import { appFiles, sampleDist, startTestServer } from "../local/start-test-server.ts";
-import { op, openSession } from "../local/session.ts";
+import { op, openWindow } from "../local/session.ts";
 
 let fails = 0, checks = 0;
 const ok = (c: boolean, what: string) => { checks++; if (!c) { fails++; console.log("✗", what); } };
@@ -166,20 +166,21 @@ const ctxOf = (graph: GraphPort): OpContext => ({ graph, meId: async () => ELENA
   const server = await startTestServer({ repo: REPO, distDir: sampleDist(), graph: createFakeGraph({ files: appFiles(REPO) }) });
   const port = server.program.port;
   const code = server.program.issueLaunchCode();
-  const secret = await openSession(port, code);
+  const window = await openWindow(port, code);
+  const secret = window.secret;
   const values = ["/Team Strengths Tracker/roster.json", "Priya", PRIYA.id, "secret-term-o'brien"];
   const answers: OpResponse[] = [
-    await op(port, secret, "office365users", "MyProfile_V2", { $select: "id,displayName" }),
-    await op(port, secret, "onedriveforbusiness", "GetFileContentByPath", { path: values[0] }),
-    await op(port, secret, "office365users", "SearchUserV2", { searchTerm: values[1], top: 5, isSearchTermRequired: true }),
-    await op(port, secret, "office365users", "Manager_V2", { id: values[2] }),
-    await op(port, secret, "office365users", "SearchUserV2", { searchTerm: values[3], top: 5 }),
-    await op(port, secret, "onedriveforbusiness", "GetFileContentByPath", { path: "/Missing/nothing.json" }),
-    await op(port, secret, "office365users", "UserPhoto_V2", { id: "../../me" }),
+    await op(port, window, "office365users", "MyProfile_V2", { $select: "id,displayName" }),
+    await op(port, window, "onedriveforbusiness", "GetFileContentByPath", { path: values[0] }),
+    await op(port, window, "office365users", "SearchUserV2", { searchTerm: values[1], top: 5, isSearchTermRequired: true }),
+    await op(port, window, "office365users", "Manager_V2", { id: values[2] }),
+    await op(port, window, "office365users", "SearchUserV2", { searchTerm: values[3], top: 5 }),
+    await op(port, window, "onedriveforbusiness", "GetFileContentByPath", { path: "/Missing/nothing.json" }),
+    await op(port, window, "office365users", "UserPhoto_V2", { id: "../../me" }),
   ];
   ok(answers[0]!.success && answers[1]!.success && answers[2]!.success && answers[3]!.success, "the ops answered");
   server.graph.failures.push({ match: /./, status: 500 });
-  await op(port, secret, "office365users", "MyProfile_V2", {});
+  await op(port, window, "office365users", "MyProfile_V2", {});
   await server.program.stop();
   const log = fs.readFileSync(path.join(server.dir, "program.log"), "utf8");
   ok(log.includes('"event":"op"') && log.includes("office365users.SearchUserV2"), "the log records operations by name");
