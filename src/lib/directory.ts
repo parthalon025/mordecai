@@ -179,10 +179,14 @@ export async function fetchPhoto(id: string): Promise<string | null> {
   return photoDataUrl(result.data);
 }
 
+// Base64 text of an image (PNG, JPEG or GIF), bare or as a data: URL.
+const IMAGE_BASE64 = /^\s*(data:image\/[\w.+-]+;base64,)?(iVBOR|\/9j\/|R0lG)[A-Za-z0-9+/\s]*=*\s*$/;
+
 /**
  * A photo the connector returned, as a data: URL, or null when it isn't one. The data SDK hands back
  * an image as bytes (a Uint8Array, since @microsoft/cmr-apps 1.1.0) or as base64 text, bare or as a
- * data: URL (earlier SDKs).
+ * data: URL (earlier SDKs). When the host sends the image as base64 text without saying so, cmr-apps
+ * hands back that text's bytes: those are read as the text they are (an image's own bytes never are).
  */
 export function photoDataUrl(data: unknown): string | null {
   let b64 = "";
@@ -191,6 +195,7 @@ export function photoDataUrl(data: unknown): string | null {
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     let bin = "";
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    if (IMAGE_BASE64.test(bin)) return photoDataUrl(bin.trim());
     b64 = btoa(bin);
   }
   b64 = b64.replace(/\s+/g, "");

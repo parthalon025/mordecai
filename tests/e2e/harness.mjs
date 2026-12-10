@@ -442,7 +442,8 @@ function handle(p) {
       if (ORG && uid === "u-riley") return json(200, { value: DIR.filter((x) => x.id === "u-kai") });
       return json(200, { value: [] });
     }
-    if (op === "UserPhoto_V2") return uid === "u-avery" || uid === "u-priya" ? { status: 200, headers: { "content-type": "image/png" }, body: PNG } : json(404, { message: "no photo" });
+    // The host sends an image as base64 with bodyEncoding "base64"; @microsoft/cmr-apps hands the app its bytes.
+    if (op === "UserPhoto_V2") return uid === "u-avery" || uid === "u-priya" ? { status: 200, headers: { "content-type": "image/png" }, body: PNG, bodyEncoding: "base64" } : json(404, { message: "no photo" });
   }
   if (src === "office365" && op === "GetEventsCalendarViewV3") {
     if (!params.get("cal")) return json(200, { value: [] });

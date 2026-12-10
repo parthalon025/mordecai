@@ -130,6 +130,8 @@ ok(signOff(undefined) === "Thanks,", "not signed in: plain sign-off");
   ok(photoDataUrl(padded.subarray(5, 5 + png.length)) === url, "a view into a larger buffer reads only its own bytes");
   ok(photoDataUrl(png.buffer.slice(0)) === url, "an ArrayBuffer reads the same");
   ok(photoDataUrl(b64) === url && photoDataUrl(`data:image/png;base64,${b64}`) === url, "base64 text, bare or as a data: URL, reads the same");
+  const asText = new TextEncoder().encode(b64);
+  ok(photoDataUrl(asText) === url && photoDataUrl(new TextEncoder().encode(`data:image/png;base64,${b64}\n`)) === url, "base64 text handed back as its bytes (no bodyEncoding from the host) reads as that text");
   ok(photoDataUrl(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))?.startsWith("data:image/jpeg;base64,") === true, "JPEG bytes are a JPEG");
   ok(photoDataUrl(new Uint8Array(0)) === null && photoDataUrl("") === null, "no bytes: no photo");
   ok(photoDataUrl("<html>not a photo</html>") === null && photoDataUrl(null) === null && photoDataUrl(42) === null, "text that isn't base64, or no data: no photo");
