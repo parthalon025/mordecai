@@ -2,6 +2,7 @@
 import path from "node:path";
 
 import { pdfContent } from "../pdf-ink.mjs";
+import { landedOnSheet } from "./_landing.mjs";
 import { APP_VERSION, RELEASE_VERSIONS, RELEASE_NAMES } from "../harness.mjs";
 
 export const covers = [
@@ -26,9 +27,11 @@ export const covers = [
   "src/pages/handbook.tsx",
   "src/lib/handbook-content.ts",
   "src/lib/theme-guide.ts",
+  "src/lib/deep-link.ts",
+  "src/lib/this-week.ts",
 ];
 
-export async function steps({ step, check, open, go, partyReady, state, waitFor, shot, OUT, LOAD_MS, testDay }) {
+export async function steps({ step, check, open, go, partyReady, state, waitFor, settled, shot, OUT, LOAD_MS, testDay }) {
 await step("Fused leadership: practices, paths, circles, co-op and tactics", async () => {
   const { app, page, ctx } = await open("?variant=raw&meAs=avery");
   await partyReady(app);
@@ -181,7 +184,7 @@ await step("Fused leadership: practices, paths, circles, co-op and tactics", asy
   await h.ctx.close();
 });
 
-await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, roles, Connect, sheet, rulebook", async () => {
+await step("Deeper and personal: deep link, flex, synergies, thrive, notes, calendar, log, roles, Connect, sheet, rulebook", async () => {
   const { app, page, ctx } = await open("?variant=raw&meAs=avery&deep=1&cal=1");
   await partyReady(app);
   // Party: This week reads the calendar; Connect season is on
@@ -201,10 +204,23 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   await ins.getByText(/to lead it:/).first().waitFor({ timeout: 15000 });
   check(true, "co-op phases name who could lead them");
 
-  // Crawler sheet
-  await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
+  // Crawler sheet, through the "Duel soon" row: a deep link to Priya's Duel region (lib/deep-link)
+  await wk.getByRole("link", { name: /Duel with Priya tomorrow/ }).click();
   await app.getByRole("heading", { name: "Priya Shah", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await settled(page);
   const jump = app.getByRole("navigation", { name: "Priya's sheet" });
+  // Landed: the region holds focus and its top sits just under the top bar and the jump bar, inside the window.
+  const landed = async (id, what) => check(await landedOnSheet(page, id, LOAD_MS), `${what}: in view under the top bar and the jump bar, and focused`);
+  await landed("crawler-duel", "\"Duel soon\" opens the Duel region");
+  check((await app.locator("[data-focus-look=faded]").count()) === 0, "a deep link starts no Focus mode: nothing fades");
+  const width = page.viewportSize();
+  for (const [w, chip, id] of [[390, "Lead", "crawler-lead"], [900, "Grow", "crawler-grow"]]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await settled(page);
+    await jump.getByRole("link", { name: chip, exact: true }).click();
+    await landed(id, `the jump bar's ${chip} chip at ${w} px`);
+  }
+  await page.setViewportSize(width);
   check((await jump.getByRole("link").count()) === 5, "jump bar: Sheet, Lead, Grow, Duel, Connect");
   for (const g of ["Sheet", "Lead", "Grow", "Duel", "Connect"]) check(await app.getByRole("region", { name: g, exact: true }).count() === 1, `${g} region`);
   const syn = app.locator("section[aria-labelledby=synergy-heading]");

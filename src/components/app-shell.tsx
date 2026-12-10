@@ -9,6 +9,7 @@ import { usePrefetchTeamData, useRefreshTeamData, useTeamSettings } from "@/hook
 import { localToday } from "@/lib/day";
 import { useAppStore } from "@/lib/store";
 import { useSettledSignal } from "@/lib/settled";
+import { useDeepLinks } from "@/lib/deep-link";
 import { AgentPanel } from "@/components/strengths/agent-panel";
 import { GuildScopeBar } from "@/components/strengths/guild-scope";
 import { FunBanners } from "@/components/strengths/easter-eggs";
@@ -63,11 +64,9 @@ function Shell() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // A new page starts at the top, the way a new room is described from the door.
-  // Tab changes (search params) and in-page jumps keep their place.
-  useEffect(() => {
-    window.scrollTo({ top: 0 });
-  }, [pathname]);
+  // A new page starts at the top, the way a new room is described from the door; a link with a section
+  // after the # lands on that section; tab changes (search params) keep their place (lib/deep-link).
+  useDeepLinks();
   const focusScope = useFocusModeScope();
   const skin = useSkin();
   const Logo = SKIN_ICONS[skin.look.logo];
@@ -112,23 +111,35 @@ function Shell() {
                 )}
               >
                 {r.path === "/" && guild ? <GuildBadge badge={guild.badge} /> : <Icon aria-hidden="true" className="size-4 shrink-0" />}
-                {active && (
-                  <span aria-hidden="true" className="ml-2 whitespace-nowrap animate-in fade-in-0 slide-in-from-left-1 duration-300 motion-reduce:animate-none">
-                    {label}
-                  </span>
-                )}
-                {isNew &&
-                  (active ? (
-                    <span aria-hidden="true" className="ml-2 rounded bg-primary px-1 py-px font-mono text-[10px] leading-none font-bold tracking-wider text-primary-foreground uppercase">
+                {/* The open page shows its name, and from the wide breakpoint (2xl) every page does. */}
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "ml-2 whitespace-nowrap",
+                    active ? "animate-in fade-in-0 slide-in-from-left-1 duration-300 motion-reduce:animate-none" : "hidden 2xl:inline",
+                  )}
+                >
+                  {label}
+                </span>
+                {isNew && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "ml-2 rounded bg-primary px-1 py-px font-mono text-[10px] leading-none font-bold tracking-wider text-primary-foreground uppercase",
+                        !active && "hidden 2xl:inline",
+                      )}
+                    >
                       New
                     </span>
-                  ) : (
-                    <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />
-                  ))}
+                    {!active && <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-primary 2xl:hidden" />}
+                  </>
+                )}
               </NavLink>
             );
-            // The open page shows its name. Others grow a pill on hover or focus that slides out OVER
-            // its neighbours (absolute, pointer-events-none), so no tab ever moves under the pointer.
+            // Below the wide breakpoint the other pages grow a pill on hover or focus that slides out OVER
+            // its neighbours (absolute, pointer-events-none), so no tab ever moves under the pointer. From it
+            // up every page is already named, so there's no pill.
             if (active) return <span key={r.path}>{link}</span>;
             return (
               <span key={r.path} className="group/nav relative inline-flex shrink-0">
@@ -136,7 +147,7 @@ function Shell() {
                 <span
                   aria-hidden="true"
                   data-nav-pill
-                  className={cn("pointer-events-none absolute top-0 z-20 inline-flex h-full max-w-9 items-center overflow-hidden rounded-md border border-transparent px-2.5 text-sm font-medium whitespace-nowrap text-foreground opacity-0 transition-[max-width,opacity,background-color,box-shadow] duration-200 ease-out group-hover/nav:max-w-60 group-hover/nav:border-border group-hover/nav:bg-popover group-hover/nav:opacity-100 group-hover/nav:shadow-md group-focus-within/nav:max-w-60 group-focus-within/nav:border-border group-focus-within/nav:bg-popover group-focus-within/nav:opacity-100 group-focus-within/nav:shadow-md motion-reduce:transition-none", i >= nav.length - 2 ? "right-0 flex-row-reverse" : "left-0")}
+                  className={cn("pointer-events-none absolute top-0 z-20 inline-flex 2xl:hidden h-full max-w-9 items-center overflow-hidden rounded-md border border-transparent px-2.5 text-sm font-medium whitespace-nowrap text-foreground opacity-0 transition-[max-width,opacity,background-color,box-shadow] duration-200 ease-out group-hover/nav:max-w-60 group-hover/nav:border-border group-hover/nav:bg-popover group-hover/nav:opacity-100 group-hover/nav:shadow-md group-focus-within/nav:max-w-60 group-focus-within/nav:border-border group-focus-within/nav:bg-popover group-focus-within/nav:opacity-100 group-focus-within/nav:shadow-md motion-reduce:transition-none", i >= nav.length - 2 ? "right-0 flex-row-reverse" : "left-0")}
                 >
                   {r.path === "/" && guild ? <GuildBadge badge={guild.badge} /> : <Icon className="size-4 shrink-0" />}
                   <span className={i >= nav.length - 2 ? "mr-2" : "ml-2"}>{label}</span>

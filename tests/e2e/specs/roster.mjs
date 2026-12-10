@@ -21,7 +21,8 @@ for (const variant of ["raw", "json", "envelope"]) {
   await step(`Roster loads from OneDrive (${variant} file payload)`, async () => {
     const { ctx, app } = await open(`?variant=${variant}`);
     await partyReady(app);
-    check(await app.getByText("Crawlers", { exact: true }).first().isVisible(), "Profiles stat visible");
+    // In the page, not the top bar, whose page names are there (hidden below the wide breakpoint) on every link.
+    check(await app.locator("main").getByText("Crawlers", { exact: true }).first().isVisible(), "Profiles stat visible");
     const rows = await app.getByRole("table", { name: /CliftonStrengths rank of every theme/ }).getByRole("row").count();
     check(rows === 2 + 4, `team grid has 4 people (rows=${rows})`);
     await ctx.close();

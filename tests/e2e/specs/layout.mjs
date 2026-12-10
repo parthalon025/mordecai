@@ -1,4 +1,5 @@
 import { frameText } from "./_boss.mjs";
+import { landedOnSheet } from "./_landing.mjs";
 
 export const covers = [
   "src/components/strengths/disclosure.tsx",
@@ -14,9 +15,16 @@ export const covers = [
   "src/lib/crawler-sheet.ts",
   "src/components/strengths/leadership.tsx",
   "src/pages/handbook.tsx",
+  "src/lib/handbook-content.ts",
 ];
 
-export async function steps({ step, check, open, partyReady, state, settled, shot, LOAD_MS, OUT }) {
+/** A link's visible name, its "New" tag aside (the tag reads "NEW": innerText follows the CSS's capitals). */
+const shownName = (els) => els.map((e) => e.innerText.replace(/\s*new$/i, "").trim());
+/** The hover pills on show (a pill hidden from the wide breakpoint up isn't, whatever its opacity). */
+const shownPills = async (nav) =>
+  nav.locator("[data-nav-pill]").evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== "none" && getComputedStyle(e).opacity === "1").map((e) => e.textContent.trim()));
+
+export async function steps({ step, check, open, partyReady, navLabels, state, settled, shot, LOAD_MS, OUT }) {
 await step("Progressive disclosure: secondary sections start closed, summarize, open on demand and remember", async () => {
   const { app, page, ctx } = await open("?variant=raw&loot=1&deep=1&cal=1&meAs=avery", { collapsed: true });
   await partyReady(app);
@@ -146,11 +154,10 @@ await step("Top bar: open page named, others icons with a floating label", async
   const boxes = async () => Promise.all(["Guilds", "Crawlers", "Alliances", "Tactics", "Encounters"].map(async (n) => (await nav.getByRole("link", { name: new RegExp(`^${n}`) }).boundingBox()).x));
   const before = await boxes();
   // Hover pill: the hovered tab's pill slides out over its neighbours; only that one shows.
-  const shownPills = async () => nav.locator("[data-nav-pill]").evaluateAll((els) => els.filter((e) => getComputedStyle(e).opacity === "1").map((e) => e.textContent.trim()));
   for (const n of ["Guilds", "Crawlers", "Alliances", "Tactics", "Encounters"]) {
     await nav.getByRole("link", { name: new RegExp(`^${n}`) }).hover({ position: { x: 6, y: 8 } });
     await settled(t.page);
-    const shown = await shownPills();
+    const shown = await shownPills(nav);
     check(shown.length === 1 && shown[0].startsWith(n), `sliding across: ${n} pill shows alone (${shown.join("/")})`);
   }
   await nav.getByRole("link", { name: "Tactics" }).hover({ position: { x: 6, y: 8 } });
@@ -164,7 +171,100 @@ await step("Top bar: open page named, others icons with a floating label", async
   await nav.getByRole("link", { name: /^Encounters/ }).click();
   await t.app.getByRole("tab", { name: "Boss Rooms (scenario voting)", selected: true }).waitFor({ timeout: 15000 });
   check(true, "Encounters opens on Boss Rooms");
+
+  // From the wide breakpoint (the stylesheet's 2xl, 1536 px) every page is named; below it only the open one.
+  const named = async (app) => app.getByRole("navigation", { name: "Main" }).getByRole("link").evaluateAll(shownName);
+  for (const w of [390, 1280]) {
+    await t.page.setViewportSize({ width: w, height: 1000 });
+    await settled(t.page);
+    const shown = await named(t.app);
+    check(shown.filter(Boolean).join() === "Encounters", `${w} px: only the open page is named (${shown.join(" / ")})`);
+  }
+  const wide = async (page, app, where) => {
+    await page.setViewportSize({ width: 1536, height: 1000 });
+    await settled(page);
+    const nav = app.getByRole("navigation", { name: "Main" });
+    const labels = await navLabels(app);
+    const shown = await named(app);
+    check(labels.length === 6 && shown.join() === labels.join(), `${where}: every page in the top bar shows its name (${shown.join(" / ")})`);
+    const at = async () => nav.getByRole("link").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().x));
+    const before = await at();
+    for (const l of labels) {
+      await nav.getByRole("link", { name: l }).hover();
+      await settled(page);
+      const pills = await shownPills(nav);
+      check(pills.length === 0, `${where}: no hover pill over ${l} (${pills.join("/")})`);
+    }
+    const after = await at();
+    check(before.every((x, i) => Math.abs(x - after[i]) < 0.5), `${where}: hovering moves nothing`);
+    const fit = await nav.evaluate((el) => {
+      const header = el.closest("header");
+      const mid = (c) => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; };
+      return { scrolls: el.scrollWidth > el.clientWidth + 1, rows: [...header.children].every((c) => Math.abs(mid(c) - mid(header.children[0])) < 6) };
+    });
+    check(!fit.scrolls, `${where}: the nav doesn't scroll sideways`);
+    check(fit.rows, `${where}: the top bar stays on one line`);
+  };
+  await wide(t.page, t.app, "1536 px");
+  await shot(t.page, "47-top-bar-wide");
   await t.ctx.close();
+  const plain = await open("?variant=raw&skin=plain");
+  await partyReady(plain.app);
+  await wide(plain.page, plain.app, "1536 px, Plain");
+  check((await navLabels(plain.app)).join() === "Org,Groups,People,Partnerships,Tactics,Group exercises", "Plain names the pages in its words");
+  await plain.ctx.close();
+});
+
+await step("Handbook: every loop link opens its target", async () => {
+  // In view under the top bar and the jump bar, and focused: the deep-link landing (lib/deep-link).
+  const landed = (page, id) => landedOnSheet(page, id, LOAD_MS);
+  const runs = [
+    { query: "?variant=raw", handbook: "Player's handbook", steps: 6, where: "Dungeon" },
+    { query: "?variant=raw&company=test-company", handbook: "Handbook", steps: 5, where: "test company (Plain, no circles of impact)" },
+  ];
+  for (const run of runs) {
+    const t = await open(run.query);
+    await partyReady(t.app);
+    const nav = t.app.getByRole("navigation", { name: "Main" });
+    const loopSec = t.app.locator("section[aria-labelledby=loop-heading]");
+    const toHandbook = async () => {
+      await t.app.getByRole("contentinfo").getByRole("link", { name: run.handbook }).click();
+      await loopSec.getByRole("link").first().waitFor({ timeout: LOAD_MS });
+    };
+    await toHandbook();
+    const links = await loopSec.getByRole("link").evaluateAll((els) => els.map((e) => ({ name: e.textContent.trim(), href: e.getAttribute("href") })));
+    check(links.length === run.steps, `${run.where}: ${run.steps} loop links (${links.map((l) => l.name).join(", ")})`);
+    for (const [i, link] of links.entries()) {
+      const target = link.href.replace(/^.*\/v1\/dev/, "") || "/";
+      const section = target.includes("#") ? target.split("#")[1] : null;
+      await loopSec.getByRole("link").nth(i).click();
+      await loopSec.waitFor({ state: "detached", timeout: LOAD_MS });
+      const open = async () => (await nav.locator("[aria-current=page]").getAttribute("aria-label"))?.replace(/, new features$/, "");
+      if (target.startsWith("/people")) {
+        const sheet = t.app.locator("main nav[aria-label$=\"'s sheet\"]");
+        await sheet.waitFor({ timeout: LOAD_MS });
+        const first = (await sheet.getAttribute("aria-label")).replace(/'s sheet$/, "");
+        const name = await t.app.getByRole("heading", { level: 1 }).innerText();
+        check(name.split(/\s+/)[0] === first, `${run.where}: "${link.name}" opens the first Crawler's sheet (${name})`);
+      } else if (target === "/") {
+        await partyReady(t.app);
+      } else {
+        await t.app.getByRole("heading", { level: 1, name: link.name }).waitFor({ timeout: LOAD_MS });
+      }
+      check((await open()) === link.name, `${run.where}: "${link.name}" opens the page the nav names so (${await open()})`);
+      if (section) check(await landed(t.page, section), `${run.where}: "${link.name}" lands on #${section}, in view and focused`);
+      await toHandbook();
+    }
+    if (run === runs[0]) {
+      // The long scroll: Lead on a phone, under the top bar and the jump bar that wrap there.
+      await t.page.setViewportSize({ width: 390, height: 900 });
+      await settled(t.page);
+      const lead = links.findIndex((l) => l.href.endsWith("#crawler-lead"));
+      await loopSec.getByRole("link").nth(lead).click();
+      check(await landed(t.page, "crawler-lead"), "390 px: the Lead link lands on Lead, in view and focused");
+    }
+    await t.ctx.close();
+  }
 });
 
 await step("Leadership principles follow the company file at 390, 900 and 1280: no overflow, no empty columns, strongest three first", async () => {

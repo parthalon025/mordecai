@@ -12,6 +12,8 @@ import { practiceFits } from "@/lib/practices";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { personEmailHtml } from "@/lib/email";
 import { thisWeek } from "@/lib/this-week";
+import { landing } from "@/lib/deep-link";
+import { personHref } from "@/lib/roster";
 import { RELEASES } from "@/lib/versions";
 import type { PersonNotes } from "@/lib/manager-notes";
 import { eachString } from "./lib/walk";
@@ -178,6 +180,20 @@ const wk = thisWeek(crewP, [], [], notesMap, "2026-10-23", { duels: { "Priya Sha
 ok(wk.some((i) => i.kind === "duel-soon" && i.title === "Duel with Priya tomorrow" && i.priority === 0), "upcoming duel is tomorrow, do now");
 ok(wk.some((i) => i.kind === "notes-due" && i.title === "Add notes from your duel with Marcus") && !wk.some((i) => i.kind === "one-on-one" && i.person === "Marcus Lee"), "after a calendar duel: add notes, don't nag");
 ok(wk.some((i) => i.kind === "connect" && i.title === "Connect in 20 days: prep 2 crawlers" && i.to === "#connect-season"), "Connect season item");
+// "Duel soon" opens the Crawler's Duel region, where Duel prep is; the link is the roster's, so names are encoded as everywhere else.
+const duelSoon = wk.find((i) => i.kind === "duel-soon");
+ok(duelSoon?.to === "/people/Priya%20Shah#crawler-duel" && duelSoon.to === `${personHref("Priya Shah")}#crawler-duel`, `duel soon opens the Duel region (${duelSoon?.to})`);
+// Where a navigation lands: a section after the #, else the top of a new page, else the same place.
+const at = (to: string) => { const u = new URL(to, "https://app.test"); return { pathname: u.pathname, search: u.search, hash: u.hash }; };
+const lands = (from: string | null, to: string) => JSON.stringify(landing(from === null ? null : at(from), at(to)));
+ok(lands("/", duelSoon?.to ?? "") === JSON.stringify({ to: "section", id: "crawler-duel", top: true }), "a deep link to another page lands on its section, from the top");
+ok(lands("/", "/people/Priya%20Shah") === JSON.stringify({ to: "top" }), "a new page without a # starts at the top");
+ok(lands(null, "/tactics") === JSON.stringify({ to: "top" }) && lands(null, "/handbook#versions") === JSON.stringify({ to: "section", id: "versions", top: true }), "the first page: the top, or its section");
+ok(lands("/tactics?tab=raid", "/tactics?tab=prep") === JSON.stringify({ to: "same" }), "a change of query only keeps the place");
+ok(lands("/#loot", "/#loot") === JSON.stringify({ to: "section", id: "loot", top: false }) && lands("/", "/#loot") === JSON.stringify({ to: "section", id: "loot", top: false }), "on the same page: the section, from where the page is; the same link followed again lands again");
+ok(lands("/", "/people/Zo%C3%AB%20Nguy%E1%BB%85n#crawler-lead") === JSON.stringify({ to: "section", id: "crawler-lead", top: true }), "a name with accents in the path still lands");
+ok(lands("/", "/handbook#Zo%C3%AB%20one") === JSON.stringify({ to: "section", id: "Zoë one", top: true }), "an encoded id is decoded");
+ok(lands("/people/A", "/people/B#") === JSON.stringify({ to: "top" }) && lands("/x", "/x#%E0%A4%A") === JSON.stringify({ to: "section", id: "%E0%A4%A", top: false }), "an empty # is none; a malformed one is taken as written");
 scan(wk.map((i) => [i.title, i.detail]), "this week");
 const wk1 = thisWeek([P("Priya Shah")], [], [], {}, "2026-10-23", { connect: { daysLeft: 1, needPrep: ["Priya Shah"] } });
 ok(wk1.some((i) => i.title === "Connect in 1 day: prep 1 crawler" && i.priority === 0), "singular Connect item, urgent");
