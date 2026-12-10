@@ -158,8 +158,8 @@ function YourParty() {
                 <li key={m.id} className="flex items-center gap-3 px-3 py-2">
                   <Avatar name={m.displayName} size="md" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{m.displayName}</span>
-                    {m.jobTitle && <span className="block truncate text-xs text-muted-foreground">{m.jobTitle}</span>}
+                    <span className="block wrap-anywhere text-sm font-medium">{m.displayName}</span>
+                    {m.jobTitle && <span className="block wrap-anywhere text-xs text-muted-foreground">{m.jobTitle}</span>}
                   </span>
                   {inParty ? (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-green-800 dark:text-green-300">

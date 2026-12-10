@@ -18,11 +18,12 @@ import { recordPairing } from "@/lib/roster-write";
 import { personHref, type Person } from "@/lib/roster";
 import { localToday } from "@/lib/day";
 import { CATEGORY_LABEL } from "@/lib/boss-content";
-import { GROWTH_RANGE, NATURAL_LABEL } from "@/lib/ranks";
+import { GROWTH_RANGE, naturalLabel } from "@/lib/ranks";
+import { GALLUP_REPORTS } from "@/lib/report-import";
 import { fromSkin, glossed, labelWord, midWord } from "@/lib/skin";
 
 const ZONE_NOTE: Record<GapRow["zone"], string> = fromSkin(() => ({
-  "Critical gap": `The work calls on it often and few ${midWord("crawler", true)} have it in their Top 5.`,
+  "Critical gap": `The work calls on it often and few ${midWord("crawler", true)} have it in their ${midWord("top5")}.`,
   Covered: `Called on often, and several ${midWord("crawler", true)} bring it naturally.`,
   Untapped: `Plenty of ${midWord("crawler", true)} have it; the work rarely calls on it so far.`,
   "Low priority": "Rarely called on, and few have it.",
@@ -52,7 +53,7 @@ function PlanCard({ g, people }: { g: GapPlan; people: Person[] }) {
         <ThemeChip theme={g.theme} /> <span className="font-normal text-muted-foreground">· critical gap</span>
       </p>
       <p>
-        <span className="font-medium">Mentors ({NATURAL_LABEL}): </span>
+        <span className="font-medium">Mentors ({naturalLabel()}): </span>
         {g.mentors.length ? g.mentors.join(", ") : `nobody in this group yet; look across the ${midWord("party")} or wider`}
       </p>
       <div>
@@ -113,7 +114,7 @@ export function GapPanel() {
             <Switch checked={whole} onCheckedChange={setWhole} /> Compare against the whole {midWord("party")} instead of {guild.name}
           </label>
         )}
-        <p className="text-xs text-muted-foreground">Supply counts Top 5 for everyone, so Top 5 and All 34 reports compare fairly. Developed cover (completed {midWord("quest", true)} leading with the theme) shows beside supply and never changes a zone.</p>
+        <p className="text-xs text-muted-foreground">Supply counts {midWord("top5")} for everyone, so {GALLUP_REPORTS.top5} and {GALLUP_REPORTS.all34} reports compare fairly. Developed cover (completed {midWord("quest", true)} leading with the theme) shows beside supply and never changes a zone.</p>
         <div className="grid gap-3 md:grid-cols-2">
           {ZONES.map((z) => {
             const rows = data.rows.filter((r) => r.zone === z && (r.points > 0 || r.highSupply));
@@ -126,7 +127,7 @@ export function GapPanel() {
                 <ul className="space-y-1 text-sm">
                   {rows.slice(0, 10).map((r) => (
                     <li key={r.theme}>
-                      <ThemeChip theme={r.theme} className="font-medium" /> <span className="text-muted-foreground">· picked in {pct(r.pickRate)} · Top 5: {r.supply.length}{r.developed.length ? ` · developed: ${r.developed.length}` : ""}</span>
+                      <ThemeChip theme={r.theme} className="font-medium" /> <span className="text-muted-foreground">· picked in {pct(r.pickRate)} · {labelWord("top5")}: {r.supply.length}{r.developed.length ? ` · developed: ${r.developed.length}` : ""}</span>
                     </li>
                   ))}
                   {!rows.length && <li className="text-muted-foreground">None.</li>}

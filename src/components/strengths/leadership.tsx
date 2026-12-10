@@ -82,7 +82,7 @@ function PrincipleItem({ column: c }: { column: PrincipleColumn }) {
         <span aria-hidden="true" className={cn("size-2 rounded-full", c.dot)} />
         {c.label} · {c.pct}%
       </span>
-      <span className="block truncate text-xs text-muted-foreground">
+      <span className="block wrap-anywhere text-xs text-muted-foreground">
         {c.strongestFor.length ? `Strongest principle for ${c.strongestFor.join(", ")}` : "No one's strongest principle yet"}
       </span>
       <ul className="mt-1.5 space-y-1 text-xs" aria-label={`${c.label} practices`}>

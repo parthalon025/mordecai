@@ -36,7 +36,7 @@ function CandidateCard({ c, action, chosen }: { c: Candidate; action?: React.Rea
         <Link to={personHref(c.name)} className="hover:underline">
           {c.name}
         </Link>
-        {c.partial && <span className="rounded bg-muted px-1 text-xs font-normal">partial data (Top 5 report)</span>}
+        {c.partial && <span className="rounded bg-muted px-1 text-xs font-normal">partial data ({labelWord("top5")} report)</span>}
         {chosen && <span className="rounded bg-primary/30 px-1 text-xs font-normal">chosen</span>}
       </p>
       <ul className="list-disc pl-5">
@@ -229,7 +229,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">No {midWord("crawler")} in this group has the room's top strengths in their Top 5 or growth zone. Consider a mentor from outside the group.</p>
+              <p className="text-sm text-muted-foreground">No {midWord("crawler")} in this group has the room's top strengths in their {midWord("top5")} or growth zone. Consider a mentor from outside the group.</p>
             )}
           </section>
           {lead && (
@@ -255,7 +255,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
                   ))}
                 </ul>
               ) : (
-                <p className="text-sm text-muted-foreground">{lead}'s Top 5 already covers the room's top domains.</p>
+                <p className="text-sm text-muted-foreground">{lead}'s {midWord("top5")} already covers the room's top domains.</p>
               )}
             </section>
           )}

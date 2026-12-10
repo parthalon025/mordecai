@@ -23,7 +23,7 @@ import { naturalPractices, partyPractices, practiceWithThemes } from "@/lib/prac
 import { DOMAINS, domainCounts, type Domain, type Person, type Roster } from "@/lib/roster";
 import { fittedPdfOptions } from "@/lib/pdf-fit";
 import { isNatural } from "@/lib/ranks";
-import { fill, productName, word } from "@/lib/skin";
+import { fill, labelWord, productName, word } from "@/lib/skin";
 
 function PersonGuide({ person, quest }: { person: Person; quest: string }) {
   const domain = person.dominantDomains[0];
@@ -47,7 +47,7 @@ function PersonGuide({ person, quest }: { person: Person; quest: string }) {
         </div>
       </div>
       <p className="text-sm">
-        <span className="font-semibold">Top 5: </span>
+        <span className="font-semibold">{labelWord("top5")}: </span>
         {top5.map((t) => t.theme).join(", ")}
       </p>
       <dl className="grid gap-x-3 gap-y-1 text-sm sm:grid-cols-[9rem_1fr]">

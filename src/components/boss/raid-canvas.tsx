@@ -101,9 +101,11 @@ function Wide({ tree, lit, draw, idPrefix }: { tree: RaidTree; lit?: Set<string>
                 data-state={n.state}
                 className={cn("absolute overflow-hidden rounded-md border bg-card px-2 py-1 text-xs", look[n.state], target && "ring-2 ring-primary", drag?.over === n.id && target && "bg-primary/20")}
                 style={{ left: n.x, top: n.y, width: n.w, height: n.h }}
+                title={n.text || undefined}
               >
                 <span className="font-mono font-semibold">{n.kind === "approach" ? `Approach ${n.label}` : n.kind === "merge" ? glossed("merge", labelWord("merge"), "shared sequel") : n.label}</span>
                 <span className="sr-only">{sr[n.state]}</span>
+                {/* cut-ok: a fixed-size node the Raid layout places; the full text is its hover title and screen readers read it all */}
                 <span className="line-clamp-2 block text-muted-foreground">{n.text || "Not written yet"}</span>
                 {dot && (
                   <span
@@ -142,7 +144,7 @@ function Branch({ n, state, depth }: { n: StackNode; state: (id: string) => Node
       {n.kind === "vote" && <span aria-hidden="true" className="mr-1.5 inline-block size-2.5 rotate-45 border border-current align-middle" />}
       <span className="font-mono font-semibold">{n.sharedWith ? `→ ${n.sharedWith === MERGE ? glossed("merge", labelWord("merge"), "shared sequel") : `${n.label} (shared, shown above)`}` : n.label}</span>
       <span className="sr-only">{sr[s]}</span>
-      {n.text && !n.sharedWith && <span className="line-clamp-2 block font-normal text-muted-foreground">{n.text}</span>}
+      {n.text && !n.sharedWith && <span className="block font-normal text-muted-foreground">{n.text}</span>}
     </>
   );
   const box = cn("min-w-0 rounded-md border bg-card px-2 py-1 break-words", look[s]);

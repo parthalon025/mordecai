@@ -80,7 +80,7 @@ function ItemRow({ item }: { item: WeekItem }) {
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium">{item.title}</span>
-        <span className="block truncate text-xs text-muted-foreground">{item.detail}</span>
+        <span className="block wrap-anywhere text-xs text-muted-foreground">{item.detail}</span>
       </span>
       <ChevronRight aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
     </>

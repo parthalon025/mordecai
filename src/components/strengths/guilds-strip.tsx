@@ -61,7 +61,7 @@ export function GuildsStrip({ roster }: { roster: Roster }) {
                 >
                   <GuildBadge badge={g.badge} size="md" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">{g.name}</span>
+                    <span className="block wrap-anywhere text-sm font-semibold">{g.name}</span>
                     <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                       {g.members.length} {word("crawler", { many: g.members.length !== 1, lower: true })}
                       {d && (

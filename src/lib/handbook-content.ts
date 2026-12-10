@@ -197,7 +197,7 @@ const terms = (): Term[] => [
   { term: "{BossRoom}", means: "A common work situation the {party} reads, votes on and talks through.", where: "{Encounters}, {BossRoom:many}" },
   { term: "{Loadout}", means: "One {crawler}'s vote in {bossRoom:a}: the three strengths it calls on most, #1, #2 and #3.", where: "{Encounters}, {BossRoom:many}" },
   { term: "{Bestiary}", means: "What the {party}'s work calls on, built from {BossRoom} votes over time.", where: "{Encounters}, {BossRoom:many}; {Party}" },
-  { term: "Gap map", means: "Each strength placed as Covered, Critical gap, Untapped or Low priority, by how often the work calls on it and how many {crawler:many} have it in their Top 5.", where: "{Encounters}, {BossRoom:many}" },
+  { term: "Gap map", means: "Each strength placed as Covered, Critical gap, Untapped or Low priority, by how often the work calls on it and how many {crawler:many} have it in their {top5}.", where: "{Encounters}, {BossRoom:many}" },
   { term: "{Matchup}", means: "Private evidence for who could lead, support or stretch into a kind of work. Never a score.", where: "After {bossRoom:a}'s reveal" },
   { term: "{ApproachRound}", means: "Each {crawler} picks the approach most and least like them; the room's choice can drive {raid:a}.", where: "{BossRoom} sessions" },
   { term: "Reference", means: "A second view to compare the room with: a panel or Gestalt's approved draft (Judgment), or other {party:many} (Consensus). Not a correct answer.", where: "The reveal" },

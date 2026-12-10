@@ -163,7 +163,7 @@ function Shell() {
           {me.data?.displayName && (
             <span className="hidden items-center gap-2 border-r pr-3 lg:inline-flex" aria-label={`Signed in as ${me.data.displayName}`}>
               <Avatar name={me.data.displayName} size="sm" />
-              <span className="max-w-40 truncate text-sm font-medium">{me.data.displayName}</span>
+              <span className="max-w-40 wrap-anywhere text-sm font-medium">{me.data.displayName}</span>
             </span>
           )}
           <PresentingToggle />

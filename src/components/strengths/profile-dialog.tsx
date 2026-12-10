@@ -42,6 +42,7 @@ import {
   type IntakeDraft,
 } from "@/lib/crawler-intake";
 import { fill } from "@/lib/skin";
+import { GALLUP_REPORTS } from "@/lib/report-import";
 
 /** How many people an import's first-word search reads, to find the report's name among them. */
 const IMPORT_SEARCH_RESULTS = 25;
@@ -165,7 +166,7 @@ export function ProfileForm({
           <div className="flex items-center gap-3 rounded-md border bg-card px-3 py-2">
             <FileText aria-hidden="true" className="size-5 shrink-0 text-primary" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium">{report.fileName}</span>
+              <span className="block wrap-anywhere text-sm font-medium">{report.fileName}</span>
               <span className="block text-xs text-muted-foreground">{view.reportSummary}</span>
             </span>
             <Button type="button" variant="ghost" size="icon" aria-label="Remove imported report" onClick={() => setDraft(removeReport)}>
@@ -175,7 +176,7 @@ export function ProfileForm({
         ) : (
           <Button type="button" variant="outline" className="w-full" disabled={reading} onClick={() => fileRef.current?.click()}>
             <FileUp aria-hidden="true" className="size-4" />
-            {reading ? "Reading report…" : "Import Gallup PDF (Top 5 or All 34)"}
+            {reading ? "Reading report…" : `Import Gallup PDF (${GALLUP_REPORTS.either})`}
           </Button>
         )}
         {reading && (

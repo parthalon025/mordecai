@@ -2,6 +2,12 @@ import { capitalize } from "./text";
 
 // Name helpers for report import (the pipeline itself is src/lib/ingest).
 
+/**
+ * Gallup's names for the reports a Manager imports, as Gallup writes them. They name Gallup's documents, not
+ * the Top 5 term (which is the Skin's word), so copy that tells a Manager which PDF to pick says them from here.
+ */
+export const GALLUP_REPORTS = { top5: "Top 5", all34: "All 34", either: "Top 5 or All 34" } as const;
+
 // Any script: a capitalized word, optionally joined by lowercase surname
 // particles ("Anna van der Berg"), up to four words.
 const WORD = "\\p{Lu}[\\p{L}\\p{M}'’.-]*";

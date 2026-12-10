@@ -1,6 +1,6 @@
 import { THEME_DOMAIN, type RankedTheme } from "@/lib/roster";
 import { parseReportSections, type ThemeSections } from "@/lib/report-sections";
-import { footerNameFromText, nameFromFile, nameFromText, titleCase } from "@/lib/report-import";
+import { GALLUP_REPORTS, footerNameFromText, nameFromFile, nameFromText, titleCase } from "@/lib/report-import";
 import { APP_VERSION } from "@/lib/versions";
 import { normalizeText } from "@/lib/ingest/normalize";
 import { MAX_REPORT_BYTES, ReadError, isImageFile, readPdf, type ReadErrorClass } from "@/lib/ingest/read";
@@ -63,7 +63,7 @@ export const ISSUE_MESSAGES: Record<IssueClass, string> = fromSkin(() => ({
   encrypted: "This PDF needs a password, so {product} can't read it. Import a copy without a password, paste the ranked list, or enter the order by hand.",
   unreadable: "Couldn't read that PDF. Try another copy of the report, paste the ranked list, or enter the order by hand.",
   "no-text": "This PDF has no readable text (it may be a scan or photo). Paste the ranked list or enter the order by hand.",
-  "no-themes": "No CliftonStrengths themes found in this PDF. Use the Gallup report itself (Top 5 or All 34), paste the ranked list, or enter the order by hand.",
+  "no-themes": `No CliftonStrengths themes found in this PDF. Use the Gallup report itself (${GALLUP_REPORTS.either}), paste the ranked list, or enter the order by hand.`,
   image:
     fill("{product} can't read pictures of a report. Ask Gestalt: attach the image in a Gestalt chat and ask it to add this {crawler}'s strengths. Gestalt adds them to the roster; then refresh."),
   partial: "Some ranks couldn't be read for certain. Check the order below and place the rest.",

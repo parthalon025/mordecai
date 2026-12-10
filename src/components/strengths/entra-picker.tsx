@@ -110,8 +110,8 @@ export function EntraPicker({
               <CommandItem key={m.id} value={m.id} onSelect={choose} className="mt-1 flex min-w-0 cursor-pointer gap-3 rounded-md border bg-card px-2 py-1.5">
                 <Avatar name={m.name} size="sm" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{m.name}</span>
-                  {m.detail && <span className="block truncate text-xs text-muted-foreground">{m.detail}</span>}
+                  <span className="block wrap-anywhere font-medium">{m.name}</span>
+                  {m.detail && <span className="block wrap-anywhere text-xs text-muted-foreground">{m.detail}</span>}
                 </span>
               </CommandItem>
             ))}
@@ -122,8 +122,8 @@ export function EntraPicker({
         <div className="flex min-w-0 items-center gap-3 rounded-md border bg-card px-2 py-1.5" data-testid="entra-pick">
           <Avatar name={view.person.name} size="sm" />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">{view.person.name}</span>
-            {view.person.detail && <span className="block truncate text-xs text-muted-foreground">{view.person.detail}</span>}
+            <span className="block wrap-anywhere text-sm font-medium">{view.person.name}</span>
+            {view.person.detail && <span className="block wrap-anywhere text-xs text-muted-foreground">{view.person.detail}</span>}
           </span>
           <Button
             type="button"

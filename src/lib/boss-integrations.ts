@@ -101,7 +101,7 @@ export function calledUpon(person: Person, b: Bestiary | null, gaps: GapRow[], s
 
 export function calledUponLines(c: CalledUpon): string[] {
   const out: string[] = [];
-  if (c.picked.length) out.push(`The ${midWord("party")}'s work calls on ${c.picked.join(", ")}, which ${c.picked.length === 1 ? "is" : "are"} in their Top 5.`);
+  if (c.picked.length) out.push(`The ${midWord("party")}'s work calls on ${c.picked.join(", ")}, which ${c.picked.length === 1 ? "is" : "are"} in their ${midWord("top5")}.`);
   if (c.mentor.length) out.push(`Could mentor others in ${c.mentor.join(", ")} (critical ${c.mentor.length === 1 ? "gap" : "gaps"}).`);
   if (c.led.length) out.push(`Has led: ${c.led.map((x) => CATEGORY_LABEL[x].toLowerCase()).join(", ")}.`);
   return out;

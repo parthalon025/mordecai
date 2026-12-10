@@ -51,7 +51,7 @@ function shareSheets(i: ShareInput): XLSX.WorkBook {
   ]);
   sheet(wb, "Demand", [["Strength", "Domain", "Weighted points", "Picked in (% of rooms)"], ...b.rows.map((r): Row => [r.theme, r.domain, Math.round(r.points * 10) / 10, Math.round(r.pickRate * 100)])]);
   sheet(wb, "Gap map", [
-    ["Strength", "Domain", "Zone", "High demand", "High supply", `${labelWord("crawler", true)} with it in Top 5`, "Developed cover"],
+    ["Strength", "Domain", "Zone", "High demand", "High supply", `${labelWord("crawler", true)} with it in ${midWord("top5")}`, "Developed cover"],
     ...i.gaps.map((g): Row => [g.theme, g.domain, g.zone, g.highDemand ? "yes" : "no", g.highSupply ? "yes" : "no", g.supply.length, g.developed.length]),
     [],
     ["Domain", "Zone", "Share of demand (%)", `${labelWord("crawler", true)} leading with it`],
