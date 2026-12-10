@@ -44,6 +44,11 @@ const capture = capturePath ? await import(/^[a-z]:[\\/]/i.test(capturePath) || 
 export const { SKINS, START_SKIN } = await loadSkins();
 
 const APP = path.resolve(HERE, "../..");
+/**
+ * An organization's own Gestalt, as gestalt.config.json names it. A copy ships with none (the file is empty), so the app starts
+ * as a default install, without the chat; open(query, { gestalt: true }) answers the app's read of that file with this.
+ */
+export const GESTALT_TEST = { schema: "Default_Gestalt_4f2a9c", environmentId: "", copilotUrl: "https://m365.cloud.microsoft/chat/?titleId=T_e2e-gestalt" };
 // The releases, read from src/lib/versions.ts the way the installers read it (the first version: "x.y.z" is the
 // current one), so a new release needs no edit in the e2e. RELEASE_VERSIONS is every release, newest first;
 // NEWEST_FIRST_TO is the page the newest release's first card leads to.
@@ -230,6 +235,8 @@ if (params.get("diverse")) {
 }
 if (params.get("notes")) put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "avery brooks": { notes: [{ id: "n1", date: "2026-09-01", talked: "Quarterly priorities. SECRET-NOTE-TEXT", quest: "Draft shared", followUps: [{ id: "f1", text: "Send the Q3 roadmap", done: false }, { id: "f2", text: "Book the offsite", done: true }] }], recognitions: [{ id: "r1", date: "2026-08-01", how: "Thanked in all-hands" }] } } }));
 if (!params.get("noRoster")) put(ROSTER_PATH, JSON.stringify(roster, null, 2));
+// An empty loot file: the Loot box card is there, with no boxes in it (what a copy shows before any suggestion exists).
+if (params.get("lootEmpty")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.stringify({ schemaVersion: 1, boxes: [] }));
 if (params.get("loot")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.stringify({ schemaVersion: 1, boxes: [
   { id: "g-1", created: "2026-10-20", about: ["Priya Shah"], kind: "duel", title: "Ask who they'd like to win over next", text: "Their Woo and Communication light up when there's someone new to bring in. Ask which partner they'd most like to win over this quarter.", themes: ["Woo", "Communication"], principle: "energy" },
   { id: "g-2", created: "2026-10-21", about: ["Priya Shah"], kind: "quest", title: "Run the partner kickoff", text: "Lead the next partner kickoff end to end, using Woo to open doors.", themes: ["Woo", "Activator"], principle: "success" },
@@ -476,8 +483,14 @@ function handle(p) {
     const msg = parsed && parsed.message ? String(parsed.message) : "";
     const conv = p.headers && (p.headers["x-ms-conversation-id"] || p.headers["X-Ms-Conversation-Id"]);
     S.agent.push({ message: msg, conversation: conv || null, copilot: u.pathname, body: parsed });
-    if (params.get("agentHarness") === "1") {
-      const refusal = "This action doesn't support agents built with the GitHub Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)";
+    // ?agentHarness=1|2|3: the connector's refusal in each form it has taken: the harness's old name, its name since October 2026, and the preview-ended answer.
+    const REFUSALS = {
+      1: "This action doesn't support agents built with the GitHub Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)",
+      2: "This action doesn't support agents built with the Microsoft Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)",
+      3: "Enhanced task completion preview has ended. Agents built with it can't be called from this action.",
+    };
+    if (REFUSALS[params.get("agentHarness")]) {
+      const refusal = REFUSALS[params.get("agentHarness")];
       return json(200, { responses: [refusal], lastResponse: refusal, conversationId: "conv-h", completed: false });
     }
     if (/fail/i.test(msg)) return json(500, { error: { message: "simulated agent failure" } });
@@ -511,7 +524,7 @@ window.addEventListener("message", (e) => {
     port.onmessage = (rpc) => {
       const m = rpc.data; const reply = (result) => port.postMessage({ jsonrpc: "2.0", id: m.id, result });
       if (m.method === "channel/initialize") return reply({ protocolVersion: m.params && m.params.protocolVersion, capabilities: [], component: "e2e", componentVersion: "1" });
-      if (m.method === "data/getAppConnections") { const out = {}; for (const n of ["onedriveforbusiness", "office365", "microsoftcopilotstudio", "office365users", "microsoftforms", "excelonlinebusiness", "sharepointonline"]) out[n] = { apiId: "/providers/Microsoft.PowerApps/apis/shared_" + n, connectionId: "c-" + n, runtimeUrl: ${embed(appUrl.origin)}, tableName: n, datasetName: "default" }; return reply(out); }
+      if (m.method === "data/getAppConnections") { const out = {}; for (const n of ["onedriveforbusiness", "office365", "microsoftcopilotstudio", "office365users", "microsoftforms", "excelonlinebusiness", "sharepointonline"]) if (!(n === "microsoftcopilotstudio" && params.get("hostNoCopilot"))) out[n] = { apiId: "/providers/Microsoft.PowerApps/apis/shared_" + n, connectionId: "c-" + n, runtimeUrl: ${embed(appUrl.origin)}, tableName: n, datasetName: "default" }; return reply(out); }
       if (m.method === "http/send") return setTimeout(() => { const r = handle(m.params); S.version++; reply(r); }, 120);
       if (m.id !== undefined) reply({});
     };
@@ -671,6 +684,16 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
           if (!localStorage.getItem("mordecai.open")) localStorage.setItem("mordecai.open", JSON.stringify(Object.fromEntries(ids.map((i) => [i, true]))));
         } catch {}
       }, DISCLOSURE_IDS);
+    }
+    // opts.noCopilotConnection: a copy whose ms.config.json lists no Copilot Studio connection (a default install, or Microsoft
+    // refused the connector). The app reads the connections at build time, so the harness answers that module's request.
+    if (opts.noCopilotConnection) {
+      await ctx.route((u) => u.pathname.endsWith("/ms.config.json"), (route) => route.fulfill({ status: 200, contentType: "text/javascript", headers: { "cache-control": "no-store" }, body: "export const connectionReferences = {};\nexport default { connectionReferences };" }));
+    }
+    // opts.gestalt: an organization with its own Gestalt (GESTALT_TEST). The app reads gestalt.config.json as a module, so the
+    // harness answers that one request; with no opts.gestalt it is the file the copy ships with.
+    if (opts.gestalt) {
+      await ctx.route((u) => u.pathname.endsWith("/gestalt.config.json"), (route) => route.fulfill({ status: 200, contentType: "text/javascript", headers: { "cache-control": "no-store" }, body: `export default ${JSON.stringify(GESTALT_TEST)};` }));
     }
     // SharePoint files seeded before the app loads ({ "site|path": text }), read by the host page's mock library.
     if (opts.sharePoint) await ctx.addInitScript((files) => { window.__e2eSharePoint = files; }, opts.sharePoint);

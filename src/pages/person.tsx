@@ -72,6 +72,7 @@ import { useLootActions } from "@/hooks/use-loot";
 import type { QuestDraft } from "@/lib/store";
 import { DisclosureControls } from "@/components/strengths/disclosure";
 import { fill, glossed } from "@/lib/skin";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 
 const NO_PARTNER = "__none";
 
@@ -745,10 +746,12 @@ function PersonView({ roster }: { roster: Roster }) {
               Remove
             </Button>
             <RemoveCrawlerDialog person={person} open={removing} onOpenChange={setRemoving} onRemoved={() => { setRemoving(false); navigate("/"); }} />
-            <Button variant="outline" onClick={() => openAgent(`How should I coach ${person.name} based on their strengths?`)}>
-              <Bot aria-hidden="true" className="size-4" />
-              Ask about {first}
-            </Button>
+            {GESTALT_SET_UP && (
+              <Button variant="outline" onClick={() => openAgent(`How should I coach ${person.name} based on their strengths?`)}>
+                <Bot aria-hidden="true" className="size-4" />
+                Ask about {first}
+              </Button>
+            )}
             <ShareActions
               emailLabel={summary.label}
               draft={{

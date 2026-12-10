@@ -15,6 +15,7 @@ node tests/tools/bundle-size.test.mjs
 node tests/tools/release-notes.test.mjs
 node tests/tools/review-pr.test.mjs
 node tests/tools/check-npm-feed.test.mjs
+node tests/tools/ms-contract.test.mjs
 node tests/e2e/boss-says.test.mjs
 node tests/e2e/changed-selection.test.mjs
 bash tests/gen/run.sh

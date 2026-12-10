@@ -26,6 +26,7 @@ import { pairInsights, type PairInsight } from "@/lib/partners";
 import { DOMAIN_CONTRIBUTION } from "@/lib/theme-guide";
 import { DOMAIN_HEX, firstName, initials, personHref, type Domain, type Pairing, type Person, type Roster } from "@/lib/roster";
 import { fill } from "@/lib/skin";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 
 const EVERYONE = "__all";
 
@@ -443,10 +444,12 @@ function PartnershipsView({ roster }: { roster: Roster }) {
               {fill("Suggested {alliance:many}")}{" "}<span className="font-normal text-muted-foreground">· {visible.length}</span>
             </h2>
             <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={() => openAgent(fill("Suggest new strength pairings for the {party}"))}>
-              <Bot aria-hidden="true" className="size-4" />
-              {fill("Ask Gestalt to pair {crawler:many}")}
-            </Button>
+            {GESTALT_SET_UP && (
+              <Button variant="outline" onClick={() => openAgent(fill("Suggest new strength pairings for the {party}"))}>
+                <Bot aria-hidden="true" className="size-4" />
+                {fill("Ask Gestalt to pair {crawler:many}")}
+              </Button>
+            )}
             {roster.people.length > 1 && (
               <Select
                 value={focus}

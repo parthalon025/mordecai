@@ -31,3 +31,12 @@ export function connectorErrorMessage(error: unknown, connector: string): string
   }
   return `Couldn't load data from ${connector}. Try again.`;
 }
+
+/**
+ * A bare 403 from a connector: either the organization's data policy blocks the connector for apps (Microsoft says such
+ * blocks often come back as 403, not 442) or this person has no access to the thing asked for. The two look alike from
+ * here, so both are said, with who to ask for each. `what` is the thing asked for ("Gestalt").
+ */
+export function connectorForbiddenMessage(connector: string, what: string): string {
+  return `${connector} refused the request. Either your organization's data policy blocks the ${connector} connector for apps (ask an administrator to allow it), or you don't have access to ${what} (ask its owner to share it with you).`;
+}

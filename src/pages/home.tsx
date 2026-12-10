@@ -60,6 +60,7 @@ import { labelWord, midWord, word, fill } from "@/lib/skin";
 import { fittedPdfOptions } from "@/lib/pdf-fit";
 import { PartyCombosCard } from "@/components/strengths/synergy-cards";
 import { PartyLoot } from "@/components/strengths/loot-card";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 import { DisclosureControls } from "@/components/strengths/disclosure";
 
 /* ---------- Hero (dark stage) ---------- */
@@ -231,16 +232,18 @@ function Hero({ people, plans, plansLoaded }: { people: Person[]; plans: Develop
             )}
           </div>
 
-          <div data-pdf-exclude>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => openAgent(fill("Suggest strength pairings for the {party}"))}
-            >
-              <Bot aria-hidden="true" className="size-4" />
-              Ask Gestalt for {word("alliance", { many: true, lower: true })}
-            </Button>
-          </div>
+          {GESTALT_SET_UP && (
+            <div data-pdf-exclude>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => openAgent(fill("Suggest strength pairings for the {party}"))}
+              >
+                <Bot aria-hidden="true" className="size-4" />
+                Ask Gestalt for {word("alliance", { many: true, lower: true })}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </section>

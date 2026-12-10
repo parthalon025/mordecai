@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { prepareSdk, prepareTool, signedOut } from "./setup-check.mjs";
+import { errorLine, gestaltNamed, prepareSdk, prepareTool, signedOut, withoutColour } from "./setup-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, "..", "..");
@@ -21,17 +21,19 @@ const tools = env.MORDECAI_SETUP_DIR || path.join(env.LOCALAPPDATA || appDir, "M
 // package.json lists, so the tool's own package.json edit during registering changes nothing).
 const cliPackage = env.MORDECAI_CLI_PACKAGE || "@microsoft/cmr-cli@1.1.0";
 const msPath = path.join(tools, "node_modules", ".bin", "ms.cmd");
+// Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
+// at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
+const gitSettings = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? "") ? Number(env.GIT_CONFIG_COUNT) : 0;
+env[`GIT_CONFIG_KEY_${gitSettings}`] = "commit.gpgsign";
+env[`GIT_CONFIG_VALUE_${gitSettings}`] = "false";
+env.GIT_CONFIG_COUNT = String(gitSettings + 1);
 // The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 const originalAppId = "ae965b09-e8d9-4df7-838a-94b9628c18d7";
-const connectors = [
-  "onedriveforbusiness",
-  "excelonlinebusiness",
-  "microsoftforms",
-  "office365",
-  "sharepointonline",
-  "office365users",
-  "microsoftcopilotstudio",
-];
+// The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
+// (docs/adr/0002), because it is the one connector Microsoft's default allowed list leaves out, so on most organizations adding
+// it fails and would stop a default install at its last connector.
+const connectors = ["onedriveforbusiness", "excelonlinebusiness", "microsoftforms", "office365", "sharepointonline", "office365users"];
+const gestaltConnector = "microsoftcopilotstudio";
 const repo = env.MORDECAI_REPO || "parthalon025/mordecai";
 const branch = env.MORDECAI_BRANCH || "main";
 const versionMatch = fs.existsSync("src/lib/versions.ts")
@@ -44,6 +46,17 @@ const readConfig = () => (fs.existsSync("ms.config.json") ? fs.readFileSync("ms.
 // first install: registering is still skipped, and the sharing question still comes.
 const isUpdate =
   fs.existsSync("ms.config.json") && !readConfig().includes(originalAppId) && fs.existsSync(path.join(tools, "installed-version"));
+
+// Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
+// or on asks for it; anything else, such as 0 or no, doesn't), else the answer remembered in the setup folder ('gestalt': yes or
+// no). Nothing is asked: a default install never connects it. install-windows.ps1 and install-mac.sh decide it the same way.
+function gestaltAsked() {
+  let answer = (env.MORDECAI_GESTALT ?? "").trim().toLowerCase();
+  const remembered = path.join(tools, "gestalt");
+  if (!answer && fs.existsSync(remembered)) answer = fs.readFileSync(remembered, "utf8").trim().toLowerCase();
+  return ["1", "yes", "true", "on"].includes(answer);
+}
+const wantGestalt = gestaltAsked();
 
 // ---- Running programs ----
 
@@ -58,7 +71,40 @@ function run(program, args, mode = "show") {
   const result = spawnSync([program, ...args.map(quote)].join(" "), { shell: true, stdio, encoding: "utf8" });
   return { ok: result.status === 0, out: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
-const ms = (args, mode) => run(quote(msPath), args, mode);
+/**
+ * Every call to Microsoft's setup tool, each argument written out at the call site: ms("app", "deploy"). Standard input and
+ * output stay on this window, where the tool asks its questions and signs in. Its error stream is kept in ms-error.txt in the
+ * setup folder: setup-check.mjs tee-errors runs the tool and shows that stream on this window as it comes, so a sign-in link
+ * printed while the call waits is seen (ms.read, whose standard output is piped, shows its error stream after the call). When
+ * the call failed, said is the line a stop adds after "Microsoft said:" (errorLine in setup-check.mjs), or "" when the tool
+ * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
+ * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
+ * share link).
+ */
+function msCall(read, args) {
+  const errorsFile = path.join(tools, "ms-error.txt");
+  const result = read
+    ? spawnSync([quote(msPath), ...args.map(quote)].join(" "), {
+        shell: true,
+        stdio: ["inherit", "pipe", "pipe"],
+        encoding: "utf8",
+        env: { ...env, FORCE_COLOR: "1" },
+      })
+    : spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, msPath, ...args], {
+        stdio: "inherit",
+        env: { ...env, FORCE_COLOR: "1" },
+      });
+  let errors = result.stderr ?? "";
+  if (errors) fs.writeSync(2, errors);
+  if (!read) {
+    errors = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
+    fs.rmSync(errorsFile, { force: true });
+  }
+  const ok = result.status === 0;
+  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors) };
+}
+const ms = (...args) => msCall(false, args);
+ms.read = (...args) => msCall(true, args);
 const git = (args, mode) => run("git", args, mode);
 const npm = (args, mode) => run("npm", args, mode);
 
@@ -114,10 +160,10 @@ function step(text) {
   console.log(`\n==== ${text}`);
 }
 
-// freshStart: running again would stop at the same place (the text says to start over), so it doesn't say it picks up
-// where it stopped.
-function stopSetup(text, freshStart = false) {
-  console.log(`\nSetup stopped: ${text}`);
+// freshStart: running again would stop at the same place (the text says to start over). said: what Microsoft's setup tool
+// said when the call before the stop failed (ms(...).said), added after the plain words; nothing when it said nothing.
+function stopSetup(text, { freshStart = false, said = "" } = {}) {
+  console.log(`\nSetup stopped: ${text}${said ? `\n\nMicrosoft said: ${said}` : ""}`);
   if (!freshStart) console.log("Fix the problem and double-click Install-Mordecai again: it picks up where it stopped.");
   process.exit(1);
 }
@@ -147,31 +193,57 @@ function npmTrouble(what) {
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
 
 step("Getting Microsoft's setup tool");
-// The tool already in the setup folder must be the one this version needs: a different one (an earlier
-// Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
-const toolReady = prepareTool(tools, cliPackage);
+// The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
+// scripts/install/cli/package-lock.json (all old enough for a company package feed): a different one (an earlier Mordecai
+// installed the tool under Microsoft's earlier name, or other versions of its parts) is removed, the lock is copied in and
+// npm ci installs exactly that. MORDECAI_CLI_PACKAGE names another tool, installed as it is without the lock.
+let toolReady;
+try {
+  toolReady = prepareTool(tools, cliPackage, console.log, env.MORDECAI_CLI_PACKAGE ? null : path.join(here, "cli"));
+} catch (error) {
+  console.log(error instanceof Error ? error.message : String(error));
+  toolReady = "broken";
+}
 if (toolReady === "stuck") {
   stopSetup(`Couldn't replace Microsoft's setup tool in ${tools}. Close any other window that uses it, then double-click Install-Mordecai again.`);
 }
-if (toolReady !== "ready" || !fs.existsSync(msPath)) {
+if (toolReady === "broken") {
+  stopSetup(
+    "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\\install\\cli is missing or was changed. " +
+      "The lines above say what is wrong.\nDownload the newest Get-Mordecai.cmd and double-click it.",
+    { freshStart: true },
+  );
+}
+if (toolReady === "install") {
   fs.mkdirSync(tools, { recursive: true });
   if (!npm(["install", "--prefix", tools, cliPackage, "--no-fund", "--no-audit"]).ok) {
     stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
   }
+} else if (toolReady === "install-locked") {
+  if (!npm(["ci", "--prefix", tools, "--no-fund", "--no-audit", "--ignore-scripts"]).ok) stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
 }
-if (!ms(["--version"]).ok) stopSetup("Microsoft's setup tool didn't start.");
+const toolStarts = ms("--version");
+if (!toolStarts.ok) stopSetup("Microsoft's setup tool didn't start.", { said: toolStarts.said });
+// An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
+// a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
+if ((env.MORDECAI_GESTALT ?? "").trim()) {
+  fs.mkdirSync(tools, { recursive: true });
+  fs.writeFileSync(path.join(tools, "gestalt"), wantGestalt ? "yes" : "no");
+}
 
 // ---- 3. Sign in ----
 
 step("Signing in to Microsoft 365");
 // Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
 // in its --json text (signedOut reads it). A tool that exits 1 when signed out still counts as signed out.
-const authStatus = ms(["auth", "status", "--json"], "capture");
+const authStatus = ms.read("auth", "status", "--json");
 if (!authStatus.ok || signedOut(authStatus.out)) {
   pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
-  if (!ms(["auth", "login"]).ok) {
+  const login = ms("auth", "login");
+  if (!login.ok) {
     stopSetup(
       "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.",
+      { said: login.said },
     );
   }
 }
@@ -188,9 +260,23 @@ if (!git(["config", "user.email"], "capture").out.trim()) {
   git(["config", "user.name", "Mordecai setup"]);
   git(["config", "user.email", "mordecai-setup@users.noreply.localhost"]);
 }
+// Saves everything in the folder to Git. A failed add or commit stops here, in plain words with the first line git said
+// (which names the file it couldn't write, as with a leftover .git/index.lock): nothing goes on to the upload or the publish.
 function commitAll(message) {
-  git(["add", "-A"]);
-  if (!git(["diff", "--cached", "--quiet"], "quiet").ok) git(["commit", "-q", "--no-verify", "-m", message]);
+  let result = git(["add", "-A"], "capture");
+  if (result.ok) {
+    if (result.out.trim()) console.log(result.out.trimEnd()); // git's warnings
+    if (!git(["diff", "--cached", "--quiet"], "quiet").ok) result = git(["commit", "-q", "--no-verify", "-m", message], "capture");
+  }
+  if (!result.ok) {
+    console.log(result.out.trimEnd());
+    // The line Git names the cause on starts with error: or fatal:; a warning (CRLF, say) can come before it.
+    const lines = result.out.split(/\r?\n/);
+    const said = lines.find((line) => /^(error|fatal):/.test(line)) ?? lines.find((line) => line.trim());
+    stopSetup(
+      `Couldn't save your copy. Close any other program that has the Mordecai folder open.${said ? ` Git said: ${said.trim()}` : ""}`,
+    );
+  }
 }
 commitAll("Mordecai as downloaded");
 
@@ -202,35 +288,57 @@ if (!fs.existsSync("ms.config.json")) {
   ).replace(/[^A-Za-z0-9-]/g, "");
 
   step(`Registering ${name} in your Microsoft 365`);
-  const init = ["app", "init", "--display-name", name, "--repo", "native"];
   if (envId) {
-    if (!ms([...init, "--environment-id", envId]).ok) {
+    const init = ms("app", "init", "--display-name", name, "--repo", "native", "--environment-id", envId);
+    if (!init.ok) {
       stopSetup(
         "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.",
+        { said: init.said },
       );
     }
-  } else if (!ms(init).ok) {
-    stopSetup("Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you.");
+  } else {
+    const init = ms("app", "init", "--display-name", name, "--repo", "native");
+    if (!init.ok) {
+      stopSetup("Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you.", { said: init.said });
+    }
   }
 }
 
 // ---- 5. Connectors ----
 
 const config = readConfig();
-const missing = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
-if (missing.length > 0) {
+const toConnect = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
+// Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
+if (wantGestalt && !new RegExp(`"(shared_)?${gestaltConnector}"`).test(config)) toConnect.push(gestaltConnector);
+let gestaltOff = false;
+let gestaltSaid = "";
+if (toConnect.length > 0) {
+  const connecting =
+    toConnect.length > 1 ? `${toConnect.length} Microsoft services, one at a time` : toConnect[0] === gestaltConnector ? "Microsoft Copilot Studio" : "1 Microsoft service";
   pressEnter(
-    `Next, Mordecai connects to ${missing.length} Microsoft services, one at a time.\n` +
+    `Next, Mordecai connects to ${connecting}.\n` +
       "For each one, this window asks which connection to use. Use the arrow keys and Enter to choose a new connection " +
       "(or your existing one, if it lists one). If a browser opens, sign in there.",
   );
-  for (const c of missing) {
+  for (const c of toConnect) {
     step(`Connecting ${c}`);
-    if (!ms(["app", "add", "data-source", "--connector", `shared_${c}`, "--as", "action"]).ok) {
-      stopSetup(`Couldn't connect ${c}. If the message says it's blocked by policy, ask your IT admin to allow that connector.`);
+    const added = ms("app", "add", "data-source", "--connector", `shared_${c}`, "--as", "action");
+    if (added.ok) continue;
+    if (c === gestaltConnector) {
+      // Optional: Microsoft's default allowed list leaves Copilot Studio out. Everything else works without it.
+      gestaltOff = true;
+      gestaltSaid = added.said;
+      console.log(
+        "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on.",
+      );
+      continue;
     }
+    stopSetup(`Couldn't connect ${c}. If the message says it's blocked by policy, ask your IT admin to allow that connector.`, { said: added.said });
   }
 }
+// Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
+fs.mkdirSync(tools, { recursive: true });
+fs.writeFileSync(path.join(tools, "gestalt"), wantGestalt ? "yes" : "no");
 
 // ---- 6. Build and publish ----
 
@@ -249,7 +357,7 @@ if (sdkReady !== "fits") {
   stopSetup(
     "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.\n" +
       `Delete this folder:\n${appDir}\nand the setup folder:\n${tools}\nThen download Get-Mordecai.cmd again and double-click it.`,
-    true,
+    { freshStart: true },
   );
 }
 if (!npm(["install", "--no-fund", "--no-audit"]).ok) {
@@ -270,9 +378,10 @@ if (!git(["push", "-q"], "quiet").ok && !git(["push", "-u", remote, "HEAD"]).ok)
 }
 
 step("Publishing");
-if (!ms(["app", "deploy"]).ok) stopSetup("Publishing didn't finish.");
+const deploy = ms("app", "deploy");
+if (!deploy.ok) stopSetup("Publishing didn't finish.", { said: deploy.said });
 
-let url = firstUrl(ms(["app", "play", "--no-browser"], "capture").out);
+let url = firstUrl(ms.read("app", "play", "--no-browser").out);
 
 // ---- 7. Updates ----
 
@@ -360,13 +469,13 @@ if (!isUpdate) {
     const emails = typed(ask("Type their work emails, separated by commas")).replace(/\s/g, "");
     if (emails) {
       step(`Sharing with ${emails}`);
-      if (!ms(["app", "share", emails]).ok) {
+      if (!ms("app", "share", emails).ok) {
         console.log("Sharing didn't work. Check the emails; you can share later with: ms app share their@email");
       }
     }
   } else if (who === "3") {
     step("Creating a link for your organization");
-    const out = ms(["app", "share", "link", "create"], "capture").out;
+    const out = ms.read("app", "share", "link", "create").out;
     console.log(out);
     url = firstUrl(out) ?? url;
   }
@@ -383,12 +492,22 @@ console.log(
     : "Mordecai is published.",
 );
 if (url) console.log(`Its link is copied, so you can paste it into an email or chat:\n${url}`);
+// Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
+const agentNamed = wantGestalt && gestaltNamed(appDir);
+if (gestaltOff) {
+  const missing = agentNamed ? "allow that connector" : `allow that connector, and put your agent in gestalt.config.json in ${appDir}`;
+  console.log(
+    `\nAsk Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to ${missing}, then update Mordecai to turn Ask Gestalt on.${gestaltSaid ? `\n\nMicrosoft said: ${gestaltSaid}` : ""}`,
+  );
+} else if (wantGestalt && !agentNamed) {
+  console.log(`\nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in ${appDir}, then update Mordecai.`);
+}
 console.log(
   "\nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
     "\nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon.",
 );
 if (confirm("Open Mordecai now?")) {
   if (url) run("start", ["", url]);
-  else ms(["app", "play"]);
+  else ms("app", "play");
 }
 process.exit(0);

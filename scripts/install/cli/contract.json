@@ -1,0 +1,570 @@
+{
+  "about": "Made by scripts/ms-contract.mjs from the setup tool locked beside it. Don't edit it: run the maker, or take the CI contract job's artifact.",
+  "tool": "@microsoft/cmr-cli",
+  "version": "1.1.0",
+  "commands": {
+    "": {
+      "help": "ms v1.1.0\n\n\nUsage: ms [option] [command] [<args>]\n\nCLI for Microsoft managed apps.\n\nOptions:\n  --non-interactive  Run in non-interactive mode (no prompts, all parameters\n                     must be provided via flags or environment variables)\n  --json             Format output as JSON\n  --no-color         Disable colored output\n  -v, --version      output the current version\n  -h, --help         display help for command\n\nCommand Groups:\n\n  admin        Administer managed resources.\n  auth         Manage authentication state.\n  app          Manage apps and their resources.\n  connector    Discover available connectors and their operations.\n  git          Manage GitHub integration for apps.\n  telemetry    Manage CLI telemetry settings.\n  feature      Manage experimental and preview CLI features.\n\nRun 'ms <group> --help' for commands within a group.\n\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "-v, --version",
+          "long": "version",
+          "alias": "v",
+          "value": false
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": false
+    },
+    "app add": {
+      "group": true,
+      "help": "ms v1.1.0\n\nUsage: ms app add <type> [flags]\n\nTypes:\n  backend      (preview) Add a Fabric backend to your app by creating local\n               backend files and adding the required dependencies.\n  data-source  Add a data source (a connector table or action) to the app.\n  connector    (deprecated) Use 'data-source' instead.\n\nRun 'ms app add <type> --help' for type-specific flags.\n",
+      "types": [
+        "backend",
+        "data-source",
+        "connector"
+      ]
+    },
+    "app add data-source": {
+      "help": "ms v1.1.0\n\n\nUsage: ms app add data-source [options]\n\nAdd a data source (a connector table or action) to the app.\n\nOptions:\n  --non-interactive                                      Run in non-interactive mode (no prompts, all parameters must be provided via flags or environment variables)\n  --json                                                 Format output as JSON\n  --no-color                                             Disable colored output\n  --cloud <cloud>                                        [optional] Cloud environment to target. Valid values include: public, usgov, usgovhigh, usgovdod, china. Defaults to public.\n  --connector <connector>                                Connector ID (e.g. office365, sql) or display name (e.g. \"Office 365 Users\"). Run `ms connector list` to browse connectors.\n  -c, --connection-id <connection-id>                    [optional] Connection ID to use. If omitted: interactive mode prompts you to pick or create one; non-interactive mode reuses your only connection, silently creates one for connectors whose sole authentication type is single sign-on when none exist, or errors when the choice is ambiguous. Pass --use-sso to reuse an existing SSO connection (or silently create one) for any SSO-capable connector, not just SSO-only ones.\n  -d, --dataset <dataset>                                [optional] Dataset name (only used when adding as a table). If omitted in table mode, you will be prompted.\n  -t, --table <table>                                    [optional] Table name. Repeat --table to add multiple tables from the same dataset. With --connector commondataserviceforapps, only one Dataverse table logical name is currently supported. If omitted, you will be prompted.\n  --as <as>                                              [optional] Force the dispatch to \"table\" or \"action\". Required in non-interactive mode when the connector supports tables.\n  --dataverse-environment-id <dataverse-environment-id>  [optional] Dataverse environment ID (GUID). Only used with --connector shared_commondataserviceforapps to bind to a specific table.\n  --skip-codegen                                         Skip TypeScript code generation after adding the data source.\n  --use-sso                                              Prefer a single sign-on (Entra ID) connection: reuse the first existing SSO connection when one exists, otherwise silently create one. Works even when the connector offers other authentication types. Errors if the connector is not SSO-capable. Ignored when --connection-id is supplied.\n  -h, --help                                             display help for command\n\nExamples:\n  $ ms app add data-source --connector office365\n  $ ms app add data-source --connector \"Office 365 Users\"\n  $ ms app add data-source --connector sql --as table --connection-id <id> --dataset <db> --table <tbl>\n  $ ms app add data-source --connector sql --as table --connection-id <id> --dataset <db> --table Customers --table Orders\n  $ ms app add data-source --connector \"SQL Server\" --as table --connection-id <id> --dataset <db> --table <tbl>\n  $ ms app add data-source --connector sharepointonline --as action\n  $ ms app add data-source --connector \"SharePoint\" --as action\n  $ ms app add data-source --connector office365 --as action --use-sso\n  $ ms app add data-source --connector sql --as table --skip-codegen\n  $ ms app add data-source --connector commondataserviceforapps --as action --connection-id <id> --dataverse-environment-id <env-guid> --table account\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--connector <connector>",
+          "long": "connector",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "-c, --connection-id <connection-id>",
+          "long": "connection-id",
+          "alias": "c",
+          "value": true
+        },
+        {
+          "flags": "-d, --dataset <dataset>",
+          "long": "dataset",
+          "alias": "d",
+          "value": true
+        },
+        {
+          "flags": "-t, --table <table>",
+          "long": "table",
+          "alias": "t",
+          "value": true
+        },
+        {
+          "flags": "--as <as>",
+          "long": "as",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--dataverse-environment-id <dataverse-environment-id>",
+          "long": "dataverse-environment-id",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--skip-codegen",
+          "long": "skip-codegen",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--use-sso",
+          "long": "use-sso",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": false
+    },
+    "app deploy": {
+      "help": "ms v1.1.0\n\n\nUsage: ms app deploy [options]\n\nBuild and deploy an app to live. Behavior depends on the app's repoType in\nms.config.json: git-backed apps (native/github) deploy a commit (default HEAD;\noverride with --commit). External-artifact apps (repoType: 'none') pack and\nupload locally, or upload a pre-built .zip when --artifact is supplied. By\ndefault the CLI waits until deployment completes. When deployment tracking is\nenabled, it instead returns a deployment ID when human approval is required,\nand --no-wait returns immediately after submission.\n\nOptions:\n  --non-interactive      Run in non-interactive mode (no prompts, all\n                         parameters must be provided via flags or environment\n                         variables)\n  --json                 Format output as JSON\n  --no-color             Disable colored output\n  --cloud <cloud>        [optional] Cloud environment to target. Valid values\n                         include: public, usgov, usgovhigh, usgovdod, china.\n                         Defaults to public.\n  --app <app>            [optional] The app name to deploy. Defaults to the\n                         current app in ms.config.json.\n  -c, --commit <commit>  [optional] The commit ID to deploy (git-backed apps\n                         only). Abbreviated hexadecimal Git commit IDs are\n                         expanded locally. Defaults to the commit at HEAD.\n  --artifact <artifact>  [optional] Path to a local .zip build artifact to\n                         upload and deploy. Only valid for apps created with\n                         repoType: 'none'; rejected on git-backed apps.\n                         Mutually exclusive with --commit.\n  --open-browser         Launch the browser to complete the GitHub device code\n                         flow during inline GitHub authentication. Default: do\n                         not launch. Has no effect when `--json` is set (JSON\n                         mode never launches a browser). Only relevant for apps\n                         bound to an external GitHub repository.\n  --force                Deploy even when the working tree has uncommitted\n                         changes or local main is ahead of origin/main. Skips\n                         the confirmation prompt in interactive mode and the\n                         validation error in non-interactive mode.\n  --no-wait              When deployment tracking is enabled, return\n                         immediately after deployment submission and print the\n                         deployment ID without polling for completion or\n                         approval.\n  --force-reauth         Bypass the stored GitHub authentication mapping and\n                         force re-authentication via device code flow, as if\n                         the mapping had expired. Has no effect on apps not\n                         bound to an external GitHub repository.\n  -h, --help             display help for command\n\nExamples:\n  $ ms app deploy\n  $ ms app deploy --app my-app --commit abc1234\n  $ ms app deploy --force\n  $ ms app deploy --no-wait\n  $ ms app deploy --artifact ./build.zip\n  $ ms app deploy --app my-app --commit abc1234 --json\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--app <app>",
+          "long": "app",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "-c, --commit <commit>",
+          "long": "commit",
+          "alias": "c",
+          "value": true
+        },
+        {
+          "flags": "--artifact <artifact>",
+          "long": "artifact",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--open-browser",
+          "long": "open-browser",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--force",
+          "long": "force",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-wait",
+          "long": "no-wait",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--force-reauth",
+          "long": "force-reauth",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": false
+    },
+    "app init": {
+      "help": "ms v1.1.0\n\n\nUsage: ms app init [options]\n\nConvert an existing project into a managed app.\n\nOptions:\n  --non-interactive                        Run in non-interactive mode (no prompts, all parameters must be provided via flags or environment variables)\n  --json                                   Format output as JSON\n  --no-color                               Disable colored output\n  --cloud <cloud>                          [optional] Cloud environment to target. Valid values include: public, usgov, usgovhigh, usgovdod, china. Defaults to public.\n  -e, --environment-id <environment-id>    Target environment ID for the new managed app (optional).\n  -n, --display-name <display-name>        Display name for the managed app.\n  -d, --description <description>          [optional] Optional description for the managed app.\n  -b, --build-path <build-path>            Path to the build output directory. Defaults to ./dist.\n  -S, --build-command <build-command>      Full shell command used to build the app. Defaults to \"npm run build\".\n  --build-entry-point <build-entry-point>  Entry point HTML file for the app. Defaults to index.html.\n  --repo <repo>                            [optional] Repository behavior for init. Pass '--repo native' to force a platform-managed repo without inspecting the current git setup. Pass '--repo none' to use BYO build flow (no platform-managed repo). Pass '--repo <repo-url>' to bind to an existing GitHub repo (current directory must already contain the cloned repo). Omit to auto-detect current git setup and prompt in interactive mode.\n  --icon-path <icon-path>                  [optional] Optional path to a .png or .jpg app icon, written to ms.config.json as iconPath.\n  --local-app-url <local-app-url>          [optional] Optional local development URL for the app, written to ms.config.json as localAppUrl.\n  --open-browser                           Launch the browser to complete the GitHub device code flow during inline GitHub authentication. Default: do not launch. Has no effect when `--json` is set (JSON mode never launches a browser).\n  --force-reauth                           Bypass the stored GitHub authentication mapping and force re-authentication via device code flow, as if the mapping had expired. Has no effect on apps not bound to an external GitHub repository.\n  -h, --help                               display help for command\n\nExamples:\n  $ ms app init --display-name \"My App\" --environment-id <id>\n  $ ms app init --display-name \"My App\" --environment-id <id> --description \"A description\"\n  $ ms app init --display-name \"My App\" --environment-id <id> --build-path ./out\n  $ ms app init --display-name \"My App\" --repo none\n  $ ms app init --display-name \"My App\" --repo https://myorg.ghe.com/contoso/expense-tracker\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "-e, --environment-id <environment-id>",
+          "long": "environment-id",
+          "alias": "e",
+          "value": true
+        },
+        {
+          "flags": "-n, --display-name <display-name>",
+          "long": "display-name",
+          "alias": "n",
+          "value": true
+        },
+        {
+          "flags": "-d, --description <description>",
+          "long": "description",
+          "alias": "d",
+          "value": true
+        },
+        {
+          "flags": "-b, --build-path <build-path>",
+          "long": "build-path",
+          "alias": "b",
+          "value": true
+        },
+        {
+          "flags": "-S, --build-command <build-command>",
+          "long": "build-command",
+          "alias": "S",
+          "value": true
+        },
+        {
+          "flags": "--build-entry-point <build-entry-point>",
+          "long": "build-entry-point",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--repo <repo>",
+          "long": "repo",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--icon-path <icon-path>",
+          "long": "icon-path",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--local-app-url <local-app-url>",
+          "long": "local-app-url",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--open-browser",
+          "long": "open-browser",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--force-reauth",
+          "long": "force-reauth",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": false
+    },
+    "app play": {
+      "help": "ms v1.1.0\n\n\nUsage: ms app play [options]\n\nOpen a managed app in the browser. Use --mode live (default) to launch the\ndeployed version, or --mode preview to preview the app on the current Git\nbranch, a provided branch, or a provided commit ID. If the current branch\ncannot be identified, warns and falls back to main.\n\nOptions:\n  --non-interactive      Run in non-interactive mode (no prompts, all\n                         parameters must be provided via flags or environment\n                         variables)\n  --json                 Format output as JSON\n  --no-color             Disable colored output\n  --cloud <cloud>        [optional] Cloud environment to target. Valid values\n                         include: public, usgov, usgovhigh, usgovdod, china.\n                         Defaults to public.\n  --no-browser           Print the URL but do not open a browser window.\n  --app <app>            [optional] The app name to play. Defaults to the\n                         current app in ms.config.json.\n  -m, --mode <mode>      [optional] Which app to open: 'live' (default — the\n                         deployed version) or 'preview'.\n  -c, --commit <commit>  [optional] Preview mode only. The commit ID to open.\n                         Cannot be combined with --branch.\n  --branch <branch>      [optional] Preview mode only. The branch to open.\n                         Defaults to the current Git branch, falling back to\n                         main with a warning if unavailable. Cannot be combined\n                         with --commit.\n  -h, --help             display help for command\n\nExamples:\n  $ ms app play\n  $ ms app play --mode preview\n  $ ms app play --mode preview --branch feature/my-change\n  $ ms app play --mode preview --commit abc1234\n  $ ms app play --app my-app --no-browser\n  $ ms app play --json\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--no-browser",
+          "long": "no-browser",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--app <app>",
+          "long": "app",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "-m, --mode <mode>",
+          "long": "mode",
+          "alias": "m",
+          "value": true
+        },
+        {
+          "flags": "-c, --commit <commit>",
+          "long": "commit",
+          "alias": "c",
+          "value": true
+        },
+        {
+          "flags": "--branch <branch>",
+          "long": "branch",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": false
+    },
+    "app share": {
+      "help": "ms v1.1.0\n\n\nUsage: ms app share <principal...> [options]\n\nShare an app with users, groups, or service principals. Provide a\ncomma-separated list of user or group email addresses or object IDs. Service\nprincipals must be specified by object ID, not application (client) ID. Use\n--access play (default) to grant play access, --access edit to grant edit\naccess, or --access test to grant test operator access. To distribute access\nvia a tenant-wide link instead of named principals, use `ms app share link\ncreate` (run `ms app share link --help` for the full link surface).\n\nOptions:\n  --non-interactive  Run in non-interactive mode (no prompts, all parameters\n                     must be provided via flags or environment variables)\n  --json             Format output as JSON\n  --no-color         Disable colored output\n  --cloud <cloud>    [optional] Cloud environment to target. Valid values\n                     include: public, usgov, usgovhigh, usgovdod, china.\n                     Defaults to public.\n  --app <app>        [optional] The app name to share. Defaults to the current\n                     app in ms.config.json.\n  --access <access>  [optional] Access level to grant: \"play\" (default),\n                     \"edit\", or \"test\" (test operator access).\n  -h, --help         display help for command\n\nTypes:\n  link create  Create a share link for a managed app. The link grants the\n               \"Microsoft App Reader\" role at the app scope on redemption. Only\n               this role is supported today; the enum is open server-side for\n               future expansion.\n  link list    List all share links currently issued for a managed app.\n  link revoke  Revoke a share link by ID. The server attempts to remove the\n               role assignment for every prior redeemer before tearing down the\n               link record; new recipients can no longer redeem the link.\n  list         List the users, groups, and service principals an app is shared\n               with at a given access level.\n\nRun 'ms app share <type> --help' for type-specific flags.\n\n\nExamples:\n  $ ms app share alice@contoso.com,bob@contoso.com\n  $ ms app share --app my-app <object-id>\n  $ ms app share <service-principal-object-id>\n  $ ms app share alice@contoso.com --access edit\n  $ ms app share alice@contoso.com --json\n  $ ms app share link create\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--app <app>",
+          "long": "app",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--access <access>",
+          "long": "access",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": true
+    },
+    "app share link create": {
+      "help": "ms v1.1.0\n\n\nUsage: ms app share link create [options]\n\nCreate a share link for a managed app. The link grants the \"Microsoft App\nReader\" role at the app scope on redemption. Only this role is supported today;\nthe enum is open server-side for future expansion.\n\nOptions:\n  --non-interactive                      Run in non-interactive mode (no prompts, all parameters must be provided via flags or environment variables)\n  --json                                 Format output as JSON\n  --no-color                             Disable colored output\n  --cloud <cloud>                        [optional] Cloud environment to target. Valid values include: public, usgov, usgovhigh, usgovdod, china. Defaults to public.\n  --app <app>                            [optional] The app name to share. Defaults to the current app in ms.config.json.\n  -e, --environment-id <environment-id>  [optional] Override the environment ID. Defaults to environmentId in ms.config.json.\n  -h, --help                             display help for command\n\nExamples:\n  $ ms app share link create\n  $ ms app share link create --app my-app\n  $ ms app share link create --json\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--app <app>",
+          "long": "app",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "-e, --environment-id <environment-id>",
+          "long": "environment-id",
+          "alias": "e",
+          "value": true
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": false
+    },
+    "auth login": {
+      "help": "ms v1.1.0\n\n\nUsage: ms auth login [options]\n\nSign in to Microsoft Entra ID.\n\nOptions:\n  --non-interactive    Run in non-interactive mode (no prompts, all parameters\n                       must be provided via flags or environment variables)\n  --json               Format output as JSON\n  --no-color           Disable colored output\n  --cloud <cloud>      [optional] Cloud environment to target. Valid values\n                       include: public, usgov, usgovhigh, usgovdod, china.\n                       Defaults to public.\n  --account <account>  [optional] Username (email) to pre-fill in the browser\n                       sign-in prompt. This is a hint passed to the identity\n                       provider, not validated against cached accounts — use\n                       `auth switch --account` to choose between cached\n                       accounts.\n  --device-code        Sign in using the device code flow instead of opening a\n                       browser. Prints a URL and a code to enter on another\n                       device — use this on headless machines or over SSH where\n                       no browser is available.\n  -h, --help           display help for command\n\nExamples:\n  $ ms auth login\n  $ ms auth login --account user@contoso.com\n  $ ms auth login --device-code\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--account <account>",
+          "long": "account",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--device-code",
+          "long": "device-code",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": false
+    },
+    "auth status": {
+      "help": "ms v1.1.0\n\n\nUsage: ms auth status [options]\n\nShow cached accounts. The active account (used by other CLI commands) is\nmarked.\n\nOptions:\n  --non-interactive  Run in non-interactive mode (no prompts, all parameters\n                     must be provided via flags or environment variables)\n  --json             Format output as JSON\n  --no-color         Disable colored output\n  --cloud <cloud>    [optional] Cloud environment to target. Valid values\n                     include: public, usgov, usgovhigh, usgovdod, china.\n                     Defaults to public.\n  -h, --help         display help for command\n\nExamples:\n  $ ms auth status\n  $ ms auth status --json\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": false
+    }
+  },
+  "probe": {
+    "args": [
+      "mordecai-contract-probe"
+    ],
+    "exit": 2,
+    "stdout": "",
+    "stderr": "Unknown command 'mordecai-contract-probe'. Run \"ms --help\" for available commands.\nSession ID: <id>\n"
+  }
+}

@@ -5,6 +5,7 @@ import { parseBossLoot } from "@/lib/boss-loot";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { glossary } from "@/lib/handbook-content";
 import { RELEASES, APP_VERSION, compareVersions } from "@/lib/versions";
+import { fill } from "@/lib/skin";
 import { DATA_FILES, ENCOUNTER_TABS, FEATURES, TACTICS_TABS } from "@/lib/features";
 import { newSession, goTo, revealNow, startCounter, chooseApproach, startMerge, windowFor, revealFor } from "@/lib/boss-session";
 import { STARTER_ROOMS } from "@/lib/boss-content";
@@ -90,13 +91,39 @@ const v1132 = RELEASES.find((r) => r.version === "1.13.2")!;
 ok(v1132.name === "The installer works on work computers again" && RELEASES[RELEASES.indexOf(v1132) + 1] === v1131, `release 1.13.2 follows 1.13.1 (got ${v1132.name})`);
 ok(v1132.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Install on work computers /handbook", `1.13.2 items (got ${v1132.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(!v1132.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.2 wording");
+// Released history doesn't change: 1.13.2 as it shipped, its name, summary and its one item's title, text and link as tagged
+// ({product} is filled by the Skin in use, as the note is).
+ok(
+  v1132.name === "The installer works on work computers again" &&
+    v1132.summary === "On work computers that get their downloads from the company's own package source, the installer no longer stops at \"Building the app\"." &&
+    v1132.items.length === 1 &&
+    v1132.items[0]!.title === "Install on work computers" &&
+    v1132.items[0]!.text === fill("Many work computers download the parts an app is built from through the company's own package source, which holds new versions back for about a week. {product} 1.13.1 needed parts too new for it, so the installer stopped at \"Building the app\" and wrongly blamed the internet connection. It now uses parts those sources have and says in plain words when one holds a part back. Running the installer again after it stopped finishes the first install, with the question of who else can open {product}, and a copy set up before keeps its connections when it updates. Setup now asks you to sign in when you are signed out, and the Update icon finds your copy when your Windows user name has accents. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.") &&
+    v1132.items[0]!.to === "/handbook",
+  "1.13.2 as shipped: name, summary and its item's title, text and link",
+);
+// 1.13.3: Copilot Studio is optional, and setup says what stopped it. Its first note must say what happens to a copy that has the
+// connection already, since the installers keep it; its second names the three things a Manager meets: the save that stops,
+// the setup tool's reason, and the fixed list of parts.
+const v1133 = RELEASES.find((r) => r.version === "1.13.3")!;
+ok(RELEASES[RELEASES.indexOf(v1133) + 1] === v1132, `release 1.13.3 follows 1.13.2 (got ${RELEASES[RELEASES.indexOf(v1133) + 1]?.version})`);
+ok(v1133.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Gestalt is optional /handbook; Setup says what stopped it /handbook", `1.13.3 items (got ${v1133.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/already has the connection keeps it/.test(v1133.items[0]!.text) && /unless your organization has its own Gestalt/.test(v1133.summary), "1.13.3 says who gets Copilot Studio and that an existing connection stays");
+ok(/put the agent in gestalt\.config\.json in the app folder and update again/.test(v1133.items[0]!.text), "1.13.3 tells a copy that pointed Ask Gestalt at its own agent by editing the app where to put it now");
+ok(/last connector/.test(v1133.summary) && /an app platform your IT hasn't turned on/.test(v1133.items[1]!.text), "1.13.3 names the connector, not the step, and no jargon");
+ok(/says what stopped it/.test(v1133.summary), "1.13.3's summary covers the stop messages as well as Gestalt");
+ok(
+  /Couldn't save your copy/.test(v1133.items[1]!.text) && /what the tool said/.test(v1133.items[1]!.text) && /fixed list of versions/.test(v1133.items[1]!.text),
+  "1.13.3's second item: the save that stops, what the setup tool said, the fixed list of parts",
+);
+ok(!v1133.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.3 wording");
 // 1.14.0: Crawlers picked in Entra ID and linked to who they are (#81), This week without the Manager and with a busy
 // Crawler in one row (#67), Party insights from three Profiles (#72), deep links that land (#68), Duel prep on the private
 // notes (#70), names in full (#74), every page named on wide screens (#73), wrapping tabs (#69) and local days (#71).
 const v1140 = RELEASES.find((r) => r.version === "1.14.0")!;
 ok(
-  v1140.name === bySkin({ dungeon: "Names from Entra ID, and a This week about your party", plain: "Names from Entra ID, and a This week about your org" }) && RELEASES[RELEASES.indexOf(v1140) + 1] === v1132,
-  `release 1.14.0 follows 1.13.2 (got ${v1140.name})`,
+  v1140.name === bySkin({ dungeon: "Names from Entra ID, and a This week about your party", plain: "Names from Entra ID, and a This week about your org" }) && RELEASES[RELEASES.indexOf(v1140) + 1] === v1133,
+  `release 1.14.0 follows 1.13.3 (got ${v1140.name})`,
 );
 ok(
   v1140.items.map((i) => `${i.title} ${i.to}`).join("; ") ===

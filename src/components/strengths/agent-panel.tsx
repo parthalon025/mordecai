@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useAppStore } from "@/lib/store";
-import { AGENT_COPILOT_URL, AGENT_NAME, agentErrorMessage, askAgent, isAgentUnreachable } from "@/lib/agent";
+import { AGENT_NAME, UNREACHABLE_CAUSE, agentErrorMessage, askAgent, unreachableReason } from "@/lib/agent";
+import { GESTALT_SET_UP, GESTALT_SETTINGS } from "@/lib/gestalt-settings";
 import { AddProfileButton } from "@/components/strengths/profile-dialog";
 import { Link } from "react-router-dom";
 import { connectorErrorMessage, isConnectorPolicyBlock } from "@/lib/connector-error";
@@ -15,7 +16,7 @@ import { firstName } from "@/lib/roster";
 import { PLANS_KEY, ROSTER_KEY, useRoster } from "@/hooks/use-team-data";
 import { cn } from "@/lib/utils";
 import { LOOT_KEY } from "@/hooks/use-loot";
-import { fill } from "@/lib/skin";
+import { fill, productName } from "@/lib/skin";
 
 /* ---------- Minimal, safe rendering of the agent's markdown ---------- */
 
@@ -121,6 +122,33 @@ function useSuggestions(): string[] {
   ];
 }
 
+// Where Gestalt is published in Microsoft 365 Copilot: this organization's own link, or none (a copy ships with none).
+const COPILOT_URL = safeUrl(GESTALT_SETTINGS.copilotUrl);
+
+/** What an organization without its own Gestalt sees: no chat, and what still works. */
+function NotSetUp() {
+  const setOpen = useAppStore((s) => s.setAgentOpen);
+  return (
+    <section aria-labelledby="not-set-up-heading" className="space-y-3 rounded-xl border bg-card p-4">
+      <h3 id="not-set-up-heading" className="text-sm font-semibold">
+        {AGENT_NAME} isn't set up in your organization
+      </h3>
+      <p className="text-sm">
+        {AGENT_NAME} is an optional companion agent in Microsoft 365 Copilot that an organization builds for itself. Yours hasn't connected one to {productName()}, so there is no chat here.
+      </p>
+      <p className="text-sm text-muted-foreground">
+        {fill("Everything in {product} works on its own: add {crawler:many}, form {alliance:many}, plan {quest:many} and use Tactics.")}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <AddProfileButton size="sm" label={fill("Add {crawler:a} here")} />
+        <Button asChild size="sm" variant="outline" onClick={() => setOpen(false)}>
+          <Link to="/partnerships">{fill("{Alliance:many} here")}</Link>
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export function AgentPanel() {
   const open = useAppStore((s) => s.agentOpen);
   const setOpen = useAppStore((s) => s.setAgentOpen);
@@ -157,7 +185,8 @@ export function AgentPanel() {
     onError: (err) => {
       // The panel shows the failure as a message; this is a diagnostic, not a crash.
       console.warn("agent request failed", err);
-      if (isAgentUnreachable(err)) setUnreachable(true);
+      const reason = unreachableReason(err);
+      if (reason) setUnreachable(reason);
       addMessage({
         role: "agent",
         error: true,
@@ -195,10 +224,10 @@ export function AgentPanel() {
             </span>
             {AGENT_NAME}
           </SheetTitle>
-          <SheetDescription>Your Copilot Studio guide</SheetDescription>
-          {safeUrl(AGENT_COPILOT_URL) && (
+          <SheetDescription>Companion agent</SheetDescription>
+          {GESTALT_SET_UP && COPILOT_URL && (
             <a
-              href={safeUrl(AGENT_COPILOT_URL)}
+              href={COPILOT_URL}
               target="_blank"
               rel="noreferrer noopener"
               className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-primary underline-offset-4 hover:underline"
@@ -211,21 +240,22 @@ export function AgentPanel() {
         </SheetHeader>
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite" aria-label="Conversation">
-          {unreachable && (
+          {!GESTALT_SET_UP && <NotSetUp />}
+          {GESTALT_SET_UP && unreachable && (
             <section aria-labelledby="handoff-heading" className="space-y-3 rounded-xl border bg-card p-4">
               <h3 id="handoff-heading" className="text-sm font-semibold">
-                Use {AGENT_NAME} in Microsoft 365 Copilot
+                {COPILOT_URL ? `Use ${AGENT_NAME} in Microsoft 365 Copilot` : `${AGENT_NAME} can't be called from this app`}
               </h3>
               <p className="text-sm">
-                This agent runs on the GitHub Copilot harness, which apps can't call. Chat with it in Microsoft 365 Copilot; its roster changes show up here after Refresh.
+                {UNREACHABLE_CAUSE[unreachable]}{COPILOT_URL ? " Chat with it in Microsoft 365 Copilot; its roster changes show up here after Refresh." : ""}
               </p>
               <p className="text-sm text-muted-foreground">
                 Don't have access to {AGENT_NAME}{fill("? You don't need it. Everything in {product} works on its own: add {crawler:many}, form {alliance:many}, plan {quest:many} and use Tactics.")}
               </p>
               <div className="flex flex-wrap gap-2">
-                {safeUrl(AGENT_COPILOT_URL) && (
+                {COPILOT_URL && (
                   <Button asChild size="sm">
-                    <a href={safeUrl(AGENT_COPILOT_URL)} target="_blank" rel="noreferrer noopener">
+                    <a href={COPILOT_URL} target="_blank" rel="noreferrer noopener">
                       Open {AGENT_NAME}
                       <ExternalLink aria-hidden="true" className="size-3.5" />
                       <span className="sr-only">(opens in a new tab)</span>
@@ -239,7 +269,7 @@ export function AgentPanel() {
               </div>
             </section>
           )}
-          {messages.length === 0 && !unreachable && (
+          {GESTALT_SET_UP && messages.length === 0 && !unreachable && (
             <div className="space-y-2">
               <p className="text-sm font-medium">Suggested questions</p>
               <ul className="space-y-2">
@@ -293,7 +323,7 @@ export function AgentPanel() {
           <div ref={endRef} />
         </div>
 
-        {!unreachable && (
+        {GESTALT_SET_UP && !unreachable && (
         <form onSubmit={onSubmit} className="flex items-center gap-2 border-t px-4 py-3">
           {messages.length > 0 && (
             <Button
@@ -319,9 +349,9 @@ export function AgentPanel() {
           </Button>
         </form>
         )}
-        {unreachable && (
+        {GESTALT_SET_UP && unreachable && (
           <div className="border-t px-4 py-3">
-            <Button variant="ghost" size="sm" onClick={() => setUnreachable(false)}>
+            <Button variant="ghost" size="sm" onClick={() => setUnreachable(null)}>
               <RotateCcw aria-hidden="true" className="size-4" />
               Try the agent again
             </Button>

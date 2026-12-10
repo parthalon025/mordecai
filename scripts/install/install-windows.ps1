@@ -15,9 +15,20 @@ $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Pa
 $CliPackage = if ($env:MORDECAI_CLI_PACKAGE) { $env:MORDECAI_CLI_PACKAGE } else { '@microsoft/cmr-cli@1.1.0' }
 $SetupCheck = Join-Path $PSScriptRoot 'setup-check.mjs'
 $Ms = Join-Path $Tools 'node_modules\.bin\ms.cmd'
+# Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
+# at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
+$GitSettings = 0
+if ("$($env:GIT_CONFIG_COUNT)" -match '^\d+$') { $GitSettings = [int]$env:GIT_CONFIG_COUNT }
+Set-Item -Path "Env:GIT_CONFIG_KEY_$GitSettings" -Value 'commit.gpgsign'
+Set-Item -Path "Env:GIT_CONFIG_VALUE_$GitSettings" -Value 'false'
+$env:GIT_CONFIG_COUNT = "$($GitSettings + 1)"
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
-$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')
+# The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
+# (docs/adr/0002), because it is the one connector Microsoft's default allowed list leaves out, so on most organizations adding
+# it fails and would stop a default install at its last connector.
+$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')
+$GestaltConnector = 'microsoftcopilotstudio'
 $Title = 'Mordecai setup'
 $Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
 # Updates download the newest release; this branch is where the updater script comes from, and what
@@ -33,6 +44,19 @@ if (Test-Path 'src\lib\versions.ts') {
 # first install: registering is still skipped, and the sharing question still comes.
 $Update = (Test-Path 'ms.config.json') -and -not (Select-String -Path 'ms.config.json' -SimpleMatch $OriginalAppId -Quiet) -and
   (Test-Path (Join-Path $Tools 'installed-version'))
+
+# Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
+# or on asks for it; anything else, such as 0 or no, doesn't), else the answer remembered in the setup folder ('gestalt': yes or
+# no). Nothing is asked: a default install never connects it. install-windows.mjs and install-mac.sh decide it the same way.
+function Get-GestaltAsked {
+  $answer = "$($env:MORDECAI_GESTALT)".Trim().ToLower()
+  if (-not $answer) {
+    $remembered = Join-Path $Tools 'gestalt'
+    if (Test-Path -LiteralPath $remembered) { $answer = ([IO.File]::ReadAllText($remembered)).Trim().ToLower() }
+  }
+  return ($answer -in @('1', 'yes', 'true', 'on'))
+}
+$WantGestalt = Get-GestaltAsked
 
 # ---- Dialogs ----
 
@@ -123,9 +147,15 @@ function Read-Choice([string]$prompt, [string[]]$options) {
 
 function Write-Step([string]$text) { Write-Host ''; Write-Host "==== $text" -ForegroundColor Cyan }
 
+function Write-Setting([string]$name, [string]$value) {
+  [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
+}
+
 # -FreshStart: running again would stop at the same place (the text says to start over), so the dialog doesn't say it
-# picks up where it stopped.
-function Stop-Setup([string]$text, [switch]$FreshStart) {
+# picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
+# after the plain words. Nothing is added when it said nothing a person can use.
+function Stop-Setup([string]$text, [switch]$FreshStart, [string]$Said = '') {
+  if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
   Write-Host ''
   Write-Host "Setup stopped: $text" -ForegroundColor Yellow
   $again = if ($FreshStart) { '' } else { ' You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped.' }
@@ -134,6 +164,51 @@ function Stop-Setup([string]$text, [switch]$FreshStart) {
 }
 
 function Stop-Cancelled { Write-Host ''; Write-Host 'Setup cancelled. Nothing more was changed.'; exit 0 }
+
+function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/]*[@-~]', '' -replace '\x1b\][^\x07\x1b]*(\x07|\x1b\\)?', '') }
+
+# Every call to Microsoft's setup tool goes through Invoke-Ms, each argument written out at the call site (a variable in double
+# quotes, so it is always one argument; tests/lint/installer.mjs checks every call against the contract). Standard input and
+# output stay on the black window, where the tool asks its questions and signs in, so call it as a statement of its own:
+# its output caught in a variable would take them away (only -Read does that, below). Only its error stream is kept, in
+# ms-error.txt in the setup folder (PowerShell 5.1 can't send one stream of a program to a file): setup-check.mjs tee-errors
+# runs the tool and shows that stream on the black window as it comes, so a sign-in link printed while the call waits is seen
+# (-Read has cmd write it to the file, and shows it after the call). When the call failed, $MsSaid is the line a stop adds after
+# "Microsoft said:" (setup-check.mjs error-line), or '' when the tool said nothing a person can use. FORCE_COLOR=1 keeps
+# the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
+# colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's.
+$MsErrors = Join-Path $Tools 'ms-error.txt'
+$MsSaid = ''
+function Invoke-Ms {
+  param([switch]$Read)
+  $words = @($Ms) + @($args) | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }
+  # Handed to cmd in a variable, so PowerShell's own quoting never touches the arguments; cmd expands % only once.
+  if ($Read) { $env:MORDECAI_MS_CALL = ($words -join ' ') + ' 2>"' + $MsErrors + '"' }
+  else { $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" tee-errors "' + $MsErrors + '" ' + ($words -join ' ') }
+  $color = $env:FORCE_COLOR
+  $env:FORCE_COLOR = '1'
+  try {
+    if ($Read) { $out = (& cmd.exe /d /c '%MORDECAI_MS_CALL%') | Out-String } else { & cmd.exe /d /c '%MORDECAI_MS_CALL%' }
+    $code = $LASTEXITCODE
+  } finally {
+    $env:FORCE_COLOR = $color
+  }
+  $script:MsSaid = ''
+  $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
+  if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
+  if ($code -ne 0 -and $errors.Trim()) {
+    # Through files, so the line keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
+    $saidFile = [IO.Path]::GetTempFileName()
+    $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
+    & cmd.exe /d /c '%MORDECAI_MS_CALL%'
+    if ($LASTEXITCODE -eq 0) { $script:MsSaid = ([IO.File]::ReadAllText($saidFile)).Trim() }
+    Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
+  }
+  Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $MsErrors -Force -ErrorAction SilentlyContinue
+  $global:LASTEXITCODE = $code
+  if ($Read) { return (Remove-Ansi $out) }
+}
 
 function Get-FirstUrl([string]$text) {
   $m = [regex]::Match($text, 'https://[^\s"''<>]+')
@@ -156,6 +231,32 @@ function Get-NpmTrouble([string]$what) {
     return "Couldn't download $what. Your organization's package source ($source) didn't have a part this version needs. Such sources often hold new versions back for about a week.`r`n`r`nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with ""npm error"" in the black window."
   }
   return "Couldn't download $what. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in the black window say what went wrong."
+}
+
+# Runs git add -A and, when something changed, git commit, and stops with plain words when either fails (git's own
+# first line says which file it couldn't write, as with a leftover .git/index.lock). Nothing may go on to the upload or
+# the publish after a failed save.
+function Save-ToGit([string]$Message) {
+  # "$_" keeps only the message of a line git wrote to stderr (Windows PowerShell 5.1 would wrap it in an error record).
+  $out = (& git add -A 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  $exit = $LASTEXITCODE
+  if ($exit -eq 0) {
+    if ($out.Trim()) { Write-Host $out.TrimEnd() }   # git's warnings, as before
+    & git diff --cached --quiet 2>$null
+    if ($LASTEXITCODE -ne 0) {
+      $out = (& git commit -q --no-verify -m $Message 2>&1 | ForEach-Object { "$_" }) -join "`n"
+      $exit = $LASTEXITCODE
+    }
+  }
+  if ($exit -ne 0) {
+    Write-Host $out
+    # The line Git names the cause on starts with error: or fatal:; a warning (CRLF, say) can come before it.
+    $lines = @($out -split '\r?\n' | Where-Object { $_.Trim() })
+    $said = @($lines | Where-Object { $_ -match '^(error|fatal):' })[0]
+    if (-not $said) { $said = $lines[0] }
+    $detail = if ($said) { " Git said: $($said.Trim())" } else { '' }
+    Stop-Setup "Couldn't save your copy. Close any other program that has the Mordecai folder open.$detail"
+  }
 }
 
 function Get-NodeMajor {
@@ -185,8 +286,9 @@ function Install-Program([string]$name, [string]$wingetId, [string]$page) {
 $welcome = "This sets up your own copy of Mordecai in your organization's Microsoft 365. It takes about 15 minutes.`r`n`r`n" +
   "Before you start, your IT admin needs to have:`r`n" +
   "  - turned on Copilot Managed Runtime for your organization`r`n" +
-  "  - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint, Office 365 Users and Microsoft Copilot Studio`r`n`r`n" +
-  "You need your Microsoft 365 work or school account. A browser opens when it's time to sign in."
+  "  - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint and Office 365 Users`r`n" +
+  $(if ($WantGestalt) { "  - allowed Microsoft Copilot Studio too, for your organization's own Gestalt (if Microsoft refuses it, setup goes on and Ask Gestalt stays off)`r`n" } else { '' }) +
+  "`r`nYou need your Microsoft 365 work or school account. A browser opens when it's time to sign in."
 if ($Update) {
   $v = if ($AppVersion) { " $AppVersion" } else { '' }
   $welcome = "Publish Mordecai$($v)?`r`n`r`nEveryone in your organization who uses Mordecai gets this version the next time they open it. It takes a few minutes."
@@ -210,31 +312,50 @@ if ((Get-NodeMajor) -lt 24) {
 }
 
 Write-Step "Getting Microsoft's setup tool"
-# The tool already in the setup folder must be the one this version needs: a different one (an earlier
-# Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
-& node $SetupCheck tool $Tools $CliPackage
+# The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
+# scripts\install\cli\package-lock.json (all old enough for a company package feed): a different one (an earlier Mordecai
+# installed the tool under Microsoft's earlier name, or other versions of its parts) is removed, the lock is copied in and
+# npm ci installs exactly that. MORDECAI_CLI_PACKAGE names another tool, installed as it is without the lock.
+# (Always an array, so that the splat below passes the folder as one argument, or none.)
+$CliLock = @(if (-not $env:MORDECAI_CLI_PACKAGE) { Join-Path $PSScriptRoot 'cli' })
+& node $SetupCheck tool $Tools $CliPackage @CliLock
 $toolCheck = $LASTEXITCODE
+# With the lock handed over, a tool that asks for the unlocked install (1) is a check that failed to run: stop, never install the
+# tool's newest parts without the lock.
+if ($toolCheck -eq 1 -and $CliLock.Count) { $toolCheck = 4 }
 if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $Tools. Close any other window that uses it, then double-click Install-Mordecai again." }
-if ($toolCheck -ne 0 -or -not (Test-Path $Ms)) {
+if ($toolCheck -eq 1) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
   & npm install --prefix $Tools $CliPackage --no-fund --no-audit
   if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
+} elseif ($toolCheck -eq 3) {
+  & npm ci --prefix $Tools --no-fund --no-audit --ignore-scripts
+  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
+} elseif ($toolCheck -ne 0) {
+  Stop-Setup -FreshStart ("This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\install\cli is missing or was changed. The black window says what is wrong.`r`n`r`n" +
+    'Download the newest Get-Mordecai.cmd and double-click it.')
 }
-& $Ms --version
-if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft's setup tool didn't start." }
+Invoke-Ms --version
+if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft's setup tool didn't start." -Said $MsSaid }
+# An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
+# a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
+if ("$($env:MORDECAI_GESTALT)".Trim()) {
+  New-Item -ItemType Directory -Force -Path $Tools | Out-Null
+  Write-Setting 'gestalt' $(if ($WantGestalt) { 'yes' } else { 'no' })
+}
 
 # ---- 3. Sign in ----
 
 Write-Step 'Signing in to Microsoft 365'
 # Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
 # in its --json text (setup-check.mjs auth reads it). A tool that exits 1 when signed out still counts as signed out.
-$authText = (& $Ms auth status --json 2>$null | Out-String)
+$authText = Invoke-Ms -Read auth status --json
 $authExit = $LASTEXITCODE
 $authText | & node $SetupCheck auth
 if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
   Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
-  & $Ms auth login
-  if ($LASTEXITCODE -ne 0) { Stop-Setup "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you." }
+  Invoke-Ms auth login
+  if ($LASTEXITCODE -ne 0) { Stop-Setup "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you." -Said $MsSaid }
 }
 
 # ---- 4. Register the app as yours ----
@@ -252,9 +373,7 @@ if (-not (& git config user.email)) {
   & git config user.name 'Mordecai setup'
   & git config user.email 'mordecai-setup@users.noreply.localhost'
 }
-& git add -A
-& git diff --cached --quiet
-if ($LASTEXITCODE -ne 0) { & git commit -q --no-verify -m 'Mordecai as downloaded' }
+Save-ToGit 'Mordecai as downloaded'
 
 if (-not (Test-Path 'ms.config.json')) {
   $name = Read-Answer 'What should the app be called? People see this name when they open it.' 'Mordecai'
@@ -266,27 +385,44 @@ if (-not (Test-Path 'ms.config.json')) {
 
   Write-Step "Registering $name in your Microsoft 365"
   if ($envId) {
-    & $Ms app init --display-name $name --repo native --environment-id $envId
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment." }
+    Invoke-Ms app init --display-name "$name" --repo native --environment-id "$envId"
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment." -Said $MsSaid }
   } else {
-    & $Ms app init --display-name $name --repo native
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you." }
+    Invoke-Ms app init --display-name "$name" --repo native
+    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you." -Said $MsSaid }
   }
 }
 
 # ---- 5. Connectors ----
 
 $config = if (Test-Path 'ms.config.json') { Get-Content 'ms.config.json' -Raw } else { '' }
-$missing = @($Connectors | Where-Object { $config -notmatch ('"(shared_)?' + $_ + '"') })
-if ($missing.Count -gt 0) {
-  Show-Info ("Next, Mordecai connects to $($missing.Count) Microsoft services, one at a time.`r`n`r`n" +
+$toConnect = [Collections.Generic.List[string]]::new()
+foreach ($c in $Connectors) { if ($config -notmatch ('"(shared_)?' + $c + '"')) { $toConnect.Add($c) } }
+# Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
+if ($WantGestalt -and $config -notmatch ('"(shared_)?' + $GestaltConnector + '"')) { $toConnect.Add($GestaltConnector) }
+$GestaltOff = $false
+$GestaltSaid = ''
+if ($toConnect.Count -gt 0) {
+  $connecting = if ($toConnect.Count -gt 1) { "$($toConnect.Count) Microsoft services, one at a time" } elseif ($toConnect[0] -eq $GestaltConnector) { 'Microsoft Copilot Studio' } else { '1 Microsoft service' }
+  Show-Info ("Next, Mordecai connects to $connecting.`r`n`r`n" +
     'For each one, the black window asks which connection to use. Use the arrow keys and Enter to choose a new connection (or your existing one, if it lists one). If a browser opens, sign in there.')
-  foreach ($c in $missing) {
+  foreach ($c in $toConnect) {
     Write-Step "Connecting $c"
-    & $Ms app add data-source --connector "shared_$c" --as action
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector." }
+    Invoke-Ms app add data-source --connector "shared_$c" --as action
+    if ($LASTEXITCODE -eq 0) { continue }
+    if ($c -eq $GestaltConnector) {
+      # Optional: Microsoft's default allowed list leaves Copilot Studio out. Everything else works without it.
+      $GestaltOff = $true
+      $GestaltSaid = $MsSaid
+      Write-Host "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on." -ForegroundColor Yellow
+      continue
+    }
+    Stop-Setup "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector." -Said $MsSaid
   }
 }
+# Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
+New-Item -ItemType Directory -Force -Path $Tools | Out-Null
+Write-Setting 'gestalt' $(if ($WantGestalt) { 'yes' } else { 'no' })
 
 # ---- 6. Build and publish ----
 
@@ -308,9 +444,7 @@ if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble 'the parts the app is buil
 if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 
 Write-Step 'Saving your copy'
-& git add -A
-& git diff --cached --quiet
-if ($LASTEXITCODE -ne 0) { & git commit -q --no-verify -m 'Set up Mordecai' }
+Save-ToGit 'Set up Mordecai'
 $remote = (& git remote | Select-Object -First 1)
 if (-not $remote) { Stop-Setup "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 & git push -q 2>$null
@@ -320,16 +454,12 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Step 'Publishing'
-& $Ms app deploy
-if ($LASTEXITCODE -ne 0) { Stop-Setup "Publishing didn't finish." }
+Invoke-Ms app deploy
+if ($LASTEXITCODE -ne 0) { Stop-Setup "Publishing didn't finish." -Said $MsSaid }
 
-$url = Get-FirstUrl ((& $Ms app play --no-browser 2>$null) | Out-String)
+$url = Get-FirstUrl (Invoke-Ms -Read app play --no-browser)
 
 # ---- 7. Updates ----
-
-function Write-Setting([string]$name, [string]$value) {
-  [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
-}
 
 # Writes the Update and Uninstall Mordecai icons and, if wanted, the weekly check. A problem here never
 # undoes the publish.
@@ -433,12 +563,12 @@ if ($who -like 'Specific*') {
   if ($emails) {
     $emails = $emails -replace '\s', ''
     Write-Step "Sharing with $emails"
-    & $Ms app share $emails
+    Invoke-Ms app share "$emails"
     if ($LASTEXITCODE -ne 0) { Show-Info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email" }
   }
 } elseif ($who -like 'Anyone*') {
   Write-Step 'Creating a link for your organization'
-  $out = (& $Ms app share link create 2>&1) | Out-String
+  $out = Invoke-Ms -Read app share link create
   Write-Host $out
   $link = Get-FirstUrl $out
   if ($link) { $url = $link }
@@ -452,11 +582,21 @@ if ($url) { Write-Host "Mordecai is published at $url" } else { Write-Host 'Mord
 
 $v = if ($AppVersion) { " $AppVersion" } else { '' }
 $done = if ($Update) { "Mordecai$v is published. Everyone who uses it gets this version the next time they open it." } else { 'Mordecai is published.' }
+# Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
+$GestaltNamed = $false
+if ($WantGestalt) { & node $SetupCheck gestalt $AppDir; $GestaltNamed = ($LASTEXITCODE -eq 0) }
+if ($GestaltOff) {
+  $missing = if ($GestaltNamed) { 'allow that connector' } else { "allow that connector, and put your agent in gestalt.config.json in $AppDir" }
+  $done += "`r`n`r`nAsk Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to $missing, then update Mordecai to turn Ask Gestalt on."
+  if ($GestaltSaid) { $done += "`r`n`r`nMicrosoft said: $GestaltSaid" }
+} elseif ($WantGestalt -and -not $GestaltNamed) {
+  $done += "`r`n`r`nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $AppDir, then update Mordecai."
+}
 if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
 $done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
   "`r`n`r`nTo update later, double-click Update Mordecai on your desktop or in the Start menu. Uninstall Mordecai, next to it, removes Mordecai from this computer." +
   "`r`n`r`nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon."
 if (Confirm-Step $done 'Open Mordecai') {
-  if ($url) { Start-Process $url } else { & $Ms app play }
+  if ($url) { Start-Process $url } else { Invoke-Ms app play }
 }
 exit 0

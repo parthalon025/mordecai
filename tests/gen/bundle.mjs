@@ -1,7 +1,7 @@
 // The suite bundler: one esbuild pass over the logic suites, through esbuild's JavaScript interface.
 // node tests/gen/bundle.mjs [--root=<checkout>] <outdir> <microsoft|test-company> <start|plain> <entry.ts...>
 // Every entry is bundled with the same options (node platform, ESM with the .mjs extension, the app's tsconfig, the
-// `@` and xlsx aliases, the company file in effect, the pinned clock and the company and Skin stubs injected, the
+// `@` and xlsx aliases, the company file in effect, the pinned clock, the company and Skin stubs and the import.meta.glob stub injected, the
 // generated connector client kept external and pointed at the stub connector client, tests/gen/stub/generated.mjs,
 // copied into <outdir>). esbuild comes from <checkout>'s own package file
 // (tests/tools/esbuild.mjs; default: this checkout); its self-test (bundle.test.mjs) points it at a throwaway one.
@@ -39,8 +39,9 @@ export async function bundleSuites({ out, company, skin, entries, root = REPO })
     logLevel: "error",
     tsconfig: path.join(REPO, "tsconfig.app.json"),
     alias: { "company-file-in-effect": COMPANY_FILES[company], "@": path.join(REPO, "src"), xlsx: "xlsx/xlsx.mjs" },
-    inject: [path.join(HERE, "stub/clock.mjs"), path.join(HERE, "stub/company.ts"), path.join(HERE, "stub/skin.ts")],
-    define: { "process.env.GEN_COMPANY": JSON.stringify(company), "process.env.GEN_SKIN": JSON.stringify(skin) },
+    inject: [path.join(HERE, "stub/clock.mjs"), path.join(HERE, "stub/company.ts"), path.join(HERE, "stub/skin.ts"), path.join(HERE, "stub/glob.mjs")],
+    // Vite's import.meta.glob, which esbuild doesn't know, finds nothing here (tests/gen/stub/glob.mjs).
+    define: { "process.env.GEN_COMPANY": JSON.stringify(company), "process.env.GEN_SKIN": JSON.stringify(skin), "import.meta.glob": "viteGlobStub" },
     plugins: [stubConnectorClient],
   });
 }

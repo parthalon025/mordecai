@@ -25,6 +25,7 @@ import { roomFromTree } from "@/lib/raid-tree";
 import { blankRoom, forkIfNeeded } from "@/lib/boss-room";
 import { cn } from "@/lib/utils";
 import { labelWord, midWord } from "@/lib/skin";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 
 function Findings({ room }: { room: Room }) {
   const roster = useRoster();
@@ -45,7 +46,7 @@ function Findings({ room }: { room: Room }) {
           ))}
         </ul>
       )}
-      <p className="text-xs text-muted-foreground">Software can't tell whether a room has no right answer or points to one strength. Ask Gestalt for a review.</p>
+      <p className="text-xs text-muted-foreground">Software can't tell whether a room has no right answer or points to one strength.{GESTALT_SET_UP && " Ask Gestalt for a review."}</p>
     </div>
   );
 }
@@ -157,17 +158,19 @@ export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => v
         <Button onClick={() => void save()} disabled={changes.room.isPending || mustFix.length > 0 || !room.anonymized}>
           Save room
         </Button>
-        <Button
-          variant="outline"
-          onClick={() =>
-            openAgent(
-              // wording-ok: "room-review loot box" is the kind of loot Gestalt reads, under every Skin
-              `Review my ${labelWord("bossRoom")} "${room.title}" (room key ${room.key}) against the ${midWord("bossRoom", true)} judgment rules: no right answer, and it doesn't point to one strength. Drop the review as a room-review loot box.\n\n${room.happening}`,
-            )
-          }
-        >
-          <Bot aria-hidden="true" className="size-4" /> Ask Gestalt to review
-        </Button>
+        {GESTALT_SET_UP && (
+          <Button
+            variant="outline"
+            onClick={() =>
+              openAgent(
+                // wording-ok: "room-review loot box" is the kind of loot Gestalt reads, under every Skin
+                `Review my ${labelWord("bossRoom")} "${room.title}" (room key ${room.key}) against the ${midWord("bossRoom", true)} judgment rules: no right answer, and it doesn't point to one strength. Drop the review as a room-review loot box.\n\n${room.happening}`,
+              )
+            }
+          >
+            <Bot aria-hidden="true" className="size-4" /> Ask Gestalt to review
+          </Button>
+        )}
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>

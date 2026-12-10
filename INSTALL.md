@@ -11,14 +11,15 @@ stays in their own OneDrive.
 ## Before you start
 
 **Ask your IT admin to confirm these three things, and the optional fourth.** You can't change them
-yourself.
+yourself. (Gestalt, the optional companion agent, needs a fifth thing, and only if your organization
+has its own; see [Optional extras](#optional-extras).)
 
 1. **Copilot Managed Runtime is turned on for your organization.** Your organization's Microsoft 365
    needs it before any app like this can be published.
-2. **Your data policy allows these seven Microsoft connectors** for Copilot Managed Runtime apps:
-   OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint,
-   Office 365 Users and Microsoft Copilot Studio. If one is blocked, Mordecai shows a one-line
-   "blocked by your organization's policy" banner that names it.
+2. **Your data policy allows these six Microsoft connectors** for Copilot Managed Runtime apps:
+   OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint
+   and Office 365 Users. All six are on Microsoft's default allowed list. If one is blocked, Mordecai
+   shows a one-line "blocked by your organization's policy" banner that names it.
 3. **Which environment to use.** Leave this out to use your own developer environment; you need the
    environment's ID only if IT wants the app somewhere else.
 4. **Optional: Mordecai may check GitHub for a new version.** Ask IT to add `https://api.github.com`
@@ -75,16 +76,17 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
    | Sign in | Your work or school account, in the browser that opens |
    | What should the app be called? | Keep **Mordecai**, or type another name |
    | Did IT give you an environment ID? | Paste it if they did; otherwise leave it empty |
-   | Which connection to use, for each of 7 services (in the black or Terminal window) | Choose a new connection with the arrow keys and Enter, and sign in if a browser opens |
+   | Which connection to use, for each of the 6 services (in the black or Terminal window) | Choose a new connection with the arrow keys and Enter, and sign in if a browser opens |
    | Who else should be able to open it? | Just you, specific people by email, or anyone in your organization with the link |
    | Check for new versions each week? | **Check weekly** to be asked when there's a new version (see [Updating](#updating-to-a-newer-version)) |
 
 5. At the end, the installer copies Mordecai's link for you and offers to open it. Then go to
    [Step 7](#step-7-first-time-in-the-app-the-company-file) for the company file.
 
-If something stops it, the window says what went wrong. Fix that and double-click the installer
-again: it skips the steps that are already done. Running it again later is also how you publish
-a newer version (see [Updating](#updating-to-a-newer-version)).
+If something stops it, the window says what went wrong, and when Microsoft's setup tool refused
+something it adds what the tool said (see [If something goes wrong](#if-something-goes-wrong)). Fix
+that and double-click the installer again: it skips the steps that are already done. Running it
+again later is also how you publish a newer version (see [Updating](#updating-to-a-newer-version)).
 
 **If your organization blocks PowerShell.** Some work computers don't let PowerShell run. The
 Windows installers notice this and set Mordecai up without it: they download with Windows' own
@@ -113,6 +115,12 @@ ms --version
 
 If `ms --version` prints a version number, you're set. If it says `ms` isn't found, close the
 terminal, open a new one and try again.
+
+The installer doesn't use `npm install -g`: it installs the tool into its setup folder from the list
+in `scripts/install/cli` (`package.json` and `package-lock.json`), which fixes every part the tool
+uses at a version at least a week old, with `npm ci`. A work computer that gets packages from its
+organization's own package source has all of those parts. `npm install -g` takes the newest parts
+of the day instead; if it stops with `E404` on a work computer, try again in a few days.
 
 ## Step 2: Sign in
 
@@ -156,7 +164,7 @@ code for you. To use an environment IT gave you, add `--environment-id <the ID>`
 
 ## Step 5: Connect it to Microsoft 365
 
-Mordecai reads and writes through seven Microsoft connectors. Add each one. Copy and run these one
+Mordecai reads and writes through six Microsoft connectors. Add each one. Copy and run these one
 at a time:
 
 ```bash
@@ -166,7 +174,6 @@ ms app add data-source --connector shared_microsoftforms --as action
 ms app add data-source --connector shared_office365 --as action
 ms app add data-source --connector shared_sharepointonline --as action
 ms app add data-source --connector shared_office365users --as action
-ms app add data-source --connector shared_microsoftcopilotstudio --as action
 ```
 
 Each one asks you to pick a connection. Choose **create a new one** the first time and sign in when
@@ -180,7 +187,6 @@ asked.
 | Office 365 Outlook | Finds upcoming Duels (1:1s) on your calendar; sends emails you choose to send |
 | SharePoint | Reads your company file; optional Boss Room and Bestiary lists |
 | Office 365 Users | Names, emails and your org chart |
-| Microsoft Copilot Studio | Talks to Gestalt, the optional companion agent (see Optional extras) |
 
 Then check that the app still builds:
 
@@ -257,11 +263,48 @@ Give `--access edit` only to someone who will help you publish updates.
 - **Boss Rooms (scenario voting)** need a Microsoft Form you own. Mordecai walks you through it the
   first time you open Encounters.
 - **Gestalt** is an optional companion agent in Microsoft 365 Copilot, built in Copilot Studio.
-  Mordecai works fully without it. Gestalt doesn't come with your copy: the app is set up to call
-  the original author's agent, which only exists in their organization, so **Ask Gestalt** can't
-  reach it from yours. To use Gestalt, someone in your organization builds their own agent in
-  Copilot Studio, and `AGENT_SCHEMA` and `AGENT_COPILOT_URL` in `src/lib/agent.ts` are changed to
-  point at it.
+  Mordecai works fully without it, and a default install doesn't touch it: it adds no Copilot Studio
+  connector, so nobody is asked to consent to one, and **Ask Gestalt** is replaced by **About
+  Gestalt**, which says Gestalt isn't set up in your organization. Gestalt doesn't come with your
+  copy; it only exists where an organization has built its own agent in Copilot Studio. If yours has:
+  1. Allow the **Microsoft Copilot Studio** connector in your data policy. It isn't on Microsoft's
+     default allowed list, so IT has to add it. The connector chats with a Gestalt built on the
+     standard harness. For a Gestalt built on the Microsoft Copilot harness, or kept in another
+     environment the connector can't reach, these steps give you a link to Gestalt in Microsoft 365
+     Copilot (the `copilotUrl` below) rather than a chat. Every question spends Copilot Credits in
+     the environment where Gestalt runs, so that environment needs Copilot Credits or a billing plan.
+  2. Tell the installer your organization has its own Gestalt. It then adds the connector as its
+     last connector, and if Microsoft refuses it, setup carries on and ends by saying **Ask Gestalt is
+     off**.
+     - **Windows:** open **Command Prompt** and run these two lines, one after the other (not
+       joined with `&&`, which adds a stray space to the answer):
+       ```
+       set MORDECAI_GESTALT=1
+       "%USERPROFILE%\Downloads\Get-Mordecai.cmd"
+       ```
+     - **Mac:** in Terminal:
+       ```bash
+       MORDECAI_GESTALT=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"
+       ```
+     - **Already set up?** Write the answer into the installer's setup folder, then use **Update
+       Mordecai**. Windows, in Command Prompt: `echo yes> "%LOCALAPPDATA%\MordecaiSetup\gestalt"`.
+       Mac, in Terminal: `echo yes > ~/.mordecai-setup/gestalt`.
+
+     The installer remembers the answer in that folder, so later updates don't need it. To add the
+     connector by hand instead:
+     ```bash
+     ms app add data-source --connector shared_microsoftcopilotstudio --as action
+     ```
+  3. Put your agent in `gestalt.config.json` in the app folder: `schema` (the agent's schema
+     name), `environmentId` and `copilotUrl` (the https link people open in Microsoft 365 Copilot).
+     All three are empty by default, and updates leave this file as you made it. Mordecai reads
+     the file when the app is built, so **then double-click Update Mordecai** (or run the one-file
+     installer again) to publish it. Until you do, the app keeps saying Gestalt isn't set up. When
+     setup ends, it tells you if the connector or this file is still missing. If you pointed Ask
+     Gestalt at your agent before 1.13.3 by changing `AGENT_SCHEMA` and `AGENT_COPILOT_URL` in
+     `src/lib/agent.ts`, an update replaces that file: put the same values here, then update again.
+
+  Updates never remove a Copilot Studio connection a copy already has.
 
 ## How your copy works with Microsoft 365
 
@@ -317,8 +360,8 @@ it. Anyone can dismiss it; it comes back for the next version. It stays hidden i
 **Without the icon.** The one-file installer does the same thing: run it again and it updates the
 copy it installed before. If you installed from the ZIP and have no icon, download the newest
 [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip), unzip it,
-copy everything into your app folder **except** `ms.config.json` and the `generated` folder, and
-double-click the installer in your app folder again.
+copy everything into your app folder **except** `ms.config.json`, the `generated` folder and, if your
+organization filled it in, `gestalt.config.json`, and double-click the installer in your app folder again.
 
 ## Uninstalling Mordecai
 
@@ -359,6 +402,9 @@ What stays:
 | "Your organization's package source (...) didn't have a part this version needs" | Work computers often get packages from the organization's own package source, which holds new versions back for about a week. Download the newest [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) and double-click it (on a Mac, install the newest Mordecai the same way as before); if it stops at the same place, try again in a few days, or show your IT admin the lines starting with `npm error`. |
 | "Couldn't download ... Check your internet connection, or ask your IT admin whether a proxy is in the way" | The download itself failed. The lines starting with `npm error` say why; if they mention a proxy or a certificate, your IT admin can tell you the settings npm needs. |
 | "This folder was set up by a different version of Microsoft's setup tool" | The connector code in the folder imports a Microsoft package this version of Mordecai doesn't use, and that code stays when you update. (Code written under the earlier names of Microsoft's packages isn't this case: the installer converts it and says so.) Delete both folders the message names (your Mordecai app folder and the setup folder), then download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install Mordecai again the way you did the first time). It sets Mordecai up fresh and publishes it as a new app. |
+| "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed" | A file of the release is missing or was edited (the black window or Terminal says which). Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install the newest Mordecai the same way as before). |
+| "Couldn't save your copy. Close any other program that has the Mordecai folder open." and a line after "Git said:" | Git couldn't write to the Mordecai folder, so setup stopped there and published nothing. Setup saves your copy twice: a stop at the first save comes before anything was registered or connected, a stop at the second (after the build) comes after both, but before the upload and the publish. Git's own line names the cause. A file named `index.lock` is a leftover lock: close every program that has the Mordecai folder open (a code editor, a terminal, File Explorer, OneDrive's sync), and if none is running, delete the file Git names. "Filename too long" means the folder sits too deep for Git: ask IT whether `git config --global core.longpaths true` can be turned on. "Permission denied" or "unable to access" means a program holds a file, often antivirus or OneDrive: wait for it, or ask IT. Then double-click Install-Mordecai (or Get-Mordecai) again: it picks up where it stopped. |
+| A stop that ends with "Microsoft said: ..." | The sentence above it is Mordecai's. The line after "Microsoft said:" is what Microsoft's setup tool reported when its call failed, cut down to one line: no colour codes, spinner frames, build-log lines or session IDs. It tells a blocked connector (a data policy block: the stop names the connector, so ask IT to allow it) from a sign-in refusal (an error code such as `AADSTS...`), a registration the environment refused (a wrong environment ID, a missing licence, or Copilot Managed Runtime switched off) and a publish that didn't finish (with the server's details when Microsoft gave them). Show your IT admin the whole message. The black window (Terminal on a Mac) keeps everything the tool printed, session IDs included, for whoever supports you. A stop with no "Microsoft said:" line means the tool failed without saying why: the sentence alone is all there is. |
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Access is denied" on Windows, then "Press any key to continue" | This is an older copy of Get-Mordecai.cmd or of the **Update Mordecai** icon: Microsoft Defender blocks the way they started PowerShell. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it. It also replaces the **Update Mordecai** icon with one that works. If your organization blocks PowerShell, it installs without it; if Git or Node.js can't be installed either, ask IT to install them. |
 | The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |
@@ -370,7 +416,13 @@ and the tool made for it, `@microsoft/cmr-cli` at a fixed version (1.1.0), which
 Microsoft renamed both in November 2026; their earlier names were `@microsoft/managed-apps` and
 `@microsoft/managed-apps-cli`. Use the tool in Step 1. If the setup folder
 (`%LOCALAPPDATA%\MordecaiSetup` on Windows, `~/.mordecai-setup` on a Mac) holds a different tool,
-such as the one under its earlier name, the installer replaces it and keeps its own files there. A
+such as the one under its earlier name, or the right tool with other versions of the parts it uses
+than `scripts/install/cli/package-lock.json` lists, the installer replaces it and keeps its own files
+there; a tool that matches the list stays as it is when you update. For the IT admin who reviews what
+the installer does: that folder's `package-lock.json` names every package it downloads, each from
+the public npm registry with a checksum, and `scripts/install/cli/contract.json` in the repository
+(not in the download) records each command the installers call and the options it takes, made from
+this exact version of the tool and checked against it on every change. A
 copy set up with the earlier names keeps its connector code when you update; the installer converts
 that code to the new name and says so in the black window (the Terminal window on a Mac).
 

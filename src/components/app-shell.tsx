@@ -8,6 +8,7 @@ import { routes, type TopBarRoute } from "@/routes";
 import { usePrefetchTeamData, useRefreshTeamData, useTeamSettings } from "@/hooks/use-team-data";
 import { localToday } from "@/lib/day";
 import { useAppStore } from "@/lib/store";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 import { useSettledSignal } from "@/lib/settled";
 import { useDeepLinks } from "@/lib/deep-link";
 import { AgentPanel } from "@/components/strengths/agent-panel";
@@ -174,9 +175,10 @@ function Shell() {
           <Button variant="outline" size="icon-sm" aria-label="Refresh" title={fetching ? "Refreshing…" : "Refresh"} onClick={() => refresh()} disabled={fetching}>
             <RefreshCw aria-hidden="true" className={cn("size-4", fetching && "animate-spin")} />
           </Button>
-          <Button size="sm" onClick={() => openAgent()}>
+          {/* Without Gestalt the button is an explanation, not a chat: it opens the panel that says Gestalt isn't set up here. */}
+          <Button size="sm" variant={GESTALT_SET_UP ? "default" : "outline"} onClick={() => openAgent()}>
             <Bot aria-hidden="true" className="size-4" />
-            Ask Gestalt
+            {GESTALT_SET_UP ? "Ask Gestalt" : "About Gestalt"}
           </Button>
         </div>
       </header>

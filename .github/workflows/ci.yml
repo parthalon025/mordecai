@@ -85,11 +85,20 @@ jobs:
       - name: package-lock.json is unchanged
         run: git diff --exit-code package-lock.json
 
+      # A copy set up with 1.13.2 or earlier has no gestalt.config.json (and its generated/ may hold no Copilot Studio client). The app
+      # reads both with a glob, so it still builds; a static import of either would stop every such update at "Building the app".
+      - name: npm run build without gestalt.config.json
+        run: |
+          rm gestalt.config.json
+          npm run build
+
   # Company computers install from Microsoft's package feed proxy, which serves a version only once it is
   # 7 days old; npm swaps registry.npmjs.org in the lock for the feed, so a younger locked version stops
   # every installer there with E404 (1.13.2). release.yml cuts a release only after this workflow passed,
   # so a red job here also holds the release back. It clears itself once the versions age: re-run it
-  # after the date it prints, or lock older versions.
+  # after the date it prints, or lock older versions. Two locks: the app's package-lock.json, and
+  # scripts/install/cli/package-lock.json, Microsoft's setup tool with every part it uses, which the
+  # installers install with npm ci.
   company-feed:
     name: Company npm feed has every locked package
     runs-on: ubuntu-latest
@@ -101,8 +110,71 @@ jobs:
         with:
           node-version: 24
 
-      - name: Every package-lock.json tarball downloads from the feed
+      - name: Every tarball of both locks downloads from the feed
         run: node scripts/check-npm-feed.mjs
+
+      # What the installers do with the setup tool's lock on a company computer, through the feed and with an
+      # empty cache. No install script runs, and nothing of the tool runs.
+      - name: The setup tool installs from its lock through the feed (npm ci)
+        run: |
+          mkdir -p "$RUNNER_TEMP/setup-tool"
+          cp scripts/install/cli/package.json scripts/install/cli/package-lock.json "$RUNNER_TEMP/setup-tool/"
+          npm ci --prefix "$RUNNER_TEMP/setup-tool" --registry https://packagefeedproxy.microsoft.io/npm/ \
+            --cache "$RUNNER_TEMP/npm-cache-empty" --ignore-scripts --no-fund --no-audit
+
+  # The installers' contract with Microsoft's setup tool (spec #95). scripts/ms-contract.mjs installs the tool exactly as its
+  # lock pins it and records the version, the help of every command path the installers call and the refusal of one unknown
+  # command; the installer lint and the harness's fake ms hold the installers to that file. Made twice (the runs must match,
+  # so a difference is drift, never noise), then compared with the committed snapshot. When they differ, or none is
+  # committed, the fresh one is uploaded: review it and commit it as scripts/install/cli/contract.json. No dependency on the
+  # gate, so a pin change yields its snapshot in the same run while the lint is red. Windows is the installers' main platform;
+  # the maker runs node on the tool's own start file, not the .cmd launcher the installers use, and the help text is the same on
+  # any platform (a Linux run of the lock gave the same snapshot). Nothing signs in: the maker runs only the version, help and the one unknown command,
+  # with no console input, a short time limit, the tool's remote reporting off and its profile folders in a temporary folder.
+  ms-contract:
+    name: Microsoft's setup tool matches the contract snapshot
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # The setup tool asks for Node >= 24.11.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Make the snapshot twice from the pinned tool
+        shell: bash
+        run: |
+          node scripts/ms-contract.mjs --out "$RUNNER_TEMP/contract-1.json"
+          node scripts/ms-contract.mjs --out "$RUNNER_TEMP/contract-2.json"
+          mkdir -p "$RUNNER_TEMP/ms-contract"
+          cp "$RUNNER_TEMP/contract-1.json" "$RUNNER_TEMP/ms-contract/contract.json"
+
+      - name: The two runs are identical
+        shell: bash
+        run: diff "$RUNNER_TEMP/contract-1.json" "$RUNNER_TEMP/contract-2.json"
+
+      - name: The snapshot is the committed one
+        id: compare
+        shell: bash
+        run: |
+          if [ ! -f scripts/install/cli/contract.json ]; then
+            echo "::error::No contract snapshot is committed. Commit this job's artifact as scripts/install/cli/contract.json."
+            exit 1
+          fi
+          diff scripts/install/cli/contract.json "$RUNNER_TEMP/contract-1.json" || {
+            echo "::error::Microsoft's setup tool differs from scripts/install/cli/contract.json. Review this job's artifact (ms-contract) and commit it there; the installer lint then says which installer call no longer fits."
+            exit 1
+          }
+
+      - name: Upload the fresh snapshot
+        if: failure() && steps.compare.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ms-contract
+          path: ${{ runner.temp }}/ms-contract/contract.json
+          retention-days: 30
 
   # macOS ships bash 3.2. Parse every Mac script with it (bash -n sees syntax only; the bash 4+
   # features that fail when a line runs are caught by tests/lint/installer.mjs in the gate).
@@ -116,3 +188,38 @@ jobs:
       - name: bash -n under bash 3.2
         run: |
           docker run --rm -v "$PWD:/w" -w /w bash:3.2 bash -c 'for f in "$@"; do bash -n "$f" || exit 1; done' _ scripts/install/*.sh Install-Mordecai.command
+
+      # The Mac installer calls Microsoft's setup tool only through ms_call (install-mac.sh). Taken out by name and run on
+      # its own under bash 3.2 against a stand-in tool, it must leave the tool's standard output (its prompts) where it
+      # was, return the tool's exit code, and keep the error stream in the file a stop reads "Microsoft said" from.
+      - name: ms_call runs under bash 3.2
+        run: |
+          t="$RUNNER_TEMP/ms-call"
+          mkdir -p "$t"
+          sed -n '/^ms_call() {$/,/^}$/p' scripts/install/install-mac.sh > "$t/ms_call.sh"
+          grep -q '^ms_call() {$' "$t/ms_call.sh" || { echo "::error::scripts/install/install-mac.sh has no ms_call() function"; exit 1; }
+          # The stand-in: a prompt on standard output, then an error line and a session line on the error stream, exit 1.
+          cat > "$t/ms" <<'STUB'
+          #!/usr/bin/env bash
+          printf 'Choose a connection for shared_x: \n'
+          printf '\033[31mThe API is blocked by policy (stand-in).\033[39m\n' >&2
+          printf '\033[31mSession ID: 00000000-0000-4000-8000-000000000000\033[39m\n' >&2
+          exit 1
+          STUB
+          chmod +x "$t/ms"
+          cat > "$t/run.sh" <<'RUN'
+          set -u
+          MS=/t/ms
+          MS_ERRORS=/t/ms-error.txt
+          . /t/ms_call.sh
+          ms_call app add data-source --connector shared_x --as action > /t/stdout.txt 2> /t/window-errors.txt
+          echo "$?" > /t/status.txt
+          RUN
+          docker run --rm -v "$t:/t" bash:3.2 bash /t/run.sh
+          ok=yes
+          grep -q 'Choose a connection for shared_x' "$t/stdout.txt" || { echo "::error::the prompt didn't stay on standard output"; ok=no; }
+          ! grep -q 'Choose a connection' "$t/ms-error.txt" || { echo "::error::the prompt went into the error file"; ok=no; }
+          [ "$(cat "$t/status.txt")" != 0 ] || { echo "::error::ms_call returned 0 for a call that exited 1"; ok=no; }
+          grep -q 'The API is blocked by policy (stand-in)' "$t/ms-error.txt" || { echo "::error::the error line isn't in ms-error.txt"; ok=no; }
+          grep -q 'The API is blocked by policy (stand-in)' "$t/window-errors.txt" || { echo "::error::the error line didn't reach the window"; ok=no; }
+          [ "$ok" = yes ]

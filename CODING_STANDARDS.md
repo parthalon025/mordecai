@@ -27,6 +27,7 @@ Mechanical rules are checks, not standards: wording (`tests/wording`), types, li
 ## Installers
 - `install-windows.ps1` and `install-windows.mjs` leave the same app behind, so a change to one lands in both: its steps, and the icons and settings files it writes. `install-mac.sh` follows where the step exists on Mac. (The 1.13.1 Defender bug was half this drift: the `.mjs` wrote a working Update icon, the `.ps1` a blocked one.)
 - The installers' default setup tool is pinned to an exact version, is the code-generating partner of the SDK in `package.json`, and is the version `package.json`'s devDependencies list (the installer lint checks all three). A rename of Microsoft's SDK goes in `SDK_RENAMES` in `scripts/install/setup-check.mjs`, so copies connected under the earlier name convert on update.
+- Every call to Microsoft's setup tool goes through the installer's helper (`Invoke-Ms`, `ms(...)`, `ms_call`) with each argument written out, and fits `scripts/install/cli/contract.json`, the snapshot `scripts/ms-contract.mjs` makes from the pinned tool (the installer lint's ninth rule). A pin change remakes it with the lock: run the maker, or commit the CI contract job's artifact.
 - Company computers install from a feed that serves a version only once it is 7 days old. CI's "Company npm feed has every locked package" job is red while `package-lock.json` locks a younger one; it clears itself once they age, so re-run it after the date it prints rather than wave it through (1.13.2 was that lock).
 
 ## Design vocabulary

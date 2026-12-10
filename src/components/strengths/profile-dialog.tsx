@@ -43,6 +43,7 @@ import {
 } from "@/lib/crawler-intake";
 import { fill } from "@/lib/skin";
 import { GALLUP_REPORTS } from "@/lib/report-import";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 
 /** How many people an import's first-word search reads, to find the report's name among them. */
 const IMPORT_SEARCH_RESULTS = 25;
@@ -192,7 +193,7 @@ export function ProfileForm({
             <div className="flex flex-wrap gap-2">
               {view.issue.alternatives && (
                 <>
-                  {view.issue.askGestalt && (
+                  {view.issue.askGestalt && GESTALT_SET_UP && (
                     <Button type="button" size="sm" className="h-7" onClick={() => { onDone(); openAgent(imageAsk()); }}>
                       <Bot aria-hidden="true" className="size-4" />
                       Ask Gestalt
