@@ -9,6 +9,7 @@ node tests/wording/check.test.mjs
 node tests/lint/check.mjs
 node tests/lint/names.mjs
 node tests/lint/installer.mjs
+node tests/installer/mac-selftest.mjs
 node tests/tools/default-out.test.mjs
 node tests/gen/bundle.test.mjs
 node tests/tools/bundle-size.test.mjs
