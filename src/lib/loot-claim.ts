@@ -1,6 +1,6 @@
 import { alreadyAlliesLine, claimLine, tossLine, undoLine } from "@/lib/loot-announcer";
 import { questLeadTheme, type Claim, type Claims, type ClaimStatus, type LootBox } from "@/lib/loot";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { personHref, type Roster } from "@/lib/roster";
 import type { QuestDraft } from "@/lib/store";
 import { fill } from "@/lib/skin";
@@ -67,7 +67,7 @@ export function questNote(box: LootBox, voice: boolean): LootNote | null {
 
 /** A claim or toss, dated today. */
 export function decided(status: ClaimStatus): Claim {
-  return { status, on: todayIso() };
+  return { status, on: localToday() };
 }
 
 /** The claims with one decision set, or cleared (null), as a new copy. */

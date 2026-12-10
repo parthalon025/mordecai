@@ -7,6 +7,7 @@ import { nameKey, removeNames } from "@/lib/names";
 import { DOMAINS, THEME_DOMAIN, type Domain } from "@/lib/roster";
 import { legacyPlan, pressedBy, treePresses, type RaidTree } from "@/lib/raid-tree";
 import { knownSkins, lowerWord, word } from "@/lib/skin";
+import { daysBetween, localDay } from "@/lib/day";
 
 // The Party read (ADR 0008): a totals-only packet for one played Session, the
 // anchor and pressure-variety history, and the local Duel prep pick. Pure.
@@ -96,7 +97,8 @@ export function scrubNames(o: { roster: readonly string[]; members: readonly str
 
 const zero = (): DomainCounts => ({ executing: 0, influencing: 0, relationshipBuilding: 0, strategicThinking: 0 });
 const played = (s: Session) => !!s.revealedAt;
-const dayDiff = (a: string, b: string) => Math.round((Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 86400000);
+/** Whole local days from one session date or timestamp to another. */
+const dayDiff = (a: string, b: string) => daysBetween(localDay(a), localDay(b));
 /** boss-why tag names → packet keys ("long term" → longTerm). */
 const tagKey = (t: string): ReasonTag | "untagged" | null => (t === "long term" ? "longTerm" : t === "untagged" || (REASON_TAGS as readonly string[]).includes(t) ? (t as ReasonTag | "untagged") : null);
 
@@ -222,7 +224,7 @@ export function partyRead(session: Session, input: PartyReadInput): { packet: Pa
       raid: { title: (title.length >= 3 ? title : "Untitled Raid").slice(0, 80), treeVersion: String(s.tree?.version ?? s.treeVersion ?? legacyPlan(s.room)?.treeVersion ?? 1).slice(0, 20) },
       problemSet: { category: s.room.category, pressures },
       // wording-ok: runType values are fixed by the Party read format
-      session: { date: s.date.slice(0, 10), voterCount: Math.min(500, voters.size), runType: turn1?.version === "heroic" || turn1?.set === "dangerous" ? "Heroic" : "Normal" },
+      session: { date: localDay(s.date), voterCount: Math.min(500, voters.size), runType: turn1?.version === "heroic" || turn1?.set === "dangerous" ? "Heroic" : "Normal" },
       moves,
       debrief: { mostUsefulStrength: [...useful].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5).map(([theme, count]) => ({ theme, count })) },
       history,

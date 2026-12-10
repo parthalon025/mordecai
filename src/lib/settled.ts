@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
  * no query fetching, no mutation pending, no section holding (useSettledHold)
  * and no finite CSS animation or transition running (spinners and other
  * endless loops don't count). Anything else sets it to "false" at once.
- * The app never reads it; the e2e harness waits on it (`settled(page)`).
+ * The e2e harness waits on it (`settled(page)`); in the app, `whenSettled` reads it (Download PDF, deep links).
  */
 const ATTR = "data-settled";
 let holds = 0;

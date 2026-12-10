@@ -15,9 +15,10 @@ import type {
 import { APPROACH_IDS } from "@/lib/boss-types";
 import { safeCopy } from "@/lib/boss-why";
 import { legacyPlan } from "@/lib/raid-tree";
-import type { PathId } from "@/lib/paths";
+import { PATH_REFRESH_DAYS, type PathId } from "@/lib/paths";
+import { daysBetween, localDay } from "@/lib/day";
 import { agreementLabel, confidence, DEFAULT_THRESHOLDS, fewVoters, kendallW, matchupReady, type AgreementLabel, type Confidence, type Thresholds } from "@/lib/party-stats";
-import { GROWTH_RANGE, NATURAL_LABEL, isGrowth, isNatural } from "@/lib/ranks";
+import { GROWTH_RANGE, isGrowth, isNatural, naturalLabel } from "@/lib/ranks";
 import { activeSkin, labelWord, lowerWord, midWord } from "@/lib/skin";
 
 // The Boss Rooms engine: pure functions over plain data. No connector or UI
@@ -485,7 +486,10 @@ export interface Bestiary {
   trends: { roomKey: string; title: string; runs: { date: string; top: string[] }[] }[];
 }
 
-const days = (a: string, b: string) => Math.round((Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 86_400_000);
+/** Whole local days from one session date or timestamp to another. */
+const days = (a: string, b: string) => daysBetween(localDay(a), localDay(b));
+/** A room played this many days ago or more is due a rerun (a quarter). */
+export const RERUN_DAYS = 91;
 
 /** The window whose vote 2 is the room's demand: a Single room's vote 2, or a Raid's action vote 2. */
 export function demandWindow(s: Session): string | null {
@@ -724,7 +728,7 @@ export function matchup(input: MatchupInput): Matchup {
     const l = mine.get(p.name);
     if (s.settings.wantToLead && l?.want != null && l.want >= 4) ev.push({ kind: "self-nominated", text: `Said they want to lead this (${l.want} of 5).` });
     const natural = topThemes.filter((t) => p.themes.some((x) => x.theme === t && isNatural(x.rank)));
-    if (natural.length) ev.push({ kind: "natural", text: `${natural.join(", ")} in their ${NATURAL_LABEL}.` });
+    if (natural.length) ev.push({ kind: "natural", text: `${natural.join(", ")} in their ${naturalLabel()}.` });
     const growth = topThemes.filter((t) => p.themes.some((x) => x.theme === t && isGrowth(x.rank)));
     if (growth.length) ev.push({ kind: "growth", text: `${growth.join(", ")} in their growth zone (ranks ${GROWTH_RANGE}).` });
     if (chosen && l?.most === chosen) ev.push({ kind: "approach", text: `Picked the approach the room chose (${chosen}).` });
@@ -747,7 +751,7 @@ export function matchup(input: MatchupInput): Matchup {
       if (p.name === leadP.name) continue;
       const fills = p.themes.filter((t) => isNatural(t.rank) && need.includes(t.domain));
       if (fills.length) {
-        const evidence: Evidence[] = [{ kind: "natural", text: `${fills.map((t) => t.theme).join(", ")} (${[...new Set(fills.map((t) => t.domain))].join(", ")}), which ${input.lead}'s ${NATURAL_LABEL} doesn't cover.` }];
+        const evidence: Evidence[] = [{ kind: "natural", text: `${fills.map((t) => t.theme).join(", ")} (${[...new Set(fills.map((t) => t.domain))].join(", ")}), which ${input.lead}'s ${naturalLabel()} doesn't cover.` }];
         const note = pathNote(input, p.name, "support", true);
         if (note) evidence.push({ kind: "path", text: note });
         support.push({ name: p.name, partial: p.themes.length < 34, evidence });
@@ -800,7 +804,7 @@ function pathNote(input: MatchupInput, name: string, role: "lead" | "support" | 
   if (!path) return "";
   const note = pathFit(path.id, role, natural);
   if (!note) return "";
-  const stale = input.today && path.date && days(path.date, input.today) > (input.pathRefreshDays ?? 180);
+  const stale = input.today && path.date && days(path.date, input.today) > (input.pathRefreshDays ?? PATH_REFRESH_DAYS);
   return stale ? `${note} (Set a while ago; it may be out of date.)` : note;
 }
 
@@ -956,7 +960,7 @@ export function consensusReference(rows: (TotalsRow & { party?: string })[], roo
 export function rerunDue(sessions: Session[], today: string, rooms: Room[]): Room[] {
   const last = new Map<string, string>();
   for (const s of sessions) if (s.revealedAt && (last.get(s.roomKey) ?? "") < s.date) last.set(s.roomKey, s.date);
-  return rooms.filter((r) => !r.archived && last.has(r.key) && days(last.get(r.key)!, today) >= 91);
+  return rooms.filter((r) => !r.archived && last.has(r.key) && days(last.get(r.key)!, today) >= RERUN_DAYS);
 }
 
 /* ---------- Session helpers ---------- */

@@ -23,6 +23,7 @@ import { principlesInWords } from "@/lib/practices";
 import { activeSkin, fillAll, isPlainWord, word } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
 import { countWord, listOf, capitalize } from "@/lib/text";
+import { daysBetween } from "@/lib/day";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
 const everyPrinciple = () => principlesInWords("or", "one of");
@@ -46,7 +47,7 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
-    version: "1.13.4",
+    version: "1.14.1",
     date: "2026-12-10",
     name: "Setup signs you in on every computer",
     summary: "On a computer set up for automated builds or deployment pipelines, setup no longer stops at sign-in.",
@@ -55,6 +56,64 @@ const RELEASE_TEXT: Release[] = [
         title: "Sign in on any computer",
         text: "Some computers are set up for automated builds, and an IT admin may run setup from a deployment pipeline. There, the setup tool asked for a kind of sign-in made for automated builds, which needs codes no person has, so setup stopped at sign-in. Setup now signs you in and asks its questions in the window, as on any other computer, and everything else it does stays the same. If setup stopped at sign-in before, running it again finishes the install. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
         to: "/handbook",
+      },
+    ],
+  },
+  {
+    version: "1.14.0",
+    date: "2026-12-10",
+    name: "Names from Entra ID, and a This week about your {party}",
+    summary: "Every {crawler} is now picked in Entra ID and found by who they are, This week leaves you out and gathers a busy {crawler} into one row, and links open at the part of the page they name.",
+    items: [
+      {
+        title: "Names come from Entra ID",
+        text: "When you add {crawler:a}, you search Entra ID by name or sign-in address and pick the person. Typing a name no longer saves on its own, so a typo, a nickname or a name two colleagues share can't become {crawler:a}. A Gallup report picks its person for you when exactly one person in Entra ID has the report's name; when no one or several people do, it says so and you pick. The walkthrough's \"Add me\" and the missing people on the overview open with the person already picked. When Entra ID can't be reached, {product} says so, and nobody can be added until it can.",
+        to: "/",
+      },
+      {
+        title: "Every {crawler} found the same way",
+        text: "{product} now keeps who each {crawler} is in Entra ID next to their name. Every screen, email, {bossRoom} and Remove finds them by it, not by a new search for their name, so Remove always finds a linked {crawler}'s {bossRoom} answers, even while Entra ID can't be reached. {Crawler:many} you added before are linked the next time you open {product} when exactly one person in Entra ID has their exact name. For anyone else, their page says why and offers \"Pick in Entra ID\". Nobody is renamed or removed.",
+        to: "/people",
+      },
+      {
+        title: "This week leaves you out and gathers a busy {crawler} into one row",
+        text: "Once your own {profile} is in the roster, This week and Lead this week stop asking you to log {duel:a,plain} with yourself, recognize yourself or set yourself {quest:a}, and leave out an {alliance} that names you and {bossRoom} and {lootBox} rows about only you. When one {crawler} has three or more things waiting, they share one row, such as \"3 things for Priya\", with a short list underneath. The row sits with its most urgent item and opens their page. A new {party} of eight now opens to eight rows, one for each person.",
+        to: "/",
+      },
+      {
+        title: "{Party} insights wait for three {profile:many}",
+        text: "{Party} insights need at least three {profile:many} to say anything useful. Until then the section keeps its heading and stage picker and says how many more {profile:many} to add. The same goes for {guild:a}: with one or two people it waits, and with three it shows its insights. While the section waits, it is left out of the overview PDF.",
+        to: "/",
+      },
+      {
+        title: "Links open at their section",
+        text: "A link to one part of a page now opens that part: This week's rows, the {matchup}'s readiness links, a claimed {quest} and What's new's link to the version history open the section, scroll it to just under the top bar (and under the jump bar on a {crawler}'s page) and move keyboard focus to it. The \"{Duel} soon\" row now opens their {duel prep:plain}. The rest of the page doesn't fade.",
+        to: "/",
+      },
+      {
+        title: "{Duel prep:plain} opens on your private notes",
+        text: "{Duel prep:plain} now opens on \"From your private notes\": your follow-ups, what the {quest} was last time, their path, the {readiness} you set and the calendar come first, above the guidance. Each line shows once, so a Lead line that repeats Focus or Ask gives way to the next one. The {readiness} you set stays on your screen only, never in the download or the email, and the email is written in plain words.",
+        to: "/people",
+      },
+      {
+        title: "Names and sentences in full",
+        text: "Names, job titles, {guild} names, headings and detail lines no longer end in \"…\". A long name wraps onto a second line instead, on a phone, a tablet and a wide screen and in Presenting mode, so you can tell two {crawler:many} with similar names apart without hovering. This covers the {quest} log, the \"No profile yet\" list, the Entra ID pickers, the {crawler}'s page heading, the {guild:many} page and strip, This week, the footer and the text each path holds in {raid:a}. On the wide {raid} canvas, where a box keeps its size, hover a box to read all of it.",
+        to: "/",
+      },
+      {
+        title: "Every page named on wide screens",
+        text: "On a wide screen the top bar names every page next to its icon, in your Skin's words. In the {handbook}, the loop's links open the part of a {crawler}'s sheet their step is about: Lead, Grow, and the last section for counting every kind of impact.",
+        to: "/handbook",
+      },
+      {
+        title: "Tactics and {Encounters} tabs wrap on phones",
+        text: "On a phone or a narrow window, the Tactics and {Encounters} tabs wrap onto as many rows as they need, and the page starts below the last row. No tab is covered, and every tab can be tapped.",
+        to: "/tactics",
+      },
+      {
+        title: "{PartyRead} and the {anchorRoom} count from your own day",
+        text: "The {partyRead} panel, the {anchorRoom} and the rerun reminder now count days from your own calendar day, not the day in UTC. Late in the evening, {bossRoom:a} played today no longer reads as played tomorrow, and {anchorRoom:a} comes due on the right day. This week, the Care check and Lead this week also share one set of day limits, so a {crawler} who is due {duel:a,plain} or recognition shows up in all three on the same day.",
+        to: "/encounters?tab=boss",
       },
     ],
   },
@@ -640,8 +699,8 @@ export function pagePathOf(to: string): string {
 /** Navigation paths with features newer than `from`, while the update is fresh. */
 export function newPagePaths(from: string, updatedOn: string, today: string): Set<string> {
   const out = new Set<string>();
-  if (!from || !updatedOn || !/^\d{4}-\d{2}-\d{2}$/.test(updatedOn)) return out;
-  const days = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${updatedOn}T00:00:00Z`)) / 86_400_000;
+  if (!from || !updatedOn) return out;
+  const days = daysBetween(updatedOn, today);
   if (!(days >= 0 && days < NEW_TAG_DAYS)) return out;
   for (const r of releasesSince(from)) for (const i of r.items) out.add(pagePathOf(i.to));
   return out;

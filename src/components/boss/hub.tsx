@@ -24,7 +24,8 @@ import { fetchRaidTrees } from "@/lib/raid-store";
 import { useQuery } from "@tanstack/react-query";
 import { FormsError } from "@/lib/boss-forms";
 import { SourceError } from "@/lib/boss-sources";
-import { todayIso, formatDate } from "@/lib/development";
+import { formatDate } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import type { RoleId, Session } from "@/lib/boss-types";
 import { fromSkin, labelWord, midWord, productName } from "@/lib/skin";
 
@@ -84,7 +85,7 @@ function StartSession() {
         cursor,
         sessionCount: (sessions.data ?? []).length,
         source: source.kind,
-        today: todayIso(),
+        today: localToday(),
         tree: raidCheck?.tree ?? null,
       });
       await changes.session.mutateAsync(s);

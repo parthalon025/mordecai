@@ -10,9 +10,11 @@ export const covers = [
   "src/components/strengths/guilds-*.tsx",
   "src/components/strengths/person-guilds.tsx",
   "src/lib/directory.ts",
+  "src/components/strengths/team-insights.tsx",
+  "src/lib/party-overview.ts",
 ];
 
-export async function steps({ step, check, open, go, partyReady, navLabels, state, waitFor, settled, OUT, HERE, LOAD_MS }) {
+export async function steps({ step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, OUT, HERE, LOAD_MS }) {
 await step("Guilds: whole organization and org-chart guilds", async () => {
   const { app, page, ctx } = await open("?variant=raw&org=1");
   await go(app, "Guilds");
@@ -50,6 +52,10 @@ await step("Guilds: whole organization and org-chart guilds", async () => {
   const hero = await app.locator("section", { has: app.getByRole("heading", { name: "Guild strengths" }) }).innerText().catch(() => "");
   check(/Crawlers\s*2/.test(hero), "overview counts only the guild");
   check(/Guild members/.test(hero) && !/Party members/.test(hero), "says guild instead of party inside a guild");
+  // A guild of two: its insights wait for a third profile, and keep the stage picker
+  const ins = app.locator("section[aria-labelledby=insights-heading]");
+  const it = await ins.innerText();
+  check(/insights start at 3 profiles\. Add one more profile to see them\./.test(it) && !/Blind spots/.test(it) && (await ins.getByRole("combobox").count()) === 1, "a guild of two: insights wait, with the stage picker");
   const navNow = (await navLabels(app)).join(" ");
   check(/^Guild Guilds/.test(navNow), `top menu says Guild while a guild is open (${navNow.replace(/\s+/g, " ").slice(0, 30)})`);
   check(await app.getByRole("button", { name: "Email guild" }).isVisible(), "Email guild button");
@@ -128,7 +134,7 @@ await step("Guilds: form, open, add crawler into it, edit, delete", async () => 
   await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Guild", exact: true }).click();
   await app.getByRole("button", { name: "Add crawler" }).click();
   const add = app.getByRole("dialog");
-  await add.getByLabel("Name").fill("Jordan Park");
+  await pickInEntra(add, "Jordan", "Jordan Park");
   await add.getByLabel(/Or type or paste themes/).fill("Achiever, Relator, Focus, Learner, Arranger");
   await add.getByLabel(/agreed to share these results/).click();
   await add.getByRole("button", { name: "Add to guild" }).click();

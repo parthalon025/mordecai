@@ -1,9 +1,8 @@
 #!/bin/bash
-# Bundles tests/tools/import-report.ts with the app's esbuild and runs it on $REPORTS. Output stays outside the app.
+# Bundles tests/tools/import-report.ts with the app's esbuild (tests/tools/bundle-import.mjs) and runs it on $REPORTS.
+# Output stays outside the app: GEN_OUT, default this checkout's gen folder (tests/tools/default-out.mjs).
 set -e
-HERE="$(cd "$(dirname "$0")" && pwd)"; APP="$(cd "$HERE/../.." && pwd)"
-OUT="${GEN_OUT:-/mnt/workspace/gen-out}"; mkdir -p "$OUT"
-"$APP/node_modules/@esbuild/linux-x64/bin/esbuild" "$HERE/import-report.ts" --bundle --platform=node --format=esm \
-  --outfile="$OUT/import-report.mjs" --log-level=error --tsconfig="$APP/tsconfig.app.json" --alias:@="$APP/src" \
-  --banner:js="import{createRequire as __cr}from'module';const require=__cr(import.meta.url);"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+OUT="${GEN_OUT:-$(node "$HERE/default-out.mjs" gen)}"; mkdir -p "$OUT"
+node "$HERE/bundle-import.mjs" "$OUT/import-report.mjs"
 node "$OUT/import-report.mjs"

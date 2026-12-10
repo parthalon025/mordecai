@@ -1,7 +1,7 @@
 // What the directory lookups mean for the Party, without the hooks: whose Party the directory shows, which
 // lookups run, the sign-off, the manager's own Profile, the vote group's sign-in addresses, and a profile photo in every
 // shape the data SDK returns it.
-import { directoryTeam, teamLookups, signOff, myProfile, foundIds, votingGroup, type Lookup } from "@/lib/directory-team";
+import { directoryTeam, teamLookups, signOff, myProfile, foundIds, votingGroup, crawlerLookup, crawlerResolution, matchesOnRead, type Lookup } from "@/lib/directory-team";
 import { photoDataUrl, type DirectoryPerson, type OrgTree, type Resolution } from "@/lib/directory";
 import type { Person } from "@/lib/roster";
 
@@ -14,6 +14,7 @@ const done = <T>(data: T): Lookup<T> => ({ data, isPending: false, isSuccess: tr
 const waiting = <T>(): Lookup<T> => ({ data: undefined, isPending: true, isSuccess: false, error: null });
 const failed = <T>(message: string): Lookup<T> => ({ data: undefined, isPending: false, isSuccess: false, error: new Error(message) });
 const crawler = (name: string) => ({ name, themes: [], dominant: [] }) as unknown as Person;
+const linked = (name: string, id: string, mail = `${id}@contoso.com`) => ({ ...crawler(name), identity: { kind: "entra" as const, id, mail } }) as Person;
 
 const me = person("me", "Ngozi Adeyemi");
 const ama = person("ama", "Ama Mensah");
@@ -80,6 +81,63 @@ ok(signOff(undefined) === "Thanks,", "not signed in: plain sign-off");
   ok(myProfile([], me, new Map()) === undefined, "empty Party: no Profile");
 }
 
+/* ---------- The manager's own Profile by stored Entra ID ---------- */
+{
+  // A colleague with the manager's name, linked to their own Entra ID, is never taken for the manager.
+  const colleague = linked("Ngozi Adeyemi", "ngozi2");
+  ok(myProfile([colleague, crawler("Ama Mensah")], me, new Map()) === undefined, "a same-name colleague linked to another Entra ID: not the manager");
+  const mine = linked("Ngozi A.", "me");
+  ok(myProfile([colleague, mine], me, new Map())?.name === "Ngozi A.", "the Crawler holding the manager's Entra ID, whatever the roster spelling");
+  ok(myProfile([crawler("Ngozi Adeyemi"), mine], me, new Map())?.name === "Ngozi A.", "stored Entra ID first, before a name match");
+  ok(myProfile([crawler(" NGOZI adeyemi")], me, new Map())?.name === " NGOZI adeyemi", "not linked: matched by name as before");
+}
+
+/* ---------- Crawler resolution: by stored identity, else by name ---------- */
+{
+  const amaLinked = linked("Ama Mensah", "ama", "ama.mensah@contoso.com");
+  ok(JSON.stringify(crawlerLookup(amaLinked)) === JSON.stringify({ kind: "id", id: "ama" }), "a linked Crawler is looked up by Entra ID, never by name");
+  ok(JSON.stringify(crawlerLookup(crawler("Bo Li"))) === JSON.stringify({ kind: "name", name: "Bo Li" }), "an unlinked Crawler is looked up by name");
+  const elsewhere = { ...crawler("Dee Roe"), identity: { kind: "elsewhere" as const, source: "hr-system" } };
+  ok(crawlerLookup(elsewhere) === null, "a Crawler linked elsewhere is never looked up in Entra ID");
+  ok(crawlerResolution(elsewhere, undefined, { status: "found", person: bo })?.status === "not-found", "linked elsewhere: never resolved to an Entra ID person");
+
+  const renamed = { ...ama, displayName: "Ama Mensah-Owusu", jobTitle: "Designer" };
+  const r = crawlerResolution(amaLinked, renamed, { status: "found", person: bo });
+  ok(r?.status === "found" && r.person.id === "ama" && r.person.jobTitle === "Designer", "by-ID answer: that person, even after a rename in Entra ID; a name answer never counts");
+  for (const [byId, what] of [[null, "the directory doesn't know the ID"], [undefined, "the by-ID lookup failed or hasn't answered"]] as const) {
+    const s = crawlerResolution(amaLinked, byId, { status: "found", person: bo });
+    ok(
+      s?.status === "found" && s.person.id === "ama" && s.person.mail === "ama.mensah@contoso.com" && s.person.displayName === "Ama Mensah" && s.person.jobTitle === "",
+      `${what}: the stored ID and address, with empty title fields (${JSON.stringify(s)})`,
+    );
+  }
+  ok(crawlerResolution(crawler("Bo Li"), undefined, { status: "ambiguous", candidates: 3 })?.status === "ambiguous", "unlinked: the name lookup's answer");
+  ok(crawlerResolution(crawler("Bo Li"), undefined, undefined) === undefined, "unlinked and not looked up yet: no answer");
+}
+
+/* ---------- Matches on read ---------- */
+{
+  const found = (p: DirectoryPerson): Resolution => ({ status: "found", person: p });
+  const links = (people: Person[], resolved: [string, Resolution | undefined][]) =>
+    matchesOnRead(people, new Map(resolved)).map((l) => `${l.name}>${l.identity.source}:${l.identity.id}:${l.identity.mail}`).join("|");
+  ok(links([crawler("Ama Mensah")], [["Ama Mensah", found(ama)]]) === "Ama Mensah>entra-id:ama:ama@contoso.com", "exactly one person with that exact name: linked, roster spelling kept");
+  ok(links([crawler("ama  MENSAH ")], [["ama  MENSAH ", found(ama)]]) === "ama  MENSAH >entra-id:ama:ama@contoso.com", "a name differing only in case or spacing still matches");
+  ok(links([crawler("Zoe Nguyen")], [["Zoe Nguyen", found(person("zoe", "Zoë Nguyễn"))]]) === "", "accents are kept: Zoe is not Zoë");
+  ok(links([crawler("Ama M")], [["Ama M", found(ama)]]) === "", "one fuzzy hit (the lookup's single near-miss) is refused");
+  ok(links([crawler("Bo Li")], [["Bo Li", { status: "ambiguous", candidates: 2 }]]) === "", "several people with the name: nothing");
+  ok(links([crawler("Bo Li")], [["Bo Li", { status: "not-found" }]]) === "", "no one: nothing");
+  ok(links([crawler("Bo Li")], [["Bo Li", undefined]]) === "", "not looked up yet: nothing");
+  ok(links([crawler("Ama Mensah"), crawler("AMA MENSAH")], [["Ama Mensah", found(ama)], ["AMA MENSAH", found(ama)]]) === "", "one person matching two Crawlers: neither is linked");
+  ok(links([linked("Someone Else", "ama"), crawler("Ama Mensah")], [["Ama Mensah", found(ama)]]) === "", "an Entra ID another Crawler already holds: not linked");
+  ok(links([linked("Ama Mensah", "ama")], [["Ama Mensah", found(ama)]]) === "", "an already linked Crawler is never matched again");
+  ok(links([{ ...crawler("Ama Mensah"), identity: { kind: "elsewhere", source: "hr-system" } }], [["Ama Mensah", found(ama)]]) === "", "linked elsewhere: never matched");
+  ok(links([], []) === "", "no Crawlers: nothing");
+  ok(
+    links([crawler("Ama Mensah"), crawler("Bo Li"), crawler("Cy")], [["Ama Mensah", found(ama)], ["Bo Li", found(bo)], ["Cy", { status: "not-found" }]]) === "Ama Mensah>entra-id:ama:ama@contoso.com|Bo Li>entra-id:bo:bo@contoso.com",
+    "each Crawler with one exact match is linked, the rest are left",
+  );
+}
+
 /* ---------- Directory ids for Guilds ---------- */
 {
   const resolved = new Map<string, Resolution | undefined>([
@@ -115,6 +173,19 @@ ok(signOff(undefined) === "Thanks,", "not signed in: plain sign-off");
   ok(!votingGroup({ all, resolved, names: [], me: undefined, rosterLoaded: true }).ready, "not signed in: not ready");
   ok(!votingGroup({ all: [], resolved: new Map(), names: [], me, rosterLoaded: false }).ready, "roster still loading: not ready");
   ok(votingGroup({ all: [], resolved: new Map(), names: [], me, rosterLoaded: true }).ready, "empty Party: ready at once");
+}
+
+/* ---------- Vote group: stored sign-in addresses first ---------- */
+{
+  // A linked Crawler with a common name: their stored address ties their votes to them, whatever a name lookup says or before it answers.
+  const all = [linked("Bo Li", "bo", "Bo.Li@Contoso.com"), crawler("Ama Mensah")];
+  const resolved = new Map<string, Resolution | undefined>([["Ama Mensah", { status: "found", person: ama }]]);
+  const g = votingGroup({ all, resolved, names: ["Bo Li", "Ama Mensah"], me, rosterLoaded: true });
+  ok(g.mailOf("Bo Li") === "bo.li@contoso.com" && g.nameOf("BO.LI@contoso.com") === "Bo Li", "a linked Crawler's votes map by their stored address, lowercased");
+  ok(g.members.join() === "bo.li@contoso.com,ama@contoso.com", `members carry stored and looked-up addresses (${g.members.join()})`);
+  ok(g.ready, "a linked Crawler needs no lookup to be ready");
+  const wrong = new Map<string, Resolution | undefined>([...resolved, ["Bo Li", { status: "found", person: person("bo2", "Bo Li", { mail: "other.bo@contoso.com" }) }]]);
+  ok(votingGroup({ all, resolved: wrong, names: [], me, rosterLoaded: true }).mailOf("Bo Li") === "bo.li@contoso.com", "the stored address wins over a lookup");
 }
 
 /* ---------- A profile photo in every shape the data SDK returns it ---------- */

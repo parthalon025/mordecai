@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Sprout,
   HeartPulse,
+  Layers,
   type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,14 +30,15 @@ import { useNotes, usePlans, useTeamSettings } from "@/hooks/use-team-data";
 import { useDuels } from "@/hooks/use-duels";
 import { connectReadiness, connectSeason } from "@/lib/campaign-log";
 import { notesFor } from "@/lib/manager-notes";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { personHref, type Pairing, type Person } from "@/lib/roster";
-import { thisWeek, type WeekItem, type WeekKind } from "@/lib/this-week";
+import { thisWeek, weeklyScope, type WeekItem, type WeekKind } from "@/lib/this-week";
+import { useMyProfile } from "@/hooks/use-directory";
 import { cn } from "@/lib/utils";
 import { useClaims, useLoot } from "@/hooks/use-loot";
 import { lootView } from "@/lib/loot";
 import { Disclosure } from "@/components/strengths/disclosure";
-import { revealSection } from "@/lib/disclosure";
+import { revealSection } from "@/lib/deep-link";
 import { useBossSignals } from "@/hooks/use-boss-insights";
 import { bossWeekItems } from "@/lib/boss-integrations";
 import { fill } from "@/lib/skin";
@@ -59,6 +61,7 @@ const KIND_ICON: Record<WeekKind, LucideIcon> = {
   "boss-rerun": RotateCcw,
   "boss-gap": Sprout,
   "boss-readiness": HeartPulse,
+  folded: Layers,
 };
 
 const GROUPS: { priority: 0 | 1 | 2; label: string; tone: string }[] = [
@@ -77,7 +80,7 @@ function ItemRow({ item }: { item: WeekItem }) {
       <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium">{item.title}</span>
-        <span className="block truncate text-xs text-muted-foreground">{item.detail}</span>
+        <span className="block wrap-anywhere text-xs text-muted-foreground">{item.detail}</span>
       </span>
       <ChevronRight aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
     </>
@@ -115,28 +118,30 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
   const [showAll, setShowAll] = useState(false);
   const boss = useBossSignals();
   const lines = useExtraLines();
-  const today = todayIso();
+  const today = localToday();
+  const me = useMyProfile({ people, pairingHistory: pairings });
   const items = useMemo(() => {
+    const scope = weeklyScope(people, me);
     const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
     const needPrep =
       season.inSeason && notes.data
-        ? people
+        ? scope.people
             .filter((p) => connectReadiness(p, notesFor(notes.data, p.name), (plans.data ?? []).find((x) => x.person === p.name), season.periodStart, pairings).gaps.length > 0)
             .map((p) => p.name)
         : [];
-    const names = new Set(people.map((p) => p.name));
     const fresh =
       loot && claims.data
-        ? lootView(loot.boxes, claims.data, { lastDuel: () => "", lastRecognition: () => "" }, { inScope: (n) => names.has(n) }).fresh
+        ? lootView(loot.boxes, claims.data, { lastDuel: () => "", lastRecognition: () => "" }, { inScope: scope.covers }).fresh
         : [];
-    const names2 = new Set(people.map((p) => p.name));
-    const bossItems = bossWeekItems(boss.sessions, boss.rooms, boss.plan, plans.data ?? [], today, (n) => names2.has(n), (n) => notesFor(notes.data, n).readiness?.date ?? "");
-    return [...bossItems, ...thisWeek(people, pairings, plans.data ?? [], notes.data, today, {
+    const bossItems = bossWeekItems(boss.sessions, boss.rooms, boss.plan, plans.data ?? [], today, scope.covers, (n) => notesFor(notes.data, n).readiness?.date ?? "", scope.isManager);
+    return thisWeek(people, pairings, plans.data ?? [], notes.data, today, {
       duels: duels.available ? duels.byName : undefined,
       connect: season.inSeason ? { daysLeft: season.daysLeft ?? 0, needPrep } : undefined,
       loot: { fresh: fresh.length, legendary: fresh.filter((b) => b.rarity === "legendary").length },
-    })].sort((a, b) => a.priority - b.priority || a.title.localeCompare(b.title));
-  }, [people, pairings, plans.data, notes.data, today, settings.data, duels.available, duels.byName, loot, claims.data, boss.sessions, boss.rooms, boss.plan]);
+      boss: bossItems,
+      me,
+    });
+  }, [people, me, pairings, plans.data, notes.data, today, settings.data, duels.available, duels.byName, loot, claims.data, boss.sessions, boss.rooms, boss.plan]);
 
   const loading = plans.isPending || notes.isPending;
   const shown = showAll ? items : items.slice(0, VISIBLE);

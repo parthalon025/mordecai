@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowRight, BookOpen, Bot, Copy, History, Layers, Repeat, Save, ScrollText } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -113,13 +113,6 @@ function VersionHistory() {
 export function HandbookPage() {
   const skin = useSkin();
   const lines = useExtraLines();
-  const { hash } = useLocation();
-  // Links like /handbook#versions land on that section once the page has drawn.
-  useEffect(() => {
-    if (!hash) return;
-    const t = window.setTimeout(() => document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: "start" }), 50);
-    return () => window.clearTimeout(t);
-  }, [hash]);
   const stack = ruleStack();
   const frame = expectationsFrame();
   const terms = glossary();

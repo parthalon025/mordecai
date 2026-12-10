@@ -5,6 +5,7 @@
 import { COACHING_PURPOSES, type CoachingPurpose } from "@/lib/leadership";
 import { careCheck, coachingPlan, decisionPlan, selfCheck, tickSelfCheck, yourLeadership } from "@/lib/leadership-tools";
 import type { PersonNotes } from "@/lib/manager-notes";
+import { DUEL_GAP_DAYS, RECOGNITION_GAP_DAYS, addDays } from "@/lib/day";
 import type { Person } from "@/lib/roster";
 import { SIZES, done, knowledge, ok, party, plan, roster, scan } from "./lib/shapes";
 import { bySkin, onCompanySkin } from "./lib/skin";
@@ -161,11 +162,12 @@ for (let trial = 0; trial < 18; trial++) {
   const none = careCheck([b!], { notes, plans, duels, today: TODAY, of, me: undefined });
   ok(none.checkIns.length === 0, "care: empty when everyone is fine");
 
-  // Edges: a duel (1:1) 21 days ago and a recognition 30 days ago are due; a day later isn't.
+  // Edges: a duel (1:1) at the Duel gap (21 days) and a recognition at the recognition gap (30 days) are due; a day short isn't.
+  const ago = (days: number) => addDays(TODAY, -days);
   const edge = (duel: string, recognized: string) =>
     careCheck([a!], { notes: { [a!.name.toLowerCase()]: emptyNotes({ notes: [note(duel)], recognitions: [rec(recognized)] }) }, plans: [], duels: {}, today: TODAY, of, me: undefined }).checkIns[0]?.cues ?? [];
-  ok(JSON.stringify(edge("2026-09-24", "2026-09-15")) === JSON.stringify([bySkin({ dungeon: "last duel (1:1) Sep 24", plain: "last 1:1 Sep 24" }), "last recognized Sep 15"]), `care: due at 21 and 30 days (${edge("2026-09-24", "2026-09-15")})`);
-  ok(edge("2026-09-25", "2026-09-16").length === 0, `care: not yet due at 20 and 29 days (${edge("2026-09-25", "2026-09-16")})`);
+  ok(JSON.stringify(edge(ago(DUEL_GAP_DAYS), ago(RECOGNITION_GAP_DAYS))) === JSON.stringify([bySkin({ dungeon: "last duel (1:1) Sep 24", plain: "last 1:1 Sep 24" }), "last recognized Sep 15"]), `care: due at 21 and 30 days (${edge(ago(DUEL_GAP_DAYS), ago(RECOGNITION_GAP_DAYS))})`);
+  ok(edge(ago(DUEL_GAP_DAYS - 1), ago(RECOGNITION_GAP_DAYS - 1)).length === 0, `care: not yet due at 20 and 29 days (${edge(ago(DUEL_GAP_DAYS - 1), ago(RECOGNITION_GAP_DAYS - 1))})`);
 }
 
 // Weekly self-check: 2026-10-15 is in ISO week 2026-W42. One check per Principle, then one per Manager expectation.

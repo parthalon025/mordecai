@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
-import { useDirectoryPeople, useMe } from "@/hooks/use-directory";
+import { useCrawlerResolutions, useMe } from "@/hooks/use-directory";
 import { useScope } from "@/hooks/use-guilds";
 import { deleteWhyText, EMPTY_BOSS, fetchRoomsFile, fetchSessions, fetchTotals, library, saveRoom, saveSession, thresholdsOf, type BossSettings } from "@/lib/boss-store";
 import type { Thresholds } from "@/lib/boss-engine";
@@ -132,7 +132,7 @@ export function useGroupContext(groupKey?: string, memberNames?: string[]): Grou
   const all = useMemo(() => roster.data?.people ?? [], [roster.data]);
   const g = groupKey !== undefined ? guilds.find((x) => x.key === groupKey) : guild;
   const names = useMemo(() => memberNames ?? (g ? g.members : all.map((p) => p.name)), [memberNames, g, all]);
-  const resolved = useDirectoryPeople(all.map((p) => p.name));
+  const resolved = useCrawlerResolutions(all);
   const me = useMe();
   const rosterLoaded = !!roster.data;
   return useMemo(() => votingGroup({ all, resolved, names, guild: g, me: me.data, rosterLoaded }), [all, resolved, names, g, me.data, rosterLoaded]);

@@ -5,6 +5,7 @@ import { parseJsonPayload } from "@/lib/payload";
 export { parseJsonPayload, payloadText } from "@/lib/payload";
 import { cn } from "@/lib/utils";
 import { isNatural } from "@/lib/ranks";
+import { fromSkin, labelWord } from "@/lib/skin";
 
 // Gestalt (the Copilot Studio agent) keeps the team roster in this OneDrive
 // file, per its "persist-team-roster" skill. The app reads and writes the
@@ -87,8 +88,48 @@ export interface RankedTheme {
   domain: Domain;
 }
 
+/**
+ * Who a Crawler is, as the roster keeps it next to their name. Only Entra ID is a source today (ADR 0015); the stored shape names its
+ * source, so another can be added later without changing Entra-sourced entries.
+ * - `entra`: their Entra ID (the directory's ID for them) and sign-in address, stored as {"source": "entra-id", "id", "mail"}.
+ * - `elsewhere`: an identity from a source this build doesn't know. It is kept exactly as written and never matched to Entra ID.
+ */
+export type Identity = { kind: "entra"; id: string; mail: string } | { kind: "elsewhere"; source: string };
+
+/** The saved id of the Entra ID source in the roster file. */
+export const ENTRA_SOURCE = "entra-id";
+
+/** An Entra identity as the roster file stores it. */
+export interface StoredIdentity {
+  source: typeof ENTRA_SOURCE;
+  id: string;
+  mail: string;
+}
+
+export const storedIdentity = (person: { id: string; mail: string }): StoredIdentity => ({ source: ENTRA_SOURCE, id: person.id, mail: person.mail });
+
+/** A saved entry's identity: none (absent, not an object, or an entra-id one missing its id or address), Entra, or another source's. */
+export function readIdentity(raw: unknown): Identity | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  if (o.source === ENTRA_SOURCE) {
+    const id = text(o.id);
+    const mail = text(o.mail);
+    return id && mail ? { kind: "entra", id, mail } : undefined;
+  }
+  const source = text(o.source);
+  return source ? { kind: "elsewhere", source } : undefined;
+}
+
+/** A Crawler's stored Entra ID and sign-in address, when they are linked to Entra ID. */
+export const entraOf = (p: { identity?: Identity }): { id: string; mail: string } | undefined =>
+  p.identity?.kind === "entra" ? { id: p.identity.id, mail: p.identity.mail } : undefined;
+
 export interface Person {
   name: string;
+  /** Who they are in Entra ID (or elsewhere); absent while they aren't linked. */
+  identity?: Identity;
   themes: RankedTheme[];
   dominantDomains: Domain[];
   /** Date the person agreed to share their results with the team, or "". */
@@ -144,8 +185,10 @@ function normalizePerson(p: unknown): Person | null {
         ? [o.dominantDomain]
         : []
   ).sort((a, b) => best(a) - best(b));
+  const identity = readIdentity(o.identity);
   return {
     name: o.name,
+    ...(identity ? { identity } : {}),
     themes,
     dominantDomains: dd,
     // Gestalt may record consent as a date or as true.
@@ -268,13 +311,14 @@ export function cellClass(band: Band, domain: Domain): string {
   }
 }
 
-export const BAND_LABEL: Record<Band, string> = {
-  top5: "Top 5",
+/** Each rank band's label; the Top 5 band says the Skin's Top 5 word. */
+export const BAND_LABEL: Record<Band, string> = fromSkin(() => ({
+  top5: labelWord("top5"),
   top10: "6–10",
   middle: "11–24",
   lesser: "25–34",
   none: "Not reported",
-};
+}));
 
 /** True when the profile has fewer than all 34 themes (for example, a Top 5 report). */
 export function isPartialProfile(p: Person): boolean {

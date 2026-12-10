@@ -240,12 +240,35 @@ export interface MutateOptions {
   notFound?: (error: unknown) => boolean;
 }
 
+/** The last write started on each file (by lower-cased path), so the next one on that file waits for it. */
+const writing = new Map<string, Promise<unknown>>();
+
+/**
+ * One read-modify-write per file at a time in this app. Two at once would read the same copy and the later write would undo the earlier
+ * one's change; that happens once a write runs in the background (the match on read, ADR 0015) while the Manager saves.
+ */
+function oneAtATime<T>(path: string, run: () => Promise<T>): Promise<T> {
+  const key = path.toLowerCase();
+  const next = (writing.get(key) ?? Promise.resolve()).catch(() => undefined).then(run);
+  const settled = next.catch(() => undefined);
+  writing.set(key, settled);
+  void settled.then(() => {
+    if (writing.get(key) === settled) writing.delete(key);
+  });
+  return next;
+}
+
 /**
  * Read-modify-write against the latest copy: looks the file up, reads it by
  * id (or starts from nothing), and writes `change`'s text back, creating the
- * file when it's missing. `change` gets the raw payload, or undefined.
+ * file when it's missing. `change` gets the raw payload, or undefined. Writes
+ * to one file from this app run one after another.
  */
-export async function mutateFile(path: string, change: (raw: unknown | undefined) => string, opts: MutateOptions = {}): Promise<void> {
+export function mutateFile(path: string, change: (raw: unknown | undefined) => string, opts: MutateOptions = {}): Promise<void> {
+  return oneAtATime(path, () => mutateNow(path, change, opts));
+}
+
+async function mutateNow(path: string, change: (raw: unknown | undefined) => string, opts: MutateOptions): Promise<void> {
   const label = opts.label ?? "";
   const notFound = opts.notFound ?? isNotFound;
   const { folder, name } = split(path);

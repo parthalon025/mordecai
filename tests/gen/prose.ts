@@ -13,6 +13,8 @@ import type { DevelopmentPlan } from "@/lib/development";
 import { CIRCLE_IDS, UNDER_TEST_COMPANY, foreignParts, foreignWords, literal, without } from "./lib/company";
 import { flexFor, pairPrinciples } from "@/lib/flex";
 import { glossary, loop, ruleStack, welcome } from "@/lib/handbook-content";
+import { FEATURES } from "@/lib/features";
+import { circlesOfImpact } from "@/lib/company-model";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { bySkin, leakedWord, onCompanySkin } from "./lib/skin";
 import { eachString } from "./lib/walk";
@@ -114,7 +116,9 @@ for (let trial = 0; trial < 250; trial++) {
   // This week: counts, names and due phrasing
   const notes: Record<string, PersonNotes> = {};
   const plans: DevelopmentPlan[] = people.slice(0, 3).map((p, i) => ({ person: p.name, goal: "Ship the thing", leadTheme: p.themes[0]!.theme, approach: "", partner: "", email: "", keyResult: "", calendarEventId: "", calendarFor: "", calendarLink: "", checkIn: ["2026-10-22", "2026-10-23", "2026-10-25"][i]!, status: "in-progress", updatedAt: "" }));
-  if (people[0]) notes[people[0].name.toLowerCase()] = { notes: [{ id: "a", date: "2026-10-01", talked: "", quest: "", followUps: [{ id: "f", text: "Do X", done: false }] }], recognitions: [], readiness: null };
+  // The three with a Quest had a Duel (1:1) and recognition lately, so their check-in rows aren't folded away; the fourth has an open follow-up
+  for (const p of people.slice(0, 3)) notes[p.name.toLowerCase()] = { notes: [{ id: "b", date: "2026-10-20", talked: "", quest: "", followUps: [] }], recognitions: [{ id: "r", date: "2026-10-20", how: "Thanks" }], readiness: null };
+  if (people[3]) notes[people[3].name.toLowerCase()] = { notes: [{ id: "a", date: "2026-10-01", talked: "", quest: "", followUps: [{ id: "f", text: "Do X", done: false }] }], recognitions: [], readiness: null };
   const wk = thisWeek(people, pairings, plans, notes, "2026-10-22");
   for (const it of wk) {
     grammar(it.title + " " + it.detail, "thisWeek");
@@ -282,6 +286,24 @@ await without(["supportReferral"], () => {
   ok(/## Model · Coach · Care \(what the manager adds\)/.test(rb) === !UNDER_TEST_COMPANY && /## Three circles of impact/.test(rb) === !UNDER_TEST_COMPANY, "the rulebook has Manager expectations and circles of impact only when the company has them");
 }
 await without(["cultureAndValues"], () => ok(ruleStack().length === 0, "no Culture and values: an empty rule stack"));
+
+/* ---------- The handbook's loop links open the page they name, at the section their step is about ---------- */
+// The sheet's sections, as the jump bar and the Lead and Grow links elsewhere (This week, Matchup, Loot boxes) write them.
+const LOOP_SECTION: Record<string, string> = { "See how they lead": "/people#crawler-lead", "Grow them": "/people#crawler-grow", "Count every kind of impact": "/people#crawler-connect" };
+const loopLinks = (where: string) => {
+  const steps = loop();
+  for (const st of steps) {
+    const page = FEATURES.find((f) => f.path === st.to.split("#")[0]);
+    ok(!!page && page.page === st.link, `${where}: "${st.title}" opens a page the app has and names it as the nav does (${st.to}, "${st.link}" vs "${page?.page}")`);
+    const section = LOOP_SECTION[st.title];
+    ok(section ? st.to === section : !st.to.includes("#"), `${where}: "${st.title}" opens ${section ?? "its page, with no section"} (${st.to})`);
+  }
+  ok(steps.some((x) => x.title === "See how they lead") && steps.some((x) => x.title === "Grow them"), `${where}: the loop leads and grows`);
+  ok(steps.some((x) => x.title === "Count every kind of impact") === circlesOfImpact().length > 0, `${where}: the impact step only with circles of impact`);
+};
+loopLinks("loop");
+await without(["performanceConversation"], () => loopLinks("loop with no Performance conversation"));
+await without(["circlesOfImpact"], () => loopLinks("loop with no circles of impact"));
 
 /* ---------- Worked examples: Principle prose follows the company file ---------- */
 // Strongest principles worked by hand from each company file (weights #1 = 4, #2–5 = 3):

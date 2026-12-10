@@ -1,8 +1,11 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useDirectoryPeople, useMe } from "@/hooks/use-directory";
+import { useCrawlerResolutions, useMe } from "@/hooks/use-directory";
 import { useRoster } from "@/hooks/use-team-data";
 import { fetchCalendarWindow, matchDuels, type DuelInfo } from "@/lib/duels";
+import type { Person } from "@/lib/roster";
+
+const NO_PEOPLE: Person[] = [];
 
 export const DUELS_KEY = ["calendar-duels"] as const;
 
@@ -14,7 +17,7 @@ export function useDuels(): { byName: Record<string, DuelInfo>; available: boole
   const roster = useRoster();
   const me = useMe();
   const names = useMemo(() => (roster.data?.people ?? []).map((p) => p.name), [roster.data]);
-  const dir = useDirectoryPeople(names);
+  const dir = useCrawlerResolutions(roster.data?.people ?? NO_PEOPLE);
   const q = useQuery({ queryKey: DUELS_KEY, queryFn: () => fetchCalendarWindow(new Date()), staleTime: 5 * 60 * 1000, retry: 0 });
   // One stable string for "who has which email", so the match reruns only when it changes.
   const key = names

@@ -13,8 +13,12 @@ const a = defaultOut("gen", path.resolve("/work/a"), tmp), b = defaultOut("gen",
 check("different roots give different defaults", a !== b);
 check("same root gives the same default", a === defaultOut("gen", path.resolve("/work/a"), tmp));
 check("gen and e2e differ for one root", a !== defaultOut("e2e", path.resolve("/work/a"), tmp));
+const builds = ["/work/a", "/work/b"].map((r) => defaultOut("build", path.resolve(r), tmp));
+check("build differs from gen and e2e for one root", ![a, defaultOut("e2e", path.resolve("/work/a"), tmp)].includes(builds[0]));
+check("build differs between roots", builds[0] !== builds[1]);
+check("build name is mordecai-build-<8 hex>", /^mordecai-build-[0-9a-f]{8}$/.test(path.basename(builds[0])));
 check("name is mordecai-<kind>-<8 hex>", /^mordecai-gen-[0-9a-f]{8}$/.test(path.basename(a)));
-for (const kind of ["gen", "e2e"]) {
+for (const kind of ["gen", "e2e", "build"]) {
   const cli = execFileSync("node", [tool, kind], { encoding: "utf8" }).trim();
   check(`bash side (CLI) agrees with node side for ${kind}`, path.resolve(cli) === path.resolve(defaultOut(kind)));
 }

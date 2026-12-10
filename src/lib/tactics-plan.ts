@@ -38,7 +38,7 @@ import { firstName, type Person, type Roster } from "@/lib/roster";
 import { pathById, pathName } from "@/lib/paths";
 import { exerciseRoles, pairsText, type ExerciseRoles } from "@/lib/roles";
 import { flexFor } from "@/lib/flex";
-import { GROWTH_RANGE, GROWTH_TO, NATURAL_LABEL, isNatural } from "@/lib/ranks";
+import { GROWTH_RANGE, GROWTH_TO, isNatural, naturalLabel } from "@/lib/ranks";
 
 type Of = (p: Person) => Knowledge;
 
@@ -159,7 +159,7 @@ export function staffingPlan(people: Person[], work: string, picked: string[] | 
     result,
     natural: result ? result.natural.map((f) => fitView(f, "natural", needs, of(f.person))) : [],
     stretch: result ? result.stretch.map((f) => fitView(f, "stretch", needs, of(f.person))) : [],
-    naturalEmpty: fill`Nobody has these in their ${NATURAL_LABEL}. Look at the stretch options, or bring in help from outside the {party}.`,
+    naturalEmpty: fill`Nobody has these in their ${naturalLabel()}. Look at the stretch options, or bring in help from outside the {party}.`,
     unknownFitNote: unknownFit.length
       ? `${unknownFit.length === 1 ? `${unknownFit[0]!.name} has` : `${termCount(unknownFit.length, "crawler")} have`} only part of their ranking on file, so they may fit better than this shows. Ask for their All 34.`
       : "",

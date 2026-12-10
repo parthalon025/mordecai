@@ -9,7 +9,7 @@ export const covers = [
   "src/lib/roster-write.ts",
 ];
 
-export async function steps({ step, check, open, partyReady, state, waitFor, LOAD_MS }) {
+export async function steps({ step, check, open, partyReady, pickInEntra, state, waitFor, LOAD_MS }) {
 await step("Agent skills in the app: add, record pairing, remove", async () => {
   const r = await open("?variant=raw", { gestalt: true });
   const { app, page } = r;
@@ -17,9 +17,8 @@ await step("Agent skills in the app: add, record pairing, remove", async () => {
   await app.getByRole("button", { name: "Add crawler", exact: true }).click();
   const dlg = app.getByRole("dialog", { name: /Add a crawler/ });
   await dlg.waitFor();
-  await dlg.getByLabel("Name").fill("Jord");
-  await dlg.getByRole("button", { name: /Jordan Park/ }).click();
-  check((await dlg.getByLabel("Name").inputValue()) === "Jordan Park", "name picked from Entra ID");
+  await pickInEntra(dlg, "Jord", "Jordan Park");
+  check((await dlg.getByLabel("Name", { exact: true }).inputValue()) === "Jordan Park", "name picked from Entra ID");
   await dlg.getByLabel("Themes in rank order").fill("CliftonStrengths Top 5 for Jordan Park\nYour Top 5\n1. Achiever 2. Relator\n3. Focus\n4. Learner\n5. Arranger\nAchiever: you work hard... your Learner theme");
   await dlg.getByText(/5 themes found/).waitFor();
   check(await dlg.getByText("Executing").first().isVisible(), "dominant domain previewed");

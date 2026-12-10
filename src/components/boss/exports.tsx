@@ -12,7 +12,7 @@ import { useScope } from "@/hooks/use-guilds";
 import { developmentPlan } from "@/lib/boss-engine";
 import { downloadWorkbook, privateFileName, privateWorkbook, shareFileName, shareWorkbook } from "@/lib/boss-export";
 import { useLive } from "@/lib/boss-live";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { productName } from "@/lib/skin";
 
 export function ExportsPanel() {
@@ -29,7 +29,7 @@ export function ExportsPanel() {
     const keys = new Set((sessions.data ?? []).filter((s) => !guild || s.group.key === guild.key).map((s) => s.totalsKey));
     return shareWorkbook({
       scope: guild ? "guild" : "party",
-      today: todayIso(),
+      today: localToday(),
       bestiary: data.b,
       gaps: data.rows,
       domains: data.domains,
@@ -43,7 +43,7 @@ export function ExportsPanel() {
         <Button
           variant="outline"
           onClick={() => {
-            downloadWorkbook(share(), shareFileName(todayIso()));
+            downloadWorkbook(share(), shareFileName(localToday()));
             toast.success("Share workbook downloaded. It has totals only: no names or answers.");
           }}
         >
@@ -54,8 +54,8 @@ export function ExportsPanel() {
             <Button
               variant="outline"
               onClick={() => {
-                const wb = privateWorkbook({ today: todayIso(), sessions: sessions.data ?? [], nameOf: group.nameOf, live: useLive.getState().responses, includeWhy: withWhy }, share());
-                downloadWorkbook(wb, privateFileName(todayIso()));
+                const wb = privateWorkbook({ today: localToday(), sessions: sessions.data ?? [], nameOf: group.nameOf, live: useLive.getState().responses, includeWhy: withWhy }, share());
+                downloadWorkbook(wb, privateFileName(localToday()));
                 if (withWhy) toast.message(`Private workbook downloaded with why text. Deleting why text in ${productName()} does not delete this file.`);
                 setWithWhy(false);
               }}

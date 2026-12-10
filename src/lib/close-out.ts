@@ -1,5 +1,6 @@
 import { nameKey, namesMatch } from "@/lib/names";
-import { rosterNames, rosterNaming } from "@/lib/roster";
+import { entraOf, rosterNames, rosterNaming, type Identity } from "@/lib/roster";
+import type { Resolution } from "@/lib/directory";
 import { removeFromRoster } from "@/lib/roster-write";
 import { notesNaming, removePersonNotes } from "@/lib/manager-notes";
 import { insightsNaming, removeInsights } from "@/lib/insights-store";
@@ -210,6 +211,22 @@ async function strayNames(): Promise<string[]> {
 
 /** Looks up the sign-in address a person's Boss Room votes carry, or nothing when it isn't known (the app's directory lookup; this module does no lookups itself). */
 export type MailOf = (name: string) => Promise<string | undefined>;
+
+/** The address a name lookup found, only when the person found has exactly that name: a lookup's one near-miss never hands over someone else's. */
+export const exactMail = (name: string, r: Resolution): string | undefined => (r.status === "found" && namesMatch(r.person.displayName, name) ? r.person.mail : undefined);
+
+/**
+ * Who leaves with a Crawler (ADR 0013): their name, plus the sign-in address their Boss Room votes carry. A Crawler linked to Entra ID
+ * carries their stored address, with no lookup (so it works while Entra ID is unreachable). One not linked carries the name lookup's
+ * address only when it found exactly them; a failed lookup, several people or a near-miss gives names only. One linked elsewhere has none.
+ */
+export async function leaversOf(p: { name: string; identity?: Identity }, lookup: (name: string) => Promise<Resolution>): Promise<Leavers> {
+  const stored = entraOf(p)?.mail;
+  if (stored) return { names: [p.name], mails: [stored] };
+  if (p.identity) return { names: [p.name], mails: [] };
+  const mail = await lookup(p.name).then((r) => exactMail(p.name, r), () => undefined);
+  return { names: [p.name], mails: mail ? [mail] : [] };
+}
 
 /** The people off the roster, each with the sign-in address the lookup knows for them (names only where it knows none). */
 async function strays(mailOf?: MailOf): Promise<Leavers> {

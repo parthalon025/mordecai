@@ -117,15 +117,34 @@ ok(
   "1.13.3's second item: the save that stops, what the setup tool said, the fixed list of parts",
 );
 ok(!v1133.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.3 wording");
-// 1.13.4: setup no longer stops at sign-in on a computer set up for automated builds or deployment pipelines. The note says where
+// 1.14.0: Crawlers picked in Entra ID and linked to who they are (#81), This week without the Manager and with a busy
+// Crawler in one row (#67), Party insights from three Profiles (#72), deep links that land (#68), Duel prep on the private
+// notes (#70), names in full (#74), every page named on wide screens (#73), wrapping tabs (#69) and local days (#71).
+const v1140 = RELEASES.find((r) => r.version === "1.14.0")!;
+ok(
+  v1140.name === bySkin({ dungeon: "Names from Entra ID, and a This week about your party", plain: "Names from Entra ID, and a This week about your org" }) && RELEASES[RELEASES.indexOf(v1140) + 1] === v1133,
+  `release 1.14.0 follows 1.13.3 (got ${v1140.name})`,
+);
+ok(
+  v1140.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    bySkin({
+      dungeon:
+        "Names come from Entra ID /; Every crawler found the same way /people; This week leaves you out and gathers a busy crawler into one row /; Party insights wait for three profiles /; Links open at their section /; Duel prep (1:1) opens on your private notes /people; Names and sentences in full /; Every page named on wide screens /handbook; Tactics and Encounters tabs wrap on phones /tactics; Party read and the anchor room count from your own day /encounters?tab=boss",
+      plain:
+        "Names come from Entra ID /; Every person found the same way /people; This week leaves you out and gathers a busy person into one row /; Org insights wait for three profiles /; Links open at their section /; 1:1 prep opens on your private notes /people; Names and sentences in full /; Every page named on wide screens /handbook; Tactics and Group exercises tabs wrap on phones /tactics; Session totals and the anchor scenario count from your own day /encounters?tab=boss",
+    }),
+  `1.14.0 items (got ${v1140.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(!v1140.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.0 wording");
+// 1.14.1: setup no longer stops at sign-in on a computer set up for automated builds or deployment pipelines. The note says where
 // that happens in a Manager's words (never the variable's name), that a stopped first install finishes when run again, and tells
 // whoever set up the app to get the one-file installer again, as 1.13.2 and 1.13.3 did.
-const v1134 = RELEASES.find((r) => r.version === "1.13.4")!;
-ok(RELEASES[RELEASES.indexOf(v1134) + 1] === v1133, `release 1.13.4 follows 1.13.3 (got ${RELEASES[RELEASES.indexOf(v1134) + 1]?.version})`);
-ok(v1134.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Sign in on any computer /handbook", `1.13.4 items (got ${v1134.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
-ok(/automated builds or deployment pipelines/.test(v1134.summary) && /no longer stops at sign-in/.test(v1134.summary), "1.13.4's summary says where setup stopped, in plain words");
-ok(/running it again finishes the install/.test(v1134.items[0]!.text) && /download the one-file installer again from the install guide/.test(v1134.items[0]!.text), "1.13.4 says a stopped install finishes when run again, and to get the installer again");
-ok(!v1134.items.some((i) => /\bteams?\b|Microsoft|\bCI\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|\bCI\b/i.test(v1134.name + v1134.summary), "1.13.4 wording");
+const v1141 = RELEASES.find((r) => r.version === "1.14.1")!;
+ok(RELEASES[RELEASES.indexOf(v1141) + 1] === v1140, `release 1.14.1 follows 1.14.0 (got ${RELEASES[RELEASES.indexOf(v1141) + 1]?.version})`);
+ok(v1141.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Sign in on any computer /handbook", `1.14.1 items (got ${v1141.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/automated builds or deployment pipelines/.test(v1141.summary) && /no longer stops at sign-in/.test(v1141.summary), "1.14.1's summary says where setup stopped, in plain words");
+ok(/running it again finishes the install/.test(v1141.items[0]!.text) && /download the one-file installer again from the install guide/.test(v1141.items[0]!.text), "1.14.1 says a stopped install finishes when run again, and to get the installer again");
+ok(!v1141.items.some((i) => /\bteams?\b|Microsoft|\bCI\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|\bCI\b/i.test(v1141.name + v1141.summary), "1.14.1 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

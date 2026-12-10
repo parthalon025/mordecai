@@ -7,7 +7,7 @@ import { achieve, useFun } from "@/lib/fun";
 import { fetchClaims, fetchLootRaw, parseLoot, setClaim, type Claim, type Claims, type LootBox } from "@/lib/loot";
 import { claimStep, decided, questNote, restoreNote, tossNote, withClaim } from "@/lib/loot-claim";
 import { recordPairing } from "@/lib/roster-write";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { useAppStore } from "@/lib/store";
 
 export const LOOT_KEY = ["gestalt-loot"] as const;
@@ -50,7 +50,7 @@ export function useLootActions() {
     },
   });
   const ally = useMutation({
-    mutationFn: (v: { a: string; b: string }) => recordPairing(v.a, v.b, todayIso()),
+    mutationFn: (v: { a: string; b: string }) => recordPairing(v.a, v.b, localToday()),
     onSuccess: () => qc.invalidateQueries({ queryKey: ROSTER_KEY }),
   });
 

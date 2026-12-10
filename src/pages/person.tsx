@@ -4,7 +4,7 @@ import { CalledUponCard } from "@/components/boss/summary";
 import { Private } from "@/components/strengths/private";
 import { ClassTag } from "@/components/strengths/easter-eggs";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { format, parseISO } from "date-fns";
+import { parseISO } from "date-fns";
 import { toast } from "sonner";
 import { Bot, CalendarDays, ChevronDown, ClipboardList, Pencil, Save, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -40,20 +40,12 @@ import { campaignName, isCampaignQuest, pathById } from "@/lib/paths";
 import { notesFor } from "@/lib/manager-notes";
 import { insightsFor, type PersonInsights } from "@/lib/insights-store";
 import { THEME_COACHING } from "@/lib/coaching";
-import { useDirectoryResolution, useSignOff } from "@/hooks/use-directory";
+import { useCrawlerResolution, useSignOff } from "@/hooks/use-directory";
 import { useInsights, useNotes, useNotesChanges, usePlans, useSavePlan } from "@/hooks/use-team-data";
 import { RemoveCrawlerDialog } from "@/components/strengths/remove-crawler-dialog";
-import {
-  PLAN_STATUSES,
-  STATUS_LABEL,
-  emptyPlan,
-  formatDate,
-  isOverdue,
-  todayIso,
-  type DevelopmentPlan,
-  type PlanStatus,
-  checkInPhrase,
-} from "@/lib/development";
+import { PickInEntraDialog } from "@/components/strengths/pick-in-entra-dialog";
+import { PLAN_STATUSES, STATUS_LABEL, emptyPlan, formatDate, isOverdue, type DevelopmentPlan, type PlanStatus, checkInPhrase } from "@/lib/development";
+import { dayOf, localToday } from "@/lib/day";
 import { all34EmailHtml, personEmailHtml } from "@/lib/email";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { useAppStore } from "@/lib/store";
@@ -248,7 +240,7 @@ function PlanForm({
     save.mutate(plan, {
       onSuccess: () => {
         // A private line in their campaign log; a failed log write doesn't undo the quest.
-        if (logLine) log.mutate({ name: person.name, date: todayIso(), text: logLine });
+        if (logLine) log.mutate({ name: person.name, date: localToday(), text: logLine });
         toast.success(fill("{Quest} log updated"), { description: fill`${person.name}'s {quest} is saved.` });
         onSaved?.();
         onDone();
@@ -356,7 +348,7 @@ function PlanForm({
                   mode="single"
                   selected={draft.checkIn ? parseISO(draft.checkIn) : undefined}
                   onSelect={(d) => {
-                    set("checkIn", d ? format(d, "yyyy-MM-dd") : "");
+                    set("checkIn", d ? dayOf(d) : "");
                     setDateOpen(false);
                   }}
                 />
@@ -672,15 +664,16 @@ function PersonView({ roster }: { roster: Roster }) {
   const insightsQuery = useInsights();
   const personInsights = insightsFor(insightsQuery.data, person.name);
   const first = firstName(person.name);
-  const resolution = useDirectoryResolution(person.name);
+  const resolution = useCrawlerResolution(person);
   const dirPerson = resolution.data?.status === "found" ? resolution.data.person : undefined;
   const signOff = useSignOff();
   const recipient = plan?.email || dirPerson?.mail || "";
   const [removing, setRemoving] = useState(false);
+  const [picking, setPicking] = useState(false);
   const notesQ = useNotes();
   const myPath = pathById(notesFor(notesQ.data, person.name).path?.id);
   const [includePath, setIncludePath] = useState(false);
-  const header = sheetHeader(person, roster, resolution.data);
+  const header = sheetHeader(person, roster, resolution.data, resolution.unreachable);
   const ask34 = askAll34Email(person, signOff);
   const summary = summaryEmail(person, signOff);
   return (
@@ -690,13 +683,19 @@ function PersonView({ roster }: { roster: Roster }) {
           <Avatar name={person.name} size="lg" domain={person.dominantDomains[0]} className="ring-4 ring-background shadow-md" />
           <div className="min-w-0 flex-1">
             <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{fill("{Crawler}")}</p>
-            <h1 className="truncate text-2xl font-black tracking-wide">{person.name}</h1>
-            {header.directoryLine && <p className="truncate text-sm text-muted-foreground">{header.directoryLine}</p>}
-            {header.resolutionNote && (
-              <p className="text-xs text-muted-foreground" data-pdf-exclude>
-                {header.resolutionNote}
-              </p>
+            <h1 className="wrap-anywhere text-2xl font-black tracking-wide">{person.name}</h1>
+            {header.directoryLine && <p className="wrap-anywhere text-sm text-muted-foreground">{header.directoryLine}</p>}
+            {header.pickOffer && (
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-pdf-exclude data-testid="pick-offer">
+                <p className="min-w-0 flex-1 basis-60">{header.pickOffer.text}</p>
+                {header.pickOffer.action && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setPicking(true)}>
+                    {header.pickOffer.action}
+                  </Button>
+                )}
+              </div>
             )}
+            <PickInEntraDialog person={person} open={picking} onOpenChange={setPicking} />
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               {person.dominantDomains.map((d) => (
                 <DomainBadge key={d} domain={d} />

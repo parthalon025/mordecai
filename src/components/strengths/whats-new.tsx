@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
 import { APP_VERSION, RELEASES, formatVersion, lastSeenVersion, releasesSince, type Release } from "@/lib/versions";
 import { CHECK_EVERY_MS, browserPorts, browserStorage, dismissVersion, dismissedVersion, latestVersion, newerRelease } from "@/lib/update-check";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { useAppStore } from "@/lib/store";
 import { usePresenting } from "@/lib/presenting";
 import { safeUrl } from "@/lib/safe-url";
@@ -95,7 +95,7 @@ export function WhatsNew() {
     setOpen(false);
     if (due) {
       save.mutate(
-        { seenVersion: APP_VERSION, updatedFrom: seen, updatedOn: todayIso() },
+        { seenVersion: APP_VERSION, updatedFrom: seen, updatedOn: localToday() },
         { onError: () => toast.error("Couldn't save to OneDrive. This may show again.") },
       );
     }
