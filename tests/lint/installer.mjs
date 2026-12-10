@@ -33,6 +33,9 @@
 // default allowed list of 19 leaves out, so a default install that required it stopped at its last step. The three installers
 // require the same six connectors, never list Copilot Studio among them, and add it only when MORDECAI_GESTALT (or the
 // remembered answer in the setup folder) says the organization has its own Gestalt, with the same words for yes.
+// Seventh rule: a failed save stops the install. Each installer runs its one git add in its save helper, which tests the exit
+// codes of git add and git commit, stops with "Couldn't save your copy" and quotes Git's error: or fatal: line; setup's own
+// commits are unsigned; and the release zip leaves the agent tooling (.claude) out.
 // Eighth rule: Microsoft's setup tool installs from its lock, scripts/install/cli (package.json and package-lock.json).
 // `npm install --prefix <setup folder> <tool>` picked the newest of the tool's parts each time, and a company package feed
 // serves a version only once it is 7 days old, so a part published that week stopped every install on a company computer
@@ -52,6 +55,9 @@
 // tool, at the installers' pinned version; and the harness's fake ms, the only code that decides whether a call fits it,
 // must accept every installer call (its variables as sample values) and refuse a stray flag, a missing value, an unknown
 // command and an unknown type. A dropped command or a renamed flag in Microsoft's tool then turns CI red, not a real install.
+// Tenth rule: the Windows scripts (.ps1) and batch files (.cmd) are plain ASCII, with no byte order mark. Windows PowerShell
+// 5.1 reads a script without a byte order mark in the ANSI code page and cmd.exe reads a batch file in the console's, so
+// anything else is misread: a UTF-8 dash in a .ps1 can end a string early, and a byte order mark breaks a .cmd's first line.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 import { spawnSync } from "node:child_process";
@@ -86,6 +92,18 @@ const FETCHES = /\b(downloadstring|irm|invoke-restmethod|iwr|invoke-webrequest)\
 const STARTS_POWERSHELL = /\b(powershell|pwsh)(\.exe)?\b/i;
 // A line that hands PowerShell a download-and-run command. Comments that explain the rule name no command.
 const isCradle = (line) => STARTS_POWERSHELL.test(line) && RUNS.test(line) && FETCHES.test(line);
+// The Windows installer files a code page reads (the tenth rule), with how each misreads anything outside plain ASCII.
+const CODE_PAGE_READERS = [
+  [/\.ps1$/i, "Windows PowerShell 5.1 reads a script without a byte order mark in the computer's ANSI code page, so a UTF-8 dash or curly quote turns into other characters and can end a string early"],
+  [/\.cmd$/i, "cmd.exe reads a batch file in the console's code page, so the black window shows anything else garbled and a byte order mark breaks the first line"],
+];
+// Where a file's text first leaves plain ASCII, as "line n, column c (U+XXXX)", or "" when it never does.
+const nonAscii = (text) => {
+  const at = text.search(/[\u0080-\uffff]/);
+  if (at < 0) return "";
+  const lines = text.slice(0, at).split(/\r?\n/);
+  return `line ${lines.length}, column ${lines[lines.length - 1].length + 1} (U+${text.codePointAt(at).toString(16).toUpperCase().padStart(4, "0")})`;
+};
 
 // ---- The ninth rule's extraction: every call the installers make to Microsoft's setup tool ----
 // Exported for the contract snapshot's maker (scripts/ms-contract.mjs), which runs the help of exactly these command paths.
@@ -345,12 +363,24 @@ function lint() {
     // Files only: scripts/install/cli is the setup tool's lock (the eighth rule).
     ...fs.readdirSync(path.join(APP, "scripts", "install"), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join("scripts", "install", e.name)),
   ];
+  // The tenth rule's reading: where each Windows installer file is read in a code page, and the first character it would misread.
+  const ASCII_TESTS = [
+    ["rem Keep this file plain ASCII.\r\nWrite-Host 'Setup stopped: no network.'\r\n", ""],
+    ["rem one\r\nrem caf\u00e9", "line 2, column 8 (U+00E9)"],
+    ["Write-Host 'a \u2013 b'", "line 1, column 15 (U+2013)"],
+    ["\uFEFF@echo off", "line 1, column 1 (U+FEFF)"],
+  ];
+  for (const [text, want] of ASCII_TESTS) {
+    if (nonAscii(text) !== want) failures.push(`self-test: expected ${want ? want : "plain ASCII"} for: ${JSON.stringify(text)} (got ${nonAscii(text) || "plain ASCII"})`);
+  }
   for (const rel of files) {
-    fs.readFileSync(path.join(APP, rel), "utf8")
-      .split(/\r?\n/)
-      .forEach((line, i) => {
-        if (isCradle(line)) failures.push(`${rel}:${i + 1}: PowerShell is given a download-and-run command line, which Defender blocks. Download to a file, then run it with -File.`);
-      });
+    const text = fs.readFileSync(path.join(APP, rel), "utf8");
+    text.split(/\r?\n/).forEach((line, i) => {
+      if (isCradle(line)) failures.push(`${rel}:${i + 1}: PowerShell is given a download-and-run command line, which Defender blocks. Download to a file, then run it with -File.`);
+    });
+    const reader = CODE_PAGE_READERS.find(([re]) => re.test(rel))?.[1];
+    const hit = reader ? nonAscii(text) : "";
+    if (hit) failures.push(`${rel}: not plain ASCII at ${hit}: ${reader}. Write it in plain ASCII (- for a dash, ' and " for quotes, no byte order mark).`);
   }
 
   // The Mac scripts: every scripts/install/*.sh and the .command file at the top.
