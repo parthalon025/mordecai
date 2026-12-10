@@ -1,7 +1,7 @@
-// The Manager Seam (ADR 0016): the host's dialogs Interface, its contract, and its console Adapter.
+// The Manager Seam (ADR 0016): the host's dialogs Interface, its contract, and its console and winforms Adapters.
 //
 // dialogs(dialog) returns an answer: one function. Every Adapter satisfies the same contract, and tests/tools/dialogs.test.mjs
-// holds them to it: console (here), scripted (tests/installer/scripted-dialogs.mjs, for tests), and later winforms and osascript.
+// holds them to it: console and winforms (here), scripted (tests/installer/scripted-dialogs.mjs, for tests), and later osascript.
 // - A dialog: { id, text, buttons, caution?, field?: { default? }, options? }. The id is stable: tests answer by it. buttons are
 //   one or two labels, the main one first; a dialog offers Cancel by listing CANCEL second. A question has a text field, with
 //   an optional default, or options to choose from, the first the default; never both, and nothing but Cancel beside its main
@@ -20,8 +20,11 @@
 //   applies to the answer.
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import process from "node:process";
 import tty from "node:tty";
+import { fileURLToPath } from "node:url";
 
 // ---- The answer every Adapter gives ----
 
@@ -177,5 +180,87 @@ export function consoleDialogs() {
     process.stdout.write(CONSOLE[kind].prompt(dialog));
     const line = readLine();
     return line === null ? NO_WINDOW : CONSOLE[kind].answer(dialog, line);
+  };
+}
+
+// ---- The winforms Adapter: each dialog in a small window, shown by the WinForms helper ----
+
+// The helper (show-dialog.ps1, beside this file): a small PowerShell script that shows one dialog and writes what the Manager
+// did. It holds no flow (tests/lint/installer.mjs holds it to that); the answer is made here.
+const HELPER = fileURLToPath(new URL("./show-dialog.ps1", import.meta.url));
+// The pop-ups' window title, today's: the installer harness finds the pop-ups by it.
+const TITLE = "Mordecai setup";
+// How the helper starts: PowerShell by its bare name, found through PATH as the shells find it, so the installer harness's
+// execution-policy and blocked-PowerShell stand-ins are in its way. The helper runs as a script file (-File), as the shells run
+// one, never as a command's text; non-interactive, so a policy that would ask a question refuses instead.
+const POWERSHELL = "powershell.exe";
+const START = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", HELPER];
+
+/**
+ * Shows one dialog through the helper, in one PowerShell start: the answer, or null when the helper gave none, because it
+ * couldn't start (an execution policy that allows only signed scripts refuses it) or what it wrote is no answer to the dialog.
+ * Text goes in and comes out as UTF-8 files in a folder of their own, removed after the dialog.
+ */
+function throughHelper(exec, dialog) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-dialog-"));
+  try {
+    const asked = path.join(folder, "dialog.json");
+    const answered = path.join(folder, "answer.json");
+    const { text, buttons, caution, field, options } = dialog;
+    const shown = { title: TITLE, text, buttons, caution: caution === true, field: field ? { default: field.default ?? "" } : null, options: options ?? null };
+    fs.writeFileSync(asked, JSON.stringify(shown));
+    exec({ program: POWERSHELL, args: [...START, asked, answered], mode: "quiet" });
+    return answerIn(answered, dialog);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The answer in the helper's answer file, or null when it holds none. The file is { button, text, option }: button the label
+ * of the button pressed, or null when the window was closed with none (its close box), which is its last button, as Enter
+ * alone is on the console: Cancel, the other answer of a yes or no, or a pause's only button. Or { noWindow: true }. A
+ * button, an option or a text the dialog doesn't have is no answer: never read as a default.
+ */
+function answerIn(file, dialog) {
+  let said;
+  try {
+    said = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return null;
+  }
+  if (typeof said !== "object" || said === null) return null;
+  if (said.noWindow === true) return NO_WINDOW;
+  if (!Object.hasOwn(said, "button")) return null;
+  const button = said.button ?? dialog.buttons.at(-1);
+  if (!dialog.buttons.includes(button)) return null;
+  if (button === CANCEL) return pressed(dialog, button);
+  switch (dialogKind(dialog)) {
+    case "text":
+      return typeof said.text === "string" ? pressed(dialog, button, said.text) : null;
+    case "choice":
+      return dialog.options.includes(said.option) ? pressed(dialog, button, said.option) : null;
+    default:
+      return pressed(dialog, button);
+  }
+}
+
+/**
+ * The winforms dialogs Adapter, given the host's exec: each dialog in a small window, shown by the helper in a PowerShell start
+ * of its own, through exec, so the calls recorded include each dialog's start. When the helper gives no answer, that dialog and
+ * every later one go to the console Adapter, for the rest of the run, and PowerShell is not started again: so a computer whose
+ * policy refuses the helper still finishes in the black window. The no-window failure is the helper's answer when it started
+ * but no window could be shown, or the console's after the fallback.
+ */
+export function winformsDialogs(exec) {
+  let onConsole = null;
+  return (dialog) => {
+    checkDialog(dialog);
+    if (!onConsole) {
+      const answer = throughHelper(exec, dialog);
+      if (answer) return answer;
+      onConsole = consoleDialogs();
+    }
+    return onConsole(dialog);
   };
 }

@@ -43,6 +43,10 @@
 // The line a stop adds after "Microsoft said:" (setup-check.mjs error-line, errorLine) is proven on fixtures of what the
 // setup tool prints on its error stream (one of them the refusal the contract snapshot recorded from the real tool), and so
 // are the command's exit codes.
+// Every installer PowerShell script (*.ps1) is plain ASCII: Windows PowerShell 5.1 misreads other characters in a file
+// without a byte-order mark. The winforms dialogs Adapter's helper (scripts/install/setup/show-dialog.ps1) holds no flow: it
+// shows the dialog its dialog file describes and writes the answer file, and nothing else. No line of it starts a program,
+// reaches the network, or writes a file, a setting or the clipboard, its answer file aside.
 // Ninth rule: the installers' contract with Microsoft's setup tool. Each installer calls the tool only through its helper
 // (Invoke-Ms, ms(...) and ms.read(...), ms_call and ms_read), every argument written out at the call: a literal word, or a
 // value in one piece (a variable in double quotes in PowerShell and bash, a string variable or a template in JavaScript),
@@ -979,6 +983,59 @@ function lint() {
     }
   }
 
+  // ---- PowerShell scripts are plain ASCII, and the WinForms helper holds no flow ----
+
+  // The line numbers (from 1) of a text's lines that hold a character outside plain ASCII.
+  const nonAsciiLines = (text) => text.split(/\r?\n/).flatMap((line, i) => (/[\u0080-\uffff]/.test(line) ? [i + 1] : []));
+  // What a line of PowerShell does beyond showing a dialog and writing its answer. The helper's one write is its answer file:
+  // WriteAllText to $Out.
+  const BEYOND_A_DIALOG = [
+    ["starts a program", /(^|[\s;({|])&\s*\S|\b(Start-Process|saps|Invoke-Item|Invoke-Expression|iex|Invoke-Command|cmd|powershell|node|git|npm|winget|msiexec|schtasks|explorer)(\.exe)?\b|::Start\s*\(/i],
+    ["reaches the network", /\b(WebClient|WebRequest|HttpClient|Invoke-WebRequest|iwr|Invoke-RestMethod|irm|curl|wget|Sockets|DownloadString|DownloadFile)\b/i],
+    ["writes a file or a setting", /\b(Set-Content|Add-Content|Out-File|Tee-Object|New-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|Set-ItemProperty|New-ItemProperty|WriteAllBytes|WriteAllLines|AppendAllText|Registry|HKCU|HKLM|Register-ScheduledTask)\b|WriteAllText\s*\(\s*(?!\$Out\b)/i],
+    ["uses the clipboard", /\bClipboard\b/i],
+  ];
+  const beyondADialog = (text) =>
+    text.split(/\r?\n/).flatMap((line, i) => (/^\s*#/.test(line) ? [] : BEYOND_A_DIALOG.filter(([, re]) => re.test(line)).map(([what]) => `${i + 1}: ${what}`)));
+  {
+    const proof = (what, got, want) => { if (got !== want) failures.push(`self-test: ${what}: expected ${want} problem(s), got ${got}`); };
+    proof("an ASCII line", nonAsciiLines("$x = 'Zoe'").length, 0);
+    proof("an accented letter", nonAsciiLines("$x = 'Zoë'").length, 1);
+    proof("a byte-order mark", nonAsciiLines("\uFEFF$x = 1").length, 1);
+    for (const [line, want] of [
+      ["[IO.File]::WriteAllText($Out, ($answer | ConvertTo-Json -Compress), $utf8)", 0],
+      ["$d = [IO.File]::ReadAllText($In, $utf8) | ConvertFrom-Json", 0],
+      ["$form.StartPosition = 'CenterScreen'", 0],
+      ["Add-Type -AssemblyName System.Windows.Forms, System.Drawing", 0],
+      ["try { $result = $form.ShowDialog() } catch { Write-Answer @{ noWindow = $true }; exit 0 }", 0],
+      ["# it never runs Start-Process or cmd.exe, and never touches the Clipboard", 0],
+      ["Start-Process $link", 1],
+      ["& cmd.exe /c start $link", 1],
+      ["[Diagnostics.Process]::Start($link)", 1],
+      ["Invoke-WebRequest -Uri $u -OutFile $f", 1],
+      ["Set-Content -Path $settings -Value $answer", 1],
+      ["[IO.File]::WriteAllText($Settings, $answer)", 1],
+      ["Set-ItemProperty -Path HKCU:\\Software\\x -Name y -Value 1", 1],
+      ["[System.Windows.Forms.Clipboard]::SetText($link)", 1],
+    ]) {
+      proof(`the helper rule on: ${line}`, beyondADialog(line).length, want);
+    }
+  }
+  for (const rel of files.filter((f) => /\.ps1$/i.test(f))) {
+    for (const n of nonAsciiLines(fs.readFileSync(path.join(APP, rel), "utf8"))) {
+      failures.push(`${rel}:${n}: a character outside plain ASCII, which Windows PowerShell 5.1 misreads in a file without a byte-order mark. Write the line in ASCII.`);
+    }
+  }
+  {
+    const rel = path.join("scripts", "install", "setup", "show-dialog.ps1");
+    if (!files.includes(rel)) failures.push(`${rel}: the winforms dialogs Adapter's helper is missing (scripts/install/setup/dialogs.mjs starts it).`);
+    else {
+      for (const problem of beyondADialog(fs.readFileSync(path.join(APP, rel), "utf8"))) {
+        failures.push(`${rel}:${problem}. The helper holds no flow: it shows the dialog its dialog file describes and writes its answer file, nothing else. The flow belongs in the setup Module.`);
+      }
+    }
+  }
+
   // ---- Ninth rule: every call to Microsoft's setup tool goes through its helper, written out, and fits the contract ----
 
   // The extraction (msCallsIn, above), proven on made-up installer text: the command paths it reads, and how many problems.
@@ -1156,7 +1213,8 @@ function lint() {
     proof("a start as pwsh", unrecordedStarts("pwsh -NoProfile -File x.ps1").length, 1);
     proof("a path named in a cmd comment", unrecordedStarts("rem C:\\Windows\\powershell.exe is not used").length, 0);
     proof("a path named in a script comment", unrecordedStarts("// C:\\Windows\\powershell.exe is not used").length, 0);
-    for (const rel of ["Install-Mordecai.cmd", "Get-Mordecai.cmd", "Uninstall-Mordecai.cmd", "scripts/install/install-windows.cmd", "scripts/install/install-windows.mjs"]) {
+    // Every installer file: the shells, and the setup Module's own, the winforms dialogs Adapter and its helper among them.
+    for (const rel of files) {
       for (const l of unrecordedStarts(fs.readFileSync(path.join(APP, rel), "utf8"))) {
         failures.push(`${rel}: starts PowerShell by a path or as pwsh (${l.trim().slice(0, 100)}); it must name the bare 'powershell.exe', the only start the installer harness's recording PowerShell sees.`);
       }

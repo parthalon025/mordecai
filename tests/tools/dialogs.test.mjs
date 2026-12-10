@@ -7,6 +7,11 @@
 // failure. Each kind of question's prompt is checked against a copy of today's prompts (scripts/install/install-windows.mjs on
 // main at 318d9ef), and the Windows installer harness's console answers (tests/installer/scenarios.ps1) still fit it. The real
 // console read (no pipe) is the owner's Windows hand run.
+// The winforms Adapter (scripts/install/setup/dialogs.mjs) gets the same cases, composed with a recording exec (the routing
+// Adapter) whose answer to each PowerShell start plays the helper: the exact start (PowerShell by its bare name, the helper
+// with -File), one start per dialog, the UTF-8 dialog and answer files with accented text both ways, a window closed with no
+// button, an answer file that is no answer, and the one console fallback when the helper can't start, with the real console
+// Adapter reading the pipe. The helper's real pop-ups are the installer harness's (#190).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -156,6 +161,99 @@ function consoleRun(dialogs, typed) {
     answers = `(no answers: exit ${run.status}) ${run.stderr}`;
   }
   return { printed: run.stdout, answers };
+}
+
+// ---- The winforms Adapter, in a Node process of its own, composed with a recording exec that plays the helper ----
+
+// The helper, where the Adapter must start it from: beside the Adapter, in the app folder's scripts/install/setup.
+const HELPER = path.join(APP, "scripts", "install", "setup", "show-dialog.ps1");
+// Each dialog is one start of PowerShell by its bare name, found through PATH as the shells find it (so the installer harness's
+// execution-policy and blocked-PowerShell stand-ins are in its way), running the helper with -File, as Install-Mordecai.cmd runs
+// a script, and non-interactive, so a policy that would ask a question refuses instead. Then the dialog file, then the answer file.
+const HELPER_START = { program: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", HELPER] };
+
+/**
+ * What the helper writes in its answer file when the Manager does `does` at the dialog it read (`sent`, the dialog file's
+ * content), as show-dialog.ps1 does: the field starts out holding its default and the first option is chosen, so a press with
+ * nothing typed or chosen writes those. `does` is what the scripted Adapter's script takes, or { closed: true } for the window
+ * closed with no button pressed (its close box).
+ */
+function helperWrites(sent, does) {
+  if (does.noWindow) return { noWindow: true };
+  const answer = { button: does.closed ? null : does.button };
+  if (sent.field) answer.text = does.text ?? sent.field.default;
+  if (sent.options) answer.option = does.option ?? sent.options[0];
+  return answer;
+}
+
+/**
+ * The recording exec's answer to each PowerShell start: it plays the helper, as helper[k] says for the k-th start. What the
+ * Manager does there (helperWrites), a text written as the answer file as it is, or "fails": the helper can't start, so
+ * PowerShell writes nothing and is not ok (an execution policy refusing it). Each start's files are pushed onto starts.
+ */
+function playHelper(helper, starts) {
+  return (command) => {
+    const [asked, answered] = command.args.slice(-2);
+    const bytes = fs.readFileSync(asked);
+    starts.push({ asked, answered, bytes });
+    const does = helper[starts.length - 1];
+    if (does === undefined || does === "fails") return { ok: false };
+    fs.writeFileSync(answered, typeof does === "string" ? does : JSON.stringify(helperWrites(JSON.parse(bytes.toString("utf8")), does)));
+    return { ok: true };
+  };
+}
+
+// The process composes the winforms Adapter with the routing exec Adapter (tests/installer/routing-exec.mjs), which records
+// every call and answers each PowerShell start as playHelper does (its text copied in). The Adapter's fallback is the real console
+// Adapter, so what the Manager types goes through a pipe on its standard input, as for the console cases: a case that never
+// falls back types nothing, and one that falls back when it shouldn't reads the end of the input (the no-window failure)
+// instead of waiting on this suite's own console. It prints what the console Adapter prints, and reports on its error stream
+// the answers (what a dialog threw, as { threw }), the calls, and each start's dialog file and whether its files were left.
+const ROUTING = pathToFileURL(path.join(APP, "tests", "installer", "routing-exec.mjs")).href;
+const WINFORMS_RUN = [
+  'import fs from "node:fs";',
+  'import os from "node:os";',
+  'import path from "node:path";',
+  `import { winformsDialogs } from ${JSON.stringify(DIALOGS)};`,
+  `import { routingExec } from ${JSON.stringify(ROUTING)};`,
+  String(helperWrites),
+  String(playHelper),
+  "const plan = JSON.parse(process.env.MORDECAI_WINFORMS_CASE);",
+  'const root = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-winforms-"));',
+  "const starts = [];",
+  "try {",
+  "  const exec = routingExec({ root, answer: playHelper(plan.helper, starts) });",
+  "  const ask = winformsDialogs(exec);",
+  "  const answers = plan.dialogs.map((dialog) => {",
+  "    try {",
+  "      return ask(dialog);",
+  "    } catch (error) {",
+  "      return { threw: error.message };",
+  "    }",
+  "  });",
+  '  const files = starts.map((s) => ({ asked: s.asked, answered: s.answered, bytes: s.bytes.toString("base64"), left: fs.existsSync(s.asked) || fs.existsSync(s.answered) }));',
+  "  process.stderr.write(JSON.stringify({ answers, calls: exec.calls(), starts: files }));",
+  "} finally {",
+  "  fs.rmSync(root, { recursive: true, force: true });",
+  "}",
+].join("\n");
+
+/**
+ * Shows the dialogs on the winforms Adapter, the helper played as helper says, with typed as standard input. Returns what it
+ * printed, the answers, the calls, and each PowerShell start's files: the dialog file's bytes and whether they were left.
+ */
+function winformsRun(dialogs, helper, typed = "") {
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", WINFORMS_RUN], {
+    input: typed,
+    env: { ...process.env, MORDECAI_WINFORMS_CASE: JSON.stringify({ dialogs, helper }) },
+    encoding: "utf8",
+  });
+  try {
+    const { answers, calls, starts } = JSON.parse(run.stderr);
+    return { printed: run.stdout, answers, calls, starts: starts.map((s) => ({ ...s, bytes: Buffer.from(s.bytes, "base64") })) };
+  } catch {
+    return { printed: run.stdout, answers: `(no answers: exit ${run.status}) ${run.stderr}`, calls: [], starts: [] };
+  }
 }
 
 // ---- One contract, both Adapters ----
@@ -397,6 +495,8 @@ const HARNESS_QUESTIONS = [
     check(`scripted: a dialog with ${what} is refused, naming it`, scripted instanceof Error && scripted.message.includes(`"${dialog.id}"`), String(scripted));
     const typed = consoleRun([dialog], "\n");
     check(`console: a dialog with ${what} is refused, naming it`, typeof typed.answers === "string" && typed.answers.includes(`"${dialog.id}"`), show(typed));
+    const winforms = winformsRun([dialog], []);
+    check(`winforms: a dialog with ${what} is refused, naming it, and PowerShell is never started`, winforms.answers[0]?.threw?.includes(`"${dialog.id}"`) && winforms.calls.length === 0, show(winforms));
   }
   // A dialog with no id has no name to give: the refusal says so.
   const noId = { text: "Go on?", buttons: ["OK"] };
@@ -405,6 +505,8 @@ const HARNESS_QUESTIONS = [
   check("scripted: a dialog with no id is refused, saying it has none", scripted?.message === said, String(scripted));
   const typed = consoleRun([noId], "\n");
   check("console: a dialog with no id is refused, saying it has none", typeof typed.answers === "string" && typed.answers.includes(said), show(typed));
+  const winforms = winformsRun([noId], []);
+  check("winforms: a dialog with no id is refused, saying it has none", winforms.answers[0]?.threw === said && winforms.calls.length === 0, show(winforms));
 }
 
 // ---- The console Adapter reads only its own line ----
@@ -446,6 +548,112 @@ const HARNESS_QUESTIONS = [
     encoding: "utf8",
   });
   check("console: with no input at all, the no-window failure", nothing.stderr === JSON.stringify([{ noWindow: true }]), show(nothing.stderr));
+}
+
+// ---- The winforms Adapter: each dialog through the WinForms helper, started through the host's exec ----
+
+{
+  // Text with accented letters both ways: in the dialog's words, buttons, default and options, and in what the Manager types.
+  const NAME = { id: "app-name", text: "Wie soll die App heißen? «Zoë» sieht diesen Namen", buttons: ["Écrire", "Cancel"], field: { default: "Café Zoë" } };
+  const WAY = { id: "which-way", text: "Welcher Weg?\nDer zweite ist länger.", buttons: ["Gehen", "Cancel"], options: ["Über die Brücke", "Durch den Wald"] };
+  const typed = "Zoë's Ñandú café 😀";
+  const run = winformsRun([NAME, WAY, SIGN_IN], [{ button: "Écrire", text: typed }, { button: "Gehen", option: "Durch den Wald" }, { button: "OK" }]);
+  check("winforms: one PowerShell start per dialog, and nothing else started", run.calls.length === 3, show(run.calls));
+  run.calls.forEach((call, i) => {
+    const want = { program: HELPER_START.program, args: [...HELPER_START.args, run.starts[i]?.asked, run.starts[i]?.answered], cwd: null, mode: "quiet", env: {}, input: null };
+    const got = { program: call.program, args: call.args, cwd: call.cwd, mode: call.mode, env: call.env, input: call.input };
+    check(`winforms: dialog ${i + 1} starts PowerShell by its bare name, running the helper with its dialog file and answer file`, same(got, want), show(got));
+  });
+  check("winforms: each dialog has a dialog file and an answer file of its own", new Set(run.starts.flatMap((s) => [s.asked, s.answered])).size === 6, show(run.starts));
+  check("winforms: no dialog's files are left behind", run.starts.every((s) => !s.left), show(run.starts.map((s) => s.left)));
+
+  // The dialog file: UTF-8 without a byte-order mark, the accented letters as themselves, holding all the helper shows.
+  const [nameFile, wayFile] = run.starts.map((s) => s.bytes);
+  const utf8 = (bytes) => Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes) && !(bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf);
+  check("winforms: the dialog file is UTF-8 without a byte-order mark", nameFile !== undefined && utf8(nameFile) && utf8(wayFile), show([nameFile?.subarray(0, 3), wayFile?.subarray(0, 3)]));
+  check("winforms: the accented letters go into the dialog file as UTF-8, not escaped", ["heißen", "«Zoë»", "Écrire", "Café Zoë"].every((word) => nameFile?.includes(Buffer.from(word, "utf8"))), String(nameFile));
+  const sentName = { title: "Mordecai setup", text: NAME.text, buttons: NAME.buttons, caution: false, field: { default: "Café Zoë" }, options: null };
+  const sentWay = { title: "Mordecai setup", text: WAY.text, buttons: WAY.buttons, caution: false, field: null, options: WAY.options };
+  check("winforms: the dialog file holds today's window title, the words, the buttons, the tone and the field's default", nameFile !== undefined && same(JSON.parse(nameFile.toString("utf8")), sentName), String(nameFile));
+  check("winforms: the dialog file holds the options", wayFile !== undefined && same(JSON.parse(wayFile.toString("utf8")), sentWay), String(wayFile));
+
+  // The answer file: what the Manager typed or chose comes back exactly, accented letters and all.
+  const want = [{ button: "Écrire", text: typed }, { button: "Gehen", option: "Durch den Wald" }, { button: "OK" }];
+  check("winforms: the answer file's accented text comes back exactly, as typed", same(run.answers, want), show(run.answers));
+}
+
+// The contract's cases, through the helper: the same dialogs, what the Manager does at each, and the answer every Adapter gives.
+for (const c of CASES) {
+  const { answers } = winformsRun([c.dialog], [c.scripted]);
+  check(`winforms, ${c.name}: the answer`, same(answers, [c.answer]), show(answers));
+}
+
+// A window closed with no button pressed (its close box) is its last button, as Enter alone is on the console: Cancel where the
+// dialog offers it, the other answer of a yes or no without Cancel, and a pause's or a message's only button.
+{
+  const LATER = { id: "newer-version", text: "A newer Mordecai is out. Update now?", buttons: ["Update now", "Later"] };
+  const closed = [
+    ["a text question is Cancel, not its default", APP_NAME, { button: null }],
+    ["a choice is Cancel, not its first option", SHARE, { button: null }],
+    ["a yes or no with Cancel is Cancel", OPEN_NOW, { button: null }],
+    ["a yes or no without Cancel is its other answer", LATER, { button: "Later" }],
+    ["a pause goes on", SIGN_IN, { button: "OK" }],
+    ["a message goes on", SHARE_FAILED, { button: "OK" }],
+  ];
+  for (const [what, dialog, want] of closed) {
+    const { answers } = winformsRun([dialog], [{ closed: true }]);
+    check(`winforms: closed with no button pressed, ${what}`, same(answers, [want]), show(answers));
+  }
+}
+
+// ---- The winforms Adapter falls back to the console once, for the rest of the run, when the helper can't start ----
+
+// Today's console prompts for the dialogs these cases use, from the contract's cases above.
+const promptOf = (dialog) => CASES.find((c) => c.dialog === dialog && c.prompt !== undefined).prompt;
+const powershellStarts = (calls) => calls.filter((call) => call.program === "powershell.exe").length;
+{
+  // The helper can't start at the first dialog: it and every later one are asked on the console.
+  const run = winformsRun([APP_NAME, OPEN_NOW, SHARE], ["fails"], "Zoë\r\nY\r\n2\r\n");
+  const want = [{ button: "OK", text: "Zoë" }, { button: "Open Mordecai" }, { button: "OK", option: SHARE.options[1] }];
+  check("winforms: the helper can't start, so that dialog and every later one are answered on the console", same(run.answers, want), show(run.answers));
+  check("winforms: and each is asked with today's console prompt", run.printed === promptOf(APP_NAME) + promptOf(OPEN_NOW) + promptOf(SHARE), show(run.printed));
+  check("winforms: and no further PowerShell start is tried", run.calls.length === 1 && powershellStarts(run.calls) === 1, show(run.calls));
+}
+{
+  // The helper answers the first dialog and can't start at the second: from the second on, the console.
+  const run = winformsRun([SIGN_IN, APP_NAME, OPEN_NOW], [{ button: "OK" }, "fails"], "Ana\r\n\r\n");
+  const want = [{ button: "OK" }, { button: "OK", text: "Ana" }, { button: null }];
+  check("winforms: a later failed start moves that dialog and the rest to the console", same(run.answers, want), show(run.answers));
+  check("winforms: the dialog the helper showed is not asked again on the console", run.printed === promptOf(APP_NAME) + promptOf(OPEN_NOW), show(run.printed));
+  check("winforms: two PowerShell starts, the second the failed one, then none", run.calls.length === 2 && powershellStarts(run.calls) === 2, show(run.calls));
+}
+{
+  // After the fallback, no one to answer on the console is the no-window failure, never Cancel.
+  const run = winformsRun([OPEN_NOW], ["fails"], "");
+  check("winforms: after the fallback, a console with nothing to read is the no-window failure", same(run.answers, [{ noWindow: true }]), show(run.answers));
+}
+{
+  // An answer file that is no answer to the dialog is never read as one (no default, no first option, no crash): the helper
+  // didn't do its work, so that dialog and the rest go to the console, as when it can't start.
+  const notAnswers = [
+    ["text that isn't JSON", APP_NAME, "OK Zoë", "Zoë\r\n", { button: "OK", text: "Zoë" }],
+    ["no answer at all (null)", APP_NAME, "null", "Zoë\r\n", { button: "OK", text: "Zoë" }],
+    ["a button the dialog doesn't offer", OPEN_NOW, '{"button":"Start"}', "Y\r\n", { button: "Open Mordecai" }],
+    ["a text question's main button with no text", APP_NAME, '{"button":"OK"}', "Zoë\r\n", { button: "OK", text: "Zoë" }],
+    ["a text that isn't text", APP_NAME, '{"button":"OK","text":5}', "Zoë\r\n", { button: "OK", text: "Zoë" }],
+    ["an option the dialog doesn't offer", SHARE, '{"button":"OK","option":"Everyone"}', "3\r\n", { button: "OK", option: SHARE.options[2] }],
+    ["a choice's main button with no option", SHARE, '{"button":"OK"}', "3\r\n", { button: "OK", option: SHARE.options[2] }],
+  ];
+  for (const [what, dialog, written, typed, want] of notAnswers) {
+    const run = winformsRun([dialog, SIGN_IN], [written, { button: "OK" }], `${typed}\r\n`);
+    check(`winforms: an answer file with ${what} sends that dialog and the rest to the console`, same(run.answers, [want, { button: "OK" }]) && run.printed.endsWith(promptOf(SIGN_IN)), show(run));
+    check(`winforms: an answer file with ${what}: no further PowerShell start`, powershellStarts(run.calls) === 1, show(run.calls));
+  }
+}
+{
+  // An answer file that starts with a byte-order mark (PowerShell's own UTF-8 writers add one) reads the same.
+  const { answers } = winformsRun([APP_NAME], ['\uFEFF{"button":"OK","text":"Zoë"}']);
+  check("winforms: an answer file with a byte-order mark is read as UTF-8 all the same", same(answers, [{ button: "OK", text: "Zoë" }]), show(answers));
 }
 
 console.log(`dialogs contract (${process.platform}): ${passed} checks passed, ${bad} failed`);
