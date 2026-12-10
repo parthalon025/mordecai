@@ -37,7 +37,8 @@ export function loop(): Step[] {
             text: circleShortNames().length
               ? `Recognize ${listOf(circleShortNames())}${perf ? `, and bring all ${countWord(circles.length)} circles of impact to ${perf.name}` : ""}.`
               : `Recognize impact in all ${countWord(circles.length)} circles of impact${perf ? `, and bring it to ${perf.name}` : ""}.`,
-            to: "/people",
+            // The sheet's last section: the circles, Performance conversation prep and the {adventureLog}.
+            to: "/people#crawler-connect",
             link: "{Crawler:many}",
           },
         ]
@@ -54,7 +55,8 @@ const LOOP_START: Step[] = [
         ? `Leadership proficiencies: which of the ${countWord(PRACTICES.length)} leadership practices each {crawler}'s strengths carry, no title needed.`
         : `Leadership principles: which of the ${countWord(COMPANY_MODEL.principles.length)} leadership principles each {crawler}'s strengths carry, no title needed.`;
     },
-    to: "/people",
+    // A Crawler's sheet at its Lead section (lib/deep-link lands there), as the jump bar and This week write it.
+    to: "/people#crawler-lead",
     link: "{Crawler:many}",
   },
 ];
@@ -66,7 +68,7 @@ const LOOP_GROW: Step[] = [
     get text() {
       return `A path for what they want next, a ${campaignName()} in three floors, and {quest:a} with check-ins.`;
     },
-    to: "/people",
+    to: "/people#crawler-grow",
     link: "{Crawler:many}",
   },
   {
@@ -195,11 +197,11 @@ const terms = (): Term[] => [
   { term: "{BossRoom}", means: "A common work situation the {party} reads, votes on and talks through.", where: "{Encounters}, {BossRoom:many}" },
   { term: "{Loadout}", means: "One {crawler}'s vote in {bossRoom:a}: the three strengths it calls on most, #1, #2 and #3.", where: "{Encounters}, {BossRoom:many}" },
   { term: "{Bestiary}", means: "What the {party}'s work calls on, built from {BossRoom} votes over time.", where: "{Encounters}, {BossRoom:many}; {Party}" },
-  { term: "Gap map", means: "Each strength placed as Covered, Critical gap, Untapped or Low priority, by how often the work calls on it and how many {crawler:many} have it in their Top 5.", where: "{Encounters}, {BossRoom:many}" },
+  { term: "Gap map", means: "Each strength placed as Covered, Critical gap, Untapped or Low priority, by how often the work calls on it and how many {crawler:many} have it in their {top5}.", where: "{Encounters}, {BossRoom:many}" },
   { term: "{Matchup}", means: "Private evidence for who could lead, support or stretch into a kind of work. Never a score.", where: "After {bossRoom:a}'s reveal" },
   { term: "{ApproachRound}", means: "Each {crawler} picks the approach most and least like them; the room's choice can drive {raid:a}.", where: "{BossRoom} sessions" },
   { term: "Reference", means: "A second view to compare the room with: a panel or Gestalt's approved draft (Judgment), or other {party:many} (Consensus). Not a correct answer.", where: "The reveal" },
-  { term: "{Raid}", means: "{BossRoom:a} played as a wargame: action, the scenario's reaction, the {party}'s counteraction, a merge and an after-action review.", where: "{Encounters}, {BossRoom:many}" },
+  { term: "{Raid}", means: "{BossRoom:a} played as a wargame: action, the scenario's reaction, the {party}'s counteraction, a merge and an after-action review.", where: "{Encounters} · {Raid:many} tab, and {BossRoom:many}" },
   { term: "Red Cell", means: "A planned option where someone plays the opposition and writes reactions live. Coming in a later release.", where: "Not yet in the app" },
   { term: "Presenting mode", means: "Hides every private section while you share your screen.", where: "Top bar" },
   { term: "Developed cover", means: "{Crawler:many} who completed {quest:a} leading with a strength. Shown beside natural supply; it never changes a gap zone.", where: "Gap map" },

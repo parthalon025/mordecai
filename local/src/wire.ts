@@ -39,7 +39,7 @@ export type WireCode =
   /** The account fence: the call carried an account counter older than the program's (section 18). */
   | "accountChanged";
 
-/** What the app reads from a failed result: `status` and `message` (src/lib/drive.ts, src/lib/directory.ts). */
+/** What the app reads from a failed result: `status` and `message` (src/lib/files-cmr.ts, src/lib/directory.ts). */
 export interface WireError {
   status: number;
   code?: WireCode;

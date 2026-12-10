@@ -1,7 +1,6 @@
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { RemovalBody } from "@/components/strengths/removal-dialog";
-import { useDirectoryResolution } from "@/hooks/use-directory";
-import { useRemoval } from "@/hooks/use-removal";
+import { useCrawlerRemoval } from "@/hooks/use-removal";
 import { removalWords } from "@/lib/close-out";
 import { removeConfirm } from "@/lib/crawler-sheet";
 import type { Person } from "@/lib/roster";
@@ -10,12 +9,12 @@ import type { Person } from "@/lib/roster";
 
 function RemoveBody({ person, onClose, onRemoved }: { person: Person; onClose: () => void; onRemoved: () => void }) {
   const { smallPrint, ...heading } = removeConfirm(person);
-  // Boss Room votes carry a sign-in address, so the lookup answers first: a vote of theirs is never mistaken for someone else's.
-  // Without one (the lookup failed, found no one or found several) Remove still runs, and the dialog says their answers stay.
-  const lookup = useDirectoryResolution(person.name);
-  const mail = !lookup.isPending && lookup.data?.status === "found" ? lookup.data.person.mail : "";
-  const removal = useRemoval({ names: [person.name], mails: mail ? [mail] : [] }, !lookup.isPending);
-  return <RemovalBody heading={heading} words={removalWords(person.name, { mailKnown: !!mail })} removal={removal} smallPrint={smallPrint} onClose={onClose} onDone={onRemoved} />;
+  // Boss Room votes carry a sign-in address, so who leaves is known first: a linked Crawler's stored address at once, otherwise a lookup
+  // that finds exactly them. Without one (not linked, and the lookup failed, found no one, several or a near-miss) Remove still runs, and
+  // the dialog says their answers stay.
+  const removal = useCrawlerRemoval(person);
+  const mailKnown = (removal.who?.mails?.length ?? 0) > 0;
+  return <RemovalBody heading={heading} words={removalWords(person.name, { mailKnown })} removal={removal} smallPrint={smallPrint} onClose={onClose} onDone={onRemoved} />;
 }
 
 /** The Remove dialog for one Crawler. Its counts are read from the files each time it opens. */

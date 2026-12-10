@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useGuildChanges, useSharedGuilds } from "@/hooks/use-guilds";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { guildNameTaken } from "@/lib/guilds";
 import { firstName, type Person } from "@/lib/roster";
 import { fill } from "@/lib/skin";
@@ -29,7 +29,7 @@ export function PersonGuilds({ person }: { person: Person }) {
     e.preventDefault();
     if (!newName.trim() || taken) return;
     create.mutate(
-      { name: newName.trim(), members: [person.name], today: todayIso() },
+      { name: newName.trim(), members: [person.name], today: localToday() },
       {
         onSuccess: () => {
           toast.success(fill("{Guild} formed"), { description: `${newName.trim()} · with ${person.name}` });

@@ -27,6 +27,7 @@ Mechanical rules are checks, not standards: wording (`tests/wording`), types, li
 ## Installers
 - `install-windows.ps1` and `install-windows.mjs` leave the same app behind, so a change to one lands in both: its steps, and the icons and settings files it writes. `install-mac.sh` follows where the step exists on Mac. (The 1.13.1 Defender bug was half this drift: the `.mjs` wrote a working Update icon, the `.ps1` a blocked one.)
 - The installers' default setup tool is pinned to an exact version, is the code-generating partner of the SDK in `package.json`, and is the version `package.json`'s devDependencies list (the installer lint checks all three). A rename of Microsoft's SDK goes in `SDK_RENAMES` in `scripts/install/setup-check.mjs`, so copies connected under the earlier name convert on update.
+- Every call to Microsoft's setup tool goes through the installer's helper (`Invoke-Ms`, `ms(...)`, `ms_call`) with each argument written out, and fits `scripts/install/cli/contract.json`, the snapshot `scripts/ms-contract.mjs` makes from the pinned tool (the installer lint's ninth rule). A pin change remakes it with the lock: run the maker, or commit the CI contract job's artifact.
 - Company computers install from a feed that serves a version only once it is 7 days old. CI's "Company npm feed has every locked package" job is red while `package-lock.json` locks a younger one; it clears itself once they age, so re-run it after the date it prints rather than wave it through (1.13.2 was that lock).
 
 ## Design vocabulary
@@ -45,7 +46,7 @@ Use these terms exactly. Never use the words in "Don't say". A file or folder na
 | **Locality** | What maintainers get from depth: changes, bugs and verification stay in one place, so one fix covers every caller. | — |
 
 ### In this repo
-- The Drive module (`src/lib/drive.ts`) sits at the storage seam; the connector adapter runs in the app, the in-memory adapter in tests.
+- The Drive module (`src/lib/drive.ts`) sits above the Files seam (spec #94): it holds a Files Adapter (the Interface in `src/lib/wire-shapes.ts`) and runs the read-modify-write loop. The Microsoft 365 route's Adapter (`src/lib/files-cmr.ts`) takes its connector calls as a record: the generated clients in the app, the memory drive in tests.
 - Prefer deep modules tested at their interface (`tests/gen`) over checks through the browser (`tests/e2e`).
 - When a report from a sub-agent uses a "Don't say" word, translate it before passing it on.
 
@@ -58,7 +59,7 @@ Classify the candidate's dependencies first. The category decides how the deepen
 1. **In-process.** Pure computation, in-memory state, no I/O. Always deepenable: merge the modules and test through the new interface directly. No adapter needed. *Here:* `raid-tree`, `party-stats`, `boss-session-view`, `thinking-map`.
 2. **Local-substitutable.** The dependency has a local test stand-in (an in-memory filesystem, an embedded database). Deepenable if the stand-in exists. Test the deepened module with the stand-in running in the suite. The seam is internal; no port at the module's external interface.
 3. **Remote but owned.** Your own modules on the far side of a network (other deployed modules you own). Define a port at the seam. The deep module owns the logic; the transport is injected as an adapter. Tests use an in-memory adapter; production uses an HTTP, gRPC or queue adapter. Recommendation shape: *"Define a port at the seam, implement a production adapter and an in-memory adapter, so the logic sits in one deep module even though it's deployed across a network."*
-4. **True external.** Third-party modules you don't control. The deepened module takes the dependency as an injected port; tests provide a fake adapter. *Here:* the Microsoft 365 connectors. The Drive module (`src/lib/drive.ts`) is the port for OneDrive files: the connector adapter in the app, the in-memory adapter in `tests/gen`. The vote source (`src/lib/vote-source.ts`) follows the same shape: one interface over Forms, Excel and a SharePoint list, with the connector calls as a port (`VoteConnectors`) and a fake adapter in `tests/gen`.
+4. **True external.** Third-party modules you don't control. The deepened module takes the dependency as an injected port; tests provide a fake adapter. *Here:* the Microsoft 365 connectors. OneDrive and SharePoint files sit behind the Files Interface (`src/lib/wire-shapes.ts`): the CMR Files Adapter (`src/lib/files-cmr.ts`) takes the connector calls as an injected record (the generated clients in the app, the memory drive in `tests/gen`), and the Files contract (`tests/gen/lib/files-contract.ts`) runs the same cases on every Adapter. The vote source (`src/lib/vote-source.ts`) follows the same shape: one interface over Forms, Excel and a SharePoint list, with the connector calls as a port (`VoteConnectors`) and a fake adapter in `tests/gen`.
 
 ### Seam discipline
 - **One adapter means a hypothetical seam; two adapters means a real one.** Don't introduce a port unless at least two adapters are justified (usually production + test). A single-adapter seam is just indirection.

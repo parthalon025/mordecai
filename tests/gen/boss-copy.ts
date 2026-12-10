@@ -1,13 +1,15 @@
 // Boss Rooms copy, loot, the session state machine and the rulebook.
 // Runs under every Skin.
 import { BOSS_LINES, pickLine } from "@/lib/boss-voice";
-import { parseBossLoot } from "@/lib/boss-loot";
+import { readLoot } from "@/lib/loot-reader";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { glossary } from "@/lib/handbook-content";
 import { RELEASES, APP_VERSION, compareVersions } from "@/lib/versions";
+import { fill } from "@/lib/skin";
 import { DATA_FILES, ENCOUNTER_TABS, FEATURES, TACTICS_TABS } from "@/lib/features";
 import { newSession, goTo, revealNow, startCounter, chooseApproach, startMerge, windowFor, revealFor } from "@/lib/boss-session";
 import { STARTER_ROOMS } from "@/lib/boss-content";
+import { EXAMPLE_RAID_TITLE } from "@/lib/raid-store";
 import { discussionPrompts } from "@/components/boss/reveal";
 import { reveal } from "@/lib/boss-engine";
 import { bossWeekItems, bossMoves, calledUponLines, guidingImpact } from "@/lib/boss-integrations";
@@ -90,6 +92,138 @@ const v1132 = RELEASES.find((r) => r.version === "1.13.2")!;
 ok(v1132.name === "The installer works on work computers again" && RELEASES[RELEASES.indexOf(v1132) + 1] === v1131, `release 1.13.2 follows 1.13.1 (got ${v1132.name})`);
 ok(v1132.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Install on work computers /handbook", `1.13.2 items (got ${v1132.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(!v1132.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.2 wording");
+// Released history doesn't change: 1.13.2 as it shipped, its name, summary and its one item's title, text and link as tagged
+// ({product} is filled by the Skin in use, as the note is).
+ok(
+  v1132.name === "The installer works on work computers again" &&
+    v1132.summary === "On work computers that get their downloads from the company's own package source, the installer no longer stops at \"Building the app\"." &&
+    v1132.items.length === 1 &&
+    v1132.items[0]!.title === "Install on work computers" &&
+    v1132.items[0]!.text === fill("Many work computers download the parts an app is built from through the company's own package source, which holds new versions back for about a week. {product} 1.13.1 needed parts too new for it, so the installer stopped at \"Building the app\" and wrongly blamed the internet connection. It now uses parts those sources have and says in plain words when one holds a part back. Running the installer again after it stopped finishes the first install, with the question of who else can open {product}, and a copy set up before keeps its connections when it updates. Setup now asks you to sign in when you are signed out, and the Update icon finds your copy when your Windows user name has accents. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.") &&
+    v1132.items[0]!.to === "/handbook",
+  "1.13.2 as shipped: name, summary and its item's title, text and link",
+);
+// 1.13.3: Copilot Studio is optional, and setup says what stopped it. Its first note must say what happens to a copy that has the
+// connection already, since the installers keep it; its second names the three things a Manager meets: the save that stops,
+// the setup tool's reason, and the fixed list of parts.
+const v1133 = RELEASES.find((r) => r.version === "1.13.3")!;
+ok(RELEASES[RELEASES.indexOf(v1133) + 1] === v1132, `release 1.13.3 follows 1.13.2 (got ${RELEASES[RELEASES.indexOf(v1133) + 1]?.version})`);
+ok(v1133.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Gestalt is optional /handbook; Setup says what stopped it /handbook", `1.13.3 items (got ${v1133.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/already has the connection keeps it/.test(v1133.items[0]!.text) && /unless your organization has its own Gestalt/.test(v1133.summary), "1.13.3 says who gets Copilot Studio and that an existing connection stays");
+ok(/put the agent in gestalt\.config\.json in the app folder and update again/.test(v1133.items[0]!.text), "1.13.3 tells a copy that pointed Ask Gestalt at its own agent by editing the app where to put it now");
+ok(/last connector/.test(v1133.summary) && /an app platform your IT hasn't turned on/.test(v1133.items[1]!.text), "1.13.3 names the connector, not the step, and no jargon");
+ok(/says what stopped it/.test(v1133.summary), "1.13.3's summary covers the stop messages as well as Gestalt");
+ok(
+  /Couldn't save your copy/.test(v1133.items[1]!.text) && /what the tool said/.test(v1133.items[1]!.text) && /fixed list of versions/.test(v1133.items[1]!.text),
+  "1.13.3's second item: the save that stops, what the setup tool said, the fixed list of parts",
+);
+ok(!v1133.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.3 wording");
+// 1.14.0: Crawlers picked in Entra ID and linked to who they are (#81), This week without the Manager and with a busy
+// Crawler in one row (#67), Party insights from three Profiles (#72), deep links that land (#68), Duel prep on the private
+// notes (#70), names in full (#74), every page named on wide screens (#73), wrapping tabs (#69) and local days (#71).
+const v1140 = RELEASES.find((r) => r.version === "1.14.0")!;
+ok(
+  v1140.name === bySkin({ dungeon: "Names from Entra ID, and a This week about your party", plain: "Names from Entra ID, and a This week about your org" }) && RELEASES[RELEASES.indexOf(v1140) + 1] === v1133,
+  `release 1.14.0 follows 1.13.3 (got ${v1140.name})`,
+);
+ok(
+  v1140.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    bySkin({
+      dungeon:
+        "Names come from Entra ID /; Every crawler found the same way /people; This week leaves you out and gathers a busy crawler into one row /; Party insights wait for three profiles /; Links open at their section /; Duel prep (1:1) opens on your private notes /people; Names and sentences in full /; Every page named on wide screens /handbook; Tactics and Encounters tabs wrap on phones /tactics; Party read and the anchor room count from your own day /encounters?tab=boss",
+      plain:
+        "Names come from Entra ID /; Every person found the same way /people; This week leaves you out and gathers a busy person into one row /; Org insights wait for three profiles /; Links open at their section /; 1:1 prep opens on your private notes /people; Names and sentences in full /; Every page named on wide screens /handbook; Tactics and Group exercises tabs wrap on phones /tactics; Session totals and the anchor scenario count from your own day /encounters?tab=boss",
+    }),
+  `1.14.0 items (got ${v1140.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(!v1140.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.0 wording");
+// 1.14.1: setup no longer stops at sign-in on a computer set up for automated builds or deployment pipelines. The note says where
+// that happens in a Manager's words (never the variable's name), that a stopped first install finishes when run again, and tells
+// whoever set up the app to get the one-file installer again, as 1.13.2 and 1.13.3 did.
+const v1141 = RELEASES.find((r) => r.version === "1.14.1")!;
+ok(RELEASES[RELEASES.indexOf(v1141) + 1] === v1140, `release 1.14.1 follows 1.14.0 (got ${RELEASES[RELEASES.indexOf(v1141) + 1]?.version})`);
+ok(v1141.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Sign in on any computer /handbook", `1.14.1 items (got ${v1141.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/automated builds or deployment pipelines/.test(v1141.summary) && /no longer stops at sign-in/.test(v1141.summary), "1.14.1's summary says where setup stopped, in plain words");
+ok(/running it again finishes the install/.test(v1141.items[0]!.text) && /download the one-file installer again from the install guide/.test(v1141.items[0]!.text), "1.14.1 says a stopped install finishes when run again, and to get the installer again");
+ok(!v1141.items.some((i) => /\bteams?\b|Microsoft|\bCI\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|\bCI\b/i.test(v1141.name + v1141.summary), "1.14.1 wording");
+// 1.14.3: photos for people who share a name (#89). The note must say who is helped (a linked Crawler, a person with no profile yet, the Manager at
+// the top), why (the photo is asked for by their own Entra ID), and what a name with no Entra ID behind it still needs (exactly one person, exactly that name).
+const v1143 = RELEASES.find((r) => r.version === "1.14.3")!;
+ok(v1143.name === "Photos for people who share a name" && RELEASES[RELEASES.indexOf(v1143) + 1] === v1141, `release 1.14.3 follows 1.14.1 (got ${RELEASES[RELEASES.indexOf(v1143) + 1]?.version})`);
+ok(v1143.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Photos for people who share a name /", `1.14.3 items (got ${v1143.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/share a name with someone else in Entra ID/.test(v1143.summary) && /someone else's photo/.test(v1143.summary), "1.14.3's summary says photos now show for people who share a name, and a near-miss no longer shows someone else's");
+ok(/no profile yet/.test(v1143.items[0]!.text) && /in the top bar/.test(v1143.items[0]!.text) && /person's own Entra ID/.test(v1143.items[0]!.text), "1.14.3 names who is helped and why");
+ok(/exactly one person in Entra ID has exactly that name/.test(v1143.items[0]!.text) && /initials/.test(v1143.items[0]!.text), "1.14.3 says what a name with no Entra ID behind it still needs");
+ok(!v1143.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(v1143.name + v1143.summary), "1.14.3 wording");
+// 1.14.4 (#97 items 1 to 3): the Party's Loot card no longer counts good boxes for rooms as left out, and the newest boxes for
+// rooms show in a long file. The note says what the Manager sees (the count, more than 200 boxes, the file's layout) and that
+// {product} shows the newest 300 (it never trims Gestalt's file), and takes the Skin's words for the Party, the box and the Raid.
+// It sits directly above 1.14.3 (#89). No 1.14.2 was published: 1.14.5 (#53, #66 and #80, PR #146) sits above this entry.
+const v1144 = RELEASES.find((r) => r.version === "1.14.4")!;
+ok(RELEASES[RELEASES.indexOf(v1144) + 1] === v1143, `release 1.14.4 follows 1.14.3 (got ${RELEASES[RELEASES.indexOf(v1144) + 1]?.version})`);
+ok(v1144.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Loot boxes for your rooms read right /encounters?tab=boss#boss-library", plain: "Gestalt's suggestions for your rooms read right /encounters?tab=boss#boss-library" }), `1.14.4 items (got ${v1144.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/no longer counted as left out/.test(v1144.summary) && /newest ones show/.test(v1144.summary), "1.14.4's summary says the left-out count and the newest boxes");
+ok(/more than 200/.test(v1144.items[0]!.text) && /still counted as left out/.test(v1144.items[0]!.text), "1.14.4 names the 200 that cut boxes and what is still counted");
+ok(new RegExp(bySkin({ dungeon: "newest 300 loot boxes in all", plain: "newest 300 Gestalt's suggestions in all" })).test(v1144.items[0]!.text) && !/file keeps/.test(v1144.items[0]!.text), "1.14.4 says the app shows the newest 300 in the Skin's word, and never that the file keeps them");
+ok(new RegExp(bySkin({ dungeon: "Raid inject lists", plain: "Wargame inject lists" })).test(v1144.items[0]!.text), "1.14.4 names the inject lists in the Skin's word for the Raid");
+ok(bySkin({ dungeon: true, plain: !/\bbox/i.test(`${v1144.name} ${v1144.summary} ${v1144.items[0]!.title} ${v1144.items[0]!.text}`) }), "1.14.4 shows no box under the Plain Skin");
+ok(!v1144.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(v1144.name + v1144.summary), "1.14.4 wording");
+// 1.15.0: a Raids tab on Encounters, and the example Raid added ready to run in one click (#77). It sits above 1.14.4; a 1.14
+// patch that merges later may come between them, so the check is "above", not "directly above".
+const v1150 = RELEASES.find((r) => r.version === "1.15.0");
+ok(
+  v1150?.name === bySkin({ dungeon: "A Raids tab, with an example Raid to run", plain: "A Wargames tab, with an example wargame to run" }) && RELEASES.indexOf(v1150) < RELEASES.indexOf(v1144),
+  `release 1.15.0 sits above 1.14.4 (got ${v1150?.name}, at ${RELEASES.indexOf(v1150!)})`,
+);
+ok(
+  v1150?.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    bySkin({ dungeon: "Raids tab /encounters?tab=raids; The example Raid /encounters?tab=raids", plain: "Wargames tab /encounters?tab=raids; The example wargame /encounters?tab=raids" }),
+  `1.15.0 items lead to the Raids tab (got ${v1150?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(!!v1150 && /one click/i.test(v1150.items[1]!.text) && /never adds a second/.test(v1150.items[1]!.text) && /check and lock it in the Room library/.test(v1150.items[1]!.text), "1.15.0 says the example takes one click, never adds a second copy, and when to check and lock it");
+// The note names the example by the title the app reads from its copy (raid-example.json), so a retitle shows here.
+ok(!!v1150 && v1150.items[1]!.text.includes(`"${EXAMPLE_RAID_TITLE}"`), `1.15.0 names the example by its title, "${EXAMPLE_RAID_TITLE}"`);
+ok(!!v1150 && !v1150.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.15.0 wording");
+// 1.14.5: a Raid decision point with no "Most like me" answers lets the Manager choose (#66), and Remove replaces a leaver's
+// name with "[person]" in why lines other Crawlers wrote (#80, ADR 0018).
+const v1145 = RELEASES.find((r) => r.version === "1.14.5")!;
+ok(RELEASES[RELEASES.indexOf(v1145) + 1] === v1144, `release 1.14.5 follows 1.14.4 (got ${RELEASES[RELEASES.indexOf(v1145) + 1]?.version})`);
+ok(
+  v1145.items.map((i) => `${i.title} ${i.to}`).join("; ") === 'Choose when nobody answers "Most like me" /encounters?tab=boss; Remove takes their name out of why lines others wrote /people',
+  `1.14.5 items (got ${v1145.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(
+  /you choose the option yourself, from all four/.test(v1145.items[0]!.text) && /the only way on was to delete the/.test(v1145.items[0]!.text) &&
+    v1145.items[0]!.text.includes(bySkin({ dungeon: "opens the Merge", plain: "opens the shared sequel" })),
+  `1.14.5's first item: you choose from all four, what the choice plays, and that delete was the only way on (got ${v1145.items[0]!.text})`,
+);
+ok(!/\bleader/i.test(v1145.name + v1145.summary + v1145.items[0]!.text), "1.14.5 never calls the Manager the leader");
+ok(
+  v1145.items[1]!.text.includes('"[person]" in place of their name') &&
+    bySkin({ dungeon: /a why line another crawler wrote that names them keeps its words/, plain: /a why line another person wrote that names them keeps its words/ }).test(v1145.items[1]!.text),
+  `1.14.5's second item: other Crawlers' why lines keep their words with "[person]" (got ${v1145.items[1]!.text})`,
+);
+ok(!v1145.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.5 wording");
+// 1.15.1 (#148, #97 item 5): Remove finds a leaver's name anywhere in a Loot box's words, not only in who it is about (ADR 0013). The
+// note says what stayed before (a box for the whole Party or a room that named them in its words), what goes now, that Clear leftovers
+// does the same, and that a first name a Crawler who stays also has is not enough.
+const v1151 = RELEASES.find((r) => r.version === "1.15.1")!;
+ok(!!v1151 && RELEASES[RELEASES.indexOf(v1151) + 1] === v1150, `release 1.15.1 follows 1.15.0 (got ${RELEASES[RELEASES.indexOf(v1151) + 1]?.version})`);
+ok(v1151?.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Remove deletes loot boxes that name them in their words /people", plain: "Remove deletes Gestalt's suggestions that name them in their words /people" }), `1.15.1 items (got ${v1151?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/for the whole/.test(v1151?.items[0]?.text ?? "") && /or for a room/.test(v1151?.items[0]?.text ?? "") && /Clear leftovers does the same/.test(v1151?.items[0]?.text ?? ""), "1.15.1 says what stayed before and that Clear leftovers does the same");
+ok(/first name that another \w+ who stays also has is not enough; the full name is/.test(v1151?.items[0]?.text ?? ""), "1.15.1 says a shared first name is not enough");
+ok(!(v1151?.items ?? []).some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test((v1151?.name ?? "") + (v1151?.summary ?? "")), "1.15.1 wording");
+// 1.15.2 (#97 item 4): a room draft from Gestalt is claimed when its room is saved, not when it is opened. The note says what was lost
+// before (Cancel, another room, leaving the page), that a failed save leaves both, that a claim that failed after the save is finished
+// by opening the box again with no second copy, and that the editor shows the room opened last.
+const v1152 = RELEASES.find((r) => r.version === "1.15.2")!;
+ok(!!v1152 && RELEASES[RELEASES.indexOf(v1152) + 1] === v1151, `release 1.15.2 follows 1.15.1 (got ${RELEASES[RELEASES.indexOf(v1152) + 1]?.version})`);
+ok(v1152?.items.map((i) => `${i.title} ${i.to}`).join("; ") === "A room draft is claimed when you save the room /encounters?tab=boss", `1.15.2 items (got ${v1152?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/Cancel/.test(v1152?.items[0]?.text ?? "") && /without opening a second copy/.test(v1152?.items[0]?.text ?? "") && /whichever room you opened last/.test(v1152?.items[0]?.text ?? ""), "1.15.2 says what was lost, the second copy and the editor's room");
+ok(v1152?.name === bySkin({ dungeon: "A room draft stays in loot boxes until you save the room", plain: "A room draft stays in Gestalt's suggestions until you save the room" }), `1.15.2 name in each Skin's words (got ${v1152?.name})`);
+ok(!(v1152?.items ?? []).some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test((v1152?.name ?? "") + (v1152?.summary ?? "")), "1.15.2 wording");
+// Plain's word for a loot box is a possessive ("Gestalt's suggestion"): no article or possessive goes in front of it.
+ok(!/(\bthe|\ba|'s) Gestalt's/.test(v1152?.items[0]?.text ?? ""), `1.15.2 item text reads right in each Skin (got ${v1152?.items[0]?.text})`);
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);
@@ -101,10 +235,22 @@ const bossTerms = bySkin({
   plain: ["Work scenario", "Top-3 vote", "Strengths demand", "Gap map", "Role evidence", "Approach vote", "Reference", "Wargame", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Overload risk"],
 });
 for (const t of bossTerms) ok(glossary().some((g) => g.term === t), `glossary: ${t}`);
+const raidEntry = glossary().find((g) => g.term === bySkin({ dungeon: "Raid", plain: "Wargame" }));
+ok(!!raidEntry?.where.includes(bySkin({ dungeon: "Encounters · Raids tab", plain: "Group exercises · Wargames tab" })), `the handbook's Raid entry names the Raids tab (${raidEntry?.where})`);
 ok(ENCOUNTER_TABS.some((t) => t.id === "boss") && ENCOUNTER_TABS.some((t) => t.id === "meeting") && !TACTICS_TABS.some((t) => t.id === "boss" || t.id === "meeting"), "encounters tabs");
 const encounters = bySkin({ dungeon: "Encounters", plain: "Group exercises" });
 ok(FEATURES.some((f) => f.page === encounters), "features entry");
 const rb = rulebookMarkdown();
+// Encounters names its three tabs, each glossed only where the Skin's word isn't the plain one.
+ok(
+  rb.includes(bySkin({ dungeon: "Party exercises: Boss Rooms (scenario voting), Raids (wargames) and the Battle kit (meetings).", plain: "Org exercises: Work scenarios, Wargames and the Meeting kit." })),
+  "the rulebook's Encounters entry names the three tabs",
+);
+ok(rb.includes(bySkin({ dungeon: "\n- Raids (wargames): Every Raid", plain: "\n- Wargames: Every wargame" })), "the rulebook has a line for the Raids tab");
+ok(rb.includes(bySkin({ dungeon: "\n- Battle kit (meetings): Battle (meeting) exercises", plain: "\n- Meeting kit: Meeting exercises" })), "the rulebook's Battle kit line still names the Battle kit");
+ok(!/\bwargames? \(wargames\)/i.test(rb), "the rulebook never reads \"(wargames)\" after the plain word");
+const encountersEntry = rb.slice(rb.indexOf(`### ${encounters} (/encounters)`), rb.indexOf("\n### ", rb.indexOf(`### ${encounters} (/encounters)`) + 1));
+ok(encountersEntry.length > 100 && !/\b(Work scenarios|Meeting kit) \((scenario voting|meetings)\)/.test(encountersEntry), "the Encounters entry glosses no tab whose name is already the plain word");
 ok(["mordecai.raid/1", "mordecai.partyread/1", "mordecai.importerrors/1", "Gestalt never opens boss-sessions.json", "How sure are you?", "long term"].every((x) => rb.includes(x)), "1.6.0 rulebook");
 for (const f of ["boss-rooms.json", "boss-sessions.json", "boss-rooms-totals.json"]) ok(rb.includes(f) && DATA_FILES.some((d) => d.name === f), `rulebook file ${f}`);
 ok(DATA_FILES.find((d) => d.name === "boss-sessions.json")?.gestalt === "never", "sessions never for Gestalt");
@@ -127,8 +273,10 @@ const raw = { boxes: [
   { id: "b6", kind: "duel", room: "r1" },
   "junk",
 ] };
-const parsed = parseBossLoot(raw, ["Priya Shah"], "2026-10-27");
+const read = readLoot(raw, [{ name: "Priya Shah", themes: [], dominantDomains: [], consentDate: "" }], "2026-10-27");
+const parsed = read.boss;
 ok(parsed.length === 3, `parsed boss loot ${parsed.map((p) => p.id)}`);
+ok(read.skipped === 4 && read.boxes.length === 0, `the entries that fail their checks are counted, the good ones are not: ${read.skipped}`);
 const d = parsed.find((p) => p.id === "b1")!;
 ok(d.draft!.happening.length <= 1200 && d.draft!.category === "customer-escalation" && d.draft!.pressures.join() === "time", "draft capped and cleaned");
 ok(parsed.find((p) => p.id === "b2")!.reference!.points.Woo === 2, "reference points 3/2/1");

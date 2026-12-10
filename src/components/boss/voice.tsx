@@ -2,14 +2,14 @@ import { useFun } from "@/lib/fun";
 import { pickLine, type BossMoment } from "@/lib/boss-voice";
 import type { Reveal } from "@/lib/boss-engine";
 import type { Session, SessionStatus } from "@/lib/boss-types";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { labelWord } from "@/lib/skin";
 
 /** The announcer's voice for sessions while the extras switch is on; quiet otherwise. */
 export function useSystemVoice() {
   const say = (m: BossMoment, seed: string) => {
     const fun = useFun.getState();
-    if (fun.enabled) fun.quip(pickLine(m, `${seed}|${todayIso()}`), labelWord("theSystem"));
+    if (fun.enabled) fun.quip(pickLine(m, `${seed}|${localToday()}`), labelWord("theSystem"));
   };
   return {
     step: (status: SessionStatus, s: Session) => {

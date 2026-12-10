@@ -2,7 +2,7 @@
 // Pins scripts/check-npm-feed.mjs, CI's "Company npm feed has every locked package" job, offline: a fake fetch plays
 // the feed and npmjs. A lock with a version the feed doesn't serve yet stops every company computer's install with
 // E404 (1.13.2), so each way the check could pass wrongly is a case here.
-import { checkFeed, lockedTarballs, report, availableOn } from "../../scripts/check-npm-feed.mjs";
+import { checkFeed, lockedTarballs, report, availableOn, LOCKS, tarballsOf } from "../../scripts/check-npm-feed.mjs";
 
 const FEED = "https://feed.example/npm/";
 const NOW = Date.parse("2026-12-09T12:00:00Z");
@@ -131,6 +131,25 @@ const ALL_THERE = (url) => (url.includes("/vite/") ? 302 : 200);
   check("skipped entries are never fetched", r.ok && fake.calls.length === 1, JSON.stringify(fake.calls));
   const empty = report(await checkFeed({ lock: lockOf([]), feed: FEED, fetchFn: fake.fn, now: NOW, sleep: async () => {} }));
   check("a lock with nothing to check is red, not a silent pass", !empty.ok, empty.text);
+}
+
+// 7. Two locks: the app's and Microsoft's setup tool's (scripts/install/cli), which the installers install with npm ci. A
+// tarball both name is fetched once; a missing one names the lock that holds it; a lock with nothing to check is red.
+{
+  check("by default both locks the installers install from", JSON.stringify(LOCKS) === JSON.stringify(["package-lock.json", "scripts/install/cli/package-lock.json"]));
+  const app = { file: "package-lock.json", lock: lockOf([["vite", "7.3.8"], ["@typescript-eslint/parser", "8.74.0"]]) };
+  const tool = { file: "scripts/install/cli/package-lock.json", lock: lockOf([["vite", "7.3.8"], ["@typescript-eslint/parser", "8.75.0"]]) };
+  const { items } = tarballsOf([app, tool], FEED);
+  const vite = items.find((i) => i.name === "vite");
+  check("a tarball both locks name is listed once, from both", items.length === 3 && vite.from.join() === "package-lock.json,scripts/install/cli/package-lock.json", JSON.stringify(items));
+  const fake = fakeFetch({ feed: (url) => (url.includes("parser-8.75.0") ? 404 : 200) });
+  const result = await checkFeed({ locks: [app, tool], feed: FEED, fetchFn: fake.fn, now: NOW, sleep: async () => {} });
+  const r = report(result);
+  check("fetched once each", fake.calls.filter((c) => c.url.startsWith(FEED)).length === 3, JSON.stringify(fake.calls));
+  check("the header names both locks", /^3 locked packages \(package-lock\.json, scripts\/install\/cli\/package-lock\.json\) checked/.test(r.text), r.text);
+  check("a package only the setup tool's lock names: red, naming that lock", !r.ok && /MISSING @typescript-eslint\/parser@8\.75\.0 \(the feed answered 404\), locked in scripts\/install\/cli\/package-lock\.json:/.test(r.text), r.text);
+  const blank = report(await checkFeed({ locks: [app, { file: "scripts/install/cli/package-lock.json", lock: lockOf([]) }], feed: FEED, fetchFn: fakeFetch({ feed: ALL_THERE }).fn, now: NOW, sleep: async () => {} }));
+  check("a second lock with nothing to check is red, by name", !blank.ok && /::error::scripts\/install\/cli\/package-lock\.json names no package from npmjs/.test(blank.text), blank.text);
 }
 
 process.exit(bad ? 1 : 0);

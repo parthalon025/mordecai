@@ -23,6 +23,7 @@ import { principlesInWords } from "@/lib/practices";
 import { activeSkin, fillAll, isPlainWord, word } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
 import { countWord, listOf, capitalize } from "@/lib/text";
+import { daysBetween } from "@/lib/day";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
 const everyPrinciple = () => principlesInWords("or", "one of");
@@ -45,6 +46,183 @@ export interface Release {
 
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
+  {
+    version: "1.15.2",
+    date: "2026-12-10",
+    name: "A room draft stays in {lootBox:many} until you save the room",
+    summary: "Opening a room draft from Gestalt no longer claims it: the {lootBox} leaves the list when you save the room, not before.",
+    items: [
+      {
+        title: "A room draft is claimed when you save the room",
+        text: "Before, \"Open in the editor\" marked a room draft claimed at once, so pressing Cancel, opening another room or leaving the page lost the draft. Now the draft stays in the list until you save the room, and a save that fails leaves both the room and the draft as they were. If the room saves but the claim doesn't, {product} says so, and \"Open in the editor\" on the draft claims it without opening a second copy. The editor also shows whichever room you opened last, so Edit or Duplicate on a room while a draft is open now shows that room.",
+        to: "/encounters?tab=boss",
+      },
+    ],
+  },
+  {
+    version: "1.15.1",
+    date: "2026-12-10",
+    name: "Remove finds their name anywhere in {lootBox:many}",
+    summary: "When you remove {crawler:a}, {product} now deletes every {lootBox} that names them anywhere in its words, not only the ones about them.",
+    items: [
+      {
+        title: "Remove deletes {lootBox:many} that name them in their words",
+        text: "Before, Remove took out only the {lootBox:many} marked as about {crawler:a}. A {lootBox} for the whole {party}, or for a room, that named them in its title or its text stayed in the file Gestalt reads. Now Remove counts and deletes every {lootBox} whose words name them, whatever field Gestalt put the words in, and Clear leftovers does the same for someone who left earlier. A first name that another {crawler} who stays also has is not enough; the full name is. The rest of the file stays as it was.",
+        to: "/people",
+      },
+    ],
+  },
+  {
+    version: "1.15.0",
+    date: "2026-12-10",
+    name: "A {Raid:many} tab, with an example {raid} to run",
+    summary: "{Encounters} has a {Raid:many} tab that lists your {raid:many} and sets up a session in one click, and the example {raid} arrives ready to run.",
+    items: [
+      {
+        title: "{Raid:many} tab",
+        text: "{Encounters} has a third tab, {Raid:many}, between {BossRoom:many} and the {Battle} kit. It lists the {raid:many} in your library, in the starter pack you chose, with each one's work category, tree state and how many times it has run. It names who will play: the {guild} in view, or the whole {party}. \"Set up the session\" on a row sets up a session with the usual settings for them and opens it. A {raid} that isn't ready yet shows what to fix instead. {Raid:many} stay in {BossRoom:many} too, where you edit them.",
+        to: "/encounters?tab=raids",
+      },
+      {
+        title: "The example {raid}",
+        text: "Until you add it, the {Raid:many} tab offers the example {raid}, \"Outage at a top account\". One click adds it as your own room, checked for names and with its tree locked, so you can run it straight away. Clicking again never adds a second copy, and brings it back if you archived it. If a word in it matches the name of someone in your {party}, it arrives unlocked: check and lock it in the Room library before you run it.",
+        to: "/encounters?tab=raids",
+      },
+    ],
+  },
+  {
+    version: "1.14.5",
+    date: "2026-12-10",
+    name: "You choose when nobody answers, and Remove reaches why lines others wrote",
+    summary: "When nobody answers \"Most like me\" at a {decisionPoint}, you now choose the option and the {raid} moves on, and Remove replaces a leaver's name with \"[person]\" in why lines other {crawler:many} wrote.",
+    items: [
+      {
+        title: "Choose when nobody answers \"Most like me\"",
+        text: "When nobody answers \"Most like me\" at a {decisionPoint} of a {raid}, the shared screen now says so and you choose the option yourself, from all four, lettered as voters saw them. Your choice releases the {reaction}, plays Turn 2 or opens the {merge}, as a choice at a tie does. Before, the only way on was to delete the {session}.",
+        to: "/encounters?tab=boss",
+      },
+      {
+        title: "Remove takes their name out of why lines others wrote",
+        text: "When you remove {crawler:a}, a why line another {crawler} wrote that names them keeps its words, with \"[person]\" in place of their name, in every {bossRoom} {session}. Their name no longer shows in the round robin, in a Private export with why text or in your {thinkingMap}. Remove counts those {session:many} in its \"Their name in the text of\" line before anything goes, and Clear leftovers does the same for someone who left earlier. Reason tags and totals don't change.",
+        to: "/people",
+      },
+    ],
+  },
+  {
+    version: "1.14.4",
+    date: "2026-12-10",
+    name: "{LootBox:many} for your rooms count and show right",
+    summary: "{lootBox:many} for your rooms are no longer counted as left out, and the newest ones show however long Gestalt's file grows.",
+    items: [
+      {
+        title: "{LootBox:many} for your rooms read right",
+        text: "Gestalt's file can hold {lootBox:many} for your {party} and ones for your rooms: room drafts, reference drafts, {Raid} inject lists and room reviews. {product} now reads both the same way. The {party} page no longer says a good {lootBox} for a room was \"left out\", the newest {lootBox:many} for your rooms show when the file holds more than 200, and they show whichever way Gestalt laid the file out. {product} shows the newest 300 {lootBox:many} in all, and a {lootBox} that fails its checks is still counted as left out.",
+        to: "/encounters?tab=boss#boss-library",
+      },
+    ],
+  },
+  {
+    version: "1.14.3",
+    date: "2026-12-10",
+    name: "Photos for people who share a name",
+    summary: "Photos now show for people who share a name with someone else in Entra ID, and a near-miss no longer shows someone else's photo.",
+    items: [
+      {
+        title: "Photos for people who share a name",
+        text: "A {crawler} linked to Entra ID, a person with no profile yet and you in the top bar now show their own photo even when someone else in Entra ID has the same name, because the photo is asked for by the person's own Entra ID and not found by their name. {product} makes fewer lookups when the {party} opens. A name with no Entra ID behind it shows a photo only when exactly one person in Entra ID has exactly that name, so you see initials and never a stranger's face.",
+        to: "/",
+      },
+    ],
+  },
+  {
+    version: "1.14.1",
+    date: "2026-12-10",
+    name: "Setup signs you in on every computer",
+    summary: "On a computer set up for automated builds or deployment pipelines, setup no longer stops at sign-in.",
+    items: [
+      {
+        title: "Sign in on any computer",
+        text: "Some computers are set up for automated builds, and an IT admin may run setup from a deployment pipeline. There, the setup tool asked for a kind of sign-in made for automated builds, which needs codes no person has, so setup stopped at sign-in. Setup now signs you in and asks its questions in the window, as on any other computer, and everything else it does stays the same. If setup stopped at sign-in before, running it again finishes the install. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
+    version: "1.14.0",
+    date: "2026-12-10",
+    name: "Names from Entra ID, and a This week about your {party}",
+    summary: "Every {crawler} is now picked in Entra ID and found by who they are, This week leaves you out and gathers a busy {crawler} into one row, and links open at the part of the page they name.",
+    items: [
+      {
+        title: "Names come from Entra ID",
+        text: "When you add {crawler:a}, you search Entra ID by name or sign-in address and pick the person. Typing a name no longer saves on its own, so a typo, a nickname or a name two colleagues share can't become {crawler:a}. A Gallup report picks its person for you when exactly one person in Entra ID has the report's name; when no one or several people do, it says so and you pick. The walkthrough's \"Add me\" and the missing people on the overview open with the person already picked. When Entra ID can't be reached, {product} says so, and nobody can be added until it can.",
+        to: "/",
+      },
+      {
+        title: "Every {crawler} found the same way",
+        text: "{product} now keeps who each {crawler} is in Entra ID next to their name. Every screen, email, {bossRoom} and Remove finds them by it, not by a new search for their name, so Remove always finds a linked {crawler}'s {bossRoom} answers, even while Entra ID can't be reached. {Crawler:many} you added before are linked the next time you open {product} when exactly one person in Entra ID has their exact name. For anyone else, their page says why and offers \"Pick in Entra ID\". Nobody is renamed or removed.",
+        to: "/people",
+      },
+      {
+        title: "This week leaves you out and gathers a busy {crawler} into one row",
+        text: "Once your own {profile} is in the roster, This week and Lead this week stop asking you to log {duel:a,plain} with yourself, recognize yourself or set yourself {quest:a}, and leave out an {alliance} that names you and {bossRoom} and {lootBox} rows about only you. When one {crawler} has three or more things waiting, they share one row, such as \"3 things for Priya\", with a short list underneath. The row sits with its most urgent item and opens their page. A new {party} of eight now opens to eight rows, one for each person.",
+        to: "/",
+      },
+      {
+        title: "{Party} insights wait for three {profile:many}",
+        text: "{Party} insights need at least three {profile:many} to say anything useful. Until then the section keeps its heading and stage picker and says how many more {profile:many} to add. The same goes for {guild:a}: with one or two people it waits, and with three it shows its insights. While the section waits, it is left out of the overview PDF.",
+        to: "/",
+      },
+      {
+        title: "Links open at their section",
+        text: "A link to one part of a page now opens that part: This week's rows, the {matchup}'s readiness links, a claimed {quest} and What's new's link to the version history open the section, scroll it to just under the top bar (and under the jump bar on a {crawler}'s page) and move keyboard focus to it. The \"{Duel} soon\" row now opens their {duel prep:plain}. The rest of the page doesn't fade.",
+        to: "/",
+      },
+      {
+        title: "{Duel prep:plain} opens on your private notes",
+        text: "{Duel prep:plain} now opens on \"From your private notes\": your follow-ups, what the {quest} was last time, their path, the {readiness} you set and the calendar come first, above the guidance. Each line shows once, so a Lead line that repeats Focus or Ask gives way to the next one. The {readiness} you set stays on your screen only, never in the download or the email, and the email is written in plain words.",
+        to: "/people",
+      },
+      {
+        title: "Names and sentences in full",
+        text: "Names, job titles, {guild} names, headings and detail lines no longer end in \"…\". A long name wraps onto a second line instead, on a phone, a tablet and a wide screen and in Presenting mode, so you can tell two {crawler:many} with similar names apart without hovering. This covers the {quest} log, the \"No profile yet\" list, the Entra ID pickers, the {crawler}'s page heading, the {guild:many} page and strip, This week, the footer and the text each path holds in {raid:a}. On the wide {raid} canvas, where a box keeps its size, hover a box to read all of it.",
+        to: "/",
+      },
+      {
+        title: "Every page named on wide screens",
+        text: "On a wide screen the top bar names every page next to its icon, in your Skin's words. In the {handbook}, the loop's links open the part of a {crawler}'s sheet their step is about: Lead, Grow, and the last section for counting every kind of impact.",
+        to: "/handbook",
+      },
+      {
+        title: "Tactics and {Encounters} tabs wrap on phones",
+        text: "On a phone or a narrow window, the Tactics and {Encounters} tabs wrap onto as many rows as they need, and the page starts below the last row. No tab is covered, and every tab can be tapped.",
+        to: "/tactics",
+      },
+      {
+        title: "{PartyRead} and the {anchorRoom} count from your own day",
+        text: "The {partyRead} panel, the {anchorRoom} and the rerun reminder now count days from your own calendar day, not the day in UTC. Late in the evening, {bossRoom:a} played today no longer reads as played tomorrow, and {anchorRoom:a} comes due on the right day. This week, the Care check and Lead this week also share one set of day limits, so a {crawler} who is due {duel:a,plain} or recognition shows up in all three on the same day.",
+        to: "/encounters?tab=boss",
+      },
+    ],
+  },
+  {
+    version: "1.13.3",
+    date: "2026-12-10",
+    name: "Copilot Studio is only for an organization with its own Gestalt",
+    summary: "A new copy no longer connects Copilot Studio unless your organization has its own Gestalt, so setup no longer stops at its last connector, and when setup does stop it says what stopped it.",
+    items: [
+      {
+        title: "Gestalt is optional",
+        text: "A new copy no longer connects Copilot Studio unless your organization has its own Gestalt; a copy that already has the connection keeps it. If your organization pointed Ask Gestalt at its own agent before, put the agent in gestalt.config.json in the app folder and update again (see the install guide). Where Gestalt isn't set up, the top bar says About Gestalt and explains it, and the rest of {product} works as before.",
+        to: "/handbook",
+      },
+      {
+        title: "Setup says what stopped it",
+        text: "When setup can't save your copy, it now stops right there and says \"Couldn't save your copy\", with the first line Git gave, which names the file in the way. When the setup tool fails, the stop adds what the tool said, on one line, so whoever you ask for help can tell a blocked connector from an app platform your IT hasn't turned on. The setup tool and every part it uses now install from a fixed list of versions, so work computers have every part. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
+        to: "/handbook",
+      },
+    ],
+  },
   {
     version: "1.13.2",
     date: "2026-12-09",
@@ -609,8 +787,8 @@ export function pagePathOf(to: string): string {
 /** Navigation paths with features newer than `from`, while the update is fresh. */
 export function newPagePaths(from: string, updatedOn: string, today: string): Set<string> {
   const out = new Set<string>();
-  if (!from || !updatedOn || !/^\d{4}-\d{2}-\d{2}$/.test(updatedOn)) return out;
-  const days = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${updatedOn}T00:00:00Z`)) / 86_400_000;
+  if (!from || !updatedOn) return out;
+  const days = daysBetween(updatedOn, today);
   if (!(days >= 0 && days < NEW_TAG_DAYS)) return out;
   for (const r of releasesSince(from)) for (const i of r.items) out.add(pagePathOf(i.to));
   return out;

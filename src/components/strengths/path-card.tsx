@@ -2,14 +2,13 @@ import { toast } from "sonner";
 import { Lock, Signpost } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useDirectoryPerson } from "@/hooks/use-directory";
+import { useCrawlerPerson } from "@/hooks/use-directory";
 import { useNotes, useNotesChanges, usePlans, useSavePlan } from "@/hooks/use-team-data";
-import { emptyPlan, formatDate, todayIso } from "@/lib/development";
+import { emptyPlan, formatDate } from "@/lib/development";
+import { addDays, daysBetween, localToday } from "@/lib/day";
 import { notesFor } from "@/lib/manager-notes";
-import { PATHS, PATH_NOTE, PATH_REFRESH_DAYS, campaign, campaignName, campaignQuest, isCampaignQuest, pathById, pathMoves, pathName, type PathId } from "@/lib/paths";
-import { daysSince } from "@/lib/playbook";
+import { CAMPAIGN_FIRST_CHECK_IN_DAYS, PATHS, PATH_NOTE, PATH_REFRESH_DAYS, campaign, campaignName, campaignQuest, isCampaignQuest, pathById, pathMoves, pathName, type PathId } from "@/lib/paths";
 import { firstName, type Person } from "@/lib/roster";
-import { addDays } from "@/lib/this-week";
 import { achieve } from "@/lib/fun";
 import { pathHints } from "@/lib/note-signals";
 import { fill } from "@/lib/skin";
@@ -33,11 +32,11 @@ export function PathCard({ person }: { person: Person }) {
   const plans = usePlans();
   const save = useSavePlan();
   const { path: setPath, logQuest } = useNotesChanges();
-  const dir = useDirectoryPerson(person.name);
+  const dir = useCrawlerPerson(person);
   const pn = notesFor(notes.data, person.name);
   const path = pathById(pn.path?.id);
-  const today = todayIso();
-  const stale = !!pn.path && daysSince(pn.path.date, today) >= PATH_REFRESH_DAYS;
+  const today = localToday();
+  const stale = !!pn.path && daysBetween(pn.path.date, today) >= PATH_REFRESH_DAYS;
   const mine = (plans.data ?? []).filter((x) => x.person === person.name);
   const active = mine.find((x) => x.goal.trim() && x.status !== "done");
   const moves = path ? pathMoves(person, path.id, 3) : [];
@@ -51,7 +50,7 @@ export function PathCard({ person }: { person: Person }) {
         ...emptyPlan(person.name),
         ...q,
         email: mine[0]?.email || dir?.mail || "",
-        checkIn: addDays(today, 30),
+        checkIn: addDays(today, CAMPAIGN_FIRST_CHECK_IN_DAYS),
         status: "not-started",
         updatedAt: new Date().toISOString(),
       },
@@ -59,7 +58,7 @@ export function PathCard({ person }: { person: Person }) {
         onSuccess: () => {
           achieve("first-campaign");
           logQuest.mutate({ name: person.name, date: today, text: fill`{Campaign} started: ${q.goal}` });
-          toast.success(fill("{Campaign} saved as their {quest}"), { description: `${person.name} · first check-in in 30 days` });
+          toast.success(fill("{Campaign} saved as their {quest}"), { description: `${person.name} · first check-in in ${CAMPAIGN_FIRST_CHECK_IN_DAYS} days` });
         },
         onError: () => toast.error(SAVE_ERROR),
       },
@@ -187,7 +186,7 @@ export function PathCard({ person }: { person: Person }) {
                 </li>
               ))}
             </ol>
-            {!active && <p className="mt-1 text-xs text-muted-foreground">Agree it with {first} {fill("first: once saved, it's {quest:a} like any other, with a check-in in 30 days.")}</p>}
+            {!active && <p className="mt-1 text-xs text-muted-foreground">Agree it with {first} {fill(`first: once saved, it's {quest:a} like any other, with a check-in in ${CAMPAIGN_FIRST_CHECK_IN_DAYS} days.`)}</p>}
           </div>
         </div>
       )}

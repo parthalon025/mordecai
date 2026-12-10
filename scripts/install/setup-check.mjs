@@ -1,14 +1,23 @@
-// The installers' three checks that read files or JSON, which bash 3.2 on a Mac can't do: whether the setup
-// folder holds the right one of Microsoft's setup tools, whether the generated folder fits package.json, and
-// whether `ms auth status --json` says someone is signed in.
+// The installers' checks that read files, JSON or the setup tool's error output, which bash 3.2 on a Mac can't do: whether
+// the setup folder holds the right one of Microsoft's setup tools, whether the generated folder fits package.json, whether
+// `ms auth status --json` says someone is signed in, whether gestalt.config.json names an agent, and the one line of what
+// the setup tool said when a call failed.
 // install-windows.ps1 and install-mac.sh run it with node; install-windows.mjs imports it. The installer lint
 // (tests/lint/installer.mjs) runs the same functions on the repository and proves them on fixtures.
 //
-//   node scripts/install/setup-check.mjs tool <setup folder> <package spec>
+//   node scripts/install/setup-check.mjs tool <setup folder> <package spec> [<lock folder>]
+//     The lock folder (scripts/install/cli) holds the package.json and package-lock.json that pin the tool and every part
+//     it uses, at versions at least 7 days old, so a company package feed has them all. With it, the setup folder must
+//     hold exactly that tree (npm's own record of what it installed, node_modules/.package-lock.json); a tool already
+//     there that matches stays as it is. Without it (MORDECAI_CLI_PACKAGE names another tool), the spec is installed as is.
 //     0  the setup folder holds that tool
-//     1  it doesn't: install it. A different tool found there has been removed (only its node_modules,
-//        package.json and package-lock.json; the installer's own files beside them stay).
-//     2  a different tool is there and couldn't be removed
+//     1  it doesn't: install it with npm install --prefix <setup folder> <spec>. A different tool found there has been
+//        removed (only its node_modules, package.json and package-lock.json; the installer's own files beside them stay).
+//     2  a different tool is there and couldn't be removed, or the lock couldn't be copied into the setup folder
+//     3  it doesn't, and the lock folder's package.json and package-lock.json are now in the setup folder: install it
+//        with npm ci --prefix <setup folder>. A different tool was removed, as with 1.
+//     4  the lock folder is missing, unreadable, or doesn't pin the tool the spec names (what is wrong is printed): this
+//        copy of Mordecai is incomplete or was changed, so nothing is installed
 //   node scripts/install/setup-check.mjs sdk <app folder>
 //     First converts the generated folder's imports of an SDK Microsoft renamed (SDK_RENAMES) when package.json
 //     lists the new name and not the old one, and says so. An update keeps generated/, so a copy connected by an
@@ -20,6 +29,19 @@
 //     0  signed in, or the text doesn't say (the tool's own exit code decides then)
 //     1  the tool says nobody is signed in. Microsoft's cmr-cli 1.1.0 exits 0 either way and says it in this JSON;
 //        an earlier tool exited 1 when signed out.
+//   node scripts/install/setup-check.mjs gestalt <app folder>
+//     0  gestalt.config.json names the organization's agent (a schema name, the rule in src/lib/gestalt.ts)
+//     1  it doesn't: the file is missing, empty or garbled. Ask Gestalt stays off until it is filled in and the app
+//        is published again, whether or not Copilot Studio is connected.
+//   <what ms printed on its error stream> | node scripts/install/setup-check.mjs error-line
+//     0  the line a stop adds after "Microsoft said:" is printed (errorLine below)
+//     1  the text holds no such line: nothing is printed, and the stop says only its own words
+//   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
+//     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
+//     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
+//     program's. How the Windows installers run every setup tool call that isn't read: a sign-in fallback link or a prompt's
+//     error must not wait for the call to end, and a stop still adds the line the tool said (error-line, above).
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -45,6 +67,8 @@ const NAME = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
 const EXACT = /^\d+\.\d+\.\d+(-[\w.-]+)?(\+[\w.-]+)?$/;
 // The only files the installers put in the setup folder by installing the tool. Never anything else there.
 const TOOL_FILES = ["node_modules", "package.json", "package-lock.json"];
+// The setup tool's lock, as scripts/install/cli ships it and the setup folder gets it.
+const LOCK_FILES = ["package.json", "package-lock.json"];
 
 /**
  * What an npm package spec names: { name, version } for a registry spec (version null unless it is exact:
@@ -101,23 +125,99 @@ const readJson = (file) => {
 };
 const described = (name, version) => (version ? `${name} ${version}` : name);
 
+// The commands a package's package.json "bin" names.
+const binNames = (pkg) => (typeof pkg?.bin === "string" ? [pkg.name.split("/").pop()] : Object.keys(pkg?.bin ?? {}));
+// Where npm links a command in a setup folder: ms.cmd on Windows (what the installers run), ms elsewhere.
+const binLink = (tools, name, platform = process.platform) =>
+  path.join(tools, "node_modules", ".bin", platform === "win32" ? `${name}.cmd` : name);
+
+/**
+ * The parts of an installed tree (npm's record in node_modules/.package-lock.json) that differ from a lock's
+ * packages: a version other than the locked one, a locked part that isn't there (optional ones, built for other
+ * computers, aside) or a part the lock doesn't name. null when there is no record of what npm installed.
+ */
+export function treeDrift(tools, lock) {
+  const installed = readJson(path.join(tools, "node_modules", ".package-lock.json"))?.packages;
+  if (!installed || typeof installed !== "object") return null;
+  const locked = lock?.packages ?? {};
+  const drift = [];
+  for (const [key, entry] of Object.entries(locked)) {
+    if (!key || entry?.link) continue;
+    if (!installed[key]) {
+      if (!entry?.optional) drift.push(key);
+    } else if (installed[key].version !== entry?.version) drift.push(key);
+  }
+  for (const key of Object.keys(installed)) if (key && !(key in locked)) drift.push(key);
+  return drift;
+}
+
 /**
  * What the setup folder holds against the tool wanted: { state: "ok" }, { state: "absent" } or
- * { state: "different", found } (found says what is there instead, in a few words). A tool that can't be told
- * from its spec (want null) is taken as it is.
+ * { state: "different", found } (found says what is there instead, in a few words; drift counts the parts that
+ * differ from the lock when only those do). A tool that can't be told from its spec (want null) is taken as it is.
+ * With a lock (the parsed package-lock.json), the tree npm installed must be the locked one too.
  */
-export function toolState(tools, want) {
+export function toolState(tools, want, lock = null, platform = process.platform) {
   const manifest = readJson(path.join(tools, "package.json"));
   const deps = Object.keys(manifest?.dependencies ?? {});
   if (!manifest && !fs.existsSync(path.join(tools, "node_modules"))) return { state: "absent" };
   if (!want) return { state: "ok" };
   const installed = readJson(path.join(tools, "node_modules", ...want.name.split("/"), "package.json"));
-  if (installed?.name === want.name && (!want.version || installed.version === want.version) && deps.every((d) => d === want.name)) {
-    return { state: "ok" };
+  const linked = binNames(installed).every((b) => fs.existsSync(binLink(tools, b, platform)));
+  if (installed?.name === want.name && (!want.version || installed.version === want.version) && deps.every((d) => d === want.name) && linked) {
+    if (!lock) return { state: "ok" };
+    const drift = treeDrift(tools, lock);
+    if (drift && drift.length === 0) return { state: "ok" };
+    return { state: "different", found: described(installed.name, installed.version), drift: drift ? drift.length : null };
   }
   const found = deps.map((d) => described(d, readJson(path.join(tools, "node_modules", ...d.split("/"), "package.json"))?.version));
   if (!found.length && installed) found.push(described(installed.name, installed.version));
-  return { state: "different", found: found.length ? found.join(", ") : "an unfinished install" };
+  return { state: "different", found: found.length && linked ? found.join(", ") : "an unfinished install" };
+}
+
+/**
+ * The setup tool's lock in `dir` (scripts/install/cli), checked against the tool wanted: { lock } (the parsed
+ * package-lock.json) when package.json asks for exactly that tool, the lock pins it at that version, and every part
+ * the lock names has an exact version, a download address and a checksum; otherwise { problem }, in plain words.
+ */
+export function readToolLock(dir, want) {
+  const parsed = {};
+  for (const f of LOCK_FILES) {
+    const file = path.join(dir, f);
+    if (!fs.existsSync(file)) return { problem: `${file} is missing.` };
+    const json = readJson(file);
+    if (!json || typeof json !== "object" || Array.isArray(json)) return { problem: `${file} isn't readable.` };
+    parsed[f] = json;
+  }
+  const manifestFile = path.join(dir, "package.json");
+  const lockFile = path.join(dir, "package-lock.json");
+  if (!want?.name || !want.version) return { problem: `The setup tool must be pinned to an exact version to install it from ${lockFile}.` };
+  const pin = JSON.stringify({ [want.name]: want.version });
+  if (JSON.stringify(parsed["package.json"].dependencies ?? {}) !== pin) {
+    return { problem: `${manifestFile} doesn't ask for ${described(want.name, want.version)} alone.` };
+  }
+  const lock = parsed["package-lock.json"];
+  const packages = lock.packages;
+  if (!packages || typeof packages !== "object" || JSON.stringify(packages[""]?.dependencies ?? {}) !== pin) {
+    return { problem: `${lockFile} doesn't lock what ${manifestFile} asks for (${described(want.name, want.version)}).` };
+  }
+  const tool = packages[`node_modules/${want.name}`];
+  if (tool?.version !== want.version) {
+    return { problem: `${lockFile} locks ${tool?.version ? described(want.name, tool.version) : `no ${want.name}`}, not ${described(want.name, want.version)}.` };
+  }
+  for (const [key, entry] of Object.entries(packages)) {
+    if (!key || entry?.link || entry?.inBundle) continue;
+    if (!entry?.version || !entry.resolved || !entry.integrity) {
+      return { problem: `${lockFile}: ${key.slice(key.lastIndexOf("node_modules/") + 13)} has no exact version, download address or checksum.` };
+    }
+  }
+  return { lock };
+}
+
+/** Copies the lock folder's package.json and package-lock.json into the setup folder, for npm ci. */
+export function stageToolLock(tools, dir) {
+  fs.mkdirSync(tools, { recursive: true });
+  for (const f of LOCK_FILES) fs.copyFileSync(path.join(dir, f), path.join(tools, f));
 }
 
 /** Removes an installed tool from the setup folder: its node_modules, package.json and package-lock.json only. */
@@ -225,23 +325,43 @@ export function convertSdkImports(appDir, write = writeFileWhole) {
 // ---- Run by the installers ----
 
 /**
- * Gets the setup folder ready for the tool a spec asks for. "ready": it holds it. "install": the installer
- * must install it (a different tool found there was removed, and `say` was told). "stuck": that removal failed.
+ * Gets the setup folder ready for the tool a spec asks for, from the lock in `lockDir` when one is given
+ * (scripts/install/cli). "ready": it holds it (with a lock: the locked tree, which stays as it is). "install": the
+ * installer must install the spec with npm install. "install-locked": the lock's package.json and package-lock.json
+ * are in the setup folder, and the installer must run npm ci there. Either way a different tool found there was
+ * removed first, and `say` was told. "stuck": that removal, or the copy of the lock, failed. "broken": the lock is
+ * missing or doesn't pin the tool the spec names (`say` was told what is wrong); nothing in the setup folder changed.
  */
-export function prepareTool(tools, spec, say = console.log) {
+export function prepareTool(tools, spec, say = console.log, lockDir = null) {
   const want = wantedTool(spec);
-  const now = toolState(tools, want);
-  if (now.state === "ok") return "ready";
-  if (now.state === "different") {
-    say(`The setup folder holds ${now.found}; this version of Mordecai needs ${described(want.name, want.version)}. Replacing it.`);
-    try {
-      clearTool(tools);
-    } catch (error) {
-      say(error instanceof Error ? error.message : String(error));
-      return "stuck";
+  let lock = null;
+  if (lockDir) {
+    const read = readToolLock(lockDir, want);
+    if (read.problem) {
+      say(read.problem);
+      return "broken";
     }
+    lock = read.lock;
   }
-  return "install";
+  const now = toolState(tools, want, lock);
+  if (now.state === "ok") return "ready";
+  try {
+    if (now.state === "different") {
+      const needs = described(want.name, want.version);
+      say(
+        now.drift === undefined
+          ? `The setup folder holds ${now.found}; this version of Mordecai needs ${needs}. Replacing it.`
+          : `The setup folder holds ${now.found} with ${now.drift === null ? "no record of the parts it uses" : `${now.drift} of the parts it uses at versions this version of Mordecai wasn't tested with`}. Installing it again with the tested parts.`,
+      );
+      clearTool(tools);
+    }
+    if (!lock) return "install";
+    stageToolLock(tools, lockDir);
+  } catch (error) {
+    say(error instanceof Error ? error.message : String(error));
+    return "stuck";
+  }
+  return "install-locked";
 }
 
 /**
@@ -284,6 +404,122 @@ export function signedOut(text) {
     });
 }
 
+/**
+ * Does this copy's gestalt.config.json name an agent? The same test as readGestaltSettings in src/lib/gestalt.ts (a schema
+ * name of letters, digits and underscores); tests/lint/installer.mjs runs both on the same cases.
+ */
+export function gestaltNamed(appDir) {
+  try {
+    const schema = JSON.parse(fs.readFileSync(path.join(appDir, "gestalt.config.json"), "utf8"))?.schema;
+    return typeof schema === "string" && /^[A-Za-z0-9_]{1,128}$/.test(schema.trim());
+  } catch {
+    return false;
+  }
+}
+
+// The setup tool's own lines after a failure that are never what it said: the IDs to quote to Microsoft's support.
+const SESSION_LINE = /^(Session ID|Operation ID):/i;
+const RED = new Set([31, 91]);
+const ERROR_LINE_MAX = 300;
+
+// Terminal sequences, built from the escape character (no control characters in a regex literal: the lint's no-control-regex).
+const ESC = String.fromCharCode(27);
+const BEL = String.fromCharCode(7);
+const SEQUENCE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]|${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)?|${ESC}[@-Z\\\\-_]`, "g");
+const COLOUR = new RegExp(`${ESC}\\[([0-9;]*)m`, "g");
+
+/** Text without colour codes or other terminal sequences, its lines as they were. */
+export const withoutColour = (text) => String(text ?? "").replace(SEQUENCE, "");
+
+// Terminal sequences and control characters out; one line of single spaces, at most 300 characters.
+function plainLine(text) {
+  const line = [...withoutColour(text)]
+    .map((ch) => {
+      const code = ch.codePointAt(0);
+      return code < 32 || (code >= 127 && code < 160) ? " " : ch;
+    })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+  return line.length > ERROR_LINE_MAX ? `${line.slice(0, ERROR_LINE_MAX - 3)}...` : line;
+}
+
+// cmd.exe's own refusal when it can't find the tool to run: Windows' words, not the tool's, so never "Microsoft said".
+const CMD_REFUSAL = /is not recognized as an internal or external command|^operable program or batch file\.?$|^The system cannot find the (?:path|file) specified\.?$/i;
+
+const linesOf = (text) =>
+  String(text)
+    .split(/\r\n|\r|\n/)
+    .map(plainLine)
+    .filter(Boolean);
+
+/**
+ * The text split where its foreground colour changes: [{ red, text }]. Microsoft's setup tool prints each part of an error
+ * as its own red print (util.styleText): the message, "Details: <the service's words>", the tails of what a program it ran
+ * printed, then "Session ID: ..." and "Operation ID: ...". A warning before it is yellow.
+ */
+function colouredPrints(text) {
+  const prints = [];
+  let red = false;
+  let coloured = false;
+  let at = 0;
+  const add = (part) => {
+    if (!part) return;
+    const last = prints[prints.length - 1];
+    if (last && last.red === red && last.coloured === coloured) last.text += part;
+    else prints.push({ red, coloured, text: part });
+  };
+  for (const m of String(text).matchAll(COLOUR)) {
+    add(text.slice(at, m.index));
+    at = m.index + m[0].length;
+    const codes = m[1] === "" ? [0] : m[1].split(";").map(Number);
+    for (let i = 0; i < codes.length; i++) {
+      const c = codes[i];
+      if (c === 0 || c === 39) [red, coloured] = [false, false];
+      else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) [red, coloured] = [RED.has(c), true];
+      else if (c === 38) {
+        [red, coloured] = [false, true];
+        i += codes[i + 1] === 5 ? 2 : 4; // 38;5;n or 38;2;r;g;b
+      }
+    }
+  }
+  add(text.slice(at));
+  return prints;
+}
+
+/**
+ * The one line a stop adds after "Microsoft said:", out of what Microsoft's setup tool printed on its error stream (the
+ * installers run it with FORCE_COLOR=1, so its errors stay red when the stream is a file or a pipe). "" when it said
+ * nothing a person can use.
+ *  - The message is the first line of the first red print in the last run of red prints (prints with only blank text
+ *    between them). When the next red print starts with "Details:", its text is added. Tails and session lines (Session
+ *    ID, Operation ID) are never the message: a run of only session lines gives no line.
+ *  - With no red: the first line that starts with "error:" or names an error ("TypeError: ..."), else the last line that
+ *    isn't blank or a session line. cmd.exe's "... is not recognized as an internal or external command, operable program
+ *    or batch file." or "The system cannot find the path specified." (the tool isn't there to start) is Windows' own text and gives no line.
+ */
+export function errorLine(text) {
+  const all = String(text ?? "");
+  const runs = [];
+  let run = null;
+  for (const p of colouredPrints(all)) {
+    if (p.red) {
+      if (!run) runs.push((run = []));
+      run.push(p.text);
+    } else if (p.text.trim()) run = null;
+  }
+  if (runs.length) {
+    const prints = runs[runs.length - 1].map(linesOf).filter((lines) => lines.length);
+    const at = prints.findIndex((lines) => !SESSION_LINE.test(lines[0]));
+    if (at < 0) return "";
+    const details = prints[at + 1];
+    const said = details && /^Details:/i.test(details[0]) ? `${prints[at][0]} ${details.join(" ")}` : prints[at][0];
+    return plainLine(said);
+  }
+  const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
+  return lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
+}
+
 // What was piped in; nothing when there is no input to read.
 function readStdin() {
   try {
@@ -293,12 +529,70 @@ function readStdin() {
   }
 }
 
-function main([command, folder, spec]) {
-  if (command === "tool" && folder && spec) return { ready: 0, install: 1, stuck: 2 }[prepareTool(folder, spec)];
+/**
+ * Runs a program with this process's input and output and returns, through process.exit, its exit code: the program's error
+ * stream is shown on this process's error stream line by line as it comes (colour codes dropped) and written whole to the
+ * errors file. A program that can't start gives the file its error and exit code 1.
+ */
+function teeErrors([file, ...words]) {
+  const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
+  const out = fs.openSync(file, "w");
+  let pending = "";
+  const show = (text) => process.stderr.write(withoutColour(text));
+  const finish = (code) => {
+    if (pending) show(pending);
+    fs.closeSync(out);
+    process.exit(code);
+  };
+  // cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word).
+  const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${line}"`], {
+    stdio: ["inherit", "inherit", "pipe"],
+    windowsVerbatimArguments: true,
+  });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    fs.writeSync(out, chunk);
+    pending += chunk;
+    const cut = pending.lastIndexOf("\n");
+    if (cut >= 0) {
+      show(pending.slice(0, cut + 1));
+      pending = pending.slice(cut + 1);
+    }
+  });
+  child.on("error", (error) => {
+    fs.writeSync(out, `${error.message}\n`);
+    finish(1);
+  });
+  child.on("close", (code) => finish(code ?? 1));
+}
+
+function main([command, folder, spec, lockDir]) {
+  if (command === "tool" && folder && spec) {
+    // An error nothing above expected must never read as 1 (node's own exit code for one), which would install the
+    // tool without its lock.
+    try {
+      return { ready: 0, install: 1, stuck: 2, "install-locked": 3, broken: 4 }[prepareTool(folder, spec, console.log, lockDir || null)];
+    } catch (error) {
+      console.log(error instanceof Error ? error.message : String(error));
+      return 4;
+    }
+  }
   if (command === "sdk" && folder) return { fits: 0, foreign: 1, stuck: 2 }[prepareSdk(folder)];
   if (command === "auth") return signedOut(readStdin()) ? 1 : 0;
-  console.log("Usage: node setup-check.mjs tool <setup folder> <package spec> | sdk <app folder> | auth (reads ms auth status --json)");
+  if (command === "gestalt" && folder) return gestaltNamed(folder) ? 0 : 1;
+  if (command === "error-line") {
+    const line = errorLine(readStdin());
+    if (line) console.log(line);
+    return line ? 0 : 1;
+  }
+  console.log(
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream)",
+  );
   return 2;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main(process.argv.slice(2)));
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === "tee-errors" && rest.length >= 2) teeErrors(rest);
+  else process.exit(main(process.argv.slice(2)));
+}

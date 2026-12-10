@@ -3,8 +3,8 @@
 // Starts tests/local/start-test-server.ts (the real program over the fake Graph and fake tokens, a temp data folder),
 // then: /mordecai/ with no session shows "Open Mordecai from its icon"; the launch URL leads to the sign-in screen;
 // "Sign in" leads to the Party overview, whose Coverage lists the three seeded reports; a deep link renders and still
-// renders after a reload; a proven stop, made as the launcher makes it from the record in the data folder, ends the
-// program, and the open window then says Mordecai stopped, with the app set aside and no navigation. Asserts the Graph log holds GET /v1.0/me and a directReports request, every page request
+// renders after a reload; "About Gestalt" says Gestalt isn't set up (the build-time flag is off); a proven stop, made as the launcher makes it from the record in the data folder, ends the
+// program, and the open window then says Mordecai stopped, with the app set aside and no navigation. Asserts the Graph log holds GET /v1.0/me and a directReports request, the program logged no Copilot Studio call, every page request
 // stayed on the program's origin (or api.github.com, blocked here), and no CSP violation or "Refused to" line.
 // Playwright and Chromium come from tests/e2e/browser.mjs; the page clock is pinned like the harness's. Output (a
 // screenshot on failure) goes to E2E_OUT, default tests/tools/default-out.mjs "e2e-local". No fixed sleeps.
@@ -102,6 +102,13 @@ try {
   await page.getByRole("heading", { level: 1, name: GUILDS }).waitFor({ timeout: WAIT_MS });
   ok(true, "the deep link renders again after a reload");
 
+  // Gestalt, with the build-time flag off (the shipped gestalt.config.json names no agent): the existing "isn't set up" words.
+  await page.getByRole("button", { name: "About Gestalt" }).click();
+  await page.getByRole("heading", { name: "Gestalt isn't set up in your organization" }).waitFor({ timeout: WAIT_MS });
+  ok(true, `"About Gestalt" says Gestalt isn't set up in your organization`);
+  await page.keyboard.press("Escape");
+  await page.getByRole("heading", { name: "Gestalt isn't set up in your organization" }).waitFor({ state: "hidden", timeout: WAIT_MS });
+
   // Stop, as the launcher does it: the key from the record, a proof for this port, then the window is looked at again.
   const record = readRecord(fs.readFileSync(path.join(dir, RECORD_FILE), "utf8"));
   ok(record?.port === port, "the record names the program's port number");
@@ -129,6 +136,8 @@ try {
 const graphLog = fs.readFileSync(path.join(dir, "graph-log.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
 ok(graphLog.some((e) => e.method === "GET" && e.path === "/v1.0/me"), "the Graph log has GET /v1.0/me");
 ok(graphLog.some((e) => e.method === "GET" && /\/directReports$/.test(e.path)), "the Graph log has a directReports request");
+const programOps = fs.readFileSync(path.join(dir, "program.log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.event === "op");
+ok(programOps.length > 0 && !programOps.some((e) => e.op?.startsWith("microsoftcopilotstudio.")), `the program logged the app's operations and no Copilot Studio call (${programOps.length} operations)`);
 ok(outside.length === 0, `every page request went to ${origin} or api.github.com (${outside.slice(0, 3).join(", ")})`);
 ok(violations.length === 0, `zero securitypolicyviolation events (${violations.slice(0, 3).join("; ")})`);
 ok(refused.length === 0, `zero "Refused to" console lines (${refused.slice(0, 2).join("; ")})`);

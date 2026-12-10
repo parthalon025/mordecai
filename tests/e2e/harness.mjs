@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { defaultOut } from "../tools/default-out.mjs";
 import { chromePath, loadCapture, pinClock, resolvePlaywright, TEST_NOW, TEST_TZ } from "./browser.mjs";
 import { loadSkins } from "../wording/skin-registry.mjs";
+import { countCall, countJourney, newCounts } from "./connector-counts.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // The one test clock (tests/e2e/browser.mjs), which fixtures and checks derive dates from.
 export { TEST_NOW, TEST_TZ };
@@ -27,6 +28,11 @@ const capture = await loadCapture();
 export const { SKINS, START_SKIN } = await loadSkins();
 
 const APP = path.resolve(HERE, "../..");
+/**
+ * An organization's own Gestalt, as gestalt.config.json names it. A copy ships with none (the file is empty), so the app starts
+ * as a default install, without the chat; open(query, { gestalt: true }) answers the app's read of that file with this.
+ */
+export const GESTALT_TEST = { schema: "Default_Gestalt_4f2a9c", environmentId: "", copilotUrl: "https://m365.cloud.microsoft/chat/?titleId=T_e2e-gestalt" };
 // The releases, read from src/lib/versions.ts the way the installers read it (the first version: "x.y.z" is the
 // current one), so a new release needs no edit in the e2e. RELEASE_VERSIONS is every release, newest first;
 // NEWEST_FIRST_TO is the page the newest release's first card leads to.
@@ -86,7 +92,7 @@ function person(name, top, dom, seed) {
   const rest = ALL.filter((t) => !top.includes(t)).sort((a, b) => ((a.charCodeAt(1) * seed) % 17) - ((b.charCodeAt(1) * seed) % 17) || a.localeCompare(b));
   return { name, themes: [...top, ...rest].map((t, i) => ({ rank: i + 1, theme: t, domain: TD[t] })), dominantDomains: dom };
 }
-const ROSTER = {
+export const ROSTER = {
   people: [
     person("Avery Brooks", ["Achiever", "Focus", "Discipline", "Responsibility", "Learner", "Arranger", "Relator", "Analytical", "Belief", "Developer"], ["Executing"], 3),
     person("Priya Shah", ["Woo", "Communication", "Activator", "Relator", "Analytical", "Positivity", "Includer", "Strategic", "Command", "Focus"], ["Influencing"], 5),
@@ -96,6 +102,15 @@ const ROSTER = {
   pairingHistory: [{ names: ["Avery Brooks", "Elena Ruiz"], date: testDay(-1) }],
 };
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+// ?namesakes=1: a second person shares a display name with Priya Shah (a Crawler) and with Jordan Park (a person with no profile yet). Each of
+// the four has a different photo, answered for their own Entra ID; Sam Okafor stays photoless. Nothing changes without the switch.
+export const NAMESAKE_PHOTOS = {
+  "u-priya": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4IScHAAK2AQU0pnWqAAAAAElFTkSuQmCC",
+  "u-priya2": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQOyEHAAIMAQUtuDZBAAAAAElFTkSuQmCC",
+  "u-jordan": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQkzsBAAFiAQURG6MhAAAAAElFTkSuQmCC",
+  "u-jordan2": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4cUIOAAQKAa9ALaa4AAAAAElFTkSuQmCC",
+};
+const NAMESAKE_PEOPLE = [["u-priya2", "Priya Shah", "Priya", "Sales Lead", "Sales", "priya.shah.sales@contoso.com"], ["u-jordan2", "Jordan Park", "Jordan", "Recruiter", "People", "jordan.park.people@contoso.com"]];
 const DIR = [
   ["u-avery", "Avery Brooks", "Avery", "Program Manager", "Operations"],
   ["u-priya", "Priya Shah", "Priya", "Customer Success Lead", "Customer Success"],
@@ -123,6 +138,24 @@ const RAID_TREE = {
   room: { title: RAID_EX.room.title, category: "customer-escalation", role: "general", pressures: RAID_EX.room.pressures, happening: RAID_EX.room.scenario, involved: RAID_EX.room.involved, stakes: RAID_EX.room.stakes, success: RAID_EX.room.success, constraints: RAID_EX.room.constraints },
   approaches: RAID_EX.approaches, reactions: RAID_EX.reactions, counteractions: RAID_EX.counteractions, merge: RAID_EX.merge, injects: RAID_EX.contingencyInjects,
 };
+/** The payload of a Gestalt room-draft box that passes the room editor's checks (60-120 words ending on a "would" question, four even approaches, no names). */
+const ROOM_DRAFT_PAYLOAD = (title) => ({
+  title,
+  category: "customer-escalation",
+  pressures: ["time", "ambiguity"],
+  happening:
+    "A customer's rollout stalls on a Friday afternoon. The contractor who owned the final handoff has left the company, and nobody wrote down which steps remain. The customer's operations lead has a launch on Monday and sends a short message asking for a status. Two colleagues each believe the other is handling it, and the shared folder holds three conflicting checklists. You have two hours before the lead calls again, and your own manager is away until tomorrow. What would you do first?",
+  involved: "The operations lead, two colleagues and you",
+  stakes: "A launch on Monday and the customer's trust",
+  success: "The lead hears one clear plan before the call",
+  constraints: "Two hours and no manager",
+  approaches: [
+    { text: "Message the lead now with what is known and a time for the next update.", domain: "Relationship Building" },
+    { text: "Sort the three checklists into one list before saying anything to the lead.", domain: "Executing" },
+    { text: "Call both colleagues together and settle who owns the handoff today.", domain: "Influencing" },
+    { text: "Ask the lead what Monday needs at the very least and plan around that.", domain: "Strategic Thinking" },
+  ],
+});
 const DIVERSE = {
   people: [
     shaped("Zoë Nguyễn", ["Empathy"], "2026-02-01"),
@@ -190,6 +223,8 @@ if (params.get("diverse")) {
 }
 if (params.get("notes")) put("/Team Strengths Tracker/manager-notes.json", JSON.stringify({ version: 1, people: { "avery brooks": { notes: [{ id: "n1", date: "2026-09-01", talked: "Quarterly priorities. SECRET-NOTE-TEXT", quest: "Draft shared", followUps: [{ id: "f1", text: "Send the Q3 roadmap", done: false }, { id: "f2", text: "Book the offsite", done: true }] }], recognitions: [{ id: "r1", date: "2026-08-01", how: "Thanked in all-hands" }] } } }));
 if (!params.get("noRoster")) put(ROSTER_PATH, JSON.stringify(roster, null, 2));
+// An empty loot file: the Loot box card is there, with no boxes in it (what a copy shows before any suggestion exists).
+if (params.get("lootEmpty")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.stringify({ schemaVersion: 1, boxes: [] }));
 if (params.get("loot")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.stringify({ schemaVersion: 1, boxes: [
   { id: "g-1", created: "2026-10-20", about: ["Priya Shah"], kind: "duel", title: "Ask who they'd like to win over next", text: "Their Woo and Communication light up when there's someone new to bring in. Ask which partner they'd most like to win over this quarter.", themes: ["Woo", "Communication"], principle: "energy" },
   { id: "g-2", created: "2026-10-21", about: ["Priya Shah"], kind: "quest", title: "Run the partner kickoff", text: "Lead the next partner kickoff end to end, using Woo to open doors.", themes: ["Woo", "Activator"], principle: "success" },
@@ -197,6 +232,13 @@ if (params.get("loot")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.st
   { id: "g-4", created: "2026-10-23", about: [], kind: "insight", title: "**Bold** party insight", text: "The party leans on <script>alert(1)<\\/script> relationships; plan one battle (meeting) a month on [hard calls](javascript:alert(1)).", themes: ["Relator"] },
   { id: "g-5", created: "2026-10-23", about: ["Marcus Lee"], kind: "recognition", title: "Thank Marcus in front of the party", text: "Name the newcomer he helped settle in.", themes: ["Developer"] },
   { id: "g-6", created: "2026-10-23", about: ["Ghost Person"], kind: "insight", title: "Left the party", text: "Should never show." },
+  // A valid box for a room (the Boss Rooms kinds): the Party's card must not count it as left out.
+  { id: "g-7", created: "2026-10-24", kind: "room-review", room: "r1", title: "Review of the outage room", payload: { rules: [{ rule: "No right answer", pass: true, note: "Reads as a judgment call." }] } },
+  // Two valid drafts of a room (A and B), for the Boss Rooms library's claim-on-save journey: neither names a Crawler, both pass the room editor's checks.
+  { id: "g-8", created: "2026-10-25", kind: "room-draft", room: "", title: "Late handoff draft", payload: ${embed(ROOM_DRAFT_PAYLOAD("Late handoff draft"))} },
+  { id: "g-9", created: "2026-10-26", kind: "room-draft", room: "", title: "Silent vendor draft", payload: ${embed(ROOM_DRAFT_PAYLOAD("Silent vendor draft"))} },
+  // A review of the room that ?bossRaid=1 puts in the library, for the journey where a refused room write leaves its box listed.
+  { id: "g-10", created: "2026-10-27", kind: "room-review", room: "room-raid-e2e", title: "Review of the raid room", payload: { rules: [{ rule: "No right answer", pass: true, note: "Reads as a judgment call." }] } },
   "junk",
 ] }));
 const BOSS_SOURCE = { kind: "forms", formId: "FORMID_abcdefghijklmnopqrstuvwxyz0123", link: "https://forms.office.com/Pages/ResponsePage.aspx?id=FORMID_abcdefghijklmnopqrstuvwxyz0123", title: "Boss Rooms votes", map: { first: "r1", second: "r2", third: "r3", why: "r4", want: "r5", most: "r6", least: "r7" }, calibratedRef: 1, sequential: "yes" };
@@ -284,6 +326,8 @@ if (params.get("deep")) {
 if (params.get("org") === "1") { const rr = JSON.parse(files.get(ROSTER_PATH).content); rr.people.push(TAYLOR); put(ROSTER_PATH, JSON.stringify(rr, null, 2)); }
 if (params.get("guilds") === "1") put("/Team Strengths Tracker/guilds.json", JSON.stringify({ version: 1, guilds: [{ id: "g1", name: "Contoso account", members: ["Priya Shah", "Marcus Lee"], stage: "", createdOn: "2026-10-01" }], orgStages: {} }));
 const DIR = ${embed(DIR)}; const TEAM_IDS = ${embed(TEAM_IDS)}; const PNG = ${embed(PNG)};
+const NAMESAKE_PHOTO = params.get("namesakes") === "1" ? ${embed(NAMESAKE_PHOTOS)} : null;
+if (NAMESAKE_PHOTO) for (const [id, displayName, givenName, jobTitle, department, mail] of ${embed(NAMESAKE_PEOPLE)}) DIR.push({ id, displayName, givenName, jobTitle, department, mail });
 const ME = params.get("meAs") === "avery"
   ? { id: "u-avery", displayName: "Avery Brooks", givenName: "Avery", mail: "avery.brooks@contoso.com", jobTitle: "Program Manager" }
   : { id: "u-me", displayName: "Dana Whitfield", givenName: "Dana", mail: "dana.whitfield@contoso.com", jobTitle: "Engineering Manager" };
@@ -292,7 +336,7 @@ const NO_REPORTS = params.get("noReports") === "1";
 const ORG = params.get("org") === "1";
 const v1 = (u) => ({ Id: u.id, DisplayName: u.displayName, GivenName: u.givenName, Mail: u.mail, JobTitle: u.jobTitle, Department: u.department });
 // version counts state changes, so the harness waits for the next one instead of polling.
-const S = window.__e2e = { version: 0, calls: [], emails: [], agent: [], forwarded: [], fail: { roster: params.get("failRoster") === "1", forms: false }, put: (p, c) => { const f = put(p, c); S.version++; return f; }, files, spFiles, taylor: ${embed(TAYLOR)} };
+const S = window.__e2e = { version: 0, calls: [], emails: [], agent: [], forwarded: [], fail: { roster: params.get("failRoster") === "1", forms: false, directory: params.get("dirDown") === "1" }, put: (p, c) => { const f = put(p, c); S.version++; return f; }, files, spFiles, taylor: ${embed(TAYLOR)} };
 const json = (status, body, type) => ({ status, headers: { "content-type": type || "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 function fileResponse(content) {
   if (VARIANT === "envelope") return json(200, { "$content-type": "application/octet-stream", "$content": enc(content) });
@@ -317,6 +361,8 @@ function handle(p) {
   let parsed = body;
   if (typeof body === "string") { try { parsed = JSON.parse(body); } catch { parsed = body; } }
   S.calls.push({ src, op, method: p.method, url: p.url, q, body, headers: p.headers });
+  // The run counts each journey's connector operations (connector-counts.mjs); the binding is there when the harness made the context.
+  if (window.__e2eCalled) window.__e2eCalled(src, op).catch(() => {});
   if (src === "onedriveforbusiness") {
     if (op === "GetFileContentByPath") {
       if (S.fail.roster && q.path === ROSTER_PATH) return json(500, { error: { message: "simulated outage" } });
@@ -390,8 +436,12 @@ function handle(p) {
   }
   if (src === "office365users") {
     const idm = /\\/users\\/([^/?]+)/.exec(u.pathname); const uid = idm ? decodeURIComponent(idm[1]) : null;
+    // ?dirDown=1, or a spec setting window.__e2e.fail.directory, makes every directory lookup but the photo fail (Entra ID unreachable).
+    if (S.fail.directory && op !== "UserPhoto_V2") return json(503, { error: { message: "simulated directory outage" } });
     if (op === "MyProfile_V2") return json(200, ME);
-    if (op === "SearchUserV2") { const t = String(q.searchTerm || "").toLowerCase(); return json(200, { value: DIR.filter((x) => x.displayName.toLowerCase().includes(t)).map(v1) }); }
+    if (op === "SearchUserV2") { const t = String(q.searchTerm || "").toLowerCase(); return json(200, { value: DIR.filter((x) => x.displayName.toLowerCase().includes(t) || x.mail.includes(t)).map(v1) }); }
+    // A Crawler linked to Entra ID is looked up by their stored Entra ID; an ID the directory doesn't know is a 404.
+    if (op === "UserProfile_V2") { const x = [ME, ...DIR].find((d) => d.id === uid); return x ? json(200, x) : json(404, { error: { code: "Request_ResourceNotFound", message: "not found" } }); }
     if (op === "Manager_V2") return uid === "u-me" ? json(200, MGR) : json(404, { message: "not found" });
     if (op === "DirectReports_V2") {
       const team = DIR.filter((x) => TEAM_IDS.includes(x.id));
@@ -403,7 +453,8 @@ function handle(p) {
       return json(200, { value: [] });
     }
     // The host sends an image as base64 with bodyEncoding "base64"; @microsoft/cmr-apps hands the app its bytes.
-    if (op === "UserPhoto_V2") return uid === "u-avery" || uid === "u-priya" ? { status: 200, headers: { "content-type": "image/png" }, body: PNG, bodyEncoding: "base64" } : json(404, { message: "no photo" });
+    const photoOf = NAMESAKE_PHOTO ?? { "u-avery": PNG, "u-priya": PNG };
+    if (op === "UserPhoto_V2") return photoOf[uid] ? { status: 200, headers: { "content-type": "image/png" }, body: photoOf[uid], bodyEncoding: "base64" } : json(404, { message: "no photo" });
   }
   if (src === "office365" && op === "GetEventsCalendarViewV3") {
     if (!params.get("cal")) return json(200, { value: [] });
@@ -432,8 +483,14 @@ function handle(p) {
     const msg = parsed && parsed.message ? String(parsed.message) : "";
     const conv = p.headers && (p.headers["x-ms-conversation-id"] || p.headers["X-Ms-Conversation-Id"]);
     S.agent.push({ message: msg, conversation: conv || null, copilot: u.pathname, body: parsed });
-    if (params.get("agentHarness") === "1") {
-      const refusal = "This action doesn't support agents built with the GitHub Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)";
+    // ?agentHarness=1|2|3: the connector's refusal in each form it has taken: the harness's old name, its name since October 2026, and the preview-ended answer.
+    const REFUSALS = {
+      1: "This action doesn't support agents built with the GitHub Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)",
+      2: "This action doesn't support agents built with the Microsoft Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)",
+      3: "Enhanced task completion preview has ended. Agents built with it can't be called from this action.",
+    };
+    if (REFUSALS[params.get("agentHarness")]) {
+      const refusal = REFUSALS[params.get("agentHarness")];
       return json(200, { responses: [refusal], lastResponse: refusal, conversationId: "conv-h", completed: false });
     }
     if (/fail/i.test(msg)) return json(500, { error: { message: "simulated agent failure" } });
@@ -467,7 +524,7 @@ window.addEventListener("message", (e) => {
     port.onmessage = (rpc) => {
       const m = rpc.data; const reply = (result) => port.postMessage({ jsonrpc: "2.0", id: m.id, result });
       if (m.method === "channel/initialize") return reply({ protocolVersion: m.params && m.params.protocolVersion, capabilities: [], component: "e2e", componentVersion: "1" });
-      if (m.method === "data/getAppConnections") { const out = {}; for (const n of ["onedriveforbusiness", "office365", "microsoftcopilotstudio", "office365users", "microsoftforms", "excelonlinebusiness", "sharepointonline"]) out[n] = { apiId: "/providers/Microsoft.PowerApps/apis/shared_" + n, connectionId: "c-" + n, runtimeUrl: ${embed(appUrl.origin)}, tableName: n, datasetName: "default" }; return reply(out); }
+      if (m.method === "data/getAppConnections") { const out = {}; for (const n of ["onedriveforbusiness", "office365", "microsoftcopilotstudio", "office365users", "microsoftforms", "excelonlinebusiness", "sharepointonline"]) if (!(n === "microsoftcopilotstudio" && params.get("hostNoCopilot"))) out[n] = { apiId: "/providers/Microsoft.PowerApps/apis/shared_" + n, connectionId: "c-" + n, runtimeUrl: ${embed(appUrl.origin)}, tableName: n, datasetName: "default" }; return reply(out); }
       if (m.method === "http/send") return setTimeout(() => { const r = handle(m.params); S.version++; reply(r); }, 120);
       if (m.id !== undefined) reply({});
     };
@@ -486,6 +543,8 @@ frame.src = ${embed(appUrl.href)} + (params.get("route") || "");
 export { HERE, APP, OUT };
 /** One budget for page-load waits (party ready, a page's h1). Checks keep their own timeouts. */
 export const LOAD_MS = Number(process.env.E2E_LOAD_MS || 45000);
+/** A journey's connector calls are counted once the app has been settled and quiet for QUIET_MS, or DRAIN_MS after a step ends, whichever is first. */
+const QUIET_MS = 400, DRAIN_MS = 8000;
 export const DISCLOSURE_IDS = ["this-week", "loot", "lead-this-week", "connect-season", "log", "lens", "notes", "recognize", "combos", "party-flex-map", "my-synergies", "my-tensions", "versions", "stack", "glossary", "loot-lead", "loot-grow", "loot-duel"];
 /**
  * Console errors that come from simulated failures, not bugs. The last is the browser's own line when a content
@@ -499,6 +558,12 @@ const PARTY_OVERVIEW = new RegExp(`^(${SKINS.map((s) => escape(s.words.party.one
 export async function partyReady(app, opts = {}) {
   await app.getByRole("heading", { name: PARTY_OVERVIEW }).waitFor({ timeout: LOAD_MS, ...opts });
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).waitFor({ timeout: 15000 }).catch(() => {});
+}
+/** Picks a person in a dialog's Entra ID Name box: types `text`, clicks the result whose name starts with `name`, waits for the pick. */
+export async function pickInEntra(dlg, text, name) {
+  await dlg.getByLabel("Name", { exact: true }).fill(text);
+  await dlg.getByRole("option", { name: new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+  await dlg.getByTestId("entra-pick").waitFor();
 }
 export async function go(app, label) {
   await partyReady(app);
@@ -582,18 +647,48 @@ export async function startHarness() {
   return { browser, port, close: async () => { await browser.close(); server.close(); await app.stop(); } };
 }
 
+/** A step's name in a run on `skin`: a run on any but the start Skin names each step "<step> (<Skin name>)". */
+const stepName = (name, skin) => (skin === START_SKIN.id ? name : `${name} (${SKINS.find((s) => s.id === skin)?.name ?? skin})`);
+/** What a run gives a spec's `steps()` that is a value, not a browser helper. */
+const runValues = (skin) => ({ skin, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay });
+
 /**
- * Per-spec run: its own results, console errors and browser contexts, so specs can run in parallel.
- * Returns what a spec's `steps()` receives. `only` = "a|b" step-name filter.
+ * The names a run of a spec's `steps` on `skin` gives its steps, in order, exactly as a full run names them (names built
+ * from constants or in loops, and the Skin's name). It calls `steps` with a `step` that only records the name: no step
+ * body runs, and any browser helper called outside a step throws, so nothing opens a browser or needs a dev server.
+ * A name used twice throws too: a run picks its steps by name, so a later step of that name would run with the first.
  */
+export async function learnStepNames(steps, skin = START_SKIN.id) {
+  const names = [];
+  const step = async (name) => {
+    name = stepName(name, skin);
+    if (names.includes(name)) throw new Error(`two steps are named "${name}": a term picks steps by name, so give each its own`);
+    names.push(name);
+  };
+  const values = { ...runValues(skin), step };
+  const noBrowser = (key) => () => { throw new Error(`${key}() outside a step: step names are learned without a browser`); };
+  await steps(new Proxy(values, { get: (v, key) => (key in v ? v[key] : noBrowser(String(key))) }));
+  return names;
+}
+
 /**
- * One spec's run. `skin` is the id of the Skin the app starts on (the registry's start Skin, or another seeded in
- * the settings file): a spec that exports `skins` runs once per Skin, and a run on any but the start Skin names
- * each step "<step> (<Skin name>)".
+ * One spec's run: its own results, console errors and browser contexts, so specs can run in parallel. Returns what
+ * a spec's `steps()` receives as `api`. `pick` lists the steps to run, by the names `learnStepNames` gives (a run knows
+ * them before it starts, so a step's setup can run with it); every other step is left out, and `closeAll()` adds a failed
+ * check to `results` for each picked step the run never came to, so a pick that went wrong fails. With no `pick`, every
+ * step runs. `skin` is the id of the Skin the app starts on (the registry's start Skin, or another seeded in the
+ * settings file): a spec that exports `skins` runs once per Skin.
  */
-export function createRun(h, spec, only = "", skin = START_SKIN.id) {
+export function createRun(h, spec, pick = null, skin = START_SKIN.id) {
+  const picked = pick && new Set(pick), reached = new Set();
   const results = [], consoleErrors = [], contexts = [];
+  // Connector operations per journey ("<spec>: <step>"), counted as the host mock answers them. A call belongs to the step
+  // that opened its browser context; a step's journey stops counting once the step is over and the app has gone quiet (drain).
+  const counts = newCounts();
+  const frozen = new Set(); // journeys whose step is over and drained: later calls (a page left open) are not counted
+  let calls = 0; // every connector call this run's mock has answered, so a drain can tell the app has gone quiet
   let current = "";
+  let stepContexts = [];
   function check(cond, what) {
     results.push({ test: current, ok: !!cond, what });
     if (!cond) console.log(`   ✗ [${spec}] ${what}`);
@@ -601,6 +696,14 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
   async function open(query = "", opts = {}) {
     const ctx = await h.browser.newContext({ viewport: opts.viewport || { width: 1440, height: 1000 }, colorScheme: opts.dark ? "dark" : "light", acceptDownloads: true, timezoneId: TEST_TZ });
     contexts.push(ctx);
+    const journey = `${spec}: ${current || "(outside a step)"}`;
+    countJourney(counts, journey);
+    await ctx.exposeBinding("__e2eCalled", (_source, src, op) => { calls++; if (!frozen.has(journey)) countCall(counts, journey, src, op); });
+    stepContexts.push(ctx);
+    // A spec closes its browser the moment its checks pass, while the app may still be loading: the calls in flight would be
+    // lost to chance. Closing waits for the app to go quiet first, so a journey's count is the same on every run.
+    const close = ctx.close.bind(ctx);
+    ctx.close = async (...a) => { await drain([ctx]); return close(...a); };
     for (const origin of [`http://localhost:${h.port}`, appUrl.origin]) await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     await pinClock(ctx, TEST_NOW.getTime());
     // Older steps test what's inside sections, so they start with every collapsible section open.
@@ -611,6 +714,16 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
           if (!localStorage.getItem("mordecai.open")) localStorage.setItem("mordecai.open", JSON.stringify(Object.fromEntries(ids.map((i) => [i, true]))));
         } catch {}
       }, DISCLOSURE_IDS);
+    }
+    // opts.noCopilotConnection: a copy whose ms.config.json lists no Copilot Studio connection (a default install, or Microsoft
+    // refused the connector). The app reads the connections at build time, so the harness answers that module's request.
+    if (opts.noCopilotConnection) {
+      await ctx.route((u) => u.pathname.endsWith("/ms.config.json"), (route) => route.fulfill({ status: 200, contentType: "text/javascript", headers: { "cache-control": "no-store" }, body: "export const connectionReferences = {};\nexport default { connectionReferences };" }));
+    }
+    // opts.gestalt: an organization with its own Gestalt (GESTALT_TEST). The app reads gestalt.config.json as a module, so the
+    // harness answers that one request; with no opts.gestalt it is the file the copy ships with.
+    if (opts.gestalt) {
+      await ctx.route((u) => u.pathname.endsWith("/gestalt.config.json"), (route) => route.fulfill({ status: 200, contentType: "text/javascript", headers: { "cache-control": "no-store" }, body: `export default ${JSON.stringify(GESTALT_TEST)};` }));
     }
     // SharePoint files seeded before the app loads ({ "site|path": text }), read by the host page's mock library.
     if (opts.sharePoint) await ctx.addInitScript((files) => { window.__e2eSharePoint = files; }, opts.sharePoint);
@@ -652,10 +765,27 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
     const app = page.frameLocator("#app");
     return { ctx, page, app, github };
   }
+  /**
+   * Waits until the app in each context is settled (settled()) and no connector call has been answered for a short while,
+   * for at most DRAIN_MS: a page that polls never goes quiet, and its count is then the calls up to that time.
+   */
+  async function drain(ctxs) {
+    const pages = ctxs.flatMap((c) => c.pages()).filter((pg) => !pg.isClosed());
+    if (!pages.length) return;
+    const end = Date.now() + DRAIN_MS;
+    for (;;) {
+      const before = calls;
+      for (const pg of pages) await settled(pg, Math.max(1, end - Date.now())).catch(() => {});
+      await pages[0].waitForTimeout(QUIET_MS).catch(() => {}); // elapsed-time: a connector call that is still to come has no event to wait on
+      if (calls === before || Date.now() >= end) return;
+    }
+  }
   async function step(name, fn) {
-    if (skin !== START_SKIN.id) name = `${name} (${SKINS.find((s) => s.id === skin)?.name ?? skin})`;
-    if (only && !only.split("|").some((o) => name.toLowerCase().includes(o.toLowerCase()))) return;
+    name = stepName(name, skin);
+    if (picked && !picked.has(name)) return;
+    reached.add(name);
     current = name;
+    stepContexts = [];
     const t = Date.now();
     try {
       await fn();
@@ -666,9 +796,16 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
       try { let k = 0; for (const c of contexts) for (const pg of c.pages()) { await pg.screenshot({ path: path.join(OUT, `${tag}-${k++}.png`) }); const fr = pg.frame({ url: APP_FRAME }); if (fr) fs.writeFileSync(path.join(OUT, `${tag}-${k}.txt`), (await fr.evaluate(() => document.body.innerText)).slice(0, 4000)); } } catch {}
       console.log(`✗ [${spec}] ${name}: ${String(e.message || e).split("\n").slice(0, 12).join(" | ").slice(0, 1500)}`);
     }
+    // The step is over: let what it started finish, then stop counting its journey (a page it left open goes on running).
+    await drain(stepContexts);
+    frozen.add(`${spec}: ${name}`);
   }
-  const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
+  const closeAll = async () => {
+    // A picked step the run never came to fails: nothing tested is not a pass.
+    for (const name of pick ?? []) if (!reached.has(name)) results.push({ test: name, ok: false, what: "picked, but the run never reached it" });
+    for (const c of contexts) await c.close().catch(() => {});
+  };
   // errorsIn(step): the console errors the browser logged while that step ran, without the step-name prefix.
   const errorsIn = (name) => consoleErrors.filter((e) => e.startsWith(`[${name}] `)).map((e) => e.slice(name.length + 3));
-  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
+  return { results, consoleErrors, counts, closeAll, api: { ...runValues(skin), step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn } };
 }

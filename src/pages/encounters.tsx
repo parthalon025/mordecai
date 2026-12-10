@@ -1,19 +1,17 @@
 import { useSearchParams } from "react-router-dom";
 import { BookOpen } from "lucide-react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { WrappingTabsList } from "@/components/strengths/wrapping-tabs";
 import { WithRoster } from "@/components/strengths/with-roster";
 import { BossRoomsTab } from "@/components/boss/hub";
+import { RaidsTab } from "@/components/boss/raids";
 import { MeetingTab } from "@/pages/tactics";
 import { useScope } from "@/hooks/use-guilds";
 import { ENCOUNTER_TABS, type EncounterTabId } from "@/lib/features";
 import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
-import { battleKitName } from "@/lib/boss-words";
-import { glossed, isPlainWord, labelWord, midWord } from "@/lib/skin";
+import { isPlainWord, labelWord, midWord } from "@/lib/skin";
 import type { Roster } from "@/lib/roster";
-
-/** The tab names in the Skin's words, glossed where they are game words: "Boss Rooms (scenario voting)", "Battle kit (meetings)". */
-const tabLabel = (id: EncounterTabId) => (id === "boss" ? glossed("bossRoom", labelWord("bossRoom", true), "scenario voting") : battleKitName());
 
 function EncountersView({ roster }: { roster: Roster }) {
   const { guild } = useScope();
@@ -43,16 +41,19 @@ function EncountersView({ roster }: { roster: Roster }) {
           )
         }
       >
-        <TabsList className="h-auto flex-wrap justify-start">
+        <WrappingTabsList>
           {ENCOUNTER_TABS.map((t) => (
             <TabsTrigger key={t.id} value={t.id}>
-              {tabLabel(t.id)}
+              {t.label}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </WrappingTabsList>
         <div className="mt-3 rounded-xl border bg-card p-4">
           <TabsContent value="boss">
             <BossRoomsTab />
+          </TabsContent>
+          <TabsContent value="raids">
+            <RaidsTab people={roster.people} />
           </TabsContent>
           <TabsContent value="meeting">
             <MeetingTab people={roster.people} />

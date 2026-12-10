@@ -3,7 +3,7 @@ import { useBossRooms, useBossSessions, useBossSettings, useGroupContext } from 
 import { useScope } from "@/hooks/use-guilds";
 import { usePlans, useRoster } from "@/hooks/use-team-data";
 import { bestiary, demandWindow, developmentPlan, gapMap, type Bestiary } from "@/lib/boss-engine";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import type { RoomCategory, Session } from "@/lib/boss-types";
 
 // Boss Rooms analysis for the group in view, shared by the hub, the Party page,
@@ -18,7 +18,7 @@ export function useBestiary(opts: { category?: RoomCategory | ""; role?: string;
   return useMemo(
     () =>
       sessions.data
-        ? bestiary({ sessions: sessions.data, today: todayIso(), profileOf: group.profileOf, biasAdjusted: opts.biasAdjusted, filter: { category: opts.category, role: opts.role, group: guild?.key }, th })
+        ? bestiary({ sessions: sessions.data, today: localToday(), profileOf: group.profileOf, biasAdjusted: opts.biasAdjusted, filter: { category: opts.category, role: opts.role, group: guild?.key }, th })
         : null,
     [sessions.data, group.profileOf, opts.biasAdjusted, opts.category, opts.role, guild?.key, th],
   );

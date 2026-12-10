@@ -1,6 +1,6 @@
 import { nameKey, namesMatch } from "@/lib/names";
 import { isStatus404, mutateFile } from "@/lib/drive";
-import { ROSTER_PATH, allianceNames, parseJsonPayload, type Domain, type RankedTheme } from "@/lib/roster";
+import { ROSTER_PATH, allianceNames, entraOf, parseJsonPayload, readIdentity, type Domain, type RankedTheme, type StoredIdentity } from "@/lib/roster";
 import { fill } from "@/lib/skin";
 
 // Writes the roster file the same way Gestalt (the agent) does:
@@ -38,12 +38,16 @@ function mutate(change: (r: RawRoster) => RawRoster): Promise<void> {
   );
 }
 
-/** Add a profile, or merge into the existing one with the same name (fields the app doesn't set survive). Pairing history is untouched. */
+/**
+ * Add a profile, or merge into the existing one with the same name (fields the app doesn't set survive). Pairing history is untouched.
+ * `identity` is stored only where the entry has none yet: a save never clears or replaces a stored identity.
+ */
 export function upsertProfile(
   name: string,
   themes: RankedTheme[],
   dominantDomains: Domain[],
   consentDate: string,
+  identity?: StoredIdentity,
 ): Promise<void> {
   // Gestalt's format ("dominantDomain"), plus the rank and every tied domain.
   const entry = {
@@ -56,10 +60,45 @@ export function upsertProfile(
   return mutate((r) => {
     const i = r.people.findIndex((p) => namesMatch(p.name, name));
     const people = [...r.people];
-    if (i >= 0) people[i] = { ...people[i], ...entry }; // merge: fields the app didn't set (Gestalt's) survive
-    else people.push(entry);
+    const old = i >= 0 ? people[i]! : undefined;
+    const next: Record<string, unknown> = { ...old, ...entry }; // merge: fields the app didn't set (Gestalt's) survive
+    if (identity && !readIdentity(old?.identity)) next.identity = identity;
+    if (i >= 0) people[i] = next;
+    else people.push(next);
     return { ...r, people };
   });
+}
+
+/** What the link write did: stored it, or why it didn't (the entry already has an identity, another entry holds that Entra ID, no entry has that name). */
+export type LinkResult = "linked" | "already-linked" | "taken" | "not-found";
+
+/** Thrown inside a write to leave the file as it is. */
+class Unchanged extends Error {
+  constructor(readonly result: LinkResult) {
+    super(result);
+  }
+}
+
+/**
+ * Stores who a Crawler is in Entra ID on the one entry with that name, after a fresh read (ADR 0001). Never renames, never overwrites an
+ * identity (an unknown source's included), and refuses an Entra ID another entry holds; then nothing is written.
+ */
+export async function linkIdentity(name: string, identity: StoredIdentity): Promise<LinkResult> {
+  try {
+    await mutate((r) => {
+      const i = r.people.findIndex((p) => namesMatch(p.name, name));
+      if (i < 0) throw new Unchanged("not-found");
+      if (readIdentity(r.people[i]!.identity)) throw new Unchanged("already-linked");
+      if (r.people.some((p, j) => j !== i && entraOf({ identity: readIdentity(p.identity) })?.id === identity.id)) throw new Unchanged("taken");
+      const people = [...r.people];
+      people[i] = { ...people[i], identity };
+      return { ...r, people };
+    });
+    return "linked";
+  } catch (err) {
+    if (err instanceof Unchanged) return err.result;
+    throw err;
+  }
 }
 
 /** Remove (ADR 0013): these people's Profiles and every Alliance that names them, ended ones too, in one write. Everything else is kept. */

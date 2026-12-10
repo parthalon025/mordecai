@@ -1,13 +1,16 @@
 import { alreadyAlliesLine, claimLine, tossLine, undoLine } from "@/lib/loot-announcer";
 import { questLeadTheme, type Claim, type Claims, type ClaimStatus, type LootBox } from "@/lib/loot";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { personHref, type Roster } from "@/lib/roster";
+import { BOSS_LOOT_KINDS, type BossLootBox } from "@/lib/boss-loot";
+import type { Room } from "@/lib/boss-types";
 import type { QuestDraft } from "@/lib/store";
 import { fill } from "@/lib/skin";
 
 // What claiming or tossing a Loot box does, and the note shown with it: the
 // announcer's voice while the extras switch is on, plain words otherwise. The
-// useLootActions hook carries out the step (navigation, saves, toasts).
+// useLootActions hook carries out the step (navigation, saves, toasts) for the Party's
+// boxes, and useBossLootActions for Boss Rooms boxes.
 
 export interface LootNote {
   title: string;
@@ -51,6 +54,42 @@ export function claimStep(box: LootBox, roster: Roster | undefined, voice: boole
   return { kind: "claim", note: { title: fill("{LootBox} claimed"), description: voice ? claimLine(box) : box.title } };
 }
 
+export type BossClaimStep =
+  /** A room draft: open the editor with it. The box is claimed when the room is saved; `failed` is shown if that claim can't be written. */
+  | { kind: "open-editor"; room: Room; failed: string }
+  /** A room draft whose room is already in the library (a save whose claim failed): claim it, no second copy. */
+  | { kind: "already-saved"; note: LootNote }
+  /** A reference draft, inject list or room review: change this room, then claim. */
+  | { kind: "change-room"; room: Room }
+  /** Nothing to claim it against. */
+  | { kind: "refuse"; message: string };
+
+/** The room key a room draft opens under: from the box id alone, so the same box always makes the same room. */
+export const draftRoomKey = (boxId: string) => `gestalt-${boxId}`;
+
+/**
+ * What claiming a Boss Rooms box does, given the room library. Nothing is written here: a room draft is claimed when its
+ * room is saved, and the other three kinds change a saved room, so useBossLootActions carries each step out in that order.
+ */
+export function bossClaimStep(box: BossLootBox, rooms: Room[]): BossClaimStep {
+  if (box.kind === "room-draft") {
+    if (!box.draft) return { kind: "refuse", message: "That room draft can't be opened." };
+    const key = draftRoomKey(box.id);
+    if (rooms.some((r) => r.key === key)) {
+      return { kind: "already-saved", note: { title: "Room already saved", description: "That room is already in your library, so its draft is claimed." } };
+    }
+    return {
+      kind: "open-editor",
+      room: { ...box.draft, key },
+      // No article or possessive before the Skin's word for a box (Plain's is "Gestalt's suggestion"), so the sentence says "draft".
+      failed: `The room is saved, but its draft couldn't be marked claimed. It's still listed: press "${BOSS_LOOT_KINDS.find((k) => k.id === "room-draft")!.claim}" on it again to claim it.`,
+    };
+  }
+  const room = rooms.find((r) => r.key === box.room);
+  if (!room) return { kind: "refuse", message: "That room isn't in your library anymore." };
+  return { kind: "change-room", room };
+}
+
 export function tossNote(box: LootBox, voice: boolean): LootNote {
   return { title: fill("{LootBox} tossed"), description: voice ? tossLine(box) : box.title };
 }
@@ -67,7 +106,7 @@ export function questNote(box: LootBox, voice: boolean): LootNote | null {
 
 /** A claim or toss, dated today. */
 export function decided(status: ClaimStatus): Claim {
-  return { status, on: todayIso() };
+  return { status, on: localToday() };
 }
 
 /** The claims with one decision set, or cleared (null), as a new copy. */

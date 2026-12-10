@@ -1,0 +1,8 @@
+{
+  "name": "mordecai-setup-tool",
+  "private": true,
+  "description": "Microsoft's setup tool (ms) with every part it uses at the versions Mordecai was tested with. The installers copy this package.json and its package-lock.json into the setup folder and run npm ci there (scripts/install/setup-check.mjs). Generate the lock with npm install --package-lock-only --ignore-scripts --before <a date at least 7 days back>, in a copy of this folder.",
+  "dependencies": {
+    "@microsoft/cmr-cli": "1.1.0"
+  }
+}

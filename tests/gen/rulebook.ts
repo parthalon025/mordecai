@@ -310,6 +310,32 @@ says(
   },
   "consent in the roster, its field name as it is",
 );
+says(
+  {
+    dungeon: '- Each person: {"name", "themes": [{"rank", "theme", "domain"}], "dominantDomain", "dominantDomains", "sharedWithConsent"}, and "identity" once Mordecai has linked them to Entra ID.',
+    plain: '- Each person: {"name", "themes": [{"rank", "theme", "domain"}], "dominantDomain", "dominantDomains", "sharedWithConsent"}, and "identity" once Leader\'s Playbook has linked them to Entra ID.',
+  },
+  "the roster's person entry names the identity field",
+);
+says(
+  {
+    dungeon: '- identity: who the person is in Entra ID, {"source": "entra-id", "id", "mail"}. Mordecai writes it when the manager picks them in Entra ID. Keep it exactly as written; never write, change or remove one. Someone you add by name is matched to Entra ID by Mordecai later.',
+    plain: '- identity: who the person is in Entra ID, {"source": "entra-id", "id", "mail"}. Leader\'s Playbook writes it when the manager picks them in Entra ID. Keep it exactly as written; never write, change or remove one. Someone you add by name is matched to Entra ID by Leader\'s Playbook later.',
+  },
+  "identity: keep it as written, never write one",
+);
+says(
+  {
+    dungeon: "- Names match case-insensitively. Updating someone keeps every field of their entry you weren't asked to change, identity included; never create a second entry for the same name.",
+    plain: "- Names match case-insensitively. Updating someone keeps every field of their entry you weren't asked to change, identity included; never create a second entry for the same name.",
+  },
+  "updating someone keeps their other fields",
+);
+ok(!BOOK.Dungeon.some((l) => l.includes("Updating someone replaces their entry")) && !BOOK.Plain.some((l) => l.includes("Updating someone replaces their entry")), "the rulebook no longer says an update replaces the whole entry");
+ok(
+  BOOK.Dungeon.some((l) => l.startsWith("- roster.json (Gestalt: read and write): The party: each crawler's ranked themes, dominant domains, consent and who they are in Entra ID, plus alliances.")),
+  "the roster's data-file entry says it holds who each Crawler is in Entra ID",
+);
 ok(
   BOOK.Plain.some((l) => l.startsWith('- Each partnership in pairingHistory: {"names": [two names], "date": "YYYY-MM-DD", ') && l.endsWith("Add new partnerships; don't delete old ones.")),
   "Alliances in the roster, in Plain",

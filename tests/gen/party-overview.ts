@@ -2,6 +2,7 @@
 // Party overview view model across party sizes 0/1/many, Top 5, All 34, guilds and directory shapes.
 import * as O from "@/lib/party-overview";
 import { DOMAINS, THEME_DOMAIN, isPartialProfile, type Person } from "@/lib/roster";
+import { BLIND_SPOT_SHARE, DOMINANT_SHARE } from "@/lib/coaching";
 import { literal } from "./lib/company";
 import { LG_COLS, MD_COLS, gridCols } from "@/lib/layout";
 import type { Guild } from "@/lib/guilds";
@@ -134,6 +135,70 @@ for (let trial = 0; trial < 30; trial++)
 console.log(`party overviews: ${views}`);
 /* ---------- A row of columns leaves none empty ---------- */
 // Up to four items take one column each; more wrap three to a row.
+
+/* ---------- Party insights wait for three Profiles ---------- */
+ok(O.INSIGHTS_MIN_PROFILES === 3, "Party insights start at three Profiles");
+ok(BLIND_SPOT_SHARE === 0.15 && DOMINANT_SHARE === 0.35 && O.OVERLAP_SHARE === 0.5 && O.TOP_TEN === 10, "the shares the insights compare against keep their values");
+const waitingSentence = (more: number) =>
+  bySkin({
+    dungeon: `Party insights start at 3 profiles. ${more === 1 ? "Add one more profile to see them." : `Add ${more} more profiles to see them.`}`,
+    plain: `Org insights start at 3 profiles. ${more === 1 ? "Add one more profile to see them." : `Add ${more} more profiles to see them.`}`,
+  });
+for (let trial = 0; trial < 6; trial++)
+  for (const size of [...SIZES, 4]) {
+    const mix = (["top5", "all34", "mixed"] as const)[trial % 3]!;
+    const people = party(trial + 70, size, mix);
+    const tag = `[${mix} ${size}]`;
+    const got = O.partyInsights(people, "");
+    scan(got, `party insights${tag}`, { skip: ["d"] });
+    if (size < O.INSIGHTS_MIN_PROFILES) {
+      ok(got.state === "waiting", `waiting below three Profiles${tag}`);
+      if (got.state !== "waiting") continue;
+      ok(got.profiles === size && got.needed === 3 && got.more === 3 - size && got.more > 0, `waiting counts${tag}: ${JSON.stringify(got)}`);
+      ok(got.sentence === waitingSentence(3 - size), `the waiting sentence${tag}: ${got.sentence}`);
+    } else {
+      ok(got.state === "ready", `ready from three Profiles${tag}`);
+      if (got.state !== "ready") continue;
+      ok(got.n === size && got.safety.length >= 1 && Object.keys(got.teaming).length === 3, `ready holds every block${tag}`);
+      ok(got.overlaps.every((o) => o.c >= 2 && o.c / size >= 0.5), `overused strengths are shared by half or more${tag}`);
+    }
+  }
+// A Profile counts when it holds a ranked theme: a hand-edited entry with none never counts.
+{
+  const [a, b] = party(80, 2, "top5") as [Person, Person];
+  const empty: Person = { ...a, name: "Empty Entry", themes: [] };
+  const got = O.partyInsights([a, b, empty], "");
+  ok(got.state === "waiting" && got.profiles === 2 && got.more === 1, `an entry with no themes isn't a Profile (${JSON.stringify(got)})`);
+  const mixed = O.partyInsights([...party(81, 2, "top5"), ...party(82, 1, "all34")], "");
+  ok(mixed.state === "ready", "Top 5 and All 34 Profiles each count once");
+}
+// Worked example: four Profiles, every theme in their Top 5. Executing 7 of 20 (35%) and Strategic 8 of 20 (40%)
+// dominate; Influencing 3 of 20 (exactly 15%) is not a blind spot, Relationship Building 2 of 20 (10%) is;
+// Achiever is in half the Party's top 10.
+{
+  const person = (name: string, themes: string[]): Person => {
+    const ranked = themes.map((theme, i) => ({ rank: i + 1, theme, domain: THEME_DOMAIN[theme]! }));
+    return { name, themes: ranked, dominantDomains: [], consentDate: "" } as unknown as Person;
+  };
+  const four = [
+    person("Ana Ito", ["Achiever", "Arranger", "Activator", "Analytical", "Context"]),
+    person("Ben Ode", ["Achiever", "Belief", "Command", "Futuristic", "Ideation"]),
+    person("Cy Park", ["Consistency", "Deliberative", "Communication", "Input", "Intellection"]),
+    person("Di Ruiz", ["Discipline", "Adaptability", "Connectedness", "Learner", "Strategic"]),
+  ];
+  const got = O.partyInsights(four, "");
+  ok(got.state === "ready", "four Profiles: ready");
+  if (got.state === "ready") {
+    ok(got.gaps.join() === "Relationship Building", `blind spot below 15%, not at it (${got.gaps})`);
+    ok(got.pressured.join() === "Strategic Thinking,Executing", `dominant at 35% or more (${got.pressured})`);
+    ok(JSON.stringify(got.overlaps.map((o) => [o.theme, o.c])) === '[["Achiever",2]]', `a theme in exactly half the Party is overused (${JSON.stringify(got.overlaps)})`);
+    ok(got.missing.find((m) => m.d === "Relationship Building")!.themes.includes("Empathy") && !got.missing.some((m) => m.themes.includes("Achiever")), "themes no one has in their top 10");
+    ok(Math.abs(got.share.Executing - 0.35) < 1e-9, "Executing share");
+  }
+  const three = O.partyInsights(four.slice(1), "");
+  ok(three.state === "ready" && three.overlaps.length === 0, "three Profiles: a theme one of them has is not overused");
+}
+
 for (const [n, want] of [[1, ""], [2, "lg:grid-cols-2"], [3, "lg:grid-cols-3"], [4, "lg:grid-cols-4"], [5, "lg:grid-cols-3"], [16, "lg:grid-cols-3"]] as const)
   ok(gridCols(LG_COLS, n) === want, `${n} columns from the large breakpoint up: "${gridCols(LG_COLS, n)}", want "${want}"`);
 ok(gridCols(MD_COLS, 4) === "md:grid-cols-2 lg:grid-cols-4", `four items from the medium breakpoint up: two, then four (got "${gridCols(MD_COLS, 4)}")`);

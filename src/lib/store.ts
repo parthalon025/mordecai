@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { LootBox } from "@/lib/loot";
+import type { UnreachableReason } from "@/lib/agent";
 
 // Global client state shared across routes. Connector data stays in TanStack
 // Query; this store holds only the in-app agent conversation, in session
@@ -28,8 +29,8 @@ interface AppState {
   agentDraft: string;
   messages: ChatMessage[];
   conversationId: string | null;
-  /** Set once a call shows the agent can't be reached from the app (e.g. its harness). */
-  agentUnreachable: boolean;
+  /** Why the agent can't be reached from the app, once a call shows it (its harness or environment, or no Copilot Studio connection); null while it can be tried. */
+  agentUnreachable: UnreachableReason | null;
   /** The guild being viewed ("" = the whole party). Kept for this browser session. */
   scopeKey: string;
   setScopeKey: (key: string) => void;
@@ -42,7 +43,7 @@ interface AppState {
   /** Set once the walkthrough has been shown (or dismissed) this session. */
   introSeen: boolean;
   setIntroOpen: (open: boolean) => void;
-  setAgentUnreachable: (v: boolean) => void;
+  setAgentUnreachable: (v: UnreachableReason | null) => void;
   openAgent: (draft?: string) => void;
   closeAgent: () => void;
   setAgentOpen: (open: boolean) => void;
@@ -81,7 +82,7 @@ export const useAppStore = create<AppState>((set) => ({
   agentDraft: "",
   messages: [],
   conversationId: null,
-  agentUnreachable: false,
+  agentUnreachable: null,
   whatsNewOpen: false,
   setWhatsNewOpen: (open) => set({ whatsNewOpen: open }),
   questDraft: null,

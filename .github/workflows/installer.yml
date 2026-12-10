@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5   # .gitattributes gives the .cmd files their Windows line endings here
+      - uses: actions/checkout@v7   # .gitattributes gives the .cmd files their Windows line endings here
 
       - name: Put them on the installer release
         env:

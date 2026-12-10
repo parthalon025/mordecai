@@ -2,8 +2,9 @@
 // answers (OPS, keyed "<tableName>.<operationName>" as the generated client sends them; docs/specs/local-route.md,
 // sections 16 and 20). Both ride the one POST /api/op request and share its one name check and dispatch. An operation
 // the app calls that has no handler yet sits on PENDING and answers 501 notOnThisComputerYet; any other name answers
-// 400 unknownOperation. tests/gen/local-ops-complete.ts holds OPS plus PENDING equal to what the app calls. A typed
-// call is checked before any Graph request: its name, the exact set of its arguments, then their values.
+// 400 unknownOperation. tests/gen/local-ops-complete.ts holds CALLS, OPS and PENDING equal to the connector operations
+// the app calls, counted from typed calls in src. A typed call is checked before any Graph request: its name, the exact
+// set of its arguments, then their values.
 import { GraphRefused } from "../graph.ts";
 import { NetworkUnreachable, SignInRequired } from "../tokens.ts";
 import type { OpResponse, WireCode, WireError } from "../wire.ts";
@@ -12,9 +13,9 @@ import { getFileContentByPath, getFileMetadataByPath } from "./onedrive.ts";
 import { directReports, manager, myProfile, searchUser, userPhoto } from "./users.ts";
 
 /**
- * The typed calls. Empty until the Files area binds this table to the wire Module's list of calls
- * (docs/specs/local-route.md, section 20); then a call without a handler fails to compile
- * (tests/local/call-table-types.ts).
+ * The typed calls. Empty until the first local Files ticket (#121) binds this table to the wire Module's list of calls
+ * (FilesCalls in src/lib/wire-shapes.ts, which came with the Files move; docs/specs/local-route.md, section 20); then a
+ * call without a handler fails to compile (tests/local/call-table-types.ts).
  */
 export type WireCalls = Record<never, never>;
 export const CALLS: AnyCallTable = callTable<WireCalls>({});
@@ -31,6 +32,8 @@ export const OPS: Readonly<Record<string, Handler>> = {
 
 /** Operations the app calls that this program does not answer yet. Shrinks each slice; empty once every connector is in. */
 export const PENDING: readonly string[] = [
+  // Release 1.14.0's person lookup by directory id; the Directory ticket answers it (#124).
+  "office365users.UserProfile_V2",
   "onedriveforbusiness.GetFileContent",
   "onedriveforbusiness.CreateFile",
   "onedriveforbusiness.UpdateFile",
@@ -50,7 +53,7 @@ export const PENDING: readonly string[] = [
   "office365.SendEmailV2",
   "microsoftforms.GetFormDetailsById",
   "microsoftforms.GetFormResponseById",
-  "microsoftcopilotstudio.ExecuteCopilotAsyncV2",
+  // Not microsoftcopilotstudio.ExecuteCopilotAsyncV2: the SDK stand-in answers it in the page, so the program never knows it.
 ];
 
 const NAME = /^[A-Za-z0-9_]{1,64}$/;

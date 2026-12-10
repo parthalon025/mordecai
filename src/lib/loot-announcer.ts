@@ -1,4 +1,5 @@
 import { firstName } from "@/lib/roster";
+import { localToday } from "@/lib/day";
 import type { LootBox } from "@/lib/loot";
 import { activeSkin, fill as inSkin, fromSkin, skinFlourishes, type AnnouncerLines } from "@/lib/skin";
 
@@ -73,12 +74,8 @@ function fill(line: string, box: Pick<LootBox, "title" | "about" | "rarity">): s
 
 /* ---------- Lines ---------- */
 
-const pad = (n: number) => String(n).padStart(2, "0");
-/** Today as yyyy-MM-dd, so each box gets a fresh line every day. */
-function today(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+/** Today, the Manager's day, so each box gets a fresh line every day and keeps it until their midnight. */
+const today = () => localToday();
 
 type Shape = "classic" | "discovered" | "reveal-first" | "sincere" | "applause" | "countdown" | "breaking" | "letdown";
 const SHAPES: Shape[] = ["classic", "classic", "discovered", "reveal-first", "sincere", "applause", "countdown", "breaking", "letdown"];

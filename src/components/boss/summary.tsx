@@ -52,7 +52,7 @@ export function BestiarySummary() {
             <ul className="space-y-0.5">
               {crit.map((r) => (
                 <li key={r.theme}>
-                  <ThemeChip theme={r.theme} /> <span className="text-muted-foreground">· {r.supply.length} with it in Top 5</span>
+                  <ThemeChip theme={r.theme} /> <span className="text-muted-foreground">· {r.supply.length} with it in {midWord("top5")}</span>
                 </li>
               ))}
             </ul>

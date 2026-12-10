@@ -246,6 +246,15 @@ body {
     @apply font-sans;
   }
 }
+/* A section a deep link landed on (lib/deep-link) holds focus: the app's focus ring
+   shows only for keyboard use, never as a frame around a section after a click. */
+[data-deep-link-target]:focus {
+  outline: none;
+}
+[data-deep-link-target]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 /* Focus mode (lib/focus-mode): the other sections fade and blur slightly; the
    heading row stays readable. Phones fade only. Visual only: no inert.
    Unlayered on purpose: Tailwind dropped these rules inside @layer components. */

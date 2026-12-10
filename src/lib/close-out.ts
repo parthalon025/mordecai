@@ -1,5 +1,6 @@
 import { nameKey, namesMatch } from "@/lib/names";
-import { rosterNames, rosterNaming } from "@/lib/roster";
+import { entraOf, rosterNames, rosterNaming, type Identity } from "@/lib/roster";
+import type { Resolution } from "@/lib/directory";
 import { removeFromRoster } from "@/lib/roster-write";
 import { notesNaming, removePersonNotes } from "@/lib/manager-notes";
 import { insightsNaming, removeInsights } from "@/lib/insights-store";
@@ -42,7 +43,7 @@ export interface Counts {
   votes: number;
   /** Boss Room sessions whose group lists them. */
   groupPlaces: number;
-  /** Boss Room sessions whose own text names them (a Raid title, injects, the review): their name becomes "[person]", the Session stays. */
+  /** Boss Room sessions whose own text (a Raid title, injects, the review) or a why line another Crawler wrote names them (ADR 0018): their name becomes "[person]", the Session stays. */
   texts: number;
 }
 
@@ -64,7 +65,7 @@ interface Remover {
 
 const eachName = (who: Leavers, fn: (name: string) => Promise<void>) => who.names.reduce((p, n) => p.then(() => fn(n)), Promise.resolve());
 
-/** Everyone on the roster file who stays, every entry read (themes or not): Session text never loses a name of theirs. */
+/** Everyone on the roster file who stays, every entry read (themes or not): Session text never loses a name of theirs, and a Loot box that names only them stays. */
 const staying = async (who: Leavers) => (await rosterNames()).people.filter((p) => !who.names.some((n) => namesMatch(n, p)));
 
 /** In the order they run: the roster last, so the Profile stays while anything else is still to go. Each file's module counts and removes its own records. */
@@ -111,8 +112,11 @@ const REMOVERS: Remover[] = [
   {
     file: "loot",
     leftover: true,
-    count: async (who) => ({ lootBoxes: lootNaming(await fetchLootRaw(), who.names) }),
-    remove: (who) => removeLootNaming(who.names),
+    count: async (who) => {
+      const [raw, stay] = await Promise.all([fetchLootRaw(), staying(who)]);
+      return { lootBoxes: lootNaming(raw, who.names, stay) };
+    },
+    remove: async (who) => removeLootNaming(who.names, await staying(who)),
   },
   {
     file: "roster",
@@ -210,6 +214,22 @@ async function strayNames(): Promise<string[]> {
 
 /** Looks up the sign-in address a person's Boss Room votes carry, or nothing when it isn't known (the app's directory lookup; this module does no lookups itself). */
 export type MailOf = (name: string) => Promise<string | undefined>;
+
+/** The address a name lookup found, only when the person found has exactly that name: a lookup's one near-miss never hands over someone else's. */
+export const exactMail = (name: string, r: Resolution): string | undefined => (r.status === "found" && namesMatch(r.person.displayName, name) ? r.person.mail : undefined);
+
+/**
+ * Who leaves with a Crawler (ADR 0013): their name, plus the sign-in address their Boss Room votes carry. A Crawler linked to Entra ID
+ * carries their stored address, with no lookup (so it works while Entra ID is unreachable). One not linked carries the name lookup's
+ * address only when it found exactly them; a failed lookup, several people or a near-miss gives names only. One linked elsewhere has none.
+ */
+export async function leaversOf(p: { name: string; identity?: Identity }, lookup: (name: string) => Promise<Resolution>): Promise<Leavers> {
+  const stored = entraOf(p)?.mail;
+  if (stored) return { names: [p.name], mails: [stored] };
+  if (p.identity) return { names: [p.name], mails: [] };
+  const mail = await lookup(p.name).then((r) => exactMail(p.name, r), () => undefined);
+  return { names: [p.name], mails: mail ? [mail] : [] };
+}
 
 /** The people off the roster, each with the sign-in address the lookup knows for them (names only where it knows none). */
 async function strays(mailOf?: MailOf): Promise<Leavers> {

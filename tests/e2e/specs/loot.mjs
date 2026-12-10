@@ -1,15 +1,19 @@
 export const covers = [
   "src/lib/loot-claim.ts",
   "src/lib/loot.ts",
+  "src/lib/loot-reader.ts",
+  "src/lib/boss-loot.ts",
   "src/lib/loot-announcer.ts",
   "src/hooks/use-loot.ts",
   "src/components/strengths/loot-card.tsx",
+  "src/components/boss/loot.tsx",
+  "src/components/boss/library.tsx",
   "src/lib/duels.ts",
 ];
 
-export async function steps({ step, check, open, partyReady, state, waitFor, settled, LOAD_MS }) {
+export async function steps({ step, check, open, partyReady, state, waitFor, settled, errorsIn, LOAD_MS }) {
 await step("Loot boxes from Gestalt: rarity, toss and undo, keep, alliance, duel, quest, refresh after a chat", async () => {
-  const { app, page, ctx } = await open("?variant=raw&loot=1");
+  const { app, page, ctx } = await open("?variant=raw&loot=1", { gestalt: true });
   const CLAIMS = "/Team Strengths Tracker/loot-claims.json";
   await partyReady(app);
   const LOOT = app.locator("section#loot");
@@ -88,6 +92,113 @@ await step("Loot boxes from Gestalt: rarity, toss and undo, keep, alliance, duel
   await settled(page);
   check(!(await app.locator("section#loot p.font-mono").count()) && (await app.locator("section#loot").getByText("Give Elena the first draft of the strategy", { exact: true }).isVisible()), "Dungeon extras off: plain wording, same loot");
   await app.getByRole("switch", { name: "Dungeon extras" }).click();
+  await ctx.close();
+});
+
+await step("Loot boxes for rooms from Gestalt are listed in the Boss Rooms library", async () => {
+  // The room view takes its boxes from the same reader as the Party's card: the box for a room that the card does not count as left out shows here.
+  const { app, ctx } = await open("?boss=1&loot=1&route=" + encodeURIComponent("encounters?tab=boss#boss-library"), { gestalt: true });
+  const ROOMS = app.locator("section[aria-labelledby=boss-loot]");
+  await ROOMS.getByText(/Review of the outage room/).waitFor({ timeout: 45000 });
+  check(/Room review:\s*Review of the outage room · passes/.test(await ROOMS.innerText()), "a Gestalt box for a room is listed in the Boss Rooms library");
+  check(!(await ROOMS.getByText("Bold party insight").count()), "the Party's boxes are not listed there");
+  await ctx.close();
+});
+
+await step("A room draft from Gestalt is claimed when its room is saved: Cancel, another room and a failed save leave it", async () => {
+  // ?bossRaid=1 puts the Manager's own room file in place, so a spec can refuse its saves.
+  const { app, page, ctx } = await open("?boss=1&bossRaid=1&loot=1&route=" + encodeURIComponent("encounters?tab=boss#boss-library"), { gestalt: true });
+  const ROOMS = app.locator("section[aria-labelledby=boss-loot]");
+  const LIBRARY = "/Team Strengths Tracker/boss-rooms.json";
+  const CLAIMS = "/Team Strengths Tracker/loot-claims.json";
+  const A = "Late handoff draft", B = "Silent vendor draft";
+  const row = (name) => ROOMS.locator("li", { hasText: name });
+  const openIt = (name) => row(name).getByRole("button", { name: "Open in the editor" }).click();
+  const title = app.locator("#room-title");
+  const tick = () => app.getByRole("checkbox", { name: /I checked that this room names no customer/ }).click();
+  const refuse = (path) => page.evaluate((p) => (window.__e2e.fail.update = p), path);
+  const files = async () => (await state(page)).files;
+  const rooms = async () => JSON.parse((await files())[LIBRARY]).rooms;
+  const claimedPattern = (id) => new RegExp(`"${id}":\\s*\\{\\s*"status":\\s*"claimed"`);
+  const claimed = async (id) => claimedPattern(id).test((await files())[CLAIMS] || "");
+  const untouched = async (id) => !new RegExp(id).test((await files())[CLAIMS] || "");
+  await row(A).waitFor({ timeout: 45000 });
+  await row(B).waitFor();
+
+  // Opening a draft claims nothing, and Cancel leaves the box where it was.
+  await openIt(A);
+  await title.waitFor();
+  check((await title.inputValue()) === A, "Open in the editor shows the draft");
+  await settled(page);
+  check(await untouched("g-8"), "opening the draft claims nothing");
+  await app.getByRole("button", { name: "Cancel" }).click();
+  await settled(page);
+  check((await row(A).count()) === 1 && (await untouched("g-8")), "Cancel: the box is still listed and nothing is claimed");
+
+  // The editor shows the room opened last.
+  await openIt(A);
+  await title.waitFor();
+  const happening = await app.locator("#room-happening").inputValue(); // text that passes the editor's checks, for the other room below
+  await app.getByRole("button", { name: "Edit Outage Raid" }).click();
+  await settled(page);
+  check((await title.inputValue()) === "Outage Raid", "Edit on another room shows that room, not the draft");
+  check((await row(A).count()) === 1 && (await untouched("g-8")), "the draft's box is left alone");
+  // Saving that room writes no claim for the draft's box.
+  await app.locator("#room-happening").fill(happening);
+  await app.getByRole("button", { name: "Save room" }).click();
+  await app.getByText("Room saved.").first().waitFor({ timeout: 10000 });
+  await settled(page);
+  check((await row(A).count()) === 1 && (await untouched("g-8")), "saving the other room leaves the draft's box alone");
+
+  // A save that fails claims nothing; a save that works claims the box.
+  await openIt(A);
+  await title.waitFor();
+  await tick();
+  await refuse(LIBRARY);
+  await app.getByRole("button", { name: "Save room" }).click();
+  await settled(page);
+  check((await title.count()) === 1 && !(await rooms()).some((r) => r.title === A) && (await untouched("g-8")), "a failed save keeps the editor open and claims nothing");
+  await refuse("");
+  await app.getByRole("button", { name: "Save room" }).click();
+  await waitFor(page, (x) => JSON.parse(x.files[LIBRARY]).rooms.some((r) => r.title === A) && claimedPattern("g-8").test(x.files[CLAIMS] || ""), "room saved and box claimed");
+  await row(A).waitFor({ state: "detached", timeout: 10000 });
+  check((await rooms()).find((r) => r.title === A)?.key === "gestalt-g-8", "the saved room has the key the box gives it");
+
+  // A saved room whose claim failed: the box waits, and opening it again claims it without a second copy.
+  await refuse(CLAIMS);
+  await openIt(B);
+  await title.waitFor();
+  await tick();
+  await app.getByRole("button", { name: "Save room" }).click();
+  await app.getByText(/The room is saved, but its draft couldn't be marked claimed/).first().waitFor({ timeout: 10000 });
+  check((await rooms()).some((r) => r.title === B) && (await row(B).count()) === 1 && !(await claimed("g-9")), "room saved, box still listed and unclaimed");
+  await refuse("");
+  await openIt(B);
+  await waitFor(page, (x) => claimedPattern("g-9").test(x.files[CLAIMS] || ""), "box claimed with no second copy");
+  await row(B).waitFor({ state: "detached", timeout: 10000 });
+  check((await title.count()) === 0 && (await rooms()).filter((r) => r.title === B).length === 1, "no editor opened and the library holds one copy");
+  await ctx.close();
+});
+
+const REFUSED = "A refused room write leaves a room's box listed and says so, with nothing thrown";
+await step(REFUSED, async () => {
+  const { app, page, ctx } = await open("?boss=1&bossRaid=1&loot=1&route=" + encodeURIComponent("encounters?tab=boss#boss-library"), { gestalt: true });
+  const ROOMS = app.locator("section[aria-labelledby=boss-loot]");
+  const LIBRARY = "/Team Strengths Tracker/boss-rooms.json";
+  const CLAIMS = "/Team Strengths Tracker/loot-claims.json";
+  const row = ROOMS.locator("li", { hasText: "Review of the raid room" });
+  await row.waitFor({ timeout: 45000 });
+  await page.evaluate((p) => (window.__e2e.fail.update = p), LIBRARY);
+  await row.getByRole("button", { name: "Show on the room" }).click();
+  await app.getByText("Couldn't save to OneDrive. Try again.").first().waitFor({ timeout: 10000 });
+  await settled(page);
+  const files = (await state(page)).files;
+  check((await row.count()) === 1 && !/g-10/.test(files[CLAIMS] || "") && !/"review"/.test(files[LIBRARY]), "the room write was refused: the box is still listed, nothing is claimed and the room is unchanged");
+  check(!errorsIn(REFUSED).some((e) => /pageerror/.test(e)), "the refused write threw nothing");
+  await page.evaluate(() => (window.__e2e.fail.update = ""));
+  await row.getByRole("button", { name: "Show on the room" }).click();
+  await waitFor(page, (x) => /"review"/.test(x.files[LIBRARY]) && /"g-10":\s*\{\s*"status":\s*"claimed"/.test(x.files[CLAIMS] || ""), "room changed and box claimed");
+  await row.waitFor({ state: "detached", timeout: 10000 });
   await ctx.close();
 });
 }

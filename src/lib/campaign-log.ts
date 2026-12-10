@@ -1,9 +1,5 @@
 import { circleShortNames, circlesOfImpact, performanceConversation } from "@/lib/company-model";
-import { format } from "date-fns/format";
-import { parseISO } from "date-fns/parseISO";
-import { subMonths } from "date-fns/subMonths";
-import { addDays } from "@/lib/this-week";
-import { daysSince } from "@/lib/playbook";
+import { addDays, addMonths, daysBetween, isoWeek } from "@/lib/day";
 import { circleOf, type CircleId } from "@/lib/paths";
 import type { DevelopmentPlan } from "@/lib/development";
 import type { PersonNotes } from "@/lib/manager-notes";
@@ -90,10 +86,10 @@ export interface ConnectSeason {
 }
 
 export function connectSeason(connectDate: string, lastConnectDate: string, today: string): ConnectSeason {
-  const daysLeft = connectDate ? daysSince(today, connectDate) : null;
+  const daysLeft = connectDate ? daysBetween(today, connectDate) : null;
   // A company with no Performance conversation has no season at all.
   const inSeason = !!performanceConversation() && daysLeft !== null && daysLeft >= 0 && daysLeft <= seasonDays();
-  const periodStart = lastConnectDate || format(subMonths(parseISO(connectDate || today), cycleMonths()), "yyyy-MM-dd");
+  const periodStart = lastConnectDate || addMonths(connectDate || today, -cycleMonths());
   return { next: connectDate, daysLeft, inSeason, periodStart };
 }
 
@@ -128,16 +124,6 @@ export function connectReadiness(person: Person, pn: PersonNotes, plan: Developm
 }
 
 /* ---------- Your weekly self-check over time ---------- */
-
-/** ISO week for a yyyy-MM-dd date, like "2026-W43". */
-export function isoWeek(day: string): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  const dayNum = d.getUTCDay() || 7; // Monday 1 … Sunday 7
-  d.setUTCDate(d.getUTCDate() + 4 - dayNum); // the Thursday of this week decides the year
-  const yearStart = Date.UTC(d.getUTCFullYear(), 0, 1);
-  const week = Math.ceil(((d.getTime() - yearStart) / 86_400_000 + 1) / 7);
-  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
-}
 
 /** The last n ISO weeks, this week first. */
 export function lastWeeks(today: string, n: number): string[] {

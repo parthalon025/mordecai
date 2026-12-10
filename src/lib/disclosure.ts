@@ -50,10 +50,3 @@ export function isOpen(id: string, defaultOpen: boolean): boolean {
   const v = useDisclosure.getState().open[id];
   return v === undefined ? defaultOpen : v;
 }
-
-/** Open a section (if it's collapsible) and bring it into view: for in-page links. */
-export function revealSection(id: string) {
-  useDisclosure.getState().set(id, true);
-  // Let the section render its content before scrolling to it.
-  window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 30);
-}

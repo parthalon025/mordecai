@@ -46,6 +46,8 @@ Mordecai's own runtime behaviour on `@microsoft/cmr-apps` 1.1.0 has not run agai
 - `ms app deploy` publishes the pushed commit.
 - On freshly generated code, a OneDrive file write followed by a read works.
 - On freshly generated code, a SharePoint file write followed by a read works.
+- (Added 2026-12-09.) The Mac installer runs end to end. It is parsed under bash 3.2, linted, and its helper that calls the setup tool is run against a stand-in in CI, but nothing has run it on a Mac.
+- (Added 2026-12-09.) The setup tool's install scripts run under newer npm versions. A harness run on npm 11.12 warns that npm didn't run esbuild's install script, because no allow-list covers it. The same warning showed before the tool was installed from a lock, and the fake setup tool still ran. What Microsoft's real tool needs from esbuild's install script on such an npm is untested.
 
 ## Rollback
 
@@ -54,3 +56,12 @@ Revert the commits that made this move.
 - package.json and both lockfiles go back to `@microsoft/managed-apps` 0.5.11, and the devDependency is removed.
 - The specifiers and the installers' pin go back to `@microsoft/managed-apps-cli@0.32.2`. The lint's partner rule makes those three move together.
 - `SDK_RENAMES` takes the reverse entry, so that copies updated in between convert back.
+
+## Amendment, 2026-12-09: the setup tool installs from its own lock, and a snapshot catches drift
+
+Release 1.13.3 changes how the setup tool is installed and how a change to it is caught. The pin above stays: `@microsoft/cmr-cli` 1.1.0.
+
+- **The lock.** `scripts/install/cli` holds a `package.json` and a `package-lock.json` that pin the setup tool and every package it uses, each from the public npm registry with a checksum, at a version at least 7 days old, which is what a company package source serves. All three installers install the tool with `npm ci` from that lock, into the setup folder, exactly as locked. Before 1.13.3 they ran `npm install` on the tool alone, which fetched the newest version of each of its packages, so any package published in the past week stopped every install on a company computer that got its packages through a source holding new versions back.
+- **A tool that differs is replaced.** `setup-check.mjs tool` compares the setup folder with the shipped lock, by npm's own record of what it installed, and answers keep (every part matches), install exactly as locked, cannot replace, or lock missing or changed. A tool whose parts differ from the lock, including the right tool from the earlier unlocked install, is replaced; the installers' own files beside it stay. A missing or changed lock stops setup before anything is installed, with words that say to download Mordecai again and not that running again picks up. A tool named explicitly for development or the harness (`MORDECAI_CLI_PACKAGE`) installs as named, without the lock.
+- **The contract snapshot.** `scripts/install/cli/contract.json`, made by `scripts/ms-contract.mjs` from the pinned tool, records its version, the help of every command path the installers call (and of the `app add` group), the options each command takes and whether each needs a value, and the tool's refusal of an unknown command. A CI job makes it twice from the lock on windows-latest, requires identical results, then requires the committed file, and uploads the fresh one when they differ. The installer lint requires that the installers' command paths equal the snapshot's, that none is recorded as missing, and that the snapshot's version is the installers' pin. The harness's fake setup tool takes every decision about whether a call fits from the snapshot. A dropped command or a renamed flag in a newer tool now turns CI red before a Manager meets it. The job runs only the version, help and one unknown command, never a sign-in, so what the tool does past help is still unchecked (see "Unverified").
+- **Rollback.** Reverting to the earlier names also regenerates the setup tool's lock for the earlier tool (as its `package.json` says, with `--before` a date at least 7 days back) and the snapshot (take the contract job's artifact, or run the maker). The lint ties both to the installers' pin, so a pin that moves without them fails the gate.

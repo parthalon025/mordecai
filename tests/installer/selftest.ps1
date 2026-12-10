@@ -1,8 +1,11 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Checks the installer harness's guards on the real computer and the clipboard, without running an installer and
-  without touching anything real: pwsh -File tests/installer/selftest.ps1. Windows only (the harness loads UI Automation).
+  Checks the installer harness's guards on the real computer and the clipboard, and how it reads an installer's last
+  message, the verdict of a stop, where the setup tool's standard output went, the blocked PowerShell's record of every
+  start, the bare computer's PATH, the refusal of a yes to "Install it now?" where the real winget would start, the stand-in
+  winget and the bare computer's checks, without running an installer and without touching anything real:
+  pwsh -File tests/installer/selftest.ps1. Windows only (the harness loads UI Automation).
 #>
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'harness.psm1') -Force -DisableNameChecking
@@ -25,6 +28,17 @@ $changed = & $copy $same { param($c) $c.Files[$file] = [datetime]'2026-02-02' }
 Expect 'a real icon that changed is reported' (@(Compare-RealFootprint $same $changed).Count -eq 1)
 $setup = & $copy $same { param($c) $c.Setup = 'b|2' }
 Expect 'a changed real setup folder is reported' (@(Compare-RealFootprint $same $setup).Count -eq 1)
+$git = 'Git\cmd\git.exe|100|1;nodejs\node.exe|'
+$withGit = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = $git }
+$sameGit = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = $git }
+Expect 'Git and Node.js in the real Program Files folder as they were: no problem' (@(Compare-RealFootprint $withGit $sameGit).Count -eq 0)
+$upgraded = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = 'Git\cmd\git.exe|100|2;nodejs\node.exe|' }
+$found = @(Compare-RealFootprint $withGit $upgraded)
+Expect "a git.exe in the real Program Files folder with a new stamp is reported (got: $found)" ($found.Count -eq 1 -and $found[0] -match 'real Program Files')
+$installed = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = 'Git\cmd\git.exe|100|1;nodejs\node.exe|5|9' }
+Expect 'a node.exe that appeared in the real Program Files folder is reported' (@(Compare-RealFootprint $withGit $installed).Count -eq 1)
+$live = Get-RealFootprint
+Expect 'the real footprint reads the real Program Files folder (two entries)' (@("$($live.ProgramFiles)" -split ';').Count -eq 2)
 
 # ---- The clipboard after an installer phase ----
 
@@ -42,6 +56,215 @@ foreach ($t in $ClipboardTests) {
   $got = Get-ClipboardAction $t.Original $t.Current
   Expect "clipboard: original '$($t.Original)', now '$($t.Current)': want $($t.Want), got $got" ($got -eq $t.Want)
 }
+
+# ---- The installer's last message, and where the setup tool's standard output went ----
+
+$window = "==== Publishing`nDeployment failed (fake).`nSession ID: 0000`n`nSetup stopped: Publishing didn't finish.`n`nMicrosoft said: Deployment failed (fake).`nFix the problem and double-click Install-Mordecai again: it picks up where it stopped.`n"
+$last = Get-LastMessage ([pscustomobject]@{ Transcript = $window; LastDialog = $null }) -Node
+Expect "node path: the last message starts at 'Setup stopped:' (got: $last)" ($last.StartsWith('Setup stopped:') -and $last -match 'Microsoft said:' -and $last -notmatch 'Session ID')
+$done = "Setup stopped: an earlier phase`n==== Done`nMordecai is published.`n"
+Expect 'node path: a closing message after an earlier stop is the last message' ((Get-LastMessage ([pscustomobject]@{ Transcript = $done }) -Node).StartsWith('==== Done'))
+Expect 'node path: no stop and no Done gives no last message' ((Get-LastMessage ([pscustomobject]@{ Transcript = "==== Publishing`n" }) -Node) -eq '')
+Expect 'PowerShell path: the last message is the last dialog' ((Get-LastMessage ([pscustomobject]@{ Transcript = $window; LastDialog = 'Setup stopped.' })) -eq 'Setup stopped.')
+
+$call = { param($argv, $stdout) [pscustomobject]@{ argv = $argv; stdout = $stdout } }
+$onWindow = @((& $call @('auth', 'login') 'window'), (& $call @('app', 'init', '--display-name', 'Mordecai') 'console'),
+  (& $call @('app', 'play', '--no-browser') $null))
+Expect 'standard output on the window or a console: no problem' (@(Test-MsConsole $onWindow | ForEach-Object { $_ }).Count -eq 0)
+$taken = @(Test-MsConsole @((& $call @('app', 'add', 'data-source', '--connector', 'shared_x', '--as', 'action') 'redirected')) | ForEach-Object { $_ })
+Expect "a connector added with standard output taken away is reported (got: $taken)" ($taken.Count -eq 1 -and $taken[0] -match 'taken away')
+$unknown = @(Test-MsConsole @((& $call @('auth', 'login') $null)) | ForEach-Object { $_ })
+Expect "a sign-in with no record of standard output is reported (got: $unknown)" ($unknown.Count -eq 1)
+
+# ---- The verdict of a run that didn't finish ----
+
+$npmStop = "npm error code ENOTFOUND`nnpm error network request failed`n`nSetup stopped: Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with `"npm error`" in this window say what went wrong.`nFix the problem and double-click Install-Mordecai again: it picks up where it stopped.`n"
+$stop = Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop; Symptom = $null }) -Node
+Expect "node path: a stop is the verdict, its first line only (got: $stop)" ($stop -like "Setup stopped: Couldn't download Microsoft's setup tool (*)*in this window say what went wrong." -and $stop -notmatch 'double-click' -and $stop -notmatch "`n")
+$batchStop = "==== Installing`nSetup stopped: the new program was installed, but this window can't find it yet.`nFix the problem and double-click Install-Mordecai again: it picks up where it stopped.`n"
+Expect 'node path: the batch file''s own stop is the verdict too' ((Get-StopSymptom ([pscustomobject]@{ Transcript = $batchStop }) -Node) -eq "Setup stopped: the new program was installed, but this window can't find it yet.")
+Expect 'node path: the last stop is the verdict, as the last message reads it' ((Get-StopSymptom ([pscustomobject]@{ Transcript = "Setup stopped: an earlier phase`r`n$batchStop" }) -Node) -like '*the new program was installed*')
+$noStop = "==== Registering`nSomething crashed.`nPress any key to continue . . .`n"
+$crash = Get-StopSymptom ([pscustomobject]@{ Transcript = $noStop }) -Node
+Expect "node path: no stop message keeps 'ended without finishing' (got: $crash)" ($crash -eq 'the installer ended without finishing; its last line: Something crashed.')
+Expect 'a symptom a dialog or console rule set wins on the node path' ((Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop; Symptom = 'Setup stopped. (a dialog)' }) -Node) -eq 'Setup stopped. (a dialog)')
+$ps = Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop })
+Expect "PowerShell path: a stop line in the window is not read as the verdict (got: $ps)" ($ps -like 'the installer ended without finishing; its last line:*')
+
+# ---- The blocked PowerShell: every start is recorded, and any start but the route check is red ----
+
+$routeCheck = 'powershell.exe ' + $RouteCheckArguments
+Expect 'the route check alone is green' (@(Test-PowerShellStarts @($routeCheck)).Count -eq 0)
+Expect 'no start at all is green' (@(Test-PowerShellStarts @()).Count -eq 0)
+Expect 'the route check under a quoted full path is green' (@(Test-PowerShellStarts @("`"C:\Windows\System32\powershell.exe`" $RouteCheckArguments")).Count -eq 0)
+Expect 'the route check twice (a getter, then the installer it runs) is green' (@(Test-PowerShellStarts @($routeCheck, $routeCheck)).Count -eq 0)
+$extra = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\someone\Mordecai\scripts\install\install-windows.ps1"'
+$bad = @(Test-PowerShellStarts @($routeCheck, $extra))
+Expect "a planted extra start is red and names its command line (got: $bad)" ($bad.Count -eq 1 -and $bad[0].Contains($extra))
+$near = 'powershell.exe -NoProfile -NonInteractive -Command "Write-Output ok"'
+Expect 'another -Command line is red, not taken for the route check' (@(Test-PowerShellStarts @($near)).Count -eq 1)
+Expect 'a bare start with no arguments is red' (@(Test-PowerShellStarts @('powershell.exe')).Count -eq 1)
+
+# How a phase's starts become the run's verdict (run.ps1 reads Get-PowerShellStartsVerdict, then folds the problems into the symptom).
+$extraStart = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\nowhere\install-windows.ps1"'
+$startsDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-starts-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+try {
+  New-Item -ItemType Directory -Force -Path $startsDir | Out-Null
+  $n = 0
+  foreach ($line in @($routeCheck, $routeCheck, $extraStart)) { [IO.File]::WriteAllText((Join-Path $startsDir ('{0:D6}.txt' -f $n++)), $line) }
+  $phase1 = Get-PowerShellStartsVerdict $startsDir 0
+  Expect 'phase 1 of a run is judged on every start so far, and the stray one is a problem' ($phase1.Starts.Count -eq 3 -and $phase1.Problems.Count -eq 1)
+  $phase2 = Get-PowerShellStartsVerdict $startsDir 2
+  Expect 'a later phase is judged only on the starts it made (an earlier phase is skipped)' ($phase2.Starts.Count -eq 1 -and $phase2.Problems.Count -eq 1)
+  Expect 'a later phase that made none is green' ((Get-PowerShellStartsVerdict $startsDir 3).Problems.Count -eq 0)
+  Expect 'a run that never started the recording PowerShell has no starts and no problems' ((Get-PowerShellStartsVerdict (Join-Path $startsDir 'nowhere') 0).Problems.Count -eq 0)
+} finally { Remove-Item -LiteralPath $startsDir -Recurse -Force -ErrorAction SilentlyContinue }
+$stray = @(Test-PowerShellStarts @($routeCheck, $extraStart))
+$said = Get-PowerShellStartsSymptom $stray ''
+Expect "a stray start is the verdict, naming its command line (got: $said)" ($said.StartsWith('PowerShell was started where it is blocked, with the command line:') -and $said.Contains($extraStart))
+Expect 'a stray start in a phase that otherwise ended fine turns it red' ((Get-PowerShellStartsSymptom $stray $null) -like 'PowerShell was started*')
+$said = Get-PowerShellStartsSymptom $stray 'check failed: the app folder has no gestalt.config.json'
+Expect "a stray start keeps the run's own symptom after it (got: $said)" ($said.StartsWith('PowerShell was started') -and $said.EndsWith('; the run also ended: check failed: the app folder has no gestalt.config.json'))
+$said = Get-PowerShellStartsSymptom (@($stray) + @($stray) + @($stray)) ''
+Expect "more than one stray start is counted (got: $said)" ($said -like '*(and 2 more starts, see the log)')
+Expect 'the route check alone leaves the symptom as it was' ((Get-PowerShellStartsSymptom @() 'Setup stopped.') -eq 'Setup stopped.' -and (Get-PowerShellStartsSymptom @() '') -eq '')
+
+# The recording program itself, the way the .cmd files start it: the route check line from Install-Mordecai.cmd, run by cmd with
+# the recorder first on PATH, leaves one record that is the route check, and the check gets no "ok" (so the .cmd takes the Node.js route).
+$work = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$savedPath = $env:PATH
+try {
+  $sandbox = [pscustomobject]@{ Harness = $work }
+  New-Item -ItemType Directory -Force -Path $work | Out-Null
+  $shimDir = (New-Shims $sandbox -FakeBuild -Blocked 'recording')[-1]
+  $startsDir = Get-PowerShellStartsDir $sandbox
+  $routeLine = @(Get-Content -LiteralPath (Join-Path $RepoRoot 'Install-Mordecai.cmd') | Where-Object { $_ -match '^for /f .*powershell\.exe' })[0]
+  Expect 'Install-Mordecai.cmd has the route check line' ([bool]$routeLine)
+  $cmdFile = Join-Path $work 'route-check.cmd'
+  [IO.File]::WriteAllText($cmdFile, "@echo off`r`nset `"PS_OK=`"`r`n$routeLine`r`necho [%PS_OK%]`r`n", [Text.ASCIIEncoding]::new())
+  $env:PATH = "$shimDir;$env:PATH"
+  # The two blocked modes each have a program of their own: the file one, built first in the same sandbox, mustn't stand in for the recorder.
+  $fileShim = (New-Shims $sandbox -FakeBuild -Blocked 'file')[-1]
+  Expect 'the file-mode stand-in is a text file Windows refuses to start' ((Get-Content -LiteralPath (Join-Path $fileShim 'powershell.exe') -Raw) -match 'is blocked on this computer')
+  Expect 'the file-mode and recording stand-ins are in different folders' ($fileShim -ne $shimDir)
+  $shimDir = (New-Shims $sandbox -FakeBuild -Blocked 'recording')[-1]
+  Expect 'the recording stand-in is a program, not the file-mode text' ([IO.File]::ReadAllBytes((Join-Path $shimDir 'powershell.exe'))[0..1] -join ',' -eq '77,90')
+  $said = (& cmd.exe /d /c $cmdFile) -join ''
+  Expect "the route check gets no 'ok' from the recording PowerShell (got: $said)" ($said -eq '[]')
+  $starts = @(Get-PowerShellStarts $startsDir)
+  Expect "the route check is recorded once (got: $($starts -join ' | '))" ($starts.Count -eq 1)
+  Expect "the recorded route check is green (got: $(Test-PowerShellStarts $starts))" (@(Test-PowerShellStarts $starts).Count -eq 0)
+  $before = $starts.Count
+  & cmd.exe /d /c 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\nowhere\install-windows.ps1"' *> $null
+  $starts = @(Get-PowerShellStarts $startsDir $before)
+  $bad = @(Test-PowerShellStarts $starts)
+  Expect "a -File start through cmd is recorded and red (got: $($starts -join ' | '))" ($starts.Count -eq 1 -and $bad.Count -eq 1 -and $bad[0] -match 'install-windows\.ps1')
+} finally {
+  $env:PATH = $savedPath
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# ---- A bare computer: no Git or Node.js on PATH, a sandbox Program Files folder, a stand-in winget ----
+
+$scratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-$PID"
+New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+try {
+  $dir = { param($name, $files) $d = Join-Path $scratch $name; New-Item -ItemType Directory -Force -Path $d | Out-Null; foreach ($f in $files) { [IO.File]::WriteAllText((Join-Path $d $f), '') }; $d }
+  $system = & $dir 'system' @('cmd.exe', 'where.exe')
+  $gitDir = & $dir 'git' @('git.exe')
+  $nodeDir = & $dir 'node' @('node.exe', 'npm.cmd')
+  $aliasDir = & $dir 'windowsapps' @('winget.exe')
+  $realPath = ($system, $gitDir, $nodeDir, $aliasDir, (Join-Path $scratch 'not-there')) -join ';'
+  $bare = Get-BarePath $realPath
+  Expect "a bare PATH keeps the system folder (got: $bare)" ($bare -split ';' -contains $system)
+  Expect "a bare PATH drops the folder with Git (got: $bare)" ($bare -split ';' -notcontains $gitDir)
+  Expect "a bare PATH drops the folder with Node.js and npm (got: $bare)" ($bare -split ';' -notcontains $nodeDir)
+  Expect "a bare PATH drops the folder with winget (got: $bare)" ($bare -split ';' -notcontains $aliasDir)
+
+  # The harness refuses "yes" to "Install it now?" in a run where the real winget would start.
+  $standIn = & $dir 'shim-winget' @('winget.exe')
+  $yes = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  $no = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'N'; Symptom = $true })
+  $unrelated = @(@{ Prompt = 'Start now\? Press Y to start or N to cancel: '; Send = 'Y' })
+  $realFirst = ($aliasDir, $standIn, $system) -join ';'
+  $standInFirst = ($standIn, $aliasDir, $system) -join ';'
+  $refused = Get-UnsafeWingetAnswer $yes $realFirst $standIn
+  Expect "yes, with the real winget first on PATH, is refused (got: $refused)" ($refused -match 'real winget')
+  Expect 'yes, with no winget on PATH at all, is refused' ($null -ne (Get-UnsafeWingetAnswer $yes $system $standIn))
+  Expect 'yes, with the stand-in winget first on PATH, is allowed' ($null -eq (Get-UnsafeWingetAnswer $yes $standInFirst $standIn))
+  Expect 'no, with the real winget first on PATH, is allowed (the installer never starts it)' ($null -eq (Get-UnsafeWingetAnswer $no $realFirst $standIn))
+  Expect 'a rule about another question is not an answer to "Install it now?"' ($null -eq (Get-UnsafeWingetAnswer $unrelated $realFirst $standIn))
+  Expect 'the first rule that fits the question decides, as the driver picks it (no before yes)' ($null -eq (Get-UnsafeWingetAnswer ($no + $yes) $realFirst $standIn))
+  Expect 'the first rule that fits the question decides, as the driver picks it (yes before no)' ($null -ne (Get-UnsafeWingetAnswer ($yes + $no) $realFirst $standIn))
+  # The driver matches rules against everything printed since the last answer, not the bare question: so does the guard.
+  $yesForGit = @(@{ Prompt = 'Mordecai needs Git\.[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  $yesForStep = @(@{ Prompt = '==== Checking for Git[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  $yesForNode = @(@{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  $catchAllNo = @(@{ Prompt = '.'; Send = 'N' })
+  $catchAllYes = @(@{ Prompt = '.'; Send = 'Y' })
+  Expect 'a yes whose Prompt starts at "Mordecai needs Git" is refused with the real winget first' ($null -ne (Get-UnsafeWingetAnswer $yesForGit $realFirst $standIn))
+  Expect 'a yes whose Prompt starts at the step line is refused with the real winget first' ($null -ne (Get-UnsafeWingetAnswer $yesForStep $realFirst $standIn))
+  Expect 'a yes for Node.js only is refused with the real winget first' ($null -ne (Get-UnsafeWingetAnswer $yesForNode $realFirst $standIn))
+  Expect 'a yes whose Prompt starts at "Mordecai needs Git" is allowed with the stand-in first' ($null -eq (Get-UnsafeWingetAnswer $yesForGit $standInFirst $standIn))
+  Expect 'a catch-all no before a yes decides as the driver would: allowed' ($null -eq (Get-UnsafeWingetAnswer ($catchAllNo + $yes) $realFirst $standIn))
+  Expect 'a catch-all yes before a no decides as the driver would: refused' ($null -ne (Get-UnsafeWingetAnswer ($catchAllYes + $no) $realFirst $standIn))
+  # The text the guard tests is the text install-windows.cmd prints (a reworded installer must change the harness with it).
+  $cmdText = [IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\install\install-windows.cmd'))
+  Expect 'install-windows.cmd still asks "Install it now? Press Y to install or N to cancel: "' ($cmdText.Contains('choice /c YN /n /m "Install it now? Press Y to install or N to cancel: "'))
+  Expect 'install-windows.cmd still says "Mordecai needs %~1. Windows may ask for permission; click Yes."' ($cmdText.Contains('echo Mordecai needs %~1. Windows may ask for permission; click Yes.'))
+  Expect 'install-windows.cmd still installs Git and Node.js through :install_program with these names' ($cmdText.Contains('echo ==== Checking for Git') -and $cmdText.Contains('echo ==== Checking for Node.js') -and $cmdText.Contains('call :install_program "Git" "Git.Git"') -and $cmdText.Contains('call :install_program "Node.js (version 24 or newer)"'))
+  # Where the answer is typed, the same test runs on the run's real PATH.
+  Expect 'Get-WingetRisk: a yes with the real winget first is refused' ($null -ne (Get-WingetRisk 'Y' $realFirst $standIn))
+  Expect 'Get-WingetRisk: a yes with the stand-in first is allowed' ($null -eq (Get-WingetRisk 'y' $standInFirst $standIn))
+  Expect 'Get-WingetRisk: a no is allowed whatever is on PATH' ($null -eq (Get-WingetRisk 'N' $realFirst $standIn))
+  Expect 'Get-WingetRisk: a yes in a run with no stand-in is refused even when a winget is first' ($null -ne (Get-WingetRisk 'Y' $standInFirst ''))
+  # A plan may not click Install in a dialog (the PowerShell route's "Install it now?"): refused before any click.
+  $clicked = try { Invoke-DialogRule $null @{ Click = 'Install' }; 'no error' } catch { $_.Exception.Message }
+  Expect "a dialog rule that clicks Install is refused (got: $clicked)" ($clicked -match "may not click 'Install'")
+  # A bare computer has no npm shim (npm needs Node.js); the other runs do.
+  $shimSandbox = [pscustomobject]@{ Harness = Join-Path $scratch 'shim-sandbox' }
+  New-Item -ItemType Directory -Force -Path $shimSandbox.Harness | Out-Null
+  $bareShims = @(New-Shims $shimSandbox -FakeBuild -Bare)
+  Expect "a bare computer's shims hold no npm (got: $bareShims)" ($bareShims.Count -eq 0 -and -not (Test-Path (Join-Path $shimSandbox.Harness 'shim-npm')))
+  $shims = @(New-Shims $shimSandbox -FakeBuild)
+  Expect "another run's shims hold the npm shim (got: $shims)" ($shims.Count -eq 1 -and (Test-Path (Join-Path $shims[0] 'npm.cmd')))
+
+  # The stand-in winget records what it was asked and installs nothing, whatever the arguments hold.
+  $built = New-StandInWinget (Join-Path $scratch 'built')
+  $programFiles = & $dir 'ProgramFiles' @()
+  $listing = Get-FolderListing $programFiles
+  $asked = @('install', '--id', 'Git.Git', '-e', '--silent', 'a "quoted" word', '100%', 'Zoë')
+  $argLine = ($asked | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+  # Started as the installer starts it on a bare computer: ProgramFiles names the sandbox folder.
+  $env:HARNESS_WINGET_LOG = $built.Log
+  $realProgramFiles = $env:ProgramFiles
+  $env:ProgramFiles = $programFiles
+  try { $p = Start-Process -FilePath $built.Exe -ArgumentList $argLine -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $scratch 'winget-out.txt') } finally { Remove-Item Env:HARNESS_WINGET_LOG; $env:ProgramFiles = $realProgramFiles }
+  Expect "the stand-in winget exits 0 (got: $($p.ExitCode))" ($p.ExitCode -eq 0)
+  $calls = @(Read-JsonLines $built.Log)
+  Expect "the stand-in winget logs one call (got: $($calls.Count))" ($calls.Count -eq 1)
+  Expect "the stand-in winget logs its arguments exactly (got: $($calls[0].argv -join ' | '))" ($calls.Count -eq 1 -and ($calls[0].argv -join '|') -eq ($asked -join '|'))
+  Expect 'the stand-in winget installs nothing in the sandbox Program Files folder' (((Get-FolderListing $programFiles) -join "`n") -eq ($listing -join "`n"))
+  # The check above can fail: the listing of a folder that gained a file differs.
+  [IO.File]::WriteAllText((Join-Path $programFiles 'installed.txt'), 'x')
+  Expect 'a sandbox Program Files folder that gained a file lists differently' (((Get-FolderListing $programFiles) -join "`n") -ne ($listing -join "`n"))
+  Remove-Item -LiteralPath (Join-Path $programFiles 'installed.txt')
+
+  # The checks after a bare run: one install request for the ids the scenario names, and Program Files as it was.
+  $install = { param($id) [pscustomobject]@{ argv = @('install', '--id', $id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements') } }
+  $okRun = @(Test-BareComputer -WingetCalls @(& $install 'Git.Git') -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "one request for the Git package id passes (got: $okRun)" ($okRun.Count -eq 0)
+  $none = @(Test-BareComputer -WingetCalls @() -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "no winget request at all fails (got: $none)" ($none.Count -eq 1 -and $none[0] -match 'Git\.Git')
+  $twice = @(Test-BareComputer -WingetCalls @((& $install 'Git.Git'), (& $install 'Git.Git')) -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "a second request fails (got: $twice)" ($twice.Count -eq 1)
+  $wrongId = @(Test-BareComputer -WingetCalls @(& $install 'Git.GitHub') -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "another package id fails (got: $wrongId)" ($wrongId.Count -eq 1)
+  $notInstall = @(Test-BareComputer -WingetCalls @([pscustomobject]@{ argv = @('upgrade', '--id', 'Git.Git') }) -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter $listing)
+  Expect "a request that is not an install fails (got: $notInstall)" ($notInstall.Count -eq 1)
+  $changed = @(Test-BareComputer -WingetCalls @(& $install 'Git.Git') -WingetIds @('Git.Git') -ProgramFilesBefore $listing -ProgramFilesAfter @('Git\cmd\git.exe|0'))
+  Expect "a changed Program Files folder fails (got: $changed)" ($changed.Count -eq 1 -and $changed[0] -match 'Program Files')
+} finally { Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue }
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'

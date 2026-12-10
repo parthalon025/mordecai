@@ -6,6 +6,7 @@ import { optionalAnswers } from "@/lib/boss-forms";
 import type { ApproachId, RawResponse, TotalsRow } from "@/lib/boss-types";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { midWord, productName } from "@/lib/skin";
+import { DAY_MS } from "@/lib/day";
 
 // The connector side of the vote sources other than Microsoft Forms: the form's
 // live Excel workbook and a SharePoint Loadouts list (setup checks, the calls the
@@ -40,7 +41,7 @@ const approach = (v: unknown): ApproachId | null => {
 };
 const choice = (v: unknown): string => (typeof v === "string" ? v : typeof o(v).Value === "string" ? String(o(v).Value) : "");
 const iso = (v: unknown): string => {
-  if (typeof v === "number" && Number.isFinite(v)) return new Date(Math.round((v - 25569) * 86_400_000)).toISOString(); // Excel serial date
+  if (typeof v === "number" && Number.isFinite(v)) return new Date(Math.round((v - 25569) * DAY_MS)).toISOString(); // Excel serial date: days of time since 1899-12-30
   const t = Date.parse(String(v ?? ""));
   return Number.isFinite(t) ? new Date(t).toISOString() : "";
 };

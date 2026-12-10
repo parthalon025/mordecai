@@ -76,24 +76,46 @@ try {
   Log "# $Scenario ($build)`n$($def.Description)`nExpect: $($def.Expect)`nSandbox: $($sandbox.Dir)`nStarted: $($started.ToString('s'))`nRepository: $RepoRoot"
 
   $before = Get-RealFootprint
-  $zip = New-ReleaseZip -Destination (Join-Path $sandbox.Harness 'Mordecai.zip') -Prefix "Mordecai-$version" -Scratch $sandbox.Harness
+  # The fake ms reaches the setup folder the way the real tool does: through the release's lock (scripts/install/cli), which
+  # the zip carries with the tool resolved to the fake's package file; npm ci installs the other parts as locked.
   $cliPackage = New-FakeMsPackage -Destination $sandbox.Harness -NpmCache $npmCache
-  Log "Release zip: $zip (version $version)`nFake ms CLI: $cliPackage"
+  $toolLock = New-HarnessToolLock $sandbox $cliPackage
+  $zip = New-ReleaseZip -Destination (Join-Path $sandbox.Harness 'Mordecai.zip') -Prefix "Mordecai-$version" -Scratch $sandbox.Harness -Replace @{ $ToolLockPath = $toolLock }
+  Log "Release zip: $zip (version $version)`nFake ms CLI: $cliPackage`nSetup tool lock in the zip: $toolLock"
+  # A phase with Release = '<tag>' installs that release as published (1.13.2's own installers, Get-Mordecai.cmd and Update icon);
+  # the tool is the fake ms package through MORDECAI_CLI_PACKAGE, as every install was before the lock existed.
+  $oldReleases = @{}
 
   $phases = @($def.Phases)
   for ($i = 0; $i -lt $phases.Count; $i++) {
     $ph = $phases[$i]
-    $blocked = $ph.PowerShell -eq 'blocked'
+    # 'blocked': a powershell.exe that records every start and answers nothing; 'blocked-file': one Windows can't start.
+    $blocked = $ph.PowerShell -in 'blocked', 'blocked-file'
+    $shell = if ($ph.PowerShell -eq 'blocked') { 'recording' } elseif ($blocked) { 'file' } else { '' }
     $policy = if ("$($ph.PowerShell)" -like 'policy-*') { "$($ph.PowerShell)".Substring(7) } else { $null }
-    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -BlockPowerShell:$blocked -PolicyPowerShell:([bool]$policy)
+    # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else.
+    $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
+    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare)
+    if ($bare) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
     $recorded = Read-Setting $sandbox 'app-dir'
+    $phaseZip = $zip
+    $phaseVersion = $version
+    if ($ph.Release) {
+      if (-not $oldReleases.ContainsKey($ph.Release)) {
+        $tagVersion = Get-TagVersion $ph.Release
+        $oldReleases[$ph.Release] = @{ Version = $tagVersion; Zip = New-ReleaseZip -Destination (Join-Path $sandbox.Harness "Mordecai-$($ph.Release).zip") -Prefix "Mordecai-$tagVersion" -Scratch $sandbox.Harness -Tag $ph.Release }
+        Log "Release $($ph.Release) as published: $($oldReleases[$ph.Release].Zip) (version $tagVersion)"
+      }
+      $phaseZip = $oldReleases[$ph.Release].Zip
+      $phaseVersion = $oldReleases[$ph.Release].Version
+    }
     $titles = @('Mordecai setup')
     $dialogs = $SetupDialogs
     switch ($ph.Entry) {
       'package' {
-        $appDir = Join-Path $sandbox.Home "Documents\Mordecai-$version"
+        $appDir = Join-Path $sandbox.Home "Documents\Mordecai-$phaseVersion"
         if (-not (Test-Path -LiteralPath $appDir)) {
-          [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $sandbox.Home 'Documents'))
+          [IO.Compression.ZipFile]::ExtractToDirectory($phaseZip, (Join-Path $sandbox.Home 'Documents'))
           if ($ph.Motw) { Set-InternetZone $appDir }
         }
         $file = Join-Path $appDir 'Install-Mordecai.cmd'
@@ -101,7 +123,11 @@ try {
       'get-mordecai' {
         $appDir = Join-Path $sandbox.Home 'Mordecai'
         $file = Join-Path $sandbox.Home 'Downloads\Get-Mordecai.cmd'
-        Copy-Item -LiteralPath (Join-Path $RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force
+        if ($ph.Release) {
+          # That release's own Get-Mordecai.cmd, as its zip carries it.
+          $archive = [IO.Compression.ZipFile]::OpenRead($phaseZip)
+          try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("Mordecai-$phaseVersion/Get-Mordecai.cmd"), $file, $true) } finally { $archive.Dispose() }
+        } else { Copy-Item -LiteralPath (Join-Path $RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force }
       }
       'update-icon' { $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Update Mordecai.cmd' }
       'uninstall' {
@@ -111,6 +137,9 @@ try {
       default { throw "Unknown entry '$($ph.Entry)'." }
     }
     if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
+    # Dialogs / Console: this phase's own answers, tried before the scenario file's (an environment ID, a sharing choice).
+    if ($ph.Dialogs) { $dialogs = @($ph.Dialogs) + @($dialogs) }
+    $console = if ($ph.Console) { @($ph.Console) + @($ConsoleAnswers) } else { $ConsoleAnswers }
     if (-not (Test-Path -LiteralPath $file)) { throw "The installer file isn't there: $file" }
     # Before: what an earlier run left behind (a different setup tool, regenerated code), made just before this phase.
     if ($ph.Before) {
@@ -123,25 +152,43 @@ try {
       $p = Join-Path $sandbox.Setup $k
       $kept[$k] = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
     }
+    # AppFilesKept: files in the app folder this phase must leave as they were (what makes a copy its own).
+    $keptApp = @{}
+    foreach ($k in @($ph.AppFilesKept | Where-Object { $_ })) {
+      $p = Join-Path $appDir $k
+      $keptApp[$k] = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
+    }
     # NpmCache = 'empty': a cache of the run's own, so every package comes from the registry (none from your cache).
     $phaseCache = $npmCache
     if ($ph.NpmCache -eq 'empty') {
       $phaseCache = Join-Path $sandbox.Dir 'npm-cache-empty'
       New-Item -ItemType Directory -Force -Path $phaseCache | Out-Null
     }
-    $extra = @{ MORDECAI_DIR = $appDir; MORDECAI_CLI_PACKAGE = $cliPackage }
-    if ($ph.Entry -in 'get-mordecai', 'update-icon') { $extra['MORDECAI_ARCHIVE'] = $zip }
+    $extra = @{ MORDECAI_DIR = $appDir }
+    if ($ph.Entry -in 'get-mordecai', 'update-icon') { $extra['MORDECAI_ARCHIVE'] = $phaseZip }
+    if ($ph.Release) { $extra['MORDECAI_CLI_PACKAGE'] = $cliPackage }
+    if ($bare) {
+      # The Program Files folder install-windows.cmd looks in for Git and Node.js after an install is the run's own.
+      foreach ($k in 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)') { $extra[$k] = $bare.ProgramFiles }
+      $extra['HARNESS_WINGET_LOG'] = $bare.Winget.Log
+    }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
-    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache
+    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare)
+    # A yes to "Install it now?" runs winget: refused here, before the installer starts, and again where Invoke-Installer types it,
+    # unless the winget this run finds first is the stand-in.
+    $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
+    if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
 
-    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($blocked) { ', PowerShell blocked' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })"
+    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })"
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
     Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
+    $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
+    $wingetBefore = if ($bare) { (Read-JsonLines $bare.Winget.Log).Count } else { 0 }
     # The uninstaller asks Task Scheduler about the weekly check by name; its copy in the setup folder must take the
     # harness's throwaway name (MORDECAI_TASK_NAME), or it would find, list and delete the real task.
     if ($ph.Entry -eq 'uninstall' -and $before.Task -and (Get-Content -LiteralPath $file -Raw) -notmatch 'MORDECAI_TASK_NAME') {
@@ -149,19 +196,29 @@ try {
     }
     $turn = Enter-ClipboardTurn
     try {
-      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $ConsoleAnswers -Titles $titles `
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
         -Say { param($line) Write-Host "   $line" }
     } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
+    # Every start of PowerShell this phase made on the blocked route, and the ones that weren't the route check.
+    $ps = Get-PowerShellStartsVerdict (Get-PowerShellStartsDir $sandbox) $psStartsBefore
+    $psStarts = @($ps.Starts)
+    $psProblems = @($ps.Problems)
 
     Log "`n### What happened ($($r.Seconds) s, cmd exit code $($r.ExitCode))"
     $r.Events | ForEach-Object { Log $_ }
+    if ($shell -eq 'recording') {
+      Log "`n### PowerShell starts ($($psStarts.Count); the route check is the only one a run may make)"
+      $psStarts | ForEach-Object { Log $_ }
+    }
     Log "`n### Black window"
     Log $r.Transcript
     Log "`n### ms calls"
     $calls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+    $last = Get-LastMessage $r -Node:$blocked
+    Log "`n### Last message`n$last"
 
     $failures = @()
     # ExpectStop: this phase must stop where the regex says (what the person reads: the "Setup stopped" dialog, or the
@@ -170,20 +227,51 @@ try {
     if ($ph.ExpectStop) {
       $said = if ($r.Symptom) { $r.Symptom } else { $r.Transcript }
       if (-not $stopped) { $failures += "it finished, but this run must stop: $($ph.ExpectStop)" }
-      elseif ($said -notmatch $ph.ExpectStop) { $symptom = if ($r.Symptom) { $r.Symptom } else { "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" } }
+      elseif ($said -notmatch $ph.ExpectStop) { $symptom = Get-StopSymptom $r -Node:$blocked }
       else { Log "`n### Stopped as expected ($($ph.ExpectStop))"; Write-Host "   stopped as expected: $($ph.ExpectStop)" }
     }
     # Saw / NotSaw: what the person must (not) be shown in this run, matched against the dialogs and the black window.
     $shown = "$($r.Events -join "`n")`n$($r.Transcript)"
     $seen = @(@($ph.Saw | Where-Object { $_ } | Where-Object { $shown -notmatch $_ } | ForEach-Object { "the person was never shown: $_" }) +
       @($ph.NotSaw | Where-Object { $_ } | Where-Object { $shown -match $_ } | ForEach-Object { "the person was shown: $([regex]::Match($shown, $_).Value.Trim())" }))
+    # NoMsCalls: ms verbs this run must never have reached (a run that stops before publishing makes no deploy call).
+    $seen = @($seen) + @($ph.NoMsCalls | Where-Object { $_ } | Where-Object { $verb = $_; @($calls | Where-Object { (Get-MsVerb $_) -eq $verb }).Count } |
+      ForEach-Object { "ms was asked to '$_', which this run must never reach" })
+    # MsCalls: regexes for calls this run must have made (the arguments, joined by spaces), such as an environment ID.
+    $seen = @($seen) + @($ph.MsCalls | Where-Object { $_ } | Where-Object { $re = $_; -not @($calls | Where-Object { ($_.argv -join ' ') -match $re }).Count } |
+      ForEach-Object { "ms was never asked: $_ (it was asked: $(($calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" })
+    # LastSaw / LastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show, apart from
+    # what the setup tool itself printed in the black window above it.
+    $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +
+      @($ph.LastNotSaw | Where-Object { $_ } | Where-Object { $last -match $_ } | ForEach-Object { "the last message showed: $([regex]::Match($last, $_).Value.Trim())" }))
+    # The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock: it
+    # would have run Microsoft's real CLI (fake-npm.mjs refuses it, so the run is red whatever the installer did next).
+    $seen = @($seen) + @($npmCalls | Where-Object { $_.refused } | ForEach-Object { "the installer tried to install the setup tool without its lock (npm $($_.argv -join ' '))" })
+    # A call reached the setup tool with CI=true, which the fake refuses as the real one does (its log marks it "ci"). On any
+    # call, read or shown in the window: a refused read can pass unseen (auth status reads as signed out, app play as no link).
+    $seen = @($seen) + @($calls | Where-Object { $_.ci } | ForEach-Object { "the setup tool got CI=true and refused 'ms $($_.argv -join ' ')' as a service-principal sign-in" })
+    # A bare computer: winget was asked for exactly the packages the scenario names, and nothing was installed.
+    if ($bare) {
+      $wingetCalls = @(Read-JsonLines $bare.Winget.Log | Select-Object -Skip $wingetBefore)
+      Log "`n### winget calls (the stand-in; nothing was installed)"
+      $wingetCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+      $seen = @($seen) + @(Test-BareComputer -WingetCalls $wingetCalls -WingetIds @($ph.Bare) -ProgramFilesBefore $bare.Before -ProgramFilesAfter (Get-FolderListing $bare.ProgramFiles))
+    }
+    # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
+    $notOnWindow = Test-MsConsole $calls
+    $seen = @($seen) + @($notOnWindow)
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $path = if ($blocked) { 'node' } else { 'ps' }
+      $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }
       $failures = switch ($ph.Check) {
-        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path }
-        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls }
+        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Gestalt $gestalt }
+        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt }
+        # An earlier release's own install (Release = '<tag>'): the setup that finished is the starting point, not a thing under test.
+        'released' { @() }
         # A first install run again after it stopped: registering and connecting were done, so it does neither again.
-        'resume' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls }
+        'resume' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls -Gestalt $gestalt }
+        # The same for a run that stopped while connecting: it registers nothing again but connects what was left.
+        'resume-connect' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -AddsAllowed -NpmCalls $npmCalls -Gestalt $gestalt }
         'uninstalled' { Test-Uninstalled -Sandbox $sandbox -AppDir $appDir }
         default { throw "Unknown check '$($ph.Check)'." }
       }
@@ -193,6 +281,15 @@ try {
         $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
         if ($null -eq $now) { $failures += "the setup folder lost '$k'" }
         elseif ($now -ne $kept[$k]) { $failures += "the setup folder's '$k' changed" }
+      }
+      foreach ($k in $keptApp.Keys) {
+        $p = Join-Path $appDir $k
+        $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
+        if ($null -eq $now) { $failures += "the app folder lost '$k'" }
+        elseif ($now -ne $keptApp[$k]) { $failures += "the app folder's '$k' was overwritten by the update" }
+      }
+      foreach ($k in @($ph.AppFilesPresent | Where-Object { $_ })) {
+        if (-not (Test-Path -LiteralPath (Join-Path $appDir $k))) { $failures += "the app folder has no '$k' after the update" }
       }
       Log "`n### Checks ($($ph.Check))"
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_" } } else { Log 'all passed' }
@@ -204,9 +301,13 @@ try {
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" } }
       if (-not $symptom -and $failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     }
-    elseif ($r.Symptom) { $symptom = $r.Symptom }
-    elseif (-not $r.Done) { $symptom = "the installer ended without finishing; its last line: $(Get-LastLine $r.Transcript)" }
+    elseif ($r.Symptom -or -not $r.Done) { $symptom = Get-StopSymptom $r -Node:$blocked }
     elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
+    # PowerShell started for anything but the route check is the verdict, whatever else the run did: it is the cause.
+    if ($psProblems.Count) {
+      $psProblems | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" }
+      $symptom = Get-PowerShellStartsSymptom $psProblems $symptom
+    }
     if ($symptom) { $where = $label; break }
   }
 

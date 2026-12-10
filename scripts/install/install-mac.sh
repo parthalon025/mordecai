@@ -14,9 +14,20 @@ TOOLS="${MORDECAI_SETUP_DIR:-$HOME/.mordecai-setup}"   # where Microsoft's `ms` 
 CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/cmr-cli@1.1.0}"
 SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
+MS_ERRORS="$TOOLS/ms-error.txt"   # what the last ms call printed on its error stream (ms_call)
+trap 'rm -f "$MS_ERRORS"' EXIT     # the setup folder keeps only the tool, as on Windows
+# Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
+# at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
+GIT_SETTINGS="${GIT_CONFIG_COUNT:-0}"
+case "$GIT_SETTINGS" in '' | *[!0-9]*) GIT_SETTINGS=0 ;; esac
+export "GIT_CONFIG_KEY_$GIT_SETTINGS=commit.gpgsign" "GIT_CONFIG_VALUE_$GIT_SETTINGS=false" "GIT_CONFIG_COUNT=$((GIT_SETTINGS + 1))"
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 ORIGINAL_APP_ID="ae965b09-e8d9-4df7-838a-94b9628c18d7"
-CONNECTORS=(onedriveforbusiness excelonlinebusiness microsoftforms office365 sharepointonline office365users microsoftcopilotstudio)
+# The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
+# (docs/adr/0002), because it is the one connector Microsoft's default allowed list leaves out, so on most organizations adding
+# it fails and would stop a default install at its last connector.
+CONNECTORS=(onedriveforbusiness excelonlinebusiness microsoftforms office365 sharepointonline office365users)
+GESTALT_CONNECTOR=microsoftcopilotstudio
 TITLE="Mordecai setup"
 REPO="${MORDECAI_REPO:-parthalon025/mordecai}"   # where updates come from
 # Updates download the newest release; this branch is where the updater script comes from, and what
@@ -27,6 +38,17 @@ APP_VERSION="$(grep -Eo 'version: "[0-9]+\.[0-9]+\.[0-9]+"' src/lib/versions.ts 
 # first publish): this run is an update. A first install that stopped after registering runs again as a
 # first install: registering is still skipped, and the sharing question still comes.
 if [ -f ms.config.json ] && ! grep -q "$ORIGINAL_APP_ID" ms.config.json && [ -f "$TOOLS/installed-version" ]; then UPDATE=yes; else UPDATE=no; fi
+
+# Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
+# or on asks for it; anything else, such as 0 or no, doesn't), else the answer remembered in the setup folder ('gestalt': yes or
+# no). Nothing is asked: a default install never connects it. install-windows.ps1 and install-windows.mjs decide it the same way.
+# Trimmed at the ends only, as the other two installers trim it (a space inside the answer is no).
+GESTALT_ANSWER="$(printf '%s' "${MORDECAI_GESTALT:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+[ -n "$GESTALT_ANSWER" ] || GESTALT_ANSWER="$(head -1 "$TOOLS/gestalt" 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+case "$GESTALT_ANSWER" in 1|yes|true|on) WANT_GESTALT=yes ;; *) WANT_GESTALT=no ;; esac
+GESTALT_LINE=""
+[ "$WANT_GESTALT" = no ] || GESTALT_LINE="
+  - allowed Microsoft Copilot Studio too, for your organization's own Gestalt (if Microsoft refuses it, setup goes on and Ask Gestalt stays off)"
 
 # ---- Dialogs (text goes in as arguments, never into the AppleScript itself) ----
 
@@ -82,16 +104,62 @@ cancelled() { printf '\nSetup cancelled. Nothing more was changed.\n'; exit 0; }
 
 first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
 
+# Every call to Microsoft's setup tool goes through ms_call, each argument written out at the call site. Standard input and
+# output stay on the Terminal window, where the tool asks its questions and signs in. Its error stream goes through tee to
+# ms-error.txt in the setup folder and on to the window as it comes, so a stop can add what Microsoft said (ms_said).
+# FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found. The exit code is the tool's.
+# CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
+# service principal", and then refuses every call but --version with a service-principal error. The unset is in the tool's
+# own subshell, so the rest of setup (Git, npm, Node.js) keeps CI.
+# GitHub Actions runs this function by itself under bash 3.2 (.github/workflows/ci.yml): keep its name and keep it to one function.
+ms_call() {
+  local status
+  { ( unset CI; FORCE_COLOR=1 exec "$MS" "$@" ) 2>&1 1>&3 3>&- | tee "$MS_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
+  return "$status"
+}
+
+# ms_read: ms_call whose standard output is what it returns, without colour codes (whether anyone is signed in, the app's
+# link, a share link). Only for calls that ask nothing.
+ms_read() {
+  ms_call "$@" | sed $'s/\033\\[[0-9;?]*[ -/]*[@-~]//g'
+  return "${PIPESTATUS[0]}"
+}
+
+# What a stop adds after its plain words when the ms call before it failed: "Microsoft said: <line>" after a blank line
+# (setup-check.mjs error-line reads ms-error.txt). Nothing when the tool said nothing a person can use.
+ms_said() {
+  local said
+  said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || return 0
+  printf '\n\nMicrosoft said: %s' "$said"
+}
+
 # npm_trouble "what": why an npm install of it failed, in plain words. Work computers often get packages
 # from the organization's own package source, which holds new versions back for about a week.
 npm_trouble() {
   local source
   source="$(npm config get registry 2>/dev/null | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
   if [ -n "$source" ] && [ "$source" != registry.npmjs.org ]; then
-    printf "Couldn't download %s. Your organization's package source (%s) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nInstall the newest Mordecai the way INSTALL.md says and try again, or show your IT admin the lines starting with \"npm error\" in the Terminal window." "$1" "$source"
+    printf "Couldn't download %s. Your organization's package source (%s) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with \"npm error\" in the Terminal window." "$1" "$source"
   else
     printf "Couldn't download %s. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong." "$1"
   fi
+}
+
+# save_to_git "message": git add -A and, when something changed, git commit. A failed add or commit stops here, in plain
+# words with the first line git said (which names the file it couldn't write, as with a leftover .git/index.lock):
+# nothing goes on to the upload or the publish.
+save_to_git() {
+  local out said
+  if out="$(git add -A 2>&1)"; then
+    [ -z "$out" ] || printf '%s\n' "$out"   # git's warnings
+    git diff --cached --quiet && return 0
+    out="$(git commit -q --no-verify -m "$1" 2>&1)" && return 0
+  fi
+  printf '%s\n' "$out"
+  # The line Git names the cause on starts with error: or fatal:; a warning (CRLF, say) can come before it.
+  said="$(printf '%s\n' "$out" | awk '/^(error|fatal):/ { print; exit }')"
+  [ -n "$said" ] || said="$(printf '%s\n' "$out" | awk 'NF { print; exit }')"
+  stop "Couldn't save your copy. Close any other program that has the Mordecai folder open.${said:+ Git said: $said}"
 }
 
 # ---- 1. Welcome ----
@@ -105,7 +173,7 @@ confirm "This sets up your own copy of Mordecai in your organization's Microsoft
 
 Before you start, your IT admin needs to have:
   - turned on Copilot Managed Runtime for your organization
-  - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint, Office 365 Users and Microsoft Copilot Studio
+  - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint and Office 365 Users${GESTALT_LINE}
 
 You need your Microsoft 365 work or school account. A browser opens when it's time to sign in." "Start" || cancelled
 fi
@@ -133,16 +201,37 @@ Click Open download page, download the LTS version for Mac and install it. Then 
 fi
 
 step "Getting Microsoft's setup tool"
-# The tool already in the setup folder must be the one this version needs: a different one (an earlier
-# Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
-node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE"
-TOOL_CHECK=$?
-[ "$TOOL_CHECK" -ne 2 ] || stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again."
-if [ "$TOOL_CHECK" -ne 0 ] || [ ! -x "$MS" ]; then
-  mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
-  npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")"
+# The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
+# scripts/install/cli/package-lock.json (all old enough for a company package feed): a different one (an earlier Mordecai
+# installed the tool under Microsoft's earlier name, or other versions of its parts) is removed, the lock is copied in and
+# npm ci installs exactly that. MORDECAI_CLI_PACKAGE names another tool, installed as it is without the lock.
+if [ -n "${MORDECAI_CLI_PACKAGE:-}" ]; then
+  node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE"
+else
+  node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE" "$APP_DIR/scripts/install/cli"
 fi
-"$MS" --version || stop "Microsoft's setup tool didn't start."
+TOOL_CHECK=$?
+# With the lock handed over, a tool that asks for the unlocked install (1) is a check that failed to run: stop, never install the
+# tool's newest parts without the lock.
+[ "$TOOL_CHECK" -ne 1 ] || [ -n "${MORDECAI_CLI_PACKAGE:-}" ] || TOOL_CHECK=4
+case "$TOOL_CHECK" in
+  0) ;;
+  1)
+    mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
+    npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")"
+    ;;
+  2) stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again." ;;
+  3) npm ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")" ;;
+  *) stop "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed. The Terminal window says what is wrong.
+
+Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai." fresh ;;
+esac
+ms_call --version || stop "Microsoft's setup tool didn't start.$(ms_said)"
+# An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
+# a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
+if [ -n "$(printf '%s' "${MORDECAI_GESTALT:-}" | tr -d '[:space:]')" ]; then
+  mkdir -p "$TOOLS" && printf '%s\n' "$WANT_GESTALT" > "$TOOLS/gestalt"
+fi
 
 # ---- 3. Sign in ----
 
@@ -150,14 +239,14 @@ step "Signing in to Microsoft 365"
 # Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
 # in its --json text (setup-check.mjs auth reads it). A tool that exits 1 when signed out still counts as signed out.
 SIGNED_OUT=no
-AUTH_TEXT="$("$MS" auth status --json 2>/dev/null)" || SIGNED_OUT=yes
+AUTH_TEXT="$(ms_read auth status --json)" || SIGNED_OUT=yes
 if [ "$SIGNED_OUT" = no ]; then
   printf '%s\n' "$AUTH_TEXT" | node "$SETUP_CHECK" auth
   [ $? -ne 1 ] || SIGNED_OUT=yes
 fi
 if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
-  "$MS" auth login || stop "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
+  ms_call auth login || stop "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.$(ms_said)"
 fi
 
 # ---- 4. Register the app as yours ----
@@ -174,7 +263,7 @@ if [ -z "$(git config user.email)" ]; then
   git config user.name "Mordecai setup"
   git config user.email "mordecai-setup@users.noreply.localhost"
 fi
-git add -A && { git diff --cached --quiet || git commit -q --no-verify -m "Mordecai as downloaded"; }
+save_to_git "Mordecai as downloaded"
 
 if [ ! -f ms.config.json ]; then
   NAME="$(ask "What should the app be called? People see this name when they open it." "Mordecai")" || cancelled
@@ -186,9 +275,9 @@ If not, leave this empty: Mordecai goes in your own developer environment." "")"
 
   step "Registering $NAME in your Microsoft 365"
   if [ -n "$ENV_ID" ]; then
-    "$MS" app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || stop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
+    ms_call app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || stop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.$(ms_said)"
   else
-    "$MS" app init --display-name "$NAME" --repo native || stop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you."
+    ms_call app init --display-name "$NAME" --repo native || stop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you.$(ms_said)"
   fi
 fi
 
@@ -198,15 +287,35 @@ MISSING=()
 for c in "${CONNECTORS[@]}"; do
   grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null || MISSING+=("$c")
 done
+# Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
+if [ "$WANT_GESTALT" = yes ] && ! grep -Eq "\"(shared_)?$GESTALT_CONNECTOR\"" ms.config.json 2>/dev/null; then
+  MISSING+=("$GESTALT_CONNECTOR")
+fi
+GESTALT_OFF=no
+GESTALT_SAID=""
 if [ "${#MISSING[@]}" -gt 0 ]; then
-  info "Next, Mordecai connects to ${#MISSING[@]} Microsoft services, one at a time.
+  if [ "${#MISSING[@]}" -gt 1 ]; then CONNECTING="${#MISSING[@]} Microsoft services, one at a time"
+  elif [ "${MISSING[0]}" = "$GESTALT_CONNECTOR" ]; then CONNECTING="Microsoft Copilot Studio"
+  else CONNECTING="1 Microsoft service"; fi
+  info "Next, Mordecai connects to $CONNECTING.
 
 For each one, the Terminal window asks which connection to use. Use the arrow keys and Return to choose a new connection (or your existing one, if it lists one). If a browser opens, sign in there."
   for c in "${MISSING[@]}"; do
     step "Connecting $c"
-    "$MS" app add data-source --connector "shared_$c" --as action || stop "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector."
+    if ! ms_call app add data-source --connector "shared_$c" --as action; then
+      if [ "$c" = "$GESTALT_CONNECTOR" ]; then
+        # Optional: Microsoft's default allowed list leaves Copilot Studio out. Everything else works without it.
+        GESTALT_OFF=yes
+        GESTALT_SAID="$(ms_said)"
+        printf "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on.\n"
+      else
+        stop "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector.$(ms_said)"
+      fi
+    fi
   done
 fi
+# Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
+mkdir -p "$TOOLS" && printf '%s\n' "$WANT_GESTALT" > "$TOOLS/gestalt"
 
 # ---- 6. Build and publish ----
 
@@ -225,19 +334,19 @@ $APP_DIR
 and the setup folder:
 $TOOLS
 
-Then install Mordecai again the way INSTALL.md says." fresh
+Then run the Terminal line in INSTALL.md (The quickest way) again." fresh
 npm install --no-fund --no-audit || stop "$(npm_trouble "the parts the app is built from")"
 npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 
 step "Saving your copy"
-git add -A && { git diff --cached --quiet || git commit -q --no-verify -m "Set up Mordecai"; }
+save_to_git "Set up Mordecai"
 [ -n "$(git remote)" ] || stop "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 git push -q 2>/dev/null || git push -u "$(git remote | head -1)" HEAD || stop "Couldn't upload your copy to Microsoft."
 
 step "Publishing"
-"$MS" app deploy || stop "Publishing didn't finish."
+ms_call app deploy || stop "Publishing didn't finish.$(ms_said)"
 
-URL="$("$MS" app play --no-browser 2>/dev/null | first_url)"
+URL="$(ms_read app play --no-browser | first_url)"
 
 # ---- 7. Updates ----
 
@@ -326,12 +435,12 @@ case "$WHO" in
     EMAILS="$(printf '%s' "$EMAILS" | tr -d '[:space:]')"
     if [ -n "$EMAILS" ]; then
       step "Sharing with $EMAILS"
-      "$MS" app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
+      ms_call app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
     fi
     ;;
   Anyone*)
     step "Creating a link for your organization"
-    OUT="$("$MS" app share link create 2>&1)"; printf '%s\n' "$OUT"
+    OUT="$(ms_read app share link create)"; printf '%s\n' "$OUT"
     LINK="$(printf '%s' "$OUT" | first_url)"
     [ -n "$LINK" ] && URL="$LINK"
     ;;
@@ -349,6 +458,20 @@ if [ "$UPDATE" = yes ]; then
 else
   DONE="Mordecai is published."
 fi
+# Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
+AGENT_NAMED=no
+if [ "$WANT_GESTALT" = yes ] && node "$SETUP_CHECK" gestalt "$APP_DIR"; then AGENT_NAMED=yes; fi
+if [ "$GESTALT_OFF" = yes ]; then
+  MISSING_PART="allow that connector"
+  [ "$AGENT_NAMED" = yes ] || MISSING_PART="allow that connector, and put your agent in gestalt.config.json in $APP_DIR"
+  DONE="$DONE
+
+Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to $MISSING_PART, then update Mordecai to turn Ask Gestalt on.$GESTALT_SAID"
+elif [ "$WANT_GESTALT" = yes ] && [ "$AGENT_NAMED" = no ]; then
+  DONE="$DONE
+
+Microsoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $APP_DIR, then update Mordecai."
+fi
 if confirm "$DONE${URL:+
 
 Its link is copied, so you can paste it into an email or chat:
@@ -359,6 +482,6 @@ The first time you open it, Mordecai asks where your company file is. Ask your C
 To update later, double-click Update Mordecai on your desktop. Uninstall Mordecai, next to it, removes Mordecai from this computer.
 
 Tip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon." "Open Mordecai"; then
-  if [ -n "$URL" ]; then open "$URL"; else "$MS" app play; fi
+  if [ -n "$URL" ]; then open "$URL"; else ms_call app play; fi
 fi
 exit 0

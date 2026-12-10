@@ -4,9 +4,11 @@ A strengths-based leadership playbook for managers, built from each person's Cli
 
 "Mordecai" is the product's name in the Dungeon Skin, one field of the Skin (`product`), and the book's names (Mordecai, Crawler, The System, the Bronze to Legendary grades, safe room, Dungeon Crawler Carl) are the Dungeon Skin's words, kept in its folder (`src/lib/skins/dungeon/`) and nowhere else in `src/`. Business terms live in additional Skins: the Plain Skin names the product "Leader's Playbook" and shows no Dungeon word and no book name. Saved ids, file names and format ids keep "mordecai" and "crawler". Decision: `docs/adr/0011-company-models-and-skins-are-data.md`.
 
-Every entry below is a Skin word (`tests/gen/skin.ts` checks each has a Dungeon word and a Plain word). Where Mordecai runs is not a Skin word, so its one term sits here:
+Every entry below is a Skin word (`tests/gen/skin.ts` checks each has a Dungeon word and a Plain word). Where Mordecai runs is not a Skin word, so its terms sit here:
 
-**On this computer**: Mordecai running from a small program on the Manager's own computer, reading Microsoft 365 with the Manager's own sign-in, beside the usual way of running inside Microsoft 365 (Copilot Managed Runtime). Forms votes and Ask Gestalt stay Microsoft 365 only. _Avoid_: local mode, desktop app, offline. Decision: `docs/adr/0017-on-this-computer-route.md`; design: `docs/specs/local-route.md`.
+**Microsoft 365 route**: Mordecai running inside Microsoft 365 as a Copilot Managed Runtime app, reading the Manager's files, mail, calendar and directory through Microsoft's connectors. It is how Mordecai has always run. The Manager-facing name is **Mordecai for Microsoft 365** (the Skin's product name, then "for Microsoft 365"; the icon is always called Mordecai). Forms votes and Ask Gestalt work only on this route. _Avoid_: web app, cloud version, online mode.
+
+**On this computer**: Mordecai running from a small program on the Manager's own computer, reading Microsoft 365 with the Manager's own sign-in, beside the **Microsoft 365 route** above. Forms votes and Ask Gestalt stay on the Microsoft 365 route: on this computer they say they work only in **Mordecai for Microsoft 365** (the Microsoft 365 route's Manager-facing name), and the program is never asked. _Avoid_: local mode, desktop app, offline. Decision: `docs/adr/0017-on-this-computer-route.md`; design: `docs/specs/local-route.md`.
 
 ## People and groups
 
@@ -217,7 +219,7 @@ _Avoid_: Profile page, report
 ## Gestalt and the game layer
 
 **Gestalt**:
-The Manager's companion agent. It reads Mordecai's files and leaves suggestions; it is never called from inside Mordecai.
+The Manager's optional companion agent, which an organization builds for itself (a copy ships with none). It reads Mordecai's files and leaves suggestions. Where the organization has named its own Gestalt and connected Copilot Studio, Ask Gestalt in the top bar can also try to chat with it; otherwise that button reads About Gestalt and says Gestalt isn't set up in the organization (docs/adr/0002).
 Plain: Gestalt
 _Avoid_: The bot, Copilot
 
@@ -257,7 +259,7 @@ Plain: focus mode
 ## Encounters
 
 **Encounters**:
-Exercises the whole Party (or a Guild) does together: Boss Rooms and the Battle kit.
+Exercises the whole Party (or a Guild) does together: Boss Rooms, Raids and the Battle kit.
 Plain: group exercises
 _Avoid_: Activities, workshops, games
 
@@ -312,7 +314,7 @@ Peer managers or strong performers who vote on a Boss Room in advance to form a 
 Plain: panel
 
 **Raid**:
-A Boss Room played as a wargame: action, the boss's reaction, the Party's counteraction, a merge and an after-action review.
+A Boss Room played as a wargame: action, the boss's reaction, the Party's counteraction, a merge and an after-action review. The example Raid, "Outage at a top account", is the app's own Raid that a Manager adds from the Raids tab in one click: it arrives as their own room, its tree locked once it passes the names check, and adding it again never makes a second copy (it brings an archived one back). Call it the example Raid, not a sample, demo or template (ADR 0019).
 Plain: wargame
 
 **Reaction**:

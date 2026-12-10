@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1300" width="1800" height="1300" font-family="Segoe UI, Helvetica, Arial, sans-serif"><defs><filter id="capabilities-sh" x="-10%" y="-10%" width="120%" height="140%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.12"/></filter></defs><rect width="1800" height="1300" fill="#FFFFFF"/>
+<rect x="32" y="124.0" width="1736" height="134.0" rx="14" fill="#2563EB" fill-opacity="0.06" stroke="#2563EB" stroke-opacity="0.35" stroke-width="1.5"/>
+<rect x="32" y="124.0" width="300" height="134.0" rx="14" fill="#2563EB"/>
+<text x="54.0" y="197.0" font-size="18" fill="#FFFFFF" font-weight="700" text-anchor="start">Experience</text>
+<g filter="url(#capabilities-sh)"><rect x="370.0" y="151.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl1"><rect x="370.0" y="151.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="370.0" y="151.0" width="7" height="80.0" fill="#2563EB" clip-path="url(#capabilities-cl1)"/>
+<text x="388.0" y="189.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Leadership pages</text>
+<text x="388.0" y="212.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">Party, Crawlers, Tactics, Guilds</text>
+<g filter="url(#capabilities-sh)"><rect x="832.7" y="151.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl2"><rect x="832.7" y="151.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="832.7" y="151.0" width="7" height="80.0" fill="#2563EB" clip-path="url(#capabilities-cl2)"/>
+<text x="850.7" y="189.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Group exercises</text>
+<text x="850.7" y="212.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">Boss Rooms, Battle kit</text>
+<g filter="url(#capabilities-sh)"><rect x="1295.3" y="151.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl3"><rect x="1295.3" y="151.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="1295.3" y="151.0" width="7" height="80.0" fill="#2563EB" clip-path="url(#capabilities-cl3)"/>
+<text x="1313.3" y="189.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Company file editor</text>
+<text x="1313.3" y="212.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">Company admin only</text>
+<rect x="32" y="270.0" width="1736" height="134.0" rx="14" fill="#7C3AED" fill-opacity="0.06" stroke="#7C3AED" stroke-opacity="0.35" stroke-width="1.5"/>
+<rect x="32" y="270.0" width="300" height="134.0" rx="14" fill="#7C3AED"/>
+<text x="54.0" y="343.0" font-size="18" fill="#FFFFFF" font-weight="700" text-anchor="start">Identity and access</text>
+<g filter="url(#capabilities-sh)"><rect x="370.0" y="297.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl4"><rect x="370.0" y="297.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="370.0" y="297.0" width="7" height="80.0" fill="#7C3AED" clip-path="url(#capabilities-cl4)"/>
+<text x="388.0" y="335.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">User sign-in</text>
+<text x="388.0" y="358.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">by the host runtime</text>
+<g filter="url(#capabilities-sh)"><rect x="832.7" y="297.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl5"><rect x="832.7" y="297.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="832.7" y="297.0" width="7" height="80.0" fill="#7C3AED" clip-path="url(#capabilities-cl5)"/>
+<text x="850.7" y="335.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">People identity</text>
+<text x="850.7" y="358.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">names only from directory</text>
+<rect x="32" y="416.0" width="1736" height="134.0" rx="14" fill="#0891B2" fill-opacity="0.06" stroke="#0891B2" stroke-opacity="0.35" stroke-width="1.5"/>
+<rect x="32" y="416.0" width="300" height="134.0" rx="14" fill="#0891B2"/>
+<text x="54.0" y="489.0" font-size="18" fill="#FFFFFF" font-weight="700" text-anchor="start">Business logic</text>
+<g filter="url(#capabilities-sh)"><rect x="370.0" y="443.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl6"><rect x="370.0" y="443.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="370.0" y="443.0" width="7" height="80.0" fill="#0891B2" clip-path="url(#capabilities-cl6)"/>
+<text x="388.0" y="490.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Strengths coaching rules</text>
+<g filter="url(#capabilities-sh)"><rect x="832.7" y="443.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl7"><rect x="832.7" y="443.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="832.7" y="443.0" width="7" height="80.0" fill="#0891B2" clip-path="url(#capabilities-cl7)"/>
+<text x="850.7" y="490.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Vote counting and totals</text>
+<g filter="url(#capabilities-sh)"><rect x="1295.3" y="443.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl8"><rect x="1295.3" y="443.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="1295.3" y="443.0" width="7" height="80.0" fill="#0891B2" clip-path="url(#capabilities-cl8)"/>
+<text x="1313.3" y="481.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Leadership model and Skins</text>
+<text x="1313.3" y="504.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">from company file</text>
+<rect x="32" y="562.0" width="1736" height="134.0" rx="14" fill="#DB2777" fill-opacity="0.06" stroke="#DB2777" stroke-opacity="0.35" stroke-width="1.5"/>
+<rect x="32" y="562.0" width="300" height="134.0" rx="14" fill="#DB2777"/>
+<text x="54.0" y="623.0" font-size="18" fill="#FFFFFF" font-weight="700" text-anchor="start">AI and agents (never called</text>
+<text x="54.0" y="647.0" font-size="18" fill="#FFFFFF" font-weight="700" text-anchor="start">with Party data)</text>
+<g filter="url(#capabilities-sh)"><rect x="370.0" y="589.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl9"><rect x="370.0" y="589.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="370.0" y="589.0" width="7" height="80.0" fill="#DB2777" clip-path="url(#capabilities-cl9)"/>
+<text x="388.0" y="627.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Brief and import check</text>
+<text x="388.0" y="650.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">manual Copilot round trip</text>
+<g filter="url(#capabilities-sh)"><rect x="832.7" y="589.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl10"><rect x="832.7" y="589.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="832.7" y="589.0" width="7" height="80.0" fill="#DB2777" clip-path="url(#capabilities-cl10)"/>
+<text x="850.7" y="627.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Agent suggestion intake</text>
+<text x="850.7" y="650.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">untrusted, claimed by Manager</text>
+<rect x="32" y="708.0" width="1736" height="134.0" rx="14" fill="#EA580C" fill-opacity="0.06" stroke="#EA580C" stroke-opacity="0.35" stroke-width="1.5"/>
+<rect x="32" y="708.0" width="300" height="134.0" rx="14" fill="#EA580C"/>
+<text x="54.0" y="781.0" font-size="18" fill="#FFFFFF" font-weight="700" text-anchor="start">Integration</text>
+<g filter="url(#capabilities-sh)"><rect x="370.0" y="735.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl11"><rect x="370.0" y="735.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="370.0" y="735.0" width="7" height="80.0" fill="#EA580C" clip-path="url(#capabilities-cl11)"/>
+<text x="388.0" y="773.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">File storage access</text>
+<text x="388.0" y="796.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">one adapter seam</text>
+<g filter="url(#capabilities-sh)"><rect x="832.7" y="735.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl12"><rect x="832.7" y="735.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="832.7" y="735.0" width="7" height="80.0" fill="#EA580C" clip-path="url(#capabilities-cl12)"/>
+<text x="850.7" y="773.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Vote source readers</text>
+<text x="850.7" y="796.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">Form, workbook, list</text>
+<g filter="url(#capabilities-sh)"><rect x="1295.3" y="735.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl13"><rect x="1295.3" y="735.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="1295.3" y="735.0" width="7" height="80.0" fill="#EA580C" clip-path="url(#capabilities-cl13)"/>
+<text x="1313.3" y="782.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Calendar and email</text>
+<rect x="32" y="854.0" width="1736" height="134.0" rx="14" fill="#059669" fill-opacity="0.06" stroke="#059669" stroke-opacity="0.35" stroke-width="1.5"/>
+<rect x="32" y="854.0" width="300" height="134.0" rx="14" fill="#059669"/>
+<text x="54.0" y="927.0" font-size="18" fill="#FFFFFF" font-weight="700" text-anchor="start">Data and knowledge</text>
+<g filter="url(#capabilities-sh)"><rect x="370.0" y="881.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl14"><rect x="370.0" y="881.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="370.0" y="881.0" width="7" height="80.0" fill="#059669" clip-path="url(#capabilities-cl14)"/>
+<text x="388.0" y="919.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Party record</text>
+<text x="388.0" y="942.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">per Manager</text>
+<g filter="url(#capabilities-sh)"><rect x="832.7" y="881.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl15"><rect x="832.7" y="881.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="832.7" y="881.0" width="7" height="80.0" fill="#059669" clip-path="url(#capabilities-cl15)"/>
+<text x="850.7" y="919.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Agent rulebook</text>
+<text x="850.7" y="942.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">what the agent may read</text>
+<rect x="32" y="1000.0" width="1736" height="134.0" rx="14" fill="#475569" fill-opacity="0.06" stroke="#475569" stroke-opacity="0.35" stroke-width="1.5"/>
+<rect x="32" y="1000.0" width="300" height="134.0" rx="14" fill="#475569"/>
+<text x="54.0" y="1061.0" font-size="18" fill="#FFFFFF" font-weight="700" text-anchor="start">Security, governance and</text>
+<text x="54.0" y="1085.0" font-size="18" fill="#FFFFFF" font-weight="700" text-anchor="start">operations</text>
+<g filter="url(#capabilities-sh)"><rect x="370.0" y="1027.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl16"><rect x="370.0" y="1027.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="370.0" y="1027.0" width="7" height="80.0" fill="#475569" clip-path="url(#capabilities-cl16)"/>
+<text x="388.0" y="1065.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Privacy enforcement</text>
+<text x="388.0" y="1088.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">totals only leave</text>
+<g filter="url(#capabilities-sh)"><rect x="832.7" y="1027.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl17"><rect x="832.7" y="1027.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="832.7" y="1027.0" width="7" height="80.0" fill="#475569" clip-path="url(#capabilities-cl17)"/>
+<text x="850.7" y="1065.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Removal sweep</text>
+<text x="850.7" y="1088.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">deletes what names a person</text>
+<g filter="url(#capabilities-sh)"><rect x="1295.3" y="1027.0" width="434.7" height="80.0" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/></g>
+<clipPath id="capabilities-cl18"><rect x="1295.3" y="1027.0" width="434.7" height="80.0" rx="12"/></clipPath><rect x="1295.3" y="1027.0" width="7" height="80.0" fill="#475569" clip-path="url(#capabilities-cl18)"/>
+<text x="1313.3" y="1065.0" font-size="18" fill="#0F172A" font-weight="700" text-anchor="start">Policy block detection</text>
+<text x="1313.3" y="1088.0" font-size="13.5" fill="#475569" font-weight="400" text-anchor="start">blocked connector banner</text>
+<text x="40.0" y="56.0" font-size="30" fill="#0F172A" font-weight="700" text-anchor="start">2  Logical capabilities</text>
+<text x="40.0" y="88.0" font-size="16" fill="#475569" font-weight="400" text-anchor="start">What capabilities must Mordecai contain, and in which layer?</text>
+<rect x="1662.8" y="34" width="97.2" height="28" rx="14" fill="#F1F5F9"/>
+<text x="1711.4" y="53.0" font-size="13" fill="#334155" font-weight="700" text-anchor="middle">View 2 of 8</text>
+<rect x="1558.3" y="34" width="96.5" height="28" rx="14" fill="#F1F5F9"/>
+<text x="1606.5" y="53.0" font-size="13" fill="#334155" font-weight="700" text-anchor="middle">2026-12-10</text>
+<rect x="1492.2" y="34" width="58.1" height="28" rx="14" fill="#FEF3C7"/>
+<text x="1521.2" y="53.0" font-size="13" fill="#92400E" font-weight="700" text-anchor="middle">Draft</text>
+<rect x="1431.3" y="34" width="52.8" height="28" rx="14" fill="#F1F5F9"/>
+<text x="1457.7" y="53.0" font-size="13" fill="#334155" font-weight="700" text-anchor="middle">v0.1</text>
+<rect x="1254.1" y="34" width="169.2" height="28" rx="14" fill="#F1F5F9"/>
+<text x="1338.7" y="53.0" font-size="13" fill="#334155" font-weight="700" text-anchor="middle">Mordecai architecture</text>
+<rect x="0" y="0" width="1800" height="6" fill="#1D4ED8"/>
+<line x1="32" y1="112" x2="1768" y2="112" stroke="#E2E8F0" stroke-width="1.5"/>
+<rect x="32" y="1150" width="760" height="122" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+<text x="52.0" y="1178.0" font-size="12" fill="#475569" font-weight="700" text-anchor="start" letter-spacing="1.5">LEGEND</text>
+<rect x="52.0" y="1196.0" width="40" height="20" rx="5" fill="#FFFFFF" stroke="#CBD5E1"/><rect x="52.0" y="1196.0" width="6" height="20" rx="2" fill="#2563EB"/>
+<text x="104.0" y="1211.0" font-size="13.5" fill="#0F172A" font-weight="400" text-anchor="start">Capability</text>
+<rect x="812" y="1150" width="956" height="122" rx="12" fill="#FFFBEB" stroke="#FDE68A"/>
+<text x="832.0" y="1178.0" font-size="12" fill="#92400E" font-weight="700" text-anchor="start" letter-spacing="1.5">NOTES</text>
+<circle cx="836.0" cy="1199.0" r="3" fill="#B45309"/>
+<text x="848.0" y="1204.0" font-size="14" fill="#422006" font-weight="400" text-anchor="start">Functional names only; products start at Technology.</text>
+<circle cx="836.0" cy="1223.0" r="3" fill="#B45309"/>
+<text x="848.0" y="1228.0" font-size="14" fill="#422006" font-weight="400" text-anchor="start">Every capability runs in the browser: no server tier.</text>
+<text x="32.0" y="1286.0" font-size="12" fill="#94A3B8" font-weight="400" text-anchor="start">Mordecai architecture v0.1 · Draft · Owner: Mordecai repository owner (parthalon025) · Source: mordecai_architecture_0.1.spec.json · Icons: Microsoft architecture and connector icons</text>
+</svg>

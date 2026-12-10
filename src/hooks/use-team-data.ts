@@ -78,8 +78,8 @@ export function useSaveTeamSettings() {
 export const ROSTER_KEY = ["roster"] as const;
 export const PLANS_KEY = ["development-plans"] as const;
 
-export function useRoster() {
-  return useQuery({ queryKey: ROSTER_KEY, queryFn: fetchRoster });
+export function useRoster({ enabled }: { enabled?: boolean } = {}) {
+  return useQuery({ queryKey: ROSTER_KEY, queryFn: fetchRoster, enabled });
 }
 
 export function usePlans() {
@@ -133,5 +133,6 @@ export function useRosterChanges() {
     upsert: useMutation({ mutationFn: partyWrites.upsertProfile, onSuccess: done }),
     pair: useMutation({ mutationFn: partyWrites.pair, onSuccess: done }),
     alliance: useMutation({ mutationFn: partyWrites.alliance, onSuccess: done }),
+    link: useMutation({ mutationFn: partyWrites.link, onSuccess: done }),
   };
 }
