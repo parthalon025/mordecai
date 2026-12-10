@@ -81,8 +81,8 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
   const SPEC = [
     "Open Mordecai from its icon",
     "This window only works when Mordecai opens it. Close it and start Mordecai from its icon.",
-    "Mordecai isn't set up for your organization yet",
-    "Your IT department needs to register Mordecai with Microsoft and give you a client ID. The Mordecai guide lists what to send them.",
+    "Mordecai isn't set up on this computer yet",
+    "Reinstall it from the Mordecai download, or ask IT for Mordecai's settings.",
     "Sign in with your work account",
     "Mordecai reads your directory, files and calendar from Microsoft 365 with your own account. Your browser opens so you can sign in.",
     "Sign in",
@@ -91,6 +91,9 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     "Mordecai can't reach Microsoft 365 from this computer",
     "Check your internet connection. If your company uses a proxy, ask IT for its address and add it to Mordecai's settings file. The Mordecai guide shows where.",
   ];
+  // The not-set-up screen reads, title then line: the owner's sentence (spec #94, story 13). It no longer says IT registers Mordecai or hands out a client id.
+  ok(`${SPEC[2]}. ${SPEC[3]}` === "Mordecai isn't set up on this computer yet. Reinstall it from the Mordecai download, or ask IT for Mordecai's settings.", "the not-set-up screen reads as the owner's sentence");
+  ok(!said.some((s) => /register|client ID|your organization/i.test(s)), "no screen tells the Manager that IT registers Mordecai or gives out a client id");
   for (const s of SPEC) ok(said.includes(s), `boot.js says "${s.slice(0, 40)}…"`);
   ok(said.length === SPEC.length, `boot.js says nothing else (${said.length} sentences)`);
   const docs = [launchDocument("A".repeat(43)), noSessionDocument()].map((d) => d.replace(/<[^>]+>/g, " "));

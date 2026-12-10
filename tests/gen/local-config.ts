@@ -21,6 +21,9 @@ const cases: [string, unknown, unknown][] = [
   ["tenant", ID, ID],
   ["tenant", "organizations", "organizations"],
   ["tenant", "common", undefined],
+  ["tenant", "Common", undefined],
+  ["tenant", "consumers", undefined],
+  ["tenant", "CONSUMERS", undefined],
   ["tenant", "a b", undefined],
   ["cloud", "usgov", "usgov"],
   ["cloud", "usgov-dod", "usgov-dod"],
@@ -54,6 +57,7 @@ for (const [key, raw, want] of cases) {
   ok(config.port === 50001 && config.cloud === "usgov" && config.fullProfiles && config.tenant === ID && problems.length === 0, "an environment value wins; an empty one is unset");
   ok(readConfig(null, { MORDECAI_FULL_PROFILES: "0" }).config.fullProfiles === false, "MORDECAI_FULL_PROFILES=0");
   ok(readConfig(null, { MORDECAI_FULL_PROFILES: "yes" }).problems.join() === "fullProfiles", "MORDECAI_FULL_PROFILES=yes is refused");
+  ok(readConfig(null, { MORDECAI_TENANT: "consumers" }).problems.join() === "tenant", "MORDECAI_TENANT=consumers is refused too");
   ok(readConfig(null, { MORDECAI_PORT: "5e4" }).problems.join() === "port", "MORDECAI_PORT must be digits");
   ok(readConfig(null, { HTTPS_PROXY: "http://proxy.contoso.example:8080" }).config.proxy === "http://proxy.contoso.example:8080", "HTTPS_PROXY sets the proxy");
   ok(Object.values(ENV_OVERRIDES).every((v) => v === "HTTPS_PROXY" || v.startsWith("MORDECAI_")), "every override is named");

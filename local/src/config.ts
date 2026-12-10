@@ -33,6 +33,8 @@ export const ENV_OVERRIDES: Record<Key, string> = {
   proxy: "HTTPS_PROXY",
 };
 
+/** Tenants that sign in personal accounts: Mordecai is for work accounts only, so "common" and "consumers" are refused by name, not by the shape of a domain. */
+const PERSONAL_ACCOUNT_TENANTS = new Set(["common", "consumers"]);
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
@@ -52,6 +54,7 @@ const parse: { [K in Key]: (raw: unknown, fromEnv: boolean) => Config[K] | undef
   tenant: (raw) => {
     if (typeof raw !== "string") return undefined;
     const v = raw.toLowerCase();
+    if (PERSONAL_ACCOUNT_TENANTS.has(v)) return undefined;
     if (v === "organizations" || GUID.test(v)) return v;
     return DOMAIN.test(v) ? v : undefined;
   },

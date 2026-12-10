@@ -118,8 +118,8 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
 // dropped 12 utilities that only docs named, and excludes each of these paths (relative to src/index.css).
 const LOCAL_ROUTE_PATHS = [
   "./lib/local-route", "../local", "../tests/local", "../vite.config.local.ts", "../docs/specs/local-route.md", "../docs/adr/0017-on-this-computer-route.md",
-  // The local route's logic suites and lint (tests/gen/local-*.ts, tests/lint/local-route.mjs and its self-test).
-  "../tests/gen/local-*.ts", "../tests/lint/local-route*.mjs",
+  // The local route's logic suites, lint and tools tests (tests/gen/local-*.ts, tests/lint/local-route.mjs and its self-test, tests/tools/local-*.test.mjs).
+  "../tests/gen/local-*.ts", "../tests/lint/local-route*.mjs", "../tests/tools/local-*.mjs",
 ];
 function stylesheetProblems(css) {
   const code = css.replace(/\/\*[\s\S]*?\*\//g, "");

@@ -30,3 +30,25 @@ export class NetworkUnreachable extends Error {
     this.name = "NetworkUnreachable";
   }
 }
+
+/**
+ * The token port of the release entry until real sign-in arrives: the Manager is never signed in, every token request
+ * answers "sign-in required", and a sign-in attempt ends at once as one that did not finish (so the window says so
+ * instead of waiting five minutes). `configured` is whether the settings hold a client id.
+ */
+export function createSignedOutTokens(opts: { configured: boolean }): TokenProvider {
+  let failed = false;
+  return {
+    async state() {
+      return { configured: opts.configured, signedIn: false, pending: false, failed, network: false };
+    },
+    async token() {
+      throw new SignInRequired();
+    },
+    async beginSignIn() {
+      failed = true;
+    },
+    async signOut() {},
+    onAccountChange() {},
+  };
+}
