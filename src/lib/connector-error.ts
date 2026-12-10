@@ -6,8 +6,8 @@
 //
 // It is also the one reader of the failures only the On this computer route gives (spec #94, "Failure reading"): a thrown
 // error carrying one of the route's codes reads as one of eight kinds, each with its own sentence, and a Graph error no
-// handler maps reads by its status class. Under CMR (Microsoft 365) no failure carries those codes, so every failure
-// there reads as before.
+// handler maps, or an argument the route turned down, reads by its status class. Under CMR (Microsoft 365) no failure
+// carries those codes, so every failure there reads as before.
 import { CONNECTOR_POLICY_STATUS } from "./connector-policy-monitor";
 import { productName } from "@/lib/skin";
 
@@ -44,18 +44,22 @@ const KIND_OF_CODE: Record<string, RouteFailure> = {
   notOnThisComputerYet: "notHere",
   unknownOperation: "notHere",
   unsupportedQuery: "notHere",
-  badParameter: "notHere",
   notApproved: "notApproved",
   accountChanged: "accountChanged",
 };
 /** The code of a Graph error no handler maps: it keeps the status, which the sentences read by class. */
 const GRAPH_CODE = "graphError";
+/**
+ * The code of an argument the route turned down (spec #94: a search term that is too long). The feature works on this route, so it
+ * is no route kind: it reads as the class of a request Microsoft 365 didn't accept (400), whatever status it carries.
+ */
+const BAD_PARAMETER = "badParameter";
 
 /** The first error in this one's cause chain (itself first, three causes down at most) whose code is a route code, or null: a CMR failure has none. */
 function routeError(error: unknown, depth = 0): { code: string; error: object } | null {
   if (!error || typeof error !== "object" || depth > 3) return null;
   const code = field(error, "code");
-  if (typeof code === "string" && (code === GRAPH_CODE || Object.hasOwn(KIND_OF_CODE, code))) return { code, error };
+  if (typeof code === "string" && (code === GRAPH_CODE || code === BAD_PARAMETER || Object.hasOwn(KIND_OF_CODE, code))) return { code, error };
   return routeError(field(error, "cause"), depth + 1);
 }
 
@@ -121,7 +125,7 @@ export function connectorErrorMessage(error: unknown, connector: string): string
     return `${connector} is blocked by your organization's data policy for this environment. Ask an administrator to allow the ${connector} connector, then reload the app.`;
   }
   const graph = routeError(error);
-  const status = graph ? field(graph.error, "status") : undefined;
+  const status = graph?.code === BAD_PARAMETER ? 400 : graph ? field(graph.error, "status") : undefined;
   const byClass = typeof status === "number" ? graphStatusMessage(status) : null;
   return byClass ?? `Couldn't load data from ${connector}. Try again.`;
 }

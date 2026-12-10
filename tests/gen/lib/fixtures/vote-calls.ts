@@ -6,6 +6,11 @@
 
 export const VOTE_FUNCTIONS = ["formDetails", "readResponse", "findWorkbook", "firstTable", "checkWorkbook", "excelRows", "checkList", "listItemsSince", "addShared", "deleteListItems", "readShared", "voteSource"] as const;
 export type VoteFunction = (typeof VOTE_FUNCTIONS)[number];
+/** Exported functions (and error classes) that reach no connector: the link, column and record readers the deep suites check. */
+export const PURE_EXPORTS = [
+  "FormsError", "parseFormLink", "isShortFormsLink", "learnMap", "needsNewTestVote", "optionalAnswers", "normalizeForms",
+  "SourceError", "normalizeExcelRow", "missingExcelColumns", "checkListColumns", "siteUrl", "normalizeListItem", "sharedItem", "fromSharedItem",
+] as const;
 
 export interface VoteCallRow {
   scenario: string;
@@ -19,8 +24,8 @@ export interface VoteCallRow {
   answers: Readonly<Record<string, readonly unknown[]>>;
   /** Every connector call, in order: [connector, operation, arguments]. */
   calls: readonly (readonly [string, string, readonly unknown[]])[];
-  /** What the function returns, or throws as an Error (its message). */
-  ends: { returns: unknown } | { throwsError: string };
+  /** What the function returns, throws as an Error (its message), or only throws an Error (a message with a Skin word in it, kept out of the fixture). */
+  ends: { returns: unknown } | { throwsError: string } | { throwsAnError: true };
 }
 
 export const VOTE_CALLS: readonly VoteCallRow[] = [
@@ -568,6 +573,15 @@ export const VOTE_CALLS: readonly VoteCallRow[] = [
     },
     calls: [["SharePointService", "GetItems", ["https://example.sharepoint.com/sites/night-shift", "Shared totals", undefined, "ID asc", 5000]]],
     ends: { returns: [] },
+  },
+  {
+    // Added after the recording, from main before the Votes move: the sentence names the shared list in Skin words, so only the throw is kept.
+    scenario: "reading the shared list: a failed read makes the one call and throws",
+    drives: "readShared",
+    input: ["https://example.sharepoint.com/sites/night-shift", "Shared totals"],
+    answers: { "SharePointService.GetItems": [{ success: false, error: { status: 500, message: "boom" } }] },
+    calls: [["SharePointService", "GetItems", ["https://example.sharepoint.com/sites/night-shift", "Shared totals", undefined, "ID asc", 5000]]],
+    ends: { throwsAnError: true },
   },
 
   /* ---------- The vote source over its default connector Adapters ---------- */

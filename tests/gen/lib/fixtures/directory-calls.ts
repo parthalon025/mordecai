@@ -16,11 +16,11 @@ export interface DirectoryCallRow {
   drives: DirectoryFunction;
   /** Its arguments: [id] for the by-id lookups, [root id] for the walk, [term] or [term, limit] for searchPeople, [name] for resolvePerson. */
   input: readonly unknown[];
-  /** "<connector>.<operation>" -> what each call to it answers, in call order. An operation with no entry answers the stand-in's default 404. */
+  /** "<connector>.<operation>" -> what each call to it answers, in call order ({ rejects: value }: the call itself rejects with it). An operation with no entry answers the stand-in's default 404. */
   answers: Readonly<Record<string, readonly unknown[]>>;
   /** Every connector call, in order: [connector, operation, arguments]. */
   calls: readonly (readonly [string, string, readonly unknown[]])[];
-  /** What the function returns, throws (the value thrown), or throws as an Error (its message). */
+  /** What the function returns, throws (the value thrown, as it came), or throws as an Error (its message). */
   ends: { returns: unknown } | { throws: unknown } | { throwsError: string };
   /** The org walk's lookups started together, wave by wave (a wave is every lookup started before any of them had answered). */
   waves?: readonly number[];
@@ -523,5 +523,16 @@ export const DIRECTORY_CALLS: readonly DirectoryCallRow[] = [
     answers: { "Office365UsersService.UserPhoto_V2": [{ success: true, data: "<html>not a photo</html>" }] },
     calls: [["Office365UsersService", "UserPhoto_V2", ["bo"]]],
     ends: { returns: null },
+  },
+  {
+    // Added with the Directory move (#108), recorded from main before it: { rejects } makes the connector call itself reject with
+    // that value. Only a failed answer is no photo; a rejected call is thrown (spec #94 makes a photo nothing on any failure only
+    // on the On this computer route, #124).
+    scenario: "photo: a connector call that rejects is thrown as it came, not read as no photo",
+    drives: "fetchPhoto",
+    input: ["bo"],
+    answers: { "Office365UsersService.UserPhoto_V2": [{ rejects: { message: "The host did not answer." } }] },
+    calls: [["Office365UsersService", "UserPhoto_V2", ["bo"]]],
+    ends: { throws: { message: "The host did not answer." } },
   },
 ];

@@ -11,6 +11,7 @@ export const covers = [
   "src/hooks/use-team-data.ts",
   "src/hooks/use-directory.ts",
   "src/lib/directory.ts",
+  "src/lib/directory-cmr.ts",
   "src/components/strengths/with-roster.tsx",
   "src/components/states.tsx",
   "src/pages/home.tsx",
