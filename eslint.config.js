@@ -358,6 +358,147 @@ const rawDrawingCanvasPlugin = {
         };
       },
     },
+    // Mordecai only writes workbooks with SheetJS (xlsx 0.18.5, the last release on npm). Its two Dependabot alerts are a prototype
+    // pollution that needs SheetJS to read a crafted file, and a regular-expression slowdown that names no code path (the only text the
+    // export hands SheetJS is what people typed into Mordecai in their own browser). The fixed releases come only from SheetJS's own
+    // download site, which company installs cannot reach. The alerts are dismissed as "vulnerable code not used" on the strength of this
+    // rule (issue #197), which fails closed: SheetJS's `read`, `readFile` and `readFileSync` fail wherever they are named (on a
+    // namespace or default import, imported by name, taken out of the namespace or re-exported), and so does any use of the namespace or
+    // default import that this rule cannot follow (copied, passed, spread, exported, a computed member). Writing and the `utils`
+    // builders stay allowed, as direct member access (`XLSX.write`, `XLSX.utils...`), and so do types. A dynamic `import("xlsx")` or
+    // `require("xlsx")` is refused too, because what it calls can't be followed: import it statically.
+    "no-sheetjs-read": {
+      meta: {
+        type: "problem",
+        schema: [],
+        messages: {
+          read:
+            "SheetJS `{{name}}` reads a spreadsheet. Mordecai only writes workbooks with SheetJS, and that is why the two xlsx Dependabot alerts are dismissed as \"vulnerable code not used\" (the prototype-pollution alert needs SheetJS to read a crafted file; the regular-expression alert names no code path, and the only text the export hands SheetJS is what people typed into Mordecai in their own browser). To read uploaded spreadsheets, first reopen the dependency question: the fixed SheetJS is not on npm, and company computers install only from npm. See issue #197.",
+          indirect:
+            "Use SheetJS only by direct member access (`XLSX.write`, `XLSX.utils...`), so this rule can see that nothing reads a spreadsheet. A copy, an argument, a spread, an export or a computed member hides what is called. See issue #197.",
+          dynamic:
+            "Import `xlsx` with a static `import`, so this rule can see which SheetJS functions are called. Mordecai must never read a spreadsheet with SheetJS (the xlsx Dependabot alerts are dismissed on that basis; the prototype-pollution one needs SheetJS to read a crafted file). See issue #197.",
+        },
+      },
+      create(context) {
+        const readNames = new Set(["read", "readFile", "readFileSync"]);
+        const isSheetJs = (specifier) =>
+          typeof specifier === "string" && (specifier === "xlsx" || specifier.startsWith("xlsx/"));
+        const wrappers = [
+          "ChainExpression", "TSAsExpression", "TSNonNullExpression",
+          "TSSatisfiesExpression", "TSTypeAssertion",
+        ];
+        // The node that stands for the value, outside any `as`, `!` or `?.` around it.
+        const outermost = (node) => {
+          let current = node;
+          while (current.parent && wrappers.includes(current.parent.type) && current.parent.expression === current) {
+            current = current.parent;
+          }
+          return current;
+        };
+        const propertyName = (member) => {
+          if (!member.computed) return member.property.type === "Identifier" ? member.property.name : undefined;
+          const key = member.property;
+          if (key.type === "Literal" && typeof key.value === "string") return key.value;
+          if (key.type === "TemplateLiteral" && key.expressions.length === 0) return key.quasis[0].value.cooked;
+          return undefined;
+        };
+        const keyName = (property) => {
+          if (property.type !== "Property") return undefined;
+          if (!property.computed && property.key.type === "Identifier") return property.key.name;
+          return staticSource(property.key);
+        };
+        const staticSource = (node) => {
+          if (node?.type === "Literal" && typeof node.value === "string") return node.value;
+          if (node?.type === "TemplateLiteral" && node.expressions.length === 0) return node.quasis[0].value.cooked;
+          return undefined;
+        };
+        const report = (node, name) => context.report({ node, messageId: "read", data: { name } });
+        const indirect = (node) => context.report({ node, messageId: "indirect" });
+        // Keys of a destructuring of the namespace: all static, none a reader, no rest element.
+        const checkPattern = (pattern) => {
+          for (const property of pattern.properties) {
+            const name = property.type === "Property" ? keyName(property) : undefined;
+            if (name === undefined || name === "default") indirect(property);
+            else if (readNames.has(name)) report(property, name);
+          }
+        };
+        const inTypePosition = (node) => {
+          let current = node;
+          while (current.parent?.type === "TSQualifiedName") current = current.parent;
+          return current.parent?.type === "TSTypeQuery";
+        };
+        // A use of the namespace or default import passes only as one of the allowed shapes; anything else is `indirect`.
+        const checkUse = (value) => {
+          const parent = value.parent;
+          if (parent?.type === "MemberExpression" && parent.object === value) {
+            const name = propertyName(parent);
+            if (name === undefined) indirect(parent);
+            else if (readNames.has(name)) report(parent, name);
+            else if (name === "default") checkUse(outermost(parent));
+          } else if (parent?.type === "VariableDeclarator" && parent.init === value && parent.id.type === "ObjectPattern") {
+            checkPattern(parent.id);
+          } else if (
+            parent?.type === "AssignmentExpression" && parent.operator === "=" && parent.right === value &&
+            parent.left.type === "ObjectPattern"
+          ) {
+            checkPattern(parent.left);
+          } else {
+            indirect(value);
+          }
+        };
+        const reads = (reference) => {
+          if (reference.isValueReference === false || inTypePosition(reference.identifier)) return;
+          checkUse(outermost(reference.identifier));
+        };
+        return {
+          ImportDeclaration(node) {
+            if (!isSheetJs(node.source.value) || node.importKind === "type") return;
+            for (const specifier of node.specifiers) {
+              if (specifier.type === "ImportSpecifier") {
+                if (specifier.importKind === "type") continue;
+                const imported = specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value;
+                if (readNames.has(imported)) {
+                  report(specifier, imported);
+                  continue;
+                }
+                // Any other named import is a function or builder, except `default`, which is the namespace.
+                if (imported !== "default") continue;
+              }
+              // The namespace or default import: every use of it is checked, and only direct member access passes.
+              for (const variable of context.sourceCode.getDeclaredVariables(specifier)) {
+                variable.references.forEach(reads);
+              }
+            }
+          },
+          ExportNamedDeclaration(node) {
+            if (!isSheetJs(node.source?.value) || node.exportKind === "type") return;
+            for (const specifier of node.specifiers) {
+              const local = specifier.local.type === "Identifier" ? specifier.local.name : specifier.local.value;
+              if (specifier.exportKind === "type") continue;
+              if (readNames.has(local)) report(specifier, local);
+              // `export { default } from "xlsx"` hands the namespace to other Modules, which can then call `.read`.
+              else if (local === "default") indirect(specifier);
+            }
+          },
+          // `import x = require("xlsx")` is a require this rule cannot follow either.
+          TSExternalModuleReference(node) {
+            if (isSheetJs(staticSource(node.expression))) context.report({ node, messageId: "dynamic" });
+          },
+          ExportAllDeclaration(node) {
+            if (isSheetJs(node.source.value) && node.exportKind !== "type") report(node, "read");
+          },
+          ImportExpression(node) {
+            if (isSheetJs(staticSource(node.source))) context.report({ node, messageId: "dynamic" });
+          },
+          CallExpression(node) {
+            if (node.callee.type === "Identifier" && node.callee.name === "require" && isSheetJs(staticSource(node.arguments[0]))) {
+              context.report({ node, messageId: "dynamic" });
+            }
+          },
+        };
+      },
+    },
     "no-raw-drawing-canvas": {
       meta: {
         type: "problem",
@@ -3277,6 +3418,13 @@ export default tseslint.config(
       "aether-app/no-raw-drawing-canvas": "error",
       "aether-app/no-direct-leaflet": "error",
       "aether-app/no-import-cycle": "error",
+    },
+  },
+  {
+    // Mordecai only writes workbooks with SheetJS; see `no-sheetjs-read` above (issue #197).
+    files: ["src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+    rules: {
+      "aether-app/no-sheetjs-read": "error",
     },
   },
   {
