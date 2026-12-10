@@ -93,7 +93,10 @@ try {
     $blocked = $ph.PowerShell -in 'blocked', 'blocked-file'
     $shell = if ($ph.PowerShell -eq 'blocked') { 'recording' } elseif ($blocked) { 'file' } else { '' }
     $policy = if ("$($ph.PowerShell)" -like 'policy-*') { "$($ph.PowerShell)".Substring(7) } else { $null }
-    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy)
+    # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else.
+    $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
+    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare)
+    if ($bare) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
     $recorded = Read-Setting $sandbox 'app-dir'
     $phaseZip = $zip
     $phaseVersion = $version
@@ -164,9 +167,18 @@ try {
     $extra = @{ MORDECAI_DIR = $appDir }
     if ($ph.Entry -in 'get-mordecai', 'update-icon') { $extra['MORDECAI_ARCHIVE'] = $phaseZip }
     if ($ph.Release) { $extra['MORDECAI_CLI_PACKAGE'] = $cliPackage }
+    if ($bare) {
+      # The Program Files folder install-windows.cmd looks in for Git and Node.js after an install is the run's own.
+      foreach ($k in 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)') { $extra[$k] = $bare.ProgramFiles }
+      $extra['HARNESS_WINGET_LOG'] = $bare.Winget.Log
+    }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
-    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache
+    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare)
+    # A yes to "Install it now?" runs winget: refused here, before the installer starts, and again where Invoke-Installer types it,
+    # unless the winget this run finds first is the stand-in.
+    $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
+    if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
 
     $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })"
     Write-Host ''
@@ -176,6 +188,7 @@ try {
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
     $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
+    $wingetBefore = if ($bare) { (Read-JsonLines $bare.Winget.Log).Count } else { 0 }
     # The uninstaller asks Task Scheduler about the weekly check by name; its copy in the setup folder must take the
     # harness's throwaway name (MORDECAI_TASK_NAME), or it would find, list and delete the real task.
     if ($ph.Entry -eq 'uninstall' -and $before.Task -and (Get-Content -LiteralPath $file -Raw) -notmatch 'MORDECAI_TASK_NAME') {
@@ -183,7 +196,7 @@ try {
     }
     $turn = Enter-ClipboardTurn
     try {
-      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window `
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
         -Say { param($line) Write-Host "   $line" }
     } finally { Exit-ClipboardTurn $turn }
@@ -237,6 +250,13 @@ try {
     # A call reached the setup tool with CI=true, which the fake refuses as the real one does (its log marks it "ci"). On any
     # call, read or shown in the window: a refused read can pass unseen (auth status reads as signed out, app play as no link).
     $seen = @($seen) + @($calls | Where-Object { $_.ci } | ForEach-Object { "the setup tool got CI=true and refused 'ms $($_.argv -join ' ')' as a service-principal sign-in" })
+    # A bare computer: winget was asked for exactly the packages the scenario names, and nothing was installed.
+    if ($bare) {
+      $wingetCalls = @(Read-JsonLines $bare.Winget.Log | Select-Object -Skip $wingetBefore)
+      Log "`n### winget calls (the stand-in; nothing was installed)"
+      $wingetCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+      $seen = @($seen) + @(Test-BareComputer -WingetCalls $wingetCalls -WingetIds @($ph.Bare) -ProgramFilesBefore $bare.Before -ProgramFilesAfter (Get-FolderListing $bare.ProgramFiles))
+    }
     # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
     $notOnWindow = Test-MsConsole $calls
     $seen = @($seen) + @($notOnWindow)
