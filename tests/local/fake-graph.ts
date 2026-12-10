@@ -54,6 +54,8 @@ export interface FakeFile {
   id: string;
   content: Uint8Array;
   modified: string;
+  /** Starts at 1 and goes up by one on every write: it is the number in the file's eTag. */
+  version: number;
 }
 export interface FakeDrive {
   id: string;
@@ -112,6 +114,8 @@ export function manyPeople(count: number, managerId: string, from = 1000): FakeP
 }
 
 const enc = new TextEncoder();
+/** A file's eTag, in the shape Graph gives one: the item id and the version, in quotes. */
+const eTagOf = (file: FakeFile) => `"{${file.id}},${file.version}"`;
 /** One answer before it becomes a Response (a $batch packs answers as JSON). */
 interface Answer {
   status: number;
@@ -135,7 +139,7 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
   const files = new Map<string, FakeFile>();
   const drives = new Map<string, FakeDrive>([[FAKE_DRIVE_ID, { id: FAKE_DRIVE_ID, name: "OneDrive", webUrl: "https://microsoft-my.sharepoint.com/personal/elena", files }]]);
   let nextFile = 1;
-  const newFile = (v: string | Uint8Array): FakeFile => ({ id: `01FAKEITEM${String(nextFile++).padStart(6, "0")}`, content: typeof v === "string" ? enc.encode(v) : v, modified: "2026-10-01T12:00:00Z" });
+  const newFile = (v: string | Uint8Array): FakeFile => ({ id: `01FAKEITEM${String(nextFile++).padStart(6, "0")}`, content: typeof v === "string" ? enc.encode(v) : v, modified: "2026-10-01T12:00:00Z", version: 1 });
   for (const [p, v] of Object.entries(opts.files ?? {})) files.set(p, newFile(v));
   const sites: FakeSite[] = [seedSite(opts.sharePointFiles), ...(opts.extraSites ?? [])].map((spec, n) => {
     const host = new URL(spec.address).host;
@@ -178,7 +182,7 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
       id: file.id,
       name,
       size: file.content.length,
-      eTag: `"{${file.id}},1"`,
+      eTag: eTagOf(file),
       lastModifiedDateTime: file.modified,
       file: { mimeType: name.endsWith(".json") ? "application/json" : "application/octet-stream" },
       parentReference: { driveId: drive.id, path: `/drives/${drive.id}/root:${folder}` },
@@ -186,7 +190,7 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
     };
   };
   /** A request about one file of one drive, by path or by item id. */
-  function driveRoute(method: string, drive: FakeDrive, at: { path?: string; id?: string; content: boolean }, params: URLSearchParams, body: unknown): Answer {
+  function driveRoute(method: string, drive: FakeDrive, at: { path?: string; id?: string; content: boolean }, params: URLSearchParams, body: unknown, ifMatch: string | null): Answer {
     let p = at.path;
     if (at.id !== undefined) p = [...drive.files.keys()].find((k) => drive.files.get(k)!.id === at.id);
     const file = p === undefined ? undefined : drive.files.get(p);
@@ -200,11 +204,17 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
       drive.files.delete(p);
       return { status: 204 };
     }
-    if (method === "PUT" && at.content && p && body instanceof Uint8Array) {
+    if (method === "PUT" && at.content && body instanceof Uint8Array) {
       // By path a missing file is created (conflictBehavior=fail refuses an existing name); by id a missing item is 404.
       if (at.id !== undefined && !file) return graphError(404, "itemNotFound");
+      if (p === undefined) return graphError(405, "methodNotAllowed");
       if (file && params.get("@microsoft.graph.conflictBehavior") === "fail") return graphError(409, "nameAlreadyExists");
-      const saved: FakeFile = file ? { ...file, content: body, modified: "2026-10-02T12:00:00Z" } : { ...newFile(body) };
+      // A version check: the upload goes through only when the file is there and If-Match names its current eTag (or "*").
+      // ASSUMPTION stale-version-412: a content replace whose If-Match names a stale version answers 412 and changes nothing (Microsoft Learn, driveItem upload: https://learn.microsoft.com/en-us/graph/api/driveitem-put-content)
+      // ASSUMPTION if-match-missing-file: a content upload by path whose If-Match names a file that is not there answers 412 and creates nothing (RFC 9110, section 13.1.1: https://www.rfc-editor.org/rfc/rfc9110#section-13.1.1)
+      if (ifMatch !== null && (!file || (ifMatch !== "*" && ifMatch !== eTagOf(file)))) return graphError(412, "preconditionFailed");
+      // ASSUMPTION upload-creates-parent-folders: an upload by path creates the missing parent folders, to any depth (Microsoft Learn, driveItem upload by path: https://learn.microsoft.com/en-us/graph/api/driveitem-put-content)
+      const saved: FakeFile = file ? { ...file, content: body, modified: "2026-10-02T12:00:00Z", version: file.version + 1 } : { ...newFile(body) };
       drive.files.set(p, saved);
       return json(file ? 200 : 201, itemJson(drive, p, saved));
     }
@@ -212,7 +222,7 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
   }
 
   /** One Graph request (relative to /v1.0) for the signed-in account `me`. */
-  function route(method: string, rel: string, params: URLSearchParams, me: FakePerson, body: unknown): Answer {
+  function route(method: string, rel: string, params: URLSearchParams, me: FakePerson, body: unknown, ifMatch: string | null = null): Answer {
     const select = params.get("$select");
     let m: RegExpExecArray | null;
     if (method === "POST" && rel === "/$batch") {
@@ -265,7 +275,7 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
       const drive = drives.get(m[1] ?? FAKE_DRIVE_ID);
       if (!drive) return graphError(404, "itemNotFound");
       if (drive.id === FAKE_DRIVE_ID && me.id !== ELENA.id && me.id !== AVERY.id) return graphError(403, "accessDenied");
-      return driveRoute(method, drive, { path: m[2], id: m[4], content: !!(m[3] || m[5]) }, params, body);
+      return driveRoute(method, drive, { path: m[2], id: m[4], content: !!(m[3] || m[5]) }, params, body, ifMatch);
     }
     return graphError(400, "BadRequest");
   }
@@ -295,7 +305,7 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
     let body: unknown;
     if (typeof init.body === "string") body = JSON.parse(init.body);
     else if (init.body instanceof Uint8Array) body = init.body;
-    return toResponse(route(method, decodeURIComponent(url.pathname.slice("/v1.0".length)), url.searchParams, me, body));
+    return toResponse(route(method, decodeURIComponent(url.pathname.slice("/v1.0".length)), url.searchParams, me, body, headers.get("if-match")));
   }) as typeof fetch;
   return g;
 }
