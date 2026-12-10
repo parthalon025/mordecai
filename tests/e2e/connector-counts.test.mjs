@@ -25,6 +25,11 @@ const counted = built({ "party: edit saves": [READ, SAVE, READ] });
 check("a journey's calls are counted per connector and operation", JSON.stringify(counted["party: edit saves"]) === JSON.stringify({ "onedriveforbusiness.GetFileContentByPath": 2, "onedriveforbusiness.UpdateFile": 1 }));
 check("the same operation on another connector is counted apart", built({ j: [["onedriveforbusiness", "UpdateFile"], ["sharepointonline", "UpdateFile"]] }).j["sharepointonline.UpdateFile"] === 1);
 
+// A poll's count follows how long the journey ran, not what the app does: it counts as called.
+const polled = built({ "boss: vote": [["microsoftforms", "GetFormResponseById"], ["microsoftforms", "GetFormResponseById"], ["microsoftforms", "GetFormResponseById"], READ] });
+check("an operation the app polls on a timer counts as called once, however often it was asked", polled["boss: vote"]["microsoftforms.GetFormResponseById"] === 1 && polled["boss: vote"]["onedriveforbusiness.GetFileContentByPath"] === 1);
+check("the poll's count never differs between runs", compareCounts(captured({ "boss: vote": [["microsoftforms", "GetFormResponseById"]] }), built({ "boss: vote": Array(40).fill(["microsoftforms", "GetFormResponseById"]) })).length === 0);
+
 // Comparing.
 const baseline = captured({ "party: edit saves": [READ, SAVE, READ], "mail: sends": [MAIL] });
 check("equal counts differ nowhere", compareCounts(baseline, built({ "party: edit saves": [READ, SAVE, READ], "mail: sends": [MAIL] })).length === 0);

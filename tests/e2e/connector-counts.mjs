@@ -12,11 +12,17 @@ export const newCounts = () => ({});
 /** Records that `journey` ran, so a journey with no connector calls still has an (empty) count. */
 export const countJourney = (counts, journey) => (counts[journey] ??= {});
 
+/**
+ * Operations the app repeats on a timer: how often one is asked follows how long a journey ran, not what the app does, so it
+ * counts once ("called"). Boss Rooms reads a form's responses one by one, again at each check for new votes, for as long as a Session is open.
+ */
+export const TIMED = new Set(["microsoftforms.GetFormResponseById"]);
+
 /** Counts one connector call in `journey`. */
 export function countCall(counts, journey, src, op) {
   const mine = countJourney(counts, journey);
   const key = `${src}.${op}`;
-  mine[key] = (mine[key] ?? 0) + 1;
+  mine[key] = TIMED.has(key) ? 1 : (mine[key] ?? 0) + 1;
 }
 
 /**
