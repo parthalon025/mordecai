@@ -1,0 +1,2265 @@
+{
+ "meta": {
+  "workload": "Mordecai",
+  "version": "0.1",
+  "status": "Draft",
+  "date": "2026-12-10",
+  "owner": "Mordecai repository owner (parthalon025)",
+  "reviewers": [
+   "Organization IT admin (TBD)",
+   "Security / privacy reviewer (TBD)"
+  ],
+  "environment": "Production (each organization's own Copilot Managed Runtime environment)",
+  "question": {
+   "audience": "the Mordecai owner and the IT and privacy reviewers of an organization that installs it",
+   "system": "how the Mordecai app, the six Microsoft 365 connectors it calls, each Manager's OneDrive folder, the company file and the optional Gestalt agent fit together",
+   "determine": "where each Manager's data lives, what crosses each trust boundary, and what an organization must allow before installing",
+   "scope": "one organization's Microsoft 365 tenant and its Copilot Managed Runtime environment; Microsoft's hosting internals, Gestalt's own design and the GitHub release pipeline are out of scope"
+  }
+ },
+ "inputs": {
+  "business_outcome": "Managers lead each person from their CliftonStrengths and the company's leadership model, with data that stays in their own Microsoft 365 storage.",
+  "actors": [
+   "Manager (app user)",
+   "Crawler (person led; votes in Boss Rooms)",
+   "Company admin (owns the company file)",
+   "IT admin (allows runtime, connectors, CSP)",
+   "Gestalt (optional Copilot Studio agent)"
+  ],
+  "scope_in": [
+   "Mordecai single-page app on Copilot Managed Runtime",
+   "Connector calls: OneDrive for Business, SharePoint, Microsoft Forms, Excel Online (Business), Office 365 Outlook, Office 365 Users, optional Copilot Studio",
+   "Manager's 'Team Strengths Tracker' OneDrive folder",
+   "Company file on SharePoint",
+   "Boss Room vote sources",
+   "Manual Copilot round trip",
+   "Build, deploy and CI"
+  ],
+  "scope_out": [
+   "Microsoft's hosting and connector internals",
+   "Gestalt agent design",
+   "Gallup CliftonStrengths service",
+   "Cowork preview host (development only)"
+  ],
+  "constraints": [
+   "No backend or database of its own (ADR-0001)",
+   "Runs with no admin setup beyond the company file (ADR-0001, ADR-0012)",
+   "The app never calls AI with Party data (ADR-0007)",
+   "Only totals leave the Manager's view (ADR-0004/0006)",
+   "Data policy blocks SharePoint HTTP and Grant-access actions; setup is guided (ADR-0005)",
+   "Connectors must be on the organization's allowed list"
+  ],
+  "quality_targets": [
+   "Availability: TBD (inherits Microsoft 365 / Copilot Managed Runtime)",
+   "RTO: TBD",
+   "RPO: TBD (OneDrive version history)",
+   "App start: one SharePoint read before first screen (ADR-0012)"
+  ],
+  "decisions": [
+   "ADR-0001 OneDrive JSON files",
+   "ADR-0002 Gestalt through files only",
+   "ADR-0003 Votes from a manager-owned Form",
+   "ADR-0004/0006/0010 Privacy of votes and why text",
+   "ADR-0005 Guided SharePoint setup",
+   "ADR-0007 Manual Copilot round trip",
+   "ADR-0012 One company file",
+   "ADR-0014 cmr-apps SDK",
+   "ADR-0015 Names only from Entra ID"
+  ],
+  "unknowns": [
+   "Availability, RTO and RPO targets",
+   "Telemetry the runtime collects and who watches it",
+   "Concurrent-write behaviour between Mordecai and Gestalt at scale",
+   "Whether ADR-0012 (proposed) is approved"
+  ]
+ },
+ "views": [
+  {
+   "id": "context",
+   "type": "system_context",
+   "title": "System context",
+   "question": "What is Mordecai, who uses it, and what does it connect to?",
+   "boundaries": [
+    {
+     "id": "tenant",
+     "label": "Organization's Microsoft 365 tenant",
+     "kind": "tenant"
+    },
+    {
+     "id": "cmr",
+     "label": "Copilot Managed Runtime",
+     "kind": "environment",
+     "parent": "tenant"
+    },
+    {
+     "id": "app",
+     "label": "Mordecai",
+     "kind": "application",
+     "parent": "cmr"
+    },
+    {
+     "id": "m365",
+     "label": "Microsoft 365 services, as the signed-in user",
+     "kind": "trust",
+     "parent": "tenant"
+    },
+    {
+     "id": "ext",
+     "label": "Public internet",
+     "kind": "external"
+    }
+   ],
+   "nodes": [
+    {
+     "id": "mgr",
+     "label": "Manager",
+     "kind": "actor",
+     "col": 0,
+     "row": 2,
+     "icon": "generic:user",
+     "in": "tenant",
+     "detail": "opens the app"
+    },
+    {
+     "id": "cadmin",
+     "label": "Company admin",
+     "kind": "actor",
+     "col": 0,
+     "row": 3,
+     "icon": "generic:user",
+     "in": "tenant",
+     "detail": "owns company file"
+    },
+    {
+     "id": "crawler",
+     "label": "Crawler",
+     "kind": "actor",
+     "col": 0,
+     "row": 5,
+     "icon": "generic:mobile",
+     "in": "tenant",
+     "detail": "votes on a phone"
+    },
+    {
+     "id": "gestalt",
+     "label": "Gestalt agent (optional)",
+     "kind": "external",
+     "col": 3,
+     "row": 0,
+     "icon": "azure:copilot-studio",
+     "in": "tenant",
+     "detail": "built by the org"
+    },
+    {
+     "id": "spa",
+     "label": "Mordecai app",
+     "kind": "service",
+     "col": 2,
+     "row": 2,
+     "icon": "generic:browser",
+     "in": "app",
+     "detail": "React SPA, no backend"
+    },
+    {
+     "id": "copilot",
+     "label": "Microsoft 365 Copilot",
+     "kind": "external",
+     "col": 3,
+     "row": 4,
+     "icon": "generic:llm",
+     "in": "tenant",
+     "detail": "manual copy and paste"
+    },
+    {
+     "id": "od",
+     "label": "OneDrive for Business",
+     "kind": "external",
+     "col": 5,
+     "row": 0,
+     "icon": "generic:storage",
+     "in": "m365",
+     "detail": "Manager's folder"
+    },
+    {
+     "id": "sp",
+     "label": "SharePoint",
+     "kind": "external",
+     "col": 5,
+     "row": 1,
+     "icon": "generic:document",
+     "in": "m365",
+     "detail": "company file, lists"
+    },
+    {
+     "id": "outlook",
+     "label": "Office 365 Outlook",
+     "kind": "external",
+     "col": 5,
+     "row": 2,
+     "icon": "generic:external-saas",
+     "in": "m365",
+     "detail": "calendar, email"
+    },
+    {
+     "id": "users",
+     "label": "Office 365 Users",
+     "kind": "external",
+     "col": 5,
+     "row": 3,
+     "icon": "azure:entra-id",
+     "in": "m365",
+     "detail": "Entra ID people, org chart"
+    },
+    {
+     "id": "forms",
+     "label": "Microsoft Forms + Excel",
+     "kind": "external",
+     "col": 5,
+     "row": 5,
+     "icon": "generic:document",
+     "in": "m365",
+     "detail": "Boss Room votes"
+    },
+    {
+     "id": "gh",
+     "label": "GitHub releases API",
+     "kind": "external",
+     "col": 0,
+     "row": 7,
+     "icon": "generic:external-saas",
+     "in": "ext",
+     "detail": "optional version check"
+    }
+   ],
+   "edges": [
+    {
+     "from": "mgr",
+     "to": "spa",
+     "label": "Use app",
+     "type": "request",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "spa",
+     "to": "od",
+     "label": "Read/write Party files",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "spa",
+     "to": "sp",
+     "label": "Read company file",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "spa",
+     "to": "forms",
+     "label": "Read vote responses",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "spa",
+     "to": "outlook",
+     "label": "Find Duels, send email",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "spa",
+     "to": "users",
+     "label": "Look up people",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "crawler",
+     "to": "forms",
+     "label": "Submit vote",
+     "type": "data",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "cadmin",
+     "to": "spa",
+     "label": "Edit company file",
+     "type": "admin",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "gestalt",
+     "to": "od",
+     "label": "Read rulebook, write Loot",
+     "type": "data",
+     "protocol": "Graph (agent)"
+    },
+    {
+     "from": "spa",
+     "to": "gestalt",
+     "label": "Ask Gestalt (optional)",
+     "type": "request",
+     "protocol": "Copilot Studio"
+    },
+    {
+     "from": "mgr",
+     "to": "copilot",
+     "label": "Paste brief (no names)",
+     "type": "data",
+     "protocol": "Clipboard"
+    },
+    {
+     "from": "spa",
+     "to": "gh",
+     "label": "Check latest version",
+     "type": "request",
+     "protocol": "HTTPS"
+    }
+   ],
+   "notes": [
+    "Each Manager's data stays in their own OneDrive folder; the company file is the only shared, admin-owned data.",
+    "The app builds Copilot briefs without names, votes or why text, and Ask Gestalt sends only what the Manager types. Gestalt reads the shared files, which include names (R-03, R-04)."
+   ]
+  },
+  {
+   "id": "capabilities",
+   "type": "logical_capability",
+   "title": "Logical capabilities",
+   "question": "What capabilities must Mordecai contain, and in which layer?",
+   "boundaries": [
+    {
+     "id": "l_exp",
+     "label": "Experience",
+     "kind": "layer"
+    },
+    {
+     "id": "l_id",
+     "label": "Identity and access",
+     "kind": "layer"
+    },
+    {
+     "id": "l_logic",
+     "label": "Business logic",
+     "kind": "layer"
+    },
+    {
+     "id": "l_ai",
+     "label": "AI and agents (never called with Party data)",
+     "kind": "layer"
+    },
+    {
+     "id": "l_int",
+     "label": "Integration",
+     "kind": "layer"
+    },
+    {
+     "id": "l_data",
+     "label": "Data and knowledge",
+     "kind": "layer"
+    },
+    {
+     "id": "l_gov",
+     "label": "Security, governance and operations",
+     "kind": "layer"
+    }
+   ],
+   "nodes": [
+    {
+     "id": "c_pages",
+     "label": "Leadership pages",
+     "kind": "capability",
+     "col": 0,
+     "row": 0,
+     "in": "l_exp",
+     "detail": "Party, Crawlers, Tactics, Guilds"
+    },
+    {
+     "id": "c_enc",
+     "label": "Group exercises",
+     "kind": "capability",
+     "col": 1,
+     "row": 0,
+     "in": "l_exp",
+     "detail": "Boss Rooms, Battle kit"
+    },
+    {
+     "id": "c_admin",
+     "label": "Company file editor",
+     "kind": "capability",
+     "col": 2,
+     "row": 0,
+     "in": "l_exp",
+     "detail": "Company admin only"
+    },
+    {
+     "id": "c_auth",
+     "label": "User sign-in",
+     "kind": "capability",
+     "col": 4,
+     "row": 0,
+     "in": "l_id",
+     "detail": "by the host runtime"
+    },
+    {
+     "id": "c_people",
+     "label": "People identity",
+     "kind": "capability",
+     "col": 5,
+     "row": 0,
+     "in": "l_id",
+     "detail": "names only from directory"
+    },
+    {
+     "id": "c_coach",
+     "label": "Strengths coaching rules",
+     "kind": "capability",
+     "col": 0,
+     "row": 2,
+     "in": "l_logic"
+    },
+    {
+     "id": "c_boss",
+     "label": "Vote counting and totals",
+     "kind": "capability",
+     "col": 1,
+     "row": 2,
+     "in": "l_logic"
+    },
+    {
+     "id": "c_model",
+     "label": "Leadership model and Skins",
+     "kind": "capability",
+     "col": 2,
+     "row": 2,
+     "in": "l_logic",
+     "detail": "from company file"
+    },
+    {
+     "id": "c_brief",
+     "label": "Brief and import check",
+     "kind": "capability",
+     "col": 4,
+     "row": 2,
+     "in": "l_ai",
+     "detail": "manual Copilot round trip"
+    },
+    {
+     "id": "c_loot",
+     "label": "Agent suggestion intake",
+     "kind": "capability",
+     "col": 5,
+     "row": 2,
+     "in": "l_ai",
+     "detail": "untrusted, claimed by Manager"
+    },
+    {
+     "id": "c_file",
+     "label": "File storage access",
+     "kind": "capability",
+     "col": 0,
+     "row": 4,
+     "in": "l_int",
+     "detail": "one adapter seam"
+    },
+    {
+     "id": "c_votes",
+     "label": "Vote source readers",
+     "kind": "capability",
+     "col": 1,
+     "row": 4,
+     "in": "l_int",
+     "detail": "Form, workbook, list"
+    },
+    {
+     "id": "c_cal",
+     "label": "Calendar and email",
+     "kind": "capability",
+     "col": 2,
+     "row": 4,
+     "in": "l_int"
+    },
+    {
+     "id": "c_party",
+     "label": "Party record",
+     "kind": "capability",
+     "col": 0,
+     "row": 6,
+     "in": "l_data",
+     "detail": "per Manager"
+    },
+    {
+     "id": "c_rule",
+     "label": "Agent rulebook",
+     "kind": "capability",
+     "col": 1,
+     "row": 6,
+     "in": "l_data",
+     "detail": "what the agent may read"
+    },
+    {
+     "id": "c_priv",
+     "label": "Privacy enforcement",
+     "kind": "capability",
+     "col": 4,
+     "row": 4,
+     "in": "l_gov",
+     "detail": "totals only leave"
+    },
+    {
+     "id": "c_rm",
+     "label": "Removal sweep",
+     "kind": "capability",
+     "col": 5,
+     "row": 4,
+     "in": "l_gov",
+     "detail": "deletes what names a person"
+    },
+    {
+     "id": "c_pol",
+     "label": "Policy block detection",
+     "kind": "capability",
+     "col": 6,
+     "row": 4,
+     "in": "l_gov",
+     "detail": "blocked connector banner"
+    }
+   ],
+   "edges": [],
+   "notes": [
+    "Functional names only; products appear from the Technology view onward.",
+    "Every capability runs in the browser: there is no server tier."
+   ]
+  },
+  {
+   "id": "technology",
+   "type": "technology",
+   "title": "Technology",
+   "question": "Which product implements each capability, and which decision requires it?",
+   "boundaries": [
+    {
+     "id": "t_ten",
+     "label": "Organization's Microsoft 365 tenant",
+     "kind": "tenant"
+    },
+    {
+     "id": "t_cmr",
+     "label": "Copilot Managed Runtime environment",
+     "kind": "environment",
+     "parent": "t_ten"
+    },
+    {
+     "id": "t_m365",
+     "label": "Microsoft 365 data services",
+     "kind": "trust",
+     "parent": "t_ten"
+    },
+    {
+     "id": "t_ext",
+     "label": "Public internet",
+     "kind": "external"
+    }
+   ],
+   "nodes": [
+    {
+     "id": "t_spa",
+     "label": "Mordecai SPA",
+     "kind": "compute",
+     "col": 0,
+     "row": 2,
+     "icon": "generic:browser",
+     "in": "t_cmr",
+     "detail": "React 19, Vite, @microsoft/cmr-apps",
+     "requirement": "ADR-0014"
+    },
+    {
+     "id": "t_hub",
+     "label": "Power Platform connectors",
+     "kind": "service",
+     "col": 3,
+     "row": 2,
+     "icon": "azure:power-platform",
+     "in": "t_ten",
+     "detail": "API Hub; DLP applies",
+     "requirement": "ADR-0001"
+    },
+    {
+     "id": "t_od",
+     "label": "OneDrive for Business",
+     "kind": "data",
+     "col": 6,
+     "row": 0,
+     "icon": "generic:storage",
+     "in": "t_m365",
+     "detail": "Party JSON files",
+     "requirement": "ADR-0001"
+    },
+    {
+     "id": "t_sp",
+     "label": "SharePoint Online",
+     "kind": "data",
+     "col": 6,
+     "row": 1,
+     "icon": "generic:document",
+     "in": "t_m365",
+     "detail": "company file, Loadouts, Bestiary",
+     "requirement": "ADR-0005, ADR-0012"
+    },
+    {
+     "id": "t_forms",
+     "label": "Microsoft Forms",
+     "kind": "data",
+     "col": 6,
+     "row": 2,
+     "icon": "generic:document",
+     "in": "t_m365",
+     "detail": "Manager-owned vote form",
+     "requirement": "ADR-0003"
+    },
+    {
+     "id": "t_xl",
+     "label": "Excel Online (Business)",
+     "kind": "data",
+     "col": 6,
+     "row": 3,
+     "icon": "generic:document",
+     "in": "t_m365",
+     "detail": "form workbook (optional)",
+     "requirement": "ADR-0003"
+    },
+    {
+     "id": "t_out",
+     "label": "Office 365 Outlook",
+     "kind": "service",
+     "col": 6,
+     "row": 4,
+     "icon": "generic:external-saas",
+     "in": "t_m365",
+     "detail": "calendar, send mail",
+     "requirement": "Duels feature"
+    },
+    {
+     "id": "t_usr",
+     "label": "Office 365 Users (Entra ID)",
+     "kind": "service",
+     "col": 6,
+     "row": 5,
+     "icon": "azure:entra-id",
+     "in": "t_m365",
+     "detail": "people, photos, org chart",
+     "requirement": "ADR-0015"
+    },
+    {
+     "id": "t_cs",
+     "label": "Copilot Studio (Gestalt)",
+     "kind": "service",
+     "col": 3,
+     "row": 5,
+     "icon": "azure:copilot-studio",
+     "in": "t_ten",
+     "detail": "optional, org-built",
+     "requirement": "ADR-0002",
+     "assumption": false
+    },
+    {
+     "id": "t_m3c",
+     "label": "Microsoft 365 Copilot",
+     "kind": "external",
+     "col": 1,
+     "row": 4,
+     "icon": "generic:llm",
+     "in": "t_ten",
+     "detail": "clipboard only",
+     "requirement": "ADR-0007"
+    },
+    {
+     "id": "t_gh",
+     "label": "GitHub Releases API",
+     "kind": "external",
+     "col": 0,
+     "row": 7,
+     "icon": "generic:external-saas",
+     "in": "t_ext",
+     "detail": "optional, CSP allow",
+     "requirement": "INSTALL.md (optional extra 4)"
+    }
+   ],
+   "edges": [
+    {
+     "from": "t_spa",
+     "to": "t_hub",
+     "label": "Connector calls",
+     "type": "request",
+     "protocol": "HTTPS (SDK)"
+    },
+    {
+     "from": "t_hub",
+     "to": "t_od",
+     "label": "File actions",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "t_hub",
+     "to": "t_sp",
+     "label": "File and list actions",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "t_hub",
+     "to": "t_forms",
+     "label": "Response by number",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "t_hub",
+     "to": "t_out",
+     "label": "Events, send mail",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "t_hub",
+     "to": "t_usr",
+     "label": "Search, profile",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "t_hub",
+     "to": "t_xl",
+     "label": "Table rows",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "t_hub",
+     "to": "t_cs",
+     "label": "Execute agent (optional)",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "t_spa",
+     "to": "t_gh",
+     "label": "Latest release",
+     "type": "request",
+     "protocol": "HTTPS/REST"
+    }
+   ],
+   "notes": [
+    "Copilot Managed Runtime has no official icon in the catalog; it is shown as a labelled boundary.",
+    "Copilot Studio connector is added only when the organization has its own Gestalt (not on the default allowed list)."
+   ]
+  },
+  {
+   "id": "identity",
+   "type": "identity_security",
+   "title": "Identity and security",
+   "question": "Who signs in as whom, where is access enforced, and which trust boundaries hold the private data?",
+   "boundaries": [
+    {
+     "id": "i_ten",
+     "label": "Organization's Microsoft 365 tenant",
+     "kind": "tenant"
+    },
+    {
+     "id": "i_admin",
+     "label": "IT admin controls",
+     "kind": "trust",
+     "parent": "i_ten"
+    },
+    {
+     "id": "i_od",
+     "label": "Manager's OneDrive folder (Manager only)",
+     "kind": "trust",
+     "parent": "i_ten"
+    },
+    {
+     "id": "i_never",
+     "label": "Never shown to Gestalt",
+     "kind": "trust",
+     "parent": "i_od"
+    },
+    {
+     "id": "i_co",
+     "label": "Company file location (admin owns, Managers read)",
+     "kind": "trust",
+     "parent": "i_ten"
+    },
+    {
+     "id": "i_untr",
+     "label": "Untrusted input",
+     "kind": "trust",
+     "parent": "i_ten"
+    }
+   ],
+   "nodes": [
+    {
+     "id": "i_mgr",
+     "label": "Manager",
+     "kind": "actor",
+     "col": 0,
+     "row": 1,
+     "icon": "generic:user",
+     "in": "i_ten"
+    },
+    {
+     "id": "i_entra",
+     "label": "Microsoft Entra ID",
+     "kind": "security",
+     "col": 0,
+     "row": 4,
+     "icon": "azure:entra-id",
+     "in": "i_ten",
+     "detail": "sign-in, directory"
+    },
+    {
+     "id": "i_app",
+     "label": "Mordecai app in runtime",
+     "kind": "service",
+     "col": 2,
+     "row": 1,
+     "icon": "generic:browser",
+     "in": "i_ten",
+     "detail": "runs as the signed-in user"
+    },
+    {
+     "id": "i_conn",
+     "label": "User's connector connections",
+     "kind": "security",
+     "col": 2,
+     "row": 4,
+     "icon": "azure:power-platform",
+     "in": "i_ten",
+     "detail": "delegated, per user"
+    },
+    {
+     "id": "i_dlp",
+     "label": "Data policy (DLP)",
+     "kind": "security",
+     "col": 1,
+     "row": 7,
+     "icon": "generic:firewall",
+     "in": "i_admin",
+     "detail": "allowed connectors"
+    },
+    {
+     "id": "i_csp",
+     "label": "Content security policy",
+     "kind": "security",
+     "col": 2,
+     "row": 7,
+     "icon": "generic:firewall",
+     "in": "i_admin",
+     "detail": "connect-src"
+    },
+    {
+     "id": "i_shared",
+     "label": "Gestalt-readable files",
+     "kind": "data",
+     "col": 5,
+     "row": 0,
+     "icon": "generic:storage",
+     "in": "i_od",
+     "detail": "roster, totals, rulebook"
+    },
+    {
+     "id": "i_priv",
+     "label": "Notes and Boss sessions",
+     "kind": "data",
+     "col": 5,
+     "row": 2,
+     "icon": "generic:storage",
+     "in": "i_never",
+     "detail": "votes, why text"
+    },
+    {
+     "id": "i_cf",
+     "label": "Company file",
+     "kind": "data",
+     "col": 5,
+     "row": 5,
+     "icon": "generic:document",
+     "in": "i_co"
+    },
+    {
+     "id": "i_cadm",
+     "label": "Company admin",
+     "kind": "actor",
+     "col": 7,
+     "row": 5,
+     "icon": "generic:user",
+     "in": "i_ten"
+    },
+    {
+     "id": "i_gest",
+     "label": "Gestalt agent",
+     "kind": "external",
+     "col": 8,
+     "row": 0,
+     "icon": "azure:copilot-studio",
+     "in": "i_untr",
+     "detail": "loot is capped, cleaned, claimed"
+    }
+   ],
+   "edges": [
+    {
+     "from": "i_mgr",
+     "to": "i_entra",
+     "label": "Sign in",
+     "type": "request",
+     "protocol": "OpenID Connect"
+    },
+    {
+     "from": "i_mgr",
+     "to": "i_app",
+     "label": "Open app",
+     "type": "request",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "i_app",
+     "to": "i_conn",
+     "label": "Call as user",
+     "type": "request",
+     "protocol": "SDK"
+    },
+    {
+     "from": "i_conn",
+     "to": "i_shared",
+     "label": "Read/write",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "i_conn",
+     "to": "i_priv",
+     "label": "Read/write (private)",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "i_conn",
+     "to": "i_cf",
+     "label": "Read only",
+     "type": "request",
+     "protocol": "Connector"
+    },
+    {
+     "from": "i_dlp",
+     "to": "i_conn",
+     "label": "Allow or block",
+     "type": "admin",
+     "protocol": "Policy"
+    },
+    {
+     "from": "i_gest",
+     "to": "i_shared",
+     "label": "Read; write roster, loot",
+     "type": "data",
+     "protocol": "Graph (agent)"
+    },
+    {
+     "from": "i_cadm",
+     "to": "i_cf",
+     "label": "Edit (owner)",
+     "type": "admin",
+     "protocol": "SharePoint"
+    }
+   ],
+   "notes": [
+    "Enforcement points: OneDrive folder ownership, SharePoint Read vs Owner on the company file, item-level list permissions (ADR-0005), the DLP connector policy and the CSP.",
+    "Mordecai holds no secrets: every call uses the signed-in user's own connection.",
+    "The identity Gestalt uses to reach the Manager's folder is assumed (register R-03)."
+   ]
+  },
+  {
+   "id": "dataflow",
+   "type": "data_flow",
+   "title": "Data and knowledge flows",
+   "question": "Where does each kind of Party data start, where is it stored, and what leaves the Manager's view?",
+   "boundaries": [
+    {
+     "id": "d_od",
+     "label": "Manager's OneDrive folder 'Team Strengths Tracker'",
+     "kind": "trust"
+    },
+    {
+     "id": "d_sp",
+     "label": "SharePoint",
+     "kind": "trust"
+    }
+   ],
+   "nodes": [
+    {
+     "id": "d_rep",
+     "label": "Gallup report",
+     "kind": "external",
+     "col": 0,
+     "row": 0,
+     "icon": "generic:document",
+     "detail": "read in browser"
+    },
+    {
+     "id": "d_dir",
+     "label": "Entra ID directory",
+     "kind": "external",
+     "col": 0,
+     "row": 1,
+     "icon": "azure:entra-id"
+    },
+    {
+     "id": "d_form",
+     "label": "Form responses",
+     "kind": "external",
+     "col": 0,
+     "row": 2,
+     "icon": "generic:document",
+     "detail": "votes, why text"
+    },
+    {
+     "id": "d_cal",
+     "label": "Outlook calendar",
+     "kind": "external",
+     "col": 0,
+     "row": 3,
+     "icon": "generic:external-saas"
+    },
+    {
+     "id": "d_app",
+     "label": "Mordecai app",
+     "kind": "service",
+     "col": 2,
+     "row": 1,
+     "icon": "generic:browser",
+     "detail": "in-browser processing"
+    },
+    {
+     "id": "d_roster",
+     "label": "roster.json",
+     "kind": "data",
+     "col": 4,
+     "row": 0,
+     "icon": "generic:database",
+     "in": "d_od",
+     "detail": "themes, Entra ID"
+    },
+    {
+     "id": "d_notes",
+     "label": "manager-notes.json",
+     "kind": "data",
+     "col": 4,
+     "row": 1,
+     "icon": "generic:database",
+     "in": "d_od",
+     "detail": "private"
+    },
+    {
+     "id": "d_sess",
+     "label": "boss-sessions.json",
+     "kind": "data",
+     "col": 4,
+     "row": 2,
+     "icon": "generic:database",
+     "in": "d_od",
+     "detail": "votes, why text"
+    },
+    {
+     "id": "d_tot",
+     "label": "boss-rooms-totals.json",
+     "kind": "data",
+     "col": 4,
+     "row": 3,
+     "icon": "generic:database",
+     "in": "d_od",
+     "detail": "totals only"
+    },
+    {
+     "id": "d_loot",
+     "label": "gestalt-loot.json",
+     "kind": "data",
+     "col": 6,
+     "row": 0,
+     "icon": "generic:database",
+     "in": "d_od",
+     "detail": "suggestions"
+    },
+    {
+     "id": "d_cf",
+     "label": "Company file",
+     "kind": "data",
+     "col": 2,
+     "row": 5,
+     "icon": "generic:document",
+     "in": "d_sp"
+    },
+    {
+     "id": "d_best",
+     "label": "Bestiary list",
+     "kind": "data",
+     "col": 4,
+     "row": 5,
+     "icon": "generic:document",
+     "in": "d_sp",
+     "detail": "totals rows only"
+    },
+    {
+     "id": "d_cop",
+     "label": "Copilot brief",
+     "kind": "external",
+     "col": 0,
+     "row": 5,
+     "icon": "generic:llm",
+     "detail": "no names, votes, why"
+    },
+    {
+     "id": "d_gest",
+     "label": "Gestalt",
+     "kind": "external",
+     "col": 8,
+     "row": 2,
+     "icon": "azure:copilot-studio"
+    }
+   ],
+   "edges": [
+    {
+     "from": "d_rep",
+     "to": "d_app",
+     "label": "Report text",
+     "type": "data",
+     "protocol": "File/paste"
+    },
+    {
+     "from": "d_dir",
+     "to": "d_app",
+     "label": "Person identity",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "d_form",
+     "to": "d_app",
+     "label": "Response by number",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "d_cal",
+     "to": "d_app",
+     "label": "Duel events",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "d_app",
+     "to": "d_roster",
+     "label": "Party profiles",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "d_app",
+     "to": "d_notes",
+     "label": "Private notes",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "d_app",
+     "to": "d_sess",
+     "label": "Answers and why",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "d_app",
+     "to": "d_tot",
+     "label": "Totals",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "d_cf",
+     "to": "d_app",
+     "label": "Leadership model",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "d_app",
+     "to": "d_best",
+     "label": "Totals row (shared)",
+     "type": "data",
+     "protocol": "Connector"
+    },
+    {
+     "from": "d_app",
+     "to": "d_cop",
+     "label": "Brief (copy)",
+     "type": "data",
+     "protocol": "Clipboard"
+    },
+    {
+     "from": "d_tot",
+     "to": "d_gest",
+     "label": "Totals read",
+     "type": "data",
+     "protocol": "Graph (agent)"
+    },
+    {
+     "from": "d_gest",
+     "to": "d_loot",
+     "label": "Loot boxes",
+     "type": "data",
+     "protocol": "Graph (agent)"
+    }
+   ],
+   "notes": [
+    "Rulebook, guilds, quests, settings, report insights, loot claims and the company file's last good copy also live in the folder (see the data-flow register).",
+    "Gestalt never opens manager-notes.json or boss-sessions.json (rulebook rule; not technically enforced: R-04)."
+   ]
+  },
+  {
+   "id": "seq_start",
+   "type": "sequence",
+   "title": "Sequence: a Manager opens Mordecai",
+   "question": "What happens between opening the app and seeing the first screen, and what if the company file can't be read?",
+   "participants": [
+    {
+     "id": "m",
+     "label": "Manager browser"
+    },
+    {
+     "id": "rt",
+     "label": "Runtime host"
+    },
+    {
+     "id": "en",
+     "label": "Entra ID"
+    },
+    {
+     "id": "a",
+     "label": "Mordecai app"
+    },
+    {
+     "id": "od",
+     "label": "OneDrive"
+    },
+    {
+     "id": "sp",
+     "label": "SharePoint"
+    },
+    {
+     "id": "us",
+     "label": "Office 365 Users"
+    }
+   ],
+   "steps": [
+    {
+     "from": "m",
+     "to": "rt",
+     "label": "Open app link",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "rt",
+     "to": "en",
+     "label": "Authenticate user",
+     "protocol": "OpenID Connect"
+    },
+    {
+     "from": "en",
+     "to": "rt",
+     "label": "Signed-in session",
+     "protocol": "OAuth 2.0",
+     "type": "response"
+    },
+    {
+     "from": "rt",
+     "to": "a",
+     "label": "Load SPA and connector SDK",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "a",
+     "to": "od",
+     "label": "Read team-settings.json",
+     "protocol": "Connector"
+    },
+    {
+     "from": "a",
+     "to": "sp",
+     "label": "Read company file at recorded location",
+     "protocol": "Connector"
+    },
+    {
+     "from": "sp",
+     "to": "a",
+     "label": "Company file, or error",
+     "protocol": "Connector",
+     "type": "response"
+    },
+    {
+     "from": "a",
+     "to": "od",
+     "label": "On error or bad file: read company-file.json (last good copy)",
+     "protocol": "Connector"
+    },
+    {
+     "from": "a",
+     "to": "od",
+     "label": "Good new file: save as last good copy",
+     "protocol": "Connector"
+    },
+    {
+     "from": "a",
+     "to": "od",
+     "label": "Read roster and Party files",
+     "protocol": "Connector"
+    },
+    {
+     "from": "a",
+     "to": "us",
+     "label": "Link unlinked Crawlers (one exact match)",
+     "protocol": "Connector"
+    },
+    {
+     "from": "a",
+     "to": "od",
+     "label": "Rewrite mordecai-rulebook.md if rules changed",
+     "protocol": "Connector"
+    },
+    {
+     "from": "a",
+     "to": "m",
+     "label": "First screen, or setup screen if no company file",
+     "protocol": "HTTPS",
+     "type": "response"
+    }
+   ]
+  },
+  {
+   "id": "seq_vote",
+   "type": "sequence",
+   "title": "Sequence: a Boss Room vote",
+   "question": "How does a Crawler's private vote become a totals-only record that others may see?",
+   "participants": [
+    {
+     "id": "m",
+     "label": "Manager"
+    },
+    {
+     "id": "a",
+     "label": "Mordecai app"
+    },
+    {
+     "id": "c",
+     "label": "Crawler phone"
+    },
+    {
+     "id": "f",
+     "label": "Microsoft Forms"
+    },
+    {
+     "id": "od",
+     "label": "OneDrive folder"
+    },
+    {
+     "id": "sp",
+     "label": "Bestiary list"
+    },
+    {
+     "id": "g",
+     "label": "Gestalt"
+    }
+   ],
+   "steps": [
+    {
+     "from": "m",
+     "to": "a",
+     "label": "Open vote window",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "a",
+     "to": "od",
+     "label": "Save open session in boss-sessions.json",
+     "protocol": "Connector"
+    },
+    {
+     "from": "c",
+     "to": "f",
+     "label": "Submit vote and why line",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "a",
+     "to": "f",
+     "label": "Get response by next number (poll while open)",
+     "protocol": "Connector"
+    },
+    {
+     "from": "f",
+     "to": "a",
+     "label": "Response",
+     "protocol": "Connector",
+     "type": "response"
+    },
+    {
+     "from": "a",
+     "to": "od",
+     "label": "Store answers, why text, reason tags (private)",
+     "protocol": "Connector"
+    },
+    {
+     "from": "m",
+     "to": "a",
+     "label": "Close window",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "a",
+     "to": "od",
+     "label": "Write boss-rooms-totals.json (no names)",
+     "protocol": "Connector"
+    },
+    {
+     "from": "a",
+     "to": "sp",
+     "label": "Add totals row (optional, shared)",
+     "protocol": "Connector"
+    },
+    {
+     "from": "g",
+     "to": "od",
+     "label": "Read totals to coach (later)",
+     "protocol": "Graph (agent)"
+    }
+   ]
+  },
+  {
+   "id": "ops",
+   "type": "operations",
+   "title": "Build, release and operations",
+   "question": "How does a change reach an organization's copy, and who sees a failure?",
+   "boundaries": [
+    {
+     "id": "o_gh",
+     "label": "GitHub (parthalon025/mordecai)",
+     "kind": "external"
+    },
+    {
+     "id": "o_org",
+     "label": "Organization's Microsoft 365 tenant",
+     "kind": "tenant"
+    },
+    {
+     "id": "o_env",
+     "label": "Copilot Managed Runtime environment",
+     "kind": "environment",
+     "parent": "o_org"
+    }
+   ],
+   "nodes": [
+    {
+     "id": "o_dev",
+     "label": "Maintainer",
+     "kind": "actor",
+     "col": 0,
+     "row": 0,
+     "icon": "generic:user"
+    },
+    {
+     "id": "o_repo",
+     "label": "Repository",
+     "kind": "service",
+     "col": 2,
+     "row": 0,
+     "icon": "generic:service",
+     "in": "o_gh",
+     "detail": "main branch"
+    },
+    {
+     "id": "o_ci",
+     "label": "CI workflow",
+     "kind": "service",
+     "col": 4,
+     "row": 0,
+     "icon": "generic:service",
+     "in": "o_gh",
+     "detail": "verify.sh, build, contract"
+    },
+    {
+     "id": "o_rel",
+     "label": "Release workflow",
+     "kind": "service",
+     "col": 6,
+     "row": 0,
+     "icon": "generic:service",
+     "in": "o_gh",
+     "detail": "version from versions.ts"
+    },
+    {
+     "id": "o_pkg",
+     "label": "Release package",
+     "kind": "data",
+     "col": 6,
+     "row": 1,
+     "icon": "generic:document",
+     "in": "o_gh",
+     "detail": "installer files"
+    },
+    {
+     "id": "o_inst",
+     "label": "Installing manager",
+     "kind": "actor",
+     "col": 0,
+     "row": 3,
+     "icon": "generic:user",
+     "in": "o_org"
+    },
+    {
+     "id": "o_cli",
+     "label": "Installer + ms CLI",
+     "kind": "service",
+     "col": 3,
+     "row": 3,
+     "icon": "generic:server",
+     "in": "o_org",
+     "detail": "ms app deploy (own PC)"
+    },
+    {
+     "id": "o_app",
+     "label": "Published Mordecai",
+     "kind": "service",
+     "col": 6,
+     "row": 3,
+     "icon": "generic:browser",
+     "in": "o_env"
+    },
+    {
+     "id": "o_tel",
+     "label": "Runtime metric stream",
+     "kind": "service",
+     "col": 6,
+     "row": 4,
+     "icon": "generic:monitoring",
+     "in": "o_env",
+     "detail": "policy-block banner"
+    },
+    {
+     "id": "o_mgr",
+     "label": "Manager",
+     "kind": "actor",
+     "col": 8,
+     "row": 3,
+     "icon": "generic:user",
+     "in": "o_org"
+    }
+   ],
+   "edges": [
+    {
+     "from": "o_dev",
+     "to": "o_repo",
+     "label": "Commit via commit.sh",
+     "type": "command",
+     "protocol": "git"
+    },
+    {
+     "from": "o_repo",
+     "to": "o_ci",
+     "label": "Push",
+     "type": "event",
+     "protocol": "Actions"
+    },
+    {
+     "from": "o_ci",
+     "to": "o_rel",
+     "label": "Green main",
+     "type": "event",
+     "protocol": "workflow_run"
+    },
+    {
+     "from": "o_rel",
+     "to": "o_pkg",
+     "label": "Cut release",
+     "type": "data",
+     "protocol": "GitHub Releases"
+    },
+    {
+     "from": "o_inst",
+     "to": "o_cli",
+     "label": "Run installer",
+     "type": "command",
+     "protocol": "Local"
+    },
+    {
+     "from": "o_cli",
+     "to": "o_pkg",
+     "label": "Download release",
+     "type": "request",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "o_cli",
+     "to": "o_app",
+     "label": "Deploy and share",
+     "type": "admin",
+     "protocol": "ms CLI"
+    },
+    {
+     "from": "o_app",
+     "to": "o_tel",
+     "label": "Request metrics",
+     "type": "telemetry",
+     "protocol": "SDK"
+    },
+    {
+     "from": "o_mgr",
+     "to": "o_app",
+     "label": "Use app",
+     "type": "request",
+     "protocol": "HTTPS"
+    },
+    {
+     "from": "o_app",
+     "to": "o_pkg",
+     "label": "Check latest release",
+     "type": "request",
+     "protocol": "HTTPS/REST"
+    }
+   ],
+   "notes": [
+    "Updates never arrive on their own: an organization reruns the installer.",
+    "No alerting or on-call: a blocked connector shows a banner to the Manager, and support is GitHub issues (R-06).",
+    "Rollback = rerun the installer at an earlier release (not documented: R-07)."
+   ]
+  }
+ ],
+ "related": [
+  "docs/adr/",
+  "INSTALL.md",
+  "docs/app-builder-template.md",
+  "src/lib/features.ts"
+ ],
+ "changelog": [
+  {
+   "version": "0.1",
+   "date": "2026-12-10",
+   "change": "First draft from the repository (ADRs, INSTALL.md, ms.config.json, src/lib)."
+  }
+ ],
+ "data_flows": [
+  {
+   "flow": "DF-01 Report import",
+   "data_type": "Gallup report text, ranked themes",
+   "from": "Gallup report (PDF/text)",
+   "to": "roster.json, report-insights.json",
+   "protocol": "File read in browser, then Connector",
+   "classification": "Confidential (personal)",
+   "owner": "Manager",
+   "storage": "Manager's OneDrive",
+   "retention": "Until Manager edits or removes the Crawler (ADR-0013)",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-02 Directory identity",
+   "data_type": "Name, email, Entra object ID, photo, manager",
+   "from": "Office 365 Users",
+   "to": "roster.json",
+   "protocol": "Connector",
+   "classification": "Internal (work contact)",
+   "owner": "Manager",
+   "storage": "Manager's OneDrive",
+   "retention": "Until the Crawler is removed (ADR-0015)",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-03 Private notes",
+   "data_type": "Duel notes, readiness, recognition, Adventure log",
+   "from": "Manager",
+   "to": "manager-notes.json",
+   "protocol": "Connector",
+   "classification": "Highly confidential",
+   "owner": "Manager",
+   "storage": "Manager's OneDrive",
+   "retention": "Until Manager deletes",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-04 Boss Room votes",
+   "data_type": "Approach choice, why text, reason tags",
+   "from": "Microsoft Forms (or workbook / Loadouts list)",
+   "to": "boss-sessions.json",
+   "protocol": "Connector",
+   "classification": "Highly confidential (individual answers)",
+   "owner": "Manager",
+   "storage": "Manager's Form + OneDrive",
+   "retention": "Why text until Manager deletes (ADR-0010)",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-05 Boss Room totals",
+   "data_type": "Points per strength, domain split, agreement",
+   "from": "Mordecai app",
+   "to": "boss-rooms-totals.json; Bestiary list",
+   "protocol": "Connector",
+   "classification": "Internal (no names)",
+   "owner": "Manager",
+   "storage": "OneDrive; SharePoint list",
+   "retention": "TBD for Bestiary list",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-06 Company file",
+   "data_type": "Leadership model, Skins",
+   "from": "SharePoint company location",
+   "to": "Mordecai app; company-file.json",
+   "protocol": "Connector",
+   "classification": "Internal (company)",
+   "owner": "Company admin",
+   "storage": "SharePoint + last good copy in OneDrive",
+   "retention": "Company admin decides",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-07 Calendar and email",
+   "data_type": "Duel events; emails the Manager sends",
+   "from": "Outlook",
+   "to": "Mordecai app; recipients",
+   "protocol": "Connector",
+   "classification": "Confidential",
+   "owner": "Manager",
+   "storage": "Exchange mailbox",
+   "retention": "Mailbox policy",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-08 Rulebook",
+   "data_type": "Features, terms, file formats, privacy rules",
+   "from": "Mordecai app",
+   "to": "mordecai-rulebook.md (read by Gestalt)",
+   "protocol": "Connector",
+   "classification": "Internal",
+   "owner": "Manager",
+   "storage": "Manager's OneDrive",
+   "retention": "Rewritten on rule change",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-09 Loot boxes",
+   "data_type": "Agent suggestions about Crawlers or the Party",
+   "from": "Gestalt",
+   "to": "gestalt-loot.json; loot-claims.json",
+   "protocol": "Graph (agent) / Connector",
+   "classification": "Confidential, untrusted",
+   "owner": "Manager",
+   "storage": "Manager's OneDrive",
+   "retention": "Until claimed/tossed; deleted with a removed Crawler",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-10 Copilot round trip",
+   "data_type": "Raid brief out; Raid JSON in (mordecai.raid/1)",
+   "from": "Mordecai app",
+   "to": "Microsoft 365 Copilot and back",
+   "protocol": "Clipboard (manual)",
+   "classification": "Internal (no names, votes or why text)",
+   "owner": "Manager",
+   "storage": "Copilot chat history",
+   "retention": "Copilot's own retention (TBD)",
+   "encryption": "TLS in transit; Microsoft 365 at rest"
+  },
+  {
+   "flow": "DF-11 Version check",
+   "data_type": "Latest release tag",
+   "from": "GitHub Releases API",
+   "to": "Mordecai app",
+   "protocol": "HTTPS/REST",
+   "classification": "Public",
+   "owner": "Maintainer",
+   "storage": "None",
+   "retention": "None",
+   "encryption": "TLS in transit; nothing stored"
+  }
+ ],
+ "decisions": [
+  {
+   "id": "ADR-0001",
+   "decision": "Data store",
+   "requirement": "Each Manager's data private to them; no admin setup; shared with Gestalt with no sync",
+   "options": [
+    "Dataverse",
+    "Shared database",
+    "JSON files in each Manager's OneDrive"
+   ],
+   "selected": "JSON files in each Manager's OneDrive",
+   "reason": "Works in any tenant with no admin setup and gives Gestalt the same source",
+   "tradeoffs": "No queries or transactions; concurrent writes need re-read-before-write",
+   "risks": "Lost or corrupted files depend on OneDrive version history",
+   "assumptions": "OneDrive version history is on",
+   "evidence": "docs/adr/0001",
+   "owner": "Mordecai owner",
+   "date": "TBD (pre-dates log)",
+   "review_date": "TBD"
+  },
+  {
+   "id": "ADR-0002",
+   "decision": "Agent integration",
+   "requirement": "Help from Gestalt without depending on it",
+   "options": [
+    "Call agent from app",
+    "Files and Loot boxes only",
+    "No agent"
+   ],
+   "selected": "Files and Loot boxes; optional chat where an org has its own Gestalt",
+   "reason": "Copilot Studio connector can't reach agents on the Microsoft Copilot harness",
+   "tradeoffs": "No live answers by default",
+   "risks": "Gestalt ignores the rulebook's never-files rule",
+   "assumptions": "Gestalt follows the rulebook",
+   "evidence": "docs/adr/0002 (amended 2026-12-09)",
+   "owner": "Mordecai owner",
+   "date": "TBD",
+   "review_date": "TBD"
+  },
+  {
+   "id": "ADR-0003",
+   "decision": "Vote collection",
+   "requirement": "Any phone, no extra access for voters, raw votes stay with the Manager",
+   "options": [
+    "In-app voting",
+    "Shared list",
+    "Manager-owned Microsoft Form"
+   ],
+   "selected": "Manager-owned Microsoft Form read by response number",
+   "reason": "Works on any phone; Forms connector lacks list-responses",
+   "tradeoffs": "Polling while a window is open; setup needs a test vote",
+   "risks": "Missed responses if numbering skips",
+   "assumptions": "Response numbers are sequential",
+   "evidence": "docs/adr/0003",
+   "owner": "Mordecai owner",
+   "date": "TBD",
+   "review_date": "TBD"
+  },
+  {
+   "id": "ADR-0005",
+   "decision": "SharePoint setup",
+   "requirement": "Create lists and permissions despite data policy",
+   "options": [
+    "Automated via HTTP action",
+    "Guided steps"
+   ],
+   "selected": "Guided steps the Manager follows",
+   "reason": "Policy blocks HTTP and Grant-access actions",
+   "tradeoffs": "Manual setup; settings app can't verify are confirmed by the user",
+   "risks": "Misconfigured permissions expose votes",
+   "assumptions": "People follow the steps",
+   "evidence": "docs/adr/0005",
+   "owner": "Mordecai owner",
+   "date": "TBD",
+   "review_date": "TBD"
+  },
+  {
+   "id": "ADR-0006/0010",
+   "decision": "Why text retention",
+   "requirement": "Understand how the Party thinks without exposing individuals",
+   "options": [
+    "Never save",
+    "Keep one quarter",
+    "Keep until Manager deletes"
+   ],
+   "selected": "Kept until the Manager deletes; Private export excludes it unless opted in",
+   "reason": "Owner decision 2026-10-29",
+   "tradeoffs": "Longer retention of sensitive text",
+   "risks": "Retention exceeds company policy",
+   "assumptions": "Manager manages deletion",
+   "evidence": "docs/adr/0006, 0010",
+   "owner": "Mordecai owner",
+   "date": "2026-10-29",
+   "review_date": "TBD"
+  },
+  {
+   "id": "ADR-0007",
+   "decision": "AI drafting",
+   "requirement": "Drafts from Copilot without sending Party data to AI",
+   "options": [
+    "App calls AI",
+    "Manual round trip with versioned JSON"
+   ],
+   "selected": "Manual Copilot round trip with mordecai.raid/1",
+   "reason": "App never calls AI; briefs carry no names",
+   "tradeoffs": "Extra copy/paste steps",
+   "risks": "Managers paste names into Copilot themselves",
+   "assumptions": "Briefs are used as written",
+   "evidence": "docs/adr/0007, docs/specs/schemas",
+   "owner": "Mordecai owner",
+   "date": "2026-10-29",
+   "review_date": "TBD"
+  },
+  {
+   "id": "ADR-0012",
+   "decision": "Company model location",
+   "requirement": "One leadership model per company that Managers can't change",
+   "options": [
+    "Bundled in app",
+    "Each Manager's folder",
+    "One org-wide SharePoint file"
+   ],
+   "selected": "One org-wide company file on SharePoint, last good copy in OneDrive",
+   "reason": "The only admin setup; changes reach Managers on next start",
+   "tradeoffs": "One SharePoint read before any screen",
+   "risks": "Status still proposed",
+   "assumptions": "Company admin keeps Managers on Read",
+   "evidence": "docs/adr/0012 (proposed)",
+   "owner": "Company admin",
+   "date": "TBD",
+   "review_date": "TBD"
+  },
+  {
+   "id": "ADR-0014",
+   "decision": "App SDK",
+   "requirement": "Stay on Microsoft's supported runtime SDK",
+   "options": [
+    "@microsoft/managed-apps",
+    "@microsoft/cmr-apps 1.1.0"
+   ],
+   "selected": "@microsoft/cmr-apps 1.1.0 with pinned cmr-cli",
+   "reason": "Microsoft's November 2026 rename",
+   "tradeoffs": "Edits template-owned files",
+   "risks": "Preview runtime may change again",
+   "assumptions": "Contract snapshot in CI catches drift",
+   "evidence": "docs/adr/0014; CI ms-contract job",
+   "owner": "Mordecai owner",
+   "date": "2026-12-09",
+   "review_date": "TBD"
+  },
+  {
+   "id": "ADR-0015",
+   "decision": "Person identity",
+   "requirement": "A Crawler is a real directory person",
+   "options": [
+    "Typed names",
+    "Sign-in address only",
+    "Entra object ID from directory"
+   ],
+   "selected": "Entra ID only; roster stores the object ID",
+   "reason": "Profile and photo lookups need the ID",
+   "tradeoffs": "Nobody can be added when Entra ID is unreachable",
+   "risks": "Leavers stay linked",
+   "assumptions": "Directory reachable",
+   "evidence": "docs/adr/0015",
+   "owner": "Mordecai owner",
+   "date": "2026-12-10",
+   "review_date": "TBD"
+  }
+ ],
+ "waf": {
+  "framework": "Azure Well-Architected Framework (Microsoft cloud; applied to a Microsoft 365-hosted SaaS app)",
+  "reliability": [
+   {
+    "q": "What happens when SharePoint can't be read at start?",
+    "a": "App starts from the last good copy in OneDrive (ADR-0012).",
+    "status": "met"
+   },
+   {
+    "q": "What happens when a connector is blocked by policy?",
+    "a": "A banner names the connector (connector-policy-monitor).",
+    "status": "met"
+   },
+   {
+    "q": "How is data backed up and restored?",
+    "a": "Relies on OneDrive version history; no documented restore.",
+    "status": "gap"
+   },
+   {
+    "q": "Are concurrent writes by Mordecai and Gestalt safe?",
+    "a": "Re-read before write by rule and in tests; no locking.",
+    "status": "unknown"
+   },
+   {
+    "q": "RTO / RPO?",
+    "a": "Not set.",
+    "status": "unknown"
+   }
+  ],
+  "security": [
+   {
+    "q": "How does every actor authenticate?",
+    "a": "Entra ID sign-in through the runtime; connectors use the user's delegated connection.",
+    "status": "met"
+   },
+   {
+    "q": "Are secrets stored?",
+    "a": "None in the app or repo; connections are per user.",
+    "status": "met"
+   },
+   {
+    "q": "Where is authorization enforced?",
+    "a": "OneDrive ownership, SharePoint Read on company file, item-level list permissions, DLP.",
+    "status": "met"
+   },
+   {
+    "q": "Is the Gestalt never-files rule enforced?",
+    "a": "Only by the rulebook text; Gestalt can technically read the folder.",
+    "status": "gap"
+   },
+   {
+    "q": "Which public endpoints exist?",
+    "a": "Only the optional GitHub version check, gated by CSP.",
+    "status": "met"
+   }
+  ],
+  "cost_optimization": [
+   {
+    "q": "Which components drive cost?",
+    "a": "Microsoft 365 licences and the runtime; Gestalt spends Copilot Credits per question.",
+    "status": "met"
+   },
+   {
+    "q": "Who owns ongoing cost?",
+    "a": "Not stated per organization.",
+    "status": "unknown"
+   }
+  ],
+  "operational_excellence": [
+   {
+    "q": "How are deployments automated?",
+    "a": "CI gate, release workflow and one-click installer running ms app deploy.",
+    "status": "met"
+   },
+   {
+    "q": "What is the rollback process?",
+    "a": "Not documented.",
+    "status": "gap"
+   },
+   {
+    "q": "Which alerts need action and who responds?",
+    "a": "No alerting; users see banners and report via GitHub issues.",
+    "status": "gap"
+   },
+   {
+    "q": "How are architecture changes documented?",
+    "a": "ADRs in docs/adr and release notes in versions.ts.",
+    "status": "met"
+   }
+  ],
+  "performance_efficiency": [
+   {
+    "q": "Where are the synchronous dependencies?",
+    "a": "One SharePoint read plus OneDrive reads before first screen.",
+    "status": "met"
+   },
+   {
+    "q": "What runs asynchronously?",
+    "a": "Form polling only while a vote window is open.",
+    "status": "met"
+   },
+   {
+    "q": "What are the tested limits (Party size, file size)?",
+    "a": "No load test.",
+    "status": "unknown"
+   }
+  ]
+ },
+ "register": [
+  {
+   "id": "R-01",
+   "type": "Open question",
+   "description": "Availability, RTO and RPO targets are not set.",
+   "impact": "Resilience design; WAF reliability",
+   "owner": "Mordecai owner",
+   "target_date": "TBD",
+   "validation": "Owner decision",
+   "status": "Open"
+  },
+  {
+   "id": "R-02",
+   "type": "Decision required",
+   "description": "ADR-0012 (company file on SharePoint) is still 'proposed'.",
+   "impact": "Start-up path, only admin setup",
+   "owner": "Mordecai owner",
+   "target_date": "TBD",
+   "validation": "Owner sign-off",
+   "status": "Open"
+  },
+  {
+   "id": "R-03",
+   "type": "Assumption",
+   "description": "Gestalt reaches the Manager's OneDrive folder with the Manager's delegated identity.",
+   "impact": "Identity view; who can read private files",
+   "owner": "Organization building Gestalt",
+   "target_date": "TBD",
+   "validation": "Inspect Gestalt's connections",
+   "status": "Open"
+  },
+  {
+   "id": "R-04",
+   "type": "Risk",
+   "description": "Gestalt is told never to open manager-notes.json and boss-sessions.json, but nothing technically stops it.",
+   "impact": "Privacy of individual votes and notes",
+   "owner": "Mordecai owner",
+   "target_date": "TBD",
+   "validation": "Agent test with the rulebook; consider a separate folder",
+   "status": "Open"
+  },
+  {
+   "id": "R-05",
+   "type": "Risk",
+   "description": "Mordecai and Gestalt both write roster.json and gestalt-loot.json with no lock.",
+   "impact": "Lost updates",
+   "owner": "Mordecai owner",
+   "target_date": "TBD",
+   "validation": "Concurrent-write test",
+   "status": "Open"
+  },
+  {
+   "id": "R-06",
+   "type": "Open question",
+   "description": "What telemetry the runtime collects and who, if anyone, watches it.",
+   "impact": "Operations; support",
+   "owner": "IT admin",
+   "target_date": "TBD",
+   "validation": "Microsoft runtime documentation",
+   "status": "Open"
+  },
+  {
+   "id": "R-07",
+   "type": "Open question",
+   "description": "Rollback to an earlier release is not documented.",
+   "impact": "Operations",
+   "owner": "Mordecai owner",
+   "target_date": "TBD",
+   "validation": "Run an install of a previous release",
+   "status": "Open"
+  },
+  {
+   "id": "R-08",
+   "type": "Dependency",
+   "description": "Copilot Managed Runtime is in preview; SDK renamed once already (ADR-0014).",
+   "impact": "Platform change could break the app",
+   "owner": "Mordecai owner",
+   "target_date": "TBD",
+   "validation": "CI contract snapshot job",
+   "status": "Open"
+  },
+  {
+   "id": "R-09",
+   "type": "Constraint",
+   "description": "Data policy blocks SharePoint HTTP and Grant-access actions (ADR-0005).",
+   "impact": "Setup is manual; permissions can't be verified",
+   "owner": "IT admin",
+   "target_date": "TBD",
+   "validation": "Re-check policy",
+   "status": "Open"
+  },
+  {
+   "id": "R-10",
+   "type": "Compliance review",
+   "description": "Why text is kept until the Manager deletes it (ADR-0010); retention of Bestiary totals and Copilot chats is undefined.",
+   "impact": "Data retention obligations",
+   "owner": "Privacy reviewer",
+   "target_date": "TBD",
+   "validation": "Compare with company retention policy",
+   "status": "Open"
+  },
+  {
+   "id": "R-11",
+   "type": "Security review",
+   "description": "Bundled SDK may hand its connector port to the host with a wildcard origin (template note, written for the SDK's former name, @microsoft/managed-apps).",
+   "impact": "Parent-frame trust",
+   "owner": "Security reviewer",
+   "target_date": "TBD",
+   "validation": "Review SDK bundle",
+   "status": "Open"
+  }
+ ],
+ "validation": [
+  {
+   "n": 1,
+   "question": "Does the architecture answer the intended stakeholder question?",
+   "result": "yes",
+   "evidence": "Context, identity and data-flow views show storage, boundaries and what IT must allow."
+  },
+  {
+   "n": 2,
+   "question": "Is the scope clear?",
+   "result": "yes",
+   "evidence": "Inputs list in/out scope."
+  },
+  {
+   "n": 3,
+   "question": "Are all users, systems, and dependencies represented?",
+   "result": "yes",
+   "evidence": "Six connectors, optional Copilot Studio, Copilot, GitHub; Cowork preview host left out (development only)."
+  },
+  {
+   "n": 4,
+   "question": "Are the arrows directional and labeled?",
+   "result": "yes",
+   "evidence": "Checker enforces it."
+  },
+  {
+   "n": 5,
+   "question": "Are trust boundaries visible?",
+   "result": "yes",
+   "evidence": "Identity view: Manager folder, never-Gestalt files, company file, untrusted input, IT controls."
+  },
+  {
+   "n": 6,
+   "question": "Is the deployment model technically accurate?",
+   "result": "partial",
+   "evidence": "Runtime internals are Microsoft's and not shown; no network view (no customer network)."
+  },
+  {
+   "n": 7,
+   "question": "Are identity and authorization flows clear?",
+   "result": "partial",
+   "evidence": "Delegated connections shown; Gestalt's identity assumed (R-03)."
+  },
+  {
+   "n": 8,
+   "question": "Are data flows and classifications documented?",
+   "result": "yes",
+   "evidence": "11 flows in the register; classifications are proposed, not company-approved."
+  },
+  {
+   "n": 9,
+   "question": "Are failure paths represented?",
+   "result": "partial",
+   "evidence": "Company-file fallback and policy banner shown; no resilience view or targets (R-01)."
+  },
+  {
+   "n": 10,
+   "question": "Are monitoring and support responsibilities clear?",
+   "result": "no",
+   "evidence": "No alerting or named support owner (R-06)."
+  },
+  {
+   "n": 11,
+   "question": "Are major decisions supported by requirements?",
+   "result": "yes",
+   "evidence": "Nine ADRs mapped; every technology node names one."
+  },
+  {
+   "n": 12,
+   "question": "Are risks, assumptions, and unknowns visible?",
+   "result": "yes",
+   "evidence": "Register R-01 to R-11."
+  },
+  {
+   "n": 13,
+   "question": "Does the architecture reflect the actual implementation?",
+   "result": "yes",
+   "evidence": "Drawn from ms.config.json, src/lib (drive, agent, boss-sources, directory) and ADRs on 2026-12-10."
+  },
+  {
+   "n": 14,
+   "question": "What evidence is still needed before approval?",
+   "result": "partial",
+   "evidence": "Targets (R-01), ADR-0012 sign-off, Gestalt identity check, concurrent-write test."
+  }
+ ]
+}
