@@ -1,22 +1,36 @@
-// Reviews a pull request with the owner's local model and posts the verdict as a commit status.
+// Reviews a pull request with a model on the owner's PC and posts the verdict as a commit status.
 //   node scripts/review-pr.mjs <pr-number> [--dry-run]
 // GitHub's runners can't reach the model, and a self-hosted runner on a public repo would run a fork's
 // code on the owner's PC, so this runs here: it reads the PR through the gh CLI (text only; no PR code
-// is ever executed), asks the model served by LM Studio, then posts the `review/local` status on the PR's
-// head commit and keeps one `<!-- review/local -->` comment up to date. main requires that status.
+// is ever executed), asks the model, then posts the `review/local` status on the PR's head commit and keeps
+// one `<!-- review/local -->` comment up to date. main requires that status.
 //
-// Env: REVIEW_LLM_URL (default http://localhost:1234), REVIEW_MODEL (default qwen/qwen4-35b-a3b),
+// Backends (REVIEW_BACKEND):
+//   sonnet (default)  Sonnet through the Claude Code CLI (`claude -p`), on the owner's existing Claude Code sign-in:
+//                     no API key, no model to load, no free-memory check. The diff is untrusted text, so the CLI runs
+//                     with no tools, no MCP servers, no skills, no hooks, no settings and no CLAUDE.md or memory
+//                     (--safe-mode, --tools "", --strict-mcp-config, --setting-sources ""), in an empty temporary
+//                     folder, with the prompt on stdin and a replaced system prompt. --bare would do most of that, but
+//                     it ignores the Claude Code sign-in (API key only), so it is not used.
+//   lmstudio          Qwen 4 served by LM Studio (OpenAI-compatible API, json_schema structured output).
+//
+// Env, both backends: REVIEW_BACKEND, REVIEW_CHUNK_TOKENS most tokens of diff per request (default 120000 for
+// sonnet, 24000 for lmstudio), REVIEW_CONTEXT the context length to plan for (default 200000 for sonnet; for
+// lmstudio what LM Studio reports for the loaded model, else 32768), REVIEW_MAX_TOKENS answer tokens to plan for
+// (default 16000 for sonnet, 8192 for lmstudio), REVIEW_REQUEST_TIMEOUT seconds per request (default 900 for sonnet,
+// 1800 for lmstudio).
+// Env, sonnet: REVIEW_CLAUDE_BIN the claude program (default claude; a .mjs or .js file is run with node, which is how
+// the tests stand in for it), REVIEW_CLAUDE_MODEL (default sonnet), REVIEW_EFFORT low|medium|high|xhigh|max (default
+// medium).
+// Env, lmstudio: REVIEW_LLM_URL (default http://localhost:1234), REVIEW_MODEL (default qwen/qwen4-35b-a3b),
 // REVIEW_TTL seconds the model stays loaded when idle (default 600), REVIEW_MIN_FREE_GB (default 24),
-// REVIEW_CHUNK_TOKENS most tokens of diff per request (default 24000; the model's context can lower it),
-// REVIEW_CONTEXT the context length to plan for (default: what LM Studio reports for the loaded model, else 32768),
-// REVIEW_REQUEST_TIMEOUT seconds (default 1800),
 // REVIEW_REASONING none|low|medium|high (default none: Qwen 4 thinks before it answers and the thinking
-// counts against REVIEW_MAX_TOKENS, default 8192. On a 34 KB diff, low effort used all 8192 tokens in 9.5 minutes
+// counts against REVIEW_MAX_TOKENS. On a 34 KB diff, low effort used all 8192 tokens in 9.5 minutes
 // and left no answer; none answered in 32 seconds).
 // Exit: 0 success, 1 failure (a blocking finding), 2 error (the status is `error`, never `success`).
 //
 // The interface is `main`. Everything it decides is a pure function exported below, so the test
-// (tests/tools/review-pr.test.mjs) drives main with a fake gh and a fake LM Studio server.
+// (tests/tools/review-pr.test.mjs) drives main with a fake gh, a fake LM Studio server and a fake claude CLI.
 import { spawn } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
@@ -30,6 +44,8 @@ const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export const CONTEXT = "review/local";
 export const MARKER = "<!-- review/local -->";
+export const BACKENDS = ["sonnet", "lmstudio"];
+// The LM Studio backend's defaults (the file started with only this one).
 export const DEFAULTS = {
   url: "http://localhost:1234",
   model: "qwen/qwen4-35b-a3b",
@@ -41,6 +57,17 @@ export const DEFAULTS = {
   reasoning: "none",
   maxTokens: 8192,
 };
+// The Sonnet backend's defaults: Sonnet's context is 200k tokens, so most pull requests are one request.
+export const SONNET = {
+  model: "sonnet",
+  effort: "medium",
+  chunkTokens: 120000,
+  context: 200000,
+  requestTimeout: 900,
+  maxTokens: 16000,
+  bin: "claude",
+};
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 // Machine-written lockfile diffs would fill whole requests, so the model does not read them; lockfileFindings
 // checks them by rule instead, and a pull request that changes nothing else is never passed (see main).
 const SKIPPED_FILES = /(^|\/)(bun\.lockb?|package-lock\.json|skills-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/;
@@ -405,7 +432,12 @@ function renderFinding(f) {
   ].filter(Boolean).join("\n");
 }
 
-export function renderComment({ state, model, sha, chunks, findings, summaries, skipped = [], error }) {
+const FOOTERS = {
+  lmstudio: "Written by `node scripts/review-pr.mjs`, a local model reading the diff as text.",
+  sonnet: "Written by `node scripts/review-pr.mjs`: Sonnet through the Claude Code CLI on the owner's PC, reading the diff as text with no tools.",
+};
+
+export function renderComment({ state, model, sha, chunks, findings, summaries, skipped = [], error, backend = "lmstudio" }) {
   const head = { success: "Passed", failure: "Blocking findings", error: "Could not run" }[state];
   const blocking = orderFindings(findings).filter((f) => f.severity === "blocking");
   const nits = orderFindings(findings).filter((f) => f.severity !== "blocking");
@@ -422,23 +454,27 @@ export function renderComment({ state, model, sha, chunks, findings, summaries, 
   const sums = summaries.filter(Boolean);
   if (sums.length) out.push("", "### Summary", "", ...sums.map((s) => `- ${plain(s)}`));
   if (skipped.length) out.push("", `Not read by the model (lockfiles, only checked for hosts outside npm and GitHub): ${skipped.map(code).join(", ")}`);
-  out.push("", "<sub>Written by `node scripts/review-pr.mjs`, a local model reading the diff as text. The model is a reviewer, not a judge: a blocking finding with a quote that is not in the diff is shown as a nit.</sub>");
+  out.push("", `<sub>${FOOTERS[backend] || FOOTERS.lmstudio} The model is a reviewer, not a judge: a blocking finding with a quote that is not in the diff is shown as a nit.</sub>`);
   return out.join("\n");
 }
 
 // ---------------------------------------------------------------- I/O
 
-// The real command runner: run(command, args, { input }) -> { code, stdout, stderr }. main takes it as a
-// parameter so the test can stand in for gh.
-export function runCommand(command, args, { input } = {}) {
+// The real command runner: run(command, args, { input, cwd, env, timeoutMs }) -> { code, stdout, stderr, timedOut }.
+// code 127 means the program could not be started. main takes it as a parameter (io.run for gh, io.runClaude for
+// the claude CLI) so the test can stand in for them.
+export function runCommand(command, args, { input, cwd, env, timeoutMs } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, cwd, env });
     const out = [];
     const err = [];
+    let timedOut = false;
+    const timer = timeoutMs ? setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs) : null;
+    const text = () => ({ stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
     child.stdout.on("data", (d) => out.push(d));
     child.stderr.on("data", (d) => err.push(d));
-    child.on("error", (e) => resolve({ code: 127, stdout: "", stderr: String(e.message) }));
-    child.on("close", (code) => resolve({ code: code ?? 1, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
+    child.on("error", (e) => { clearTimeout(timer); resolve({ code: 127, stdout: "", stderr: String(e.message), timedOut: false }); });
+    child.on("close", (code) => { clearTimeout(timer); resolve({ code: code ?? 1, ...text(), timedOut }); });
     child.stdin.on("error", () => {});
     child.stdin.end(input ?? "");
   });
@@ -466,17 +502,27 @@ export function httpFetch(url, { method = "GET", headers = {}, body, signal } = 
   });
 }
 
-export const readConfig = (env) => ({
-  url: (env.REVIEW_LLM_URL || DEFAULTS.url).replace(/\/+$/, ""),
-  model: env.REVIEW_MODEL || DEFAULTS.model,
-  ttl: Number(env.REVIEW_TTL) > 0 ? Number(env.REVIEW_TTL) : DEFAULTS.ttl,
-  minFreeGb: env.REVIEW_MIN_FREE_GB !== undefined && env.REVIEW_MIN_FREE_GB !== "" && Number(env.REVIEW_MIN_FREE_GB) >= 0 ? Number(env.REVIEW_MIN_FREE_GB) : DEFAULTS.minFreeGb,
-  chunkTokens: Number(env.REVIEW_CHUNK_TOKENS) > 0 ? Number(env.REVIEW_CHUNK_TOKENS) : DEFAULTS.chunkTokens,
-  context: Number(env.REVIEW_CONTEXT) > 0 ? Math.floor(Number(env.REVIEW_CONTEXT)) : null,
-  requestTimeout: Number(env.REVIEW_REQUEST_TIMEOUT) > 0 ? Number(env.REVIEW_REQUEST_TIMEOUT) : DEFAULTS.requestTimeout,
-  reasoning: ["none", "low", "medium", "high"].includes(env.REVIEW_REASONING) ? env.REVIEW_REASONING : DEFAULTS.reasoning,
-  maxTokens: Number(env.REVIEW_MAX_TOKENS) > 0 ? Math.floor(Number(env.REVIEW_MAX_TOKENS)) : DEFAULTS.maxTokens,
-});
+// Settings from the environment. An unknown REVIEW_BACKEND is returned as backend: null so main can refuse it.
+export function readConfig(env) {
+  const backend = env.REVIEW_BACKEND ? (BACKENDS.includes(env.REVIEW_BACKEND) ? env.REVIEW_BACKEND : null) : "sonnet";
+  const base = backend === "lmstudio" ? DEFAULTS : SONNET;
+  const positive = (v, fallback) => (Number(v) > 0 ? Number(v) : fallback);
+  return {
+    backend,
+    url: (env.REVIEW_LLM_URL || DEFAULTS.url).replace(/\/+$/, ""),
+    model: env.REVIEW_MODEL || DEFAULTS.model,
+    ttl: positive(env.REVIEW_TTL, DEFAULTS.ttl),
+    minFreeGb: env.REVIEW_MIN_FREE_GB !== undefined && env.REVIEW_MIN_FREE_GB !== "" && Number(env.REVIEW_MIN_FREE_GB) >= 0 ? Number(env.REVIEW_MIN_FREE_GB) : DEFAULTS.minFreeGb,
+    chunkTokens: positive(env.REVIEW_CHUNK_TOKENS, base.chunkTokens),
+    context: Number(env.REVIEW_CONTEXT) > 0 ? Math.floor(Number(env.REVIEW_CONTEXT)) : null,
+    requestTimeout: positive(env.REVIEW_REQUEST_TIMEOUT, base.requestTimeout),
+    reasoning: ["none", "low", "medium", "high"].includes(env.REVIEW_REASONING) ? env.REVIEW_REASONING : DEFAULTS.reasoning,
+    maxTokens: Number(env.REVIEW_MAX_TOKENS) > 0 ? Math.floor(Number(env.REVIEW_MAX_TOKENS)) : base.maxTokens,
+    claudeBin: env.REVIEW_CLAUDE_BIN || SONNET.bin,
+    claudeModel: env.REVIEW_CLAUDE_MODEL || SONNET.model,
+    effort: EFFORTS.includes(env.REVIEW_EFFORT) ? env.REVIEW_EFFORT : SONNET.effort,
+  };
+}
 
 async function gh(run, args, opts) {
   const r = await run("gh", args, opts);
@@ -557,6 +603,140 @@ async function askModel({ cfg, fetchFn, messages, context }) {
   throw new ReviewError(`The model's output was malformed twice (${lastError}).`);
 }
 
+// ---------------------------------------------------------------- the Sonnet backend (Claude Code CLI)
+
+// The CLI runs with no tools at all. --tools "" does that; the names below are denied as well, so a later CLI
+// release that adds a tool to the default set, or reads --tools differently, still cannot give the diff a hand.
+// (The CLI's own StructuredOutput tool, which carries the answer, is not on this list and is not a way out.)
+const DENIED_TOOLS = ["Bash", "PowerShell", "Edit", "Write", "Read", "Glob", "Grep", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "Skill", "ToolSearch", "mcp__*"];
+
+// The claude command line. Checked against `claude --help` (2.1.341) and https://code.claude.com/docs/en/cli-reference:
+//   -p                       print mode: answer once, exit; --output-format json prints one JSON result
+//   --json-schema            the answer must match REVIEW_SCHEMA; it comes back as result.structured_output
+//   --no-session-persistence nothing is saved to disk
+//   --safe-mode              no CLAUDE.md or memory, skills, plugins, hooks, MCP servers, custom agents; the Claude
+//                            Code sign-in still works (--bare would skip them too but refuses the sign-in: API key only)
+//   --tools ""               no built-in tools; --disallowedTools names them again; --disable-slash-commands no skills
+//   --strict-mcp-config + an empty --mcp-config   no MCP server from any place
+//   --setting-sources ""     no user, project or local settings
+//   --permission-prompts none   anything that would ask a person is denied
+//   --system-prompt          replaces the default prompt (the prompt text itself goes in on stdin, not here)
+export function claudeArgs({ model, effort, system }) {
+  return [
+    "-p", "--safe-mode",
+    "--model", model, "--effort", effort,
+    "--output-format", "json", "--json-schema", JSON.stringify(REVIEW_SCHEMA),
+    "--no-session-persistence",
+    "--tools", "", "--disallowedTools", DENIED_TOOLS.join(","),
+    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+    "--disable-slash-commands", "--setting-sources", "",
+    "--permission-prompts", "none",
+    "--system-prompt", system,
+  ];
+}
+
+// The CLI gets this process's environment minus the variables of a Claude Code session that is running this
+// script (they would point the review at that session's folders and messaging), but keeps the ones that carry the
+// sign-in or the provider. CLAUDE_CODE_MAX_OUTPUT_TOKENS is the CLI's answer limit.
+const KEPT_CLAUDE_ENV = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_GIT_BASH_PATH"]);
+export function claudeEnv(env, maxTokens) {
+  const out = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || (/^(CLAUDECODE|CLAUDE_PID|CLAUDE_EFFORT|CLAUDE_CODE_.*)$/.test(k) && !KEPT_CLAUDE_ENV.has(k))) continue;
+    out[k] = v;
+  }
+  out.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(maxTokens);
+  return out;
+}
+
+// A .mjs or .js REVIEW_CLAUDE_BIN is run with node (the tests' stand-in); anything else is run as it is.
+const claudeCommand = (bin) => (/\.(mjs|cjs|js)$/i.test(bin) ? [process.execPath, [bin]] : [bin, []]);
+
+const USAGE_LIMIT = /usage limit|rate limit|limit reached|too many requests|overloaded|quota/i;
+const oneLine = (s, n) => cut(String(s).replace(/\s+/g, " ").trim(), n);
+
+// Reads what the CLI printed. Returns { ok: true, review, model } or { ok: false, error } for an answer worth asking
+// for again; throws a ReviewError for a failure that asking again cannot fix.
+export function parseClaudeRun(r, { bin, timeoutSec }) {
+  if (r.timedOut) throw new ReviewError(`Claude Code did not answer within ${timeoutSec} seconds. Raise REVIEW_REQUEST_TIMEOUT, or lower REVIEW_CHUNK_TOKENS so each request is smaller.`);
+  if (r.code === 127) throw new ReviewError(`The Claude Code CLI ("${bin}") was not found or could not start (${oneLine(r.stderr, 120)}). Install Claude Code and sign in, or set REVIEW_CLAUDE_BIN, or use REVIEW_BACKEND=lmstudio.`);
+  let j;
+  try { j = JSON.parse(r.stdout); } catch { j = null; }
+  if (!j || typeof j !== "object") {
+    if (r.code !== 0) throw new ReviewError(`Claude Code exited with code ${r.code}: ${oneLine(r.stderr || r.stdout || "no output", 200)}`);
+    return { ok: false, error: "not JSON" };
+  }
+  if (j.is_error) {
+    const msg = oneLine(j.result || j.api_error || j.subtype || "unknown error", 200);
+    if (j.api_error === "no_credential" || /not logged in|\/login|invalid api key|authentication/i.test(msg)) throw new ReviewError("Claude Code is not signed in. Run `claude` once and use /login, then run this again.");
+    if (USAGE_LIMIT.test(msg)) throw new ReviewError(`Claude's usage limit was reached (${msg}). Try again later, or use REVIEW_BACKEND=lmstudio.`);
+    if (/prompt is too long|context (window|length)/i.test(msg)) throw new ReviewError(`The prompt was too long for the model (${msg}). Set REVIEW_CHUNK_TOKENS lower.`);
+    if (/^error_.*structured/.test(String(j.subtype))) return { ok: false, error: `the answer did not match the review schema (${j.subtype})` };
+    throw new ReviewError(`Claude Code reported an error: ${msg}`);
+  }
+  const answer = j.structured_output && typeof j.structured_output === "object" ? JSON.stringify(j.structured_output) : j.result;
+  const parsed = parseReview(answer);
+  if (!parsed.ok) return parsed;
+  const ids = Object.keys(j.modelUsage || {});
+  return { ok: true, review: parsed.review, model: ids[0] };
+}
+
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+
+// The CLI's session knows the signed-in account's email address and this PC's paths, and the review goes into a
+// public comment, so a diff that talks the model into repeating them must not succeed. Removes email addresses and
+// the given values (the OS user name, home folder, host name) from model text unless the prompt itself holds them.
+export function redactPrivate(text, { prompt = "", values = [] } = {}) {
+  const known = prompt.toLowerCase();
+  let out = String(text).replace(EMAIL, (m) => (known.includes(m.toLowerCase()) ? m : "[email removed]"));
+  for (const v of values) {
+    if (!v || v.length < 3) continue;
+    const re = new RegExp(`(?<![A-Za-z0-9])${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "gi");
+    out = out.replace(re, (m) => (known.includes(m.toLowerCase()) ? m : "[removed]"));
+  }
+  return out;
+}
+
+const redactReview = (review, opts) => ({
+  summary: redactPrivate(review.summary, opts),
+  findings: review.findings.map((f) => ({ ...f, file: redactPrivate(f.file, opts), quote: redactPrivate(f.quote, opts), problem: redactPrivate(f.problem, opts), fix: redactPrivate(f.fix, opts) })),
+});
+
+const ownPrivateValues = () => {
+  const vals = [];
+  try { vals.push(os.userInfo().username, os.homedir(), os.hostname()); } catch { /* an unusual system: the email rule still applies */ }
+  return vals;
+};
+
+// The label on the status ("Sonnet") and, with the model id the CLI reported, on the comment ("Sonnet (claude-sonnet-5-5)").
+export function modelLabel(cfg, reportedId) {
+  if (cfg.backend === "lmstudio") return cfg.model;
+  const alias = /^[a-z]+$/i.test(cfg.claudeModel) ? cfg.claudeModel.charAt(0).toUpperCase() + cfg.claudeModel.slice(1).toLowerCase() : cfg.claudeModel;
+  return reportedId && reportedId !== cfg.claudeModel ? `${alias} (${reportedId})` : alias;
+}
+
+// One request to Sonnet: the CLI runs in a new empty folder, with the prompt on stdin; asks again once for an unusable answer.
+async function askClaude({ cfg, runClaude, messages, env, privateValues }) {
+  const [command, lead] = claudeCommand(cfg.claudeBin);
+  const args = [...lead, ...claudeArgs({ model: cfg.claudeModel, effort: cfg.effort, system: messages[0].content })];
+  const prompt = messages[1].content;
+  const childEnv = claudeEnv(env, cfg.maxTokens);
+  let lastError = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "review-sonnet-"));
+    let r;
+    try {
+      r = await runClaude(command, args, { input: prompt, cwd, env: childEnv, timeoutMs: cfg.requestTimeout * 1000 });
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
+    }
+    const parsed = parseClaudeRun(r, { bin: cfg.claudeBin, timeoutSec: cfg.requestTimeout });
+    if (parsed.ok) return { ...redactReview(parsed.review, { prompt, values: privateValues }), model: parsed.model };
+    lastError = parsed.error;
+  }
+  throw new ReviewError(`The model's output was malformed twice (${lastError}).`);
+}
+
 async function upsertComment({ run, pr, body }) {
   const me = (await gh(run, ["api", "user", "--jq", ".login"])).trim();
   const list = JSON.parse(await gh(run, ["api", `repos/{owner}/{repo}/issues/${pr}/comments`, "--paginate", "--slurp"]));
@@ -576,9 +756,12 @@ async function postStatus({ run, sha, state, description, url }) {
   await gh(run, args);
 }
 
-// The thin shell. io = { run, fetch, freemem, readStandards, out, err }; every one is replaceable by the test.
+// The thin shell. io = { run, runClaude, fetch, freemem, privateValues, readStandards, out, err }; every one is
+// replaceable by the test. run is gh, runClaude is the claude CLI.
 export async function main(argv, env = process.env, io = {}) {
   const run = io.run || runCommand;
+  const runClaude = io.runClaude || runCommand;
+  const privateValues = io.privateValues || ownPrivateValues();
   const fetchFn = io.fetch || httpFetch;
   const freeGb = () => (io.freemem || os.freemem)() / 2 ** 30;
   const out = io.out || ((s) => console.log(s));
@@ -592,6 +775,14 @@ export async function main(argv, env = process.env, io = {}) {
     return 2;
   }
   const cfg = readConfig(env);
+  if (!cfg.backend) {
+    err(`REVIEW_BACKEND must be ${BACKENDS.join(" or ")} (it is "${env.REVIEW_BACKEND}").`);
+    return 2;
+  }
+  const sonnet = cfg.backend === "sonnet";
+  let reported = null;
+  const label = () => modelLabel(cfg, reported);
+  const shortLabel = () => modelLabel(cfg, null);
 
   const seen = { sha: null };
   let sha = null;
@@ -606,7 +797,7 @@ export async function main(argv, env = process.env, io = {}) {
     const reviewable = sections.filter((s) => !SKIPPED_FILES.test(s.file));
     const diff = reviewable.map((s) => s.text).join("");
     const lockfile = lockfileFindings(skippedSections);
-    const view = { sha, model: cfg.model, chunks: 0, skipped };
+    const view = { sha, chunks: 0, skipped, backend: cfg.backend };
     try {
       if (!reviewable.length) {
         // Nothing for the model to read. That is never a pass: a lockfile that repoints a dependency is a change.
@@ -614,8 +805,9 @@ export async function main(argv, env = process.env, io = {}) {
         if (!lockfile.length) throw new ReviewError(`Only lockfiles changed (${skipped.join(", ")}), which the model does not read. A human must review them.`);
         result = { findings: lockfile, summaries: ["Only lockfiles changed; they were checked by rule, not by the model."] };
       } else {
-        const entry = await assertRoom({ cfg, fetchFn, freeGb });
-        const context = cfg.context ?? entry.loaded_context_length ?? DEFAULTS.context;
+        // Only LM Studio has a model to load, and so a memory check and a context length to ask for.
+        const entry = sonnet ? null : await assertRoom({ cfg, fetchFn, freeGb });
+        const context = cfg.context ?? (sonnet ? SONNET.context : entry.loaded_context_length ?? DEFAULTS.context);
         const standards = readStandards();
         const fixed = buildMessages({ standards, pr: data, issues: data.issues, chunk: [], index: 0, total: 1, skipped }).map((m) => m.content).join("");
         const budget = diffBudget({ context, maxTokens: cfg.maxTokens, fixedChars: fixed.length, chunkTokens: cfg.chunkTokens });
@@ -625,24 +817,26 @@ export async function main(argv, env = process.env, io = {}) {
         const reviews = [];
         for (const [index, chunk] of chunks.entries()) {
           const messages = buildMessages({ standards, pr: data, issues: data.issues, chunk, index, total: chunks.length, skipped });
-          reviews.push(await askModel({ cfg, fetchFn, messages, context }));
+          const review = sonnet ? await askClaude({ cfg, runClaude, messages, env, privateValues }) : await askModel({ cfg, fetchFn, messages, context });
+          if (review.model) reported = review.model;
+          reviews.push(review);
         }
         const findings = dedupeFindings([...guardFindings(reviews.flatMap((r) => r.findings), diff), ...lockfile]);
         result = { findings: orderFindings(findings), summaries: reviews.map((r) => r.summary) };
       }
-      const v = verdict({ findings: result.findings, model: cfg.model });
-      comment = { ...v, body: renderComment({ ...view, state: v.state, findings: result.findings, summaries: result.summaries }) };
+      const v = verdict({ findings: result.findings, model: shortLabel() });
+      comment = { ...v, body: renderComment({ ...view, model: label(), state: v.state, findings: result.findings, summaries: result.summaries }) };
     } catch (e) {
       if (!(e instanceof ReviewError)) throw e;
-      const v = verdict({ findings: [], model: cfg.model, error: e.message });
-      comment = { ...v, body: renderComment({ ...view, state: "error", findings: [], summaries: [], error: e.message }) };
+      const v = verdict({ findings: [], model: shortLabel(), error: e.message });
+      comment = { ...v, body: renderComment({ ...view, model: label(), state: "error", findings: [], summaries: [], error: e.message }) };
     }
   } catch (e) {
     // gh failed before a head commit is known, or something unexpected broke: nothing to post a status on.
     err(`review failed: ${e.message}`);
     if (seen.sha && !dryRun) {
       try {
-        await postStatus({ run, sha: seen.sha, state: "error", description: verdict({ findings: [], model: cfg.model, error: e.message }).description });
+        await postStatus({ run, sha: seen.sha, state: "error", description: verdict({ findings: [], model: shortLabel(), error: e.message }).description });
       } catch (e2) {
         err(`could not post the error status: ${e2.message}`);
       }
@@ -662,7 +856,7 @@ export async function main(argv, env = process.env, io = {}) {
     // The status is what main requires; a comment that failed to post must not lose it, but it must not read as a pass.
     err(`could not post the comment: ${e.message}`);
     if (comment.state === "success") {
-      comment = { ...comment, ...verdict({ findings: [], model: cfg.model, error: "the review comment could not be posted" }) };
+      comment = { ...comment, ...verdict({ findings: [], model: shortLabel(), error: "the review comment could not be posted" }) };
     }
   }
   try {

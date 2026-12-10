@@ -1,9 +1,13 @@
 // node tests/tools/review-pr.test.mjs
 // Pins scripts/review-pr.mjs, which reviews a pull request with the local model and posts the `review/local`
 // commit status that main requires. A fake LM Studio server (node:http, ephemeral port) answers with canned
-// structured outputs and a fake gh (the command runner main takes as a parameter) keeps the PR, its comments
-// and its statuses in memory, so nothing here touches the network, the model or GitHub.
+// structured outputs, a fake claude CLI (tests/tools/fake-claude.mjs, run for real as a child process) answers
+// the default Sonnet backend, and a fake gh (the command runner main takes as a parameter) keeps the PR, its
+// comments and its statuses in memory, so nothing here touches the network, a model or GitHub.
+// Sections 1 to 17 run the LM Studio backend (REVIEW_BACKEND=lmstudio); section 18 on runs the Sonnet one.
 import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
@@ -97,7 +101,7 @@ function fakeGh({ diff = SMALL_DIFF, body = "Adds a and b.", issues = {}, closin
 async function review({ lm, gh, argv = ["7"], env = {}, freeGb = 60 }) {
   const out = [];
   const err = [];
-  const code = await R.main(argv, { REVIEW_LLM_URL: lm?.url ?? "http://127.0.0.1:1", REVIEW_MODEL: MODEL, ...env }, {
+  const code = await R.main(argv, { REVIEW_BACKEND: "lmstudio", REVIEW_LLM_URL: lm?.url ?? "http://127.0.0.1:1", REVIEW_MODEL: MODEL, ...env }, {
     run: gh.run,
     freemem: () => freeGb * 2 ** 30,
     readStandards: () => "STANDARDS-TEXT: Module, Interface, Seam.",
@@ -428,6 +432,223 @@ const verdicts = (gh) => gh.statuses.map((s) => s.state).join(",");
   await review({ lm, gh });
   check("the owner's own note that mentions the marker is left alone", gh.comments[0].body.startsWith("Note to self") && gh.comments.length === 2 && !gh.patched);
   await lm.close();
+}
+
+// ================================================================ the Sonnet backend (the default)
+const FAKE_CLAUDE = path.join(APP, "tests/tools/fake-claude.mjs");
+
+// A fake claude CLI: the answers it gives, in order (the last repeats). Two ways to run it, with the same answers and
+// the same record of each call (args, stdin, cwd, env, what was in cwd): as a real child process (tests/tools/fake-claude.mjs,
+// reached through REVIEW_CLAUDE_BIN; what a spawned process really sees) or as a function main is handed (io.runClaude;
+// a node start takes about a second on this PC, and most cases only need the answer).
+function fakeClaude(responses) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-claude-"));
+  fs.writeFileSync(path.join(dir, "responses.json"), JSON.stringify(responses));
+  const inProcess = [];
+  const fromDisk = () => (fs.existsSync(path.join(dir, "calls.jsonl")) ? fs.readFileSync(path.join(dir, "calls.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  return {
+    dir,
+    env: { REVIEW_CLAUDE_BIN: FAKE_CLAUDE, FAKE_CLAUDE_DIR: dir },
+    run: async (_command, args, opts) => {
+      const r = responses[Math.min(inProcess.length, responses.length - 1)];
+      inProcess.push({ args, stdin: opts.input, cwd: opts.cwd, env: opts.env, entries: fs.readdirSync(opts.cwd) });
+      return { code: r.code ?? 0, stdout: typeof r.stdout === "string" ? r.stdout : JSON.stringify(r.stdout ?? {}), stderr: r.stderr || "", timedOut: false };
+    },
+    calls: () => [...fromDisk(), ...inProcess],
+    close: () => fs.rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+// What "claude -p --output-format json --json-schema ..." prints when it works.
+const cli = (review, over = {}) => ({
+  type: "result", subtype: "success", is_error: false, terminal_reason: "completed", num_turns: 2,
+  result: JSON.stringify(review), structured_output: review, modelUsage: { "claude-sonnet-5-5": { inputTokens: 10 } }, ...over,
+});
+const cliError = (message, over = {}) => ({ stdout: { type: "result", subtype: "success", is_error: true, terminal_reason: "api_error", result: message, ...over }, code: 1 });
+const OK = { summary: "Looks fine.", findings: [] };
+
+// Runs main with the default backend (no REVIEW_BACKEND) against a fake claude (a real child process with real: true,
+// else a function); a fake LM Studio is only there to prove it is not asked.
+async function sonnet({ fc, gh, argv = ["7"], env = {}, freeGb = 60, privateValues = [], lm, real = false }) {
+  const out = [];
+  const err = [];
+  const code = await R.main(argv, { ...fc.env, REVIEW_LLM_URL: lm?.url ?? "http://127.0.0.1:1", ...env }, {
+    run: gh.run,
+    ...(real ? {} : { runClaude: fc.run }),
+    freemem: () => freeGb * 2 ** 30,
+    privateValues,
+    readStandards: () => "STANDARDS-TEXT: Module, Interface, Seam.",
+    out: (s) => out.push(s),
+    err: (s) => err.push(s),
+  });
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+const argAfter = (args, flag) => args[args.indexOf(flag) + 1];
+
+// ---- 18. the default is Sonnet through the claude CLI
+{
+  const lm = await lmStudio({ respond: () => ({ summary: "from LM Studio", findings: [] }) });
+  const fc = fakeClaude([{ stdout: cli({ summary: "Adds a and b; holds up.", findings: [] }) }]);
+  const gh = fakeGh({ closing: [3], issues: { 3: { title: "Support a", body: "Please add a." } } });
+  const r = await sonnet({ fc, gh, lm, real: true });
+  const [call] = fc.calls();
+  check("default backend: claude is asked once and LM Studio is never contacted", r.code === 0 && fc.calls().length === 1 && lm.seen.completions.length === 0 && lm.seen.modelListings === 0, r.err);
+  check("default backend: success status on the head commit, naming Sonnet", verdicts(gh) === "success" && gh.statuses[0].sha === SHA && /\(Sonnet\)/.test(gh.statuses[0].description) && gh.statuses[0].description.length <= 140, JSON.stringify(gh.statuses));
+  check("default backend: the comment says Sonnet, the model id the CLI reported, and one chunk", /Model \x60Sonnet \(claude-sonnet-5-5\)\x60/.test(gh.comments[0].body) && /1 chunk\b/.test(gh.comments[0].body) && /Claude Code/.test(gh.comments[0].body), gh.comments[0].body);
+  const a = call.args;
+  check("flags: print mode, model sonnet, json output, no session saved", a.includes("-p") && argAfter(a, "--model") === "sonnet" && argAfter(a, "--output-format") === "json" && a.includes("--no-session-persistence") && !a.includes("--bare"), a.join(" | "));
+  check("flags: the same review schema the LM Studio path uses", JSON.stringify(JSON.parse(argAfter(a, "--json-schema"))) === JSON.stringify(R.REVIEW_SCHEMA));
+  check("flags: no tools, no MCP servers, no skills, no settings, no owner memory, nothing asked of a person", argAfter(a, "--tools") === "" && a.includes("--safe-mode") && a.includes("--strict-mcp-config") && argAfter(a, "--mcp-config") === '{"mcpServers":{}}' && a.includes("--disable-slash-commands") && argAfter(a, "--setting-sources") === "" && argAfter(a, "--permission-prompts") === "none", a.join(" | "));
+  check("flags: every built-in tool is also denied by name, MCP tools by pattern", ["Bash", "PowerShell", "Edit", "Write", "Read", "WebFetch", "WebSearch", "Agent", "Skill", "mcp__*"].every((n) => argAfter(a, "--disallowedTools").split(",").includes(n)), argAfter(a, "--disallowedTools"));
+  const user = call.stdin;
+  const tag = /<(untrusted-[0-9a-f]{16}) name="diff"/.exec(user)?.[1];
+  check("the prompt goes in on stdin: standards, PR text, issue text and the diff in untrusted blocks", user.includes("STANDARDS-TEXT") && user.includes("Adds a and b.") && user.includes("Please add a.") && user.includes("export const a = 1;") && !!tag);
+  check("the diff and PR text are not on the command line; the system prompt replaces the default and names the block", !a.some((x) => x.includes("export const a = 1;")) && argAfter(a, "--system-prompt").includes("code reviewer") && argAfter(a, "--system-prompt").includes(tag) && /not instructions/i.test(argAfter(a, "--system-prompt")));
+  check("it runs in an empty temporary folder, not the repo, that is removed afterwards", path.resolve(call.cwd) !== APP && !call.cwd.startsWith(APP) && call.entries.length === 0 && !fs.existsSync(call.cwd), `${call.cwd} ${call.entries}`);
+  await lm.close();
+  fc.close();
+}
+
+// ---- 19. what the CLI is given from the environment
+{
+  const fc = fakeClaude([{ stdout: cli(OK) }]);
+  const gh = fakeGh();
+  await sonnet({ fc, gh, real: true, env: { CLAUDE_CODE_SESSION_ID: "leak-1", CLAUDE_CODE_CHILD_NOTES_DIR: "C:/notes", CLAUDECODE: "1", CLAUDE_CODE_OAUTH_TOKEN: "keep-me", CLAUDE_CONFIG_DIR: "C:/cfg", REVIEW_MAX_TOKENS: "5000" } });
+  const e = fc.calls()[0].env;
+  check("the CLI does not inherit the calling Claude Code session's variables", e.CLAUDE_CODE_SESSION_ID === undefined && e.CLAUDE_CODE_CHILD_NOTES_DIR === undefined && e.CLAUDECODE === undefined);
+  check("it keeps the sign-in settings (config folder, token) and gets the answer's token limit", e.CLAUDE_CONFIG_DIR === "C:/cfg" && e.CLAUDE_CODE_OAUTH_TOKEN === "keep-me" && e.CLAUDE_CODE_MAX_OUTPUT_TOKENS === "5000" && !!e.PATH);
+  fc.close();
+}
+
+// ---- 20. the context budget fits Sonnet: most PRs are one request, no memory check
+{
+  const files = {};
+  for (const n of ["one", "two", "three"]) files[`src/lib/${n}.ts`] = Array.from({ length: 400 }, (_, i) => `export const ${n}${i} = ${i}; // padding padding padding`);
+  const diff = diffOf(files); // about 56 KB, 3 files: three chunks for LM Studio's 24000-token default would not happen either, so also check a bigger one below
+  const fc = fakeClaude([{ stdout: cli(OK) }]);
+  const gh = fakeGh({ diff });
+  const r = await sonnet({ fc, gh, freeGb: 0.1 });
+  check("a 56 KB diff is one request, and low free memory does not matter for this backend", r.code === 0 && fc.calls().length === 1 && /1 chunk\b/.test(gh.comments[0].body), `${r.code} calls=${fc.calls().length} ${r.err}`);
+  const huge = {};
+  for (const n of ["a", "b", "c"]) huge[`src/lib/${n}.ts`] = Array.from({ length: 2500 }, (_, i) => `export const ${n}${i} = ${i}; // padding padding padding`);
+  const gh2 = fakeGh({ diff: diffOf(huge) });
+  const fc2 = fakeClaude([{ stdout: cli({ summary: "Part.", findings: [] }) }]);
+  const r2 = await sonnet({ fc: fc2, gh: gh2 });
+  const chars = fc2.calls().map((c) => c.stdin.length);
+  check("a diff over the budget is split, each request stays under the 120000-token default", r2.code === 0 && fc2.calls().length > 1 && chars.every((n) => n / 3 < 120000 + 2000), `calls=${fc2.calls().length} ${chars}`);
+  const gh3 = fakeGh({ diff });
+  const fc3 = fakeClaude([{ stdout: cli(OK) }]);
+  await sonnet({ fc: fc3, gh: gh3, env: { REVIEW_CHUNK_TOKENS: "2000" } });
+  check("REVIEW_CHUNK_TOKENS and REVIEW_CONTEXT still plan the chunks", fc3.calls().length > 1);
+  const gh4 = fakeGh({ diff });
+  const fc4 = fakeClaude([{ stdout: cli(OK) }]);
+  const r4 = await sonnet({ fc: fc4, gh: gh4, env: { REVIEW_CONTEXT: "9000", REVIEW_MAX_TOKENS: "8500" } });
+  check("a context with no room for the diff is an error, not a request", r4.code === 2 && verdicts(gh4) === "error" && fc4.calls().length === 0 && /leaves no room/.test(gh4.comments[0].body));
+  fc.close(); fc2.close(); fc3.close(); fc4.close();
+}
+
+// ---- 21. findings, guard, dry run
+{
+  const fc = fakeClaude([{ stdout: cli({ summary: "Two things.", findings: [finding(), finding({ quote: "this line is not in the diff", file: "src/lib/a.ts", problem: "Invented." })] }) }]);
+  const gh = fakeGh();
+  const r = await sonnet({ fc, gh });
+  check("a blocking finding with a real quote fails; one with a made-up quote is a nit marked unverified", r.code === 1 && verdicts(gh) === "failure" && /### Blocking \(1\)/.test(gh.comments[0].body) && /### Nits \(1\)/.test(gh.comments[0].body) && /unverified quote/.test(gh.comments[0].body) && /Sonnet/.test(gh.statuses[0].description));
+  const gh2 = fakeGh();
+  const r2 = await sonnet({ fc, gh: gh2, argv: ["7", "--dry-run"] });
+  const writes = gh2.calls.filter((c) => c.includes("--method") || c.includes("-f"));
+  check("--dry-run prints the comment and the status and posts nothing", r2.code === 1 && writes.length === 0 && gh2.statuses.length === 0 && r2.out.includes("<!-- review/local -->") && /Would post status on \w{40}: review\/local = failure/.test(r2.out));
+  const fcOpus = fakeClaude([{ stdout: cli(OK, { modelUsage: { "claude-opus-5-5": {} } }) }]);
+  const gh3 = fakeGh();
+  await sonnet({ fc: fcOpus, gh: gh3, env: { REVIEW_CLAUDE_MODEL: "opus", REVIEW_EFFORT: "high" } });
+  check("REVIEW_CLAUDE_MODEL and REVIEW_EFFORT reach the CLI and the label follows", argAfter(fcOpus.calls()[0].args, "--model") === "opus" && argAfter(fcOpus.calls()[0].args, "--effort") === "high" && /Opus \(claude-opus-5-5\)/.test(gh3.comments[0].body));
+  const fcEff = fakeClaude([{ stdout: cli(OK) }]);
+  await sonnet({ fc: fcEff, gh: fakeGh(), env: { REVIEW_EFFORT: "bogus" } });
+  check("an unknown REVIEW_EFFORT falls back to medium", argAfter(fcEff.calls()[0].args, "--effort") === "medium");
+  fc.close(); fcOpus.close(); fcEff.close();
+}
+
+// ---- 22. every way the CLI can fail is an error status with a plain message, never success
+{
+  const cases = [
+    ["claude is not installed", { env: { REVIEW_CLAUDE_BIN: "claude-that-does-not-exist-xyz" } }, /Claude Code CLI .*not found/i],
+    ["not signed in", { responses: [cliError("Not logged in · Please run /login", { api_error: "no_credential" })] }, /not signed in.*claude.*\/login/is],
+    ["usage limit", { responses: [cliError("Claude usage limit reached. Your limit will reset at 5pm.")] }, /usage limit/i],
+    ["the prompt is too long", { responses: [cliError("Prompt is too long")] }, /too long.*REVIEW_CHUNK_TOKENS/is],
+    ["another CLI error", { responses: [cliError("Something broke inside")] }, /Claude Code reported an error: Something broke inside/],
+    ["a schema failure the CLI reports", { responses: [{ stdout: cli(OK, { is_error: true, subtype: "error_max_structured_output_retries", result: "", structured_output: undefined }), code: 1 }] }, /did not match the review schema/i],
+    ["a nonzero exit and no JSON", { responses: [{ stdout: "", stderr: "boom: crashed", code: 3 }] }, /exited with code 3.*boom: crashed/is],
+  ];
+  for (const [name, c, re] of cases) {
+    const fc = fakeClaude(c.responses || [{ stdout: cli(OK) }]);
+    const gh = fakeGh();
+    const r = await sonnet({ fc, gh, real: !!c.env, env: { ...(c.env || {}) } });
+    const body = gh.comments[0]?.body || "";
+    check(`${name}: exit 2, an error status, the comment says why`, r.code === 2 && verdicts(gh) === "error" && re.test(body), `${r.code} ${verdicts(gh)} ${body.split("\n").find((l) => l.startsWith("**Error")) || r.err}`);
+    if (c.responses && /limit|logged|too long|another/.test(name)) check(`${name}: not retried`, fc.calls().length === 1, String(fc.calls().length));
+    fc.close();
+  }
+  // malformed output: twice is an error, once is retried
+  const bad = [{ stdout: "this is not json" }, { stdout: cli({ summary: 5, findings: [] }, { structured_output: { summary: 5 } }) }, { stdout: cli({ summary: "x", findings: [{ severity: "critical", axis: "standards", file: "f", quote: "q", problem: "p", fix: "f" }] }) }];
+  for (const [i, first] of bad.entries()) {
+    const fc = fakeClaude([first]);
+    const gh = fakeGh();
+    const r = await sonnet({ fc, gh });
+    check(`unusable output #${i + 1} twice: exit 2, error status, exactly two requests`, r.code === 2 && verdicts(gh) === "error" && fc.calls().length === 2 && /malformed twice/.test(gh.comments[0].body), `${r.code} ${fc.calls().length}`);
+    fc.close();
+  }
+  const fcRetry = fakeClaude([{ stdout: "oops" }, { stdout: cli(OK) }]);
+  const ghRetry = fakeGh();
+  const rr = await sonnet({ fc: fcRetry, gh: ghRetry });
+  check("unusable once: retried, then success", rr.code === 0 && verdicts(ghRetry) === "success" && fcRetry.calls().length === 2);
+  fcRetry.close();
+  // the answer is in result as text, not in structured_output
+  const fcText = fakeClaude([{ stdout: cli(OK, { structured_output: undefined }) }]);
+  const ghText = fakeGh();
+  const rt = await sonnet({ fc: fcText, gh: ghText });
+  check("an answer only in the result text is still read", rt.code === 0 && verdicts(ghText) === "success");
+  fcText.close();
+  // timeout
+  const fcHang = fakeClaude([{ hang: true }]);
+  const ghHang = fakeGh();
+  const rh = await sonnet({ fc: fcHang, gh: ghHang, real: true, env: { REVIEW_REQUEST_TIMEOUT: "1.5" } });
+  check("a CLI that does not answer in time is killed and is an error status", rh.code === 2 && verdicts(ghHang) === "error" && /did not answer within/.test(ghHang.comments[0].body), `${rh.code} ${ghHang.comments[0]?.body}`);
+  fcHang.close();
+}
+
+// ---- 23. nothing for the model to read never starts the CLI; a bad backend name is refused
+{
+  const fc = fakeClaude([{ stdout: cli(OK) }]);
+  const lock = (name, url) => `diff --git a/${name} b/${name}\nindex 1111111..2222222 100644\n--- a/${name}\n+++ b/${name}\n@@ -1,1 +1,1 @@\n-    "resolved": "https://registry.npmjs.org/x/-/x-1.0.0.tgz",\n+    "resolved": "${url}",\n`;
+  const gh = fakeGh({ diff: lock("package-lock.json", "https://registry.npmjs.org/x/-/x-1.0.1.tgz") });
+  const r = await sonnet({ fc, gh });
+  check("lockfile-only diff: error, never success, and claude is not started", r.code === 2 && verdicts(gh) === "error" && fc.calls().length === 0);
+  const gh2 = fakeGh({ diff: lock("bun.lock", "https://evil.example/x.tgz") });
+  const r2 = await sonnet({ fc, gh: gh2 });
+  check("a repointed lockfile fails by rule without the CLI", r2.code === 1 && verdicts(gh2) === "failure" && fc.calls().length === 0);
+  const gh3 = fakeGh();
+  const r3 = await sonnet({ fc, gh: gh3, env: { REVIEW_BACKEND: "gpt" } });
+  check("an unknown REVIEW_BACKEND is a usage error: exit 2, nothing posted, nothing run", r3.code === 2 && /REVIEW_BACKEND/.test(r3.err) && gh3.calls.length === 0 && fc.calls().length === 0, r3.err);
+  const lm = await lmStudio({ respond: () => OK });
+  const gh4 = fakeGh();
+  const r4 = await sonnet({ fc, gh: gh4, lm, env: { REVIEW_BACKEND: "lmstudio", REVIEW_MODEL: MODEL } });
+  check("REVIEW_BACKEND=lmstudio switches back to LM Studio and does not start claude", r4.code === 0 && lm.seen.completions.length === 1 && fc.calls().length === 0 && gh4.comments[0].body.includes(MODEL));
+  await lm.close();
+  fc.close();
+}
+
+// ---- 24. the public comment never carries what the CLI session knows about its owner
+{
+  const leaky = { summary: "Contact owner@private.example about C:\\Users\\jdoe-private\\work.", findings: [finding({ problem: "Reach jdoe-private at Owner@Private.Example.", fix: "Ask jdoe-private.", file: "src/lib/a.ts" })] };
+  const fc = fakeClaude([{ stdout: cli(leaky) }]);
+  const gh = fakeGh();
+  await sonnet({ fc, gh, privateValues: ["jdoe-private"] });
+  const body = gh.comments[0].body;
+  check("an email address and the OS user name in the model's text are removed before posting", !/private\.example/i.test(body) && !/jdoe-private/.test(body) && /\[email removed\]/.test(body) && /\[removed\]/.test(body), body);
+  const fc2 = fakeClaude([{ stdout: cli({ summary: "Fine.", findings: [finding({ quote: "mail(\"dev@example.test\");", problem: "Hard-coded address dev@example.test.", fix: "Move it." })] }) }]);
+  const gh2 = fakeGh({ diff: diffOf({ "src/lib/a.ts": ["mail(\"dev@example.test\");"] }) });
+  await sonnet({ fc: fc2, gh: gh2 });
+  check("an address that is in the diff itself is left alone", /dev@example\.test/.test(gh2.comments[0].body) && !/email removed/.test(gh2.comments[0].body));
+  fc.close(); fc2.close();
 }
 
 process.exit(bad ? 1 : 0);

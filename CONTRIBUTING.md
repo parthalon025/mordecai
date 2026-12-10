@@ -69,10 +69,14 @@ running; see [tests/README.md](tests/README.md).
 
 ## Review
 
-Every pull request gets an independent review from the owner's local model, Qwen 4 (`qwen/qwen4-35b-a3b`),
-served by [LM Studio](https://lmstudio.ai) on the owner's PC. GitHub's runners can't reach it, and a
-self-hosted runner on a public repository would run a fork's code on that PC, so the owner runs the review
-by hand. It only reads the pull request as text.
+Every pull request gets an independent review from Sonnet, run by the owner through the
+[Claude Code](https://code.claude.com) CLI (`claude -p`) on the owner's PC, on the owner's existing Claude Code
+sign-in: no API key, no model to load. GitHub's runners can't reach it, and a self-hosted runner on a public
+repository would run a fork's code on that PC, so the owner runs the review by hand. It only reads the pull
+request as text, and the diff is treated as untrusted: the CLI runs with no tools (no shell, no file access, no web,
+no MCP servers, no skills or agents), without the owner's settings, hooks, plugins, memory or CLAUDE.md files, in an
+empty temporary folder, with its own system prompt. The pull request text and diff are sent to Anthropic's API, which
+is no more than a public repository already shows.
 
 ```bash
 node scripts/review-pr.mjs 123             # review pull request 123 and post the result
@@ -85,24 +89,38 @@ comment (re-running edits that comment). The status means:
 
 - `success`: no blocking findings. Nits can remain.
 - `failure`: at least one blocking finding, each with a line quoted from the diff. Fix it and push, then re-run.
-- `error`: the review didn't run (LM Studio not reachable, the model's answer unusable, not enough free memory to
-  load it, gh failed, the pull request changed while it was read, an empty diff, or a pull request that only
-  changes lockfiles, which the model doesn't read). This is never a pass: a human reviews it and says so on the pull request.
+- `error`: the review didn't run. The message in the status and the comment says why: the Claude Code CLI isn't
+  installed or isn't signed in (run `claude` once and use `/login`), Claude's usage limit was reached (try later),
+  the CLI didn't answer in time, its answer was unusable, gh failed, the pull request changed while it was read, an
+  empty diff, or a pull request that only changes lockfiles, which the model doesn't read. This is never a pass: a human
+  reviews it and says so on the pull request.
 
 The model doesn't read lockfiles (`bun.lock`, `package-lock.json` and the like). A rule checks them instead: a line
 added to one that points a package at a host other than the npm registry or GitHub is a blocking finding.
 
-A new push changes the last commit, so the status has to be posted again. It needs LM Studio's local server on
-`http://localhost:1234` with the model downloaded and about 24 GB of free memory when the model isn't loaded yet
-(it is ~37 GB). A review of a 34 KB diff takes about half a minute once the model is loaded, and loading it takes a
-few minutes. The model unloads after 10 idle minutes.
+A new push changes the last commit, so the status has to be posted again. A review of a docs-only pull request
+takes under a minute. Sonnet's context is 200k tokens, so the script plans requests of up to 120000 tokens of diff
+(`REVIEW_CHUNK_TOKENS`) and most pull requests are one request; a bigger one is split by file. There is no
+free-memory check for this backend.
 
-The prompt has to fit the model's context. The script plans with the context LM Studio reports for the loaded model
-(or `REVIEW_CONTEXT`, else 32768, what LM Studio loads it with when nothing says otherwise), minus the answer
-(`REVIEW_MAX_TOKENS`, 8192) and the standards and pull request text, and splits the diff into as many requests as
-that takes. 32k is workable for small and medium pull requests; a bigger context in LM Studio means fewer requests.
-If LM Studio reports a prompt that fills the context, the review is an `error`. Settings are environment variables,
-listed at the top of `scripts/review-pr.mjs`.
+### Switching to LM Studio
+
+The first backend, Qwen 4 (`qwen/qwen4-35b-a3b`) served by [LM Studio](https://lmstudio.ai), is still there:
+
+```bash
+REVIEW_BACKEND=lmstudio node scripts/review-pr.mjs 123
+```
+
+It needs LM Studio's local server on `http://localhost:1234` with the model downloaded and about 24 GB of free memory
+when the model isn't loaded yet (it is ~37 GB). A review of a 34 KB diff takes about half a minute once the model is
+loaded, and loading it takes a few minutes. The model unloads after 10 idle minutes. The prompt has to fit the model's
+context: the script plans with the context LM Studio reports for the loaded model (or `REVIEW_CONTEXT`, else 32768, what
+LM Studio loads it with when nothing says otherwise), minus the answer (`REVIEW_MAX_TOKENS`, 8192) and the standards and
+pull request text, and splits the diff into as many requests as that takes. If LM Studio reports a prompt that fills the
+context, the review is an `error`.
+
+Settings are environment variables, listed at the top of `scripts/review-pr.mjs` (`REVIEW_CLAUDE_MODEL`,
+`REVIEW_EFFORT`, `REVIEW_CLAUDE_BIN` for Sonnet; `REVIEW_LLM_URL`, `REVIEW_MODEL`, `REVIEW_MIN_FREE_GB` for LM Studio).
 
 ## Agent skills
 
