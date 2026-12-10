@@ -330,7 +330,7 @@ const MAY_REACH_GENERATED = {
   "src/lib/boss-forms.ts": ["MicrosoftFormsService"],
   "src/lib/boss-sources.ts": ["ExcelOnline_Business_Service", "SharePointService"],
   "src/lib/calendar.ts": ["Office365OutlookService"],
-  "src/lib/directory.ts": ["Office365UsersService"],
+  "src/lib/directory-cmr.ts": ["Office365UsersService"],
   "src/lib/duels.ts": ["Office365OutlookService"],
   "src/lib/email.ts": ["Office365OutlookService"],
   "src/lib/files-cmr.ts": ["OneDriveforBusinessService", "SharePointService"],

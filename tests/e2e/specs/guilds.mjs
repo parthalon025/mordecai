@@ -10,6 +10,7 @@ export const covers = [
   "src/components/strengths/guilds-*.tsx",
   "src/components/strengths/person-guilds.tsx",
   "src/lib/directory.ts",
+  "src/lib/directory-cmr.ts",
   "src/components/strengths/team-insights.tsx",
   "src/lib/party-overview.ts",
 ];
