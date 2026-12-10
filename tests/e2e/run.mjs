@@ -1,9 +1,12 @@
 // Runs the e2e specs in tests/e2e/specs on one browser with N parallel workers.
-//   node tests/e2e/run.mjs ["term|term"] [--changed] [--list]
+//   node tests/e2e/run.mjs ["term|term"] [--changed] [--list] [--save-counts] [--compare-counts]
 // A term that is a spec's name (its file name without .mjs) or a run's name ("<spec>@<skin id>") runs that spec whole.
 // Any other term is part of a step's name, and a spec with a matching step also runs every step before its last match,
 // so the step gets its setup. A term that tests nothing fails. --changed picks the specs your changes touch, and a term
 // narrows those. With a term, the picks are printed first; --list prints them and stops before any browser or dev server starts.
+// --save-counts saves each journey's count of connector operations as a baseline (E2E_COUNTS, default <E2E_OUT>/connector-counts.json);
+// --compare-counts fails the run when a later run's counts differ from it, naming the journey and the operation. Order is not compared.
+// Capture from a clean checkout of main before an area move and compare after it: tests/README.md, "Connector-operation counts".
 // E2E_WORKERS (default: CPU count, max 4), E2E_OUT (default <tmpdir>/mordecai-e2e-<8 hex of this checkout's path>; keep it outside the app folder).
 import fs from "node:fs";
 import os from "node:os";
@@ -11,11 +14,15 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { HERE, APP, OUT, EXPECTED_ERRORS, START_SKIN, startHarness, createRun, learnStepNames } from "./harness.mjs";
+import { compareCounts, describeDifference, loadBaseline, newCounts, saveBaseline, widenBaseline } from "./connector-counts.mjs";
 
 const args = process.argv.slice(2);
 const CHANGED = args.includes("--changed");
 const LIST = args.includes("--list");
+const SAVE_COUNTS = args.includes("--save-counts");
+const COMPARE_COUNTS = args.includes("--compare-counts");
 const TERM = args.find((a) => !a.startsWith("--")) || "";
+const COUNTS = process.env.E2E_COUNTS || path.join(OUT, "connector-counts.json");
 const WORKERS = Math.max(1, Number(process.env.E2E_WORKERS || Math.min(4, os.cpus().length)));
 const SPECS = path.join(HERE, "specs");
 const TIMINGS = path.join(OUT, "timings.json");
@@ -38,6 +45,23 @@ function changedFiles() {
 
 // Whether specs/<spec>.mjs imports the shared helper `helper` ("./<helper>").
 const importsHelper = (spec, helper) => fs.readFileSync(path.join(SPECS, `${spec}.mjs`), "utf8").includes(`"./${helper}"`);
+
+// The counts options fail before any browser starts when they cannot work: a missing baseline, or one from another main.
+const git = (...a) => execFileSync("git", a, { cwd: APP, encoding: "utf8" }).trim();
+let baseline;
+if (SAVE_COUNTS && COMPARE_COUNTS) { console.error("Pick one: --save-counts or --compare-counts."); process.exit(2); }
+if (SAVE_COUNTS) {
+  const dirty = git("status", "--porcelain", "--untracked-files=no");
+  if (dirty) { console.error(`A baseline is captured from a clean checkout of main, and this one has uncommitted changes:\n${dirty}`); process.exit(2); }
+}
+if (COMPARE_COUNTS) {
+  try { baseline = loadBaseline(COUNTS); } catch (e) { console.error(e.message); process.exit(2); }
+  // A baseline holds only for the main it was captured from: this checkout must be built on that commit.
+  try { git("merge-base", "--is-ancestor", baseline.commit, "HEAD"); } catch {
+    console.error(`The baseline at ${COUNTS} was captured from ${baseline.commit}, and this checkout is not built on it. Capture a new baseline from the main this branch started from.`);
+    process.exit(2);
+  }
+}
 
 let picked = all;
 if (CHANGED) {
@@ -125,7 +149,7 @@ const queue = [...picked].sort((a, b) => (timings[b.name] ?? Infinity) - (timing
 console.log(`Running ${queue.length} spec(s) on ${Math.min(WORKERS, queue.length)} worker(s): ${queue.map((s) => s.name).join(", ")}\n`);
 
 const h = await startHarness();
-const results = [], consoleErrors = [], took = {};
+const results = [], consoleErrors = [], took = {}, counts = newCounts();
 const t0 = Date.now();
 async function worker() {
   for (let s = queue.shift(); s; s = queue.shift()) {
@@ -136,6 +160,7 @@ async function worker() {
     took[s.name] = Date.now() - t;
     results.push(...run.results.map((r) => ({ spec: s.name, ...r })));
     consoleErrors.push(...run.consoleErrors.map((e) => `[${s.name}] ${e}`));
+    Object.assign(counts, run.counts);
   }
 }
 await Promise.all(Array.from({ length: WORKERS }, worker));
@@ -151,4 +176,25 @@ const realErrors = consoleErrors.filter((e) => !EXPECTED_ERRORS.test(e));
 console.log(`console errors (unexpected): ${realErrors.length}`);
 realErrors.slice(0, 15).forEach((e) => console.log("  " + e));
 fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify({ results, consoleErrors }, null, 2));
-process.exit(failed.length ? 1 : 0);
+// Connector-operation counts. A step that failed stopped partway, so its counts are not a baseline.
+let countsFailed = false;
+if (SAVE_COUNTS) {
+  if (failed.length) { console.log("\nNot saving connector-operation counts: a run with failed checks is not a baseline."); countsFailed = true; }
+  else {
+    // A second capture from the same main widens any count that varied between runs; one from another main starts over.
+    const commit = git("rev-parse", "HEAD");
+    let prior = null;
+    try { prior = loadBaseline(COUNTS); } catch { /* none yet */ }
+    const same = prior?.commit === commit;
+    const captures = same ? prior.captures + 1 : 1;
+    saveBaseline(COUNTS, { commit, captures, counts: widenBaseline(same ? prior.counts : null, counts) });
+    console.log(`\nSaved ${Object.keys(counts).length} journeys' connector-operation counts to ${COUNTS} (capture ${captures} from ${commit.slice(0, 7)}${prior && !same ? `, replacing one from ${prior.commit.slice(0, 7)}` : ""})`);
+  }
+}
+if (COMPARE_COUNTS) {
+  const differences = compareCounts(baseline.counts, counts, { full: !TERM && !CHANGED });
+  console.log(`\nconnector-operation counts against ${baseline.commit.slice(0, 7)} (${baseline.captures} capture${baseline.captures === 1 ? "" : "s"}): ${differences.length} difference(s)`);
+  differences.forEach((d) => console.log(" - " + describeDifference(d)));
+  countsFailed = differences.length > 0;
+}
+process.exit(failed.length || countsFailed ? 1 : 0);
