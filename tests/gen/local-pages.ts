@@ -68,10 +68,14 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
 /* ---------- boot.js: the wire constants, the sentences, DOM by textContent ---------- */
 {
   const constant = (name: string) => /^const (\w+) = (.+);$/m.exec(BOOT.slice(BOOT.indexOf(`const ${name} =`)))?.[2];
-  for (const name of ["BASE", "SESSION_PATH", "SIGN_IN_PATH", "SESSION_HEADER", "SESSION_STORAGE_KEY", "SIGN_IN_POLL_MS"] as const) {
+  for (const name of ["BASE", "SESSION_PATH", "SIGN_IN_PATH", "SESSION_HEADER", "SESSION_STORAGE_KEY", "ACCOUNT_STORAGE_KEY", "SIGN_IN_POLL_MS"] as const) {
     const v = constant(name);
     ok(v !== undefined && JSON.stringify(WIRE[name]) === v, `boot.js ${name} equals the wire contract (${v})`);
   }
+  // The account fence: the window keeps the counter of the state it starts the app with, and nothing later rewrites it
+  // (the browser journey, tests/local/e2e.mjs, proves the app then reaches the program with it).
+  const start = BOOT.slice(BOOT.indexOf("function start(state)"), BOOT.indexOf("\n}", BOOT.indexOf("function start(state)")));
+  ok(/sessionStorage\.setItem\(ACCOUNT_STORAGE_KEY, String\(state\.account\)\)/.test(start) && BOOT.match(/ACCOUNT_STORAGE_KEY/g)?.length === 2, "boot.js keeps the account counter once, when it starts the app");
   const block = BOOT.slice(BOOT.indexOf("const TEXT = {"), BOOT.indexOf("\n};", BOOT.indexOf("const TEXT = {")));
   const said = [...block.matchAll(/^\s+\w+: "((?:[^"\\]|\\.)*)",?$/gm)].map((m) => m[1]!);
   const SPEC = [

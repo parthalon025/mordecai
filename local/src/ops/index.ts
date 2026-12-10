@@ -62,11 +62,15 @@ const MESSAGES: Partial<Record<WireCode, string>> = {
   signInRequired: "Your Microsoft 365 sign-in has ended.",
   networkUnreachable: "Microsoft 365 can't be reached from this computer.",
   graphError: "Something went wrong on this computer. Try again.",
+  accountChanged: "The work account signed in on this computer changed.",
 };
 const failure = (status: number, code: WireCode, message = MESSAGES[code] ?? ""): OpResponse => {
   const error: WireError = { status, code, message };
   return { success: false, error };
 };
+
+/** The operation endpoint's answer to a call whose envelope carries an account counter other than the program's (the account fence, program.ts). */
+export const accountChanged = (): OpResponse => failure(401, "accountChanged");
 
 /**
  * The answer to one POST /api/op body: a handler's result, or a failure with a status the app branches on. Never throws.

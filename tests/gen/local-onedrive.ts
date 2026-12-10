@@ -1,15 +1,15 @@
 // Runs on the local route.
 // OneDrive reads by path end to end (docs/specs/local-route.md, section 16): the app's drive module -> the generated
-// client -> the shim -> a program in this process -> the fake Graph. Content through Graph's download redirect, a
-// missing file as 404 (readJson's fallback), the metadata shape and its FileLocator, refused paths, and the one
-// file-id parser, which takes back the FileLocator metadata gives.
+// client -> the stand-in and the page transport -> a program in this process -> the fake Graph. Content through
+// Graph's download redirect, a missing file as 404 (readJson's fallback), the metadata shape and its FileLocator,
+// refused paths, and the one file-id parser, which takes back the FileLocator metadata gives.
 import path from "node:path";
 import { isNotFound, lookupFile, readFile, readJson } from "@/lib/drive";
 import { OneDriveforBusinessService } from "../../generated/services/OneDriveforBusinessService";
 import { parseFileId } from "../../local/src/ops/file-id.ts";
 import { BadParameter } from "../../local/src/ops/handler.ts";
 import { createFakeGraph, DOWNLOAD_HOST, FAKE_DRIVE_ID, FAKE_HOST } from "../local/fake-graph.ts";
-import { asPage, openSession } from "../local/session.ts";
+import { asPage, openWindow } from "../local/session.ts";
 import { appFiles, sampleDist, startTestServer } from "../local/start-test-server.ts";
 
 let fails = 0, checks = 0;
@@ -21,7 +21,7 @@ const ROSTER = "/Team Strengths Tracker/roster.json";
 const files = { ...appFiles(REPO), "/Team Strengths Tracker/Photos/a b#c.png": Uint8Array.from([137, 80, 78, 71]) };
 const server = await startTestServer({ repo: REPO, distDir: sampleDist(), graph: createFakeGraph({ files }) });
 const g = server.graph;
-asPage(server.program.port, await openSession(server.program.port, server.program.issueLaunchCode()));
+asPage(server.program.port, await openWindow(server.program.port, server.program.issueLaunchCode()));
 
 /* ---------- Content by path ---------- */
 {

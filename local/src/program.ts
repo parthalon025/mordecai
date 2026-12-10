@@ -9,7 +9,7 @@ import type { Config } from "./config.ts";
 import type { GraphPort } from "./graph.ts";
 import { BASE_HEADERS, createHttpServer, decide, normalize, readBody, type RouteName } from "./http.ts";
 import type { Log } from "./log.ts";
-import { dispatch } from "./ops/index.ts";
+import { accountChanged, dispatch } from "./ops/index.ts";
 import { ok, type AnyCallTable, type OpContext } from "./ops/handler.ts";
 import { createSessions } from "./session.ts";
 import { CSP, launchDocument, loadShell, noSessionDocument, readStatic, ShellError, type Shell } from "./shell.ts";
@@ -58,8 +58,12 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
   const sessions = createSessions({ now: deps.now, randomBytes: deps.randomBytes });
 
   let me: Promise<string> | null = null;
+  // The account fence (docs/specs/local-route.md, section 18): wherever the cached Manager id is cleared, the counter
+  // goes up. A window carries the counter it saw when boot started the app, and a call with an older one is refused.
+  let account = 0;
   deps.tokens.onAccountChange(() => {
     me = null;
+    account++;
   });
   const meId = () => {
     me ??= deps.graph.request({ method: "GET", path: "/me", query: { $select: "id" }, expect: "json", safeToRepeat: true }).then((r) => {
@@ -126,12 +130,17 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
         return json(res, 200, {});
       }
       if (parsed === undefined) return json(res, 200, { success: false, error: { status: 400, code: "badParameter", message: "The request had a value this computer can't use." } });
+      // The fence, before dispatch: a call from a window opened for an earlier sign-in reaches no handler and no Graph.
+      if ((parsed as { account?: unknown } | null)?.account !== account) {
+        deps.log.write({ event: "op", status: 401, code: "accountChanged" });
+        return json(res, 200, accountChanged());
+      }
       return json(res, 200, await dispatch(parsed, ctx, deps.calls));
     }
     req.resume();
     switch (route) {
       case "session":
-        return json(res, 200, { ...(await deps.tokens.state()), heartbeatMs: HEARTBEAT_MS });
+        return json(res, 200, { ...(await deps.tokens.state()), heartbeatMs: HEARTBEAT_MS, account });
       case "launch": {
         const code = new URL(req.url ?? "", "http://127.0.0.1").searchParams.get("code") ?? "";
         const secret = sessions.redeem(code);
