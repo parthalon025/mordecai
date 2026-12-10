@@ -223,6 +223,9 @@ try {
     # The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock: it
     # would have run Microsoft's real CLI (fake-npm.mjs refuses it, so the run is red whatever the installer did next).
     $seen = @($seen) + @($npmCalls | Where-Object { $_.refused } | ForEach-Object { "the installer tried to install the setup tool without its lock (npm $($_.argv -join ' '))" })
+    # A call reached the setup tool with CI=true, which the fake refuses as the real one does (its log marks it "ci"). On any
+    # call, read or shown in the window: a refused read can pass unseen (auth status reads as signed out, app play as no link).
+    $seen = @($seen) + @($calls | Where-Object { $_.ci } | ForEach-Object { "the setup tool got CI=true and refused 'ms $($_.argv -join ' ')' as a service-principal sign-in" })
     # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
     $notOnWindow = Test-MsConsole $calls
     $seen = @($seen) + @($notOnWindow)

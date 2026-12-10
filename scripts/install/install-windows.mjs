@@ -83,16 +83,22 @@ function run(program, args, mode = "show") {
  */
 function msCall(read, args) {
   const errorsFile = path.join(tools, "ms-error.txt");
+  // The tool's environment, built from a copy, so the rest of setup (Git, npm, Node.js) keeps CI. CI is left out because the
+  // tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a service principal", and then
+  // refuses every call but --version with a service-principal error. In any letter case: the copy is a plain object, where
+  // "ci" and "CI" are two keys, and Windows would hand either to the tool as CI.
+  const toolEnv = { ...env, FORCE_COLOR: "1" };
+  for (const name of Object.keys(toolEnv)) if (name.toUpperCase() === "CI") delete toolEnv[name];
   const result = read
     ? spawnSync([quote(msPath), ...args.map(quote)].join(" "), {
         shell: true,
         stdio: ["inherit", "pipe", "pipe"],
         encoding: "utf8",
-        env: { ...env, FORCE_COLOR: "1" },
+        env: toolEnv,
       })
     : spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, msPath, ...args], {
         stdio: "inherit",
-        env: { ...env, FORCE_COLOR: "1" },
+        env: toolEnv,
       });
   let errors = result.stderr ?? "";
   if (errors) fs.writeSync(2, errors);
