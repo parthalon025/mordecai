@@ -889,7 +889,6 @@ function Test-Uninstalled($Sandbox, [string]$AppDir) {
   return , $f
 }
 
-# The last line the person reads in the black window, the final "Press any key" aside.
 # The last thing the black window said: a PowerShell error's message (the lines above its "+ CategoryInfo"), or the last
 # line before the closing "Press any key".
 function Get-LastLine([string]$Transcript) {
