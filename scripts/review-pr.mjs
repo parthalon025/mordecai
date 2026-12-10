@@ -3,7 +3,7 @@
 // GitHub's runners can't reach the model, and a self-hosted runner on a public repo would run a fork's
 // code on the owner's PC, so this runs here: it reads the PR through the gh CLI (text only; no PR code
 // is ever executed), asks the model, then posts the `review/local` status on the PR's head commit and keeps
-// one `<!-- review/local -->` comment up to date. main requires that status.
+// one `<!-- review/local -->` comment up to date. a PR is merged only when that status is success (by hand; branch protection is not on yet).
 //
 // Backends (REVIEW_BACKEND):
 //   sonnet (default)  Sonnet through the Claude Code CLI (`claude -p`), on the owner's existing Claude Code sign-in:
@@ -965,7 +965,7 @@ export async function main(argv, env = process.env, io = {}) {
   try {
     ({ url } = await upsertComment({ run, pr: prNumber, body: comment.body }));
   } catch (e) {
-    // The status is what main requires; a comment that failed to post must not lose it, but it must not read as a pass.
+    // The status is what the merge decision reads; a comment that failed to post must not lose it, but it must not read as a pass.
     err(`could not post the comment: ${e.message}`);
     if (comment.state === "success") {
       comment = { ...comment, ...verdict({ findings: [], model: shortLabel(), error: "the review comment could not be posted" }) };
