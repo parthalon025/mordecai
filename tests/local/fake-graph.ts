@@ -7,6 +7,12 @@ export const FAKE_HOST = "https://graph.microsoft.com";
 /** Where a file's content is served after Graph's 302 (no Authorization expected there). */
 export const DOWNLOAD_HOST = "https://download.files.example.invalid";
 export const FAKE_DRIVE_ID = "b!fakeDriveAbcdefghijklmnopqrstuv0123";
+/** The seeded SharePoint site, and the address of its default library's files ("/Shared Documents/<name>"). */
+export const FAKE_SITE = "https://microsoft.sharepoint.com/sites/mordecai";
+/** The default library's drive: its webUrl ends "/Shared%20Documents" (Graph percent-encodes it), its name is "Documents". */
+export const FAKE_LIBRARY_ID = "b!fakeLibraryDocsAbcdefghijklmnopq0001";
+/** A drive of a second site: valid as a drive id, but not one of FAKE_SITE's drives. */
+export const OTHER_LIBRARY_ID = "b!otherLibraryDocsAbcdefghijklmnop0002";
 
 export interface FakePerson {
   id: string;
@@ -44,11 +50,41 @@ export interface FakeFailure {
   headers?: Record<string, string>;
 }
 
+export interface FakeFile {
+  id: string;
+  content: Uint8Array;
+  modified: string;
+}
+export interface FakeDrive {
+  id: string;
+  name: string;
+  webUrl: string;
+  /** Path ("/folder/name") -> file. */
+  files: Map<string, FakeFile>;
+}
+export interface FakeSite {
+  /** "https://<tenant>.sharepoint.com/sites/<name>". */
+  address: string;
+  /** Graph's composite id: "<host>,<guid>,<guid>". */
+  id: string;
+  drives: FakeDrive[];
+}
+export interface FakeSiteSpec {
+  address: string;
+  libraries: { id: string; name: string; /** Last segment of the library's webUrl, decoded: "Shared Documents". */ folder: string; files?: Record<string, string | Uint8Array> }[];
+}
+
 export interface FakeGraph {
   fetch: typeof fetch;
   log: GraphLogEntry[];
   people: Map<string, FakePerson>;
-  files: Map<string, { id: string; content: Uint8Array; modified: string }>;
+  /** The Manager's OneDrive (FAKE_DRIVE_ID) files by path. */
+  files: Map<string, FakeFile>;
+  /** Every drive by id: the Manager's OneDrive and each site's libraries. */
+  drives: Map<string, FakeDrive>;
+  sites: FakeSite[];
+  /** Puts a file in a drive as someone else would (a conflict test creates one between a lookup and a create). */
+  addFile(driveId: string, path: string, content: string | Uint8Array): FakeFile;
   failures: FakeFailure[];
   /** Called with each request as it arrives (the test server writes graph-log.jsonl from it). */
   onRequest?: (entry: GraphLogEntry) => void;
@@ -88,13 +124,44 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 const graphError = (status: number, code: string): Answer => json(status, { error: { code, message: "Graph says no: SECRET-GRAPH-MESSAGE" } });
 const toResponse = (a: Answer) => new Response(a.bytes ?? (a.json === undefined ? null : JSON.stringify(a.json)), { status: a.status, headers: a.headers });
 
-export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<string, string | Uint8Array>; pageSize?: number } = {}): FakeGraph {
+/** The seeded site: one library, "Documents", at "/Shared Documents", holding `sharePointFiles` (paths inside the library, "/company.json"). */
+const seedSite = (files: Record<string, string | Uint8Array> = {}): FakeSiteSpec => ({ address: FAKE_SITE, libraries: [{ id: FAKE_LIBRARY_ID, name: "Documents", folder: "Shared Documents", files }] });
+/** A second site, so a drive id can be valid yet foreign to the first. */
+export const OTHER_SITE: FakeSiteSpec = { address: "https://microsoft.sharepoint.com/sites/other", libraries: [{ id: OTHER_LIBRARY_ID, name: "Documents", folder: "Shared Documents" }] };
+
+export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<string, string | Uint8Array>; pageSize?: number; sharePointFiles?: Record<string, string | Uint8Array>; extraSites?: FakeSiteSpec[] } = {}): FakeGraph {
   const people = new Map((opts.people ?? SEED_PEOPLE).map((p) => [p.id, p]));
   const pageSize = opts.pageSize ?? 100;
-  const files = new Map<string, { id: string; content: Uint8Array; modified: string }>();
+  const files = new Map<string, FakeFile>();
+  const drives = new Map<string, FakeDrive>([[FAKE_DRIVE_ID, { id: FAKE_DRIVE_ID, name: "OneDrive", webUrl: "https://microsoft-my.sharepoint.com/personal/elena", files }]]);
   let nextFile = 1;
-  for (const [p, v] of Object.entries(opts.files ?? {})) files.set(p, { id: `01FAKEITEM${String(nextFile++).padStart(6, "0")}`, content: typeof v === "string" ? enc.encode(v) : v, modified: "2026-10-01T12:00:00Z" });
-  const g: FakeGraph = { fetch: undefined as unknown as typeof fetch, log: [], people, files, failures: [] };
+  const newFile = (v: string | Uint8Array): FakeFile => ({ id: `01FAKEITEM${String(nextFile++).padStart(6, "0")}`, content: typeof v === "string" ? enc.encode(v) : v, modified: "2026-10-01T12:00:00Z" });
+  for (const [p, v] of Object.entries(opts.files ?? {})) files.set(p, newFile(v));
+  const sites: FakeSite[] = [seedSite(opts.sharePointFiles), ...(opts.extraSites ?? [])].map((spec, n) => {
+    const host = new URL(spec.address).host;
+    const site: FakeSite = { address: spec.address, id: `${host},${GUID(9000 + n)},${GUID(9100 + n)}`, drives: [] };
+    for (const lib of spec.libraries) {
+      const drive: FakeDrive = { id: lib.id, name: lib.name, webUrl: `${spec.address}/${encodeURIComponent(lib.folder)}`, files: new Map() };
+      for (const [p, v] of Object.entries(lib.files ?? {})) drive.files.set(p, newFile(v));
+      site.drives.push(drive);
+      drives.set(drive.id, drive);
+    }
+    return site;
+  });
+  const g: FakeGraph = {
+    fetch: undefined as unknown as typeof fetch,
+    log: [],
+    people,
+    files,
+    drives,
+    sites,
+    addFile(driveId, p, content) {
+      const file = newFile(content);
+      drives.get(driveId)!.files.set(p, file);
+      return file;
+    },
+    failures: [],
+  };
 
   const pick = (p: FakePerson, select: string | null): Record<string, unknown> => {
     const fields = select ? select.split(",") : ["id", "displayName", "givenName", "surname", "mail", "userPrincipalName", "jobTitle", "officeLocation"];
@@ -103,6 +170,46 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
     return out;
   };
   const byIdOrUpn = (key: string) => people.get(key) ?? [...people.values()].find((p) => p.userPrincipalName?.toLowerCase() === key.toLowerCase());
+
+  const itemJson = (drive: FakeDrive, p: string, file: FakeFile) => {
+    const name = p.slice(p.lastIndexOf("/") + 1);
+    const folder = p.slice(0, p.lastIndexOf("/"));
+    return {
+      id: file.id,
+      name,
+      size: file.content.length,
+      eTag: `"{${file.id}},1"`,
+      lastModifiedDateTime: file.modified,
+      file: { mimeType: name.endsWith(".json") ? "application/json" : "application/octet-stream" },
+      parentReference: { driveId: drive.id, path: `/drives/${drive.id}/root:${folder}` },
+      ...(drive.id === FAKE_DRIVE_ID ? {} : { sharepointIds: { listItemId: String(Number(file.id.slice(-6)) + 100) } }),
+    };
+  };
+  /** A request about one file of one drive, by path or by item id. */
+  function driveRoute(method: string, drive: FakeDrive, at: { path?: string; id?: string; content: boolean }, params: URLSearchParams, body: unknown): Answer {
+    let p = at.path;
+    if (at.id !== undefined) p = [...drive.files.keys()].find((k) => drive.files.get(k)!.id === at.id);
+    const file = p === undefined ? undefined : drive.files.get(p);
+    if (method === "GET") {
+      if (!p || !file) return graphError(404, "itemNotFound");
+      if (at.content) return { status: 302, headers: { location: `${DOWNLOAD_HOST}/files/${file.id}?tempauth=SECRET-DOWNLOAD-TOKEN` } };
+      return json(200, itemJson(drive, p, file));
+    }
+    if (method === "DELETE") {
+      if (!p || !file || at.content) return graphError(at.content ? 405 : 404, at.content ? "methodNotAllowed" : "itemNotFound");
+      drive.files.delete(p);
+      return { status: 204 };
+    }
+    if (method === "PUT" && at.content && p && body instanceof Uint8Array) {
+      // By path a missing file is created (conflictBehavior=fail refuses an existing name); by id a missing item is 404.
+      if (at.id !== undefined && !file) return graphError(404, "itemNotFound");
+      if (file && params.get("@microsoft.graph.conflictBehavior") === "fail") return graphError(409, "nameAlreadyExists");
+      const saved: FakeFile = file ? { ...file, content: body, modified: "2026-10-02T12:00:00Z" } : { ...newFile(body) };
+      drive.files.set(p, saved);
+      return json(file ? 200 : 201, itemJson(drive, p, saved));
+    }
+    return graphError(405, "methodNotAllowed");
+  }
 
   /** One Graph request (relative to /v1.0) for the signed-in account `me`. */
   function route(method: string, rel: string, params: URLSearchParams, me: FakePerson, body: unknown): Answer {
@@ -117,7 +224,7 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
       });
       return json(200, { responses });
     }
-    if (method !== "GET") return graphError(405, "methodNotAllowed");
+    if (method !== "GET" && !/^\/(?:me\/drive|drives\/)/.test(rel)) return graphError(405, "methodNotAllowed");
     if (rel === "/me") return json(200, pick(me, select));
     if ((m = /^\/(?:me|users\/([^/]+))\/directReports$/.exec(rel))) {
       const who = m[1] ? byIdOrUpn(m[1]) : me;
@@ -145,13 +252,20 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
       const hits = [...people.values()].filter((p) => !filter || terms.some(([f, v]) => String((p as unknown as Record<string, unknown>)[f] ?? "").toLowerCase().startsWith(v)));
       return json(200, { value: hits.slice(0, Number(params.get("$top") ?? 100)).map((p) => pick(p, select)) });
     }
-    if ((m = /^\/me\/drive\/root:(\/.+?)(:\/content)?$/.exec(rel))) {
-      if (me.id !== ELENA.id && me.id !== AVERY.id) return graphError(403, "accessDenied");
-      const file = files.get(m[1]!);
-      if (!file) return graphError(404, "itemNotFound");
-      if (m[2]) return { status: 302, headers: { location: `${DOWNLOAD_HOST}/files/${file.id}?tempauth=SECRET-DOWNLOAD-TOKEN` } };
-      const name = m[1]!.slice(m[1]!.lastIndexOf("/") + 1);
-      return json(200, { id: file.id, name, size: file.content.length, eTag: `"{${file.id}},1"`, lastModifiedDateTime: file.modified, file: { mimeType: name.endsWith(".json") ? "application/json" : "application/octet-stream" }, parentReference: { driveId: FAKE_DRIVE_ID } });
+    if ((m = /^\/sites\/([^/:]+):\/(sites|teams)\/([^/]+)$/.exec(rel))) {
+      const site = sites.find((x) => x.address.toLowerCase() === `https://${m![1]}/${m![2]}/${m![3]}`.toLowerCase());
+      return site ? json(200, { id: site.id, webUrl: site.address }) : graphError(404, "itemNotFound");
+    }
+    if ((m = /^\/sites\/([^/]+)\/drives$/.exec(rel))) {
+      const site = sites.find((x) => x.id === m![1]);
+      return site ? json(200, { value: site.drives.map((d) => ({ id: d.id, name: d.name, webUrl: d.webUrl })) }) : graphError(404, "itemNotFound");
+    }
+    // Files: the Manager's own drive (/me/drive) or any drive by id (/drives/<id>), by path or by item id.
+    if ((m = /^\/(?:me\/drive|drives\/([^/]+))\/(?:root:(\/.+?)(:\/content)?|items\/([^/]+?)(\/content)?)$/.exec(rel))) {
+      const drive = drives.get(m[1] ?? FAKE_DRIVE_ID);
+      if (!drive) return graphError(404, "itemNotFound");
+      if (drive.id === FAKE_DRIVE_ID && me.id !== ELENA.id && me.id !== AVERY.id) return graphError(403, "accessDenied");
+      return driveRoute(method, drive, { path: m[2], id: m[4], content: !!(m[3] || m[5]) }, params, body);
     }
     return graphError(400, "BadRequest");
   }
@@ -171,7 +285,7 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
     }
     if (url.origin === DOWNLOAD_HOST) {
       const id = /^\/files\/(.+)$/.exec(url.pathname)?.[1];
-      const file = [...files.values()].find((f) => f.id === id);
+      const file = [...drives.values()].flatMap((d) => [...d.files.values()]).find((f) => f.id === id);
       return toResponse(file ? { status: 200, headers: { "content-type": "application/octet-stream" }, bytes: file.content } : graphError(404, "itemNotFound"));
     }
     if (url.origin !== FAKE_HOST || !url.pathname.startsWith("/v1.0/")) throw new TypeError("fetch failed: the fake Graph only answers its own host");
@@ -180,6 +294,7 @@ export function createFakeGraph(opts: { people?: FakePerson[]; files?: Record<st
     if (!me) return toResponse(graphError(401, "InvalidAuthenticationToken"));
     let body: unknown;
     if (typeof init.body === "string") body = JSON.parse(init.body);
+    else if (init.body instanceof Uint8Array) body = init.body;
     return toResponse(route(method, decodeURIComponent(url.pathname.slice("/v1.0".length)), url.searchParams, me, body));
   }) as typeof fetch;
   return g;

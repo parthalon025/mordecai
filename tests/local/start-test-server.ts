@@ -20,9 +20,16 @@ const HERE = fileURLToPath(import.meta.url);
 /** The repo root when run by node from tests/local; a logic suite (bundled elsewhere) passes its own. */
 export const REPO = path.resolve(path.dirname(HERE), "../..");
 
+const companyText = (repo: string) => fs.readFileSync(path.join(repo, "docs/specs/companies/microsoft.company.json"), "utf8");
+
+/** The company's SharePoint library as the app expects it: the company file, where the Manager's settings point (FAKE_SITE, "/Shared Documents/microsoft.company.json"). */
+export function appSharePointFiles(repo = REPO): Record<string, string> {
+  return { "/microsoft.company.json": companyText(repo) };
+}
+
 /** The Manager's OneDrive as the app expects it before any screen renders: settings, a last good company file, the roster. */
 export function appFiles(repo = REPO): Record<string, string> {
-  const company = fs.readFileSync(path.join(repo, "docs/specs/companies/microsoft.company.json"), "utf8");
+  const company = companyText(repo);
   const version = /version: "(\d+\.\d+\.\d+)"/.exec(fs.readFileSync(path.join(repo, "src/lib/versions.ts"), "utf8"))?.[1];
   const themes = [
     ["Strategic", "Strategic Thinking"],
@@ -71,7 +78,7 @@ export async function startTestServer(opts: { repo?: string; dir?: string; distD
   if (process.env[TEST_FLAG] !== "1") throw new Error(`${TEST_FLAG}=1 is required`);
   const dir = opts.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-local-test-"));
   const repo = opts.repo ?? REPO;
-  const graph = opts.graph ?? createFakeGraph({ files: appFiles(repo) });
+  const graph = opts.graph ?? createFakeGraph({ files: appFiles(repo), sharePointFiles: appSharePointFiles(repo) });
   const tokens = opts.tokens ?? createFakeTokens();
   const now = opts.now ?? (() => Date.now());
   const { config } = readConfig(null, {});
@@ -97,12 +104,18 @@ if (path.basename(HERE) === "start-test-server.ts" && process.argv[1] && path.re
   const at = process.argv.indexOf("--dir");
   const dir = at > 0 ? process.argv[at + 1]! : fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-local-test-"));
   fs.mkdirSync(dir, { recursive: true });
-  const graph = createFakeGraph({ files: appFiles() });
+  const graph = createFakeGraph({ files: appFiles(), sharePointFiles: appSharePointFiles() });
   const graphLog = path.join(dir, "graph-log.jsonl");
   graph.onRequest = (e) => fs.appendFileSync(graphLog, `${JSON.stringify(e)}\n`);
   const server = await startTestServer({ dir, graph, tokens: createFakeTokens({ signedIn: false, completeAfterMs: 300 }) });
   console.log(JSON.stringify({ port: server.program.port, launchUrl: server.launchUrl(), dir }));
-  const stop = () => void server.program.stop().then(() => process.exit(0));
+  // On the way out, the Manager's OneDrive as it ended (path -> text) for the e2e to read: what the app saved is in the fake Graph.
+  const stop = () =>
+    void server.program.stop().then(() => {
+      const saved = Object.fromEntries([...graph.files].map(([p, f]) => [p, new TextDecoder().decode(f.content)]));
+      fs.writeFileSync(path.join(dir, "onedrive-files.json"), JSON.stringify(saved));
+      process.exit(0);
+    });
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   process.stdin.on("end", stop);
