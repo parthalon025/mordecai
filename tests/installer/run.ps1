@@ -123,6 +123,12 @@ try {
       $p = Join-Path $sandbox.Setup $k
       $kept[$k] = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
     }
+    # AppFilesKept: files in the app folder this phase must leave as they were (what makes a copy its own).
+    $keptApp = @{}
+    foreach ($k in @($ph.AppFilesKept | Where-Object { $_ })) {
+      $p = Join-Path $appDir $k
+      $keptApp[$k] = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
+    }
     # NpmCache = 'empty': a cache of the run's own, so every package comes from the registry (none from your cache).
     $phaseCache = $npmCache
     if ($ph.NpmCache -eq 'empty') {
@@ -194,6 +200,12 @@ try {
         $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
         if ($null -eq $now) { $failures += "the setup folder lost '$k'" }
         elseif ($now -ne $kept[$k]) { $failures += "the setup folder's '$k' changed" }
+      }
+      foreach ($k in $keptApp.Keys) {
+        $p = Join-Path $appDir $k
+        $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
+        if ($null -eq $now) { $failures += "the app folder lost '$k'" }
+        elseif ($now -ne $keptApp[$k]) { $failures += "the app folder's '$k' was overwritten by the update" }
       }
       Log "`n### Checks ($($ph.Check))"
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_" } } else { Log 'all passed' }

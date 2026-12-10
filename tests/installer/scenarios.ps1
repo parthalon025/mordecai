@@ -12,12 +12,13 @@
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
 #               again (Test-Install -Update's checks).
-#   Gestalt     none (default) | added | failed | kept: what the run must have done about the optional Copilot Studio
+#   Gestalt     none (default) | added | failed | kept | remembered: what the run must have done about the optional Copilot Studio
 #               connector (Test-Install -Gestalt). The six other connectors are always required.
 #   ExpectStop  a regex: this run must stop there ("Setup stopped" dialog, or the black window on the node path); the stop
 #               isn't a symptom, and the next phase runs. Check is skipped.
 #   Saw/NotSaw  regexes the dialogs and the black window of this run must (not) show
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
+#   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
 # A scenario with RealBuild = $true always runs the real npm install and vite build (as with -RealBuild).
@@ -129,6 +130,11 @@ $BuildStop = "The app didn't build"
 # everything else works, and setup went on. A default install never mentions Copilot Studio at all.
 $GestaltOffWords = @('Ask Gestalt is off')
 $NoCopilotStudioWords = @('Copilot Studio', 'Gestalt')
+# An organization's own Gestalt, named in the copy's gestalt.config.json (the release's own file names none).
+$OwnGestaltSettings = {
+  param($Sandbox, $AppDir)
+  [IO.File]::WriteAllText((Join-Path $AppDir 'gestalt.config.json'), "{`n  `"schema`": `"Default_Gestalt_harness`",`n  `"environmentId`": `"`",`n  `"copilotUrl`": `"`"`n}`n")
+}
 # Sets up what an install from before 1.13.2 looks like: Copilot Studio connected, no remembered answer about Gestalt.
 $ForgetGestaltAnswer = {
   param($Sandbox, $AppDir)
@@ -247,6 +253,18 @@ $PicksUpWhereItStopped = @('picks up where it stopped')
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
       @{ Entry = 'package'; PowerShell = 'blocked'; Before = $ForgetGestaltAnswer; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+  }
+  'update-keeps-gestalt-settings' = @{
+    Description = 'fresh-ps, the organization writes its Gestalt into gestalt.config.json, then the Update Mordecai icon (a newer release whose own file names no agent): the copy keeps its settings.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Gestalt = 'remembered'; Check = 'update' })
+  }
+  'update-keeps-gestalt-settings-node' = @{
+    Description = 'update-keeps-gestalt-settings where PowerShell is blocked (Get-Mordecai.cmd).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Gestalt = 'remembered'; Check = 'update' })
   }
   'uninstall-gestalt' = @{
     Description = 'gestalt-added-ps, then the Uninstall Mordecai icon: the remembered Gestalt answer goes with the rest of the setup folder.'

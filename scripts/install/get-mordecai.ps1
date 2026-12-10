@@ -3,7 +3,7 @@
 # replaces such an icon with one that runs Get-Mordecai.cmd. Get-Mordecai.cmd never starts this script,
 # because Defender blocks the PowerShell command line that downloads and runs it (tests/lint/installer.mjs).
 # First run: puts Mordecai in a Mordecai folder in your user folder. Later runs: update that folder,
-# keeping what makes the app yours (ms.config.json, generated, the Git history), then publish.
+# keeping what makes the app yours (ms.config.json, gestalt.config.json, generated, the Git history), then publish.
 # Which Mordecai: the newest release, tagged v<version> (such as v1.8.0). Before the first release
 # exists, or when GitHub doesn't answer, the branch the installer recorded (main). MORDECAI_BRANCH set
 # by hand (for testing) always downloads that branch.
@@ -65,7 +65,7 @@ try {
     Move-Item -Path $src -Destination $Dest
   } else {
     Write-Host "Updating your Mordecai in $Dest"
-    & robocopy $src $Dest /E /NFL /NDL /NJH /NJS /NP /XD .git generated node_modules dist /XF ms.config.json | Out-Null
+    & robocopy $src $Dest /E /NFL /NDL /NJH /NJS /NP /XD .git generated node_modules dist /XF ms.config.json gestalt.config.json | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "Couldn't copy the new version into $Dest." }
   }
 } catch {

@@ -605,8 +605,9 @@ function Test-Install {
     [switch]$Update, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
     # What the run did about Copilot Studio: none (not asked for: never tried, not in ms.config.json), added (asked for and
     # connected), failed (asked for, the add failed, the install still finished), kept (a connection the copy already had stays
-    # while this run didn't ask for it: no add, no remove).
-    [ValidateSet('none', 'added', 'failed', 'kept')][string]$Gestalt = 'none')
+    # while this run didn't ask for it: no add, no remove), remembered (asked for by the remembered answer, and the connection is
+    # already there: nothing added, the answer stays yes).
+    [ValidateSet('none', 'added', 'failed', 'kept', 'remembered')][string]$Gestalt = 'none')
   $f = [Collections.Generic.List[string]]::new()
   $verbs = @($Calls | ForEach-Object { Get-MsVerb $_ })
   $status = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'auth status' })
@@ -636,7 +637,7 @@ function Test-Install {
     'none' { if ($gestaltCalls.Count) { $f.Add("Microsoft Copilot Studio was added without being asked for (MORDECAI_GESTALT, or the 'gestalt' setting)") } }
     'added' { if (-not ($gestaltCalls | Where-Object { $_.exit -eq 0 })) { $f.Add('Microsoft Copilot Studio was asked for, but never connected') } }
     'failed' { if (-not ($gestaltCalls | Where-Object { $_.exit -ne 0 })) { $f.Add('Microsoft Copilot Studio was asked for, but the add never failed (the scenario needs FAKE_MS_FAIL=data-source:microsoftcopilotstudio)') } }
-    'kept' { if ($gestaltCalls.Count) { $f.Add('a Copilot Studio connection the copy already had was added again') } }
+    { $_ -in 'kept', 'remembered' } { if ($gestaltCalls.Count) { $f.Add('a Copilot Studio connection the copy already had was added again') } }
   }
   if (-not ($deploys | Where-Object { $_.exit -eq 0 })) { $f.Add("'ms app deploy' never succeeded") }
   elseif (-not ($deploys | Where-Object { $_.exit -eq 0 -and $_.pushed })) { $f.Add("the commit deployed was never pushed to the app's git remote") }
@@ -659,12 +660,12 @@ function Test-Install {
     $notIn = @($script:Connectors | Where-Object { $text -notmatch ('"(shared_)?' + $_ + '"') })
     if ($notIn.Count) { $f.Add("ms.config.json lacks connectors: $($notIn -join ', ')") }
     $hasGestalt = $text -match ('"(shared_)?' + $script:GestaltConnector + '"')
-    if ($Gestalt -in 'added', 'kept' -and -not $hasGestalt) { $f.Add('ms.config.json lacks Microsoft Copilot Studio') }
+    if ($Gestalt -in 'added', 'kept', 'remembered' -and -not $hasGestalt) { $f.Add('ms.config.json lacks Microsoft Copilot Studio') }
     if ($Gestalt -in 'none', 'failed' -and $hasGestalt) { $f.Add('ms.config.json holds Microsoft Copilot Studio, which this run did not connect') }
   }
 
   # The remembered answer: yes only when this run asked for Gestalt (the next update asks again), else no.
-  $want = [ordered]@{ 'app-dir' = $AppDir; 'repo' = 'parthalon025/mordecai'; 'branch' = 'main'; 'installed-version' = $Version; 'gestalt' = $(if ($Gestalt -in 'added', 'failed') { 'yes' } else { 'no' }) }
+  $want = [ordered]@{ 'app-dir' = $AppDir; 'repo' = 'parthalon025/mordecai'; 'branch' = 'main'; 'installed-version' = $Version; 'gestalt' = $(if ($Gestalt -in 'added', 'failed', 'remembered') { 'yes' } else { 'no' }) }
   foreach ($k in $want.Keys) {
     $v = Read-Setting $Sandbox $k
     if ($null -eq $v) { $f.Add("setup folder has no '$k'") }
