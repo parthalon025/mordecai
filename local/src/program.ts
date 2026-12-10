@@ -9,7 +9,7 @@ import path from "node:path";
 import type { Config } from "./config.ts";
 import { createControlGate, type ControlRequest, type ControlRoute } from "./control.ts";
 import type { GraphPort } from "./graph.ts";
-import { BASE_HEADERS, createHttpServer, decide, normalize, readBody, type RouteName } from "./http.ts";
+import { BASE_HEADERS, createHttpServer, decide, normalize, readBody, type PageRoute } from "./http.ts";
 import type { Log } from "./log.ts";
 import { accountChanged, dispatch } from "./ops/index.ts";
 import { ok, type AnyCallTable, type OpContext } from "./ops/handler.ts";
@@ -23,7 +23,11 @@ export interface ProgramDeps {
   tokens: TokenProvider;
   graph: GraphPort;
   log: Log;
-  /** The typed call table the operation endpoint answers beside the connector names; the release entry leaves it out (ops/index.ts CALLS). */
+  /**
+   * The test entry only, and only until the Files area binds CALLS (ops/index.ts) to the wire Module's list: a typed
+   * call table in its place, so the HTTP and page-transport suites can drive typed calls through the endpoint while
+   * CALLS is empty. The release entry leaves it out; it goes once CALLS holds real calls.
+   */
   calls?: AnyCallTable;
   /** The local build (local/dist): index.html and assets/. */
   distDir: string;
@@ -149,7 +153,7 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
     }
   }
 
-  async function handle(route: Exclude<RouteName, "control">, cap: number, req: IncomingMessage, res: ServerResponse, urlPath: string) {
+  async function handle(route: PageRoute, cap: number, req: IncomingMessage, res: ServerResponse, urlPath: string) {
     if (route === "op" || route === "signIn" || route === "console") {
       const body = await readBody(req, cap);
       if (body === null) return plain(res, 413, true);

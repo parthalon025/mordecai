@@ -1,9 +1,9 @@
 // The documents the program serves and the text they show (docs/specs/local-route.md, sections 4.3-4.5): the shell
 // rewrite (exactly one entry script under /mordecai/assets/), the exact CSP, boot.js's constants equal to the wire
 // contract, every sentence of 4.5, and no Skin's own word and no "team" in any of them. Then boot.js itself, running
-// in a window (happy-dom) against a real program: once the app runs, a stopped program or an ended session turns
-// the window into the screen that says so, and the window never reloads or navigates on its own (threat 18).
-import crypto from "node:crypto";
+// in a window (happy-dom) against a real program: once the app runs, a stopped program, an ended session or another
+// work account turns the window into the screen that says so, and the window never reloads or navigates on its own
+// (threat 18).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,8 +14,8 @@ import { BOOT_SCRIPT, CSP, launchDocument, noSessionDocument, rewriteShell, Shel
 import * as WIRE from "../../local/src/wire.ts";
 import { skinWordFinder } from "../wording/game-words.mjs";
 import { createFakeTokens } from "../local/fake-tokens.ts";
-import { answerIsProven, controlRequestHeaders } from "../../local/src/control.ts";
-import { openSession, pageFetch, raw } from "../local/session.ts";
+import { CONTROL_KEY_BYTES, CONTROL_ROUTES } from "../../local/src/control.ts";
+import { controlAsLauncher, openSession, pageFetch, raw } from "../local/session.ts";
 import { sampleDist, startTestServer } from "../local/start-test-server.ts";
 
 let fails = 0, checks = 0;
@@ -66,7 +66,7 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
       config: { tenant: "organizations", cloud: "global", port: 0, fullProfiles: false },
       tokens: createFakeTokens(), graph: { request: async () => ({ status: 500, headers: {} }) },
       log: { write: (e) => written.push(e.event) }, distDir: dir, pagesDir: path.join(REPO, "local/pages"),
-      now: () => Date.now(), randomBytes: (n) => new Uint8Array(n), control: { key: new Uint8Array(32), pid: 1, onStopped: () => {} },
+      now: () => Date.now(), randomBytes: (n) => new Uint8Array(n), control: { key: new Uint8Array(CONTROL_KEY_BYTES), pid: 1, onStopped: () => {} },
     });
   } catch (e) { startError = e; }
   ok(startError instanceof ShellError && written.includes("builtAppNotRecognised"), "with no built app the program refuses to start and logs why");
@@ -124,7 +124,7 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
 {
   process.env.MORDECAI_LOCAL_TEST = "1";
   const dist = sampleDist();
-  const KEY = new Uint8Array(32).fill(21);
+  const KEY = new Uint8Array(CONTROL_KEY_BYTES).fill(21);
   // happy-dom is loaded from the repo at run time: its own dependencies cannot be bundled into a suite.
   const { Window } = (await import(pathToFileURL(path.join(REPO, "node_modules/happy-dom/lib/index.js")).href)) as typeof import("happy-dom");
   const until = async (done: () => boolean, ms = 3000) => {
@@ -141,12 +141,10 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     }
     return false;
   };
-  /** A proven control request, as the launcher sends it; true when the answer is proven. */
+  /** A proven control request, as the launcher sends it; true when it is answered and the answer is proven. */
   const control = async (port: number, route: { method: string; path: string }) => {
-    const nonce = crypto.randomBytes(16);
-    const time = Date.now();
-    const res = await raw(port, { method: route.method, path: route.path, headers: controlRequestHeaders(KEY, { ...route, port, time, nonce }) });
-    return res.status === 200 && answerIsProven(KEY, { ...route, port, time, nonce: nonce.toString("base64url") }, res.headers, process.pid);
+    const answer = await controlAsLauncher(port, KEY, route, process.pid);
+    return answer.status === 200 && answer.proven;
   };
   let opened = 0;
   /** A window that boot.js has started on the app: the app's root, its timers and every move it made. */
@@ -185,7 +183,7 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     ok(w.win.sessionStorage.getItem(WIRE.ACCOUNT_STORAGE_KEY) !== null, "and it keeps the account counter its calls carry");
     await w.beats[0]!();
     ok(w.shown().title === null && !w.root.hidden, "a heartbeat while the program runs changes nothing");
-    ok(await control(port, { method: "POST", path: "/mordecai/control/stop" }), "the launcher's proven stop is answered");
+    ok(await control(port, CONTROL_ROUTES.stop), "the launcher's proven stop is answered");
     ok(await gone(port), "the program has stopped");
     await w.beats[0]!();
     ok(await until(() => w.shown().title !== null), "the next heartbeat brings up a status screen");
@@ -203,12 +201,35 @@ ok(!/unsafe-eval/.test(CSP) && !/script-src[^;]*unsafe-inline/.test(CSP), "no ev
     const port = server.program.port;
     const w = await openAppWindow(port, await openSession(port, server.program.issueLaunchCode()));
     ok(w.started && w.shown().title === null, "a second window, started on the app");
-    ok(await control(port, { method: "POST", path: "/mordecai/control/sign-out" }) && !tokens.signedIn, "the launcher's proven sign-out is answered");
+    ok(await control(port, CONTROL_ROUTES.signOut) && !tokens.signedIn, "the launcher's proven sign-out is answered");
     w.win.dispatchEvent(new w.win.Event("focus"));
     ok(await until(() => w.shown().title !== null), "the window, looked at again, brings up a status screen at once");
     ok(w.shown().title === "Open Mordecai from its icon", `it says to open Mordecai from its icon ("${w.shown().title}")`);
     ok(w.root.hidden === true && w.moves.length === 0, "the app is set aside, and nothing reloads or navigates");
     ok(w.win.sessionStorage.length === 0, `the window forgets its ended session and its account counter (${w.win.sessionStorage.length} kept)`);
+    await w.win.happyDOM.close();
+    await server.program.stop();
+  }
+
+  // Another work account signs in: the program still runs and still knows this window, but the window holds the first
+  // account's data. It says so at its next heartbeat, before the Manager makes a call the fence would refuse (spec #94,
+  // story 20).
+  {
+    const tokens = createFakeTokens();
+    const server = await startTestServer({ repo: REPO, distDir: dist, tokens, control: { key: KEY } });
+    const port = server.program.port;
+    const w = await openAppWindow(port, await openSession(port, server.program.issueLaunchCode()));
+    const startedOn = w.win.sessionStorage.getItem(WIRE.ACCOUNT_STORAGE_KEY);
+    ok(w.started && w.shown().title === null && startedOn === "0", `a third window, started on the app with account counter 0 (${startedOn})`);
+    tokens.signInAs(tokens.account);
+    await w.beats[0]!();
+    ok(w.shown().title === null && !w.root.hidden, "the same account signing in again changes nothing at the heartbeat");
+    tokens.signInAs("avery");
+    await w.beats[0]!();
+    ok(await until(() => w.shown().title !== null), "after another account signs in, the next heartbeat brings up a status screen");
+    ok(w.shown().title === "Open Mordecai from its icon", `it says to open Mordecai from its icon ("${w.shown().title}")`);
+    ok(w.root.hidden === true && w.moves.length === 0, "the app is set aside, and nothing reloads or navigates");
+    ok(w.cleared.includes(1) && w.win.sessionStorage.length === 0, `the heartbeat stops and the window forgets its session and its account counter (${w.win.sessionStorage.length} kept)`);
     await w.win.happyDOM.close();
     await server.program.stop();
   }

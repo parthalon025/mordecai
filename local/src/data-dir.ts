@@ -6,14 +6,19 @@
 
 import path from "node:path";
 
-/** The one sentence a failed check, a failed tool or unreadable output ends the program with (exit code 4). */
-export const FOLDER_OPEN_SENTENCE = "Mordecai's settings folder can be opened by other people on this computer. Ask IT to reinstall Mordecai for your account.";
+/**
+ * The one sentence a failed check, a failed tool or unreadable output ends the program with (exit code 4). It says what
+ * is true in every one of those cases: the program could not confirm the folder is the person's alone.
+ */
+export const FOLDER_OPEN_SENTENCE = "Mordecai couldn't confirm that only you can open its settings folder on this computer. Ask IT to reinstall Mordecai for your account.";
 export const FOLDER_PLACE_SENTENCE = "Mordecai couldn't find a place for its settings on this computer. Ask IT to reinstall Mordecai for your account.";
 export const FOLDER_UNSUPPORTED_SENTENCE = "Mordecai on this computer works on Windows and macOS only.";
 export const DATA_DIR_EXIT = 4;
 
 /** A person's own SID: a domain or local account (S-1-5-21-…) or an Entra-only account (S-1-12-1-…). */
 const PERSON_SID = /^S-1-(?:5-21|12-1)-\d+(?:-\d+)+$/;
+/** The folder's mode: the person reads, writes and opens it, nobody else anything. On Windows Node ignores it, and the saved permissions do that work. */
+const FOLDER_MODE = 0o700;
 const SYSTEM_SID = "S-1-5-18";
 const ADMINISTRATORS_SID = "S-1-5-32-544";
 /** The short names SDDL gives the two accounts besides the person that may open the folder. */
@@ -70,9 +75,9 @@ export interface FolderStat {
   mode: number;
 }
 
-/** macOS: a real folder (never a symlink), owned by the person, with no access for group or others (mode 0700). */
+/** macOS: a real folder (never a symlink), owned by the person, with no permission bit beyond FOLDER_MODE (0700). */
 export function macFolderOk(st: FolderStat, uid: number): boolean {
-  return st.isDirectory && !st.isSymbolicLink && st.uid === uid && (st.mode & 0o077) === 0;
+  return st.isDirectory && !st.isSymbolicLink && st.uid === uid && (st.mode & 0o777 & ~FOLDER_MODE) === 0;
 }
 
 export interface ToolResult {
@@ -139,8 +144,8 @@ export async function prepareDataDir(ports: DataDirPorts): Promise<DataDirResult
 function prepareMac(ports: DataDirPorts, dir: string): DataDirResult {
   if (ports.uid === null) return fail(FOLDER_OPEN_SENTENCE);
   if (!ports.fs.lstat(dir)) {
-    ports.fs.mkdir(dir, 0o700);
-    ports.fs.chmod(dir, 0o700);
+    ports.fs.mkdir(dir, FOLDER_MODE);
+    ports.fs.chmod(dir, FOLDER_MODE);
   }
   const st = ports.fs.lstat(dir);
   return st && macFolderOk(st, ports.uid) ? { ok: true, dir } : fail(FOLDER_OPEN_SENTENCE);
@@ -150,7 +155,7 @@ async function prepareWindows(ports: DataDirPorts, dir: string): Promise<DataDir
   let st = ports.fs.lstat(dir);
   const fresh = st === null;
   if (fresh) {
-    ports.fs.mkdir(dir, 0o700);
+    ports.fs.mkdir(dir, FOLDER_MODE);
     st = ports.fs.lstat(dir);
   }
   // A link (a junction or symlink) in the folder's place is not the folder.

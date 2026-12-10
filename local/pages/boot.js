@@ -5,10 +5,10 @@
 // 2. No secret, or the program no longer knows it: "Open Mordecai from its icon".
 // 3. Ask the program for the sign-in state and show the screen it calls for.
 // 4. Signed in: keep the account counter, start the heartbeat and import the app's entry script.
-// 5. Then, at each heartbeat and whenever the window is looked at again: a program that has stopped, or that no longer
-//    knows this window (after a sign-out), turns the window into the screen that says so. The app is set aside, never
-//    reloaded: the window never navigates on its own, so whatever answers on the port number later cannot put a page
-//    into it (docs/specs/local-route.md, threat 18).
+// 5. Then, at each heartbeat and whenever the window is looked at again: a program that has stopped, that no longer
+//    knows this window (after a sign-out), or whose account counter moved on (another work account signed in) turns the
+//    window into the screen that says so. The app is set aside, never reloaded: the window never navigates on its own,
+//    so whatever answers on the port number later cannot put a page into it (docs/specs/local-route.md, threat 18).
 
 const BASE = "/mordecai/";
 const SESSION_PATH = "/mordecai/api/session";
@@ -95,11 +95,16 @@ function endWindow(text) {
   for (const el of document.body.children) if (!el.classList.contains("mordecai-status")) el.hidden = true;
 }
 
-/** The heartbeat, and a look when the window comes back into view: is the program still there, and does it still know this window? */
+/**
+ * The heartbeat, and a look when the window comes back into view: is the program still there, does it still know this
+ * window, and is the work account the one the window started with? After another account signs in, the window holds the
+ * first account's data, and the account fence would refuse its next call.
+ */
 async function check() {
   const state = await readState();
   if (state === null) endWindow(TEXT.stopped);
   else if (state === "ended") endWindow(TEXT.noSession);
+  else if (String(state.account) !== sessionStorage.getItem(ACCOUNT_STORAGE_KEY)) endWindow(TEXT.noSession);
 }
 
 function start(state) {
