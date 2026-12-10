@@ -25,6 +25,7 @@ import { GuildsProvider } from "@/components/strengths/guilds-provider";
 import { CompanyGate } from "@/components/strengths/company-setup";
 import { cn } from "@/lib/utils";
 import { useRulebookSync } from "@/hooks/use-rulebook-sync";
+import { useMatchOnRead } from "@/hooks/use-match-on-read";
 import { newPagePaths } from "@/lib/versions";
 import { PresentingBanner, PresentingToggle } from "@/components/strengths/private";
 import { FocusModeLayer, FocusModeToggle, useFocusModeScope } from "@/components/strengths/focus-mode";
@@ -35,6 +36,7 @@ import { productName, word } from "@/lib/skin";
 
 function Shell() {
   useRulebookSync();
+  useMatchOnRead();
   const { pathname } = useLocation();
   const refresh = useRefreshTeamData();
   const fetching = useIsFetching() > 0;

@@ -8,7 +8,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { DomainDot } from "@/components/strengths/primitives";
 import { AddProfileButton } from "@/components/strengths/profile-dialog";
 import { EmailButton } from "@/components/strengths/share-actions";
-import { useMe, useMyProfile } from "@/hooks/use-directory";
+import { useCrawlerPerson, useMe, useMyProfile } from "@/hooks/use-directory";
 import { useNotes } from "@/hooks/use-team-data";
 import { notesFor, openFollowUps } from "@/lib/manager-notes";
 import { READINESS, expectationsFrame, leadColumns, mccForPerson } from "@/lib/leadership";
@@ -24,7 +24,7 @@ import { STATUS_LABEL, formatDate, isOverdue, todayIso, type DevelopmentPlan, ch
 import { prepEmailHtml, type PrepSection } from "@/lib/email";
 import type { PersonInsights } from "@/lib/insights-store";
 import { firstSentence } from "@/lib/report-sections";
-import { DOMAINS, DOMAIN_STYLE, domainCounts, firstName, type Person, type Roster } from "@/lib/roster";
+import { DOMAINS, DOMAIN_STYLE, domainCounts, entraOf, firstName, type Person, type Roster } from "@/lib/roster";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/components/strengths/disclosure";
@@ -32,6 +32,16 @@ import { isNatural } from "@/lib/ranks";
 import { fill } from "@/lib/skin";
 
 /* ---------- Their report (personal text from an All 34 import) ---------- */
+
+/** "Import report": a linked Crawler is already picked; one not linked yet opens with their name searched in Entra ID, so picking them links them. */
+function ImportReportButton({ person }: { person: Person }) {
+  const dir = useCrawlerPerson(person);
+  return entraOf(person) && dir ? (
+    <AddProfileButton startPick={dir} label="Import report" size="sm" />
+  ) : (
+    <AddProfileButton startSearch={person.name} label="Import report" size="sm" />
+  );
+}
 
 export function ReportInsights({ person, insights }: { person: Person; insights: PersonInsights | undefined }) {
   const first = firstName(person.name);
@@ -52,7 +62,7 @@ export function ReportInsights({ person, insights }: { person: Person; insights:
           <p className="min-w-0 flex-1 text-sm">
             Import {first}'s All 34 report to see what Gallup wrote about each of their top themes, personalized to them.
           </p>
-          <AddProfileButton defaultName={person.name} label="Import report" size="sm" />
+          <ImportReportButton person={person} />
         </div>
       ) : (
         <Accordion type="multiple" className="px-4">
@@ -159,7 +169,7 @@ export function ManagerLens({ person, roster }: { person: Person; roster: Roster
       ) : !mine ? (
         <div className="space-y-3 text-sm" data-pdf-exclude>
           <p>Add your own CliftonStrengths profile to see how to flex for {first}.</p>
-          <AddProfileButton defaultName={me.data.displayName} label="Add my profile" size="sm" />
+          <AddProfileButton startPick={me.data} label="Add my profile" size="sm" />
         </div>
       ) : mine.name === person.name ? (
         <p className="text-sm">{fill("This is your profile. Open {crawler:a} to see how you work together.")}</p>

@@ -1,73 +1,73 @@
-import { namesMatch } from "@/lib/names";
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Bot, ClipboardCopy, FileText, FileUp, ListOrdered, UserPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/copy-button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { todayIso } from "@/lib/development";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Avatar, DomainBadge, RankChip } from "@/components/strengths/primitives";
+import { DomainBadge, RankChip } from "@/components/strengths/primitives";
+import { EntraPicker } from "@/components/strengths/entra-picker";
 import { useRoster, useRosterChanges, useSaveInsights } from "@/hooks/use-team-data";
 import { useGuildChanges, useScope } from "@/hooks/use-guilds";
-import { searchPeople } from "@/lib/directory";
+import { searchPeople, type DirectoryPerson } from "@/lib/directory";
 import { replaceToken } from "@/lib/theme-parse";
-import { ingest } from "@/lib/ingest";
+import { ingest, type IngestResult } from "@/lib/ingest";
 import { useAppStore } from "@/lib/store";
 import { RankFixer } from "@/components/strengths/rank-fixer";
 import {
   imageAsk,
   afterImport,
+  afterImportMatch,
   cancelSlots,
+  changePick,
   crawlerSave,
-  directoryLookupFor,
   emptyDraft,
   enterByHand,
-  footerMatch,
-  footerSearchTerm,
   importDetails,
+  importMatch,
+  importSearch,
   intakeView,
-  nameFromDirectory,
   pasteInstead,
+  pickPerson,
   placeTheRest,
   removeReport,
   saveError,
   startImport,
+  typeSearch,
+  type ImportMatch,
   type IntakeDraft,
 } from "@/lib/crawler-intake";
 import { fill } from "@/lib/skin";
 
-function useDebounced(value: string, ms: number) {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return v;
-}
+/** How many people an import's first-word search reads, to find the report's name among them. */
+const IMPORT_SEARCH_RESULTS = 25;
 
-async function directoryMatch(footerName: string): Promise<string> {
-  const first = footerSearchTerm(footerName);
-  if (!first) return "";
+/** The report's name matched in Entra ID; never fails the import (an unreachable directory is a match outcome). */
+async function matchReport(r: IngestResult): Promise<{ name: string; match: ImportMatch } | null> {
+  const s = importSearch(r);
+  if (!s) return null;
   try {
-    return footerMatch(footerName, await searchPeople(first, 25));
+    return { name: s.name, match: importMatch(s.name, await searchPeople(s.term, IMPORT_SEARCH_RESULTS)) };
   } catch {
-    return "";
+    return { name: s.name, match: { kind: "unreachable" } };
   }
 }
 
 export function ProfileForm({
-  defaultName,
+  startPick,
+  startSearch,
   onDone,
   stay = false,
   submitLabel,
 }: {
-  defaultName: string;
+  /** The person already known (the walkthrough, a missing row, "Add my profile", a linked Crawler's import): opens picked. */
+  startPick?: DirectoryPerson;
+  /** An unlinked Crawler's import: opens with their name searched in Entra ID. */
+  startSearch?: string;
   onDone: () => void;
   /** Stay on the current screen after saving (used inside the walkthrough). */
   stay?: boolean;
@@ -77,8 +77,8 @@ export function ProfileForm({
   const roster = useRoster();
   const { upsert } = useRosterChanges();
   const saveInsights = useSaveInsights();
-  const [draft, setDraft] = useState<IntakeDraft>(() => emptyDraft(defaultName));
-  const { name, text, report, issue, slots, consent } = draft;
+  const [draft, setDraft] = useState<IntakeDraft>(() => emptyDraft({ pick: startPick, search: startSearch }));
+  const { text, report, issue, slots, consent } = draft;
   const set = (patch: Partial<IntakeDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
@@ -93,29 +93,18 @@ export function ProfileForm({
     setReading(true);
     try {
       const r = await ingest({ kind: "pdf", fileName: file.name, mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) });
-      setDraft((d) => afterImport(d, r, name));
-      const footer = directoryLookupFor(r, name);
-      if (footer) {
-        const found = await directoryMatch(footer);
-        if (found) setDraft((d) => ({ ...d, name: nameFromDirectory(d.name, r, found) }));
-      }
+      setDraft((d) => afterImport(d, r));
+      const found = await matchReport(r);
+      if (found) setDraft((d) => afterImportMatch(d, found.name, found.match));
     } finally {
       setReading(false);
     }
   }
-  const term = useDebounced(name.trim(), 300);
-  const matches = useQuery({
-    queryKey: ["dir", "search", term.toLowerCase()],
-    queryFn: () => searchPeople(term),
-    enabled: term.length >= 3,
-    staleTime: 10 * 60 * 1000,
-  });
   const { guild } = useScope();
   const guildChanges = useGuildChanges();
-  const exactPick = matches.data?.some((m) => namesMatch(m.displayName, name));
   const ctx = { people: roster.data?.people ?? [], guild, busy: upsert.isPending || reading };
   const view = intakeView(draft, ctx);
-  const { pasted, themes, dominant, typed, existing, canSave } = view;
+  const { pasted, themes, dominant, typed, canSave } = view;
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -138,30 +127,26 @@ export function ProfileForm({
   }
 
   return (
-    <form onSubmit={onSubmit} className="space-y-4">
+    <form onSubmit={onSubmit} className="min-w-0 space-y-4">
       <div className="space-y-1.5">
-        <Label htmlFor="profile-name">Name</Label>
-        <Input id="profile-name" value={name} onChange={(e) => set({ name: e.target.value })} autoComplete="off" placeholder="Start typing to search Entra ID" />
-        {term.length >= 3 && !exactPick && (matches.data?.length ?? 0) > 0 && (
-          <ul className="mt-1 space-y-1" aria-label="Matches in Entra ID">
-            {matches.data!.map((m) => (
-              <li key={m.id}>
-                <button
-                  type="button"
-                  onClick={() => set({ name: m.displayName })}
-                  className="flex w-full items-center gap-3 rounded-md border bg-card px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  <Avatar name={m.displayName} size="sm" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{m.displayName}</span>
-                    {m.jobTitle && <span className="block truncate text-xs text-muted-foreground">{m.jobTitle}</span>}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+        <EntraPicker
+          search={draft.search}
+          pick={draft.pick}
+          onSearch={(t) => setDraft((d) => typeSearch(d, t))}
+          onPick={(p) => setDraft((d) => pickPerson(d, p))}
+          onChange={() => setDraft(changePick)}
+        />
+        {draft.importNote && (
+          <p role="status" className="rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-sm">
+            {draft.importNote}
+          </p>
         )}
-        {existing && <p className="text-xs font-medium">This replaces {existing}'s current profile.</p>}
+        {view.existingLine && <p className="text-xs font-medium">{view.existingLine}</p>}
+        {view.refusal && (
+          <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-sm">
+            {view.refusal}
+          </p>
+        )}
       </div>
       <div className="space-y-2">
         <span className="text-sm font-medium" id="report-label">
@@ -340,13 +325,16 @@ export function ProfileForm({
 
 /** Add (or update) a strengths profile in the roster file, like the agent's extract skill. */
 export function AddProfileButton({
-  defaultName = "",
+  startPick,
+  startSearch,
   label = fill("Add {crawler}"),
   variant = "outline",
   size,
   ariaLabel,
 }: {
-  defaultName?: string;
+  /** Opens picked (a known person) or with a search typed (an unlinked {crawler}'s name). */
+  startPick?: DirectoryPerson;
+  startSearch?: string;
   label?: string;
   variant?: "outline" | "default" | "ghost" | "secondary";
   size?: "sm" | "default";
@@ -375,7 +363,7 @@ export function AddProfileButton({
             <DialogTitle>{fill("Add {crawler:a}")}</DialogTitle>
             <DialogDescription>{fill("Saved to the {party} roster in your OneDrive")}</DialogDescription>
           </DialogHeader>
-          <ProfileForm key={session} defaultName={defaultName} onDone={() => setOpen(false)} />
+          <ProfileForm key={session} startPick={startPick} startSearch={startSearch} onDone={() => setOpen(false)} />
         </DialogContent>
       </Dialog>
     </>

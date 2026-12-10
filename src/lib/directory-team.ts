@@ -1,6 +1,6 @@
 import { namesMatch } from "@/lib/names";
 import type { DirectoryPerson, OrgMember, OrgTree, Resolution } from "@/lib/directory";
-import type { Person } from "@/lib/roster";
+import { entraOf, storedIdentity, type Person, type StoredIdentity } from "@/lib/roster";
 import { fill } from "@/lib/skin";
 
 // What the directory (Office 365 Users) lookups mean for the Party: whose
@@ -89,14 +89,66 @@ export function signOff(me: DirectoryPerson | undefined): string {
   return name ? `Thanks,\n${name}` : "Thanks,";
 }
 
-/** The manager's own Profile: by directory id when resolved, otherwise by display name. */
+/**
+ * The manager's own Profile: the Crawler holding their stored Entra ID first; otherwise, among Crawlers not linked to someone else, by
+ * directory id when resolved, else by display name.
+ */
 export function myProfile(people: Person[], me: DirectoryPerson | undefined, resolved: Map<string, Resolution | undefined>): Person | undefined {
   if (!me) return undefined;
-  return people.find((p) => {
+  return (
+    people.find((p) => entraOf(p)?.id === me.id) ??
+    people.find((p) => {
+      if (p.identity) return false;
+      const r = resolved.get(p.name);
+      if (r?.status === "found") return r.person.id === me.id;
+      return namesMatch(p.name, me.displayName);
+    })
+  );
+}
+
+/* ---------- Crawlers in Entra ID ---------- */
+
+/** Which lookup finds a Crawler: a linked one by their stored Entra ID (never by name), an unlinked one by name, one linked elsewhere none. */
+export function crawlerLookup(p: Person): { kind: "id"; id: string } | { kind: "name"; name: string } | null {
+  const entra = entraOf(p);
+  if (entra) return { kind: "id", id: entra.id };
+  return p.identity ? null : { kind: "name", name: p.name };
+}
+
+/**
+ * Who a Crawler is in Entra ID, from the lookup `crawlerLookup` names. A linked Crawler is the person the by-ID lookup returns; when it
+ * returns none (unknown ID, a failure, or no answer yet) their stored ID and address stand in, with their roster name and empty title
+ * fields. A name answer never counts for them. An unlinked Crawler is the name lookup's answer; one linked elsewhere is no one here.
+ */
+export function crawlerResolution(p: Person, byId: DirectoryPerson | null | undefined, byName: Resolution | undefined): Resolution | undefined {
+  const entra = entraOf(p);
+  if (entra) {
+    return { status: "found", person: byId ?? { id: entra.id, displayName: p.name, givenName: "", mail: entra.mail, jobTitle: "", department: "", office: "" } };
+  }
+  return p.identity ? { status: "not-found" } : byName;
+}
+
+/** A link the match on read stores: who the Crawler (by roster name) is in Entra ID. */
+export interface Link {
+  name: string;
+  identity: StoredIdentity;
+}
+
+/**
+ * The links to store for Crawlers saved before names came from Entra ID. A Crawler is linked only when they have no identity, their name
+ * lookup found exactly one person whose display name matches theirs (names module: case and spacing ignored, accents kept; never the lookup's
+ * single near-miss), and that person's Entra ID is held by no other Crawler and is the match of no other Crawler in this pass.
+ */
+export function matchesOnRead(people: Person[], resolved: Map<string, Resolution | undefined>): Link[] {
+  const held = new Set(people.flatMap((p) => entraOf(p)?.id ?? []));
+  const found = people.flatMap((p) => {
+    if (p.identity) return [];
     const r = resolved.get(p.name);
-    if (r?.status === "found") return r.person.id === me.id;
-    return namesMatch(p.name, me.displayName);
+    return r?.status === "found" && namesMatch(r.person.displayName, p.name) ? [{ name: p.name, person: r.person }] : [];
   });
+  const times = new Map<string, number>();
+  for (const f of found) times.set(f.person.id, (times.get(f.person.id) ?? 0) + 1);
+  return found.filter((f) => !held.has(f.person.id) && times.get(f.person.id) === 1).map((f) => ({ name: f.name, identity: storedIdentity(f.person) }));
 }
 
 /** [name, directory id] for each name found exactly once in the directory. */
@@ -135,8 +187,9 @@ export function votingGroup(s: {
   const byMail = new Map<string, string>();
   const mailByName = new Map<string, string>();
   for (const p of s.all) {
+    // The stored sign-in address first, then a lookup's.
     const r = s.resolved.get(p.name);
-    const mail = r?.status === "found" ? r.person.mail.toLowerCase() : "";
+    const mail = (entraOf(p)?.mail ?? (r?.status === "found" ? r.person.mail : "")).toLowerCase();
     if (mail) {
       byMail.set(mail, p.name);
       mailByName.set(p.name, mail);
@@ -155,7 +208,7 @@ export function votingGroup(s: {
       return n ? s.all.find((p) => p.name === n) : undefined;
     },
     manager: (s.me?.mail ?? "").toLowerCase(),
-    // Ready once every Crawler's sign-in address has been looked up (found or not).
-    ready: s.rosterLoaded && !!s.me && s.all.every((p) => s.resolved.get(p.name) !== undefined),
+    // Ready once every Crawler's sign-in address is stored or has been looked up (found or not).
+    ready: s.rosterLoaded && !!s.me && s.all.every((p) => !!entraOf(p) || s.resolved.get(p.name) !== undefined),
   };
 }

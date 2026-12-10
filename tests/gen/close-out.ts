@@ -2,7 +2,8 @@
 // leaver and nothing else, that a file that fails is named and holds the Profile back, and that running it again finishes the job.
 import { createMemoryDrive, setDriveAdapter, type MemoryDrive } from "@/lib/drive";
 import { partyWrites } from "@/lib/party-data";
-import { leftoversFailure, leftoversWords, planLeftovers, planRemoval, removalFailure, removalWords, runLeftovers, removalLines, runRemoval, type FileId } from "@/lib/close-out";
+import { leaversOf, leftoversFailure, leftoversWords, planLeftovers, planRemoval, removalFailure, removalWords, runLeftovers, removalLines, runRemoval, type FileId } from "@/lib/close-out";
+import type { Resolution } from "@/lib/directory";
 import { ROSTER_PATH, fetchRoster } from "@/lib/roster";
 import { NOTES_PATH, fetchNotes } from "@/lib/manager-notes";
 import { fetchInsights, saveInsights } from "@/lib/insights-store";
@@ -430,6 +431,55 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   runOnSkin(start);
   const left = leftoversWords();
   ok(left.done.title === "Leftovers cleared" && left.action === "Clear" && left.nothing === "Nothing to clear.", `the leftovers dialog: ${JSON.stringify(left)}`);
+}
+
+/* ---------- Who leaves: a linked Crawler's stored sign-in address, else only a lookup that finds exactly them ---------- */
+{
+  const OLA_MAIL = "ola@contoso.com";
+  const votes = (voter: string, ref: string) => ({ window: "w1", voter, picks: ["Analytical", "Input", "Learner"], want: null, most: null, least: null, ref, submitted: "2026-10-27T10:01:00Z", flags: { guest: false, manager: false, panel: false, duplicate: false, late: false, changed: false } });
+  const seedVotes = () => {
+    const d = createMemoryDrive();
+    setDriveAdapter(d);
+    d.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [{ id: "s1", roomKey: "r", room, group: { key: "", name: "Party", members: [] }, date: "2026-10-27", status: "closed", windows: [], loadouts: [votes(OLA_MAIL, "1"), votes("ola.norden@contoso.com", "2")], held: [], debrief: [], decisions: [], outcomes: [], overrides: { assign: {}, ignore: [] } }] }));
+    return d;
+  };
+  const dir = (id: string, displayName: string, mail: string) => ({ id, displayName, givenName: "", mail, jobTitle: "", department: "", office: "" });
+  let lookups = 0;
+  const lookingUp = (answer: () => Promise<Resolution>) => (name: string) => (lookups++, void name, answer());
+  const ola = { name: "Ola Nord", identity: { kind: "entra" as const, id: "u-ola", mail: OLA_MAIL } };
+
+  for (const [what, answer] of [
+    ["a lookup that would answer someone else", () => Promise.resolve<Resolution>({ status: "found", person: dir("u-x", "Ola Nord", "someone.else@contoso.com") })],
+    ["a lookup that fails (Entra ID unreachable)", () => Promise.reject(new Error("down"))],
+  ] as const) {
+    lookups = 0;
+    const who = await leaversOf(ola, lookingUp(answer));
+    ok(JSON.stringify(who) === JSON.stringify({ names: ["Ola Nord"], mails: [OLA_MAIL] }) && lookups === 0, `linked, with ${what}: the stored address, no lookup made (${JSON.stringify(who)}, ${lookups} lookups)`);
+  }
+  seedVotes();
+  const linkedWho = await leaversOf(ola, lookingUp(() => Promise.reject(new Error("down"))));
+  ok((await planRemoval(linkedWho)).counts.votes === 1, "their Boss Room votes are counted by the stored address");
+  await runRemoval(linkedWho);
+  ok(!JSON.stringify((await fetchSessions())[0]).includes(OLA_MAIL), "and their answers go");
+  ok(removalWords("Ola Nord", { mailKnown: linkedWho.mails.length > 0 }).notice === "", "Remove's words for a linked Crawler say everything goes, with no can't-be-found note");
+
+  // Not linked: a looked-up address only when the person found has exactly their name, the rule Clear leftovers uses.
+  const unlinked = { name: "Ola Nord" };
+  const exact = await leaversOf(unlinked, lookingUp(() => Promise.resolve<Resolution>({ status: "found", person: dir("u-ola", "ola  NORD", OLA_MAIL) })));
+  ok(exact.mails?.join() === OLA_MAIL, "not linked: an exact-name lookup's address is taken");
+  const nearMiss = await leaversOf(unlinked, lookingUp(() => Promise.resolve<Resolution>({ status: "found", person: dir("u-on", "Ola Norden", "ola.norden@contoso.com") })));
+  ok(nearMiss.mails?.length === 0 && nearMiss.names.join() === "Ola Nord", "not linked: a single near-miss result gives no address");
+  seedVotes();
+  ok((await planRemoval(nearMiss)).counts.votes === 0, "so the near-miss person's votes stay");
+  for (const [what, answer] of [
+    ["several people", () => Promise.resolve<Resolution>({ status: "ambiguous", candidates: 2 })],
+    ["no one", () => Promise.resolve<Resolution>({ status: "not-found" })],
+    ["a failed lookup", () => Promise.reject(new Error("down"))],
+  ] as const) {
+    ok((await leaversOf(unlinked, lookingUp(answer))).mails?.length === 0, `not linked, ${what}: names only`);
+  }
+  const elsewhere = await leaversOf({ name: "Ola Nord", identity: { kind: "elsewhere", source: "hr-system" } }, lookingUp(() => Promise.resolve<Resolution>({ status: "found", person: dir("u-ola", "Ola Nord", OLA_MAIL) })));
+  ok(elsewhere.mails?.length === 0, "linked elsewhere: never matched to an Entra ID address");
 }
 
 /* ---------- Leftovers: records naming people who are no longer on the roster, left by removals made before ADR 0013 ---------- */

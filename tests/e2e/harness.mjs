@@ -332,7 +332,7 @@ const NO_REPORTS = params.get("noReports") === "1";
 const ORG = params.get("org") === "1";
 const v1 = (u) => ({ Id: u.id, DisplayName: u.displayName, GivenName: u.givenName, Mail: u.mail, JobTitle: u.jobTitle, Department: u.department });
 // version counts state changes, so the harness waits for the next one instead of polling.
-const S = window.__e2e = { version: 0, calls: [], emails: [], agent: [], forwarded: [], fail: { roster: params.get("failRoster") === "1", forms: false }, put: (p, c) => { const f = put(p, c); S.version++; return f; }, files, spFiles, taylor: ${embed(TAYLOR)} };
+const S = window.__e2e = { version: 0, calls: [], emails: [], agent: [], forwarded: [], fail: { roster: params.get("failRoster") === "1", forms: false, directory: params.get("dirDown") === "1" }, put: (p, c) => { const f = put(p, c); S.version++; return f; }, files, spFiles, taylor: ${embed(TAYLOR)} };
 const json = (status, body, type) => ({ status, headers: { "content-type": type || "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
 function fileResponse(content) {
   if (VARIANT === "envelope") return json(200, { "$content-type": "application/octet-stream", "$content": enc(content) });
@@ -430,8 +430,12 @@ function handle(p) {
   }
   if (src === "office365users") {
     const idm = /\\/users\\/([^/?]+)/.exec(u.pathname); const uid = idm ? decodeURIComponent(idm[1]) : null;
+    // ?dirDown=1, or a spec setting window.__e2e.fail.directory, makes every directory lookup but the photo fail (Entra ID unreachable).
+    if (S.fail.directory && op !== "UserPhoto_V2") return json(503, { error: { message: "simulated directory outage" } });
     if (op === "MyProfile_V2") return json(200, ME);
-    if (op === "SearchUserV2") { const t = String(q.searchTerm || "").toLowerCase(); return json(200, { value: DIR.filter((x) => x.displayName.toLowerCase().includes(t)).map(v1) }); }
+    if (op === "SearchUserV2") { const t = String(q.searchTerm || "").toLowerCase(); return json(200, { value: DIR.filter((x) => x.displayName.toLowerCase().includes(t) || x.mail.includes(t)).map(v1) }); }
+    // A Crawler linked to Entra ID is looked up by their stored Entra ID; an ID the directory doesn't know is a 404.
+    if (op === "UserProfile_V2") { const x = [ME, ...DIR].find((d) => d.id === uid); return x ? json(200, x) : json(404, { error: { code: "Request_ResourceNotFound", message: "not found" } }); }
     if (op === "Manager_V2") return uid === "u-me" ? json(200, MGR) : json(404, { message: "not found" });
     if (op === "DirectReports_V2") {
       const team = DIR.filter((x) => TEAM_IDS.includes(x.id));
@@ -539,6 +543,12 @@ const PARTY_OVERVIEW = new RegExp(`^(${SKINS.map((s) => escape(s.words.party.one
 export async function partyReady(app, opts = {}) {
   await app.getByRole("heading", { name: PARTY_OVERVIEW }).waitFor({ timeout: LOAD_MS, ...opts });
   await app.getByRole("table", { name: /CliftonStrengths rank/ }).waitFor({ timeout: 15000 }).catch(() => {});
+}
+/** Picks a person in a dialog's Entra ID Name box: types `text`, clicks the result whose name starts with `name`, waits for the pick. */
+export async function pickInEntra(dlg, text, name) {
+  await dlg.getByLabel("Name", { exact: true }).fill(text);
+  await dlg.getByRole("option", { name: new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+  await dlg.getByTestId("entra-pick").waitFor();
 }
 export async function go(app, label) {
   await partyReady(app);
@@ -720,5 +730,5 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
   const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
   // errorsIn(step): the console errors the browser logged while that step ran, without the step-name prefix.
   const errorsIn = (name) => consoleErrors.filter((e) => e.startsWith(`[${name}] `)).map((e) => e.slice(name.length + 3));
-  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
+  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
 }

@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Avatar } from "@/components/strengths/primitives";
 import { AddProfileButton, ProfileForm } from "@/components/strengths/profile-dialog";
 import { EmailButton } from "@/components/strengths/share-actions";
-import { useDirectoryPeople, useDirectoryTeam, useMe, useMyProfile, useSignOff } from "@/hooks/use-directory";
+import { useCrawlerResolutions, useDirectoryTeam, useMe, useMyProfile, useSignOff } from "@/hooks/use-directory";
 import { useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
 import { STAGES, type TeamStage } from "@/lib/coaching";
 import { APP_VERSION } from "@/lib/versions";
@@ -19,6 +19,7 @@ import { todayIso } from "@/lib/development";
 import { inviteEmailHtml } from "@/lib/email";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { setupSentence } from "@/lib/crawler-intake";
 import { welcome } from "@/lib/handbook-content";
 import { fill, fromSkin, productName } from "@/lib/skin";
 import { useExtraLines } from "@/lib/fun";
@@ -94,7 +95,7 @@ function You({ onAdded }: { onAdded: () => void }) {
       <p className="text-sm">
         {fill("Start with yourself. Your profile powers the \"You and them\" view on every {crawler}, showing where you'll click and where you might clash.")}
       </p>
-      <ProfileForm defaultName={me.data.displayName} stay submitLabel="Add me" onDone={onAdded} />
+      <ProfileForm startPick={me.data} stay submitLabel="Add me" onDone={onAdded} />
     </div>
   );
 }
@@ -104,7 +105,7 @@ function You({ onAdded }: { onAdded: () => void }) {
 function YourParty() {
   const roster = useRoster();
   const { team, isPending, error, noTeam, me } = useDirectoryTeam();
-  const resolved = useDirectoryPeople((roster.data?.people ?? []).map((p) => p.name));
+  const resolved = useCrawlerResolutions(roster.data?.people ?? EMPTY_ROSTER.people);
   const signOff = useSignOff();
   const ids = new Set<string>();
   resolved.forEach((r) => {
@@ -123,9 +124,7 @@ function YourParty() {
       {isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : error || noTeam || members.length === 0 ? (
-        <p className="rounded-lg border bg-card p-3 text-sm">
-          {fill("No direct reports or {crawler:many} were found for you in Entra ID. Add people by name below.")}
-        </p>
+        <p className="rounded-lg border bg-card p-3 text-sm">{setupSentence({ error, found: members.length })}</p>
       ) : (
         <div className="rounded-lg border bg-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
@@ -167,7 +166,7 @@ function YourParty() {
                       {fill("In the {party}")}
                     </span>
                   ) : (
-                    <AddProfileButton defaultName={m.displayName} label="Add" size="sm" variant="ghost" ariaLabel={`Add ${m.displayName}`} />
+                    <AddProfileButton startPick={m} label="Add" size="sm" variant="ghost" ariaLabel={`Add ${m.displayName}`} />
                   )}
                 </li>
               );

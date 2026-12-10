@@ -144,5 +144,43 @@ for (let trial = 0; trial < 30; trial++)
   })), `lead them: with more than three Principles, their three strongest first (${JSON.stringify(principles)})`);
 }
 
+// The header's pick offer: only for a Crawler not linked to Entra ID, saying why, and in the Skin's words.
+{
+  const ama: Person = { name: "Ama Mensah", consentDate: "yes", dominantDomains: [], themes: [] };
+  const linked: Person = { ...ama, identity: { kind: "entra", id: "u-ama", mail: "ama@contoso.com" } };
+  const amaDir = { id: "u-ama", displayName: "Ama Mensah", givenName: "Ama", mail: "ama@contoso.com", jobTitle: "Designer", department: "", office: "" };
+  const party = (...people: Person[]) => roster(people, 0);
+  const until = bySkin({
+    dungeon: "Until you pick who this crawler is, their email isn't filled in and Remove can't find their Boss Room answers.",
+    plain: "Until you pick who this person is, their email isn't filled in and Remove can't find their work scenario answers.",
+  });
+  const several = C.sheetHeader(ama, party(ama), { status: "ambiguous", candidates: 3 }).pickOffer;
+  ok(several?.text === `3 people in Entra ID have this name. ${until}` && several.action === "Pick in Entra ID", `several: says how many, offers the pick (${JSON.stringify(several)})`);
+  const none = C.sheetHeader(ama, party(ama), { status: "not-found" }).pickOffer;
+  ok(none?.text === `No one in Entra ID has this name. ${until}` && none.action === "Pick in Entra ID", `none: says so, offers the pick (${JSON.stringify(none)})`);
+  const nearMiss = C.sheetHeader(ama, party(ama), { status: "found", person: { ...amaDir, displayName: "Ama Mensah-Owusu" } }).pickOffer;
+  ok(nearMiss?.text === `No one in Entra ID has this name. ${until}`, "a single near-miss is no one with this name: offered the pick");
+  const taken = C.sheetHeader(ama, party({ ...linked, name: "Ama M." }, ama), { status: "found", person: amaDir }).pickOffer;
+  ok(taken?.text.startsWith(bySkin({ dungeon: "The one person in Entra ID with this name is already another crawler in your party.", plain: "The one person in Entra ID with this name is already another person in your org." })) === true && taken.action === "Pick in Entra ID", `taken: says so (${JSON.stringify(taken)})`);
+  const down = C.sheetHeader(ama, party(ama), undefined, true).pickOffer;
+  ok(
+    down?.text === bySkin({
+      dungeon: "Couldn't reach Entra ID to find who this crawler is. Until they're linked, their email isn't filled in and Remove can't find their Boss Room answers.",
+      plain: "Couldn't reach Entra ID to find who this person is. Until they're linked, their email isn't filled in and Remove can't find their work scenario answers.",
+    }) && down.action === "",
+    `unreachable: says so, no action yet (${JSON.stringify(down)})`,
+  );
+  ok(C.sheetHeader(ama, party(ama), { status: "found", person: amaDir }).pickOffer === null, "one exact match: no offer (the match on read links them)");
+  ok(C.sheetHeader(linked, party(linked), { status: "found", person: amaDir }).pickOffer === null && C.sheetHeader(linked, party(linked), undefined, true).pickOffer === null, "a linked Crawler: no offer, even while Entra ID is unreachable");
+  const h = C.sheetHeader(linked, party(linked), { status: "found", person: amaDir });
+  ok(h.directoryLine === "Designer", `a linked Crawler's directory line (${h.directoryLine})`);
+  ok(C.sheetHeader(ama, party(ama), undefined).pickOffer === null, "not looked up yet: no offer");
+  scan([several, none, taken, down], "pick offer");
+
+  ok(C.pickRefusal("taken", "Ama Mensah") === bySkin({ dungeon: "Ama Mensah is already linked to another crawler in your party.", plain: "Ama Mensah is already linked to another person in your org." }), `the page's pick refuses someone linked to another Crawler (${C.pickRefusal("taken", "Ama Mensah")})`);
+  ok(C.pickRefusal("linked", "Ama Mensah") === "", "linked: nothing to say");
+  scan(["taken", "already-linked", "not-found"].map((r) => C.pickRefusal(r as "taken", "Ama Mensah")), "pick refusals");
+}
+
 console.log(`crawler sheets: ${views}`);
 done("crawler-sheet");

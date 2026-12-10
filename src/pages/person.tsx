@@ -40,9 +40,10 @@ import { campaignName, isCampaignQuest, pathById } from "@/lib/paths";
 import { notesFor } from "@/lib/manager-notes";
 import { insightsFor, type PersonInsights } from "@/lib/insights-store";
 import { THEME_COACHING } from "@/lib/coaching";
-import { useDirectoryResolution, useSignOff } from "@/hooks/use-directory";
+import { useCrawlerResolution, useSignOff } from "@/hooks/use-directory";
 import { useInsights, useNotes, useNotesChanges, usePlans, useSavePlan } from "@/hooks/use-team-data";
 import { RemoveCrawlerDialog } from "@/components/strengths/remove-crawler-dialog";
+import { PickInEntraDialog } from "@/components/strengths/pick-in-entra-dialog";
 import {
   PLAN_STATUSES,
   STATUS_LABEL,
@@ -671,15 +672,16 @@ function PersonView({ roster }: { roster: Roster }) {
   const insightsQuery = useInsights();
   const personInsights = insightsFor(insightsQuery.data, person.name);
   const first = firstName(person.name);
-  const resolution = useDirectoryResolution(person.name);
+  const resolution = useCrawlerResolution(person);
   const dirPerson = resolution.data?.status === "found" ? resolution.data.person : undefined;
   const signOff = useSignOff();
   const recipient = plan?.email || dirPerson?.mail || "";
   const [removing, setRemoving] = useState(false);
+  const [picking, setPicking] = useState(false);
   const notesQ = useNotes();
   const myPath = pathById(notesFor(notesQ.data, person.name).path?.id);
   const [includePath, setIncludePath] = useState(false);
-  const header = sheetHeader(person, roster, resolution.data);
+  const header = sheetHeader(person, roster, resolution.data, resolution.unreachable);
   const ask34 = askAll34Email(person, signOff);
   const summary = summaryEmail(person, signOff);
   return (
@@ -691,11 +693,17 @@ function PersonView({ roster }: { roster: Roster }) {
             <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{fill("{Crawler}")}</p>
             <h1 className="truncate text-2xl font-black tracking-wide">{person.name}</h1>
             {header.directoryLine && <p className="truncate text-sm text-muted-foreground">{header.directoryLine}</p>}
-            {header.resolutionNote && (
-              <p className="text-xs text-muted-foreground" data-pdf-exclude>
-                {header.resolutionNote}
-              </p>
+            {header.pickOffer && (
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-pdf-exclude data-testid="pick-offer">
+                <p className="min-w-0 flex-1 basis-60">{header.pickOffer.text}</p>
+                {header.pickOffer.action && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setPicking(true)}>
+                    {header.pickOffer.action}
+                  </Button>
+                )}
+              </div>
             )}
+            <PickInEntraDialog person={person} open={picking} onOpenChange={setPicking} />
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               {person.dominantDomains.map((d) => (
                 <DomainBadge key={d} domain={d} />

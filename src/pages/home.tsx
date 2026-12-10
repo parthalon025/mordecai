@@ -21,7 +21,7 @@ import { AddProfileButton } from "@/components/strengths/profile-dialog";
 import { ClearLeftoversButton } from "@/components/strengths/clear-leftovers-dialog";
 import { Avatar, DomainDot, OverdueBadge, StatusBadge } from "@/components/strengths/primitives";
 import { WithRoster } from "@/components/strengths/with-roster";
-import { useDirectoryPeople, useDirectoryTeam, useSignOff } from "@/hooks/use-directory";
+import { useCrawlerResolutions, useDirectoryTeam, useSignOff } from "@/hooks/use-directory";
 import { usePlans } from "@/hooks/use-team-data";
 import type { DirectoryPerson, OrgMember } from "@/lib/directory";
 import { useScope, useSharedGuilds, useTerms } from "@/hooks/use-guilds";
@@ -405,7 +405,7 @@ function MissingRow({ m }: { m: DirectoryPerson }) {
         {m.jobTitle && <span className="block truncate text-xs text-muted-foreground">{m.jobTitle}</span>}
       </span>
       <span data-pdf-exclude>
-        <AddProfileButton defaultName={m.displayName} label="Add" size="sm" variant="ghost" ariaLabel={`Add a profile for ${m.displayName}`} />
+        <AddProfileButton startPick={m} label="Add" size="sm" variant="ghost" ariaLabel={`Add a profile for ${m.displayName}`} />
       </span>
     </li>
   );
@@ -436,7 +436,7 @@ function Coverage({ people }: { people: Person[] }) {
   const { team, isPending, error, noTeam } = useDirectoryTeam();
   const { guild } = useScope();
   const { party } = useTerms();
-  const resolved = useDirectoryPeople(people.map((p) => p.name));
+  const resolved = useCrawlerResolutions(people);
   const signOff = useSignOff();
 
   const { guildLead, scope, members, covered, missing, pct, missingMail } = partyCoverage(people, team, guild, resolved.values());
@@ -519,7 +519,7 @@ function Coverage({ people }: { people: Person[] }) {
                     </span>
                     <span data-pdf-exclude>
                       <AddProfileButton
-                        defaultName={m.displayName}
+                        startPick={m}
                         label="Add"
                         size="sm"
                         variant="ghost"
@@ -544,7 +544,7 @@ function Coverage({ people }: { people: Person[] }) {
 
 function PartialProfiles({ people }: { people: Person[] }) {
   const partial = partialProfiles(people);
-  const resolved = useDirectoryPeople(partial.map((p) => p.name));
+  const resolved = useCrawlerResolutions(partial);
   const signOff = useSignOff();
   if (partial.length === 0) return null;
   const mail = partial
@@ -602,7 +602,7 @@ function TeamOverview({ people, pairings, roster }: { people: Person[]; pairings
   const { guild } = useScope();
   const plansQuery = usePlans();
   const plans = (plansQuery.data ?? []).filter((p) => people.some((x) => x.name === p.person));
-  const resolved = useDirectoryPeople(people.map((p) => p.name));
+  const resolved = useCrawlerResolutions(people);
   const signOff = useSignOff();
   const teamMail = partyMail(people, (n) => resolved.get(n), plans);
   const share = overviewEmail(people, guild, signOff);
