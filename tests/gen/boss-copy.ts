@@ -109,6 +109,8 @@ const v1133 = RELEASES.find((r) => r.version === "1.13.3")!;
 ok(RELEASES[RELEASES.indexOf(v1133) + 1] === v1132, `release 1.13.3 follows 1.13.2 (got ${RELEASES[RELEASES.indexOf(v1133) + 1]?.version})`);
 ok(v1133.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Gestalt is optional /handbook; Setup says what stopped it /handbook", `1.13.3 items (got ${v1133.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(/already has the connection keeps it/.test(v1133.items[0]!.text) && /unless your organization has its own Gestalt/.test(v1133.summary), "1.13.3 says who gets Copilot Studio and that an existing connection stays");
+ok(/put the agent in gestalt\.config\.json in the app folder and update again/.test(v1133.items[0]!.text), "1.13.3 tells a copy that pointed Ask Gestalt at its own agent by editing the app where to put it now");
+ok(/last connector/.test(v1133.summary) && /an app platform your IT hasn't turned on/.test(v1133.items[1]!.text), "1.13.3 names the connector, not the step, and no jargon");
 ok(/says what stopped it/.test(v1133.summary), "1.13.3's summary covers the stop messages as well as Gestalt");
 ok(
   /Couldn't save your copy/.test(v1133.items[1]!.text) && /what the tool said/.test(v1133.items[1]!.text) && /fixed list of versions/.test(v1133.items[1]!.text),

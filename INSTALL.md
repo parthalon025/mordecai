@@ -268,9 +268,13 @@ Give `--access edit` only to someone who will help you publish updates.
   Gestalt**, which says Gestalt isn't set up in your organization. Gestalt doesn't come with your
   copy; it only exists where an organization has built its own agent in Copilot Studio. If yours has:
   1. Allow the **Microsoft Copilot Studio** connector in your data policy. It isn't on Microsoft's
-     default allowed list, so IT has to add it.
+     default allowed list, so IT has to add it. The connector chats with a Gestalt built on the
+     standard harness. For a Gestalt built on the Microsoft Copilot harness, or kept in another
+     environment the connector can't reach, these steps give you a link to Gestalt in Microsoft 365
+     Copilot (the `copilotUrl` below) rather than a chat. Every question spends Copilot Credits in
+     the environment where Gestalt runs, so that environment needs Copilot Credits or a billing plan.
   2. Tell the installer your organization has its own Gestalt. It then adds the connector as its
-     last step, and if Microsoft refuses it, setup carries on and ends by saying **Ask Gestalt is
+     last connector, and if Microsoft refuses it, setup carries on and ends by saying **Ask Gestalt is
      off**.
      - **Windows:** open **Command Prompt** and run these two lines, one after the other (not
        joined with `&&`, which adds a stray space to the answer):
@@ -296,7 +300,9 @@ Give `--access edit` only to someone who will help you publish updates.
      All three are empty by default, and updates leave this file as you made it. Mordecai reads
      the file when the app is built, so **then double-click Update Mordecai** (or run the one-file
      installer again) to publish it. Until you do, the app keeps saying Gestalt isn't set up. When
-     setup ends, it tells you if the connector or this file is still missing.
+     setup ends, it tells you if the connector or this file is still missing. If you pointed Ask
+     Gestalt at your agent before 1.13.3 by changing `AGENT_SCHEMA` and `AGENT_COPILOT_URL` in
+     `src/lib/agent.ts`, an update replaces that file: put the same values here, then update again.
 
   Updates never remove a Copilot Studio connection a copy already has.
 

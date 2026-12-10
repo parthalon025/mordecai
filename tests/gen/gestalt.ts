@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import shipped from "../../gestalt.config.json";
-import { AgentUnreachableError, GestaltNotSetUpError, agentErrorMessage, askAgent, isAgentUnreachable } from "@/lib/agent";
+import { AgentUnreachableError, GestaltNotSetUpError, agentErrorMessage, askAgent, isAgentUnreachable, readReply, unreachableReason } from "@/lib/agent";
 import { connectorErrorMessage, connectorForbiddenMessage, isConnectorPolicyBlock } from "@/lib/connector-error";
 import { NO_GESTALT, copilotStudioConnected, gestaltSetUp, readGestaltSettings } from "@/lib/gestalt";
 import msConfig from "../../ms.config.json";
@@ -29,7 +29,7 @@ if (root) {
 
 // ---- Reading the file ----
 
-const SET = { schema: "Default_Gestalt_4f2a9c", environmentId: "73915e77-eba0-e913-a930-3c1f278a910c", copilotUrl: "https://m365.cloud.microsoft/chat/?titleId=T_x" };
+const SET = { schema: "Default_Gestalt_4f2a9c", environmentId: "11111111-2222-4333-8444-555555555555", copilotUrl: "https://m365.cloud.microsoft/chat/?titleId=T_x" };
 ok(gestaltSetUp(readGestaltSettings(SET)), "a named agent is set up");
 ok(JSON.stringify(readGestaltSettings(SET)) === JSON.stringify(SET), "and every setting is kept");
 ok(gestaltSetUp(readGestaltSettings({ schema: "  Default_Gestalt_4f2a9c \n" })), "spaces around the name are trimmed");
@@ -80,6 +80,32 @@ for (const s of [400, 404, 422]) {
   ok(/another environment/.test(m), `${s}: names the other reason too, an agent in another environment`);
 }
 ok(says(new AgentUnreachableError()) === says(status(422)), "an agent that answers \"not supported\" reads the same as a refusal");
+// The connector names the limit in Microsoft's current words, and no text says apps in general can't call Gestalt.
+const cantCall = agentErrorMessage(new AgentUnreachableError(), true);
+ok(/The Copilot Studio connector can't call agents built on the Microsoft Copilot harness, or agents kept in another environment\./.test(cantCall), `the connector is named as the cause (got ${cantCall})`);
+ok(!/GitHub|apps can't/i.test(cantCall + agentErrorMessage(notConnected0(), true)), "neither message uses the old harness name or says apps can't call it");
+ok(/Chat with it in Microsoft 365 Copilot instead/.test(cantCall) && !/Microsoft 365 Copilot/.test(agentErrorMessage(new AgentUnreachableError(), false)), "the Microsoft 365 Copilot pointer is there only when the organization gave a link");
+ok(unreachableReason(new AgentUnreachableError()) === "cant-be-called" && unreachableReason(status(404)) === "cant-be-called" && unreachableReason(notConnected0()) === "not-connected" && unreachableReason(status(500)) === null, "each failure has its own reason");
+
+// ---- Microsoft's refusal, in every form it has taken: read as "can't be called", never as a reply still being written ----
+const refusal = (text: string, shape: "responses" | "last" | "both") => ({
+  ...(shape !== "last" ? { responses: [text] } : {}), ...(shape !== "responses" ? { lastResponse: text } : {}), conversationId: "c", completed: false,
+});
+for (const [what, text] of [
+  ["the old harness name", "This action doesn't support agents built with the GitHub Copilot harness. [Learn more](https://learn.microsoft.com/x)"],
+  ["the Microsoft Copilot harness", "This action doesn't support agents built with the Microsoft Copilot harness."],
+  ["a refusal without the apostrophe", "This action doesnt support agents built with the microsoft copilot harness"],
+  ["the preview-ended answer", "Enhanced task completion preview has ended."],
+] as const) {
+  for (const shape of ["responses", "last", "both"] as const) {
+    let got: unknown;
+    try { got = readReply(refusal(text, shape)); } catch (e) { got = e; }
+    ok(got instanceof AgentUnreachableError, `${what}, as ${shape}, is the can't-be-called state`);
+  }
+}
+const normal = readReply({ responses: ["Here is your roster"], lastResponse: "Here is your roster", conversationId: "c", completed: false });
+ok(normal.text === "Here is your roster" && !normal.completed, "an ordinary unfinished reply is still just unfinished");
+ok(readReply({ responses: ["It doesn't support agents built with other tools."], conversationId: "c", completed: true }).completed, "and a reply that merely says \"support\" is not a refusal");
 ok(isAgentUnreachable(status(404)) && isAgentUnreachable(status(400)) && isAgentUnreachable(status(422)) && isAgentUnreachable(new AgentUnreachableError()), "those are the states that hand off");
 ok(!isAgentUnreachable(status(500)) && !isAgentUnreachable(status(403)) && !isAgentUnreachable(new Error("x")), "a passing failure or a 403 does not");
 ok(says(status(500)) === "Couldn't reach Gestalt. Try again in a moment.", "anything else stays generic");
@@ -87,6 +113,7 @@ ok(!/1234|tenant|upstream/.test([401, 403, 404, 500].map((s) => says(status(s)))
 
 // A copy without the connection: Microsoft's SDK answers with a plain Error that has no status. Trying again can never work, so the
 // panel hands off to Microsoft 365 Copilot and says why, instead of "Couldn't reach Gestalt. Try again in a moment."
+function notConnected0() { return new Error("Execute failed: Connection reference not found: microsoftcopilotstudio"); }
 const notConnected = new Error("Execute failed: Connection reference not found: microsoftcopilotstudio");
 ok(isAgentUnreachable(notConnected), "a missing Copilot Studio connection is the \"can't be called\" state, which hands off");
 ok(/Copilot Studio isn't connected to this copy/.test(says(notConnected)) && !/Try again/.test(says(notConnected)), `and says so, without telling the manager to try again (got ${says(notConnected)})`);

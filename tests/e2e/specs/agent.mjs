@@ -112,18 +112,40 @@ await step("An agent named without the Copilot Studio connection: Ask Gestalt st
   await r.ctx.close();
 });
 
-await step("Agent on the GitHub Copilot harness: hand off instead of 'still working'", async () => {
-  const h = await open("?variant=raw&agentHarness=1", { gestalt: true });
+// The connector's refusal has had three forms (the harness's old name, its name since October 2026, the preview-ended answer): each
+// shows the can't-be-called state with the hand-off, names the connector, and never says Gestalt is still working.
+for (const [form, what] of [[1, "the old harness name"], [2, "the Microsoft Copilot harness"], [3, "the preview-ended answer"]]) {
+  await step(`Agent refused with ${what}: hand off instead of 'still working'`, async () => {
+    const h = await open(`?variant=raw&agentHarness=${form}`, { gestalt: true });
+    const { app } = h;
+    await partyReady(app);
+    await app.getByRole("button", { name: "Ask Gestalt", exact: true }).click();
+    const sheet = app.getByRole("dialog", { name: /Gestalt/ });
+    await sheet.getByRole("button", { name: "Show the party roster" }).click();
+    await sheet.getByRole("heading", { name: /Use Gestalt in Microsoft 365 Copilot/ }).waitFor({ timeout: 15000 });
+    check(!(await sheet.getByText(/still working on this/).count()), "no misleading 'still working' message");
+    check(await sheet.getByText(/The Copilot Studio connector can't call agents built on the Microsoft Copilot harness, or agents kept in another environment/).first().isVisible(), "the connector is named as the cause");
+    check(!(await sheet.getByText(/GitHub Copilot harness|Apps can't call/).count()), "no old harness name and no claim that apps can't call Gestalt");
+    check(!(await sheet.getByRole("textbox", { name: /Message Gestalt/ }).count()), "chat box hidden when the agent can't be called");
+    check(await sheet.getByRole("link", { name: /Open Gestalt/ }).isVisible(), "handoff link offered");
+    check(await sheet.getByRole("button", { name: "Add a crawler here" }).isVisible(), "in-app action offered");
+    await h.ctx.close();
+  });
+}
+
+await step("A call with no Copilot Studio connection: the panel says it isn't connected, not the harness", async () => {
+  // The app's own files name the connection (ms.config.json), but the host has none for it: the SDK answers "Connection reference not found".
+  const h = await open("?variant=raw&hostNoCopilot=1", { gestalt: true });
   const { app } = h;
   await partyReady(app);
   await app.getByRole("button", { name: "Ask Gestalt", exact: true }).click();
   const sheet = app.getByRole("dialog", { name: /Gestalt/ });
   await sheet.getByRole("button", { name: "Show the party roster" }).click();
   await sheet.getByRole("heading", { name: /Use Gestalt in Microsoft 365 Copilot/ }).waitFor({ timeout: 15000 });
-  check(!(await sheet.getByText(/still working on this/).count()), "no misleading 'still working' message");
-  check(!(await sheet.getByRole("textbox", { name: /Message Gestalt/ }).count()), "chat box hidden when the agent can't be called");
+  check(await sheet.getByText(/Copilot Studio isn't connected to this copy/).first().isVisible(), "says Copilot Studio isn't connected to this copy");
+  check(!(await sheet.getByText(/Microsoft Copilot harness|another environment/).count()), "and says nothing about the harness or another environment");
+  check(!(await sheet.getByText(/still working on this|Try again in a moment/).count()), "and never tells the manager to wait or try again");
   check(await sheet.getByRole("link", { name: /Open Gestalt/ }).isVisible(), "handoff link offered");
-  check(await sheet.getByRole("button", { name: "Add a crawler here" }).isVisible(), "in-app action offered");
   await h.ctx.close();
 });
 }

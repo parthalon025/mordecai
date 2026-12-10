@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useAppStore } from "@/lib/store";
-import { AGENT_NAME, agentErrorMessage, askAgent, isAgentUnreachable } from "@/lib/agent";
+import { AGENT_NAME, UNREACHABLE_CAUSE, agentErrorMessage, askAgent, unreachableReason } from "@/lib/agent";
 import { GESTALT_SET_UP, GESTALT_SETTINGS } from "@/lib/gestalt-settings";
 import { AddProfileButton } from "@/components/strengths/profile-dialog";
 import { Link } from "react-router-dom";
@@ -185,7 +185,8 @@ export function AgentPanel() {
     onError: (err) => {
       // The panel shows the failure as a message; this is a diagnostic, not a crash.
       console.warn("agent request failed", err);
-      if (isAgentUnreachable(err)) setUnreachable(true);
+      const reason = unreachableReason(err);
+      if (reason) setUnreachable(reason);
       addMessage({
         role: "agent",
         error: true,
@@ -246,7 +247,7 @@ export function AgentPanel() {
                 {COPILOT_URL ? `Use ${AGENT_NAME} in Microsoft 365 Copilot` : `${AGENT_NAME} can't be called from this app`}
               </h3>
               <p className="text-sm">
-                Apps can't call agents built on the GitHub Copilot harness, or agents kept in another environment.{COPILOT_URL ? " Chat with it in Microsoft 365 Copilot; its roster changes show up here after Refresh." : ""}
+                {UNREACHABLE_CAUSE[unreachable]}{COPILOT_URL ? " Chat with it in Microsoft 365 Copilot; its roster changes show up here after Refresh." : ""}
               </p>
               <p className="text-sm text-muted-foreground">
                 Don't have access to {AGENT_NAME}{fill("? You don't need it. Everything in {product} works on its own: add {crawler:many}, form {alliance:many}, plan {quest:many} and use Tactics.")}
@@ -350,7 +351,7 @@ export function AgentPanel() {
         )}
         {GESTALT_SET_UP && unreachable && (
           <div className="border-t px-4 py-3">
-            <Button variant="ghost" size="sm" onClick={() => setUnreachable(false)}>
+            <Button variant="ghost" size="sm" onClick={() => setUnreachable(null)}>
               <RotateCcw aria-hidden="true" className="size-4" />
               Try the agent again
             </Button>

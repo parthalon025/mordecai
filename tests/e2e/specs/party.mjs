@@ -385,7 +385,7 @@ await step("Agent: contextual prompt from a person page and error bubble", async
   await box.fill("notfound please");
   await sheet.getByRole("button", { name: "Send message" }).click();
   await sheet.getByRole("heading", { name: /Use Gestalt in Microsoft 365 Copilot/ }).waitFor({ timeout: 20000 });
-  check(await sheet.getByText(/GitHub Copilot harness/).first().isVisible(), "setup error explains harness/environment");
+  check(await sheet.getByText(/Microsoft Copilot harness/).first().isVisible(), "setup error explains harness/environment");
   await shot(page, "04-agent-panel");
   await sheet.getByRole("button", { name: "Try the agent again" }).click();
   await sheet.getByRole("button", { name: "Start a new conversation" }).click();

@@ -479,8 +479,14 @@ function handle(p) {
     const msg = parsed && parsed.message ? String(parsed.message) : "";
     const conv = p.headers && (p.headers["x-ms-conversation-id"] || p.headers["X-Ms-Conversation-Id"]);
     S.agent.push({ message: msg, conversation: conv || null, copilot: u.pathname, body: parsed });
-    if (params.get("agentHarness") === "1") {
-      const refusal = "This action doesn't support agents built with the GitHub Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)";
+    // ?agentHarness=1|2|3: the connector's refusal in each form it has taken: the harness's old name, its name since October 2026, and the preview-ended answer.
+    const REFUSALS = {
+      1: "This action doesn't support agents built with the GitHub Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)",
+      2: "This action doesn't support agents built with the Microsoft Copilot harness. [Learn more](https://learn.microsoft.com/en-us/power-automate/call-copilot-studio-agent)",
+      3: "Enhanced task completion preview has ended. Agents built with it can't be called from this action.",
+    };
+    if (REFUSALS[params.get("agentHarness")]) {
+      const refusal = REFUSALS[params.get("agentHarness")];
       return json(200, { responses: [refusal], lastResponse: refusal, conversationId: "conv-h", completed: false });
     }
     if (/fail/i.test(msg)) return json(500, { error: { message: "simulated agent failure" } });
@@ -514,7 +520,7 @@ window.addEventListener("message", (e) => {
     port.onmessage = (rpc) => {
       const m = rpc.data; const reply = (result) => port.postMessage({ jsonrpc: "2.0", id: m.id, result });
       if (m.method === "channel/initialize") return reply({ protocolVersion: m.params && m.params.protocolVersion, capabilities: [], component: "e2e", componentVersion: "1" });
-      if (m.method === "data/getAppConnections") { const out = {}; for (const n of ["onedriveforbusiness", "office365", "microsoftcopilotstudio", "office365users", "microsoftforms", "excelonlinebusiness", "sharepointonline"]) out[n] = { apiId: "/providers/Microsoft.PowerApps/apis/shared_" + n, connectionId: "c-" + n, runtimeUrl: ${embed(appUrl.origin)}, tableName: n, datasetName: "default" }; return reply(out); }
+      if (m.method === "data/getAppConnections") { const out = {}; for (const n of ["onedriveforbusiness", "office365", "microsoftcopilotstudio", "office365users", "microsoftforms", "excelonlinebusiness", "sharepointonline"]) if (!(n === "microsoftcopilotstudio" && params.get("hostNoCopilot"))) out[n] = { apiId: "/providers/Microsoft.PowerApps/apis/shared_" + n, connectionId: "c-" + n, runtimeUrl: ${embed(appUrl.origin)}, tableName: n, datasetName: "default" }; return reply(out); }
       if (m.method === "http/send") return setTimeout(() => { const r = handle(m.params); S.version++; reply(r); }, 120);
       if (m.id !== undefined) reply({});
     };

@@ -19,7 +19,7 @@ $Ms = Join-Path $Tools 'node_modules\.bin\ms.cmd'
 $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
 # The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
 # (docs/adr/0002), because it is the one connector Microsoft's default allowed list leaves out, so on most organizations adding
-# it fails and would stop a default install at its last step.
+# it fails and would stop a default install at its last connector.
 $Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')
 $GestaltConnector = 'microsoftcopilotstudio'
 $Title = 'Mordecai setup'
