@@ -358,6 +358,111 @@ const rawDrawingCanvasPlugin = {
         };
       },
     },
+    // Mordecai only writes workbooks with SheetJS (xlsx 0.18.5, the last release on npm). Its two open Dependabot alerts, prototype
+    // pollution and a regular-expression slowdown, both need SheetJS to read a crafted file, and the fixed releases come only from
+    // SheetJS's own download site, which company installs cannot reach. The alerts are dismissed as "vulnerable code not used" on the
+    // strength of this rule (issue #197): it fails app code that reads a spreadsheet through SheetJS (`read`, `readFile`,
+    // `readFileSync`), named on a namespace or default import, imported by name, taken out of the namespace or re-exported. Writing and
+    // the `utils` builders stay allowed. A dynamic `import("xlsx")` or `require("xlsx")` is refused too, because what it calls can't be
+    // followed: import it statically.
+    "no-sheetjs-read": {
+      meta: {
+        type: "problem",
+        schema: [],
+        messages: {
+          read:
+            "SheetJS `{{name}}` reads a spreadsheet. Mordecai only writes workbooks with SheetJS, and that is why the two open xlsx Dependabot alerts (both need SheetJS to read a crafted file) are dismissed as \"vulnerable code not used\". To read uploaded spreadsheets, first reopen the dependency question: the fixed SheetJS is not on npm, and company computers install only from npm. See issue #197.",
+          dynamic:
+            "Import `xlsx` with a static `import`, so this rule can see which SheetJS functions are called. Mordecai must never read a spreadsheet with SheetJS (the open xlsx Dependabot alerts are dismissed on that basis; they need SheetJS to read a crafted file). See issue #197.",
+        },
+      },
+      create(context) {
+        const readNames = new Set(["read", "readFile", "readFileSync"]);
+        const isSheetJs = (specifier) =>
+          typeof specifier === "string" && (specifier === "xlsx" || specifier.startsWith("xlsx/"));
+        const wrappers = [
+          "ChainExpression", "TSAsExpression", "TSNonNullExpression",
+          "TSSatisfiesExpression", "TSTypeAssertion",
+        ];
+        // The node that stands for the value, outside any `as`, `!` or `?.` around it.
+        const outermost = (node) => {
+          let current = node;
+          while (current.parent && wrappers.includes(current.parent.type) && current.parent.expression === current) {
+            current = current.parent;
+          }
+          return current;
+        };
+        const propertyName = (member) => {
+          if (!member.computed) return member.property.type === "Identifier" ? member.property.name : undefined;
+          const key = member.property;
+          if (key.type === "Literal" && typeof key.value === "string") return key.value;
+          if (key.type === "TemplateLiteral" && key.expressions.length === 0) return key.quasis[0].value.cooked;
+          return undefined;
+        };
+        const keyName = (property) => {
+          if (property.type !== "Property") return undefined;
+          if (!property.computed && property.key.type === "Identifier") return property.key.name;
+          if (property.key.type === "Literal" && typeof property.key.value === "string") return property.key.value;
+          return undefined;
+        };
+        const staticSource = (node) => {
+          if (node?.type === "Literal" && typeof node.value === "string") return node.value;
+          if (node?.type === "TemplateLiteral" && node.expressions.length === 0) return node.quasis[0].value.cooked;
+          return undefined;
+        };
+        const report = (node, name) => context.report({ node, messageId: "read", data: { name } });
+        const reads = (reference) => {
+          const value = outermost(reference.identifier);
+          const parent = value.parent;
+          if (parent?.type === "MemberExpression" && parent.object === value) {
+            const name = propertyName(parent);
+            if (readNames.has(name)) report(parent, name);
+          } else if (
+            parent?.type === "VariableDeclarator" && parent.init === value && parent.id.type === "ObjectPattern"
+          ) {
+            for (const property of parent.id.properties) {
+              const name = keyName(property);
+              if (readNames.has(name)) report(property, name);
+            }
+          }
+        };
+        return {
+          ImportDeclaration(node) {
+            if (!isSheetJs(node.source.value) || node.importKind === "type") return;
+            for (const specifier of node.specifiers) {
+              if (specifier.type === "ImportSpecifier") {
+                if (specifier.importKind === "type") continue;
+                const imported = specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value;
+                if (readNames.has(imported)) report(specifier, imported);
+              } else {
+                // The namespace or default import: every use of it is checked.
+                for (const variable of context.sourceCode.getDeclaredVariables(specifier)) {
+                  variable.references.forEach(reads);
+                }
+              }
+            }
+          },
+          ExportNamedDeclaration(node) {
+            if (!isSheetJs(node.source?.value) || node.exportKind === "type") return;
+            for (const specifier of node.specifiers) {
+              const local = specifier.local.type === "Identifier" ? specifier.local.name : specifier.local.value;
+              if (specifier.exportKind !== "type" && readNames.has(local)) report(specifier, local);
+            }
+          },
+          ExportAllDeclaration(node) {
+            if (isSheetJs(node.source.value) && node.exportKind !== "type") report(node, "read");
+          },
+          ImportExpression(node) {
+            if (isSheetJs(staticSource(node.source))) context.report({ node, messageId: "dynamic" });
+          },
+          CallExpression(node) {
+            if (node.callee.type === "Identifier" && node.callee.name === "require" && isSheetJs(staticSource(node.arguments[0]))) {
+              context.report({ node, messageId: "dynamic" });
+            }
+          },
+        };
+      },
+    },
     "no-raw-drawing-canvas": {
       meta: {
         type: "problem",
@@ -3277,6 +3382,13 @@ export default tseslint.config(
       "aether-app/no-raw-drawing-canvas": "error",
       "aether-app/no-direct-leaflet": "error",
       "aether-app/no-import-cycle": "error",
+    },
+  },
+  {
+    // Mordecai only writes workbooks with SheetJS; see `no-sheetjs-read` above (issue #197).
+    files: ["src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
+    rules: {
+      "aether-app/no-sheetjs-read": "error",
     },
   },
   {
