@@ -32,6 +32,12 @@ has its own; see [Optional extras](#optional-extras).)
    lets an app reach only its own address: see Microsoft's
    [Configure Content Security Policy for Microsoft Copilot Managed Runtime apps](https://learn.microsoft.com/en-us/copilot/managed-runtime/developer/apps/content-security-policy).
 
+**For your IT admin: setup signs in twice.** Once for Microsoft's setup tool, and once more when Git
+uploads the app's code to Microsoft, through Git Credential Manager. That second sign-in is to the
+Microsoft application **Power Platform CLI - pac**, and Conditional Access applies to it too: a policy
+that blocks it stops setup at the upload with an `AADSTS` code (such as `AADSTS53003`), which the
+sign-in logs show under that application.
+
 **You need:**
 
 - A Microsoft 365 **work or school** account. A personal Microsoft account won't work.
@@ -77,6 +83,7 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
    | What should the app be called? | Keep **Mordecai**, or type another name |
    | Did IT give you an environment ID? | Paste it if they did; otherwise leave it empty |
    | Which connection to use, for each of the 6 services (in the black or Terminal window) | Choose a new connection with the arrow keys and Enter, and sign in if a browser opens |
+   | Sign in once more, in a small window named **Git Credential Manager** (when setup uploads your copy) | Choose **Sign in with your browser** and sign in with the same account as at the start. Leave the small window open until the browser says the sign-in worked |
    | Who else should be able to open it? | Just you, specific people by email, or anyone in your organization with the link |
    | Check for new versions each week? | **Check weekly** to be asked when there's a new version (see [Updating](#updating-to-a-newer-version)) |
 
@@ -137,7 +144,9 @@ of the day instead; if it stops with `E404` on a work computer, try again in a f
 ms auth login
 ```
 
-A browser window opens. Sign in with your work or school account. You only do this once per computer.
+A browser window opens. Sign in with your work or school account. The setup tool remembers this
+sign-in on this computer. Git asks for a sign-in of its own the first time you upload (Step 6), and
+again whenever the sign-in it saved has expired.
 
 ## Step 3: Get a copy of Mordecai
 
@@ -214,9 +223,17 @@ Save your copy and publish it:
 ```bash
 git add -A
 git commit -m "My copy of Mordecai"
-git push
+git push -u origin HEAD
 ms app deploy
 ```
+
+`git push -u origin HEAD` uploads your copy to `origin`, the place `ms app init` linked it to, and
+remembers that place, so later a plain `git push` works too. (A plain `git push` fails on a new
+copy: it doesn't know where to upload yet.) Git may ask you to sign in once more, in a small window
+named **Git Credential Manager**: choose **Sign in with your browser**, sign in with the same work or
+school account as in Step 2, and leave the small window open until the browser says the sign-in
+worked. If the upload stops, see "Couldn't upload your copy to Microsoft" in
+[If something goes wrong](#if-something-goes-wrong).
 
 `ms app deploy` builds the app on Microsoft's side, publishes it and prints the app's link. To open
 it at any time:
@@ -413,6 +430,14 @@ What stays:
 | "This folder was set up by a different version of Microsoft's setup tool" | The connector code in the folder imports a Microsoft package this version of Mordecai doesn't use, and that code stays when you update. (Code written under the earlier names of Microsoft's packages isn't this case: the installer converts it and says so.) Delete both folders the message names (your Mordecai app folder and the setup folder), then download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install Mordecai again the way you did the first time). It sets Mordecai up fresh and publishes it as a new app. |
 | "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed" | A file of the release is missing or was edited (the black window or Terminal says which). Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install the newest Mordecai the same way as before). |
 | "Couldn't save your copy. Close any other program that has the Mordecai folder open." and a line after "Git said:" | Git couldn't write to the Mordecai folder, so setup stopped there and published nothing. Setup saves your copy twice: a stop at the first save comes before anything was registered or connected, a stop at the second (after the build) comes after both, but before the upload and the publish. Git's own line names the cause. A file named `index.lock` is a leftover lock: close every program that has the Mordecai folder open (a code editor, a terminal, File Explorer, OneDrive's sync), and if none is running, delete the file Git names. "Filename too long" means the folder sits too deep for Git: ask IT whether `git config --global core.longpaths true` can be turned on. "Permission denied" or "unable to access" means a program holds a file, often antivirus or OneDrive: wait for it, or ask IT. Then double-click Install-Mordecai (or Get-Mordecai) again: it picks up where it stopped. |
+| "Couldn't upload your copy to Microsoft." and a line after "Git said:" | Setup saved your copy but couldn't upload it, so it published nothing. The sentence after the first one says why and whose move it is (the rows below); the line after "Git said:" is the one Git gave as the reason, with addresses, ids, email addresses, user folders and organization names replaced, so a screenshot of the message is safe to send. Run the installer again when the cause is fixed: it picks up where it stopped, asks nothing it already asked, builds the app again, then uploads. To upload by hand instead, run `git push -u origin HEAD` in the Mordecai folder (see [Step 6](#step-6-publish)). |
+| "... The Git Credential Manager sign-in window was closed before the sign-in finished." | Yours. Run the installer again. When the small window asks, choose **Sign in with your browser**, sign in, and leave the small window open until the browser says the sign-in worked. |
+| "... Your organization blocked this sign-in." | Your IT admin's. Give them the line after "Git said:": its `AADSTS` code is what they look up in the sign-in logs, under the Microsoft application **Power Platform CLI - pac**, which Conditional Access applies to (see [Before you start](#before-you-start)). |
+| "... The browser sign-in didn't finish: the browser page shows the reason." | Read the browser page the sign-in opened. Run the installer again and sign in once more. |
+| "... You signed in, but the sign-in was refused" | Yours: Git may be signed in as a different account than the one setup used, which the message names. Run the installer again and sign in as that account. If the browser picks an account by itself, sign out of the other account in the browser first. |
+| "... Microsoft's checks rejected the upload" | Microsoft's. Nothing on your computer is wrong: send the line after "Git said:" to whoever supports Mordecai. When it says a check timed out (setup already tried once more), run the installer again in a few minutes. |
+| "... Microsoft's copy of this app already has changes this computer doesn't have" | Setup never replaces Microsoft's copy, and you shouldn't force the upload either: that would delete those changes. Ask whoever supports Mordecai to bring them into your copy first. |
+| "... The upload started but couldn't finish sending" or "... This computer couldn't reach Microsoft to upload." | The network's. Try again on another network if you can; if it happens again, give your IT admin the line after "Git said:" (a proxy or firewall may stop Git from uploading to Microsoft). |
 | A stop that ends with "Microsoft said: ..." | The sentence above it is Mordecai's. The line after "Microsoft said:" is what Microsoft's setup tool reported when its call failed, cut down to one line: no colour codes, spinner frames, build-log lines or session IDs. It tells a blocked connector (a data policy block: the stop names the connector, so ask IT to allow it) from a sign-in refusal (an error code such as `AADSTS...`), a registration the environment refused (a wrong environment ID, a missing licence, or Copilot Managed Runtime switched off) and a publish that didn't finish (with the server's details when Microsoft gave them). Show your IT admin the whole message. The black window (Terminal on a Mac) keeps everything the tool printed, session IDs included, for whoever supports you. A stop with no "Microsoft said:" line means the tool failed without saying why: the sentence alone is all there is. |
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Access is denied" on Windows, then "Press any key to continue" | This is an older copy of Get-Mordecai.cmd or of the **Update Mordecai** icon: Microsoft Defender blocks the way they started PowerShell. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it. It also replaces the **Update Mordecai** icon with one that works. If your organization blocks PowerShell, it installs without it; if Git or Node.js can't be installed either, ask IT to install them. |
