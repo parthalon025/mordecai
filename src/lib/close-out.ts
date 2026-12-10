@@ -65,7 +65,7 @@ interface Remover {
 
 const eachName = (who: Leavers, fn: (name: string) => Promise<void>) => who.names.reduce((p, n) => p.then(() => fn(n)), Promise.resolve());
 
-/** Everyone on the roster file who stays, every entry read (themes or not): Session text never loses a name of theirs. */
+/** Everyone on the roster file who stays, every entry read (themes or not): Session text never loses a name of theirs, and a Loot box that names only them stays. */
 const staying = async (who: Leavers) => (await rosterNames()).people.filter((p) => !who.names.some((n) => namesMatch(n, p)));
 
 /** In the order they run: the roster last, so the Profile stays while anything else is still to go. Each file's module counts and removes its own records. */
@@ -112,7 +112,10 @@ const REMOVERS: Remover[] = [
   {
     file: "loot",
     leftover: true,
-    count: async (who) => ({ lootBoxes: lootNaming(await fetchLootRaw(), who.names, await staying(who)) }),
+    count: async (who) => {
+      const [raw, stay] = await Promise.all([fetchLootRaw(), staying(who)]);
+      return { lootBoxes: lootNaming(raw, who.names, stay) };
+    },
     remove: async (who) => removeLootNaming(who.names, await staying(who)),
   },
   {

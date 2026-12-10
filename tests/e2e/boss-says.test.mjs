@@ -39,6 +39,12 @@ const q = derivedSays(quiet);
 check("a Skin no row names: its own words, glossed where they aren't the plain ones", [
   q.bossRooms === "Drills",
   q.bossRoomsTab === "Drills (scenario voting)",
+  q.raidsTab === "Exercises (wargames)",
+  q.battleKitTab === "Meeting kit",
+  q.raid === "Exercise",
+  q.noRaids === "No exercises in this pack yet.",
+  q.addExample === "Add the example exercise",
+  q.wholeParty(8) === "the whole org (8)",
   q.locked(2, 8) === "2 of 8 picks locked in",
   q.closeRaid === "Close the exercise",
   q.toMerge === "Go to the debrief phase",

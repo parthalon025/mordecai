@@ -9,6 +9,7 @@ import { fill } from "@/lib/skin";
 import { DATA_FILES, ENCOUNTER_TABS, FEATURES, TACTICS_TABS } from "@/lib/features";
 import { newSession, goTo, revealNow, startCounter, chooseApproach, startMerge, windowFor, revealFor } from "@/lib/boss-session";
 import { STARTER_ROOMS } from "@/lib/boss-content";
+import { EXAMPLE_RAID_TITLE } from "@/lib/raid-store";
 import { discussionPrompts } from "@/components/boss/reveal";
 import { reveal } from "@/lib/boss-engine";
 import { bossWeekItems, bossMoves, calledUponLines, guidingImpact } from "@/lib/boss-integrations";
@@ -167,6 +168,22 @@ ok(new RegExp(bySkin({ dungeon: "newest 300 loot boxes in all", plain: "newest 3
 ok(new RegExp(bySkin({ dungeon: "Raid inject lists", plain: "Wargame inject lists" })).test(v1144.items[0]!.text), "1.14.4 names the inject lists in the Skin's word for the Raid");
 ok(bySkin({ dungeon: true, plain: !/\bbox/i.test(`${v1144.name} ${v1144.summary} ${v1144.items[0]!.title} ${v1144.items[0]!.text}`) }), "1.14.4 shows no box under the Plain Skin");
 ok(!v1144.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(v1144.name + v1144.summary), "1.14.4 wording");
+// 1.15.0: a Raids tab on Encounters, and the example Raid added ready to run in one click (#77). It sits above 1.14.4; a 1.14
+// patch that merges later may come between them, so the check is "above", not "directly above".
+const v1150 = RELEASES.find((r) => r.version === "1.15.0");
+ok(
+  v1150?.name === bySkin({ dungeon: "A Raids tab, with an example Raid to run", plain: "A Wargames tab, with an example wargame to run" }) && RELEASES.indexOf(v1150) < RELEASES.indexOf(v1144),
+  `release 1.15.0 sits above 1.14.4 (got ${v1150?.name}, at ${RELEASES.indexOf(v1150!)})`,
+);
+ok(
+  v1150?.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    bySkin({ dungeon: "Raids tab /encounters?tab=raids; The example Raid /encounters?tab=raids", plain: "Wargames tab /encounters?tab=raids; The example wargame /encounters?tab=raids" }),
+  `1.15.0 items lead to the Raids tab (got ${v1150?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(!!v1150 && /one click/i.test(v1150.items[1]!.text) && /never adds a second/.test(v1150.items[1]!.text) && /check and lock it in the Room library/.test(v1150.items[1]!.text), "1.15.0 says the example takes one click, never adds a second copy, and when to check and lock it");
+// The note names the example by the title the app reads from its copy (raid-example.json), so a retitle shows here.
+ok(!!v1150 && v1150.items[1]!.text.includes(`"${EXAMPLE_RAID_TITLE}"`), `1.15.0 names the example by its title, "${EXAMPLE_RAID_TITLE}"`);
+ok(!!v1150 && !v1150.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.15.0 wording");
 // 1.14.5: a Raid decision point with no "Most like me" answers lets the Manager choose (#66), and Remove replaces a leaver's
 // name with "[person]" in why lines other Crawlers wrote (#80, ADR 0018).
 const v1145 = RELEASES.find((r) => r.version === "1.14.5")!;
@@ -187,15 +204,15 @@ ok(
   `1.14.5's second item: other Crawlers' why lines keep their words with "[person]" (got ${v1145.items[1]!.text})`,
 );
 ok(!v1145.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.5 wording");
-// 1.14.6 (#148, #97 item 5): Remove finds a leaver's name anywhere in a Loot box's words, not only in who it is about (ADR 0013). The
+// 1.15.1 (#148, #97 item 5): Remove finds a leaver's name anywhere in a Loot box's words, not only in who it is about (ADR 0013). The
 // note says what stayed before (a box for the whole Party or a room that named them in its words), what goes now, that Clear leftovers
 // does the same, and that a first name a Crawler who stays also has is not enough.
-const v1146 = RELEASES.find((r) => r.version === "1.14.6")!;
-ok(!!v1146 && RELEASES[RELEASES.indexOf(v1146) + 1] === v1145, `release 1.14.6 follows 1.14.5 (got ${RELEASES[RELEASES.indexOf(v1146) + 1]?.version})`);
-ok(v1146?.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Remove deletes loot boxes that name them in their words /people", plain: "Remove deletes Gestalt's suggestions that name them in their words /people" }), `1.14.6 items (got ${v1146?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
-ok(/for the whole/.test(v1146?.items[0]?.text ?? "") && /or for a room/.test(v1146?.items[0]?.text ?? "") && /Clear leftovers does the same/.test(v1146?.items[0]?.text ?? ""), "1.14.6 says what stayed before and that Clear leftovers does the same");
-ok(/first name that another \w+ who stays also has is not enough; the full name is/.test(v1146?.items[0]?.text ?? ""), "1.14.6 says a shared first name is not enough");
-ok(!(v1146?.items ?? []).some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test((v1146?.name ?? "") + (v1146?.summary ?? "")), "1.14.6 wording");
+const v1151 = RELEASES.find((r) => r.version === "1.15.1")!;
+ok(!!v1151 && RELEASES[RELEASES.indexOf(v1151) + 1] === v1150, `release 1.15.1 follows 1.15.0 (got ${RELEASES[RELEASES.indexOf(v1151) + 1]?.version})`);
+ok(v1151?.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Remove deletes loot boxes that name them in their words /people", plain: "Remove deletes Gestalt's suggestions that name them in their words /people" }), `1.15.1 items (got ${v1151?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/for the whole/.test(v1151?.items[0]?.text ?? "") && /or for a room/.test(v1151?.items[0]?.text ?? "") && /Clear leftovers does the same/.test(v1151?.items[0]?.text ?? ""), "1.15.1 says what stayed before and that Clear leftovers does the same");
+ok(/first name that another \w+ who stays also has is not enough; the full name is/.test(v1151?.items[0]?.text ?? ""), "1.15.1 says a shared first name is not enough");
+ok(!(v1151?.items ?? []).some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test((v1151?.name ?? "") + (v1151?.summary ?? "")), "1.15.1 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);
@@ -207,10 +224,22 @@ const bossTerms = bySkin({
   plain: ["Work scenario", "Top-3 vote", "Strengths demand", "Gap map", "Role evidence", "Approach vote", "Reference", "Wargame", "Red Cell", "Presenting mode", "Developed cover", "Contested", "Overload risk"],
 });
 for (const t of bossTerms) ok(glossary().some((g) => g.term === t), `glossary: ${t}`);
+const raidEntry = glossary().find((g) => g.term === bySkin({ dungeon: "Raid", plain: "Wargame" }));
+ok(!!raidEntry?.where.includes(bySkin({ dungeon: "Encounters · Raids tab", plain: "Group exercises · Wargames tab" })), `the handbook's Raid entry names the Raids tab (${raidEntry?.where})`);
 ok(ENCOUNTER_TABS.some((t) => t.id === "boss") && ENCOUNTER_TABS.some((t) => t.id === "meeting") && !TACTICS_TABS.some((t) => t.id === "boss" || t.id === "meeting"), "encounters tabs");
 const encounters = bySkin({ dungeon: "Encounters", plain: "Group exercises" });
 ok(FEATURES.some((f) => f.page === encounters), "features entry");
 const rb = rulebookMarkdown();
+// Encounters names its three tabs, each glossed only where the Skin's word isn't the plain one.
+ok(
+  rb.includes(bySkin({ dungeon: "Party exercises: Boss Rooms (scenario voting), Raids (wargames) and the Battle kit (meetings).", plain: "Org exercises: Work scenarios, Wargames and the Meeting kit." })),
+  "the rulebook's Encounters entry names the three tabs",
+);
+ok(rb.includes(bySkin({ dungeon: "\n- Raids (wargames): Every Raid", plain: "\n- Wargames: Every wargame" })), "the rulebook has a line for the Raids tab");
+ok(rb.includes(bySkin({ dungeon: "\n- Battle kit (meetings): Battle (meeting) exercises", plain: "\n- Meeting kit: Meeting exercises" })), "the rulebook's Battle kit line still names the Battle kit");
+ok(!/\bwargames? \(wargames\)/i.test(rb), "the rulebook never reads \"(wargames)\" after the plain word");
+const encountersEntry = rb.slice(rb.indexOf(`### ${encounters} (/encounters)`), rb.indexOf("\n### ", rb.indexOf(`### ${encounters} (/encounters)`) + 1));
+ok(encountersEntry.length > 100 && !/\b(Work scenarios|Meeting kit) \((scenario voting|meetings)\)/.test(encountersEntry), "the Encounters entry glosses no tab whose name is already the plain word");
 ok(["mordecai.raid/1", "mordecai.partyread/1", "mordecai.importerrors/1", "Gestalt never opens boss-sessions.json", "How sure are you?", "long term"].every((x) => rb.includes(x)), "1.6.0 rulebook");
 for (const f of ["boss-rooms.json", "boss-sessions.json", "boss-rooms-totals.json"]) ok(rb.includes(f) && DATA_FILES.some((d) => d.name === f), `rulebook file ${f}`);
 ok(DATA_FILES.find((d) => d.name === "boss-sessions.json")?.gestalt === "never", "sessions never for Gestalt");

@@ -59,7 +59,8 @@ ok(mailKey("  Ola@Contoso.com ") === "ola@contoso.com" && mailKey("OLA@CONTOSO.C
   ok(!namedIn("Avery asks", avery, { keep }), "a first name a Crawler who stays also has is not found alone");
   ok(namedIn("Jordan asks Mika  Jordan", ["Jordan Lee"], { keep }) && !namedIn("Mika  Jordan asks", ["Jordan Lee"], { keep }), "a first name no one who stays has is found, never inside a stayer's full name");
   ok(namedIn("Avery Brooks hands over to Avery Chen", avery, { keep }) && !namedIn("Avery Chen", avery, { keep }), "the leaver's full name is found beside a stayer's, a stayer's alone is not");
-  // Over every mix of the pieces, the form and the scrub never disagree.
+  // Over every mix of the pieces, the form and the scrub never disagree. namedIn is the scrub today; this guards any faster rewrite of it
+  // (a regex test without the replace) against drifting from removeNames.
   const people = ["Avery Brooks", "Jordan Lee", "Zoë Nguyễn", "Ola", "Mary-Jane Watts", "Ng Vu", "Mika Jordan", "Avery Chen"];
   const bits = ["Avery", "AVERY", "avery", "Brooks", "Jordan", "Jordan Lee", "mika  jordan", "Zoë", "Zoe", "ola", "Ola", "Mary-Jane", "Mary-Jane Watts", "Ng", "fleet", "Averyville", "[person]", "and", "-", "'s", "."];
   let seed = 148;

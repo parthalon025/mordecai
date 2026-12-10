@@ -243,6 +243,18 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   ok(run.done && JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "a,c", `a first name a Crawler who stays also has is not enough; the full name is: ${d.files.get(LOOT_PATH)}`);
 }
 {
+  // A leaver whose first name is a theme name ("Harmony") does not take boxes that only list that theme: themes, ids, kinds and dates hold no names.
+  const d = await seed();
+  d.files.set(LOOT_PATH, JSON.stringify({ boxes: [
+    { id: "Harmony", kind: "synergy", created: "2026-10-01", about: ["Ama Mensah"], themes: ["Harmony", "Includer"], rarity: "Harmony", text: "Pair them on onboarding" },
+    { id: "g", kind: "insight", text: "Harmony Ross ran the demo" },
+  ] }));
+  const who = { names: ["Harmony Ross"] };
+  ok((await planRemoval(who)).counts.lootBoxes === 1, `a box that only lists the theme is not counted: ${(await planRemoval(who)).counts.lootBoxes}`);
+  await runRemoval(who);
+  ok(JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "Harmony", "the box that lists the theme stays; the one whose text names them goes");
+}
+{
   // A failed write to Gestalt's file is named, and a second Remove finishes it.
   const d = await seed();
   d.files.set(LOOT_PATH, JSON.stringify({ boxes: [{ id: "a", headline: "Ola Nord" }, { id: "b", text: "Everyone" }] }));
