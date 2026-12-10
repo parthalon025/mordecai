@@ -5,7 +5,7 @@
 // block's body carries tenant and environment ids.
 //
 // It is also the one reader of the failures only the On this computer route gives (spec #94, "Failure reading"): a thrown
-// error carrying one of the route's codes reads as one of seven kinds, each with its own sentence, and a Graph error no
+// error carrying one of the route's codes reads as one of eight kinds, each with its own sentence, and a Graph error no
 // handler maps reads by its status class. Under CMR (Microsoft 365) no failure carries those codes, so every failure
 // there reads as before.
 import { CONNECTOR_POLICY_STATUS } from "./connector-policy-monitor";
@@ -32,7 +32,7 @@ export function isConnectorPolicyBlock(error: unknown, depth = 0): boolean {
 }
 
 /** The route's failure kinds: what a Manager is told, whatever the call (the program's wire codes map to them below). */
-export type RouteFailure = "microsoft365Only" | "stopped" | "signIn" | "network" | "tooLarge" | "notHere" | "notApproved";
+export type RouteFailure = "microsoft365Only" | "stopped" | "signIn" | "network" | "tooLarge" | "notHere" | "notApproved" | "accountChanged";
 
 const KIND_OF_CODE: Record<string, RouteFailure> = {
   microsoft365Only: "microsoft365Only",
@@ -46,6 +46,7 @@ const KIND_OF_CODE: Record<string, RouteFailure> = {
   unsupportedQuery: "notHere",
   badParameter: "notHere",
   notApproved: "notApproved",
+  accountChanged: "accountChanged",
 };
 /** The code of a Graph error no handler maps: it keeps the status, which the sentences read by class. */
 const GRAPH_CODE = "graphError";
@@ -83,6 +84,10 @@ export function routeFailureMessage(kind: RouteFailure): string {
       return `This doesn't work on this computer yet. It works in ${product} for Microsoft 365.`;
     case "notApproved":
       return `Your organization hasn't approved ${product} to read your Microsoft 365 data. Ask an administrator for the approval, then sign in again.`;
+    case "accountChanged":
+      // The account fence (docs/specs/local-route.md, section 18): sign-out, or a different account signing in.
+      // wording-ok: the name of the icon the installer creates, the same in every Skin
+      return `${product} was signed out, or another work account signed in, since this window opened. Open it again from the Mordecai icon.`;
   }
 }
 
