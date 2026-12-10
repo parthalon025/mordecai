@@ -11,7 +11,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { HERE, APP, OUT, EXPECTED_ERRORS, START_SKIN, startHarness, createRun } from "./harness.mjs";
-import { compareCounts, describeDifference, loadBaseline, newCounts, saveBaseline } from "./connector-counts.mjs";
+import { compareCounts, describeDifference, loadBaseline, newCounts, saveBaseline, widenBaseline } from "./connector-counts.mjs";
 
 const args = process.argv.slice(2);
 const CHANGED = args.includes("--changed");
@@ -123,11 +123,20 @@ fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify({ results, conso
 let countsFailed = false;
 if (SAVE_COUNTS) {
   if (failed.length) { console.log("\nNot saving connector-operation counts: a run with failed checks is not a baseline."); countsFailed = true; }
-  else { saveBaseline(COUNTS, { commit: git("rev-parse", "HEAD"), counts }); console.log(`\nSaved ${Object.keys(counts).length} journeys' connector-operation counts to ${COUNTS}`); }
+  else {
+    // A second capture from the same main widens any count that varied between runs; one from another main starts over.
+    const commit = git("rev-parse", "HEAD");
+    let prior = null;
+    try { prior = loadBaseline(COUNTS); } catch { /* none yet */ }
+    const same = prior?.commit === commit;
+    const captures = same ? prior.captures + 1 : 1;
+    saveBaseline(COUNTS, { commit, captures, counts: widenBaseline(same ? prior.counts : null, counts) });
+    console.log(`\nSaved ${Object.keys(counts).length} journeys' connector-operation counts to ${COUNTS} (capture ${captures} from ${commit.slice(0, 7)}${prior && !same ? `, replacing one from ${prior.commit.slice(0, 7)}` : ""})`);
+  }
 }
 if (COMPARE_COUNTS) {
   const differences = compareCounts(baseline.counts, counts, { full: !ONLY && !CHANGED });
-  console.log(`\nconnector-operation counts against ${baseline.commit}: ${differences.length} difference(s)`);
+  console.log(`\nconnector-operation counts against ${baseline.commit.slice(0, 7)} (${baseline.captures} capture${baseline.captures === 1 ? "" : "s"}): ${differences.length} difference(s)`);
   differences.forEach((d) => console.log(" - " + describeDifference(d)));
   countsFailed = differences.length > 0;
 }

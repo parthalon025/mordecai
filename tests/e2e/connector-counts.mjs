@@ -20,10 +20,31 @@ export function countCall(counts, journey, src, op) {
 }
 
 /**
- * Every difference between a baseline's counts and a run's, in journey then operation order:
- * { journey, operation, was, now } for a count that differs, { journey, operation: null, missing: "run" } for a
- * journey the baseline has and the run lacks (reported only when `full`: a filtered run leaves out journeys on
- * purpose), and { journey, operation: null, missing: "baseline" } for a journey the run has and the baseline lacks.
+ * The baseline after one more capture: { journey: { operation: { min, max } } }, the fewest and most calls any capture of
+ * that journey saw. Some counts follow the clock and not the code (a photo that is asked for again after a failure, a
+ * search that fires as someone types, a poll), and they vary between runs of one main; each capture at the same main
+ * widens such a count's range, so a count that never varies stays exact. An operation a capture lacks counts 0 there.
+ * Journeys the capture did not run keep their range. Returns a new baseline; `ranges` (null for none yet) is left as it was.
+ */
+export function widenBaseline(ranges, tally) {
+  const out = structuredClone(ranges ?? {});
+  for (const [journey, now] of Object.entries(tally)) {
+    const before = out[journey];
+    out[journey] = {};
+    for (const op of new Set([...Object.keys(before ?? {}), ...Object.keys(now)])) {
+      const n = now[op] ?? 0;
+      out[journey][op] = before ? { min: Math.min(before[op]?.min ?? 0, n), max: Math.max(before[op]?.max ?? 0, n) } : { min: n, max: n };
+    }
+  }
+  return out;
+}
+
+/**
+ * Every difference between a baseline and a run's counts, in journey then operation order:
+ * { journey, operation, min, max, now } for a count outside the range the baseline holds (min and max are equal for a count
+ * that never varied), { journey, operation: null, missing: "run" } for a journey the baseline has and the run lacks
+ * (reported only when `full`: a filtered run leaves out journeys on purpose), and { journey, operation: null,
+ * missing: "baseline" } for a journey the run has and the baseline lacks.
  */
 export function compareCounts(baseline, current, { full = false } = {}) {
   const out = [];
@@ -31,8 +52,9 @@ export function compareCounts(baseline, current, { full = false } = {}) {
     if (!(journey in current)) { if (full) out.push({ journey, operation: null, missing: "run" }); continue; }
     if (!(journey in baseline)) { out.push({ journey, operation: null, missing: "baseline" }); continue; }
     for (const operation of [...new Set([...Object.keys(baseline[journey]), ...Object.keys(current[journey])])].sort()) {
-      const was = baseline[journey][operation] ?? 0, now = current[journey][operation] ?? 0;
-      if (was !== now) out.push({ journey, operation, was, now });
+      const { min, max } = baseline[journey][operation] ?? { min: 0, max: 0 };
+      const now = current[journey][operation] ?? 0;
+      if (now < min || now > max) out.push({ journey, operation, min, max, now });
     }
   }
   return out;
@@ -42,14 +64,14 @@ export function compareCounts(baseline, current, { full = false } = {}) {
 export function describeDifference(d) {
   if (d.missing === "run") return `[${d.journey}] did not run, and the baseline has it`;
   if (d.missing === "baseline") return `[${d.journey}] is not in the baseline`;
-  return `[${d.journey}] ${d.operation}: was ${d.was}, now ${d.now}`;
+  return `[${d.journey}] ${d.operation}: was ${d.min === d.max ? d.min : `${d.min} to ${d.max}`}, now ${d.now}`;
 }
 
-/** Writes the baseline (the commit it was captured from, and the counts with journeys in sorted order), making its folder. */
-export function saveBaseline(file, { commit, counts }) {
+/** Writes the baseline (the commit it was captured from, how many captures widened it, and its ranges with journeys in sorted order), making its folder. */
+export function saveBaseline(file, { commit, captures = 1, counts }) {
   const sorted = Object.fromEntries(Object.keys(counts).sort().map((j) => [j, Object.fromEntries(Object.keys(counts[j]).sort().map((o) => [o, counts[j][o]]))]));
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ commit, counts: sorted }, null, 2) + "\n");
+  fs.writeFileSync(file, JSON.stringify({ commit, captures, counts: sorted }, null, 2) + "\n");
 }
 
 /** Reads a baseline written by saveBaseline; a missing or misshapen file says how to capture one. */
@@ -59,9 +81,9 @@ export function loadBaseline(file) {
   try { raw = fs.readFileSync(file, "utf8"); } catch { throw new Error(`There is no baseline at ${file}. ${how}`); }
   let data;
   try { data = JSON.parse(raw); } catch { data = null; }
-  const isCount = (v) => Number.isInteger(v) && v >= 0;
+  const isRange = (v) => v && Number.isInteger(v.min) && Number.isInteger(v.max) && v.min >= 0 && v.min <= v.max;
   const ok = data && typeof data.commit === "string" && data.counts && typeof data.counts === "object" && !Array.isArray(data.counts)
-    && Object.values(data.counts).every((j) => j && typeof j === "object" && !Array.isArray(j) && Object.values(j).every(isCount));
+    && Object.values(data.counts).every((j) => j && typeof j === "object" && !Array.isArray(j) && Object.values(j).every(isRange));
   if (!ok) throw new Error(`${file} is not a baseline. ${how}`);
-  return { commit: data.commit, counts: data.counts };
+  return { commit: data.commit, captures: Number.isInteger(data.captures) && data.captures > 0 ? data.captures : 1, counts: data.counts };
 }
