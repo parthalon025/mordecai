@@ -5,6 +5,7 @@ import { parseJsonPayload } from "@/lib/payload";
 export { parseJsonPayload, payloadText } from "@/lib/payload";
 import { cn } from "@/lib/utils";
 import { isNatural } from "@/lib/ranks";
+import { fromSkin, labelWord } from "@/lib/skin";
 
 // Gestalt (the Copilot Studio agent) keeps the team roster in this OneDrive
 // file, per its "persist-team-roster" skill. The app reads and writes the
@@ -268,13 +269,14 @@ export function cellClass(band: Band, domain: Domain): string {
   }
 }
 
-export const BAND_LABEL: Record<Band, string> = {
-  top5: "Top 5",
+/** Each rank band's label; the Top 5 band says the Skin's Top 5 word. */
+export const BAND_LABEL: Record<Band, string> = fromSkin(() => ({
+  top5: labelWord("top5"),
   top10: "6–10",
   middle: "11–24",
   lesser: "25–34",
   none: "Not reported",
-};
+}));
 
 /** True when the profile has fewer than all 34 themes (for example, a Top 5 report). */
 export function isPartialProfile(p: Person): boolean {

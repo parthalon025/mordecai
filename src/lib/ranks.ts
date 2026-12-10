@@ -1,6 +1,7 @@
 // Rank bands from a Gallup ranking, in one place so copy and checks agree.
 
 import type { Person } from "@/lib/roster";
+import { labelWord } from "@/lib/skin";
 
 /** Natural themes: ranks 1 to NATURAL_TOP (the Top 5). */
 export const NATURAL_TOP = 5;
@@ -10,7 +11,8 @@ export const GROWTH_TO = 17;
 /** Themes that count toward a Proficiency fit: ranks 1 to FIT_TOP. Below it a Theme is unknown, not weak. */
 export const FIT_TOP = 10;
 
-export const NATURAL_LABEL = `Top ${NATURAL_TOP}`;
+/** The natural themes' label: the Skin's Top 5 word, read when it is used so it follows a Skin switch. */
+export const naturalLabel = () => labelWord("top5");
 export const GROWTH_RANGE = `${GROWTH_FROM}–${GROWTH_TO}`;
 
 /** A Theme's rank when it is in this Crawler's top FIT_TOP; undefined otherwise, since below that it is unknown, not weak. */

@@ -2,7 +2,7 @@ import { useTerms } from "@/hooks/use-guilds";
 import { useId, useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { DOMAINS, DOMAIN_HEX, DOMAIN_THEMES, type Domain, type Person } from "@/lib/roster";
-import { word } from "@/lib/skin";
+import { labelWord, midWord, word } from "@/lib/skin";
 import { useSettledHold } from "@/lib/settled";
 
 // Radial view of all 34 themes, grouped into the four domain arcs. Colors are
@@ -191,7 +191,7 @@ export function TeamWheel({ people }: { people: Person[] }) {
     ? `Themes in someone's top 10: ${present
         .map((s) => {
           const c = counts.get(s.theme)!;
-          return `${s.theme} (${c.top5} in top 5, ${c.top10} in 6–10)`;
+          return `${s.theme} (${c.top5} in ${midWord("top5")}, ${c.top10} in 6–10)`;
         })
         .join("; ")}.`
     : "No themes ranked yet.";
@@ -295,7 +295,7 @@ export function WheelLegend({ mode }: { mode: "team" | "person" }) {
           <span className="h-full w-1/2 bg-zinc-100" />
           <span className="h-full w-1/2 bg-zinc-100/45" />
         </span>
-        {mode === "team" ? "Top 5 · 6–10" : "Longer bar = higher rank"}
+        {mode === "team" ? `${labelWord("top5")} · 6–10` : "Longer bar = higher rank"}
       </li>
     </ul>
   );

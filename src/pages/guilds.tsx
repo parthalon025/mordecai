@@ -137,7 +137,7 @@ function GuildCard({
       <div className="flex items-start gap-3">
         <GuildBadge badge={guild.badge} size="lg" />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-base font-bold">{guild.name}</h3>
+          <h3 className="wrap-anywhere text-base font-bold">{guild.name}</h3>
           <p className="text-xs text-muted-foreground">
             {guild.kind === "org"
               ? `Org chart · ${members.length} of ${guild.orgSize ?? members.length} with a profile`

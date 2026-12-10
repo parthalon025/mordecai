@@ -172,7 +172,7 @@ export function GuildLabel({ guild, size = "sm" }: { guild: Guild; size?: keyof 
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
       <GuildBadge badge={guild.badge} size={size} />
-      <span className="truncate">{guild.name}</span>
+      <span className="min-w-0 wrap-anywhere">{guild.name}</span>
     </span>
   );
 }

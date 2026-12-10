@@ -65,7 +65,7 @@ export function ReportInsights({ person, insights }: { person: Person; insights:
                     <span className="w-6 text-right text-sm font-black tabular-nums">{t.rank}</span>
                     <DomainDot domain={t.domain} />
                     <span className="font-semibold">{t.theme}</span>
-                    {s.succeed && <span className="hidden min-w-0 truncate text-sm font-normal text-muted-foreground md:inline">{firstSentence(s.succeed)}</span>}
+                    {s.succeed && <span className="hidden min-w-0 wrap-anywhere text-sm font-normal text-muted-foreground md:inline">{firstSentence(s.succeed)}</span>}
                   </span>
                 </AccordionTrigger>
                 <AccordionContent className="space-y-3 pb-4 pl-9 text-sm">

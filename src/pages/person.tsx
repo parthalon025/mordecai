@@ -689,8 +689,8 @@ function PersonView({ roster }: { roster: Roster }) {
           <Avatar name={person.name} size="lg" domain={person.dominantDomains[0]} className="ring-4 ring-background shadow-md" />
           <div className="min-w-0 flex-1">
             <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{fill("{Crawler}")}</p>
-            <h1 className="truncate text-2xl font-black tracking-wide">{person.name}</h1>
-            {header.directoryLine && <p className="truncate text-sm text-muted-foreground">{header.directoryLine}</p>}
+            <h1 className="wrap-anywhere text-2xl font-black tracking-wide">{person.name}</h1>
+            {header.directoryLine && <p className="wrap-anywhere text-sm text-muted-foreground">{header.directoryLine}</p>}
             {header.resolutionNote && (
               <p className="text-xs text-muted-foreground" data-pdf-exclude>
                 {header.resolutionNote}

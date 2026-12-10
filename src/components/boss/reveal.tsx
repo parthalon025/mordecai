@@ -193,7 +193,7 @@ export function RevealView({
           {!presenting && rv.selfBias !== null && (
             <p>
               <span className="font-medium">Self-bias: </span>
-              {pct(rv.selfBias)} of #1 picks were in the voter's own Top 5.
+              {pct(rv.selfBias)} of #1 picks were in the voter's own {midWord("top5")}.
             </p>
           )}
         </section>

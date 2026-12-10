@@ -113,7 +113,7 @@ export function PlayedPath({ s }: { s: Session }) {
                   >
                     <span className="font-mono">{n.id === "MERGE" ? labelWord("merge") : n.id}</span>
                     <span className="sr-only">{n.lit ? " (played)" : " (not taken)"}</span>
-                    <span className="line-clamp-3 block">{n.text}</span>
+                    <span className="block">{n.text}</span>
                   </li>
                 ))}
             </ul>

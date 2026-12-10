@@ -14,9 +14,11 @@ export const covers = [
   "src/lib/crawler-sheet.ts",
   "src/components/strengths/leadership.tsx",
   "src/pages/handbook.tsx",
+  "src/pages/person.tsx",
+  "src/pages/home.tsx",
 ];
 
-export async function steps({ step, check, open, partyReady, state, settled, shot, LOAD_MS, OUT }) {
+export async function steps({ step, check, open, partyReady, state, settled, shot, LOAD_MS, OUT, testDay }) {
 await step("Progressive disclosure: secondary sections start closed, summarize, open on demand and remember", async () => {
   const { app, page, ctx } = await open("?variant=raw&loot=1&deep=1&cal=1&meAs=avery", { collapsed: true });
   await partyReady(app);
@@ -112,6 +114,42 @@ await step("Dark mode and mobile layouts render", async () => {
   check(overflow <= 1, `no page-level horizontal overflow on mobile (${overflow}px)`);
   await shot(m.page, "07-team-mobile");
   await m.ctx.close();
+});
+
+await step("A long unbroken Crawler name shows in full on the Person page and in the Quest log at 390, 900 and 1280, with no page overflow", async () => {
+  // A surname with no space or hyphen to break at, wider than a phone at the heading's size: it can only break inside the word.
+  const name = "Maximiliannepomuk Featherstonehaughwolfeschlegel";
+  const person = { name, themes: ["Achiever", "Relator", "Focus", "Learner", "Arranger"], dominantDomains: ["Executing"], sharedWithConsent: testDay(-30) };
+  const plan = { person: name, goal: "Lead the quarterly planning review for the whole org", leadTheme: "Achiever", approach: "", partner: "", email: "", keyResult: "KR2: Every quarterly plan reviewed by the people who carry it out before it is shared", checkIn: testDay(14), status: "in-progress", updatedAt: "2026-09-01T00:00:00Z" };
+  const files = {
+    "/Team Strengths Tracker/roster.json": JSON.stringify({ people: [person], pairingHistory: [] }),
+    "/Team Strengths Tracker/development-plans.json": JSON.stringify({ version: 1, plans: [plan] }),
+  };
+  const { app, page, ctx } = await open("?variant=raw", { files });
+  /** Page overflow, and whether the element's text is cut: wider than its box, or its box past the viewport. */
+  const measure = (loc) =>
+    loc.evaluate((el) => {
+      const r = el.getBoundingClientRect(), cw = document.documentElement.clientWidth;
+      return { overflow: document.documentElement.scrollWidth - cw, clipped: el.scrollWidth - el.clientWidth > 1 || r.right > cw + 1 || r.left < -1, text: el.textContent.trim() };
+    });
+  const atWidths = async (loc, what) => {
+    for (const width of [390, 900, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await settled(page);
+      const m = await measure(loc);
+      check(m.text === name && !m.clipped && m.overflow <= 1, `${what} at ${width}: the whole name, not clipped, no page overflow (${m.text === name ? "whole" : "cut"}, clipped ${m.clipped}, ${m.overflow}px)`);
+    }
+  };
+  // The Quest log row: the name is the first line of the row's link.
+  const row = app.locator("section[aria-labelledby=checkins-heading]").getByRole("link", { name: new RegExp(name.split(" ")[0]) });
+  await row.waitFor({ timeout: LOAD_MS });
+  await atWidths(row.getByText(name, { exact: true }), "Quest log row");
+  await row.click();
+  const heading = app.getByRole("heading", { name, level: 1 });
+  await heading.waitFor({ timeout: LOAD_MS });
+  await atWidths(heading, "Person page heading");
+  await shot(page, "long-name-person");
+  await ctx.close();
 });
 
 await step("Presenting mode hides private sections", async () => {
