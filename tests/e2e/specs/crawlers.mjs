@@ -21,6 +21,8 @@ export const covers = [
   "src/components/strengths/crawler-depth.tsx",
   "src/pages/person.tsx",
   "src/lib/close-out.ts",
+  "src/lib/boss-session.ts",
+  "src/lib/boss-why.ts",
   "src/components/strengths/remove-crawler-dialog.tsx",
   "src/pages/home.tsx",
   "src/pages/partnerships.tsx",
@@ -435,7 +437,7 @@ await step("Clear leftovers: counts first, clears only what names someone off th
   const lines = await list.getByRole("listitem").allInnerTexts();
   check(["1 quest", "Their name as partner on 1 other quest (the quest stays)", "1 alliance that names them", "1 loot box that names them", "Their name in the text of 1 Boss Room session (the session stays)"].every((l) => lines.includes(l)), `the dialog counts each kind from the files (${JSON.stringify(lines)})`);
   const now = await files(page);
-  check([ROSTER, PLANS, LOOT].every((p) => now[p] === before[p]), "nothing is deleted before the Manager confirms");
+  check([ROSTER, PLANS, LOOT, SESSIONS].every((p) => now[p] === before[p]), "nothing is deleted before the Manager confirms");
   await dlg.getByRole("button", { name: "Clear", exact: true }).click();
   await waitFor(page, (s) => !/Elena Ruiz/.test(s.files["/Team Strengths Tracker/roster.json"] || "Elena Ruiz"), "roster written last", LOAD_MS);
   const after = await files(page);

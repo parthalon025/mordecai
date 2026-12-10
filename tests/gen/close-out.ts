@@ -12,7 +12,7 @@ import { emptyPlan, fetchPlans, savePlan } from "@/lib/development";
 import { SESSIONS_PATH, fetchSessions, saveSession } from "@/lib/boss-store";
 import { reveal, roomLoadouts, totalsRow } from "@/lib/boss-engine";
 import { readVotes, recount } from "@/lib/boss-vote-reader";
-import type { VoteSourceReader } from "@/lib/vote-source";
+import { voteSource, type VoteConnectors } from "@/lib/vote-source";
 import type { CountedLoadout, RawResponse, Session } from "@/lib/boss-types";
 import { LOOT_PATH } from "@/lib/loot";
 import { partyRead, scrubNames } from "@/lib/party-read";
@@ -390,9 +390,12 @@ for (const file of Object.keys(PATHS) as FileId[]) {
 
     // The Form still holds the original answers. A later read of the closed Session recounts its votes and captures why lines again from
     // them; the saved lines stay rewritten, because a line whose reason tags are saved is never saved again.
-    const original: RawResponse[] = s1.loadouts.map((l) => ({ source: "forms", ref: l.ref, voter: l.voter, submitted: l.submitted, picks: l.picks, why: s1.whyText?.[l.ref] ?? "", want: null, most: null, least: null }));
-    const form = { kind: "forms", label: "Form", link: "", ready: true, startCursor: async () => 0, read: async () => ({ found: original, cursor: 9, gaps: [] }) } as unknown as VoteSourceReader;
+    // The real Forms reader on a fake of the connector calls: each response number answers with its original record.
+    const original = new Map(s1.loadouts.map((l) => [l.ref, { responder: l.voter, submitDate: l.submitted, q1: l.picks[0], q2: l.picks[1], q3: l.picks[2], qw: s1.whyText?.[l.ref] ?? "" }]));
+    const port: VoteConnectors = { formsResponse: async (_f, n) => original.get(String(n)) ?? null, excelRows: async () => [], listItems: async () => [], deleteListItems: async () => 0 };
+    const form = voteSource({ kind: "forms", formId: "f1", link: "", title: "", map: { first: "q1", second: "q2", third: "q3", why: "qw", want: "", most: "", least: "" }, calibratedRef: 0, sequential: "yes" }, port)!;
     const read = await readVotes({ session: a1!, fresh: (id) => after.find((s) => s.id === id), source: form, group: { ready: true, members: [SAM, PRIYA], manager: "boss@contoso.com" } });
+    ok(!!read.changed, "the read recounts the closed Session from the Form");
     if (read.changed) await saveSession(read.changed);
     const back = (await fetchSessions())[0]!;
     ok(JSON.stringify((read.changed ?? a1)!.whyText) === JSON.stringify(a1!.whyText) && JSON.stringify(back.whyText) === JSON.stringify(a1!.whyText), `read again from the original answers, the lines stay rewritten: ${JSON.stringify(read.changed?.whyText)}`);
