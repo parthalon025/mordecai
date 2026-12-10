@@ -1,4 +1,4 @@
-// Lint for what eslint cannot say. Run by the gate:
+// Lint for what eslint cannot say, and the self-test of Mordecai's one ESLint rule (7). Run by the gate:
 //   node tests/lint/check.mjs
 // 1. Test lint: no unexplained sleeps or wall-clock reads in the e2e.
 //    Marker on the same or previous line: `// elapsed-time: <reason>` (waitForTimeout), `// clock-ok: <reason>` (Date in specs).
@@ -26,11 +26,14 @@
 //    a namespace, `export *` or a bare import) from any other Module fails, naming the Module and the client; so does a client the Module
 //    is not listed for. A glob string that names generated/ counts as an import everywhere except the agent Module, whose glob may name
 //    only the Copilot Studio client (MAY_GLOB_GENERATED). An entry that no longer holds fails too, so the list shrinks as each area moves
-//    onto its CMR Adapter Module. The check is here, not in the ESLint config (a protected scaffold file).
-// 7. No spreadsheet reading with SheetJS in src: the ESLint rule `aether-app/no-sheetjs-read` (eslint.config.js) fails app code that calls SheetJS's
-//    `read`, `readFile` or `readFileSync` (on the namespace or default import, imported by name, taken out of the namespace or re-exported), or imports
-//    `xlsx` dynamically. Mordecai only writes workbooks, which is why the two open xlsx Dependabot alerts are dismissed as "vulnerable code not used"
-//    (issue #197). Unlike 2 to 6 this is an ESLint rule, so the check here runs the project's own ESLint config on sample sources: a config that loses the rule fails.
+//    onto its CMR Adapter Module. The check is here rather than in the ESLint config, a template-owned file where Mordecai keeps its edits to the one rule in 7 (issue #197).
+// 7. No spreadsheet reading with SheetJS in src: the ESLint rule `aether-app/no-sheetjs-read` (eslint.config.js) fails app code that names SheetJS's
+//    `read`, `readFile` or `readFileSync` (on the namespace or default import, imported by name, taken out of the namespace or re-exported), imports
+//    `xlsx` dynamically, or uses the namespace or default import in any way it cannot follow (copied, passed, spread, exported, a computed member):
+//    only direct member access (`XLSX.write`, `XLSX.utils...`), a destructuring with static keys and types pass. Mordecai only writes workbooks, which
+//    is why the two xlsx Dependabot alerts are dismissed as "vulnerable code not used" (issue #197: the prototype-pollution alert needs SheetJS to
+//    read a crafted file; the regular-expression alert names no code path). Unlike 2 to 6 this is an ESLint rule, so the check here runs the project's
+//    own ESLint config on sample sources: a config that loses the rule fails.
 // The checks in 2 to 7 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, SHEETJS_PROBES); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
@@ -497,7 +500,7 @@ const styleSheets = walk(path.join(APP, "src")).filter((f) => f.endsWith(".css")
 for (const f of styleSheets) bad.push(...cuts(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
 
 /* ---------- 7. The ESLint rule that keeps SheetJS from reading spreadsheets (issue #197) ---------- */
-// The two open Dependabot alerts on xlsx 0.18.5 are dismissed as "vulnerable code not used" because Mordecai only writes workbooks.
+// The two Dependabot alerts on xlsx 0.18.5 are dismissed as "vulnerable code not used" because Mordecai only writes workbooks.
 // `aether-app/no-sheetjs-read` in eslint.config.js keeps that true. This proves, with the project's own ESLint config, that the rule
 // goes red on a read and stays green on a write, so a config that loses the rule (a template refresh, a re-listed rule block) fails the gate.
 const SHEETJS_RULE = "aether-app/no-sheetjs-read";
@@ -514,6 +517,18 @@ const SHEETJS_PROBES = [
   ["read named by a string key", "src/lib/x.ts", 'import * as XLSX from "xlsx"; XLSX["read"](new Uint8Array());', 1],
   ["read taken out of the namespace", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const { read } = XLSX; read(new Uint8Array());', 1],
   ["read kept in a variable", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const r = XLSX.read; r(new Uint8Array());', 1],
+  ["the namespace copied to a variable", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const X = XLSX; X.read(new Uint8Array());', 1],
+  ["read through .default on the namespace", "src/lib/x.ts", 'import * as XLSX from "xlsx"; XLSX.default.read(new Uint8Array());', 1],
+  ["read assigned out of the namespace", "src/lib/x.ts", 'import * as XLSX from "xlsx"; let r: unknown; ({ read: r } = XLSX); void r;', 1],
+  ["read left in the rest of a destructuring", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const { utils, ...rest } = XLSX; void utils; rest.read(new Uint8Array());', 1],
+  ["read taken out by a template key", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const { [`read`]: r } = XLSX; r(new Uint8Array());', 1],
+  ["the namespace handed to a function that reads", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const f = (m: typeof XLSX) => m.read(new Uint8Array()); f(XLSX);', 1],
+  ["the namespace exported for another Module to read", "src/lib/x.ts", 'import * as XLSX from "xlsx"; export { XLSX };', 1],
+  ["a member named by a variable", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const k = "read"; (XLSX as unknown as Record<string, (d: Uint8Array) => unknown>)[k](new Uint8Array());', 1],
+  ["the namespace spread into an object", "src/lib/x.ts", 'import * as XLSX from "xlsx"; export const all = { ...XLSX };', 1],
+  ["the default taken by name", "src/lib/x.ts", 'import { default as Sheets } from "xlsx"; const S = Sheets; S.read(new Uint8Array());', 1],
+  ["only writers named on the namespace and its default", "src/lib/x.ts", 'import * as XLSX from "xlsx"; XLSX.default.utils.book_new(); const { utils, write } = XLSX; void utils; void write;', 0],
+  ["a type of the namespace and a type taken from it", "src/lib/x.ts", 'import * as XLSX from "xlsx"; export type W = XLSX.WorkBook; export type T = typeof XLSX; export type U = typeof XLSX.utils;', 0],
   ["read through a type assertion", "src/lib/x.ts", 'import * as XLSX from "xlsx"; (XLSX as unknown as { read: (d: Uint8Array) => unknown }).read(new Uint8Array());', 1],
   ["read re-exported by name", "src/lib/x.ts", 'export { read } from "xlsx";', 1],
   ["everything re-exported", "src/lib/x.ts", 'export * from "xlsx";', 1],

@@ -358,22 +358,26 @@ const rawDrawingCanvasPlugin = {
         };
       },
     },
-    // Mordecai only writes workbooks with SheetJS (xlsx 0.18.5, the last release on npm). Its two open Dependabot alerts, prototype
-    // pollution and a regular-expression slowdown, both need SheetJS to read a crafted file, and the fixed releases come only from
-    // SheetJS's own download site, which company installs cannot reach. The alerts are dismissed as "vulnerable code not used" on the
-    // strength of this rule (issue #197): it fails app code that reads a spreadsheet through SheetJS (`read`, `readFile`,
-    // `readFileSync`), named on a namespace or default import, imported by name, taken out of the namespace or re-exported. Writing and
-    // the `utils` builders stay allowed. A dynamic `import("xlsx")` or `require("xlsx")` is refused too, because what it calls can't be
-    // followed: import it statically.
+    // Mordecai only writes workbooks with SheetJS (xlsx 0.18.5, the last release on npm). Its two Dependabot alerts are a prototype
+    // pollution that needs SheetJS to read a crafted file, and a regular-expression slowdown that names no code path (the only text the
+    // export hands SheetJS is what people typed into Mordecai in their own browser). The fixed releases come only from SheetJS's own
+    // download site, which company installs cannot reach. The alerts are dismissed as "vulnerable code not used" on the strength of this
+    // rule (issue #197), which fails closed: SheetJS's `read`, `readFile` and `readFileSync` fail wherever they are named (on a
+    // namespace or default import, imported by name, taken out of the namespace or re-exported), and so does any use of the namespace or
+    // default import that this rule cannot follow (copied, passed, spread, exported, a computed member). Writing and the `utils`
+    // builders stay allowed, as direct member access (`XLSX.write`, `XLSX.utils...`), and so do types. A dynamic `import("xlsx")` or
+    // `require("xlsx")` is refused too, because what it calls can't be followed: import it statically.
     "no-sheetjs-read": {
       meta: {
         type: "problem",
         schema: [],
         messages: {
           read:
-            "SheetJS `{{name}}` reads a spreadsheet. Mordecai only writes workbooks with SheetJS, and that is why the two open xlsx Dependabot alerts (both need SheetJS to read a crafted file) are dismissed as \"vulnerable code not used\". To read uploaded spreadsheets, first reopen the dependency question: the fixed SheetJS is not on npm, and company computers install only from npm. See issue #197.",
+            "SheetJS `{{name}}` reads a spreadsheet. Mordecai only writes workbooks with SheetJS, and that is why the two xlsx Dependabot alerts are dismissed as \"vulnerable code not used\" (the prototype-pollution alert needs SheetJS to read a crafted file; the regular-expression alert names no code path, and the only text the export hands SheetJS is what people typed into Mordecai in their own browser). To read uploaded spreadsheets, first reopen the dependency question: the fixed SheetJS is not on npm, and company computers install only from npm. See issue #197.",
+          indirect:
+            "Use SheetJS only by direct member access (`XLSX.write`, `XLSX.utils...`), so this rule can see that nothing reads a spreadsheet. A copy, an argument, a spread, an export or a computed member hides what is called. See issue #197.",
           dynamic:
-            "Import `xlsx` with a static `import`, so this rule can see which SheetJS functions are called. Mordecai must never read a spreadsheet with SheetJS (the open xlsx Dependabot alerts are dismissed on that basis; they need SheetJS to read a crafted file). See issue #197.",
+            "Import `xlsx` with a static `import`, so this rule can see which SheetJS functions are called. Mordecai must never read a spreadsheet with SheetJS (the xlsx Dependabot alerts are dismissed on that basis; the prototype-pollution one needs SheetJS to read a crafted file). See issue #197.",
         },
       },
       create(context) {
@@ -402,8 +406,7 @@ const rawDrawingCanvasPlugin = {
         const keyName = (property) => {
           if (property.type !== "Property") return undefined;
           if (!property.computed && property.key.type === "Identifier") return property.key.name;
-          if (property.key.type === "Literal" && typeof property.key.value === "string") return property.key.value;
-          return undefined;
+          return staticSource(property.key);
         };
         const staticSource = (node) => {
           if (node?.type === "Literal" && typeof node.value === "string") return node.value;
@@ -411,20 +414,42 @@ const rawDrawingCanvasPlugin = {
           return undefined;
         };
         const report = (node, name) => context.report({ node, messageId: "read", data: { name } });
-        const reads = (reference) => {
-          const value = outermost(reference.identifier);
+        const indirect = (node) => context.report({ node, messageId: "indirect" });
+        // Keys of a destructuring of the namespace: all static, none a reader, no rest element.
+        const checkPattern = (pattern) => {
+          for (const property of pattern.properties) {
+            const name = property.type === "Property" ? keyName(property) : undefined;
+            if (name === undefined || name === "default") indirect(property);
+            else if (readNames.has(name)) report(property, name);
+          }
+        };
+        const inTypePosition = (node) => {
+          let current = node;
+          while (current.parent?.type === "TSQualifiedName") current = current.parent;
+          return current.parent?.type === "TSTypeQuery";
+        };
+        // A use of the namespace or default import passes only as one of the allowed shapes; anything else is `indirect`.
+        const checkUse = (value) => {
           const parent = value.parent;
           if (parent?.type === "MemberExpression" && parent.object === value) {
             const name = propertyName(parent);
-            if (readNames.has(name)) report(parent, name);
+            if (name === undefined) indirect(parent);
+            else if (readNames.has(name)) report(parent, name);
+            else if (name === "default") checkUse(outermost(parent));
+          } else if (parent?.type === "VariableDeclarator" && parent.init === value && parent.id.type === "ObjectPattern") {
+            checkPattern(parent.id);
           } else if (
-            parent?.type === "VariableDeclarator" && parent.init === value && parent.id.type === "ObjectPattern"
+            parent?.type === "AssignmentExpression" && parent.operator === "=" && parent.right === value &&
+            parent.left.type === "ObjectPattern"
           ) {
-            for (const property of parent.id.properties) {
-              const name = keyName(property);
-              if (readNames.has(name)) report(property, name);
-            }
+            checkPattern(parent.left);
+          } else {
+            indirect(value);
           }
+        };
+        const reads = (reference) => {
+          if (reference.isValueReference === false || inTypePosition(reference.identifier)) return;
+          checkUse(outermost(reference.identifier));
         };
         return {
           ImportDeclaration(node) {
@@ -433,12 +458,16 @@ const rawDrawingCanvasPlugin = {
               if (specifier.type === "ImportSpecifier") {
                 if (specifier.importKind === "type") continue;
                 const imported = specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value;
-                if (readNames.has(imported)) report(specifier, imported);
-              } else {
-                // The namespace or default import: every use of it is checked.
-                for (const variable of context.sourceCode.getDeclaredVariables(specifier)) {
-                  variable.references.forEach(reads);
+                if (readNames.has(imported)) {
+                  report(specifier, imported);
+                  continue;
                 }
+                // Any other named import is a function or builder, except `default`, which is the namespace.
+                if (imported !== "default") continue;
+              }
+              // The namespace or default import: every use of it is checked, and only direct member access passes.
+              for (const variable of context.sourceCode.getDeclaredVariables(specifier)) {
+                variable.references.forEach(reads);
               }
             }
           },

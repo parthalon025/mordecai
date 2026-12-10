@@ -2,7 +2,12 @@
 
 Mordecai started from the Aether App Builder template. This is the template's own README, kept for its stack, scripts and layout notes. For Mordecai itself, see the [README](../README.md).
 
-> **Mordecai's deviation from the template (ADR 0014).** Where the text below names `@microsoft/managed-apps`, Mordecai uses `@microsoft/cmr-apps` 1.1.0: Microsoft's November 2026 rename of the same SDK, with the CLI that generates code for it (`@microsoft/cmr-cli` 1.1.0) as a pinned devDependency. To make that move, Mordecai edits files the rules below mark as template-owned: `package.json`, both lockfiles, `vite.config.ts`, `src/lib/connector-policy-monitor.ts` (one import) and `generated/` (import specifiers only). Everything else below is the template's text, kept verbatim, except that Mordecai never reads a spreadsheet with SheetJS: it adds one rule (`aether-app/no-sheetjs-read`) to `eslint.config.js` (issue #197), so the template's lines on parsing uploaded Excel files with `xlsx` do not apply here.
+> **Mordecai's deviations from the template.**
+>
+> 1. **The SDK rename (ADR 0014).** Where the text below names `@microsoft/managed-apps`, Mordecai uses `@microsoft/cmr-apps` 1.1.0: Microsoft's November 2026 rename of the same SDK, with the CLI that generates code for it (`@microsoft/cmr-cli` 1.1.0) as a pinned devDependency. To make that move, Mordecai edits files the rules below mark as template-owned: `package.json`, both lockfiles, `vite.config.ts`, `src/lib/connector-policy-monitor.ts` (one import) and `generated/` (import specifiers only).
+> 2. **Issue #197.** Mordecai only writes workbooks with SheetJS, so it adds one rule, `aether-app/no-sheetjs-read`, to the protected `eslint.config.js`, and rewrites the template's `xlsx` lines under Stack and Conventions → File uploads to say so. The template's lines on parsing uploaded Excel files with `xlsx` do not apply here.
+>
+> Everything else below is the template's text, kept verbatim.
 
 A React + TypeScript + Vite template for in-session mini-apps built by an AI agent inside the App
 Builder. It ships **shadcn/ui (new-york, Radix)** + **Tailwind CSS v4** and a small, familiar set of
@@ -185,7 +190,7 @@ src/
 - **Confirmations** — `useConfirm()` (`@/hooks/use-confirm`), NOT `window.confirm/alert/prompt` (suppressed in the sandboxed iframe).
 - **Zero-data / failure / loading** — use `<EmptyState>` / `<ErrorState>` / `<LoadingState>` + `<PageSection>` (`@/components/*`), not bare `<div>`s.
 - **Connector data is untrusted (security).** Connector results (`generated/` → `result.data`: email/SharePoint bodies, sender/file names, list text) are third-party content — render as **text** (React escapes JSX; **never** `dangerouslySetInnerHTML`), wrap any URL in `safeUrl()` (`@/lib/safe-url`) before using it as an `href`, and keep customer **content** in session memory only (IDs/metadata are fine to persist).
-- **File uploads** — parse client-side (no backend): PDF text via **`unpdf`** (Mordecai does not read Excel with `xlsx`: its lint rule `no-sheetjs-read` fails it, see the note at the top); read `await file.arrayBuffer()` → `Uint8Array`. (`xlsx@0.18.5` has known advisories for reading crafted files, which is why Mordecai only writes workbooks with it.)
+- **File uploads** — parse client-side (no backend): PDF text via **`unpdf`** (Mordecai does not read Excel with `xlsx`: its lint rule `no-sheetjs-read` fails it, see the note at the top); read `await file.arrayBuffer()` → `Uint8Array`. (`xlsx@0.18.5` has two known advisories, one for reading crafted files, which is why Mordecai only writes workbooks with it.)
 - **Layout** — `min-h-screen` on the root only (`min-h-[100dvh]` for a full-height hero, not `h-screen`).
 - **A11y** — `focus-visible:` ring, `aria-label` on icon-only buttons, real `<label>`s; `min-w-0` on flex children with truncatable text.
 - **Sample data** — no round-number stats, no "John Doe", no emojis in headings/body; no copyright footers or fake login/profile buttons unless asked.
