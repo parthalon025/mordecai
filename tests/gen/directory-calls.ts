@@ -48,6 +48,8 @@ for (const row of DIRECTORY_CALLS) {
       inFlight++; startedInWave++;
       await turn();
       if (--inFlight === 0) { waves.push(startedInWave); startedInWave = 0; }
+      // { rejects: value }: the call itself rejects with that value, as a generated client that throws would.
+      if (answer && typeof answer === "object" && "rejects" in answer) throw (answer as { rejects: unknown }).rejects;
       return answer;
     });
   }

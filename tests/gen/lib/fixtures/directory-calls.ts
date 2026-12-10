@@ -524,4 +524,15 @@ export const DIRECTORY_CALLS: readonly DirectoryCallRow[] = [
     calls: [["Office365UsersService", "UserPhoto_V2", ["bo"]]],
     ends: { returns: null },
   },
+  {
+    // Added with the Directory move (#108), recorded from main before it: { rejects } makes the connector call itself reject with
+    // that value. Only a failed answer is no photo; a rejected call is thrown (spec #94 makes a photo nothing on any failure only
+    // on the On this computer route, #124).
+    scenario: "photo: a connector call that rejects is thrown as it came, not read as no photo",
+    drives: "fetchPhoto",
+    input: ["bo"],
+    answers: { "Office365UsersService.UserPhoto_V2": [{ rejects: { message: "The host did not answer." } }] },
+    calls: [["Office365UsersService", "UserPhoto_V2", ["bo"]]],
+    ends: { throws: { message: "The host did not answer." } },
+  },
 ];
