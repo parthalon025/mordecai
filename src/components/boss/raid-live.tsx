@@ -13,19 +13,19 @@ import { RaidCanvas } from "@/components/boss/raid-canvas";
 import { labelWord, lowerWord, midWord } from "@/lib/skin";
 
 /** The shared-screen line at a decision point the Manager decides (a tie, or no "Most like me" answers), and the pick among the options offered. Neither shows names or counts. */
-export function TiePick({ line, options, order, value, onPick }: { line: string; options: ApproachId[]; order: ApproachId[]; value: ApproachId | null; onPick: (id: ApproachId) => void }) {
+export function ManagerPick({ line, options, order, value, onPick }: { line: string; options: ApproachId[]; order: ApproachId[]; value: ApproachId | null; onPick: (id: ApproachId) => void }) {
   if (!line) return null;
   // Voters saw shuffled letters; the pick uses the same letters.
   const label = (id: ApproachId) => APPROACH_IDS[order.indexOf(id)] ?? id;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <p className="text-sm font-semibold text-amber-300" role="status" aria-live="polite">
+      <p className="text-sm font-semibold text-primary" role="status" aria-live="polite">
         {line}
       </p>
-      <Label htmlFor="tie-pick" className="text-xs text-muted-foreground">
+      <Label htmlFor="manager-pick" className="text-xs text-muted-foreground">
         Leader's pick
       </Label>
-      <NativeSelect id="tie-pick" size="sm" value={value ?? ""} onChange={(e) => e.target.value && onPick(e.target.value as ApproachId)}>
+      <NativeSelect id="manager-pick" size="sm" value={value ?? ""} onChange={(e) => e.target.value && onPick(e.target.value as ApproachId)}>
         <NativeSelectOption value="">Choose…</NativeSelectOption>
         {[...options].sort((a, b) => label(a).localeCompare(label(b))).map((id) => (
           <NativeSelectOption key={id} value={id}>

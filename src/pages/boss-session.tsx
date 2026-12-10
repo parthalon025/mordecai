@@ -13,7 +13,7 @@ import { Private } from "@/components/strengths/private";
 import { ApproachBoard, QrCode, StepClock, ThemeBoard, pct } from "@/components/boss/parts";
 import { Countdown, RevealView } from "@/components/boss/reveal";
 import { chooseApproach, extend, goTo, revealFor, openDebrief } from "@/lib/boss-session";
-import { MoveMoments, NotTakenWalk, PlayedPath, SpreadView, TiePick, WalkPath } from "@/components/boss/raid-live";
+import { ManagerPick, MoveMoments, NotTakenWalk, PlayedPath, SpreadView, WalkPath } from "@/components/boss/raid-live";
 import { PartyReadPanel } from "@/components/boss/party-read";
 import { assignResponses, consensusReference, raidMetrics, reachLabel, totalsRow } from "@/lib/boss-engine";
 import {
@@ -434,7 +434,7 @@ function SessionView({ s }: { s: Session }) {
             </Button>
           )}
           {/* At a tie, or with no "Most like me" answers, the Manager picks; the split is recorded, never shown. */}
-          {a.tie && <TiePick line={a.tie.line} options={a.tie.options} order={s.approachOrder} value={flow.chosen} onPick={(id) => save(a.tie!.pick(id))} />}
+          {a.managerPick && <ManagerPick line={a.managerPick.line} options={a.managerPick.options} order={s.approachOrder} value={flow.chosen} onPick={(id) => save(a.managerPick!.pick(id))} />}
           {a.releaseReaction && (
             <Button disabled={a.releaseReaction.disabled} onClick={() => save(a.releaseReaction!.next())}>
               <Swords aria-hidden="true" className="size-4" /> {a.releaseReaction.label}

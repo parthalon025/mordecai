@@ -76,7 +76,7 @@ await step("Live Raid: a Party of 8 ties, the leader decides, and Turn 1 Normal 
   const t = await frameText(page);
   check(!/Avery|Priya|contoso/i.test(t), "the shared screen shows no names at the tie");
   check(!S.noEndYet.test(t), "no Merge straight from the approach vote");
-  await app.locator("#tie-pick").selectOption({ label: `Option ${B}` });
+  await app.locator("#manager-pick").selectOption({ label: `Option ${B}` });
   await app.getByRole("button", { name: "Release the reaction" }).click({ timeout: 20000 });
   await app.getByRole("heading", { name: /The situation reacts · Message/ }).waitFor({ timeout: 15000 });
   check(await app.getByText(text("R2").slice(0, 60)).isVisible(), "approach B plays R2 Normal on the first run");
@@ -156,10 +156,10 @@ await step("Live Raid: no approach answers from a Party of 8, the Manager choose
   await round(app, page, V2, Array(8).fill(null));
   await app.getByText(S.noAnswers, { exact: true }).waitFor({ timeout: 20000 });
   check(!/Avery|Priya|contoso/i.test(await frameText(page)), "the shared screen shows no names with no answers");
-  const offered = await app.locator("#tie-pick option").allInnerTexts();
+  const offered = await app.locator("#manager-pick option").allInnerTexts();
   check(offered.join("|") === "Choose…|Option A|Option B|Option C|Option D", `the pick offers all four approaches: ${offered.join("|")}`);
   // Approach C goes to R3 in the owner's tree.
-  await app.locator("#tie-pick").selectOption({ label: `Option ${shown(s, "C")}` });
+  await app.locator("#manager-pick").selectOption({ label: `Option ${shown(s, "C")}` });
   await app.getByRole("button", { name: "Release the reaction" }).click({ timeout: 20000 });
   await app.getByRole("heading", { name: /The situation reacts · Phone call/ }).waitFor({ timeout: 15000 });
   check(await app.getByText(text("R3").slice(0, 60)).isVisible(), "approach C plays R3 Normal");

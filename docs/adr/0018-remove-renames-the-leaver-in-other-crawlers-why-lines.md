@@ -17,7 +17,7 @@ ADR 0013 deletes everything that names a Crawler who leaves, their own why text 
 
 ## Debrief free text is not covered
 
-Debrief "one thing to change" answers that name a leaver stay as written. Nothing shows or exports them, so they never leave the Sessions file, and a rewrite there would not stick: each read of a Session's votes rebuilds the debrief answers from the vote source while the Form still holds them. A follow-up can take this on with its own design.
+Debrief "one thing to change" answers that name a leaver stay as written. Nothing shows or exports them, so they never leave the Sessions file, and a rewrite there would not stick: each read of a Session's votes rebuilds the debrief answers from the vote source while the Form still holds them. A follow-up can take this on with its own design (#207).
 
 ## Considered options
 

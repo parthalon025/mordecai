@@ -123,7 +123,7 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
   ok(sessionFlow(s, input({ counted: false })).panels.reveal === "countdown", "countdown first");
   const f = sessionFlow(s, input());
   ok(f.panels.reveal === "result" && f.chooseInReveal, "result; the manager picks on the reveal");
-  ok(f.actions.closeSession && f.actions.tie === null && f.actions.releaseReaction === null && f.actions.merge === null && f.actions.playTurn2 === null, "Single: close, no Raid controls");
+  ok(f.actions.closeSession && f.actions.managerPick === null && f.actions.releaseReaction === null && f.actions.merge === null && f.actions.playTurn2 === null, "Single: close, no Raid controls");
   ok(f.panels.moveMoments === null && !f.panels.underPressure && f.panels.inject === null, "Single: no Raid moments");
 }
 
@@ -135,15 +135,15 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
   ok(f.actions.releaseReaction?.disabled === false && f.actions.merge === null && f.actions.playTurn2 === null, "approach revealed: release the reaction");
   ok(f.panels.moveMoments?.debrief?.heading === "Debrief: the approach" && f.panels.moveMoments.next?.heading === "What will this test next?", "approach debrief and next-test moment");
   ok(sessionFlow(s, input({ counted: false })).panels.moveMoments === null, "moments wait for the countdown");
-  ok(f.actions.tie?.line === "", "no tie, no tie line");
+  ok(f.actions.managerPick?.line === "", "no tie, no tie line");
 
   const tied = sessionFlow(s, input({ approaches: res(["A", "B"]) }));
-  ok(tied.actions.tie?.line === "Tie: the leader decides" && tied.chosen === null, "a tie: the leader decides");
+  ok(tied.actions.managerPick?.line === "Tie: the leader decides" && tied.chosen === null, "a tie: the leader decides");
   ok(tied.actions.releaseReaction?.disabled === true && tied.panels.moveMoments?.next === null, "a tie blocks the reaction until the leader picks");
   const picked = { ...s, moves: s.moves.map((m) => (m.id === "action" ? { ...m, chosen: "B" as ApproachId } : m)) };
   const pf = sessionFlow(picked, input({ approaches: res(["A", "B"]) }));
   ok(pf.chosen === "B" && pf.actions.releaseReaction?.disabled === false, "the leader's pick unblocks the reaction");
-  const pickedSplit = pf.actions.tie!.pick("A");
+  const pickedSplit = pf.actions.managerPick!.pick("A");
   ok(pickedSplit.moves.find((m) => m.id === "action")?.chosen === "A" && pickedSplit.moves.find((m) => m.id === "action")?.tieBreak === true, "the tie pick records the leader's choice as a tie");
 
   // B → R2 → option B goes to Turn 2: Play turn 2, or end early.
@@ -201,8 +201,8 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
   const none = res([]);
   const s = at(tree, "revealed");
   const f = sessionFlow(s, input({ approaches: none }));
-  ok(f.actions.tie?.line === T.noAnswers, `no answers: the no-answers line (${f.actions.tie?.line})`);
-  ok(f.actions.tie?.options.join("") === "ABCD", `no answers: the pick offers all four approaches (${f.actions.tie?.options})`);
+  ok(f.actions.managerPick?.line === T.noAnswers, `no answers: the no-answers line (${f.actions.managerPick?.line})`);
+  ok(f.actions.managerPick?.options.join("") === "ABCD", `no answers: the pick offers all four approaches (${f.actions.managerPick?.options})`);
   ok(f.chosen === null && f.actions.releaseReaction?.disabled === true, "no answers: no choice yet, the reaction waits");
   // The owner's tree maps approach C to R3.
   const saved = { ...s, moves: s.moves.map((m) => (m.id === "action" ? { ...m, chosen: "C" as ApproachId, tieBreak: true } : m)) };
@@ -212,42 +212,45 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
   ok(released.currentMove === "counter-1" && released.moves.find((m) => m.id === "counter-1")?.reaction === "R3", "the reaction the tree maps from the choice plays");
   const action = released.moves.find((m) => m.id === "action");
   ok(action?.chosen === "C" && action.tieBreak && JSON.stringify(action.split) === JSON.stringify({ A: 0, B: 0, C: 0, D: 0 }), `the released move keeps the choice as the Manager's, with an all-zero split (${JSON.stringify(action?.split)})`);
+  // Only a revealed decision point is the Manager's: before the reveal, a choice saved on the move isn't the chosen option.
+  const unrevealed = sessionFlow(at(saved, "vote2"), input({ approaches: none }));
+  ok(unrevealed.chosen === null && unrevealed.actions.managerPick === null, `before the reveal: no pick, and a saved choice isn't the chosen option (${unrevealed.chosen})`);
 
   // Choosing records the option on the current move, as the Manager's decision with an all-zero split.
-  const chose = f.actions.tie!.pick("D").moves.find((m) => m.id === "action");
+  const chose = f.actions.managerPick!.pick("D").moves.find((m) => m.id === "action");
   ok(chose?.chosen === "D" && chose.tieBreak === true && JSON.stringify(chose.split) === JSON.stringify({ A: 0, B: 0, C: 0, D: 0 }), `choosing with no answers records the option, tieBreak and an all-zero split (${JSON.stringify(chose)})`);
   // A tie still offers only the tied options and records its own split.
   const tied = sessionFlow(s, input({ approaches: res(["A", "C"]) }));
-  ok(tied.actions.tie?.line === "Tie: the leader decides" && tied.actions.tie.options.join("") === "AC", `a tie offers only the tied options (${tied.actions.tie?.options})`);
-  const tiePick = tied.actions.tie!.pick("C").moves.find((m) => m.id === "action");
+  ok(tied.actions.managerPick?.line === "Tie: the leader decides" && tied.actions.managerPick.options.join("") === "AC", `a tie offers only the tied options (${tied.actions.managerPick?.options})`);
+  const tiePick = tied.actions.managerPick!.pick("C").moves.find((m) => m.id === "action");
   ok(tiePick?.chosen === "C" && tiePick.tieBreak && JSON.stringify(tiePick.split) === JSON.stringify({ A: 2, B: 0, C: 2, D: 0 }), `a tie choice records its split (${JSON.stringify(tiePick?.split)})`);
-  ok(sessionFlow(s, input()).actions.tie?.line === "" && sessionFlow(s, input()).chosen === "A", "one leading option: no line, the option is chosen");
+  ok(sessionFlow(s, input()).actions.managerPick?.line === "" && sessionFlow(s, input()).chosen === "A", "one leading option: no line, the option is chosen");
 
   // Turn 1 counteraction point (after R2) with no answers: nothing moves on until the Manager chooses.
   const c1 = at(startCounter(chooseApproach(tree, "B", false), false, "2026-10-29T10:00:00Z"), "revealed");
   const t1 = sessionFlow(c1, input({ approaches: none }));
-  ok(t1.actions.tie?.line === T.noAnswers && t1.actions.tie.options.join("") === "ABCD", "counteraction point: the no-answers line and all four options");
+  ok(t1.actions.managerPick?.line === T.noAnswers && t1.actions.managerPick.options.join("") === "ABCD", "counteraction point: the no-answers line and all four options");
   ok(t1.chosen === null && t1.actions.playTurn2 === null && t1.actions.merge?.disabled === true, "counteraction point, no choice: no Turn 2, the Merge waits");
   // Choosing there records the option on that move (counter-1), as the Manager's decision with an all-zero split.
-  const counterPick = t1.actions.tie!.pick("B").moves.find((m) => m.id === "counter-1");
+  const counterPick = t1.actions.managerPick!.pick("B").moves.find((m) => m.id === "counter-1");
   ok(counterPick?.chosen === "B" && counterPick.tieBreak === true && JSON.stringify(counterPick.split) === JSON.stringify({ A: 0, B: 0, C: 0, D: 0 }), `counteraction point: choosing with no answers records the option, tieBreak and an all-zero split on that move (${JSON.stringify(counterPick)})`);
   // Option B after R2 goes to Turn 2: Play turn 2 and the early Merge.
-  const toTurn2 = sessionFlow(t1.actions.tie!.pick("B"), input({ approaches: none }));
+  const toTurn2 = sessionFlow(t1.actions.managerPick!.pick("B"), input({ approaches: none }));
   ok(toTurn2.chosen === "B" && toTurn2.actions.playTurn2?.disabled === false && toTurn2.actions.merge?.label === T.earlyEnd && toTurn2.actions.merge.disabled === false, "a choice that goes to Turn 2 offers Play turn 2 and the early Merge");
   ok(toTurn2.actions.playTurn2!.next().currentMove === "counter-2", "Play turn 2 opens Turn 2");
   // Option A after R2 goes to the Merge: the Merge, no Turn 2.
-  const toMerge = sessionFlow(t1.actions.tie!.pick("A"), input({ approaches: none }));
+  const toMerge = sessionFlow(t1.actions.managerPick!.pick("A"), input({ approaches: none }));
   ok(toMerge.actions.playTurn2 === null && toMerge.actions.merge?.label === T.toMerge && toMerge.actions.merge.disabled === false, "a choice that goes to the Merge enables the Merge, with no Turn 2");
   // Turn 2: the Merge waits for the choice, then opens.
   const c2 = at(startCounter(chooseApproach(c1, "B", false), false, "2026-10-29T10:20:00Z"), "revealed");
   const t2 = sessionFlow(c2, input({ approaches: none }));
-  ok(t2.actions.tie?.options.join("") === "ABCD" && t2.actions.merge?.disabled === true && t2.actions.playTurn2 === null, "Turn 2, no answers: the Merge waits");
-  const t2chosen = sessionFlow(t2.actions.tie!.pick("D"), input({ approaches: none }));
+  ok(t2.actions.managerPick?.options.join("") === "ABCD" && t2.actions.merge?.disabled === true && t2.actions.playTurn2 === null, "Turn 2, no answers: the Merge waits");
+  const t2chosen = sessionFlow(t2.actions.managerPick!.pick("D"), input({ approaches: none }));
   ok(t2chosen.actions.merge?.disabled === false && t2chosen.actions.merge.next().moves.some((m) => m.type === "merge"), "Turn 2: the Merge opens after the choice");
   // The Merge is no decision point: a revealed Merge move with no answers offers no pick and still closes.
   const merged = { ...at(t2chosen.actions.merge!.next(), "revealed"), currentMove: "merge" };
   const mf = sessionFlow(merged, input({ approaches: none }));
-  ok(mf.actions.tie?.line === "" && mf.actions.tie.options.length === 0 && mf.chosen === null && mf.actions.closeSession, `a revealed Merge with no answers: no pick line, no options, and it closes (${mf.actions.tie?.options})`);
+  ok(mf.actions.managerPick?.line === "" && mf.actions.managerPick.options.length === 0 && mf.chosen === null && mf.actions.closeSession, `a revealed Merge with no answers: no pick line, no options, and it closes (${mf.actions.managerPick?.options})`);
 }
 
 /* ---------- v1.5.0 plan Raids with no answers: each step waits for the Manager's choice ---------- */
@@ -255,19 +258,19 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
   const none = res([]);
   const s = at(legacy, "revealed");
   const f = sessionFlow(s, input({ approaches: none }));
-  ok(f.actions.tie?.line === T.noAnswers && f.actions.tie.options.join("") === "ABCD" && f.actions.releaseReaction?.disabled === true, "plan approach point, no answers: the reaction waits for the choice");
-  ok(sessionFlow(f.actions.tie!.pick("B"), input({ approaches: none })).actions.releaseReaction?.disabled === false, "plan approach point: the choice releases the reaction");
+  ok(f.actions.managerPick?.line === T.noAnswers && f.actions.managerPick.options.join("") === "ABCD" && f.actions.releaseReaction?.disabled === true, "plan approach point, no answers: the reaction waits for the choice");
+  ok(sessionFlow(f.actions.managerPick!.pick("B"), input({ approaches: none })).actions.releaseReaction?.disabled === false, "plan approach point: the choice releases the reaction");
   const c1 = at(startCounter(chooseApproach(legacy, "A", false), false, "2026-10-29T10:00:00Z"), "revealed");
   const t1 = sessionFlow(c1, input({ approaches: none }));
-  ok(t1.actions.playTurn2?.disabled === true && t1.actions.tie?.options.join("") === "ABCD", "plan counteraction point, no answers: Turn 2 waits for the choice");
-  ok(sessionFlow(t1.actions.tie!.pick("C"), input({ approaches: none })).actions.playTurn2?.disabled === false, "plan counteraction point: the choice offers Turn 2");
+  ok(t1.actions.playTurn2?.disabled === true && t1.actions.managerPick?.options.join("") === "ABCD", "plan counteraction point, no answers: Turn 2 waits for the choice");
+  ok(sessionFlow(t1.actions.managerPick!.pick("C"), input({ approaches: none })).actions.playTurn2?.disabled === false, "plan counteraction point: the choice offers Turn 2");
 }
 
 /* ---------- A Single room with no answers closes as before, with no choice ---------- */
 {
   const s = { ...at(single, "revealed"), chosen: "B" as ApproachId };
   const f = sessionFlow(s, input({ approaches: res([]) }));
-  ok(f.actions.tie === null && f.actions.closeSession && f.chosen === null, "Single, no answers: no pick, it can be closed, and a saved choice isn't the chosen option");
+  ok(f.actions.managerPick === null && f.actions.closeSession && f.chosen === null, "Single, no answers: no pick, it can be closed, and a saved choice isn't the chosen option");
 }
 
 /* ---------- v1.5.0 plan Raids keep their own rules ---------- */
