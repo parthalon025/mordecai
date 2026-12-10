@@ -3,7 +3,7 @@
 #   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"
 # (bash -c, not a pipe into bash, so the installer can still ask its questions in Terminal.)
 # First run: puts Mordecai in a Mordecai folder in your home folder. Later runs: update that folder,
-# keeping what makes the app yours (ms.config.json, generated, the Git history), then publish.
+# keeping what makes the app yours (ms.config.json, gestalt.config.json, generated, the Git history), then publish.
 # Which Mordecai: the newest release, tagged v<version> (such as v1.8.0). Before the first release
 # exists, or when GitHub doesn't answer, the branch the installer recorded (main). MORDECAI_BRANCH set
 # by hand (for testing) always downloads that branch.
@@ -52,8 +52,11 @@ if [ ! -d "$DEST" ]; then
   mv "$SRC" "$DEST"
 else
   echo "Updating your Mordecai in $DEST"
-  (cd "$SRC" && tar -cf - --exclude ./.git --exclude ./generated --exclude ./node_modules --exclude ./dist --exclude ./ms.config.json .) \
+  (cd "$SRC" && tar -cf - --exclude ./.git --exclude ./generated --exclude ./node_modules --exclude ./dist --exclude ./ms.config.json --exclude ./gestalt.config.json .) \
     | (cd "$DEST" && tar -xf -) || { echo "Setup stopped: couldn't copy the new version into $DEST."; exit 1; }
+  # A copy set up with 1.13.2 or earlier has no gestalt.config.json: the release's empty one goes in, only when the app folder has none.
+  [ -e "$DEST/gestalt.config.json" ] || [ ! -e "$SRC/gestalt.config.json" ] || cp "$SRC/gestalt.config.json" "$DEST/gestalt.config.json" \
+    || { echo "Setup stopped: couldn't copy the new version into $DEST."; exit 1; }
 fi
 
 MORDECAI_REPO="$REPO" MORDECAI_BRANCH="$BRANCH" bash "$DEST/scripts/install/install-mac.sh"

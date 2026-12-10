@@ -9,7 +9,7 @@ export const covers = [
 
 export async function steps({ step, check, open, partyReady, state, waitFor, settled, LOAD_MS }) {
 await step("Loot boxes from Gestalt: rarity, toss and undo, keep, alliance, duel, quest, refresh after a chat", async () => {
-  const { app, page, ctx } = await open("?variant=raw&loot=1");
+  const { app, page, ctx } = await open("?variant=raw&loot=1", { gestalt: true });
   const CLAIMS = "/Team Strengths Tracker/loot-claims.json";
   await partyReady(app);
   const LOOT = app.locator("section#loot");

@@ -1,7 +1,7 @@
 # Contributing to Mordecai
 
 Mordecai is a React 19 + TypeScript + Vite 7 app built on the Aether App Builder template. It runs on
-Microsoft 365 connectors (OneDrive, Excel, Forms, SharePoint, Outlook, Office 365 Users, Copilot Studio).
+Microsoft 365 connectors (OneDrive, Excel, Forms, SharePoint, Outlook, Office 365 Users). Copilot Studio is added only for an organization with its own Gestalt.
 
 ## How to contribute
 

@@ -213,7 +213,7 @@ _Avoid_: Profile page, report
 ## Gestalt and the game layer
 
 **Gestalt**:
-The Manager's companion agent. It reads Mordecai's files and leaves suggestions; it is never called from inside Mordecai.
+The Manager's optional companion agent, which an organization builds for itself (a copy ships with none). It reads Mordecai's files and leaves suggestions. Where the organization has named its own Gestalt and connected Copilot Studio, Ask Gestalt in the top bar can also try to chat with it; otherwise that button reads About Gestalt and says Gestalt isn't set up in the organization (docs/adr/0002).
 Plain: Gestalt
 _Avoid_: The bot, Copilot
 

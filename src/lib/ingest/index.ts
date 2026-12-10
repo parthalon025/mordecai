@@ -65,7 +65,7 @@ export const ISSUE_MESSAGES: Record<IssueClass, string> = fromSkin(() => ({
   "no-text": "This PDF has no readable text (it may be a scan or photo). Paste the ranked list or enter the order by hand.",
   "no-themes": "No CliftonStrengths themes found in this PDF. Use the Gallup report itself (Top 5 or All 34), paste the ranked list, or enter the order by hand.",
   image:
-    fill("{product} can't read pictures of a report. Ask Gestalt: attach the image in a Gestalt chat and ask it to add this {crawler}'s strengths. Gestalt adds them to the roster; then refresh."),
+    fill("{product} can't read pictures of a report. Paste the ranked list or enter the order by hand. If your organization has Gestalt, you can also attach the image in a Gestalt chat and ask it to add this {crawler}'s strengths; Gestalt adds them to the roster, then refresh."),
   partial: "Some ranks couldn't be read for certain. Check the order below and place the rest.",
   conflict: "The report lists some themes in more than one place with different ranks; those are left for you to place.",
 }));

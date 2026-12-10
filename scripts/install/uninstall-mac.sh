@@ -28,7 +28,7 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DESKTOP="$HOME/Desktop"
 ICONS=("Update Mordecai.command" "Uninstall Mordecai.command")
 # What the installer puts in the setup folder. Only these are removed from it.
-SETUP_FILES=(app-dir installed-version repo branch check-updates "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh package.json package-lock.json node_modules)
+SETUP_FILES=(app-dir installed-version repo branch gestalt check-updates "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh package.json package-lock.json ms-error.txt node_modules)
 SETUP_MARKS=(app-dir installed-version "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh node_modules/@microsoft/cmr-cli node_modules/@microsoft/managed-apps-cli)
 
 # Prints the full path of folder $1, or fails when it may not be removed: empty or not a full path, not

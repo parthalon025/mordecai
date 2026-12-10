@@ -46,6 +46,24 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.13.3",
+    date: "2026-12-10",
+    name: "Copilot Studio is only for an organization with its own Gestalt",
+    summary: "A new copy no longer connects Copilot Studio unless your organization has its own Gestalt, so setup no longer stops at its last connector, and when setup does stop it says what stopped it.",
+    items: [
+      {
+        title: "Gestalt is optional",
+        text: "A new copy no longer connects Copilot Studio unless your organization has its own Gestalt; a copy that already has the connection keeps it. If your organization pointed Ask Gestalt at its own agent before, put the agent in gestalt.config.json in the app folder and update again (see the install guide). Where Gestalt isn't set up, the top bar says About Gestalt and explains it, and the rest of {product} works as before.",
+        to: "/handbook",
+      },
+      {
+        title: "Setup says what stopped it",
+        text: "When setup can't save your copy, it now stops right there and says \"Couldn't save your copy\", with the first line Git gave, which names the file in the way. When the setup tool fails, the stop adds what the tool said, on one line, so whoever you ask for help can tell a blocked connector from an app platform your IT hasn't turned on. The setup tool and every part it uses now install from a fixed list of versions, so work computers have every part. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.13.2",
     date: "2026-12-09",
     name: "The installer works on work computers again",

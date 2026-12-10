@@ -53,7 +53,7 @@ if defined MORDECAI_SHORTCUT_DIR set "PROGRAMS=%MORDECAI_SHORTCUT_DIR%\Programs"
 set ICON_NAMES="Update Mordecai.lnk" "Update Mordecai.cmd" "Uninstall Mordecai.lnk" "Uninstall Mordecai.cmd"
 
 rem What the installers put in the setup folder. Only these are removed from it.
-set SETUP_FILES="app-dir" "installed-version" "repo" "branch" "check-updates" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "package.json" "package-lock.json"
+set SETUP_FILES="app-dir" "installed-version" "repo" "branch" "gestalt" "check-updates" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "package.json" "package-lock.json" "ms-error.txt"
 set SETUP_MARKS="app-dir" "installed-version" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "node_modules\@microsoft\cmr-cli" "node_modules\@microsoft\managed-apps-cli"
 
 set "HAS_TASK="

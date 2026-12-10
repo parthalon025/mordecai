@@ -184,7 +184,8 @@ await step("Add crawler: an image upload points to Gestalt", async () => {
   await dlg.locator('input[type="file"]').setInputFiles(png);
   const alert = dlg.getByRole("alert");
   await alert.getByText(/can't read pictures of a report/).waitFor({ timeout: 20000 });
-  check(await alert.getByText(/attach the image in a Gestalt chat/).isVisible(), "image: says what to ask Gestalt");
+  check(await alert.getByText(/attach the image in a Gestalt chat/).isVisible(), "image: says what to ask Gestalt, if the organization has one");
+  check(!(await alert.getByRole("button", { name: "Ask Gestalt" }).count()) && (await alert.getByRole("button", { name: "Paste the ranked list" }).isVisible()), "image: with no Gestalt set up, paste or by hand is offered, not a chat");
   check(!/team/i.test(await alert.innerText()), "image: never says team");
   // The real clipboard, read back from the top-level page (the host does not delegate it to the app frame, and the copy still works).
   const copied = await withClipboard(page, async ({ sentinel, text }) => {
