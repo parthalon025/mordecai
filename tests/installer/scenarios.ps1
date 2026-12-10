@@ -456,7 +456,7 @@ $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
   }
   'fault-tool-unlocked-node' = @{
     Description = 'fault-tool-unlocked where PowerShell is blocked (install-windows.mjs).'
-    Expect = "red: the installer ended without finishing; its last line: ..."
+    Expect = "red: Setup stopped: Couldn't download Microsoft's setup tool ..."
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_CLI_PACKAGE = '@microsoft/cmr-cli@1.1.0' }; Check = 'fresh' })
   }
   'uninstall-gestalt' = @{
