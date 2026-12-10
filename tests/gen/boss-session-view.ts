@@ -1,12 +1,17 @@
-// Boss session view model across rooms (Single and Raid), steps, group sizes 0/1/many, votes and held responses.
+// Boss session view model across rooms (Single and Raid), steps, group sizes 0/1/many, votes and held responses;
+// and what the Sessions form and the Raids tab list before a Session exists: the rooms in the pack, who plays, a Raid row.
 // Runs under every Skin.
+import EXAMPLE from "./lib/fixtures/example-raid-escalation-x1.0.json";
 import * as V from "@/lib/boss-session-view";
 import { whyView } from "@/lib/boss-why";
 import { STARTER_ROOMS } from "@/lib/boss-content";
-import { STEPS, goTo, newSession, startCounter, chooseApproach } from "@/lib/boss-session";
+import { DEFAULT_SESSION_SETTINGS, STEPS, goTo, newSession, startCounter, chooseApproach, whoPlays } from "@/lib/boss-session";
+import { inPack, raidsInPack } from "@/lib/boss-store";
+import { blankRoom } from "@/lib/boss-room";
 import { assignResponses } from "@/lib/boss-engine";
-import { legacyPlan } from "@/lib/raid-tree";
-import type { CountedLoadout, RawResponse, Session } from "@/lib/boss-types";
+import { importRaid, legacyPlan } from "@/lib/raid-tree";
+import type { CountedLoadout, RawResponse, Room, Session } from "@/lib/boss-types";
+import type { Guild } from "@/lib/guilds";
 import { THEMES, done, ok, scan, shuffle } from "./lib/shapes";
 import { bySkin } from "./lib/skin";
 
@@ -94,6 +99,67 @@ for (const [ri, room] of rooms.entries())
   ok(a.length === 8 && [...a].sort().join() === [...b].sort().join(), "speaking order: same lines on another move");
   ok(a.join() !== b.join(), "speaking order: a new order on another move");
   ok(a.join() !== rs.map((r) => r.why).join(), "speaking order: not the arrival order");
+}
+/* ---------- Before a Session: the rooms in the pack, who plays, and a Raids tab row ---------- */
+{
+  const cs = (key: string) => STARTER_ROOMS.find((r) => r.key === `starter:customer-success:${key}`)!;
+  const sales = STARTER_ROOMS.find((r) => r.key === "starter:sales:quarter-end-discount")!;
+  const own = (key: string, more: Partial<Room> = {}): Room => ({ ...blankRoom(), key, title: key, role: "sales", type: "raid", ...more });
+  const rooms: Room[] = [
+    cs("outage-renewal"), // a single room in the pack
+    { ...cs("seat-cut-at-renewal"), type: "raid" }, // the pack's starter room made a Raid
+    { ...sales, type: "raid" }, // another pack's starter room made a Raid
+    { ...cs("champion-leaves"), type: "raid", archived: true }, // an archived starter Raid in the pack
+    own("own-raid"), // the Manager's own Raid, in another role than the pack's
+    own("own-single", { type: "single" }),
+    own("own-archived", { archived: true }),
+    own("gestalt-raid", { source: "gestalt" }),
+  ];
+  const keys = (rs: Room[]) => rs.map((r) => r.key.replace(/^starter:/, "")).join(" ");
+  ok(keys(inPack(rooms, "")) === keys(rooms), `no pack chosen: every room (${keys(inPack(rooms, ""))})`);
+  ok(
+    keys(inPack(rooms, "customer-success")) === "customer-success:outage-renewal customer-success:seat-cut-at-renewal customer-success:champion-leaves own-raid own-single own-archived gestalt-raid",
+    `the pack: its starter rooms and every room the Manager owns, archived ones too (${keys(inPack(rooms, "customer-success"))})`,
+  );
+  ok(keys(raidsInPack(rooms, "customer-success")) === "customer-success:seat-cut-at-renewal own-raid gestalt-raid", `the Raids tab: the active Raids in the pack (${keys(raidsInPack(rooms, "customer-success"))})`);
+  ok(keys(raidsInPack(rooms, "")) === "customer-success:seat-cut-at-renewal sales:quarter-end-discount own-raid gestalt-raid", `no pack chosen: every active Raid (${keys(raidsInPack(rooms, ""))})`);
+  ok(raidsInPack([], "customer-success").length === 0 && raidsInPack([cs("outage-renewal")], "customer-success").length === 0, "no Raids: an empty list");
+
+  // Who plays: the Guild in view (its key, name and members, nothing else saved), else every Crawler in the roster.
+  const guild: Guild = { key: "tag:contoso", kind: "tag", name: "Contoso account", members: ["Priya Shah", "Marcus Lee"], stage: "", badge: "shield" };
+  ok(JSON.stringify(whoPlays(guild, ["Ana", "Bo", "Cy"])) === '{"key":"tag:contoso","name":"Contoso account","members":["Priya Shah","Marcus Lee"]}', `a Guild in view plays (${JSON.stringify(whoPlays(guild, ["Ana"]))})`);
+  ok(V.whoPlaysLine(whoPlays(guild, [])) === "Contoso account (2)", `the line names the Guild and its count (${V.whoPlaysLine(whoPlays(guild, []))})`);
+  const party = bySkin({ dungeon: "Party", plain: "Org" });
+  for (const people of [[], ["Zoë Nguyễn"], ["Ana", "Bo", "Cy", "Dee", "Eli", "Fay", "Gus", "Hal"]]) {
+    const g = whoPlays(undefined, people);
+    ok(g.key === "" && g.name === party && JSON.stringify(g.members) === JSON.stringify(people), `no Guild in view: the whole ${party} of ${people.length} plays (${JSON.stringify(g)})`);
+    const line = bySkin({ dungeon: `the whole party (${people.length})`, plain: `the whole org (${people.length})` });
+    ok(V.whoPlaysLine(g) === line, `the line says "${line}" (${V.whoPlaysLine(g)})`);
+  }
+  ok(JSON.stringify(DEFAULT_SESSION_SETTINGS) === '{"wantToLead":true,"approachRound":true,"managerVotes":false,"excludeManager":true}', `a Session set up in one click asks "Want to lead this?", plays the Approach round and leaves the Manager out (${JSON.stringify(DEFAULT_SESSION_SETTINGS)})`);
+
+  // A Raids tab row: the work category, the latest tree version's state, and its runs.
+  const tree = importRaid(JSON.stringify(EXAMPLE)).tree!;
+  const v = (version: number, locked: boolean) => ({ ...tree, version, locked });
+  const room = { ...own("row"), category: "customer-escalation" as const };
+  const raid = bySkin({ dungeon: "Raid", plain: "wargame" });
+  const rows: [Parameters<typeof V.raidRowLine>[1], boolean, number, string][] = [
+    [[v(1, true)], false, 0, "Customer escalation · locked version 1 · not run yet"],
+    [[v(1, true), v(2, false)], false, 1, "Customer escalation · not locked yet · run 1×"],
+    [[v(1, true), v(2, false), v(3, true)], false, 12, "Customer escalation · locked version 3 · run 12×"],
+    [[v(1, false)], false, 0, "Customer escalation · not locked yet · not run yet"],
+    [[], false, 0, "Customer escalation · not locked yet · not run yet"],
+    [undefined, false, 2, `Customer escalation · checking the ${raid} tree… · run 2×`],
+    [undefined, true, 0, `Customer escalation · the ${raid} tree could not be read · not run yet`],
+  ];
+  for (const [history, failed, runs, line] of rows) ok(V.raidRowLine(room, history, failed, runs) === line, `a row reads "${line}" (${V.raidRowLine(room, history, failed, runs)})`);
+  ok(V.raidRowLine({ category: "people-and-growth" }, [], false, 0).startsWith("People and growth · "), `the row leads with the room's category (${V.raidRowLine({ category: "people-and-growth" }, [], false, 0)})`);
+
+  // A room's runs: the Sessions played on it, whoever played them.
+  const on = (r: Room, members: string[]) => newSession({ room: r, group: whoPlays(undefined, members), settings: { ...DEFAULT_SESSION_SETTINGS }, cursor: 0, sessionCount: 0, source: "forms", today: "2026-12-10" });
+  const played = [on(room, ["Ana"]), on(rooms[1]!, []), on(room, ["Bo", "Cy"]), on(rooms[4]!, ["Ana"])];
+  ok(V.runsOf(played, room.key).length === 2 && V.runsOf(played, room.key).every((s) => s.roomKey === room.key), `a room's runs are its own Sessions (${V.runsOf(played, room.key).length})`);
+  ok(V.runsOf(played, "room-never-run").length === 0 && V.runsOf([], room.key).length === 0, "a room never run has none");
 }
 scan(V.REVIEW_FIELDS, "review");
 scan(Object.values(V.CONTINGENCY_LABEL), "contingency");

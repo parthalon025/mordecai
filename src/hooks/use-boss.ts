@@ -1,14 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
+import { ROSTER_KEY, useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
+import { fetchRoster } from "@/lib/roster";
 import { useCrawlerResolutions, useMe } from "@/hooks/use-directory";
 import { useScope } from "@/hooks/use-guilds";
 import { deleteWhyText, EMPTY_BOSS, fetchRoomsFile, fetchSessions, fetchTotals, library, saveRoom, saveSession, thresholdsOf, type BossSettings } from "@/lib/boss-store";
 import type { Thresholds } from "@/lib/boss-engine";
 import { closeTime, pollMode, readVotes, revealVotes, startPolling } from "@/lib/boss-vote-reader";
 import type { Room, Session, TotalsRow } from "@/lib/boss-types";
-import { readShared } from "@/lib/boss-sources";
+import { readShared, SourceError } from "@/lib/boss-sources";
+import { FormsError } from "@/lib/boss-forms";
+import { DEFAULT_SESSION_SETTINGS, newSession } from "@/lib/boss-session";
+import { addExampleRaid, EXAMPLE_RAID_KEY } from "@/lib/raid-store";
+import type { RaidTree } from "@/lib/raid-tree";
+import { localToday } from "@/lib/day";
 import { formsResponsesToDelete, deleteRoomEverywhere, deleteSessionsEverywhere, saveTotals, withSession } from "@/lib/boss-writes";
 import { votingGroup, type GroupContext } from "@/lib/directory-team";
 import { voteSource, type VoteSourceReader } from "@/lib/vote-source";
@@ -16,6 +23,8 @@ import { voteSource, type VoteSourceReader } from "@/lib/vote-source";
 export const ROOMS_KEY = ["boss-rooms"] as const;
 export const SESSIONS_KEY = ["boss-sessions"] as const;
 export const TOTALS_KEY = ["boss-totals"] as const;
+/** A room's Raid tree versions, read on their own: the room editor, the Sessions form and the Raids tab share it. */
+export const raidTreesKey = (roomKey: string) => ["raid-trees", roomKey] as const;
 
 export function useBossRooms() {
   const q = useQuery({ queryKey: ROOMS_KEY, queryFn: fetchRoomsFile });
@@ -113,13 +122,64 @@ export function useBossChanges() {
       void qc.invalidateQueries({ queryKey: TOTALS_KEY });
     },
   });
+  /**
+   * Adds the example Raid; the room and its tree arrive together (raid-store). Its names check runs against every Crawler
+   * in the roster, read here rather than passed in, so a Guild in view or a roster still loading can never narrow it
+   * (ADR 0019: the lock can't be skipped).
+   */
+  const example = useMutation({
+    scope: { id: "boss-rooms" },
+    mutationFn: async () => addExampleRaid((await qc.ensureQueryData({ queryKey: ROSTER_KEY, queryFn: fetchRoster })).people.map((p) => p.name)),
+    onError: fail,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ROOMS_KEY });
+      void qc.invalidateQueries({ queryKey: raidTreesKey(EXAMPLE_RAID_KEY) });
+    },
+  });
   const removeWhy = useMutation({
     scope: { id: "boss-sessions" },
     mutationFn: (ids: string[] | "all") => deleteWhyText(ids),
     onError: fail,
     onSettled: () => qc.invalidateQueries({ queryKey: SESSIONS_KEY }),
   });
-  return { room, session, totals, removeSessions, removeRoom, removeWhy };
+  return { room, session, totals, removeSessions, removeRoom, removeWhy, example };
+}
+
+/** What a Session is set up from: the room, who plays, its settings (the defaults unless given) and a Raid's locked tree. */
+export interface SetUpInput {
+  room: Room;
+  group: Session["group"];
+  settings?: Session["settings"];
+  tree?: RaidTree | null;
+}
+
+/**
+ * Sets up a Session and opens it: reads the vote source's start cursor, builds the Session, saves it and goes to it,
+ * and reports a vote source's errors in its own words. The Sessions form and the Raids tab both call it. `busy` is the
+ * key of the room being set up.
+ */
+export function useSetUpSession() {
+  const navigate = useNavigate();
+  const sessions = useBossSessions();
+  const { source } = useBossSettings();
+  const changes = useBossChanges();
+  const [busy, setBusy] = useState<string | null>(null);
+  const setUp = async (i: SetUpInput) => {
+    if (!source) return;
+    setBusy(i.room.key);
+    try {
+      const all = sessions.data ?? [];
+      const cursor = await source.startCursor(all);
+      const s = newSession({ room: i.room, group: i.group, settings: { ...(i.settings ?? DEFAULT_SESSION_SETTINGS) }, cursor, sessionCount: all.length, source: source.kind, today: localToday(), tree: i.tree ?? null });
+      await changes.session.mutateAsync(s);
+      navigate(`/boss/${s.id}`);
+    } catch (e) {
+      toast.error(e instanceof FormsError || e instanceof SourceError ? e.message : "Couldn't start the session. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return { setUp, busy };
 }
 
 /* ---------- The group in view and who voted ---------- */

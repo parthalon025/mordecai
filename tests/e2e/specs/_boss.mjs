@@ -17,7 +17,8 @@ const { SKINS, PLAIN } = await loadSkins();
  */
 export const SAYS = {
   dungeon: {
-    bossRooms: "Boss Rooms", bossRoomsTab: "Boss Rooms (scenario voting)", partyNav: "Party", handbook: "Player's handbook",
+    bossRooms: "Boss Rooms", bossRoomsTab: "Boss Rooms (scenario voting)", raidsTab: "Raids (wargames)", battleKitTab: "Battle kit (meetings)", partyNav: "Party", handbook: "Player's handbook",
+    raid: "Raid", noRaids: "No Raids in this pack yet.", addExample: "Add the example Raid", wholeParty: (n) => `the whole party (${n})`,
     openVote1: "Open vote 1", closeVote1: /Close vote 1/, openVote2: "Open vote 2",
     locked: (n, of) => `${n} of ${of} loadouts locked in`, oneDuplicate: /One loadout picked a strength twice/,
     presentingRoom: /Presenting mode is on for this Boss Room/, partyLoadout: "The party's loadout",
@@ -39,7 +40,8 @@ export const SAYS = {
     pasteNext: "Paste the next vignette", arrivedDraft: "arrived as a draft Raid", duelNext: /Next vignette for Avery:/,
   },
   plain: {
-    bossRooms: "Work scenarios", bossRoomsTab: "Work scenarios", partyNav: "Org", handbook: "Handbook",
+    bossRooms: "Work scenarios", bossRoomsTab: "Work scenarios", raidsTab: "Wargames", battleKitTab: "Meeting kit", partyNav: "Org", handbook: "Handbook",
+    raid: "Wargame", noRaids: "No wargames in this pack yet.", addExample: "Add the example wargame", wholeParty: (n) => `the whole org (${n})`,
     openVote1: "Open first vote", closeVote1: /Close first vote/, openVote2: "Open second vote",
     locked: (n, of) => `${n} of ${of} top-3 votes locked in`, oneDuplicate: /One top-3 vote picked a strength twice/,
     presentingRoom: /Presenting mode is on for this work scenario/, partyLoadout: "The org's top-3 vote",
@@ -81,7 +83,9 @@ export function derivedSays(skin) {
   const either = (...texts) => new RegExp(texts.map(escape).join("|"));
   const sequel = `Go to the ${lower("merge")} phase`;
   return {
-    bossRooms: label("bossRoom", true), bossRoomsTab: glossed("bossRoom", label("bossRoom", true), "scenario voting"), partyNav: label("party"), handbook: label("handbook"),
+    bossRooms: label("bossRoom", true), bossRoomsTab: glossed("bossRoom", label("bossRoom", true), "scenario voting"), raidsTab: glossed("raid", label("raid", true), "wargames"),
+    battleKitTab: glossed("battle", `${label("battle")} kit`, "meetings"), partyNav: label("party"), handbook: label("handbook"),
+    raid: label("raid"), noRaids: `No ${mid("raid", true)} in this pack yet.`, addExample: `Add the example ${mid("raid")}`, wholeParty: (n) => `the whole ${mid("party")} (${n})`,
     openVote1: `Open ${lower("vote1")}`, closeVote1: re(`Close ${lower("vote1")}`), openVote2: `Open ${lower("vote2")}`,
     locked: (n, of) => `${n} of ${of} ${mid("loadout", true)} locked in`, oneDuplicate: re(`One ${mid("loadout")} picked a strength twice`),
     presentingRoom: re(`Presenting mode is on for this ${mid("bossRoom")}`), partyLoadout: `The ${mid("party")}'s ${mid("loadout")}`,
