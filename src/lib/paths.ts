@@ -140,6 +140,8 @@ export const PATH_NOTE = "A development conversation, not a rating. Every path i
 
 /** Days before a recorded path is worth revisiting. */
 export const PATH_REFRESH_DAYS = 180;
+/** Days from starting a Campaign to its Quest's first check-in. */
+export const CAMPAIGN_FIRST_CHECK_IN_DAYS = 30;
 
 export const pathById = (id: string | undefined | null) => PATHS.find((p) => p.id === id);
 

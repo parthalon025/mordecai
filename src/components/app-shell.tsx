@@ -6,7 +6,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { routes, type TopBarRoute } from "@/routes";
 import { usePrefetchTeamData, useRefreshTeamData, useTeamSettings } from "@/hooks/use-team-data";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { useAppStore } from "@/lib/store";
 import { useSettledSignal } from "@/lib/settled";
 import { AgentPanel } from "@/components/strengths/agent-panel";
@@ -40,7 +40,7 @@ function Shell() {
   const fetching = useIsFetching() > 0;
   const nav = routes.filter((r): r is TopBarRoute => r.slot !== undefined);
   const settings = useTeamSettings();
-  const fresh = settings.data ? newPagePaths(settings.data.updatedFrom, settings.data.updatedOn, todayIso()) : new Set<string>();
+  const fresh = settings.data ? newPagePaths(settings.data.updatedFrom, settings.data.updatedOn, localToday()) : new Set<string>();
   const openAgent = useAppStore((s) => s.openAgent);
   const setIntroOpen = useAppStore((s) => s.setIntroOpen);
 

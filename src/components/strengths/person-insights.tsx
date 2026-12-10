@@ -20,7 +20,8 @@ import { synergies } from "@/lib/synergy";
 import { pathById, pathName } from "@/lib/paths";
 import { recognitionStyle } from "@/lib/playbook";
 import { DOMAIN_NEEDS, OPEN_QUESTIONS, PRESSURE_SIGNS, REFLECTION_QUESTIONS, STYLE_HOW, THEME_COACHING, suggestStyle, type Style } from "@/lib/coaching";
-import { STATUS_LABEL, formatDate, isOverdue, todayIso, type DevelopmentPlan, checkInPhrase } from "@/lib/development";
+import { STATUS_LABEL, formatDate, isOverdue, type DevelopmentPlan, checkInPhrase } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { prepEmailHtml, type PrepSection } from "@/lib/email";
 import type { PersonInsights } from "@/lib/insights-store";
 import { firstSentence } from "@/lib/report-sections";
@@ -320,7 +321,7 @@ function PrepFollowUps({ name }: { name: string }) {
   const path = pathById(pn.path?.id);
   const talked = lastTalked(pn);
   const topics = recurringTopics(pn, name);
-  const strain = strainCues(pn, todayIso());
+  const strain = strainCues(pn, localToday());
   const cal = duels.byName[name];
   if (!last && open.length === 0 && !path && !cal) return null;
   if (presenting) return <HiddenPlaceholder label="From your private notes" compact className="mx-4 my-3" />;
@@ -423,7 +424,7 @@ export function OneOnOnePrep({
     ? fill`Next {duel} ${formatDate(nextDuel, "EEE, MMM d · h:mm a")}`
     : plan?.checkIn && plan.status !== "done"
       ? `${checkInPhrase(plan)} ${formatDate(plan.checkIn, "EEE, MMM d")}`
-      : `Prepared ${formatDate(todayIso(), "EEE, MMM d")}`;
+      : `Prepared ${formatDate(localToday(), "EEE, MMM d")}`;
   const first = firstName(person.name);
 
   return (

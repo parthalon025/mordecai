@@ -1,5 +1,5 @@
 import { newId } from "@/lib/boss-store";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { DOMAINS } from "@/lib/roster";
 import { APPROACH_IDS, type Room } from "@/lib/boss-types";
 
@@ -23,7 +23,7 @@ export function blankRoom(): Room {
     approaches: APPROACH_IDS.map((id, i) => ({ id, text: "", domain: DOMAINS[i] })),
     type: "single",
     referenceType: "none",
-    updated: todayIso(),
+    updated: localToday(),
   };
 }
 

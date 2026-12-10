@@ -29,7 +29,7 @@ import { useNotes, usePlans, useTeamSettings } from "@/hooks/use-team-data";
 import { useDuels } from "@/hooks/use-duels";
 import { connectReadiness, connectSeason } from "@/lib/campaign-log";
 import { notesFor } from "@/lib/manager-notes";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { personHref, type Pairing, type Person } from "@/lib/roster";
 import { thisWeek, type WeekItem, type WeekKind } from "@/lib/this-week";
 import { cn } from "@/lib/utils";
@@ -115,7 +115,7 @@ export function ThisWeek({ people, pairings }: { people: Person[]; pairings: Pai
   const [showAll, setShowAll] = useState(false);
   const boss = useBossSignals();
   const lines = useExtraLines();
-  const today = todayIso();
+  const today = localToday();
   const items = useMemo(() => {
     const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
     const needPrep =

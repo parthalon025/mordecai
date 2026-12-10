@@ -25,7 +25,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 /* ---------- Hero ---------- */
 
 export function questStats(plans: DevelopmentPlan[]): { active: number; overdue: number } {
-  return { active: plans.filter((p) => p.status !== "done").length, overdue: plans.filter(isOverdue).length };
+  return { active: plans.filter((p) => p.status !== "done").length, overdue: plans.filter((p) => isOverdue(p)).length };
 }
 
 export interface BalanceRow {

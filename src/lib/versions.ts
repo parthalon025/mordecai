@@ -23,6 +23,7 @@ import { principlesInWords } from "@/lib/practices";
 import { activeSkin, fillAll, isPlainWord, word } from "@/lib/skin";
 import { PLAIN } from "@/lib/skins";
 import { countWord, listOf, capitalize } from "@/lib/text";
+import { daysBetween } from "@/lib/day";
 
 /** The company's Principles for a release note, or how many there are when there are too many to name. */
 const everyPrinciple = () => principlesInWords("or", "one of");
@@ -609,8 +610,8 @@ export function pagePathOf(to: string): string {
 /** Navigation paths with features newer than `from`, while the update is fresh. */
 export function newPagePaths(from: string, updatedOn: string, today: string): Set<string> {
   const out = new Set<string>();
-  if (!from || !updatedOn || !/^\d{4}-\d{2}-\d{2}$/.test(updatedOn)) return out;
-  const days = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${updatedOn}T00:00:00Z`)) / 86_400_000;
+  if (!from || !updatedOn) return out;
+  const days = daysBetween(updatedOn, today);
   if (!(days >= 0 && days < NEW_TAG_DAYS)) return out;
   for (const r of releasesSince(from)) for (const i of r.items) out.add(pagePathOf(i.to));
   return out;

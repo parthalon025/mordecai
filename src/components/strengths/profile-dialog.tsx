@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Avatar, DomainBadge, RankChip } from "@/components/strengths/primitives";
 import { useRoster, useRosterChanges, useSaveInsights } from "@/hooks/use-team-data";
@@ -119,7 +119,7 @@ export function ProfileForm({
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    const save = crawlerSave(draft, ctx, todayIso());
+    const save = crawlerSave(draft, ctx, localToday());
     if (!save) return;
     setError(null);
     upsert.mutate(save.profile, {

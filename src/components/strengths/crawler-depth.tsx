@@ -9,11 +9,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Link } from "react-router-dom";
 import { useNotes, usePlans, useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
 import { campaignLog, connectReadiness, connectSeason, inPeriod, logSummary, type LogKind } from "@/lib/campaign-log";
-import { formatDate, todayIso } from "@/lib/development";
+import { formatDate } from "@/lib/development";
+import { addDays, localToday } from "@/lib/day";
 import { notesFor } from "@/lib/manager-notes";
 import { circlesOfImpact, performanceConversation } from "@/lib/company-model";
 import { countWord, capitalize } from "@/lib/text";
-import { addDays } from "@/lib/this-week";
 import { firstName, personHref, type Pairing, type Person } from "@/lib/roster";
 import { cn } from "@/lib/utils";
 import { Disclosure } from "@/components/strengths/disclosure";
@@ -106,7 +106,7 @@ export function CampaignLogCard({ person }: { person: Person }) {
   const notes = useNotes();
   const roster = useRoster();
   const settings = useTeamSettings();
-  const today = todayIso();
+  const today = localToday();
   const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
   const perf = performanceConversation();
   const [period, setPeriod] = useState<Period>(perf ? "connect" : "90");
@@ -255,7 +255,7 @@ function DateField({ id, label, value, max, disabled, onCommit }: { id: string; 
 export function ConnectDates() {
   const settings = useTeamSettings();
   const save = useSaveTeamSettings();
-  const today = todayIso();
+  const today = localToday();
   const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
   const set = (patch: { connectDate?: string; lastConnectDate?: string }) =>
     save.mutate(patch, { onError: () => toast.error("Couldn't save to OneDrive. Try again.") });
@@ -294,7 +294,7 @@ export function ConnectSeasonCard({ people, pairings }: { people: Person[]; pair
   const settings = useTeamSettings();
   const notes = useNotes();
   const plans = usePlans();
-  const today = todayIso();
+  const today = localToday();
   const season = connectSeason(settings.data?.connectDate ?? "", settings.data?.lastConnectDate ?? "", today);
   const rows = useMemo(
     () =>

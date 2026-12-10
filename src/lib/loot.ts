@@ -3,6 +3,7 @@ import { fromModel } from "@/lib/company-model";
 import { mutateJson, readJson } from "@/lib/drive";
 import { THEME_DOMAIN, type Person } from "@/lib/roster";
 import { fromSkin, fill } from "@/lib/skin";
+import { localDay } from "@/lib/day";
 
 // Loot boxes (Gestalt's suggestions). Gestalt, the Copilot Studio agent, drops
 // suggestions into gestalt-loot.json in the manager's OneDrive. Mordecai shows
@@ -141,13 +142,8 @@ export function cleanText(v: unknown, max: number): string {
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
-const isoDay = (v: unknown): string => {
-  if (typeof v !== "string") return "";
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v.trim());
-  if (!m) return "";
-  const d = new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!));
-  return d.getUTCFullYear() === +m[1]! && d.getUTCMonth() === +m[2]! - 1 && d.getUTCDate() === +m[3]! ? m[0] : "";
-};
+/** A box's date: a day Gestalt wrote, kept as written, or the Manager's local day of a timestamp; "" for anything else. */
+const isoDay = (v: unknown): string => (typeof v === "string" ? localDay(v) : "");
 
 // Stable id for a box without a usable one, so a claim sticks to the same box.
 function derivedId(parts: string[]): string {

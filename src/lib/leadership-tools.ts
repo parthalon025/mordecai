@@ -28,11 +28,10 @@ import {
 import { lastDate, notesFor, type PersonNotes } from "@/lib/manager-notes";
 import { strainCues } from "@/lib/note-signals";
 import { PATHS, pathById, pathMoves, pathName } from "@/lib/paths";
-import { daysSince } from "@/lib/playbook";
+import { DUEL_GAP_DAYS, RECOGNITION_GAP_DAYS, daysBetween, localDay } from "@/lib/day";
 import { otherPrinciplesCount, practiceWithThemes } from "@/lib/practices";
 import { personHref, type Person } from "@/lib/roster";
 import { synergies } from "@/lib/synergy";
-import { localDay } from "@/lib/this-week";
 
 type Line = { label?: string; text: string };
 
@@ -151,12 +150,12 @@ export function careCheck(people: Person[], ctx: CareContext) {
       const met = duel ? localDay(duel) : "";
       const l1 = met > noted ? met : noted;
       if (!l1) cues.push(fill("no {duel:plain} notes yet"));
-      else if (daysSince(l1, today) >= 21) cues.push(fill`last {duel:plain} ${formatDate(l1, "MMM d")}`);
+      else if (daysBetween(l1, today) >= DUEL_GAP_DAYS) cues.push(fill`last {duel:plain} ${formatDate(l1, "MMM d")}`);
       for (const s of strainCues(pn, today)) cues.push(`you wrote "${s.cue}" on ${formatDate(s.date, "MMM d")}`);
       const lr = lastDate(pn.recognitions);
-      if (!lr || daysSince(lr, today) >= 30) cues.push(lr ? `last recognized ${formatDate(lr, "MMM d")}` : "not recognized yet");
+      if (!lr || daysBetween(lr, today) >= RECOGNITION_GAP_DAYS) cues.push(lr ? `last recognized ${formatDate(lr, "MMM d")}` : "not recognized yet");
       const plan = (ctx.plans ?? []).find((x) => x.person === p.name && x.status !== "done" && x.goal.trim());
-      if (plan && isOverdue(plan)) cues.push(fill("{quest} check-in overdue"));
+      if (plan && isOverdue(plan, today)) cues.push(fill("{quest} check-in overdue"));
       if (pn.readiness?.level === "struggling") cues.push("finding their goal hard");
       return { person: p, cues };
     })

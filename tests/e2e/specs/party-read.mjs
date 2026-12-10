@@ -8,6 +8,7 @@ export { skins } from "./_boss.mjs";
 
 export const covers = [
   "src/lib/party-read.ts",
+  "src/lib/day.ts",
   "src/lib/copilot-briefs.ts",
   "src/lib/copilot-brief-text.ts",
   "src/components/boss/party-read.tsx",

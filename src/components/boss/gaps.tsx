@@ -16,7 +16,7 @@ import { useAppStore } from "@/lib/store";
 import { developmentPlan, loadRisk, ZONES, type GapPlan, type GapRow } from "@/lib/boss-engine";
 import { recordPairing } from "@/lib/roster-write";
 import { personHref, type Person } from "@/lib/roster";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { CATEGORY_LABEL } from "@/lib/boss-content";
 import { GROWTH_RANGE, NATURAL_LABEL } from "@/lib/ranks";
 import { fromSkin, glossed, labelWord, midWord } from "@/lib/skin";
@@ -38,7 +38,7 @@ function PlanCard({ g, people }: { g: GapPlan; people: Person[] }) {
   };
   const ally = async (a: string, b: string) => {
     try {
-      await recordPairing(a, b, todayIso());
+      await recordPairing(a, b, localToday());
       await qc.invalidateQueries({ queryKey: ROSTER_KEY });
       toast.success(`${labelWord("alliance")} formed: ${a} and ${b}.`);
     } catch {

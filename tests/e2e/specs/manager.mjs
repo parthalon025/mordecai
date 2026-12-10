@@ -6,6 +6,7 @@ import { pdfContent } from "../pdf-ink.mjs";
 export const covers = [
   "tests/e2e/pdf-ink.mjs",
   "src/lib/this-week.ts",
+  "src/lib/day.ts",
   "src/components/strengths/this-week.tsx",
   "src/lib/manager-notes.ts",
   "src/lib/note-signals.ts",

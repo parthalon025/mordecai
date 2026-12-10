@@ -19,7 +19,7 @@ import { useConfirm } from "@/hooks/use-confirm";
 import { useDirectoryTeam } from "@/hooks/use-directory";
 import { useGuildChanges, useReach, useSaveReach, useSharedGuilds } from "@/hooks/use-guilds";
 import { STAGES } from "@/lib/coaching";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { ORG_MAX_DEPTH, ORG_MAX_PEOPLE } from "@/lib/directory";
 import { DEFAULT_TAG_BADGE, guildNameTaken, type Guild, type TagGuild } from "@/lib/guilds";
 import { DOMAINS, DOMAIN_HEX, domainCounts, type Person, type Roster } from "@/lib/roster";
@@ -280,7 +280,7 @@ function GuildDialog({
       );
     } else {
       create.mutate(
-        { name: name.trim(), members, today: todayIso(), badge },
+        { name: name.trim(), members, today: localToday(), badge },
         { onSuccess: () => (toast.success(fill("{Guild} formed"), { description: name.trim() }), onOpenChange(false)), onError },
       );
     }

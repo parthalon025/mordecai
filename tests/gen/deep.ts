@@ -6,12 +6,12 @@ import { synergyOf, synergies, CURATED_PAIRS } from "@/lib/synergy";
 import { flexFor, flexMap, rapportOf, RAPPORT_LABEL } from "@/lib/flex";
 import { lastTalked, recurringTopics, strainCues, pathHints } from "@/lib/note-signals";
 import { matchDuels, cadencePhrase, type CalEvent } from "@/lib/duels";
-import { campaignLog, connectReadiness, connectSeason, inPeriod, isoWeek, lastWeeks, logSummary, selfCheckStreak } from "@/lib/campaign-log";
+import { campaignLog, connectReadiness, connectSeason, inPeriod, lastWeeks, logSummary, selfCheckStreak } from "@/lib/campaign-log";
 import { coopRoles, exerciseRoles, pairsText } from "@/lib/roles";
 import { practiceFits } from "@/lib/practices";
 import { rulebookMarkdown } from "@/lib/rulebook";
 import { personEmailHtml } from "@/lib/email";
-import { thisWeek, addDays } from "@/lib/this-week";
+import { thisWeek } from "@/lib/this-week";
 import { RELEASES } from "@/lib/versions";
 import type { PersonNotes } from "@/lib/manager-notes";
 import { eachString } from "./lib/walk";
@@ -199,7 +199,7 @@ ok(s1.recognitions === 1 && s1.circles.assist === 1 && s1.duels === 1, "period s
 const cr = connectReadiness(priya, pn, undefined, season.periodStart, pairings);
 ok(cr.pathDiscussed && cr.gaps.includes("No quest") && cr.gaps.some((g) => /No Solo or Combo logged/.test(g)), `readiness gaps (${cr.gaps.join("; ")})`);
 scan(cr.gaps, "gaps");
-ok(isoWeek("2021-01-03") === "2020-W53" && isoWeek("2024-12-30") === "2025-W01" && lastWeeks("2026-10-23", 3).join() === "2026-W43,2026-W42,2026-W41", "ISO weeks");
+ok(lastWeeks("2026-10-23", 3).join() === "2026-W43,2026-W42,2026-W41", "ISO weeks");
 ok(selfCheckStreak({ "2026-W43": ["Coach"], "2026-W42": ["Care"], "2026-W40": ["Model"] }, "2026-10-23") === 2, "streak stops at a gap");
 ok(selfCheckStreak({ "2026-W42": ["Care"], "2026-W41": ["Care"] }, "2026-10-23") === 2, "streak can end last week");
 
@@ -220,7 +220,6 @@ scan(
 );
 for (const r of RELEASES) scan([r.name, r.summary, ...r.items.map((w) => [w.title, w.text])], `release ${r.version}`);
 ok(RAPPORT_LABEL.flex.game.length > 0, "rapport labels");
-ok(addDays("2026-10-23", 20) === "2026-11-12", "dates");
 ok(firstName("Mary-Jane Watson Parker") === "Mary-Jane", "names");
 
 console.log(`people generated: ${people_n}; checks: ${checks}; failures: ${fails}`);

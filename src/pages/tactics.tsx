@@ -21,7 +21,7 @@ import { useScope, useScopeStage, useTerms } from "@/hooks/use-guilds";
 import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
 import { TEAMING, phaseName } from "@/lib/coaching";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { noteEmailHtml } from "@/lib/email";
 import { FEEDBACK_TOPICS, FRICTION_STEPS, KICKOFF, SAY_IT_STRAIGHT, STEP_IN, WORK_NEEDS, type Exercise, type FeedbackTopic, type Fit } from "@/lib/playbook";
 import type { Person, Roster } from "@/lib/roster";
@@ -464,7 +464,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
 
   function makeBuddies(b: string) {
     pair.mutate(
-      { a: name, b, date: todayIso() },
+      { a: name, b, date: localToday() },
       {
         onSuccess: () => toast.success(fill("Onboarding {alliance} formed"), { description: `${name} + ${b}` }),
         onError: () => toast.error("Couldn't update the roster in OneDrive. Try again."),
