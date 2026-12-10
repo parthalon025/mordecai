@@ -76,16 +76,17 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
    | Sign in | Your work or school account, in the browser that opens |
    | What should the app be called? | Keep **Mordecai**, or type another name |
    | Did IT give you an environment ID? | Paste it if they did; otherwise leave it empty |
-   | Which connection to use, for each of 7 services (in the black or Terminal window) | Choose a new connection with the arrow keys and Enter, and sign in if a browser opens |
+   | Which connection to use, for each of the 6 services (in the black or Terminal window) | Choose a new connection with the arrow keys and Enter, and sign in if a browser opens |
    | Who else should be able to open it? | Just you, specific people by email, or anyone in your organization with the link |
    | Check for new versions each week? | **Check weekly** to be asked when there's a new version (see [Updating](#updating-to-a-newer-version)) |
 
 5. At the end, the installer copies Mordecai's link for you and offers to open it. Then go to
    [Step 7](#step-7-first-time-in-the-app-the-company-file) for the company file.
 
-If something stops it, the window says what went wrong. Fix that and double-click the installer
-again: it skips the steps that are already done. Running it again later is also how you publish
-a newer version (see [Updating](#updating-to-a-newer-version)).
+If something stops it, the window says what went wrong, and when Microsoft's setup tool refused
+something it adds what the tool said (see [If something goes wrong](#if-something-goes-wrong)). Fix
+that and double-click the installer again: it skips the steps that are already done. Running it
+again later is also how you publish a newer version (see [Updating](#updating-to-a-newer-version)).
 
 **If your organization blocks PowerShell.** Some work computers don't let PowerShell run. The
 Windows installers notice this and set Mordecai up without it: they download with Windows' own
@@ -396,6 +397,8 @@ What stays:
 | "Couldn't download ... Check your internet connection, or ask your IT admin whether a proxy is in the way" | The download itself failed. The lines starting with `npm error` say why; if they mention a proxy or a certificate, your IT admin can tell you the settings npm needs. |
 | "This folder was set up by a different version of Microsoft's setup tool" | The connector code in the folder imports a Microsoft package this version of Mordecai doesn't use, and that code stays when you update. (Code written under the earlier names of Microsoft's packages isn't this case: the installer converts it and says so.) Delete both folders the message names (your Mordecai app folder and the setup folder), then download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install Mordecai again the way you did the first time). It sets Mordecai up fresh and publishes it as a new app. |
 | "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed" | A file of the release is missing or was edited (the black window or Terminal says which). Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install the newest Mordecai the same way as before). |
+| "Couldn't save your copy. Close any other program that has the Mordecai folder open." and a line after "Git said:" | Git couldn't write to the Mordecai folder, so setup stopped there, before registering, connecting or publishing anything. Git's own line names the cause. A file named `index.lock` is a leftover lock: close every program that has the Mordecai folder open (a code editor, a terminal, File Explorer, OneDrive's sync), and if none is running, delete the file Git names. "Filename too long" means the folder sits too deep for Git: ask IT whether `git config --global core.longpaths true` can be turned on. "Permission denied" or "unable to access" means a program holds a file, often antivirus or OneDrive: wait for it, or ask IT. Then double-click Install-Mordecai (or Get-Mordecai) again: it picks up where it stopped. |
+| A stop that ends with "Microsoft said: ..." | The sentence above it is Mordecai's. The line after "Microsoft said:" is what Microsoft's setup tool reported when its call failed, cut down to one line: no colour codes, spinner frames, build-log lines or session IDs. It tells a blocked connector (a data policy block: the stop names the connector, so ask IT to allow it) from a sign-in refusal (an error code such as `AADSTS...`), a registration the environment refused (a wrong environment ID, a missing licence, or Copilot Managed Runtime switched off) and a publish that didn't finish (with the server's details when Microsoft gave them). Show your IT admin the whole message. The black window (Terminal on a Mac) keeps everything the tool printed, session IDs included, for whoever supports you. A stop with no "Microsoft said:" line means the tool failed without saying why: the sentence alone is all there is. |
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Access is denied" on Windows, then "Press any key to continue" | This is an older copy of Get-Mordecai.cmd or of the **Update Mordecai** icon: Microsoft Defender blocks the way they started PowerShell. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it. It also replaces the **Update Mordecai** icon with one that works. If your organization blocks PowerShell, it installs without it; if Git or Node.js can't be installed either, ask IT to install them. |
 | The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |
@@ -409,7 +412,11 @@ Microsoft renamed both in November 2026; their earlier names were `@microsoft/ma
 (`%LOCALAPPDATA%\MordecaiSetup` on Windows, `~/.mordecai-setup` on a Mac) holds a different tool,
 such as the one under its earlier name, or the right tool with other versions of the parts it uses
 than `scripts/install/cli/package-lock.json` lists, the installer replaces it and keeps its own files
-there; a tool that matches the list stays as it is when you update. A
+there; a tool that matches the list stays as it is when you update. For the IT admin who reviews what
+the installer does: that folder's `package-lock.json` names every package it downloads, each from
+the public npm registry with a checksum, and `scripts/install/cli/contract.json` in the repository
+(not in the download) records each command the installers call and the options it takes, made from
+this exact version of the tool and checked against it on every change. A
 copy set up with the earlier names keeps its connector code when you update; the installer converts
 that code to the new name and says so in the black window (the Terminal window on a Mac).
 
