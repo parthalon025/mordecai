@@ -13,18 +13,19 @@ export const newCounts = () => ({});
 export const countJourney = (counts, journey) => (counts[journey] ??= {});
 
 /**
- * Operations counted as called, not as how often. How often follows the clock, not what the app does: Boss Rooms reads a
- * form's responses one by one, again at each check for new votes, for as long as a Session is open (28 to 81 calls across
- * runs of one journey); a person's photo is asked for as the page mounts and, with no photo set, again as parts of the page
- * mount in another order (4 or 6 calls). Their absence is still a difference.
+ * Operations counted as called or not called, never as how often: how often follows the clock, not what the app does. Boss
+ * Rooms reads a form's responses one by one, again at each check for new votes, for as long as a Session is open (28 to 81
+ * calls across runs of one journey). Their absence is still a difference. A count that only varies a little between runs (a
+ * person's photo, asked for 4 or 6 times as parts of a page mount in another order) is counted call by call: the captures
+ * widen its range (widenBaseline). The Votes move (#111) cannot prove its response reads by these counts: #242.
  */
-export const ONCE = new Set(["microsoftforms.GetFormResponseById", "office365users.UserPhoto_V2"]);
+export const COUNTED_AS_CALLED = new Set(["microsoftforms.GetFormResponseById"]);
 
 /** Counts one connector call in `journey`. */
 export function countCall(counts, journey, src, op) {
   const mine = countJourney(counts, journey);
   const key = `${src}.${op}`;
-  mine[key] = ONCE.has(key) ? 1 : (mine[key] ?? 0) + 1;
+  mine[key] = COUNTED_AS_CALLED.has(key) ? 1 : (mine[key] ?? 0) + 1;
 }
 
 /**
@@ -73,6 +74,22 @@ export function describeDifference(d) {
   if (d.missing === "run") return `[${d.journey}] did not run, and the baseline has it`;
   if (d.missing === "baseline") return `[${d.journey}] is not in the baseline`;
   return `[${d.journey}] ${d.operation}: was ${d.min === d.max ? d.min : `${d.min} to ${d.max}`}, now ${d.now}`;
+}
+
+/**
+ * Why `baseline` cannot be compared in this checkout, or null when it can. A baseline holds only for the main it was captured
+ * from, so the commit where this branch meets main (`git merge-base HEAD origin/main`) must be that commit. Being built on it is
+ * not enough: a branch that has merged a newer main carries that main's own count changes too, and they would mix with the
+ * move's (a +1 from one and a -1 from the other on one operation cancel out). `git(...args)` runs git in the checkout and
+ * returns its trimmed output, throwing when git fails.
+ */
+export function baselineRefusal(baseline, git) {
+  let meets;
+  try { meets = git("merge-base", "HEAD", "origin/main"); } catch {
+    return `Can't find where this branch meets origin/main, so the baseline from ${baseline.commit} can't be checked. Fetch origin, then compare again.`;
+  }
+  if (meets === baseline.commit) return null;
+  return `The baseline was captured from ${baseline.commit}, and this branch meets main at ${meets}. Capture a new baseline from ${meets} (the main this branch is built on), then compare again.`;
 }
 
 /** Writes the baseline (the commit it was captured from, how many captures widened it, and its ranges with journeys in sorted order), making its folder. */

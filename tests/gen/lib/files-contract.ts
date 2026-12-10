@@ -5,8 +5,9 @@
 import { mutateFile, mutateJson, setFilesAdapter } from "@/lib/drive";
 import type { Files, FilesCapabilities, OpenedFile, WriteExpectation } from "@/lib/wire-shapes";
 import { isDeepStrictEqual } from "node:util";
+import { quiet, type Ok } from "./connectors";
 
-export type Ok = (c: boolean, what: string) => void;
+export type { Ok };
 
 /** One Adapter over a fresh, empty store, and a way to act on that store as someone else (never through `files`). */
 export interface FilesHarness {
@@ -33,13 +34,6 @@ const settle = async <T>(p: Promise<T>): Promise<{ value?: T; thrown?: unknown; 
   } catch (e) {
     return { thrown: e, threw: true };
   }
-};
-
-const quiet = () => {
-  const e = console.error, w = console.warn;
-  console.error = () => {};
-  console.warn = () => {};
-  return () => { console.error = e; console.warn = w; };
 };
 
 /** Runs every Files contract case against fresh Adapters from `make`, which declare `capabilities`. */
