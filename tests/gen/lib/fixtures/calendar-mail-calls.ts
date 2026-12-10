@@ -299,13 +299,13 @@ export const CALENDAR_MAIL_CALLS: readonly CalendarMailCallRow[] = [
   {
     scenario: "sending an email: several recipients and copies are joined with semicolons",
     drives: "sendEmail",
-    input: [{ to: ["ada@example.com", "grace@example.com"], cc: ["boss@example.com", "hopper@example.com"], subject: "Team summary", html: "<p>Hello</p>", attachment: { name: "team.pdf", base64: "JVBERi0xLjQK" } }],
+    input: [{ to: ["ada@example.com", "bo@example.com"], cc: ["boss@example.com", "ngozi@example.com"], subject: "Party summary", html: "<p>Hello</p>", attachment: { name: "party.pdf", base64: "JVBERi0xLjQK" } }],
     answers: { "Office365OutlookService.SendEmailV2": [{ success: true }] },
     calls: [
       [
         "Office365OutlookService",
         "SendEmailV2",
-        [{ To: "ada@example.com;grace@example.com", Cc: "boss@example.com;hopper@example.com", Subject: "Team summary", Body: "<p>Hello</p>", Importance: "Normal", Attachments: [{ Name: "team.pdf", ContentBytes: "JVBERi0xLjQK" }] }],
+        [{ To: "ada@example.com;bo@example.com", Cc: "boss@example.com;ngozi@example.com", Subject: "Party summary", Body: "<p>Hello</p>", Importance: "Normal", Attachments: [{ Name: "party.pdf", ContentBytes: "JVBERi0xLjQK" }] }],
       ],
     ],
     ends: { returns: undefined },
