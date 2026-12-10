@@ -71,3 +71,10 @@ export function removeNames(text: string, names: readonly string[], o: { groups?
     return firsts.has(m) ? "[person]" : m;
   });
 }
+
+/**
+ * Whether the text names any of these people by Remove's text rule: exactly when `removeNames` with the same names and options would
+ * change the text, so the count Remove shows and the removal can never disagree with the scrub. A full name in any case, a first name as
+ * written or in capitals; `groups` and `keep` as there (a Crawler who stays is never found alone).
+ */
+export const namedIn = (text: string, names: readonly string[], o: { groups?: readonly string[]; keep?: readonly string[] } = {}): boolean => removeNames(text, names, o) !== text;

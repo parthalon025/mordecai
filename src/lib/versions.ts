@@ -47,6 +47,32 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.15.2",
+    date: "2026-12-10",
+    name: "A room draft stays in {lootBox:many} until you save the room",
+    summary: "Opening a room draft from Gestalt no longer claims it: the {lootBox} leaves the list when you save the room, not before.",
+    items: [
+      {
+        title: "A room draft is claimed when you save the room",
+        text: "Before, \"Open in the editor\" marked a room draft claimed at once, so pressing Cancel, opening another room or leaving the page lost the draft. Now the draft stays in the list until you save the room, and a save that fails leaves both the room and the draft as they were. If the room saves but the claim doesn't, {product} says so, and \"Open in the editor\" on the draft claims it without opening a second copy. The editor also shows whichever room you opened last, so Edit or Duplicate on a room while a draft is open now shows that room.",
+        to: "/encounters?tab=boss",
+      },
+    ],
+  },
+  {
+    version: "1.15.1",
+    date: "2026-12-10",
+    name: "Remove finds their name anywhere in {lootBox:many}",
+    summary: "When you remove {crawler:a}, {product} now deletes every {lootBox} that names them anywhere in its words, not only the ones about them.",
+    items: [
+      {
+        title: "Remove deletes {lootBox:many} that name them in their words",
+        text: "Before, Remove took out only the {lootBox:many} marked as about {crawler:a}. A {lootBox} for the whole {party}, or for a room, that named them in its title or its text stayed in the file Gestalt reads. Now Remove counts and deletes every {lootBox} whose words name them, whatever field Gestalt put the words in, and Clear leftovers does the same for someone who left earlier. A first name that another {crawler} who stays also has is not enough; the full name is. The rest of the file stays as it was.",
+        to: "/people",
+      },
+    ],
+  },
+  {
     version: "1.15.0",
     date: "2026-12-10",
     name: "A {Raid:many} tab, with an example {raid} to run",

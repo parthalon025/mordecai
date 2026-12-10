@@ -1,5 +1,5 @@
 // The one way a person's name is compared to a roster name (#57): spacing and case never matter, accents are kept as written.
-import { mailKey, nameKey, namesMatch, removeNames } from "@/lib/names";
+import { mailKey, nameKey, namedIn, namesMatch, removeNames } from "@/lib/names";
 import { insightsFor, normalizeInsights } from "@/lib/insights-store";
 import { normalizeNotes } from "@/lib/manager-notes";
 import { done, ok } from "./lib/shapes";
@@ -46,6 +46,36 @@ ok(mailKey("  Ola@Contoso.com ") === "ola@contoso.com" && mailKey("OLA@CONTOSO.C
   ok(out("Jordan asks Mika  Jordan", ["Jordan Lee"]) === "[person] asks Mika  Jordan", "a first name alone goes when no one who stays has it, never out of a remaining Crawler's full name");
   ok(out("Ana Li briefs Ana Li Chen", ["Ana Li"]) === "[person] briefs Ana Li Chen", "a remaining Crawler's longer name that starts with the leaver's stays whole");
   ok(removeNames("Avery asks", ["Avery Brooks"], { keep: ["avery"] }) === "Avery asks", "a one-word name that stays is a first name too, in any case");
+}
+
+/* ---------- Remove's yes-or-no form: it says yes exactly when the scrub would change the text (#148) ---------- */
+{
+  const avery = ["Avery Brooks"];
+  ok(namedIn("Avery asked twice", avery) && namedIn("AVERY BROOKS signed", avery) && namedIn("by avery  brooks", avery), "a first name as written or in capitals, a full name in any case and spacing");
+  ok(!namedIn("avery asked", avery), "a first name in lower case is an ordinary word, as the scrub treats it");
+  ok(namedIn("Avery-led review", avery) && !namedIn("A third-party tool from Averyville", avery) && !namedIn("", avery) && !namedIn("Avery asked", []), "a hyphen joins, a longer word does not, no text or no names say no");
+  ok(namedIn("Night Shift met", [], { groups: ["Night  Shift"] }) && !namedIn("Night falls", [], { groups: ["Night Shift"] }), "a Guild name goes whole");
+  const keep = ["Avery Chen", "Mika Jordan"];
+  ok(!namedIn("Avery asks", avery, { keep }), "a first name a Crawler who stays also has is not found alone");
+  ok(namedIn("Jordan asks Mika  Jordan", ["Jordan Lee"], { keep }) && !namedIn("Mika  Jordan asks", ["Jordan Lee"], { keep }), "a first name no one who stays has is found, never inside a stayer's full name");
+  ok(namedIn("Avery Brooks hands over to Avery Chen", avery, { keep }) && !namedIn("Avery Chen", avery, { keep }), "the leaver's full name is found beside a stayer's, a stayer's alone is not");
+  // Over every mix of the pieces, the form and the scrub never disagree. namedIn is the scrub today; this guards any faster rewrite of it
+  // (a regex test without the replace) against drifting from removeNames.
+  const people = ["Avery Brooks", "Jordan Lee", "Zoë Nguyễn", "Ola", "Mary-Jane Watts", "Ng Vu", "Mika Jordan", "Avery Chen"];
+  const bits = ["Avery", "AVERY", "avery", "Brooks", "Jordan", "Jordan Lee", "mika  jordan", "Zoë", "Zoe", "ola", "Ola", "Mary-Jane", "Mary-Jane Watts", "Ng", "fleet", "Averyville", "[person]", "and", "-", "'s", "."];
+  let seed = 148;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), Math.floor((seed / 2 ** 31) * n));
+  const some = <T,>(xs: T[], max: number) => Array.from({ length: rnd(max + 1) }, () => xs[rnd(xs.length)]!);
+  let disagree = 0, yes = 0, no = 0;
+  for (let i = 0; i < 3000; i++) {
+    const text = some(bits, 6).join(rnd(2) ? " " : "");
+    const names = some(people, 3);
+    const o = { keep: some(people, 3), groups: rnd(4) === 0 ? some(["Night Shift", "Avery's Guild"], 1) : [] };
+    const scrubbed = removeNames(text, names, o) !== text;
+    scrubbed ? yes++ : no++;
+    if (namedIn(text, names, o) !== scrubbed) disagree++;
+  }
+  ok(disagree === 0 && yes > 200 && no > 200, `the yes-or-no form agrees with the scrub over 3,000 random texts (${yes} yes, ${no} no, ${disagree} disagree)`);
 }
 
 /* ---------- Files saved under an older key still read whole ---------- */
