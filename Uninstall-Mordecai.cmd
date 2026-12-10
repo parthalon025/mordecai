@@ -29,6 +29,8 @@ for /f %%r in ('powershell.exe -NoProfile -NonInteractive -Command "if ($Executi
 rem ---- What is on this computer: the same places the installers use ----
 
 set "TASK=Mordecai update check"
+rem MORDECAI_TASK_NAME stands in for the task's name (the installer harness, tests/installer, so a test never asks about the real one).
+if defined MORDECAI_TASK_NAME set "TASK=%MORDECAI_TASK_NAME%"
 if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\MordecaiSetup")
 set "APPDIR=%MORDECAI_DIR%"
 if not defined APPDIR if exist "%TOOLS%\app-dir" set /p APPDIR=<"%TOOLS%\app-dir"
@@ -44,6 +46,10 @@ if defined DESKTOP2 call set "DESKTOP2=%DESKTOP2%"
 set "DESKTOP3="
 if defined OneDrive set "DESKTOP3=%OneDrive%\Desktop"
 set "PROGRAMS=%APPDATA%\Microsoft\Windows\Start Menu\Programs"
+rem MORDECAI_SHORTCUT_DIR stands in for the desktop and the Start menu (the installer harness, tests/installer).
+if defined MORDECAI_SHORTCUT_DIR set "DESKTOP2=%MORDECAI_SHORTCUT_DIR%\Desktop"
+if defined MORDECAI_SHORTCUT_DIR set "DESKTOP3="
+if defined MORDECAI_SHORTCUT_DIR set "PROGRAMS=%MORDECAI_SHORTCUT_DIR%\Programs"
 set ICON_NAMES="Update Mordecai.lnk" "Update Mordecai.cmd" "Uninstall Mordecai.lnk" "Uninstall Mordecai.cmd"
 
 rem What the installers put in the setup folder. Only these are removed from it.

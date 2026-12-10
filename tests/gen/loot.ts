@@ -1,6 +1,6 @@
 // Runs under every company file.
 // Synergy effects, combos, loot boxes, versions and the rulebook, across every shape.
-import { THEME_DOMAIN, firstName, payloadText, type Person, type RankedTheme } from "@/lib/roster";
+import { THEME_DOMAIN, firstName, parseJsonPayload, payloadText, type Person, type RankedTheme } from "@/lib/roster";
 import { dominantDomains } from "@/lib/theme-parse";
 import { weight } from "@/lib/playbook";
 import { synergyOf, allSynergies, synergies, comboOf, combosFor, partyCombos, sharedSynergy, THEME_FRAGMENTS, CURATED_PAIRS } from "@/lib/synergy";
@@ -210,6 +210,19 @@ ok(payloadText(b64) === md, "base64 payload");
 ok(payloadText({ "$content-type": "application/octet-stream", $content: b64 }) === md, "envelope payload");
 ok(payloadText(new TextEncoder().encode(md)) === md, "bytes payload");
 ok(payloadText(null) === "" && payloadText(5) === "", "anything else is empty");
+// The data SDK hands a file served as application/octet-stream back as bytes (a Uint8Array, also in @microsoft/cmr-apps
+// 1.1.0); a view into a larger buffer must read only its own bytes.
+const json = JSON.stringify({ version: 1, note: "ünïcode" });
+const inBuffer = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  const big = new Uint8Array(bytes.length + 9);
+  big.set(bytes, 4);
+  return big.subarray(4, 4 + bytes.length);
+};
+ok(payloadText(inBuffer(md)) === md, "bytes payload: a view into a larger buffer");
+ok(JSON.stringify(parseJsonPayload(new TextEncoder().encode(json))) === json, "JSON bytes payload");
+ok(JSON.stringify(parseJsonPayload(inBuffer(`\uFEFF${json}`))) === json, "JSON bytes payload: a view, with a byte order mark");
+ok(JSON.stringify(parseJsonPayload(Buffer.from(json, "utf8").toString("base64"))) === json, "JSON base64 payload");
 
 /* ---------- Versions ---------- */
 ok(RELEASES.every((r) => isVersion(r.version)) && APP_VERSION === RELEASES[0]!.version, "versions are MAJOR.MINOR.PATCH and the newest is current");

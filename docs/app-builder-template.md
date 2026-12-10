@@ -2,6 +2,8 @@
 
 Mordecai started from the Aether App Builder template. This is the template's own README, kept for its stack, scripts and layout notes. For Mordecai itself, see the [README](../README.md).
 
+> **Mordecai's deviation from the template (ADR 0014).** Where the text below names `@microsoft/managed-apps`, Mordecai uses `@microsoft/cmr-apps` 1.1.0: Microsoft's November 2026 rename of the same SDK, with the CLI that generates code for it (`@microsoft/cmr-cli` 1.1.0) as a pinned devDependency. To make that move, Mordecai edits files the rules below mark as template-owned: `package.json`, both lockfiles, `vite.config.ts`, `src/lib/connector-policy-monitor.ts` (one import) and `generated/` (import specifiers only). Everything else below is the template's text, kept verbatim.
+
 A React + TypeScript + Vite template for in-session mini-apps built by an AI agent inside the App
 Builder. It ships **shadcn/ui (new-york, Radix)** + **Tailwind CSS v4** and a small, familiar set of
 libraries — no heavy state/form/validation frameworks — so an agent can build a polished app fast and with

@@ -8,7 +8,11 @@ APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$APP_DIR" || exit 1
 
 TOOLS="${MORDECAI_SETUP_DIR:-$HOME/.mordecai-setup}"   # where Microsoft's `ms` tool goes, outside the app
-CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/cmr-cli}"
+# Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
+# (tests/lint/installer.mjs checks all three installers name the same one, and that it is the version
+# package.json lists, so the tool's own package.json edit during registering changes nothing).
+CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/cmr-cli@1.1.0}"
+SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 ORIGINAL_APP_ID="ae965b09-e8d9-4df7-838a-94b9628c18d7"
@@ -19,8 +23,10 @@ REPO="${MORDECAI_REPO:-parthalon025/mordecai}"   # where updates come from
 # they download before the first release exists.
 BRANCH="${MORDECAI_BRANCH:-main}"
 APP_VERSION="$(grep -Eo 'version: "[0-9]+\.[0-9]+\.[0-9]+"' src/lib/versions.ts 2>/dev/null | head -1 | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')"
-# Already registered as this person's own app: this run is an update.
-if [ -f ms.config.json ] && ! grep -q "$ORIGINAL_APP_ID" ms.config.json; then UPDATE=yes; else UPDATE=no; fi
+# Already registered as this person's own app and published once (installed-version is written after the
+# first publish): this run is an update. A first install that stopped after registering runs again as a
+# first install: registering is still skipped, and the sharing question still comes.
+if [ -f ms.config.json ] && ! grep -q "$ORIGINAL_APP_ID" ms.config.json && [ -f "$TOOLS/installed-version" ]; then UPDATE=yes; else UPDATE=no; fi
 
 # ---- Dialogs (text goes in as arguments, never into the AppleScript itself) ----
 
@@ -56,21 +62,37 @@ choose() {
 
 step() { printf '\n==== %s\n' "$1"; }
 
+# stop "text" [fresh]: with a second word, running again would stop at the same place (the text says to start over),
+# so the dialog doesn't say it picks up where it stopped.
 stop() {
   printf '\nSetup stopped: %s\n' "$1"
+  AGAIN=" You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped."
+  [ -z "${2:-}" ] || AGAIN=""
   osascript -e 'on run argv' \
     -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button "OK" with icon caution' \
     -e 'end run' "Setup stopped.
 
 $1
 
-The Terminal window shows the details. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped." "$TITLE" >/dev/null 2>&1
+The Terminal window shows the details.$AGAIN" "$TITLE" >/dev/null 2>&1
   exit 1
 }
 
 cancelled() { printf '\nSetup cancelled. Nothing more was changed.\n'; exit 0; }
 
 first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
+
+# npm_trouble "what": why an npm install of it failed, in plain words. Work computers often get packages
+# from the organization's own package source, which holds new versions back for about a week.
+npm_trouble() {
+  local source
+  source="$(npm config get registry 2>/dev/null | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
+  if [ -n "$source" ] && [ "$source" != registry.npmjs.org ]; then
+    printf "Couldn't download %s. Your organization's package source (%s) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nInstall the newest Mordecai the way INSTALL.md says and try again, or show your IT admin the lines starting with \"npm error\" in the Terminal window." "$1" "$source"
+  else
+    printf "Couldn't download %s. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong." "$1"
+  fi
+}
 
 # ---- 1. Welcome ----
 
@@ -111,16 +133,29 @@ Click Open download page, download the LTS version for Mac and install it. Then 
 fi
 
 step "Getting Microsoft's setup tool"
-if [ ! -x "$MS" ]; then
+# The tool already in the setup folder must be the one this version needs: a different one (an earlier
+# Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
+node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE"
+TOOL_CHECK=$?
+[ "$TOOL_CHECK" -ne 2 ] || stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again."
+if [ "$TOOL_CHECK" -ne 0 ] || [ ! -x "$MS" ]; then
   mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
-  npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "Couldn't download Microsoft's setup tool ($CLI_PACKAGE). Check your internet connection."
+  npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")"
 fi
 "$MS" --version || stop "Microsoft's setup tool didn't start."
 
 # ---- 3. Sign in ----
 
 step "Signing in to Microsoft 365"
-if ! "$MS" auth status >/dev/null 2>&1; then
+# Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
+# in its --json text (setup-check.mjs auth reads it). A tool that exits 1 when signed out still counts as signed out.
+SIGNED_OUT=no
+AUTH_TEXT="$("$MS" auth status --json 2>/dev/null)" || SIGNED_OUT=yes
+if [ "$SIGNED_OUT" = no ]; then
+  printf '%s\n' "$AUTH_TEXT" | node "$SETUP_CHECK" auth
+  [ $? -ne 1 ] || SIGNED_OUT=yes
+fi
+if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
   "$MS" auth login || stop "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
 fi
@@ -176,7 +211,22 @@ fi
 # ---- 6. Build and publish ----
 
 step "Building the app (a few minutes)"
-npm install --no-fund --no-audit || stop "Couldn't download the parts the app is built from. Check your internet connection."
+# The connector code in generated must be written for the SDK in package.json. Code an earlier Mordecai
+# connected imports the SDK under Microsoft's earlier name: setup-check converts it and says so here.
+# Code for any other package can't be built, and running the installer again keeps that code, so the
+# only way on is a fresh start.
+node "$SETUP_CHECK" sdk "$APP_DIR"
+SDK_CHECK=$?
+[ "$SDK_CHECK" -ne 2 ] || stop "Couldn't change the connector code in $APP_DIR. Close any program that has files in the Mordecai folder open, then double-click Install-Mordecai again."
+[ "$SDK_CHECK" -eq 0 ] || stop "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.
+
+Delete this folder:
+$APP_DIR
+and the setup folder:
+$TOOLS
+
+Then install Mordecai again the way INSTALL.md says." fresh
+npm install --no-fund --no-audit || stop "$(npm_trouble "the parts the app is built from")"
 npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 
 step "Saving your copy"

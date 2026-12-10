@@ -34,6 +34,9 @@ rem its tag from where it lands, with no hourly limit. Before the first release 
 rem GitHub doesn't answer, the branch the installer recorded (main). MORDECAI_BRANCH set by hand
 rem (for testing) always downloads that branch.
 set "TAG="
+rem MORDECAI_ARCHIVE names a Mordecai zip on this computer to use instead of a download (the installer
+rem harness, tests/installer).
+if defined MORDECAI_ARCHIVE goto tag_known
 if defined MORDECAI_BRANCH goto tag_known
 set "LATEST="
 for /f "delims=" %%u in ('%SystemRoot%\System32\curl.exe -fsSLI -m 30 -o nul -w "%%{url_effective}" "https://github.com/%REPO%/releases/latest" 2^>nul') do set "LATEST=%%u"
@@ -49,8 +52,13 @@ rem Windows' own curl and tar, by full path: a Git or other Unix tar earlier on 
 rem a remote host and fails.
 rem Each step is checked by what it leaves behind: a program Windows refuses to start may leave
 rem the error code unset.
+if defined MORDECAI_ARCHIVE goto copy_archive
 "%SystemRoot%\System32\curl.exe" -fsSL -o "%WORK%\mordecai.zip" "%URL%"
 if errorlevel 1 goto download_failed
+goto downloaded
+:copy_archive
+copy /y "%MORDECAI_ARCHIVE%" "%WORK%\mordecai.zip" >nul
+:downloaded
 if not exist "%WORK%\mordecai.zip" goto download_failed
 "%SystemRoot%\System32\tar.exe" -xf "%WORK%\mordecai.zip" -C "%WORK%\x"
 if errorlevel 1 goto download_failed
