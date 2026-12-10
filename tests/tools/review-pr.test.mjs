@@ -811,7 +811,8 @@ const argAfter = (args, flag) => args[args.indexOf(flag) + 1];
   const shim = path.join(dir, "claude.cmd");
   fs.writeFileSync(shim, "@echo off\r\necho {}\r\n");
   const direct = await R.runCommand(shim, ["-p"], { input: "" });
-  check("runCommand: a program that cannot be started resolves with code 127, it does not throw", direct.code === 127 || direct.code === 0, JSON.stringify(direct));
+  // Current Node on Windows refuses to spawn a .cmd without a shell (EINVAL): that must be code 127. Elsewhere the shim may run.
+  check("runCommand: a program that cannot be started resolves with code 127, it does not throw", process.platform === "win32" ? direct.code === 127 : direct.code === 127 || direct.code === 0, JSON.stringify(direct));
   const fc = fakeClaude([{ stdout: cli(OK) }]);
   const gh = fakeGh();
   const r = await sonnet({ fc, gh, real: true, env: { REVIEW_CLAUDE_BIN: shim } });
