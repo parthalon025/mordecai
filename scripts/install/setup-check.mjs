@@ -2,8 +2,8 @@
 // the setup folder holds the right one of Microsoft's setup tools, whether the generated folder fits package.json, whether
 // `ms auth status --json` says someone is signed in, whether gestalt.config.json names an agent, and the one line of what
 // the setup tool said when a call failed.
-// install-windows.ps1 and install-mac.sh run it with node; install-windows.mjs imports it. The installer lint
-// (tests/lint/installer.mjs) runs the same functions on the repository and proves them on fixtures.
+// install-windows.ps1 and install-mac.sh run it with node; install-windows.mjs and the setup Module (setup/setup.mjs) import
+// it. The installer lint (tests/lint/installer.mjs) runs the same functions on the repository and proves them on fixtures.
 //
 //   node scripts/install/setup-check.mjs tool <setup folder> <package spec> [<lock folder>]
 //     The lock folder (scripts/install/cli) holds the package.json and package-lock.json that pin the tool and every part
@@ -36,11 +36,12 @@
 //   <what ms printed on its error stream> | node scripts/install/setup-check.mjs error-line
 //     0  the line a stop adds after "Microsoft said:" is printed (errorLine below)
 //     1  the text holds no such line: nothing is printed, and the stop says only its own words
-//   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
-//     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
-//     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
-//     program's. How the Windows installers run every setup tool call that isn't read: a sign-in fallback link or a prompt's
-//     error must not wait for the call to end, and a stop still adds the line the tool said (error-line, above).
+//   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]
+//     Runs the program (through cmd.exe on Windows, directly elsewhere) with this window's input and output, and shows what it
+//     prints on its error stream on this window as it comes, without colour codes, while keeping it (with them) in the errors
+//     file. The exit code is the program's. How the Windows installers and the setup Module run every setup tool call that isn't
+//     read: a sign-in fallback link or a prompt's error must not wait for the call to end, and a stop still adds the line the
+//     tool said (error-line, above).
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -535,7 +536,6 @@ function readStdin() {
  * errors file. A program that can't start gives the file its error and exit code 1.
  */
 function teeErrors([file, ...words]) {
-  const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
   const out = fs.openSync(file, "w");
   let pending = "";
   const show = (text) => process.stderr.write(withoutColour(text));
@@ -544,11 +544,14 @@ function teeErrors([file, ...words]) {
     fs.closeSync(out);
     process.exit(code);
   };
-  // cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word).
-  const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${line}"`], {
-    stdio: ["inherit", "inherit", "pipe"],
-    windowsVerbatimArguments: true,
-  });
+  const stdio = ["inherit", "inherit", "pipe"];
+  // On Windows, cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word), and
+  // starts a batch file such as ms.cmd. Elsewhere the program starts directly, each word one argument.
+  const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
+  const child =
+    process.platform === "win32"
+      ? spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { stdio, windowsVerbatimArguments: true })
+      : spawn(words[0], words.slice(1), { stdio });
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => {
     fs.writeSync(out, chunk);

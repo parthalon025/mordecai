@@ -56,6 +56,10 @@
 // tool, at the installers' pinned version; and the harness's fake ms, the only code that decides whether a call fits it,
 // must accept every installer call (its variables as sample values) and refuse a stray flag, a missing value, an unknown
 // command and an unknown type. A dropped command or a renamed flag in Microsoft's tool then turns CI red, not a real install.
+// The setup Module (scripts/install/setup/setup.mjs, ADR 0016) carries the same flow, so the third, fifth, sixth, seventh,
+// eighth and ninth rules read it beside the three installers (SETUP_MODULE): its pin, its sign-in check, its connectors and
+// yes-words, its one save, its lock and every call it makes to the tool. The frozen-name rule lists it among the readers of
+// the variables it reads; its entry (scripts/install/setup/entry.mjs) joins the frozen files with its first caller (#177).
 // Tenth rule: the frozen file names (FROZEN_FILES). An installed copy, a getter or an uninstaller calls each by name, so each
 // exists under exactly that name (docs/adr/0016). Eleventh rule: the frozen environment-variable names (FROZEN_ENV), each
 // present in every file that reads it: a rename breaks an installed copy at its first update. Twelfth rule: a native shell
@@ -134,7 +138,20 @@ export const MS_INSTALLERS = [
     toolDefined: /^MS="/,
     direct: /(^|[;&|({]|\$\(|\b(then|do|else|if)\s|!\s)\s*ms(\s|$)/,
   },
+  // The setup Module (ADR 0016), which carries the same flow: ms(...) and ms.read(...) are made for each run, from msCall, whose
+  // body is the one place the tool's path is built and the tool runs (through exec, whose command names its program).
+  {
+    rel: "scripts/install/setup/setup.mjs",
+    lang: "js",
+    call: /(?<![\w$.])ms(?:\.read)?\(/g,
+    bodies: [/^function msCall\(/],
+    tool: /\bmsPath\b|\bmsCall\(/,
+    toolDefined: /^\s*const ms = \(\.\.\.args\) => msCall\(ctx, false, args\);$|^\s*ms\.read = \(\.\.\.args\) => msCall\(ctx, true, args\);$/,
+    direct: /\b(spawnSync|spawn|execSync|exec|execFileSync|execFile|run)\(\s*["'`]ms(\.cmd)?\b|\bprogram:\s*["'`](?:[^"'`]*[\\/])?ms(\.cmd)?["'`]/,
+  },
 ];
+// The setup Module: the lint reads it beside the three installers for the pin, sign-in, Gestalt, save, lock and contract rules.
+export const SETUP_MODULE = MS_INSTALLERS[3].rel;
 const COMMENT = { ps: /^\s*#/, js: /^\s*(\/\/|\/?\*)/, sh: /^\s*#/ };
 // The contract snapshot, beside the lock it is made from (scripts/ms-contract.mjs), and the fake that checks calls against it.
 export const CONTRACT_REL = "scripts/install/cli/contract.json";
@@ -285,7 +302,7 @@ export function msCallsIn(installer, text) {
   return { calls, problems };
 }
 
-/** The three installers' helper calls ({ rel, ...call }) and problems ("<file>: line n: ..."), read from the repository. */
+/** The installers' and the setup Module's helper calls ({ rel, ...call }) and problems ("<file>: line n: ..."), read from the repository. */
 export function installerMsCalls(app = APP) {
   const calls = [];
   const problems = [];
@@ -345,8 +362,14 @@ export const FROZEN_ENV = {
     "scripts/install/install-mac.sh",
     "scripts/install/install-windows.mjs",
     "scripts/install/install-windows.ps1",
+    "scripts/install/setup/setup.mjs",
   ],
-  MORDECAI_CLI_PACKAGE: ["scripts/install/install-mac.sh", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
+  MORDECAI_CLI_PACKAGE: [
+    "scripts/install/install-mac.sh",
+    "scripts/install/install-windows.mjs",
+    "scripts/install/install-windows.ps1",
+    "scripts/install/setup/setup.mjs",
+  ],
   MORDECAI_DIR: [
     "Get-Mordecai.cmd",
     "Uninstall-Mordecai.cmd",
@@ -360,6 +383,7 @@ export const FROZEN_ENV = {
     "scripts/install/install-windows.cmd",
     "scripts/install/install-windows.mjs",
     "scripts/install/install-windows.ps1",
+    "scripts/install/setup/setup.mjs",
   ],
   MORDECAI_REPO: [
     "Get-Mordecai.cmd",
@@ -368,6 +392,7 @@ export const FROZEN_ENV = {
     "scripts/install/install-mac.sh",
     "scripts/install/install-windows.mjs",
     "scripts/install/install-windows.ps1",
+    "scripts/install/setup/setup.mjs",
   ],
   MORDECAI_SETUP_DIR: [
     "Get-Mordecai.cmd",
@@ -380,9 +405,15 @@ export const FROZEN_ENV = {
     "scripts/install/install-windows.cmd",
     "scripts/install/install-windows.mjs",
     "scripts/install/install-windows.ps1",
+    "scripts/install/setup/setup.mjs",
     "scripts/install/uninstall-mac.sh",
   ],
-  MORDECAI_SHORTCUT_DIR: ["Uninstall-Mordecai.cmd", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
+  MORDECAI_SHORTCUT_DIR: [
+    "Uninstall-Mordecai.cmd",
+    "scripts/install/install-windows.mjs",
+    "scripts/install/install-windows.ps1",
+    "scripts/install/setup/setup.mjs",
+  ],
   MORDECAI_TASK_NAME: ["Uninstall-Mordecai.cmd", "scripts/install/install-windows.ps1"],
 };
 // The Windows shells that ask whether PowerShell may run scripts before they pick a route.
@@ -582,6 +613,7 @@ function lint() {
     ["scripts/install/install-windows.ps1", /\$CliPackage = if \(\$env:MORDECAI_CLI_PACKAGE\) \{ \$env:MORDECAI_CLI_PACKAGE \} else \{ '([^']+)' \}/],
     ["scripts/install/install-windows.mjs", /const cliPackage = env\.MORDECAI_CLI_PACKAGE \|\| "([^"]+)";/],
     ["scripts/install/install-mac.sh", /CLI_PACKAGE="\$\{MORDECAI_CLI_PACKAGE:-([^}"]+)\}"/],
+    [SETUP_MODULE, /const cliPackage = env\.MORDECAI_CLI_PACKAGE \|\| "([^"]+)";/],
   ];
   // The problems with the installers' default CLI specs (installer -> spec, undefined when not found) given the app's
   // package.json. Empty when they agree.
@@ -589,7 +621,7 @@ function lint() {
     const problems = [];
     for (const [file, spec] of Object.entries(specs)) if (!spec) problems.push(`${file}: no default ms CLI found (MORDECAI_CLI_PACKAGE's fallback).`);
     const found = [...new Set(Object.values(specs).filter(Boolean))];
-    if (found.length > 1) problems.push(`The installers' default ms CLIs differ: ${found.join(", ")}. All three must install the same one.`);
+    if (found.length > 1) problems.push(`The installers' default ms CLIs differ: ${found.join(", ")}. Every installer and the setup Module must install the same one.`);
     const sdks = Object.keys(manifest?.dependencies ?? {}).filter((d) => d in CODEGEN_PARTNER);
     if (sdks.length !== 1) problems.push(`package.json must depend on exactly one of ${Object.keys(CODEGEN_PARTNER).join(", ")} (it depends on ${sdks.join(", ") || "neither"}).`);
     for (const spec of found) {
@@ -729,9 +761,10 @@ function lint() {
     const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
     if (!ok) failures.push(`self-test: setup-check.mjs error-line gave exit ${run.status} and ${JSON.stringify(run.stdout)} for: ${JSON.stringify(text)}`);
   }
-  // The relay the Windows installers run every setup tool call through: the program's error stream on this window as it comes
-  // and whole in the file, its exit code ours; a program that can't start gives exit 1 and the file its error.
-  if (process.platform === "win32") {
+  // The relay the Windows installers and the setup Module run every setup tool call through, on every computer: the program's
+  // error stream on this window as it comes and whole in the file, its exit code ours; a program that can't start gives exit 1
+  // and the file its error.
+  {
     const errors = path.join(os.tmpdir(), `mordecai-tee-errors-${process.pid}.txt`);
     const tee = (...program) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "tee-errors", errors, ...program], { encoding: "utf8" });
     try {
@@ -989,7 +1022,7 @@ function lint() {
   for (const [rel, line, want] of AUTH_TESTS) {
     if (authStatusHit(rel, line) !== want) failures.push(`self-test: expected ${want ? "a hit" : "no hit"} for: ${line}`);
   }
-  for (const rel of ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"]) {
+  for (const rel of ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh", SETUP_MODULE]) {
     const lines = fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/);
     lines.forEach((line, i) => {
       if (authStatusHit(rel, line)) failures.push(`${rel}:${i + 1}: asks "ms auth status" without --json; cmr-cli 1.1.0 exits 0 when signed out, so the exit code can't tell. Read --json through setup-check.mjs (auth / signedOut).`);
@@ -1007,6 +1040,7 @@ function lint() {
     ["scripts/install/install-mac.sh", /^CONNECTORS=\((.*)\)\s*$/m, /case "\$GESTALT_ANSWER" in ([^)]*)\)/],
     // The batch file only words the welcome (it adds no connector), but it makes its own yes-or-no, so its words must agree.
     ["scripts/install/install-windows.cmd", null, /for %%v in \(([^)]*)\) do if \/i "%GESTALT_ANSWER%"/],
+    [SETUP_MODULE, /^const connectors = \[(.*)\];\s*$/m, /\[("1"[^\]]*)\]\.includes/],
   ];
   const words = (text) => (text.match(/[A-Za-z0-9]+/g) ?? []).map((w) => w.toLowerCase());
   // The problems in one installer's text: its connector list, its yes-words, and the setting it reads.
@@ -1021,7 +1055,7 @@ function lint() {
       problems.push(`${rel}: the required connectors are ${required.join(", ")}, not the six every copy needs (${REQUIRED_CONNECTORS.join(", ")}). Microsoft Copilot Studio is optional: Microsoft's default allowed list leaves it out.`);
     }
     const yes = yesRe.exec(text);
-    if (!yes || words(yes[1]).join() !== GESTALT_YES.join()) problems.push(`${rel}: Gestalt's yes-words must be ${GESTALT_YES.join(", ")} (the same in all three installers).`);
+    if (!yes || words(yes[1]).join() !== GESTALT_YES.join()) problems.push(`${rel}: Gestalt's yes-words must be ${GESTALT_YES.join(", ")} (the same in every installer and the setup Module).`);
     if (!/MORDECAI_GESTALT/.test(text)) problems.push(`${rel}: doesn't read MORDECAI_GESTALT.`);
     if (listRe && !/microsoftcopilotstudio/.test(text)) problems.push(`${rel}: never names the Copilot Studio connector, so an organization with its own Gestalt can't add it.`);
     return problems;
@@ -1125,7 +1159,7 @@ function lint() {
       if (!saveProblems("fixture", lang, HELPER_OK[lang].replace(/commit\.gpgsign/, "x")).length) failures.push(`self-test: installer commits that may be signed (${lang}) went unnoticed`);
     }
   }
-  for (const [rel, lang] of [["scripts/install/install-windows.ps1", "ps"], ["scripts/install/install-windows.mjs", "js"], ["scripts/install/install-mac.sh", "sh"]]) {
+  for (const [rel, lang] of [["scripts/install/install-windows.ps1", "ps"], ["scripts/install/install-windows.mjs", "js"], ["scripts/install/install-mac.sh", "sh"], [SETUP_MODULE, "js"]]) {
     failures.push(...saveProblems(rel, lang, fs.readFileSync(path.join(APP, rel), "utf8")));
   }
   // With the lock handed over, a tool check that exits 1 (the unlocked install) is a check that failed to run, not a reason to
@@ -1174,6 +1208,7 @@ function lint() {
       ["scripts/install/install-windows.ps1", /Join-Path \$PSScriptRoot 'cli'/, /& npm ci --prefix \$Tools\b[^\n]*--ignore-scripts/],
       ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npm\(\["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/],
       ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
+      [SETUP_MODULE, /path\.join\(here, "\.\.", "cli"\)/, /npm\(ctx, \["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/],
     ]) {
       const text = fs.readFileSync(path.join(APP, file), "utf8");
       if (!lockDir.test(text) || !ci.test(text)) failures.push(`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`);
@@ -1183,10 +1218,13 @@ function lint() {
   // ---- Ninth rule: every call to Microsoft's setup tool goes through its helper, written out, and fits the contract ----
 
   // The extraction (msCallsIn, above), proven on made-up installer text: the command paths it reads, and how many problems.
-  const [PS, JS, SH] = MS_INSTALLERS;
+  const [PS, JS, SH, MOD] = MS_INSTALLERS;
   const PS_HELPER = "$Ms = Join-Path $Tools 'node_modules\\.bin\\ms.cmd'\nfunction Invoke-Ms {\n  & cmd.exe /d /c $Ms\n}\n";
   const JS_HELPER = 'const msPath = path.join(tools, "ms.cmd");\nfunction msCall(read, args) {\n  return spawnSync(quote(msPath), args);\n}\nconst ms = (...args) => msCall(false, args);\nms.read = (...args) => msCall(true, args);\nconst name = ask("Name");\n';
   const SH_HELPER = 'MS="$TOOLS/node_modules/.bin/ms"\nms_call() {\n  "$MS" "$@"\n}\nms_read() {\n  ms_call "$@" | sed x\n}\n';
+  const MOD_HELPER =
+    'function msCall(ctx, read, args) {\n  const msPath = path.join(ctx.tools, "ms.cmd");\n  return ctx.host.exec({ program: msPath, args });\n}\n' +
+    'export function setup(ctx) {\n  const ms = (...args) => msCall(ctx, false, args);\n  ms.read = (...args) => msCall(ctx, true, args);\n  const appName = ask("Name");\n';
   const EXTRACT_TESTS = [
     [PS, `${PS_HELPER}Invoke-Ms --version\n$a = Invoke-Ms -Read auth status --json\nInvoke-Ms app init --display-name "$name" --repo native\n# Invoke-Ms app deploy (a comment)\nif ($u) { Start-Process $u } else { Invoke-Ms app add data-source --connector "shared_$c" --as action }\nShow-Info "later: ms app share their@email"`, ["", "app add data-source", "app init", "auth status"], 0],
     [PS, `${PS_HELPER}Invoke-Ms --version\n& $Ms app deploy`, [""], 1], // the tool run without the helper
@@ -1206,6 +1244,11 @@ function lint() {
     [SH, `${SH_HELPER}ms_call --version\nms_call app share "\${PEOPLE[@]}"`, [""], 1], // an array
     [SH, `${SH_HELPER}ms_call --version\n"$MS" app deploy || stop "z"`, [""], 1],
     [SH, `${SH_HELPER}ms_call --version\nms app deploy || stop "z"`, [""], 1],
+    [MOD, `${MOD_HELPER}  ms("--version");\n  const a = ms.read("auth", "status", "--json");\n  ms("app", "init", "--display-name", appName, "--repo", "native");\n  // ms("app", "deploy") in a comment`, ["", "app init", "auth status"], 0],
+    [MOD, `${MOD_HELPER}  ms("--version");\n  ctx.host.exec({ program: "ms", args: ["app", "deploy"] });`, [""], 1], // the tool through exec, not its helper
+    [MOD, `${MOD_HELPER}  ms("--version");\n  ctx.host.exec({ program: "C:\\\\x\\\\node_modules\\\\.bin\\\\ms.cmd", args: ["app", "deploy"] });`, [""], 1], // by its path
+    [MOD, `${MOD_HELPER}  ms("--version");\n  msCall(ctx, false, ["app", "deploy"]);`, [""], 1], // the helper's inside, with a list
+    [MOD, `${MOD_HELPER}  ms("--version");\n  ms("app", ...rest);`, [""], 1], // a spread
   ];
   for (const [installer, text, wantPaths, wantProblems] of EXTRACT_TESTS) {
     const { calls, problems } = msCallsIn(installer, text);

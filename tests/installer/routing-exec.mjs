@@ -17,6 +17,12 @@ import { layFakeMs } from "./mac-harness.mjs";
 const FAKE_MS = fileURLToPath(new URL("./fake-ms/bin/ms.mjs", import.meta.url));
 // The setup tool's command in a setup folder, as the installers start it (ms.cmd on Windows, ms on a Mac).
 const TOOL_COMMAND = /[\\/]node_modules[\\/]\.bin[\\/]ms(\.cmd)?$/i;
+const WINDOWS = process.platform === "win32";
+/**
+ * A word of a setup tool call as this computer starts it: on a computer that isn't Windows, a Windows setup folder's ms.cmd is the
+ * ms laid beside it (layLockedTool lays both), so a test of the Windows flow runs on Linux CI too. The call is recorded as made.
+ */
+const onThisComputer = (word) => (WINDOWS || !TOOL_COMMAND.test(String(word)) ? word : String(word).replace(/\.cmd$/i, ""));
 
 /**
  * The environment changes that keep a program the routing Adapter starts to its temp folder, ahead of the command's own: no
@@ -196,6 +202,7 @@ export function routingExec({ root, passThrough = [], answer = () => undefined, 
   /**
    * A setup tool call (the program or an argument is a setup folder's ms command): run when the stand-in this Adapter laid in that
    * setup folder is still there, with its contract, log and sign-in state in the temp folder and the test's settings (toolEnv).
+   * Off Windows, a Windows setup folder's ms.cmd runs as the ms beside it (onThisComputer).
    */
   function setupTool(command, toolPath) {
     if (!toolPath) return refused(command, "the setup tool runs only as the stand-in laid in a setup folder");
@@ -206,7 +213,8 @@ export function routingExec({ root, passThrough = [], answer = () => undefined, 
     if (!fs.existsSync(program) || !fs.readFileSync(program).equals(fs.readFileSync(FAKE_MS))) return refused(command, `the setup tool in ${tools} is not the stand-in`);
     fs.mkdirSync(toolState, { recursive: true });
     const settings = { FAKE_MS_CONTRACT: path.join(standIn, "contract.json"), FAKE_MS_LOG: toolLog, FAKE_MS_STATE: toolState, FAKE_MS_REMOTES: path.join(toolState, "remotes"), ...toolEnv };
-    return { answer: "setup tool", result: passOn({ ...command, env: { ...command.env, ...settings } }) };
+    const started = { ...command, program: onThisComputer(command.program), args: (command.args ?? []).map(onThisComputer) };
+    return { answer: "setup tool", result: passOn({ ...started, env: { ...command.env, ...settings } }) };
   }
 
   // The real Adapter's refusal first (its exact answer: not ok, no output), then npm's own scripts, then each program's own rule,

@@ -532,12 +532,18 @@ const readLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8")
   const status = exec({ program: msBin, args: ["auth", "status", "--json"], mode: "capture", env: { CI: null } });
   check("routing: with the test's settings for the stand-in", status.ok === true && /"signedIn":\s*true/.test(status.out), show(status));
   const answers = ["refused", "setup tool install", "setup tool", "setup tool"];
-  if (WINDOWS) {
-    // How the installers call the tool today: Node runs setup-check.mjs tee-errors, which starts it through cmd.exe.
-    const teed = exec({ program: process.execPath, args: [SETUP_CHECK, "tee-errors", path.join(tools, "ms-error.txt"), msBin, "--version"], mode: "capture", env: { CI: null } });
-    check("routing: a program started with the setup tool's path runs the stand-in too", teed.ok === true && teed.out.includes(PIN.version), show(teed));
-    answers.push("setup tool");
-  }
+  // How the installers and the setup Module call the tool: Node runs setup-check.mjs tee-errors, which starts it. The Windows
+  // table names ms.cmd; on a computer that isn't Windows the stand-in runs as the ms laid beside it, so the Windows flow runs on
+  // Linux CI too, and the call is recorded as it was made.
+  const msCmd = path.join(tools, "node_modules", ".bin", "ms.cmd");
+  const teeArgs = [SETUP_CHECK, "tee-errors", path.join(tools, "ms-error.txt"), msCmd, "--version"];
+  const teed = exec({ program: process.execPath, args: teeArgs, mode: "capture", env: { CI: null } });
+  check("routing: a program started with a Windows setup folder's ms.cmd runs the stand-in, on every computer", teed.ok === true && teed.out.includes(PIN.version), show(teed));
+  check("routing: and is recorded as it was made", JSON.stringify(exec.calls().at(-1)?.args) === JSON.stringify(teeArgs), show(exec.calls().at(-1)));
+  answers.push("setup tool");
+  const msCmdRead = exec({ program: msCmd, args: ["--version"], mode: "capture", env: { CI: null } });
+  check("routing: the Windows setup folder's ms.cmd, started directly, runs the stand-in, on every computer", msCmdRead.ok === true && msCmdRead.out.includes(PIN.version), show(msCmdRead));
+  answers.push("setup tool");
   const bare = exec({ program: "ms", args: ["--version"], mode: "capture" });
   check("routing: ms by name alone (whatever is first on PATH) is refused", bare.ok === false, show(bare));
   answers.push("refused");
