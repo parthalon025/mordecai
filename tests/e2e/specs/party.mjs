@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { testDay } from "../harness.mjs";
+import { GESTALT_TEST, testDay } from "../harness.mjs";
 import { pdfContent } from "../pdf-ink.mjs";
 
 // The check-in is the 28th of the month after the pinned test clock (TEST_NOW).
@@ -54,7 +54,7 @@ export const covers = [
 export async function steps({ step, check, open, partyReady, state, waitFor, settled, shot, OUT, LOAD_MS }) {
 let main;
 await step("Team overview renders every section", async () => {
-  main = await open("?variant=raw");
+  main = await open("?variant=raw", { gestalt: true });
   const { app, page } = main;
   await partyReady(app);
   await settled(page);
@@ -358,7 +358,7 @@ await step("Built-in agent: chat, conversation continuity, live roster refresh",
   const s = await state(page);
   check(s.agent.length === 2, "two agent calls");
   check(s.agent[0].conversation === null && s.agent[1].conversation === "conv-123", "conversation id carried to follow-up");
-  check(/Default_Gestalt_for_Mordecail_62f4d9/.test(s.agent[0].copilot), "calls the Gestalt for Mordecail agent");
+  check(s.agent[0].copilot.includes(GESTALT_TEST.schema), "calls the agent this organization named in gestalt.config.json");
   check(s.agent[0].body && s.agent[0].body.notificationUrl, "sync placeholder URL sent");
   check(s.agent[0].body && typeof s.agent[0].body.locale === "string", "locale sent");
   await app.getByRole("button", { name: "Close" }).click();

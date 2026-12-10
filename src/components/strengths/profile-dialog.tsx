@@ -41,6 +41,7 @@ import {
   type IntakeDraft,
 } from "@/lib/crawler-intake";
 import { fill } from "@/lib/skin";
+import { GESTALT_SET_UP } from "@/lib/gestalt-settings";
 
 function useDebounced(value: string, ms: number) {
   const [v, setV] = useState(value);
@@ -206,7 +207,7 @@ export function ProfileForm({
             <div className="flex flex-wrap gap-2">
               {view.issue.alternatives && (
                 <>
-                  {view.issue.askGestalt && (
+                  {view.issue.askGestalt && GESTALT_SET_UP && (
                     <Button type="button" size="sm" className="h-7" onClick={() => { onDone(); openAgent(imageAsk()); }}>
                       <Bot aria-hidden="true" className="size-4" />
                       Ask Gestalt

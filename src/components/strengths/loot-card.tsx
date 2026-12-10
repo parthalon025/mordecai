@@ -213,7 +213,7 @@ export function PartyLoot({ people }: { people: Person[] }) {
           {fresh.length > 0 && <span className="ml-2 rounded-full bg-primary px-2 text-xs text-primary-foreground">{fresh.length} new</span>}
         </>
       }
-      summary={isError ? "Couldn't read Gestalt's file." : fresh.length || kept.length ? rarityLine(fresh) + (kept.length ? ` · ${kept.length} kept` : "") : "Nothing from Gestalt yet. Ask it for suggestions."}
+      summary={isError ? "Couldn't read Gestalt's file." : fresh.length || kept.length ? rarityLine(fresh) + (kept.length ? ` · ${kept.length} kept` : "") : "No suggestions from Gestalt yet."}
       actions={
         <Button
           size="sm"
@@ -239,7 +239,7 @@ export function PartyLoot({ people }: { people: Person[] }) {
         <p className="mt-2 text-sm text-muted-foreground">
           {lines
             ? `${emptyLine(people.map((p) => p.name).join("|"))} ${lines.lootDrops}`
-            : fill("Nothing from Gestalt yet. Ask it for insights or suggestions about {crawler:a} or the {party}, and they'll drop here and on each {characterSheet}.")}
+            : fill("No suggestions from Gestalt yet. If your organization has Gestalt, its insights and suggestions about {crawler:a} or the {party} drop here and on each {characterSheet}.")}
         </p>
       ) : (
         <>

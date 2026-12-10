@@ -1,19 +1,44 @@
-import { MicrosoftCopilotStudioService } from "../../generated";
+import { connectorForbiddenMessage } from "./connector-error";
+import { GESTALT_SET_UP, GESTALT_SETTINGS } from "./gestalt-settings";
 
-// Gestalt, the Copilot Studio agent (schema name below), called through the
-// signed-in user's own Copilot Studio connection.
+// Gestalt, the companion agent an organization builds in Copilot Studio (its schema name is in gestalt.config.json),
+// called through the signed-in user's own Copilot Studio connection. Mordecai ships no agent: a copy whose organization has
+// none has no chat (GestaltNotSetUpError), and its default install doesn't even register the connector (docs/adr/0002).
 export const AGENT_NAME = "Gestalt";
-// Where the agent is published (Microsoft 365 Copilot), from its share link.
-export const AGENT_COPILOT_URL = "https://m365.cloud.microsoft/chat/?titleId=T_04ea268a-d0d9-3b0f-bca2-a3fe521b691f";
-// "Gestalt for Mordecail": the copy built for this app. Same roster file as
-// the original Gestalt (Default_Team_Strengths_Tracker_477db2).
-const AGENT_SCHEMA = "Default_Gestalt_for_Mordecail_62f4d9";
 // Required by the synchronous "execute and wait" API but not used by it.
 const NOTIFICATION_PLACEHOLDER = "https://notificationurlplaceholder";
-// The environment that contains the agent. Leave undefined when the agent is
-// in the same Power Platform environment as this app; set it to the agent's
-// environment ID otherwise (the connector's optional "Environment ID" input).
-const AGENT_ENVIRONMENT_ID: string | undefined = undefined;
+
+/** What the generated Copilot Studio client gives back for a call (its response type is void; see readReply). */
+interface CopilotStudioService {
+  ExecuteCopilotAsyncV2(
+    copilot: string,
+    body: Record<string, unknown>,
+    conversationId?: string,
+    environmentId?: string,
+  ): Promise<{ success: boolean; data?: unknown; error?: unknown }>;
+}
+
+/**
+ * The generated Copilot Studio client, loaded only when a question is asked. A copy without the connector has no such
+ * file (the setup tool writes generated/ for the connectors it added), and a static import of it would stop the whole
+ * app from building. import.meta.glob finds the file when it is there and gives nothing when it isn't; the lint in
+ * tests/lint/check.mjs keeps every other import of it out of src.
+ */
+async function copilotStudio(): Promise<CopilotStudioService> {
+  const found = import.meta.glob<{ MicrosoftCopilotStudioService?: CopilotStudioService }>("../../generated/services/MicrosoftCopilotStudioService.ts");
+  const load = Object.values(found)[0];
+  const service = load ? (await load()).MicrosoftCopilotStudioService : undefined;
+  if (!service) throw new GestaltNotSetUpError();
+  return service;
+}
+
+/** No agent is named in gestalt.config.json (or the connector's code isn't in this copy): there is no chat to have. */
+export class GestaltNotSetUpError extends Error {
+  constructor() {
+    super("gestalt is not set up");
+    this.name = "GestaltNotSetUpError";
+  }
+}
 
 /** The agent exists but can't be called from an app (for example, its harness). */
 export class AgentUnreachableError extends Error {
@@ -59,15 +84,18 @@ function readReply(data: unknown): AgentReply {
 }
 
 export async function askAgent(message: string, conversationId: string | null): Promise<AgentReply> {
-  const result = await MicrosoftCopilotStudioService.ExecuteCopilotAsyncV2(
-    AGENT_SCHEMA,
+  if (!GESTALT_SET_UP) throw new GestaltNotSetUpError();
+  const service = await copilotStudio();
+  const result = await service.ExecuteCopilotAsyncV2(
+    GESTALT_SETTINGS.schema,
     {
       message,
       locale: typeof navigator !== "undefined" && navigator.language ? navigator.language : "en-US",
       notificationUrl: NOTIFICATION_PLACEHOLDER,
     },
     conversationId ?? undefined,
-    AGENT_ENVIRONMENT_ID,
+    // Empty: the agent is in the same environment as this app.
+    GESTALT_SETTINGS.environmentId || undefined,
   );
   if (!result.success) {
     console.error("agent call failed", result.error);
@@ -77,21 +105,22 @@ export async function askAgent(message: string, conversationId: string | null): 
 }
 
 /**
- * A user-safe explanation for a failed agent call. Setup problems (agent not
+ * A user-safe explanation for a failed agent call. Setup problems (no agent, agent not
  * found, not callable, no access) get a specific next step; anything else
  * stays generic. The upstream message is never shown.
  */
 export function agentErrorMessage(error: unknown): string {
+  if (error instanceof GestaltNotSetUpError) return `${AGENT_NAME} isn't set up in your organization. Everything else here works without it.`;
   const status =
     error && typeof error === "object" && typeof (error as { status?: unknown }).status === "number"
       ? (error as { status: number }).status
       : undefined;
   if (status === 401)
     return `Your sign-in to Copilot Studio has expired. Reconnect the Copilot Studio connection with your work account, then try again.`;
-  if (status === 403)
-    return `You don't have access to ${AGENT_NAME}. Ask its owner to share it with you.`;
+  // A data policy that blocks the connector often answers 403 too, so a bare 403 can't be told from a missing permission.
+  if (status === 403) return connectorForbiddenMessage("Copilot Studio", AGENT_NAME);
   if (error instanceof AgentUnreachableError || status === 400 || status === 404 || status === 422)
-    return `${AGENT_NAME} can't be called from this app: apps reach agents built on the standard harness, and this agent runs on the GitHub Copilot harness (or in another environment). Open it in Microsoft 365 Copilot instead. Adding profiles, recording pairings and removing people also work right here in the app.`;
+    return `${AGENT_NAME} can't be called from this app: apps can't reach agents built on the GitHub Copilot harness, or agents kept in another environment. Chat with it in Microsoft 365 Copilot instead. Adding profiles, recording pairings and removing people also work right here in the app.`;
   return `Couldn't reach ${AGENT_NAME}. Try again in a moment.`;
 }
 

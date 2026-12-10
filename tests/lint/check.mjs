@@ -5,6 +5,9 @@
 // 2. Single owners in src: only src/lib/copy-text.ts touches the clipboard (navigator.clipboard, execCommand), and only
 //    src/lib/save-file.ts builds a download (`a.download`, `<a download>`). Elsewhere they fail in the host iframe (a Copy button
 //    that says "copied" and copies nothing, a save that goes nowhere). Use <CopyButton> / copyText / saveBlob / saveTextFile.
+//    The generated Copilot Studio client (Microsoft's connector for Gestalt) is optional: a copy whose organization has no Gestalt
+//    doesn't register the connector, so its generated/ may not hold the client, and a static import of it in src stops the whole app
+//    from building. src/lib/agent.ts reaches it through import.meta.glob, which finds the file or gives nothing; nothing else imports it.
 // The checks in 2 are proven on sample sources every run (SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
@@ -23,10 +26,12 @@ const OWNERS = {
   clipboard: ["src/lib/copy-text.ts"],
   // pdf-export-button.tsx is a LOCKED template file with its own PDF download.
   download: ["src/lib/save-file.ts", "src/components/pdf-export-button.tsx"],
+  copilot: [],
 };
 const USE = {
   clipboard: "copy through <CopyButton> (@/components/copy-button) or copyText (@/lib/copy-text), never the clipboard or execCommand directly",
   download: "save through saveBlob / saveTextFile (@/lib/save-file), never a hand-built download link",
+  copilot: "the generated Copilot Studio client is optional (a copy without Gestalt doesn't have it): reach it only through import.meta.glob in src/lib/agent.ts, never an import",
 };
 
 /** The calls in one source file that belong to another module. `rel` is the path from the app root, with forward slashes. */
@@ -45,6 +50,8 @@ function bypasses(rel, text) {
     else if (ts.isCallExpression(n) && nameOf(n.expression) === "execCommand") hit(n, "clipboard", "execCommand");
     else if (ts.isBinaryExpression(n) && n.operatorToken.kind === S.EqualsToken && nameOf(n.left) === "download") hit(n, "download", "a.download");
     else if (ts.isCallExpression(n) && nameOf(n.expression) === "setAttribute" && ts.isStringLiteralLike(n.arguments[0] ?? n) && n.arguments[0]?.text === "download") hit(n, "download", 'setAttribute("download")');
+    else if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteralLike(n.moduleSpecifier) && /generated/.test(n.moduleSpecifier.text) && /CopilotStudio/.test(n.getText())) hit(n, "copilot", "import of the generated Copilot Studio client");
+    else if (ts.isCallExpression(n) && n.expression.kind === S.ImportKeyword && ts.isStringLiteralLike(n.arguments[0] ?? n) && /generated.*CopilotStudio/.test(n.arguments[0]?.text ?? "")) hit(n, "copilot", "import() of the generated Copilot Studio client");
     else if (ts.isJsxAttribute(n) && n.name.getText() === "download" && n.parent.parent.tagName?.getText() === "a") hit(n, "download", "<a download>");
     ts.forEachChild(n, visit);
   };
@@ -62,6 +69,12 @@ const SELF_TESTS = [
   ["a.download = file", "src/x.ts", 'const a = document.createElement("a"); a.download = "f.txt";', 1],
   ['a.setAttribute("download")', "src/x.ts", 'a.setAttribute("download", "f.txt");', 1],
   ["<a download>", "src/x.tsx", 'export const L = () => <a href="/f" download="f.txt">f</a>;', 1],
+  ["Copilot Studio client by name", "src/lib/x.ts", 'import { MicrosoftCopilotStudioService } from "../../generated";', 1],
+  ["Copilot Studio client by path", "src/lib/x.ts", 'import { S } from "../../generated/services/MicrosoftCopilotStudioService";', 1],
+  ["Copilot Studio client, re-exported", "src/lib/x.ts", 'export { MicrosoftCopilotStudioService } from "../../generated";', 1],
+  ["Copilot Studio client, dynamic import", "src/lib/x.ts", 'const m = await import("../../generated/services/MicrosoftCopilotStudioService");', 1],
+  ["the other connectors' clients are always there", "src/lib/x.ts", 'import { OneDriveforBusinessService } from "../../generated";', 0],
+  ["import.meta.glob finds the client or gives nothing", "src/lib/x.ts", 'const f = import.meta.glob("../../generated/services/MicrosoftCopilotStudioService.ts");', 0],
   ["the clipboard module may use the clipboard", "src/lib/copy-text.ts", 'navigator.clipboard.writeText("x"); document.execCommand("copy");', 0],
   ["the clipboard module may not build a download", "src/lib/copy-text.ts", 'a.download = "f.txt";', 1],
   ["the save module may build a download", "src/lib/save-file.ts", 'a.download = "f.txt";', 0],

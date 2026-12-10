@@ -44,6 +44,11 @@ const capture = capturePath ? await import(/^[a-z]:[\\/]/i.test(capturePath) || 
 export const { SKINS, START_SKIN } = await loadSkins();
 
 const APP = path.resolve(HERE, "../..");
+/**
+ * An organization's own Gestalt, as gestalt.config.json names it. A copy ships with none (the file is empty), so the app starts
+ * as a default install, without the chat; open(query, { gestalt: true }) answers the app's read of that file with this.
+ */
+export const GESTALT_TEST = { schema: "Default_Gestalt_4f2a9c", environmentId: "", copilotUrl: "https://m365.cloud.microsoft/chat/?titleId=T_e2e-gestalt" };
 // The releases, read from src/lib/versions.ts the way the installers read it (the first version: "x.y.z" is the
 // current one), so a new release needs no edit in the e2e. RELEASE_VERSIONS is every release, newest first;
 // NEWEST_FIRST_TO is the page the newest release's first card leads to.
@@ -661,6 +666,11 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
           if (!localStorage.getItem("mordecai.open")) localStorage.setItem("mordecai.open", JSON.stringify(Object.fromEntries(ids.map((i) => [i, true]))));
         } catch {}
       }, DISCLOSURE_IDS);
+    }
+    // opts.gestalt: an organization with its own Gestalt (GESTALT_TEST). The app reads gestalt.config.json as a module, so the
+    // harness answers that one request; with no opts.gestalt it is the file the copy ships with.
+    if (opts.gestalt) {
+      await ctx.route((u) => u.pathname.endsWith("/gestalt.config.json"), (route) => route.fulfill({ status: 200, contentType: "text/javascript", headers: { "cache-control": "no-store" }, body: `export default ${JSON.stringify(GESTALT_TEST)};` }));
     }
     // SharePoint files seeded before the app loads ({ "site|path": text }), read by the host page's mock library.
     if (opts.sharePoint) await ctx.addInitScript((files) => { window.__e2eSharePoint = files; }, opts.sharePoint);

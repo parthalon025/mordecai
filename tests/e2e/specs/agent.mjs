@@ -1,12 +1,17 @@
+import { GESTALT_TEST } from "../harness.mjs";
+
 export const covers = [
   "src/lib/agent.ts",
+  "src/lib/gestalt.ts",
+  "src/lib/gestalt-settings.ts",
+  "src/lib/connector-error.ts",
   "src/components/strengths/agent-panel.tsx",
   "src/lib/roster-write.ts",
 ];
 
 export async function steps({ step, check, open, partyReady, state, waitFor, LOAD_MS }) {
 await step("Agent skills in the app: add, record pairing, remove", async () => {
-  const r = await open("?variant=raw");
+  const r = await open("?variant=raw", { gestalt: true });
   const { app, page } = r;
   await partyReady(app);
   await app.getByRole("button", { name: "Add crawler", exact: true }).click();
@@ -55,12 +60,43 @@ await step("Agent skills in the app: add, record pairing, remove", async () => {
 
   await app.getByRole("button", { name: "Ask Gestalt", exact: true }).click();
   const link = app.getByRole("link", { name: /Open in Microsoft 365 Copilot/ });
-  check((await link.getAttribute("href")) === "https://m365.cloud.microsoft/chat/?titleId=T_04ea268a-d0d9-3b0f-bca2-a3fe521b691f" && (await link.getAttribute("target")) === "_blank", "Copilot handoff link");
+  check((await link.getAttribute("href")) === GESTALT_TEST.copilotUrl && (await link.getAttribute("target")) === "_blank", "Copilot handoff link");
+  await r.ctx.close();
+});
+
+await step("A copy with no Gestalt: the chat is explained, never offered, and Copilot Studio is never called", async () => {
+  const r = await open("?variant=raw");
+  const { app, page } = r;
+  await partyReady(app);
+  check(!(await app.getByRole("button", { name: /^Ask Gestalt/ }).count()), "no Ask Gestalt button on the Party page");
+  const loot = app.locator("section#loot");
+  if (await loot.count()) {
+    const lt = await loot.innerText();
+    check(/No suggestions from Gestalt yet/.test(lt) && !/Ask it for/.test(lt), "the Loot box card doesn't tell a manager to ask a Gestalt that isn't there");
+  }
+  await app.getByRole("button", { name: "About Gestalt", exact: true }).click();
+  const sheet = app.getByRole("dialog", { name: /Gestalt/ });
+  await sheet.getByRole("heading", { name: "Gestalt isn't set up in your organization" }).waitFor({ timeout: 15000 });
+  check(!(await sheet.getByRole("textbox").count()), "no chat box");
+  check(!(await sheet.getByText("Suggested questions").count()), "no suggested questions");
+  check(!(await sheet.getByRole("link", { name: /Microsoft 365 Copilot/ }).count()), "no link to an agent this copy doesn't know");
+  check(!(await sheet.getByText(/GitHub Copilot harness/).count()), "no harness explanation for an agent that was never named");
+  check(await sheet.getByRole("button", { name: "Add a crawler here" }).isVisible(), "in-app actions offered");
+  await page.keyboard.press("Escape");
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Alliances" }).click();
+  await app.getByRole("heading", { name: "Alliances", level: 1 }).waitFor({ timeout: LOAD_MS });
+  check(!(await app.getByRole("button", { name: /Ask Gestalt/ }).count()), "no Ask Gestalt button on Alliances");
+  await app.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Party" }).click();
+  await app.getByRole("table", { name: /CliftonStrengths rank/ }).getByRole("link", { name: "Marcus Lee" }).click();
+  await app.getByRole("heading", { name: "Marcus Lee", level: 1 }).waitFor({ timeout: LOAD_MS });
+  check(!(await app.getByRole("button", { name: /^Ask about/ }).count()), "no Ask about button on a Crawler's page");
+  const s = await state(page);
+  check(s.agent.length === 0 && !s.calls.some((c) => c.op === "ExecuteCopilotAsyncV2"), "Copilot Studio was never called");
   await r.ctx.close();
 });
 
 await step("Agent on the GitHub Copilot harness: hand off instead of 'still working'", async () => {
-  const h = await open("?variant=raw&agentHarness=1");
+  const h = await open("?variant=raw&agentHarness=1", { gestalt: true });
   const { app } = h;
   await partyReady(app);
   await app.getByRole("button", { name: "Ask Gestalt", exact: true }).click();
