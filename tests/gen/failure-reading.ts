@@ -18,7 +18,7 @@ const eq = (got: string, want: string, what: string) => ok(got === want, `${what
 /** The product's name in the Skin in use, as a literal. */
 const P = bySkin({ dungeon: "Mordecai", plain: "Leader's Playbook" });
 
-/* ---------- The route's seven kinds and their sentences ---------- */
+/* ---------- The route's eight kinds and their sentences ---------- */
 
 // Each route code (the program's wire codes) and the kind it reads as, with the sentence for the kind.
 const M365_ONLY = `This works only in ${P} for Microsoft 365, not on this computer.`;
@@ -28,6 +28,8 @@ const NETWORK = "Can't reach Microsoft 365 from this computer. Check your connec
 const TOO_LARGE = "The PDF is too big to email from this computer. Download it and send it yourself.";
 const NOT_HERE = `This doesn't work on this computer yet. It works in ${P} for Microsoft 365.`;
 const NOT_APPROVED = `Your organization hasn't approved ${P} to read your Microsoft 365 data. Ask an administrator for the approval, then sign in again.`;
+// The account fence's kind (the route branch, #118): sign-out, or another work account, since the window opened.
+const ACCOUNT_CHANGED = `${P} was signed out, or another work account signed in, since this window opened. Open it again from the Mordecai icon.`;
 const KINDS: [code: string, sentence: string][] = [
   ["microsoft365Only", M365_ONLY],
   ["programStopped", STOPPED],
@@ -40,6 +42,7 @@ const KINDS: [code: string, sentence: string][] = [
   ["unsupportedQuery", NOT_HERE],
   ["badParameter", NOT_HERE],
   ["notApproved", NOT_APPROVED],
+  ["accountChanged", ACCOUNT_CHANGED],
 ];
 
 for (const [code, sentence] of KINDS) {
@@ -49,7 +52,7 @@ for (const [code, sentence] of KINDS) {
 }
 {
   const sentences = new Set(KINDS.map(([, s]) => s));
-  eq(String(sentences.size), "7", "seven kinds, seven sentences");
+  eq(String(sentences.size), "8", "eight kinds, eight sentences");
   for (const s of sentences) {
     ok(!/\bteams?\b/i.test(s), `never says "team": ${s}`);
     // The icon is always called Mordecai, in every Skin: it is the one name another Skin's text may show.
