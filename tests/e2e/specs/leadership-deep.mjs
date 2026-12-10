@@ -10,6 +10,7 @@ export const covers = [
   "src/lib/ranks.ts",
   "src/lib/leadership.ts",
   "src/lib/crawler-sheet.ts",
+  "src/components/strengths/person-insights.tsx",
   "src/components/strengths/leadership.tsx",
   "src/components/strengths/leadership-tools.tsx",
   "src/lib/leadership-tools.ts",
@@ -28,7 +29,7 @@ export const covers = [
   "src/lib/theme-guide.ts",
 ];
 
-export async function steps({ step, check, open, go, partyReady, state, waitFor, shot, OUT, LOAD_MS, testDay }) {
+export async function steps({ step, check, open, go, partyReady, state, waitFor, settled, shot, OUT, LOAD_MS, testDay }) {
 await step("Fused leadership: practices, paths, circles, co-op and tactics", async () => {
   const { app, page, ctx } = await open("?variant=raw&meAs=avery");
   await partyReady(app);
@@ -225,6 +226,29 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   check(/Possible strain: you wrote "overwhelmed"/.test(pt), "strain cue, as you wrote it");
   check(/From your calendar: next duel/.test(pt) && /about every 2 weeks/.test(pt), "calendar: next duel and cadence");
   check(/Flex:/.test(pt) || /FLEX/i.test(pt), "flex line in duel prep");
+  // Duel prep opens on the private notes, outside the PDF capture area, and says each line once.
+  const prepLayout = () => prep.evaluate((sec) => {
+    const priv = [...sec.querySelectorAll("h3")].find((h) => /from your private notes/i.test(h.textContent))?.closest("div");
+    const capture = [...sec.querySelectorAll("p.sr-only")].find((p) => /for Priya Shah/.test(p.textContent))?.parentElement;
+    return {
+      heads: [...sec.querySelectorAll("h2, h3")].map((h) => h.textContent.trim()),
+      excluded: !!priv?.hasAttribute("data-pdf-exclude"),
+      outside: !!priv && !!capture && !capture.contains(priv) && !!(priv.compareDocumentPosition(capture) & Node.DOCUMENT_POSITION_FOLLOWING),
+      items: [...(priv?.querySelectorAll("li") ?? []), ...(capture?.querySelectorAll("li") ?? [])].map((li) => li.textContent.replace(/\s+/g, " ").trim()),
+      spans: !!priv && !!capture && priv.getBoundingClientRect().width >= capture.getBoundingClientRect().width,
+    };
+  });
+  const pl = await prepLayout();
+  check(/^From your private notes$/i.test(pl.heads[1] ?? ""), `duel prep opens on your private notes (${pl.heads.slice(0, 3).join(" | ")})`);
+  check(pl.excluded && pl.outside, "the private block stays out of PDFs, above and outside the capture area");
+  check(pl.items.length > 5 && new Set(pl.items).size === pl.items.length, `no line in duel prep appears twice (${pl.items.filter((x, i) => pl.items.indexOf(x) !== i)})`);
+  const vp = page.viewportSize();
+  for (const width of [390, 900, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await settled(page);
+    check((await prepLayout()).spans, `the private block spans the card at ${width}`);
+  }
+  await page.setViewportSize(vp);
   const pathSec = app.locator("section", { has: app.getByRole("heading", { name: /Priya's path/ }) });
   check(/From your duel notes: "mentor"/.test(await pathSec.innerText()), "path hint from your notes");
   await pathSec.getByLabel("Their path").click();
