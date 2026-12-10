@@ -76,9 +76,12 @@ try {
   Log "# $Scenario ($build)`n$($def.Description)`nExpect: $($def.Expect)`nSandbox: $($sandbox.Dir)`nStarted: $($started.ToString('s'))`nRepository: $RepoRoot"
 
   $before = Get-RealFootprint
-  $zip = New-ReleaseZip -Destination (Join-Path $sandbox.Harness 'Mordecai.zip') -Prefix "Mordecai-$version" -Scratch $sandbox.Harness
+  # The fake ms reaches the setup folder the way the real tool does: through the release's lock (scripts/install/cli), which
+  # the zip carries with the tool resolved to the fake's package file; npm ci installs the other parts as locked.
   $cliPackage = New-FakeMsPackage -Destination $sandbox.Harness -NpmCache $npmCache
-  Log "Release zip: $zip (version $version)`nFake ms CLI: $cliPackage"
+  $toolLock = New-HarnessToolLock $sandbox $cliPackage
+  $zip = New-ReleaseZip -Destination (Join-Path $sandbox.Harness 'Mordecai.zip') -Prefix "Mordecai-$version" -Scratch $sandbox.Harness -Replace @{ $ToolLockPath = $toolLock }
+  Log "Release zip: $zip (version $version)`nFake ms CLI: $cliPackage`nSetup tool lock in the zip: $toolLock"
 
   $phases = @($def.Phases)
   for ($i = 0; $i -lt $phases.Count; $i++) {
@@ -135,7 +138,7 @@ try {
       $phaseCache = Join-Path $sandbox.Dir 'npm-cache-empty'
       New-Item -ItemType Directory -Force -Path $phaseCache | Out-Null
     }
-    $extra = @{ MORDECAI_DIR = $appDir; MORDECAI_CLI_PACKAGE = $cliPackage }
+    $extra = @{ MORDECAI_DIR = $appDir }
     if ($ph.Entry -in 'get-mordecai', 'update-icon') { $extra['MORDECAI_ARCHIVE'] = $zip }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }

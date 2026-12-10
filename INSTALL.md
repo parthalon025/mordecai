@@ -115,6 +115,12 @@ ms --version
 If `ms --version` prints a version number, you're set. If it says `ms` isn't found, close the
 terminal, open a new one and try again.
 
+The installer doesn't use `npm install -g`: it installs the tool into its setup folder from the list
+in `scripts/install/cli` (`package.json` and `package-lock.json`), which fixes every part the tool
+uses at a version at least a week old, with `npm ci`. A work computer that gets packages from its
+organization's own package source has all of those parts. `npm install -g` takes the newest parts
+of the day instead; if it stops with `E404` on a work computer, try again in a few days.
+
 ## Step 2: Sign in
 
 ```bash
@@ -389,6 +395,7 @@ What stays:
 | "Your organization's package source (...) didn't have a part this version needs" | Work computers often get packages from the organization's own package source, which holds new versions back for about a week. Download the newest [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) and double-click it (on a Mac, install the newest Mordecai the same way as before); if it stops at the same place, try again in a few days, or show your IT admin the lines starting with `npm error`. |
 | "Couldn't download ... Check your internet connection, or ask your IT admin whether a proxy is in the way" | The download itself failed. The lines starting with `npm error` say why; if they mention a proxy or a certificate, your IT admin can tell you the settings npm needs. |
 | "This folder was set up by a different version of Microsoft's setup tool" | The connector code in the folder imports a Microsoft package this version of Mordecai doesn't use, and that code stays when you update. (Code written under the earlier names of Microsoft's packages isn't this case: the installer converts it and says so.) Delete both folders the message names (your Mordecai app folder and the setup folder), then download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install Mordecai again the way you did the first time). It sets Mordecai up fresh and publishes it as a new app. |
+| "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed" | A file of the release is missing or was edited (the black window or Terminal says which). Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install the newest Mordecai the same way as before). |
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Access is denied" on Windows, then "Press any key to continue" | This is an older copy of Get-Mordecai.cmd or of the **Update Mordecai** icon: Microsoft Defender blocks the way they started PowerShell. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it. It also replaces the **Update Mordecai** icon with one that works. If your organization blocks PowerShell, it installs without it; if Git or Node.js can't be installed either, ask IT to install them. |
 | The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |
@@ -400,7 +407,9 @@ and the tool made for it, `@microsoft/cmr-cli` at a fixed version (1.1.0), which
 Microsoft renamed both in November 2026; their earlier names were `@microsoft/managed-apps` and
 `@microsoft/managed-apps-cli`. Use the tool in Step 1. If the setup folder
 (`%LOCALAPPDATA%\MordecaiSetup` on Windows, `~/.mordecai-setup` on a Mac) holds a different tool,
-such as the one under its earlier name, the installer replaces it and keeps its own files there. A
+such as the one under its earlier name, or the right tool with other versions of the parts it uses
+than `scripts/install/cli/package-lock.json` lists, the installer replaces it and keeps its own files
+there; a tool that matches the list stays as it is when you update. A
 copy set up with the earlier names keeps its connector code when you update; the installer converts
 that code to the new name and says so in the black window (the Terminal window on a Mac).
 

@@ -90,7 +90,9 @@ jobs:
   # 7 days old; npm swaps registry.npmjs.org in the lock for the feed, so a younger locked version stops
   # every installer there with E404 (1.13.2). release.yml cuts a release only after this workflow passed,
   # so a red job here also holds the release back. It clears itself once the versions age: re-run it
-  # after the date it prints, or lock older versions.
+  # after the date it prints, or lock older versions. Two locks: the app's package-lock.json, and
+  # scripts/install/cli/package-lock.json, Microsoft's setup tool with every part it uses, which the
+  # installers install with npm ci.
   company-feed:
     name: Company npm feed has every locked package
     runs-on: ubuntu-latest
@@ -102,8 +104,17 @@ jobs:
         with:
           node-version: 24
 
-      - name: Every package-lock.json tarball downloads from the feed
+      - name: Every tarball of both locks downloads from the feed
         run: node scripts/check-npm-feed.mjs
+
+      # What the installers do with the setup tool's lock on a company computer, through the feed and with an
+      # empty cache. No install script runs, and nothing of the tool runs.
+      - name: The setup tool installs from its lock through the feed (npm ci)
+        run: |
+          mkdir -p "$RUNNER_TEMP/setup-tool"
+          cp scripts/install/cli/package.json scripts/install/cli/package-lock.json "$RUNNER_TEMP/setup-tool/"
+          npm ci --prefix "$RUNNER_TEMP/setup-tool" --registry https://packagefeedproxy.microsoft.io/npm/ \
+            --cache "$RUNNER_TEMP/npm-cache-empty" --ignore-scripts --no-fund --no-audit
 
   # macOS ships bash 3.2. Parse every Mac script with it (bash -n sees syntax only; the bash 4+
   # features that fail when a line runs are caught by tests/lint/installer.mjs in the gate).

@@ -163,15 +163,28 @@ Click Open download page, download the LTS version for Mac and install it. Then 
 fi
 
 step "Getting Microsoft's setup tool"
-# The tool already in the setup folder must be the one this version needs: a different one (an earlier
-# Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
-node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE"
-TOOL_CHECK=$?
-[ "$TOOL_CHECK" -ne 2 ] || stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again."
-if [ "$TOOL_CHECK" -ne 0 ] || [ ! -x "$MS" ]; then
-  mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
-  npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")"
+# The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
+# scripts/install/cli/package-lock.json (all old enough for a company package feed): a different one (an earlier Mordecai
+# installed the tool under Microsoft's earlier name, or other versions of its parts) is removed, the lock is copied in and
+# npm ci installs exactly that. MORDECAI_CLI_PACKAGE names another tool, installed as it is without the lock.
+if [ -n "${MORDECAI_CLI_PACKAGE:-}" ]; then
+  node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE"
+else
+  node "$SETUP_CHECK" tool "$TOOLS" "$CLI_PACKAGE" "$APP_DIR/scripts/install/cli"
 fi
+TOOL_CHECK=$?
+case "$TOOL_CHECK" in
+  0) ;;
+  1)
+    mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
+    npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")"
+    ;;
+  2) stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again." ;;
+  3) npm ci --prefix "$TOOLS" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")" ;;
+  *) stop "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed. The Terminal window says what is wrong.
+
+Install the newest Mordecai the way INSTALL.md says." fresh ;;
+esac
 "$MS" --version || stop "Microsoft's setup tool didn't start."
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 # a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.

@@ -255,15 +255,25 @@ if ((Get-NodeMajor) -lt 24) {
 }
 
 Write-Step "Getting Microsoft's setup tool"
-# The tool already in the setup folder must be the one this version needs: a different one (an earlier
-# Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
-& node $SetupCheck tool $Tools $CliPackage
+# The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
+# scripts\install\cli\package-lock.json (all old enough for a company package feed): a different one (an earlier Mordecai
+# installed the tool under Microsoft's earlier name, or other versions of its parts) is removed, the lock is copied in and
+# npm ci installs exactly that. MORDECAI_CLI_PACKAGE names another tool, installed as it is without the lock.
+# (Always an array, so that the splat below passes the folder as one argument, or none.)
+$CliLock = @(if (-not $env:MORDECAI_CLI_PACKAGE) { Join-Path $PSScriptRoot 'cli' })
+& node $SetupCheck tool $Tools $CliPackage @CliLock
 $toolCheck = $LASTEXITCODE
 if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $Tools. Close any other window that uses it, then double-click Install-Mordecai again." }
-if ($toolCheck -ne 0 -or -not (Test-Path $Ms)) {
+if ($toolCheck -eq 1) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
   & npm install --prefix $Tools $CliPackage --no-fund --no-audit
   if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
+} elseif ($toolCheck -eq 3) {
+  & npm ci --prefix $Tools --no-fund --no-audit
+  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
+} elseif ($toolCheck -ne 0) {
+  Stop-Setup -FreshStart ("This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\install\cli is missing or was changed. The black window says what is wrong.`r`n`r`n" +
+    'Download the newest Get-Mordecai.cmd and double-click it.')
 }
 & $Ms --version
 if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft's setup tool didn't start." }

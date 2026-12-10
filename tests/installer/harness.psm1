@@ -86,8 +86,9 @@ function Remove-Sandbox($Sandbox) {
 # ---- What the person downloads ----
 
 # The working tree (tracked and untracked files, minus .gitignore) as a zip, the way release.yml makes Mordecai.zip with
-# git archive. A throwaway index keeps the repository's own index and stash untouched.
-function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch) {
+# git archive. A throwaway index keeps the repository's own index and stash untouched. $Replace: repository paths whose
+# content in the zip comes from another file (the setup tool's lock that resolves the tool to the fake ms package).
+function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch, [hashtable]$Replace = @{}) {
   $index = Join-Path $Scratch 'archive-index'
   $saved = $env:GIT_INDEX_FILE
   try {
@@ -96,6 +97,12 @@ function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch)
     if ($LASTEXITCODE -ne 0) { throw 'git read-tree failed.' }
     & git -C $script:RepoRoot add -A -- . ':(exclude).claude' 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'git add (into a throwaway index) failed.' }
+    foreach ($rel in $Replace.Keys) {
+      $blob = (& git -C $script:RepoRoot hash-object -w --path $rel -- $Replace[$rel]).Trim()
+      if ($LASTEXITCODE -ne 0) { throw "git hash-object of $($Replace[$rel]) failed." }
+      & git -C $script:RepoRoot update-index --add --cacheinfo "100644,$blob,$rel"
+      if ($LASTEXITCODE -ne 0) { throw "git update-index of $rel (into a throwaway index) failed." }
+    }
     $tree = (& git -C $script:RepoRoot write-tree).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'git write-tree failed.' }
   } finally {
@@ -139,6 +146,49 @@ function New-FakeMsPackage([string]$Destination, [string]$NpmCache) {
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) { throw 'npm pack of tests/installer/fake-ms failed.' }
   Remove-Item -LiteralPath $source -Recurse -Force
   return $file
+}
+
+# The repository path of the setup tool's lock, which the installers hand to setup-check.mjs and install with npm ci.
+$script:ToolLockPath = 'scripts/install/cli/package-lock.json'
+
+# The setup tool's lock as the release zip carries it in the sandbox: scripts/install/cli/package-lock.json with the tool
+# itself resolved to the fake ms package file (its checksum, and its own ms command), every other part as locked. So npm ci
+# installs the real parts the lock names (from the registry, or the company feed) and the stand-in in place of the tool.
+# Returns the file's path; $Sandbox.ToolLock remembers it for Test-Install.
+function New-HarnessToolLock($Sandbox, [string]$FakePackage) {
+  $pin = Get-PinnedCli
+  $lock = Get-Content -LiteralPath (Join-Path $script:RepoRoot $script:ToolLockPath) -Raw | ConvertFrom-Json -AsHashtable
+  $entry = $lock['packages']["node_modules/$($pin.Name)"]
+  if (-not $entry -or $entry['version'] -ne $pin.Version) { throw "$($script:ToolLockPath) doesn't lock $($pin.Name) $($pin.Version)." }
+  $fake = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fake-ms\package.json') -Raw | ConvertFrom-Json -AsHashtable
+  $entry['resolved'] = 'file:' + ((Resolve-Path -LiteralPath $FakePackage).Path -replace '\\', '/')
+  $entry['integrity'] = 'sha512-' + [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($FakePackage)))
+  $entry['bin'] = $fake['bin']
+  $entry['engines'] = $fake['engines']
+  $dir = Join-Path $Sandbox.Harness 'tool-lock'
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $file = Join-Path $dir 'package-lock.json'
+  [IO.File]::WriteAllText($file, ($lock | ConvertTo-Json -Depth 50) + "`n", [Text.UTF8Encoding]::new($false))
+  $Sandbox | Add-Member -NotePropertyName ToolLock -NotePropertyValue $file -Force
+  return $file
+}
+
+# The parts of the setup folder's tree (npm's record, node_modules/.package-lock.json) that differ from a lock: another
+# version, a locked part that isn't there (optional ones, built for other computers, aside) or a part it doesn't name.
+# The same rule as treeDrift in scripts/install/setup-check.mjs. $null when npm left no record.
+function Get-ToolTreeDrift([string]$Setup, [string]$LockFile) {
+  $record = Join-Path $Setup 'node_modules\.package-lock.json'
+  if (-not (Test-Path -LiteralPath $record)) { return $null }
+  $installed = (Get-Content -LiteralPath $record -Raw | ConvertFrom-Json -AsHashtable)['packages']
+  $locked = (Get-Content -LiteralPath $LockFile -Raw | ConvertFrom-Json -AsHashtable)['packages']
+  $drift = [Collections.Generic.List[string]]::new()
+  foreach ($k in $locked.Keys) {
+    if (-not $k -or $locked[$k]['link']) { continue }
+    if (-not $installed.Contains($k)) { if (-not $locked[$k]['optional']) { $drift.Add("$k missing") } }
+    elseif ($installed[$k]['version'] -ne $locked[$k]['version']) { $drift.Add("$k $($installed[$k]['version']), not $($locked[$k]['version'])") }
+  }
+  foreach ($k in $installed.Keys) { if ($k -and -not $locked.Contains($k)) { $drift.Add("$k not in the lock") } }
+  return , $drift
 }
 
 # ---- The environment the installer sees ----
@@ -623,7 +673,7 @@ function Test-Install {
   $deploys = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app deploy' })
   if ($Update) {
     # The setup folder already holds the right tool: an update that installs it again misreads the folder.
-    if ($NpmCalls | Where-Object { $_.argv -contains '--prefix' -and $_.argv -contains 'install' }) { $f.Add("an update installed Microsoft's setup tool again") }
+    if ($NpmCalls | Where-Object { $_.argv -contains '--prefix' -and ($_.argv -contains 'install' -or $_.argv -contains 'ci') }) { $f.Add("an update installed Microsoft's setup tool again") }
     if ($inits.Count) { $f.Add("an update ran 'ms app init' $($inits.Count) time(s); it must keep the app it registered") }
     if ($adds.Count -and -not $AddsAllowed) { $f.Add("an update added data sources again: $($adds -join ', ')") }
   } else {
@@ -681,6 +731,13 @@ function Test-Install {
   $toolVersion = if (Test-Path -LiteralPath $toolManifest) { (Get-Content -LiteralPath $toolManifest -Raw | ConvertFrom-Json).version } else { $null }
   if ($toolDeps.Count -ne 1 -or $toolDeps[0] -ne $pin.Name -or $toolVersion -ne $pin.Version) {
     $f.Add("the setup folder holds $(if ($toolDeps.Count) { $toolDeps -join ', ' } else { 'no tool' })$(if ($toolVersion) { " ($($pin.Name) $toolVersion)" }), not the pinned $($pin.Name) $($pin.Version)")
+  }
+  # Installed from the release's lock (scripts/install/cli, with the tool resolved to the stand-in): every part at its locked
+  # version, nothing else. An unlocked npm install picks the newest parts of the day, which a company feed may not have yet.
+  if ($Sandbox.ToolLock) {
+    $drift = Get-ToolTreeDrift $Sandbox.Setup $Sandbox.ToolLock
+    if ($null -eq $drift) { $f.Add("the setup folder has no record of what npm installed (node_modules\.package-lock.json), so the tool wasn't installed from the release's lock") }
+    elseif ($drift.Count) { $f.Add("the setup folder's tool isn't the release's lock: $(($drift | Select-Object -First 3) -join '; ')$(if ($drift.Count -gt 3) { " (and $($drift.Count - 3) more)" })") }
   }
   if ($Path -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
 
@@ -751,4 +808,4 @@ function Set-InternetZone([string]$Folder) {
   }
 }
 
-Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId
+Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath

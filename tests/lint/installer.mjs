@@ -33,6 +33,13 @@
 // default allowed list of 19 leaves out, so a default install that required it stopped at its last step. The three installers
 // require the same six connectors, never list Copilot Studio among them, and add it only when MORDECAI_GESTALT (or the
 // remembered answer in the setup folder) says the organization has its own Gestalt, with the same words for yes.
+// Eighth rule: Microsoft's setup tool installs from its lock, scripts/install/cli (package.json and package-lock.json).
+// `npm install --prefix <setup folder> <tool>` picked the newest of the tool's parts each time, and a company package feed
+// serves a version only once it is 7 days old, so a part published that week stopped every install on a company computer
+// at "Getting Microsoft's setup tool" with E404, and no test saw it. The lock pins the installers' tool and nothing else,
+// every part is a download from the public npm registry (npm swaps its address for the company feed's) with a checksum, and
+// the three installers hand the lock folder to setup-check.mjs and run npm ci. CI's company-feed job fetches every part
+// of it from the feed (scripts/check-npm-feed.mjs) and runs that npm ci there.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 import fs from "node:fs";
@@ -48,10 +55,13 @@ import {
   microsoftImports,
   parseSpec,
   prepareSdk,
+  prepareTool,
+  readToolLock,
   renameImports,
   SDK_RENAMES,
   signedOut,
   toolState,
+  treeDrift,
   wantedTool,
   writeFileWhole,
 } from "../../scripts/install/setup-check.mjs";
@@ -117,7 +127,8 @@ for (const [line, want] of BASH4_TESTS) {
 
 const files = [
   ...fs.readdirSync(APP).filter((f) => /\.(cmd|command)$/i.test(f)),
-  ...fs.readdirSync(path.join(APP, "scripts", "install")).map((f) => path.join("scripts", "install", f)),
+  // Files only: scripts/install/cli is the setup tool's lock (the eighth rule).
+  ...fs.readdirSync(path.join(APP, "scripts", "install"), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join("scripts", "install", e.name)),
 ];
 for (const rel of files) {
   fs.readFileSync(path.join(APP, rel), "utf8")
@@ -364,6 +375,107 @@ try {
   expect(`a package file gives its name and version (got ${JSON.stringify(fromFile)})`, fromFile?.name === "mordecai-fake-ms" && fromFile.version === "1.1.0-fake");
   install("mordecai-fake-ms", "1.1.0-fake");
   expect("the stand-in from a package file passes", toolState(tools, fromFile).state === "ok");
+
+  // The eighth rule's checks, as the installers run them: the lock folder, the tree npm installed against it, and the
+  // setup folder made ready from it (setup-check.mjs tool <setup folder> <spec> <lock folder>).
+  const entry = (name, version, extra = {}) => ({ version, resolved: `https://registry.npmjs.org/${name}/-/${name.split("/").pop()}-${version}.tgz`, integrity: `sha512-${name}${version}`, ...extra });
+  const LOCKED = {
+    name: "mordecai-setup-tool",
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      "": { name: "mordecai-setup-tool", dependencies: DEV },
+      "node_modules/@microsoft/cmr-cli": entry("@microsoft/cmr-cli", "1.1.0", { dependencies: { open: "11.0.0", "@esbuild/aix-ppc64": "0.28.1" }, bin: { ms: "dist/Bin.js" } }),
+      "node_modules/open": entry("open", "11.0.0"),
+      "node_modules/@esbuild/aix-ppc64": entry("@esbuild/aix-ppc64", "0.28.1", { optional: true }), // built for another computer
+    },
+  };
+  const lockDir = path.join(fixture, "cli");
+  // lock: the package-lock.json to write (an object, raw text, or "missing" for none).
+  const writeLock = (lock = LOCKED, manifest = { name: "mordecai-setup-tool", private: true, dependencies: DEV }) => {
+    put("cli/package.json", JSON.stringify(manifest, null, 2));
+    if (lock === "missing") fs.rmSync(path.join(lockDir, "package-lock.json"), { force: true });
+    else put("cli/package-lock.json", typeof lock === "string" ? lock : JSON.stringify(lock, null, 2));
+  };
+  const edited = (fn) => {
+    const copy = JSON.parse(JSON.stringify(LOCKED));
+    fn(copy.packages);
+    return copy;
+  };
+  writeLock();
+  expect("a lock that pins the installers' tool, every part with a download and a checksum, reads", !readToolLock(lockDir, want).problem);
+  const LOCK_PROBLEMS = [
+    ["the lock is missing", "missing", undefined, /package-lock\.json is missing\./],
+    ["the lock isn't JSON", "{ not json", undefined, /package-lock\.json isn't readable\./],
+    ["the lock pins another version of the tool", edited((p) => { p["node_modules/@microsoft/cmr-cli"].version = "1.0.1"; }), undefined, /locks @microsoft\/cmr-cli 1\.0\.1, not @microsoft\/cmr-cli 1\.1\.0\./],
+    ["a part has no checksum", edited((p) => { delete p["node_modules/open"].integrity; }), undefined, /open has no exact version, download address or checksum\./],
+    ["the lock's root asks for something else", edited((p) => { p[""].dependencies = { ...DEV, open: "11.0.0" }; }), undefined, /doesn't lock what .*package\.json asks for/],
+    ["package.json asks for more than the tool", LOCKED, { dependencies: { ...DEV, open: "11.0.0" } }, /package\.json doesn't ask for @microsoft\/cmr-cli 1\.1\.0 alone\./],
+  ];
+  for (const [what, lock, manifest, re] of LOCK_PROBLEMS) {
+    writeLock(lock, manifest);
+    const got = readToolLock(lockDir, want).problem ?? "";
+    expect(`${what}: a problem saying so (got ${JSON.stringify(got)})`, re.test(got));
+  }
+  writeLock();
+  expect("a bare tool name can't be installed from a lock", /exact version/.test(readToolLock(lockDir, wantedTool("@microsoft/cmr-cli")).problem ?? ""));
+
+  // A setup folder as npm ci leaves it: the tool, its command, and npm's record of what it installed.
+  const setup = path.join(fixture, "LockedSetup");
+  const installLocked = ({ record = LOCKED.packages, link = true, platform = "win32" } = {}) => {
+    fs.rmSync(setup, { recursive: true, force: true });
+    put("LockedSetup/package.json", JSON.stringify({ dependencies: DEV }));
+    put("LockedSetup/node_modules/@microsoft/cmr-cli/package.json", JSON.stringify({ name: "@microsoft/cmr-cli", version: "1.1.0", bin: { ms: "dist/Bin.js" } }));
+    if (link) put(`LockedSetup/node_modules/.bin/${platform === "win32" ? "ms.cmd" : "ms"}`, "");
+    if (record) put("LockedSetup/node_modules/.package-lock.json", JSON.stringify({ lockfileVersion: 3, packages: { "": {}, ...record } }));
+  };
+  const installedHere = Object.fromEntries(Object.entries(LOCKED.packages).filter(([k]) => k !== "node_modules/@esbuild/aix-ppc64"));
+  const lock = LOCKED;
+  // How npm names the ms command on this computer (setup-check.mjs reads it the same way): ms.cmd on Windows, ms elsewhere.
+  const here = process.platform === "win32" ? "win32" : "darwin";
+  installLocked({ record: installedHere });
+  expect("the locked tree, without the part built for another computer, is the tool as tested", toolState(setup, want, lock, "win32").state === "ok" && treeDrift(setup, lock)?.length === 0);
+  expect("without a lock, the same folder passes too", toolState(setup, want, null, "win32").state === "ok");
+  installLocked({ record: { ...installedHere, "node_modules/open": { version: "11.0.1" } } });
+  let state = toolState(setup, want, lock, "win32");
+  expect(`a part at another version is different, counted (got ${JSON.stringify(state)})`, state.state === "different" && state.drift === 1 && state.found === "@microsoft/cmr-cli 1.1.0");
+  installLocked({ record: { ...installedHere, "node_modules/is-wsl": { version: "3.1.1" } } });
+  expect("a part the lock doesn't name is different", toolState(setup, want, lock, "win32").drift === 1);
+  installLocked({ record: { "node_modules/@microsoft/cmr-cli": installedHere["node_modules/@microsoft/cmr-cli"] } });
+  expect("a locked part that isn't there is different", toolState(setup, want, lock, "win32").drift === 1);
+  installLocked({ record: null });
+  state = toolState(setup, want, lock, "win32");
+  expect(`no record of what npm installed is different (got ${JSON.stringify(state)})`, state.state === "different" && state.drift === null);
+  installLocked({ record: installedHere, link: false });
+  state = toolState(setup, want, lock, "win32");
+  expect(`the tool without its ms command is an unfinished install (got ${JSON.stringify(state)})`, state.state === "different" && state.found === "an unfinished install");
+  installLocked({ record: installedHere, platform: "darwin" });
+  expect("on a Mac the command is ms", toolState(setup, want, lock, "darwin").state === "ok" && toolState(setup, want, lock, "win32").state === "different");
+
+  // Made ready from the lock: an empty folder gets the lock's two files to run npm ci on; a matching tree stays; a
+  // drifted one is cleared (the installer's own files stay) and gets them; a broken lock changes nothing.
+  writeLock();
+  const lockBytes = () => ["package.json", "package-lock.json"].map((f) => fs.readFileSync(path.join(lockDir, f), "utf8")).join("\n");
+  const setupBytes = () => ["package.json", "package-lock.json"].map((f) => (fs.existsSync(path.join(setup, f)) ? fs.readFileSync(path.join(setup, f), "utf8") : "")).join("\n");
+  fs.rmSync(setup, { recursive: true, force: true });
+  said = [];
+  expect("an empty setup folder: install from the lock", prepareTool(setup, PIN, (m) => said.push(m), lockDir) === "install-locked" && said.length === 0);
+  expect("and the lock's package.json and package-lock.json are in it, as shipped", setupBytes() === lockBytes());
+  installLocked({ record: installedHere, platform: here });
+  put("LockedSetup/app-dir", "kept");
+  expect("the locked tree is ready and left as it is", prepareTool(setup, PIN, () => {}, lockDir) === "ready" && fs.existsSync(path.join(setup, "node_modules")));
+  put("LockedSetup/node_modules/.package-lock.json", JSON.stringify({ packages: { ...installedHere, "node_modules/open": { version: "10.0.0" } } }));
+  said = [];
+  expect("a drifted tree: install from the lock again", prepareTool(setup, PIN, (m) => said.push(m), lockDir) === "install-locked");
+  expect(`and it is said in plain words (got ${JSON.stringify(said)})`, said.length === 1 && /holds @microsoft\/cmr-cli 1\.1\.0 with 1 of the parts it uses at versions this version of Mordecai wasn't tested with\. Installing it again with the tested parts\./.test(said[0]));
+  expect("the drifted tree is gone, the lock's files are in, the installer's own files stay", !fs.existsSync(path.join(setup, "node_modules")) && setupBytes() === lockBytes() && fs.existsSync(path.join(setup, "app-dir")));
+  installLocked({ record: installedHere, platform: here });
+  const before = setupBytes();
+  writeLock("missing");
+  said = [];
+  expect("a missing lock is broken: nothing installs without it", prepareTool(setup, PIN, (m) => said.push(m), lockDir) === "broken" && /is missing/.test(said[0] ?? ""));
+  expect("and the setup folder is untouched", setupBytes() === before && fs.existsSync(path.join(setup, "node_modules")));
+  writeLock();
 } finally {
   fs.rmSync(fixture, { recursive: true, force: true });
 }
@@ -468,6 +580,48 @@ for (const [rel, add, saved] of [
 // .claude holds the agent skills for working on this repository; the release zip (git archive) must not carry it.
 if (!/^\.claude\s+export-ignore\s*$/m.test(fs.readFileSync(path.join(APP, ".gitattributes"), "utf8"))) {
   failures.push(".gitattributes: '.claude export-ignore' is missing, so the release zip (git archive) would carry the agent tooling.");
+}
+
+// ---- Eighth rule: the setup tool installs from its lock ----
+
+const NPMJS = "https://registry.npmjs.org/";
+// Parts of a lock that don't download from the public npm registry by its own address (the form package-lock.json uses,
+// which npm swaps for a company feed's), or that aren't lockfile version 3.
+function lockAddressProblems(rel, lock) {
+  const problems = [];
+  if (lock?.lockfileVersion !== 3) problems.push(`${rel}: lockfileVersion must be 3 (npm 7 or newer), as package-lock.json's is.`);
+  for (const [key, entry] of Object.entries(lock?.packages ?? {})) {
+    if (key && !entry?.link && !entry?.inBundle && !String(entry?.resolved ?? "").startsWith(NPMJS)) {
+      problems.push(`${rel}: ${key} downloads from ${entry?.resolved ?? "nowhere"}, not ${NPMJS} (generate the lock with --registry=${NPMJS}).`);
+    }
+  }
+  return problems;
+}
+const ADDRESS_TESTS = [
+  [{ lockfileVersion: 3, packages: { "": {}, "node_modules/open": { resolved: `${NPMJS}open/-/open-11.0.0.tgz` } } }, 0],
+  [{ lockfileVersion: 3, packages: { "": {}, "node_modules/open": { resolved: "https://packagefeedproxy.microsoft.io/npm/open/-/open-11.0.0.tgz" } } }, 1],
+  [{ lockfileVersion: 3, packages: { "": {}, "node_modules/open": { resolved: "file:../open-11.0.0.tgz" } } }, 1],
+  [{ lockfileVersion: 3, packages: { "": {}, "node_modules/open": {} } }, 1],
+  [{ lockfileVersion: 2, packages: { "": {} } }, 1],
+];
+for (const [lock, want] of ADDRESS_TESTS) {
+  const got = lockAddressProblems("fixture", lock).length;
+  if (got !== want) failures.push(`self-test: expected ${want} lock address problem(s), got ${got}, for ${JSON.stringify(lock)}`);
+}
+{
+  const rel = "scripts/install/cli";
+  const pin = cliSpecs[CLI_DEFAULTS[0][0]];
+  const read = readToolLock(path.join(APP, rel), wantedTool(pin));
+  if (read.problem) failures.push(`${rel}: ${read.problem} The installers install the tool from this lock (${pin}): regenerate it, as its package.json says.`);
+  else failures.push(...lockAddressProblems(`${rel}/package-lock.json`, read.lock));
+  for (const [file, lockDir, ci] of [
+    ["scripts/install/install-windows.ps1", /Join-Path \$PSScriptRoot 'cli'/, /& npm ci --prefix \$Tools\b/],
+    ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npm\(\["ci", "--prefix", tools\b/],
+    ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm ci --prefix "\$TOOLS"/],
+  ]) {
+    const text = fs.readFileSync(path.join(APP, file), "utf8");
+    if (!lockDir.test(text) || !ci.test(text)) failures.push(`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix (the eighth rule).`);
+  }
 }
 
 // ---- The task name seam: nothing the harness runs may touch the real weekly task ----

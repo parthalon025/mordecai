@@ -154,17 +154,34 @@ function npmTrouble(what) {
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
 
 step("Getting Microsoft's setup tool");
-// The tool already in the setup folder must be the one this version needs: a different one (an earlier
-// Mordecai installed the tool under Microsoft's earlier name) is removed and the right one installed.
-const toolReady = prepareTool(tools, cliPackage);
+// The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
+// scripts/install/cli/package-lock.json (all old enough for a company package feed): a different one (an earlier Mordecai
+// installed the tool under Microsoft's earlier name, or other versions of its parts) is removed, the lock is copied in and
+// npm ci installs exactly that. MORDECAI_CLI_PACKAGE names another tool, installed as it is without the lock.
+let toolReady;
+try {
+  toolReady = prepareTool(tools, cliPackage, console.log, env.MORDECAI_CLI_PACKAGE ? null : path.join(here, "cli"));
+} catch (error) {
+  console.log(error instanceof Error ? error.message : String(error));
+  toolReady = "broken";
+}
 if (toolReady === "stuck") {
   stopSetup(`Couldn't replace Microsoft's setup tool in ${tools}. Close any other window that uses it, then double-click Install-Mordecai again.`);
 }
-if (toolReady !== "ready" || !fs.existsSync(msPath)) {
+if (toolReady === "broken") {
+  stopSetup(
+    "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\\install\\cli is missing or was changed. " +
+      "The lines above say what is wrong.\nDownload the newest Get-Mordecai.cmd and double-click it.",
+    true,
+  );
+}
+if (toolReady === "install") {
   fs.mkdirSync(tools, { recursive: true });
   if (!npm(["install", "--prefix", tools, cliPackage, "--no-fund", "--no-audit"]).ok) {
     stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
   }
+} else if (toolReady === "install-locked") {
+  if (!npm(["ci", "--prefix", tools, "--no-fund", "--no-audit"]).ok) stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
 }
 if (!ms(["--version"]).ok) stopSetup("Microsoft's setup tool didn't start.");
 // An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,

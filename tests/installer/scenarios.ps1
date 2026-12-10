@@ -168,6 +168,21 @@ $CouldntSaveWords = @("Couldn't save your copy[^\n]*index\.lock")
 $NotTheUploadWords = @("Couldn't upload your copy")
 # The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
 $PicksUpWhereItStopped = @('picks up where it stopped')
+# A copy whose setup tool lock (scripts\install\cli\package-lock.json) is gone, or no longer pins the tool the installers
+# need. Setup must stop before installing anything: without the lock npm would pick the newest parts of the day, which a
+# company package feed may not have yet.
+$NoToolLock = {
+  param($Sandbox, $AppDir)
+  Remove-Item -LiteralPath (Join-Path $AppDir 'scripts\install\cli\package-lock.json') -Force
+}
+$ToolLockChanged = {
+  param($Sandbox, $AppDir)
+  $p = Join-Path $AppDir 'scripts\install\cli\package-lock.json'
+  $lock = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json -AsHashtable
+  $lock['packages']['node_modules/@microsoft/cmr-cli']['version'] = '1.0.1'
+  [IO.File]::WriteAllText($p, ($lock | ConvertTo-Json -Depth 50))
+}
+$ToolLockStop = "the list of the tool's parts in scripts.install.cli is missing or was changed"
 
 @{
   'fresh-ps' = @{
@@ -436,6 +451,21 @@ $PicksUpWhereItStopped = @('picks up where it stopped')
     Description = 'git-add-fails where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = @('app deploy') })
+  }
+  'cli-lock-missing' = @{
+    Description = 'fresh-ps where the release''s setup tool lock (scripts\install\cli\package-lock.json) is missing: setup stops before installing anything, says which file, and says to get Mordecai again, not that running again picks up.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Before = $NoToolLock; ExpectStop = $ToolLockStop; Saw = @('package-lock\.json is missing'); NotSaw = $PicksUpWhereItStopped; NoMsCalls = @('--version') })
+  }
+  'cli-lock-missing-node' = @{
+    Description = 'cli-lock-missing where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $NoToolLock; ExpectStop = $ToolLockStop; Saw = @('package-lock\.json is missing'); NotSaw = $PicksUpWhereItStopped; NoMsCalls = @('--version') })
+  }
+  'cli-lock-tampered' = @{
+    Description = 'fresh-ps where the release''s setup tool lock was changed to pin another version of the tool (1.0.1): setup stops before installing anything and names the mismatch.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Before = $ToolLockChanged; ExpectStop = $ToolLockStop; Saw = @('locks @microsoft/cmr-cli 1\.0\.1, not @microsoft/cmr-cli 1\.1\.0'); NotSaw = $PicksUpWhereItStopped; NoMsCalls = @('--version') })
   }
   'policy-remotesigned-get' = @{
     Description = 'Get-Mordecai.cmd where Group Policy sets RemoteSigned: its own download carries no internet mark, so it runs.'
