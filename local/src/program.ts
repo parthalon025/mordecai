@@ -1,7 +1,7 @@
 // startProgram: the one Interface the release entry and the test entry share. It serves the built app at
 // http://127.0.0.1:<port>/mordecai/, opens sessions from launch codes, reports sign-in state, and answers the app's
-// connector operations through the op table (docs/specs/local-route.md, sections 3 and 4). Only a request that
-// passed the session check counts as activity for the idle exit (threat 14).
+// typed calls and connector operations through the op tables (docs/specs/local-route.md, sections 3 and 4). Only a
+// request that passed the session check counts as activity for the idle exit (threat 14).
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -10,7 +10,7 @@ import type { GraphPort } from "./graph.ts";
 import { BASE_HEADERS, createHttpServer, decide, normalize, readBody, type RouteName } from "./http.ts";
 import type { Log } from "./log.ts";
 import { dispatch } from "./ops/index.ts";
-import { ok, type OpContext } from "./ops/handler.ts";
+import { ok, type AnyCallTable, type OpContext } from "./ops/handler.ts";
 import { createSessions } from "./session.ts";
 import { CSP, launchDocument, loadShell, noSessionDocument, readStatic, ShellError, type Shell } from "./shell.ts";
 import type { TokenProvider } from "./tokens.ts";
@@ -21,6 +21,8 @@ export interface ProgramDeps {
   tokens: TokenProvider;
   graph: GraphPort;
   log: Log;
+  /** The typed call table the operation endpoint answers beside the connector names; the release entry leaves it out (ops/index.ts CALLS). */
+  calls?: AnyCallTable;
   /** The local build (local/dist): index.html and assets/. */
   distDir: string;
   /** boot.js and status.css (local/pages). */
@@ -124,7 +126,7 @@ export async function startProgram(deps: ProgramDeps): Promise<Program> {
         return json(res, 200, {});
       }
       if (parsed === undefined) return json(res, 200, { success: false, error: { status: 400, code: "badParameter", message: "The request had a value this computer can't use." } });
-      return json(res, 200, await dispatch(parsed, ctx));
+      return json(res, 200, await dispatch(parsed, ctx, deps.calls));
     }
     req.resume();
     switch (route) {
