@@ -7,7 +7,7 @@
 // run the file with -File (Get-Mordecai.cmd does this).
 // The rule is proven on sample lines every run (SELF_TESTS); a rule that stops matching fails the gate.
 //
-// Second rule: the Mac scripts (scripts/install/*.sh, *.command) run under the bash 3.2 macOS ships.
+// Second rule: the Mac scripts (*.sh in scripts/install and its folders, *.command) run under the bash 3.2 macOS ships.
 // CI parses them with bash 3.2 (bash -n), but bash -n cannot see a bash 4+ feature that only fails when
 // the line runs: lower/upper-casing expansions, associative arrays, namerefs, mapfile and the like.
 // This rule flags those lines (each pattern was checked against bash:3.2 in Docker). A line that
@@ -343,11 +343,15 @@ function lint() {
     if (!!bash4Hit(line) !== want) failures.push(`self-test: expected ${want ? "a bash 4 hit" : "no hit"} for: ${line}`);
   }
 
-  const files = [
-    ...fs.readdirSync(APP).filter((f) => /\.(cmd|command)$/i.test(f)),
-    // Files only: scripts/install/cli is the setup tool's lock (the eighth rule).
-    ...fs.readdirSync(path.join(APP, "scripts", "install"), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join("scripts", "install", e.name)),
-  ];
+  // Every file in scripts/install and its folders (the setup Module's in scripts/install/setup), but scripts/install/cli, the
+  // setup tool's lock (the eighth rule).
+  const installerFiles = (rel) =>
+    fs.readdirSync(path.join(APP, rel), { withFileTypes: true }).flatMap((e) => {
+      const child = path.join(rel, e.name);
+      if (e.isDirectory()) return child === path.join("scripts", "install", "cli") ? [] : installerFiles(child);
+      return e.isFile() ? [child] : [];
+    });
+  const files = [...fs.readdirSync(APP).filter((f) => /\.(cmd|command)$/i.test(f)), ...installerFiles(path.join("scripts", "install"))];
   for (const rel of files) {
     fs.readFileSync(path.join(APP, rel), "utf8")
       .split(/\r?\n/)
@@ -356,7 +360,7 @@ function lint() {
       });
   }
 
-  // The Mac scripts: every scripts/install/*.sh and the .command file at the top.
+  // The Mac scripts: every .sh file in scripts/install and its folders, and the .command file at the top.
   const macFiles = files.filter((f) => /\.(sh|command)$/i.test(f));
   for (const rel of macFiles) {
     fs.readFileSync(path.join(APP, rel), "utf8")
