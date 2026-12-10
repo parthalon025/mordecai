@@ -31,6 +31,7 @@ export const covers = [
   "src/components/strengths/pick-in-entra-dialog.tsx",
   "src/lib/crawler-sheet.ts",
   "src/lib/directory.ts",
+  "src/lib/directory-cmr.ts",
   "src/lib/directory-team.ts",
   "src/hooks/use-directory.ts",
   "src/hooks/use-match-on-read.ts",
