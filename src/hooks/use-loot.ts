@@ -4,9 +4,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useRoster, ROSTER_KEY } from "@/hooks/use-team-data";
 import { achieve, useFun } from "@/lib/fun";
-import { fetchClaims, fetchLootRaw, setClaim, type Claim, type Claims, type LootBox } from "@/lib/loot";
+import { raidTreesKey, useBossChanges, useBossRooms } from "@/hooks/use-boss";
+import { fetchClaims, fetchLootRaw, setClaim, type Claim, type Claims, type ClaimStatus, type LootBox } from "@/lib/loot";
+import type { BossLootBox } from "@/lib/boss-loot";
+import type { Room } from "@/lib/boss-types";
+import { saveImportedRaid } from "@/lib/raid-store";
+import { treeFromLoot } from "@/lib/raid-tree";
 import { readLoot } from "@/lib/loot-reader";
-import { claimStep, decided, questNote, restoreNote, tossNote, withClaim } from "@/lib/loot-claim";
+import { bossClaimStep, claimStep, decided, questNote, restoreNote, tossNote, withClaim } from "@/lib/loot-claim";
 import { recordPairing } from "@/lib/roster-write";
 import { localToday } from "@/lib/day";
 import { useAppStore } from "@/lib/store";
@@ -115,6 +120,58 @@ export function useLootActions() {
     },
     remove(box: LootBox) {
       decide.mutate({ id: box.id, claim: decided("tossed") });
+    },
+  };
+}
+
+/**
+ * Claim or toss one of Gestalt's Boss Rooms boxes. A room draft opens in the editor and is claimed when its room is saved;
+ * the other three kinds change a saved room and are claimed at once (the step is bossClaimStep's).
+ */
+export function useBossLootActions() {
+  const qc = useQueryClient();
+  const { rooms } = useBossRooms();
+  const changes = useBossChanges();
+  /** Writes the decision to the claims file; a write that fails shows `failed` and leaves the box listed. */
+  const decide = async (box: BossLootBox, status: ClaimStatus, failed = "Couldn't save to OneDrive. Try again.") => {
+    try {
+      await setClaim(box.id, decided(status));
+      void qc.invalidateQueries({ queryKey: CLAIMS_KEY });
+    } catch {
+      toast.error(failed);
+    }
+  };
+  return {
+    toss: (box: BossLootBox) => decide(box, "tossed"),
+    /** `openEditor` is given the room to edit and what to call once that room is saved. */
+    async claim(box: BossLootBox, openEditor: (room: Room, saved: () => void) => void) {
+      const step = bossClaimStep(box, rooms);
+      switch (step.kind) {
+        case "refuse":
+          toast.error(step.message);
+          return;
+        case "open-editor":
+          openEditor(step.room, () => void decide(box, "claimed", step.failed));
+          return;
+        case "already-saved":
+          toast.message(step.note.title, { description: step.note.description });
+          await decide(box, "claimed");
+          return;
+        case "change-room": {
+          const { room } = step;
+          if (box.kind === "reference-draft" && box.reference) {
+            await changes.room.mutateAsync({ ...room, referenceType: "judgment", reference: box.reference });
+          } else if (box.kind === "inject-list" && box.raid) {
+            await changes.room.mutateAsync({ ...room, type: "raid" });
+            await saveImportedRaid(room.key, treeFromLoot(room, box.raid));
+            void qc.invalidateQueries({ queryKey: raidTreesKey(room.key) });
+            toast.success("Injects attached, unlocked. Edit them, then lock the list.");
+          } else if (box.kind === "room-review" && box.review) {
+            await changes.room.mutateAsync({ ...room, review: box.review });
+          }
+          await decide(box, "claimed");
+        }
+      }
     },
   };
 }

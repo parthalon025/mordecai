@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArchiveRestore, Bot, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { blurCard, focusCard, useFocusProps } from "@/lib/focus-mode";
@@ -52,7 +52,8 @@ function Findings({ room }: { room: Room }) {
   );
 }
 
-export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => void }) {
+/** Edits one room. `onSaved` is called once the room is written, never on Cancel; the editor belongs to the room it opened with, so open each room under its own key. */
+export function RoomEditor({ initial, onDone, onSaved }: { initial: Room; onDone: () => void; onSaved?: () => void }) {
   const [room, setRoom] = useState<Room>(initial);
   const changes = useBossChanges();
   const openAgent = useAppStore((s) => s.openAgent);
@@ -68,8 +69,13 @@ export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => v
   const save = async () => {
     if (!room.title.trim()) return void toast.error("Give the room a title.");
     const out = { ...forkIfNeeded(initial, room), updated: localToday() };
-    await changes.room.mutateAsync(out);
+    try {
+      await changes.room.mutateAsync(out);
+    } catch {
+      return; // the mutation has said "Couldn't save"; the editor stays open
+    }
     toast.success(forked ? "Saved as your own copy." : "Room saved.");
+    onSaved?.();
     onDone();
   };
   return (
@@ -186,7 +192,10 @@ export function RoomLibrary() {
   const { boss, save } = useBossSettings();
   const changes = useBossChanges();
   const confirm = useConfirm();
-  const [editing, setEditing] = useState<Room | null>(null);
+  // The room on screen, and what to call when it's saved (set only for a room opened from a Loot box). Each open gets its own `n`, so a fresh editor.
+  const [editing, setEditing] = useState<{ room: Room; saved?: () => void; n: number } | null>(null);
+  const opened = useRef(0);
+  const openRoom = (room: Room, saved?: () => void) => setEditing({ room, saved, n: ++opened.current });
   const [showArchived, setShowArchived] = useState(false);
   const pack = useMemo(() => inPack(rooms, boss.role), [rooms, boss.role]);
   const visible = pack.filter((r) => !!r.archived === showArchived);
@@ -212,7 +221,7 @@ export function RoomLibrary() {
               ))}
             </NativeSelect>
           </div>
-          <Button size="sm" onClick={() => setEditing(blankRoom())}>
+          <Button size="sm" onClick={() => openRoom(blankRoom())}>
             <Plus aria-hidden="true" className="size-4" /> Write a room
           </Button>
           <Button size="sm" variant="ghost" aria-pressed={showArchived} onClick={() => setShowArchived((v) => !v)}>
@@ -227,8 +236,8 @@ export function RoomLibrary() {
             </span>
           ))}
         </p>
-        <BossLoot onDraft={(r) => setEditing(r)} />
-        {editing && <RoomEditor initial={editing} onDone={() => setEditing(null)} />}
+        <BossLoot onDraft={openRoom} />
+        {editing && <RoomEditor key={editing.n} initial={editing.room} onSaved={editing.saved} onDone={() => setEditing(null)} />}
         <ul className="divide-y rounded-lg border">
           {visible.map((r) => (
             <li key={r.key} className="flex flex-wrap items-center gap-2 p-2 text-sm">
@@ -245,10 +254,10 @@ export function RoomLibrary() {
                   {runs(r.key).length ? ` · run ${runs(r.key).length}×` : ""}
                 </p>
               </div>
-              <Button size="sm" variant="ghost" onClick={() => setEditing(r)} aria-label={`Edit ${r.title}`}>
+              <Button size="sm" variant="ghost" onClick={() => openRoom(r)} aria-label={`Edit ${r.title}`}>
                 <Pencil aria-hidden="true" className="size-4" />
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setEditing({ ...r, key: newId("room"), source: "custom", basedOn: r.source === "starter" ? r.key : r.basedOn, title: `${r.title} (copy)`, archived: false })} aria-label={`Duplicate ${r.title}`}>
+              <Button size="sm" variant="ghost" onClick={() => openRoom({ ...r, key: newId("room"), source: "custom", basedOn: r.source === "starter" ? r.key : r.basedOn, title: `${r.title} (copy)`, archived: false })} aria-label={`Duplicate ${r.title}`}>
                 <Copy aria-hidden="true" className="size-4" />
               </Button>
               <Button size="sm" variant="ghost" onClick={() => changes.room.mutate({ ...r, archived: !r.archived })} aria-label={`${r.archived ? "Restore" : "Archive"} ${r.title}`}>

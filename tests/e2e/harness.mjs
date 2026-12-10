@@ -178,6 +178,24 @@ const RAID_TREE = {
   room: { title: RAID_EX.room.title, category: "customer-escalation", role: "general", pressures: RAID_EX.room.pressures, happening: RAID_EX.room.scenario, involved: RAID_EX.room.involved, stakes: RAID_EX.room.stakes, success: RAID_EX.room.success, constraints: RAID_EX.room.constraints },
   approaches: RAID_EX.approaches, reactions: RAID_EX.reactions, counteractions: RAID_EX.counteractions, merge: RAID_EX.merge, injects: RAID_EX.contingencyInjects,
 };
+/** The payload of a Gestalt room-draft box that passes the room editor's checks (60-120 words ending on a "would" question, four even approaches, no names). */
+const ROOM_DRAFT_PAYLOAD = (title) => ({
+  title,
+  category: "customer-escalation",
+  pressures: ["time", "ambiguity"],
+  happening:
+    "A customer's rollout stalls on a Friday afternoon. The contractor who owned the final handoff has left the company, and nobody wrote down which steps remain. The customer's operations lead has a launch on Monday and sends a short message asking for a status. Two colleagues each believe the other is handling it, and the shared folder holds three conflicting checklists. You have two hours before the lead calls again, and your own manager is away until tomorrow. What would you do first?",
+  involved: "The operations lead, two colleagues and you",
+  stakes: "A launch on Monday and the customer's trust",
+  success: "The lead hears one clear plan before the call",
+  constraints: "Two hours and no manager",
+  approaches: [
+    { text: "Message the lead now with what is known and a time for the next update.", domain: "Relationship Building" },
+    { text: "Sort the three checklists into one list before saying anything to the lead.", domain: "Executing" },
+    { text: "Call both colleagues together and settle who owns the handoff today.", domain: "Influencing" },
+    { text: "Ask the lead what Monday needs at the very least and plan around that.", domain: "Strategic Thinking" },
+  ],
+});
 const DIVERSE = {
   people: [
     shaped("Zoë Nguyễn", ["Empathy"], "2026-02-01"),
@@ -256,6 +274,9 @@ if (params.get("loot")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.st
   { id: "g-6", created: "2026-10-23", about: ["Ghost Person"], kind: "insight", title: "Left the party", text: "Should never show." },
   // A valid box for a room (the Boss Rooms kinds): the Party's card must not count it as left out.
   { id: "g-7", created: "2026-10-24", kind: "room-review", room: "r1", title: "Review of the outage room", payload: { rules: [{ rule: "No right answer", pass: true, note: "Reads as a judgment call." }] } },
+  // Two valid drafts of a room (A and B), for the Boss Rooms library's claim-on-save journey: neither names a Crawler, both pass the room editor's checks.
+  { id: "g-8", created: "2026-10-25", kind: "room-draft", room: "", title: "Late handoff draft", payload: ${embed(ROOM_DRAFT_PAYLOAD("Late handoff draft"))} },
+  { id: "g-9", created: "2026-10-26", kind: "room-draft", room: "", title: "Silent vendor draft", payload: ${embed(ROOM_DRAFT_PAYLOAD("Silent vendor draft"))} },
   "junk",
 ] }));
 const BOSS_SOURCE = { kind: "forms", formId: "FORMID_abcdefghijklmnopqrstuvwxyz0123", link: "https://forms.office.com/Pages/ResponsePage.aspx?id=FORMID_abcdefghijklmnopqrstuvwxyz0123", title: "Boss Rooms votes", map: { first: "r1", second: "r2", third: "r3", why: "r4", want: "r5", most: "r6", least: "r7" }, calibratedRef: 1, sequential: "yes" };

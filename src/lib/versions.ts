@@ -47,6 +47,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.15.2",
+    date: "2026-12-10",
+    name: "A room draft stays in {lootBox:many} until you save the room",
+    summary: "Opening a room draft from Gestalt no longer claims it: the {lootBox} leaves the list when you save the room, not before.",
+    items: [
+      {
+        title: "A room draft is claimed when you save the room",
+        text: "Before, \"Open in the editor\" marked a room draft's {lootBox} claimed at once, so pressing Cancel, opening another room or leaving the page lost the draft. Now the {lootBox} stays in the list until you save the room, and a save that fails leaves both the room and the {lootBox} as they were. If the room saves but the claim doesn't, {product} says so, and \"Open in the editor\" on the {lootBox} claims it without opening a second copy. The editor also shows whichever room you opened last, so Edit or Duplicate on a room while a draft is open now shows that room.",
+        to: "/encounters?tab=boss",
+      },
+    ],
+  },
+  {
     version: "1.15.1",
     date: "2026-12-10",
     name: "Remove finds their name anywhere in {lootBox:many}",
