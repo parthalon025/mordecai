@@ -47,7 +47,7 @@ export interface Release {
 const RELEASE_TEXT: Release[] = [
   {
     version: "1.13.3",
-    date: "2026-12-09",
+    date: "2026-12-10",
     name: "Copilot Studio is only for an organization with its own Gestalt",
     summary: "A new copy no longer connects Copilot Studio unless your organization has its own Gestalt, so setup no longer stops at its last connector, and when setup does stop it says what stopped it.",
     items: [
