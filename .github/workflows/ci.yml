@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # bun matches bun.lock (npm nests esbuild where tests/gen/run.sh can't find it).
+      # bun matches bun.lock.
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -72,6 +72,12 @@ jobs:
 
       - name: npm run build, as the installers run it
         run: npm run build
+
+      # The logic suites find esbuild through the package file wherever the package manager put it
+      # (tests/tools/esbuild.mjs). One suite on npm's layout proves it; prose also runs its
+      # test-company and Plain variants, so all three build passes run.
+      - name: A logic suite builds and runs on npm's install
+        run: bash tests/gen/run.sh prose
 
       # Red here means npm rewrote the lock. If the diff is only "peer" or "libc" lines, the npm in
       # node 24 differs from the npm that wrote the lock (no version changed): regenerate the lock

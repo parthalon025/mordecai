@@ -1,6 +1,7 @@
-// The one place that decides where a checkout's test output goes when GEN_OUT / E2E_OUT are not set.
+// The one place that decides where a checkout's test output goes when GEN_OUT / E2E_OUT / BUILD_OUT are not set.
 // <tmpdir>/mordecai-<kind>-<8 hex of the repo root's absolute path>: two worktrees never share bundled output.
-// Node: import { defaultOut }. Bash: OUT=$(node tests/tools/default-out.mjs gen)   (kind = gen | e2e; prints a forward-slash path)
+// Kinds: gen (logic suites), e2e (end-to-end output), build (the bundle size check's production build).
+// Node: import { defaultOut }. Bash: OUT=$(node tests/tools/default-out.mjs gen)   (prints a forward-slash path)
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
