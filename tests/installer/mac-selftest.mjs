@@ -206,6 +206,7 @@ try {
   none = error.message;
 }
 expect("no npm at all says so", /No npm next to/.test(none));
+expect("the fake npm looks in both layouts", /lib.*node_modules.*npm/.test(fs.readFileSync(path.join(HERE, "fake-npm.mjs"), "utf8")));
 expect("the pinned setup tool is read from the Mac installer", /^@microsoft\/[a-z-]+$/.test(pinnedCli().name) && /^\d+\.\d+\.\d+$/.test(pinnedCli().version));
 
 // ---- A run that waits for ever ends red, naming what it waited on ----

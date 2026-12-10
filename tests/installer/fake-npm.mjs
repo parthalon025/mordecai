@@ -74,6 +74,14 @@ if (!realBuild && positional[0] === "run" && positional[1] === "build") {
   finish(0, true);
 }
 
-const realNpm = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+// The real npm comes with this Node.js: next to node on Windows (node_modules/npm), one folder up on a Mac or Linux
+// (lib/node_modules/npm), or wherever the npm command next to node really lives.
+const nodeDir = path.dirname(process.execPath);
+const npmLink = path.join(nodeDir, "npm");
+const realNpm = [path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"), path.join(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"), fs.existsSync(npmLink) ? fs.realpathSync(npmLink) : ""].find((p) => p && fs.existsSync(p));
+if (!realNpm) {
+  console.error("harness: no npm next to node (looked in node_modules/npm and ../lib/node_modules/npm)");
+  finish(1, false);
+}
 const result = spawnSync(process.execPath, [realNpm, ...argv], { stdio: "inherit" });
 finish(result.status ?? 1, false);
