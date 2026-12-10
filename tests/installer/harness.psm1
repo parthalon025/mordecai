@@ -11,7 +11,10 @@ Add-Type -Namespace MordecaiHarness -Name Win32 -MemberDefinition @'
 
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $script:OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
-$script:Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')
+# The six connectors every install needs. Microsoft Copilot Studio is the seventh and optional: only an organization with
+# its own Gestalt adds it (MORDECAI_GESTALT=1, or the 'gestalt' setting in the setup folder; docs/adr/0002).
+$script:Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')
+$script:GestaltConnector = 'microsoftcopilotstudio'
 # Buttons the harness never presses: they open a browser, run winget, or register a scheduled task.
 $script:NeverClick = @('Open Mordecai', 'Open download page', 'Install', 'Check weekly')
 $script:TaskName = 'Mordecai update check'
@@ -599,7 +602,11 @@ function Get-MsVerb($call) {
 # only with the fake build). Returns the failures.
 function Test-Install {
   param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Path,
-    [switch]$Update, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @())
+    [switch]$Update, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
+    # What the run did about Copilot Studio: none (not asked for: never tried, not in ms.config.json), added (asked for and
+    # connected), failed (asked for, the add failed, the install still finished), kept (a connection the copy already had stays
+    # while this run didn't ask for it: no add, no remove).
+    [ValidateSet('none', 'added', 'failed', 'kept')][string]$Gestalt = 'none')
   $f = [Collections.Generic.List[string]]::new()
   $verbs = @($Calls | ForEach-Object { Get-MsVerb $_ })
   $status = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'auth status' })
@@ -609,7 +616,9 @@ function Test-Install {
     $f.Add("signed out, but the sign-in step never ran ('ms auth status' exited $($status[0].exit) when signed out$how)")
   }
   $inits = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app init' })
-  $adds = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app add data-source' -and $_.exit -eq 0 } | ForEach-Object { $_.connector })
+  $addCalls = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app add data-source' })
+  $gestaltCalls = @($addCalls | Where-Object { $_.connector -eq $script:GestaltConnector })
+  $adds = @($addCalls | Where-Object { $_.exit -eq 0 -and $_.connector -ne $script:GestaltConnector } | ForEach-Object { $_.connector })
   $deploys = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app deploy' })
   if ($Update) {
     # The setup folder already holds the right tool: an update that installs it again misreads the folder.
@@ -621,6 +630,13 @@ function Test-Install {
     elseif ($inits[0].argv -notcontains $ExpectName) { $f.Add("'ms app init' got the name '$(($inits[0].argv)[([array]::IndexOf($inits[0].argv, '--display-name')) + 1])', not '$ExpectName'") }
     $missing = @($script:Connectors | Where-Object { $_ -notin $adds })
     if ($missing.Count) { $f.Add("data sources not added: $($missing -join ', ')") }
+  }
+  if ('app remove' -in $verbs) { $f.Add("'ms app remove' ran: an install or update never removes a connection") }
+  switch ($Gestalt) {
+    'none' { if ($gestaltCalls.Count) { $f.Add("Microsoft Copilot Studio was added without being asked for (MORDECAI_GESTALT, or the 'gestalt' setting)") } }
+    'added' { if (-not ($gestaltCalls | Where-Object { $_.exit -eq 0 })) { $f.Add('Microsoft Copilot Studio was asked for, but never connected') } }
+    'failed' { if (-not ($gestaltCalls | Where-Object { $_.exit -ne 0 })) { $f.Add('Microsoft Copilot Studio was asked for, but the add never failed (the scenario needs FAKE_MS_FAIL=data-source:microsoftcopilotstudio)') } }
+    'kept' { if ($gestaltCalls.Count) { $f.Add('a Copilot Studio connection the copy already had was added again') } }
   }
   if (-not ($deploys | Where-Object { $_.exit -eq 0 })) { $f.Add("'ms app deploy' never succeeded") }
   elseif (-not ($deploys | Where-Object { $_.exit -eq 0 -and $_.pushed })) { $f.Add("the commit deployed was never pushed to the app's git remote") }
@@ -642,9 +658,13 @@ function Test-Install {
     if ($text.Contains($script:OriginalAppId)) { $f.Add('ms.config.json still carries the original author''s app id') }
     $notIn = @($script:Connectors | Where-Object { $text -notmatch ('"(shared_)?' + $_ + '"') })
     if ($notIn.Count) { $f.Add("ms.config.json lacks connectors: $($notIn -join ', ')") }
+    $hasGestalt = $text -match ('"(shared_)?' + $script:GestaltConnector + '"')
+    if ($Gestalt -in 'added', 'kept' -and -not $hasGestalt) { $f.Add('ms.config.json lacks Microsoft Copilot Studio') }
+    if ($Gestalt -in 'none', 'failed' -and $hasGestalt) { $f.Add('ms.config.json holds Microsoft Copilot Studio, which this run did not connect') }
   }
 
-  $want = [ordered]@{ 'app-dir' = $AppDir; 'repo' = 'parthalon025/mordecai'; 'branch' = 'main'; 'installed-version' = $Version }
+  # The remembered answer: yes only when this run asked for Gestalt (the next update asks again), else no.
+  $want = [ordered]@{ 'app-dir' = $AppDir; 'repo' = 'parthalon025/mordecai'; 'branch' = 'main'; 'installed-version' = $Version; 'gestalt' = $(if ($Gestalt -in 'added', 'failed') { 'yes' } else { 'no' }) }
   foreach ($k in $want.Keys) {
     $v = Read-Setting $Sandbox $k
     if ($null -eq $v) { $f.Add("setup folder has no '$k'") }

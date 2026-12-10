@@ -29,6 +29,10 @@
 // Fifth rule: whether anyone is signed in is read from `ms auth status --json` (and setup-check.mjs auth), never from
 // the exit code alone: cmr-cli 1.1.0 exits 0 signed in or out, so a check of the exit code skips the sign-in step and
 // the browser sign-in comes unannounced inside `ms app init`.
+// Sixth rule: Microsoft Copilot Studio is optional (docs/adr/0002). It is the one of the seven connectors that Microsoft's
+// default allowed list of 19 leaves out, so a default install that required it stopped at its last step. The three installers
+// require the same six connectors, never list Copilot Studio among them, and add it only when MORDECAI_GESTALT (or the
+// remembered answer in the setup folder) says the organization has its own Gestalt, with the same words for yes.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 import fs from "node:fs";
@@ -362,6 +366,51 @@ for (const rel of ["scripts/install/install-windows.ps1", "scripts/install/insta
     if (authStatusHit(line)) failures.push(`${rel}:${i + 1}: asks "ms auth status" without --json; cmr-cli 1.1.0 exits 0 when signed out, so the exit code can't tell. Read --json through setup-check.mjs (auth / signedOut).`);
   });
   if (!lines.some((line) => AUTH_STATUS.test(line) && line.includes("--json") && !/^\s*(#|\/\/)/.test(line))) failures.push(`${rel}: never asks "ms auth status --json".`);
+}
+
+// ---- Sixth rule: Copilot Studio is optional, and the three installers decide it the same way ----
+
+const REQUIRED_CONNECTORS = ["onedriveforbusiness", "excelonlinebusiness", "microsoftforms", "office365", "sharepointonline", "office365users"];
+const GESTALT_YES = ["1", "yes", "true", "on"];
+const GESTALT_LISTS = [
+  ["scripts/install/install-windows.ps1", /^\$Connectors = @\((.*)\)\s*$/m, /-in @\(([^)]*)\)/],
+  ["scripts/install/install-windows.mjs", /^const connectors = \[(.*)\];\s*$/m, /\[("1"[^\]]*)\]\.includes/],
+  ["scripts/install/install-mac.sh", /^CONNECTORS=\((.*)\)\s*$/m, /case "\$GESTALT_ANSWER" in ([^)]*)\)/],
+];
+const words = (text) => (text.match(/[A-Za-z0-9]+/g) ?? []).map((w) => w.toLowerCase());
+// The problems in one installer's text: its connector list, its yes-words, and the setting it reads.
+function gestaltProblems(rel, text, listRe, yesRe) {
+  const problems = [];
+  const list = listRe.exec(text);
+  const required = list ? words(list[1]) : null;
+  if (!required) problems.push(`${rel}: no list of required connectors found.`);
+  else if (required.join() !== REQUIRED_CONNECTORS.join()) {
+    problems.push(`${rel}: the required connectors are ${required.join(", ")}, not the six every copy needs (${REQUIRED_CONNECTORS.join(", ")}). Microsoft Copilot Studio is optional: Microsoft's default allowed list leaves it out.`);
+  }
+  const yes = yesRe.exec(text);
+  if (!yes || words(yes[1]).join() !== GESTALT_YES.join()) problems.push(`${rel}: Gestalt's yes-words must be ${GESTALT_YES.join(", ")} (the same in all three installers).`);
+  if (!/MORDECAI_GESTALT/.test(text)) problems.push(`${rel}: doesn't read MORDECAI_GESTALT.`);
+  if (!/microsoftcopilotstudio/.test(text)) problems.push(`${rel}: never names the Copilot Studio connector, so an organization with its own Gestalt can't add it.`);
+  return problems;
+}
+const GESTALT_TESTS = [
+  ["$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')\n$GestaltConnector = 'microsoftcopilotstudio'\n$env:MORDECAI_GESTALT -in @('1', 'yes', 'true', 'on')", 0],
+  ["$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')\n$GestaltConnector = 'microsoftcopilotstudio'\n$env:MORDECAI_GESTALT -in @('1', 'yes', 'true', 'on')", 1],
+  ["$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline')\n$GestaltConnector = 'microsoftcopilotstudio'\n$env:MORDECAI_GESTALT -in @('1', 'yes', 'true', 'on')", 1],
+  ["$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')\n$GestaltConnector = 'microsoftcopilotstudio'\n$env:MORDECAI_GESTALT -in @('1', 'yes')", 1],
+  ["$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')\n$GestaltConnector = 'microsoftcopilotstudio'\n$x -in @('1', 'yes', 'true', 'on')", 1],
+];
+for (const [text, want] of GESTALT_TESTS) {
+  const got = gestaltProblems("fixture.ps1", text, GESTALT_LISTS[0][1], GESTALT_LISTS[0][2]).length;
+  if (got !== want) failures.push(`self-test: expected ${want} Gestalt problem(s), got ${got}, for: ${text.replace(/\n/g, " | ")}`);
+}
+for (const [rel, listRe, yesRe] of GESTALT_LISTS) {
+  failures.push(...gestaltProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), listRe, yesRe));
+}
+// The welcome words (and the batch file's) never promise a default install the Copilot Studio connector.
+for (const rel of ["scripts/install/install-windows.ps1", "scripts/install/install-windows.cmd", "scripts/install/install-mac.sh"]) {
+  const text = fs.readFileSync(path.join(APP, rel), "utf8");
+  if (/Office 365 Users and Microsoft Copilot Studio/.test(text)) failures.push(`${rel}: the welcome lists Microsoft Copilot Studio among the connectors every copy needs; it is optional.`);
 }
 
 // ---- The task name seam: nothing the harness runs may touch the real weekly task ----

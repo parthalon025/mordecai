@@ -17,7 +17,11 @@ $SetupCheck = Join-Path $PSScriptRoot 'setup-check.mjs'
 $Ms = Join-Path $Tools 'node_modules\.bin\ms.cmd'
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
-$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users', 'microsoftcopilotstudio')
+# The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
+# (docs/adr/0002), because it is the one connector Microsoft's default allowed list leaves out, so on most organizations adding
+# it fails and would stop a default install at its last step.
+$Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')
+$GestaltConnector = 'microsoftcopilotstudio'
 $Title = 'Mordecai setup'
 $Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
 # Updates download the newest release; this branch is where the updater script comes from, and what
@@ -33,6 +37,19 @@ if (Test-Path 'src\lib\versions.ts') {
 # first install: registering is still skipped, and the sharing question still comes.
 $Update = (Test-Path 'ms.config.json') -and -not (Select-String -Path 'ms.config.json' -SimpleMatch $OriginalAppId -Quiet) -and
   (Test-Path (Join-Path $Tools 'installed-version'))
+
+# Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
+# or on asks for it; anything else, such as 0 or no, doesn't), else the answer remembered in the setup folder ('gestalt': yes or
+# no). Nothing is asked: a default install never connects it. install-windows.mjs and install-mac.sh decide it the same way.
+function Get-GestaltAsked {
+  $answer = "$($env:MORDECAI_GESTALT)".Trim().ToLower()
+  if (-not $answer) {
+    $remembered = Join-Path $Tools 'gestalt'
+    if (Test-Path -LiteralPath $remembered) { $answer = ([IO.File]::ReadAllText($remembered)).Trim().ToLower() }
+  }
+  return ($answer -in @('1', 'yes', 'true', 'on'))
+}
+$WantGestalt = Get-GestaltAsked
 
 # ---- Dialogs ----
 
@@ -123,6 +140,10 @@ function Read-Choice([string]$prompt, [string[]]$options) {
 
 function Write-Step([string]$text) { Write-Host ''; Write-Host "==== $text" -ForegroundColor Cyan }
 
+function Write-Setting([string]$name, [string]$value) {
+  [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
+}
+
 # -FreshStart: running again would stop at the same place (the text says to start over), so the dialog doesn't say it
 # picks up where it stopped.
 function Stop-Setup([string]$text, [switch]$FreshStart) {
@@ -185,8 +206,9 @@ function Install-Program([string]$name, [string]$wingetId, [string]$page) {
 $welcome = "This sets up your own copy of Mordecai in your organization's Microsoft 365. It takes about 15 minutes.`r`n`r`n" +
   "Before you start, your IT admin needs to have:`r`n" +
   "  - turned on Copilot Managed Runtime for your organization`r`n" +
-  "  - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint, Office 365 Users and Microsoft Copilot Studio`r`n`r`n" +
-  "You need your Microsoft 365 work or school account. A browser opens when it's time to sign in."
+  "  - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint and Office 365 Users`r`n" +
+  $(if ($WantGestalt) { "  - allowed Microsoft Copilot Studio too, for your organization's own Gestalt (if Microsoft refuses it, setup goes on and Ask Gestalt stays off)`r`n" } else { '' }) +
+  "`r`nYou need your Microsoft 365 work or school account. A browser opens when it's time to sign in."
 if ($Update) {
   $v = if ($AppVersion) { " $AppVersion" } else { '' }
   $welcome = "Publish Mordecai$($v)?`r`n`r`nEveryone in your organization who uses Mordecai gets this version the next time they open it. It takes a few minutes."
@@ -277,16 +299,30 @@ if (-not (Test-Path 'ms.config.json')) {
 # ---- 5. Connectors ----
 
 $config = if (Test-Path 'ms.config.json') { Get-Content 'ms.config.json' -Raw } else { '' }
-$missing = @($Connectors | Where-Object { $config -notmatch ('"(shared_)?' + $_ + '"') })
-if ($missing.Count -gt 0) {
-  Show-Info ("Next, Mordecai connects to $($missing.Count) Microsoft services, one at a time.`r`n`r`n" +
+$toConnect = [Collections.Generic.List[string]]::new()
+foreach ($c in $Connectors) { if ($config -notmatch ('"(shared_)?' + $c + '"')) { $toConnect.Add($c) } }
+# Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
+if ($WantGestalt -and $config -notmatch ('"(shared_)?' + $GestaltConnector + '"')) { $toConnect.Add($GestaltConnector) }
+$GestaltOff = $false
+if ($toConnect.Count -gt 0) {
+  Show-Info ("Next, Mordecai connects to $($toConnect.Count) Microsoft services, one at a time.`r`n`r`n" +
     'For each one, the black window asks which connection to use. Use the arrow keys and Enter to choose a new connection (or your existing one, if it lists one). If a browser opens, sign in there.')
-  foreach ($c in $missing) {
+  foreach ($c in $toConnect) {
     Write-Step "Connecting $c"
     & $Ms app add data-source --connector "shared_$c" --as action
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector." }
+    if ($LASTEXITCODE -eq 0) { continue }
+    if ($c -eq $GestaltConnector) {
+      # Optional: Microsoft's default allowed list leaves Copilot Studio out. Everything else works without it.
+      $GestaltOff = $true
+      Write-Host "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on." -ForegroundColor Yellow
+      continue
+    }
+    Stop-Setup "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector."
   }
 }
+# Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
+New-Item -ItemType Directory -Force -Path $Tools | Out-Null
+Write-Setting 'gestalt' $(if ($WantGestalt) { 'yes' } else { 'no' })
 
 # ---- 6. Build and publish ----
 
@@ -326,10 +362,6 @@ if ($LASTEXITCODE -ne 0) { Stop-Setup "Publishing didn't finish." }
 $url = Get-FirstUrl ((& $Ms app play --no-browser 2>$null) | Out-String)
 
 # ---- 7. Updates ----
-
-function Write-Setting([string]$name, [string]$value) {
-  [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
-}
 
 # Writes the Update and Uninstall Mordecai icons and, if wanted, the weekly check. A problem here never
 # undoes the publish.
@@ -452,6 +484,7 @@ if ($url) { Write-Host "Mordecai is published at $url" } else { Write-Host 'Mord
 
 $v = if ($AppVersion) { " $AppVersion" } else { '' }
 $done = if ($Update) { "Mordecai$v is published. Everyone who uses it gets this version the next time they open it." } else { 'Mordecai is published.' }
+if ($GestaltOff) { $done += "`r`n`r`nAsk Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to allow that connector, then update Mordecai to turn Ask Gestalt on." }
 if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
 $done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
   "`r`n`r`nTo update later, double-click Update Mordecai on your desktop or in the Start menu. Uninstall Mordecai, next to it, removes Mordecai from this computer." +

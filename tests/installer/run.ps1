@@ -179,11 +179,12 @@ try {
       @($ph.NotSaw | Where-Object { $_ } | Where-Object { $shown -match $_ } | ForEach-Object { "the person was shown: $([regex]::Match($shown, $_).Value.Trim())" }))
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $path = if ($blocked) { 'node' } else { 'ps' }
+      $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }
       $failures = switch ($ph.Check) {
-        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path }
-        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls }
+        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Gestalt $gestalt }
+        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls -Gestalt $gestalt }
         # A first install run again after it stopped: registering and connecting were done, so it does neither again.
-        'resume' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls }
+        'resume' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Path $path -Update -NpmCalls $npmCalls -Gestalt $gestalt }
         'uninstalled' { Test-Uninstalled -Sandbox $sandbox -AppDir $appDir }
         default { throw "Unknown check '$($ph.Check)'." }
       }

@@ -17,6 +17,13 @@ if exist ms.config.json findstr /c:"ae965b09-e8d9-4df7-838a-94b9628c18d7" ms.con
 if not exist ms.config.json set "UPDATE="
 if not exist "%TOOLS%\installed-version" set "UPDATE="
 
+rem Does this organization have its own Gestalt, so Copilot Studio gets connected? MORDECAI_GESTALT (1, yes, true or on asks for
+rem it; anything else doesn't), else the answer remembered in the setup folder. install-windows.mjs decides it the same way.
+set "GESTALT_ANSWER=%MORDECAI_GESTALT%"
+if not defined GESTALT_ANSWER if exist "%TOOLS%\gestalt" set /p GESTALT_ANSWER=<"%TOOLS%\gestalt"
+set "GESTALT="
+for %%v in (1 yes true on) do if /i "%GESTALT_ANSWER%"=="%%v" set "GESTALT=1"
+
 echo.
 if defined UPDATE goto welcome_update
 echo This sets up your own copy of Mordecai in your organization's Microsoft 365.
@@ -25,7 +32,9 @@ echo.
 echo Before you start, your IT admin needs to have:
 echo   - turned on Copilot Managed Runtime for your organization
 echo   - allowed the Microsoft connectors Mordecai uses: OneDrive for Business, Excel Online (Business),
-echo     Microsoft Forms, Office 365 Outlook, SharePoint, Office 365 Users and Microsoft Copilot Studio
+echo     Microsoft Forms, Office 365 Outlook, SharePoint and Office 365 Users
+if defined GESTALT echo   - allowed Microsoft Copilot Studio too, for your organization's own Gestalt (if Microsoft refuses it,
+if defined GESTALT echo     setup goes on and Ask Gestalt stays off)
 echo.
 echo You need your Microsoft 365 work or school account. A browser opens when it's time to sign in.
 echo.

@@ -12,6 +12,8 @@
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
 #               again (Test-Install -Update's checks).
+#   Gestalt     none (default) | added | failed | kept: what the run must have done about the optional Copilot Studio
+#               connector (Test-Install -Gestalt). The six other connectors are always required.
 #   ExpectStop  a regex: this run must stop there ("Setup stopped" dialog, or the black window on the node path); the stop
 #               isn't a symptom, and the next phase runs. Check is skipped.
 #   Saw/NotSaw  regexes the dialogs and the black window of this run must (not) show
@@ -123,6 +125,15 @@ $UpdateWordsNode = @('Press Y to update', 'Everyone who uses it gets this versio
 $NoFirstInstallWords = @('Who else should be able to open it', 'This sets up your own copy', 'Start now\? Press Y to start')
 $ConvertedWords = 'written for @microsoft/managed-apps, which Microsoft renamed @microsoft/cmr-apps\. Converted \d+ files? to the new name'
 $BuildStop = "The app didn't build"
+# What a person must be told when Copilot Studio was asked for (MORDECAI_GESTALT=1) and Microsoft refused it: Ask Gestalt is off,
+# everything else works, and setup went on. A default install never mentions Copilot Studio at all.
+$GestaltOffWords = @('Ask Gestalt is off')
+$NoCopilotStudioWords = @('Copilot Studio', 'Gestalt')
+# Sets up what an install from before 1.13.2 looks like: Copilot Studio connected, no remembered answer about Gestalt.
+$ForgetGestaltAnswer = {
+  param($Sandbox, $AppDir)
+  Remove-Item -LiteralPath (Join-Path $Sandbox.Setup 'gestalt') -Force
+}
 # The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
 $PicksUpWhereItStopped = @('picks up where it stopped')
 
@@ -130,7 +141,7 @@ $PicksUpWhereItStopped = @('picks up where it stopped')
   'fresh-ps' = @{
     Description = 'First install from the unzipped release (Install-Mordecai.cmd), PowerShell dialogs, fake build.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords; Check = 'fresh' })
   }
   'fault-deploy' = @{
     Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): the person must be told.'
@@ -165,7 +176,7 @@ $PicksUpWhereItStopped = @('picks up where it stopped')
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked: Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; NotSaw = $NoCopilotStudioWords; Check = 'fresh' })
   }
   'update-node' = @{
     Description = 'fresh-node, then Install-Mordecai.cmd again with PowerShell still blocked.'
@@ -192,6 +203,55 @@ $PicksUpWhereItStopped = @('picks up where it stopped')
     Description = 'Signed out, with "ms auth status" exiting 1 as an earlier tool did (FAKE_MS_AUTH_STYLE=exit-code): the sign-in step still runs.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_AUTH_STYLE = 'exit-code' }; Saw = @('dialog: Next, a browser opens'); Check = 'fresh' })
+  }
+  'gestalt-added-ps' = @{
+    Description = 'fresh-ps for an organization with its own Gestalt (MORDECAI_GESTALT=1): Copilot Studio is connected as the seventh connector, and the answer is remembered in the setup folder.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' })
+  }
+  'gestalt-added-node' = @{
+    Description = 'gestalt-added-ps where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' })
+  }
+  'gestalt-failed-ps' = @{
+    Description = 'fresh-ps with MORDECAI_GESTALT=1 where Microsoft refuses the Copilot Studio connector (FAKE_MS_FAIL=data-source:microsoftcopilotstudio): setup carries on to a finished install and says Ask Gestalt is off.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); Gestalt = 'failed'; Check = 'fresh' })
+  }
+  'gestalt-failed-node' = @{
+    Description = 'gestalt-failed-ps where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); Gestalt = 'failed'; Check = 'fresh' })
+  }
+  'gestalt-remembered-ps' = @{
+    Description = 'gestalt-failed-ps, then the update with no MORDECAI_GESTALT: the remembered answer asks for Copilot Studio again, and now that Microsoft allows it, it connects.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; Gestalt = 'failed'; Check = 'fresh' },
+      @{ Entry = 'package'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GestaltOffWords; Gestalt = 'added'; Check = 'update' })
+  }
+  'gestalt-remembered-node' = @{
+    Description = 'gestalt-remembered-ps where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; Gestalt = 'failed'; Check = 'fresh' },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltOffWords; Gestalt = 'added'; Check = 'update' })
+  }
+  'update-keeps-gestalt-ps' = @{
+    Description = 'A copy that already has the Copilot Studio connection (set up before 1.13.2, so no remembered answer), updated with no MORDECAI_GESTALT: the connection stays, nothing is added or removed.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
+      @{ Entry = 'package'; Before = $ForgetGestaltAnswer; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+  }
+  'update-keeps-gestalt-node' = @{
+    Description = 'update-keeps-gestalt-ps where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Before = $ForgetGestaltAnswer; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+  }
+  'uninstall-gestalt' = @{
+    Description = 'gestalt-added-ps, then the Uninstall Mordecai icon: the remembered Gestalt answer goes with the rest of the setup folder.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' }, @{ Entry = 'uninstall'; Check = 'uninstalled' })
   }
   'uninstall' = @{
     Description = 'fresh-ps, then the Uninstall Mordecai icon: icons, app folder and setup folder go.'

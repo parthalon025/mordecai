@@ -23,15 +23,11 @@ const cliPackage = env.MORDECAI_CLI_PACKAGE || "@microsoft/cmr-cli@1.1.0";
 const msPath = path.join(tools, "node_modules", ".bin", "ms.cmd");
 // The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 const originalAppId = "ae965b09-e8d9-4df7-838a-94b9628c18d7";
-const connectors = [
-  "onedriveforbusiness",
-  "excelonlinebusiness",
-  "microsoftforms",
-  "office365",
-  "sharepointonline",
-  "office365users",
-  "microsoftcopilotstudio",
-];
+// The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
+// (docs/adr/0002), because it is the one connector Microsoft's default allowed list leaves out, so on most organizations adding
+// it fails and would stop a default install at its last step.
+const connectors = ["onedriveforbusiness", "excelonlinebusiness", "microsoftforms", "office365", "sharepointonline", "office365users"];
+const gestaltConnector = "microsoftcopilotstudio";
 const repo = env.MORDECAI_REPO || "parthalon025/mordecai";
 const branch = env.MORDECAI_BRANCH || "main";
 const versionMatch = fs.existsSync("src/lib/versions.ts")
@@ -44,6 +40,17 @@ const readConfig = () => (fs.existsSync("ms.config.json") ? fs.readFileSync("ms.
 // first install: registering is still skipped, and the sharing question still comes.
 const isUpdate =
   fs.existsSync("ms.config.json") && !readConfig().includes(originalAppId) && fs.existsSync(path.join(tools, "installed-version"));
+
+// Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
+// or on asks for it; anything else, such as 0 or no, doesn't), else the answer remembered in the setup folder ('gestalt': yes or
+// no). Nothing is asked: a default install never connects it. install-windows.ps1 and install-mac.sh decide it the same way.
+function gestaltAsked() {
+  let answer = (env.MORDECAI_GESTALT ?? "").trim().toLowerCase();
+  const remembered = path.join(tools, "gestalt");
+  if (!answer && fs.existsSync(remembered)) answer = fs.readFileSync(remembered, "utf8").trim().toLowerCase();
+  return ["1", "yes", "true", "on"].includes(answer);
+}
+const wantGestalt = gestaltAsked();
 
 // ---- Running programs ----
 
@@ -217,20 +224,33 @@ if (!fs.existsSync("ms.config.json")) {
 // ---- 5. Connectors ----
 
 const config = readConfig();
-const missing = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
-if (missing.length > 0) {
+const toConnect = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
+// Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
+if (wantGestalt && !new RegExp(`"(shared_)?${gestaltConnector}"`).test(config)) toConnect.push(gestaltConnector);
+let gestaltOff = false;
+if (toConnect.length > 0) {
   pressEnter(
-    `Next, Mordecai connects to ${missing.length} Microsoft services, one at a time.\n` +
+    `Next, Mordecai connects to ${toConnect.length} Microsoft services, one at a time.\n` +
       "For each one, this window asks which connection to use. Use the arrow keys and Enter to choose a new connection " +
       "(or your existing one, if it lists one). If a browser opens, sign in there.",
   );
-  for (const c of missing) {
+  for (const c of toConnect) {
     step(`Connecting ${c}`);
-    if (!ms(["app", "add", "data-source", "--connector", `shared_${c}`, "--as", "action"]).ok) {
-      stopSetup(`Couldn't connect ${c}. If the message says it's blocked by policy, ask your IT admin to allow that connector.`);
+    if (ms(["app", "add", "data-source", "--connector", `shared_${c}`, "--as", "action"]).ok) continue;
+    if (c === gestaltConnector) {
+      // Optional: Microsoft's default allowed list leaves Copilot Studio out. Everything else works without it.
+      gestaltOff = true;
+      console.log(
+        "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on.",
+      );
+      continue;
     }
+    stopSetup(`Couldn't connect ${c}. If the message says it's blocked by policy, ask your IT admin to allow that connector.`);
   }
 }
+// Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
+fs.mkdirSync(tools, { recursive: true });
+fs.writeFileSync(path.join(tools, "gestalt"), wantGestalt ? "yes" : "no");
 
 // ---- 6. Build and publish ----
 
@@ -383,6 +403,11 @@ console.log(
     : "Mordecai is published.",
 );
 if (url) console.log(`Its link is copied, so you can paste it into an email or chat:\n${url}`);
+if (gestaltOff) {
+  console.log(
+    "\nAsk Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to allow that connector, then update Mordecai to turn Ask Gestalt on.",
+  );
+}
 console.log(
   "\nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
     "\nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon.",
