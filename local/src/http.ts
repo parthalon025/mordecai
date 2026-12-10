@@ -3,9 +3,10 @@
 // any body is read: exact Host; a path under /mordecai/; a route; the route's guards; then the body under the
 // route's cap. No response ever carries a CORS header.
 import http from "node:http";
+import { CONTROL_ROUTES, type ControlRequest, type ControlRoute } from "./control.ts";
 import { MAX_OP_BODY_BYTES, SESSION_HEADER } from "./wire.ts";
 
-export type RouteName = "launch" | "boot" | "status" | "asset" | "shell" | "session" | "signIn" | "op" | "console";
+export type RouteName = "launch" | "boot" | "status" | "asset" | "shell" | "session" | "signIn" | "op" | "console" | "control";
 export interface NormalizedRequest {
   method: string;
   /** The URL's path, as sent (percent-encoding kept). */
@@ -13,21 +14,30 @@ export interface NormalizedRequest {
   /** Header names in lower case. */
   headers: Record<string, string | undefined>;
 }
-export type Decision = { reject: 401 | 403 | 404 | 413 | 415 } | { route: RouteName; bodyCap: number; authenticated: boolean };
+export type Decision =
+  | { reject: 401 | 403 | 404 | 413 | 415 }
+  | { route: Exclude<RouteName, "control">; bodyCap: number; authenticated: boolean }
+  /** A control request whose proof the program admitted (control.ts). */
+  | { route: "control"; name: ControlRoute; request: ControlRequest; bodyCap: number; authenticated: boolean };
 
 export const SERVER_LIMITS = { headersTimeout: 10_000, requestTimeout: 30_000, keepAliveTimeout: 5_000, maxConnections: 64 } as const;
 export const CONSOLE_BODY_BYTES = 64 * 1024;
 export const SMALL_BODY_BYTES = 4 * 1024;
 
-const API: Record<string, { method: string; route: RouteName; cap: number }> = {
+const API: Record<string, { method: string; route: Exclude<RouteName, "control">; cap: number }> = {
   "/mordecai/api/session": { method: "GET", route: "session", cap: 0 },
   "/mordecai/api/sign-in": { method: "POST", route: "signIn", cap: SMALL_BODY_BYTES },
   "/mordecai/api/op": { method: "POST", route: "op", cap: MAX_OP_BODY_BYTES },
 };
 const CONSOLE_PATH = /^\/mordecai\/(?:[^?#]*\/)?__dev\/console$/;
+const CONTROL_PREFIX = "/mordecai/control/";
+const CONTROL = new Map(Object.entries(CONTROL_ROUTES).map(([name, r]) => [r.path as string, { method: r.method as string, name: name as ControlRoute }]));
 
-/** Which route a request reaches, or the status it is refused with. `isLive` checks a session header value. */
-export function decide(req: NormalizedRequest, ctx: { port: number; isLive(secret: string | undefined): boolean }): Decision {
+/**
+ * Which route a request reaches, or the status it is refused with. `isLive` checks a session header value;
+ * `admitControl` checks a control request's proof (control.ts ControlGate.admit).
+ */
+export function decide(req: NormalizedRequest, ctx: { port: number; isLive(secret: string | undefined): boolean; admitControl(req: NormalizedRequest): ControlRequest | null }): Decision {
   const origin = `http://127.0.0.1:${ctx.port}`;
   // 1. DNS rebinding: only the exact loopback address and port (never "localhost").
   if (req.headers.host !== `127.0.0.1:${ctx.port}`) return { reject: 403 };
@@ -48,6 +58,18 @@ export function decide(req: NormalizedRequest, ctx: { port: number; isLive(secre
       if (!(length <= MAX_OP_BODY_BYTES) || length > api.cap) return { reject: 413 };
     }
     return { route: api.route, bodyCap: api.cap, authenticated: true };
+  }
+  if (req.path.startsWith(CONTROL_PREFIX)) {
+    const control = CONTROL.get(req.path);
+    if (!control || control.method !== req.method) return { reject: 404 };
+    // 4. Guards: the launcher only. A browser sends an Origin or a Sec-Fetch-Site with every request it makes on its
+    // own, the launcher neither; then a proof made with the control key for this method, path and port.
+    if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) return { reject: 403 };
+    const request = ctx.admitControl(req);
+    if (!request) return { reject: 401 };
+    if (!(length <= SMALL_BODY_BYTES)) return { reject: 413 };
+    // A proven control request is the launcher at work: it counts as activity for the idle exit (threat 14).
+    return { route: "control", name: control.name, request, bodyCap: SMALL_BODY_BYTES, authenticated: true };
   }
   if (req.method === "POST" && CONSOLE_PATH.test(req.path)) {
     if (!(length <= CONSOLE_BODY_BYTES)) return { reject: 413 };

@@ -3,6 +3,7 @@
 // wires the real folder, settings file, log and token port into it; a logic suite wires fakes. It reads no setting for
 // the folder's place, and names no setting's value anywhere: a refused setting is logged by its name only.
 import { readConfig, type Cloud } from "./config.ts";
+import { CONTROL_KEY_BYTES, recordText } from "./control.ts";
 import { DATA_DIR_EXIT, type DataDirResult } from "./data-dir.ts";
 import type { GraphPort } from "./graph.ts";
 import type { Log } from "./log.ts";
@@ -28,6 +29,10 @@ export interface ReleaseDeps {
   pagesDir: string;
   now(): number;
   randomBytes(n: number): Uint8Array;
+  /** This process's id: the running program's record names it, and so does every proven control answer. */
+  pid: number;
+  /** Writes the running program's record (control.ts RECORD_FILE) into the data folder: a temp file, then a rename. */
+  writeRecord(dir: string, text: string): Promise<void>;
   /** Prints one sentence for the person (standard error). Never a setting's value. */
   say(text: string): void;
   exit(code: number): void;
@@ -55,6 +60,7 @@ export async function runRelease(deps: ReleaseDeps): Promise<Program | null> {
   const log = deps.openLog(folder.dir);
   for (const problem of problems) log.write(problem === "config.json" ? { event: "settingsFileRefused" } : { event: "settingRefused", code: problem });
   const tokens = deps.createTokens(config);
+  const key = deps.randomBytes(CONTROL_KEY_BYTES);
   let program: Program | null = null;
   try {
     program = await startProgram({
@@ -67,13 +73,26 @@ export async function runRelease(deps: ReleaseDeps): Promise<Program | null> {
       now: deps.now,
       randomBytes: deps.randomBytes,
       idle: { ms: IDLE_EXIT_MS, onIdle: () => void program?.stop().then(() => deps.exit(0)) },
+      control: { key, pid: deps.pid, onStopped: () => deps.exit(0) },
     });
   } catch (e) {
-    const code = e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? e.name) : "unknown";
-    log.write({ event: "startFailed", code });
+    log.write({ event: "startFailed", code: errorCode(e) });
+    deps.say(START_FAILED_SENTENCE);
+    deps.exit(START_FAILED_EXIT);
+    return null;
+  }
+  // The record only once the program listens: a launcher that finds it can reach the program at once (threat 5).
+  // Without it no launcher could reach the program, so a record that cannot be written ends the start.
+  try {
+    await deps.writeRecord(folder.dir, recordText({ pid: deps.pid, port: program.port, key }));
+  } catch (e) {
+    log.write({ event: "recordFailed", code: errorCode(e) });
+    await program.stop();
     deps.say(START_FAILED_SENTENCE);
     deps.exit(START_FAILED_EXIT);
     return null;
   }
   return program;
 }
+
+const errorCode = (e: unknown) => (e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? e.name) : "unknown");

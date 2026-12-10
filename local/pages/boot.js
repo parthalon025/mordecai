@@ -5,6 +5,10 @@
 // 2. No secret, or the program no longer knows it: "Open Mordecai from its icon".
 // 3. Ask the program for the sign-in state and show the screen it calls for.
 // 4. Signed in: keep the account counter, start the heartbeat and import the app's entry script.
+// 5. Then, at each heartbeat and whenever the window is looked at again: a program that has stopped, or that no longer
+//    knows this window (after a sign-out), turns the window into the screen that says so. The app is set aside, never
+//    reloaded: the window never navigates on its own, so whatever answers on the port number later cannot put a page
+//    into it (docs/specs/local-route.md, threat 18).
 
 const BASE = "/mordecai/";
 const SESSION_PATH = "/mordecai/api/session";
@@ -33,6 +37,10 @@ const TEXT = {
   network: {
     title: "Mordecai can't reach Microsoft 365 from this computer",
     body: "Check your internet connection. If your company uses a proxy, ask IT for its address and add it to Mordecai's settings file. The Mordecai guide shows where.",
+  },
+  stopped: {
+    title: "Mordecai stopped on this computer",
+    body: "Start it again with the Mordecai icon. You can close this window.",
   },
 };
 
@@ -75,11 +83,31 @@ function noSession() {
   screen(TEXT.noSession);
 }
 
+let heartbeat = null;
+
+/** Once the app runs: the program stopped, or no longer knows this window. Say which, set the app aside and stop asking. */
+function endWindow(text) {
+  clearInterval(heartbeat);
+  window.removeEventListener("focus", check);
+  sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  sessionStorage.removeItem(ACCOUNT_STORAGE_KEY);
+  screen(text);
+  for (const el of document.body.children) if (!el.classList.contains("mordecai-status")) el.hidden = true;
+}
+
+/** The heartbeat, and a look when the window comes back into view: is the program still there, and does it still know this window? */
+async function check() {
+  const state = await readState();
+  if (state === null) endWindow(TEXT.stopped);
+  else if (state === "ended") endWindow(TEXT.noSession);
+}
+
 function start(state) {
   // The account fence: the app's calls carry the account counter of this state, the one the app starts with.
   sessionStorage.setItem(ACCOUNT_STORAGE_KEY, String(state.account));
   document.querySelector(".mordecai-status")?.remove();
-  setInterval(() => void readState(), state.heartbeatMs);
+  heartbeat = setInterval(check, state.heartbeatMs);
+  window.addEventListener("focus", check);
   const entry = document.querySelector('meta[name="mordecai-entry"]')?.getAttribute("content");
   if (entry) void import(entry);
 }

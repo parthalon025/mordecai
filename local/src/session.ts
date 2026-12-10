@@ -1,7 +1,8 @@
 // Launch codes and sessions. The launcher gets a one-time launch code; the window redeems it once, within 60 s,
 // for a session secret that boot.js keeps in sessionStorage and the page sends as SESSION_HEADER. Both are
 // SECRET_BYTES random bytes, base64url. Only their SHA-256 is kept, and a secret is compared in constant time.
-// Sessions live in memory: a program restart ends them all (docs/specs/local-route.md, threats 3 and 4).
+// Sessions live in memory: a program restart ends them all, and so does a sign-out from the launcher (endAll)
+// (docs/specs/local-route.md, threats 3 and 4). The launcher's own requests are proven in control.ts instead.
 import crypto from "node:crypto";
 import { SECRET_BYTES } from "./wire.ts";
 
@@ -15,6 +16,8 @@ export interface Sessions {
   redeem(code: string): string | null;
   /** True when this header value names a live session. */
   isLive(secret: string | undefined): boolean;
+  /** Sign-out: every live session ends, and every launch code not yet redeemed with it. */
+  endAll(): void;
 }
 
 const SECRET_TEXT = new RegExp(`^[A-Za-z0-9_-]{${Math.ceil((SECRET_BYTES * 4) / 3)}}$`);
@@ -55,6 +58,10 @@ export function createSessions(deps: { now(): number; randomBytes(n: number): Ui
       let found = false;
       for (const s of live) if (crypto.timingSafeEqual(s, d)) found = true;
       return found;
+    },
+    endAll() {
+      live.length = 0;
+      codes.clear();
     },
   };
 }
