@@ -7,7 +7,16 @@
 // The harness packs it under the name and version the installers pin (New-FakeMsPackage), so the installers' check of
 // the setup folder sees the tool they ask for; --version, the devDependency and the SDK follow that name.
 //
+// It is the only code that decides whether a call fits the contract snapshot (scripts/install/cli/contract.json, made by
+// scripts/ms-contract.mjs from Microsoft's pinned tool): it resolves the longest command path the snapshot knows, checks
+// each flag against that command's own options (whether it takes a value comes from the snapshot), and refuses anything
+// else with the real tool's wording and a non-zero exit before it does anything (checkCall below). The installer lint asks it
+// about every call the installers make, in its check-only mode.
+//
 // Environment (the harness sets these):
+//   FAKE_MS_CONTRACT    the contract snapshot (required). The harness packs a copy into this package and names it; the
+//                       installer lint names the repository's.
+//   FAKE_MS_CHECK_ONLY  1: only check the call against the snapshot, then exit 0, or print the refusal and exit 1.
 //   FAKE_MS_LOG         JSON lines, one per call: { at, argv, cwd, exit, ...what it did }
 //   FAKE_MS_STATE       folder for the sign-in flag (default: the log's folder)
 //   FAKE_MS_REMOTES     folder for the bare git repositories "app init" links (default: <state>\remotes)
@@ -47,27 +56,12 @@ const authStyle = env.FAKE_MS_AUTH_STYLE || "cmr-1.1.0";
 const interactive = env.FAKE_MS_INTERACTIVE !== "0" && !argv.includes("--non-interactive");
 const CONFIG = "ms.config.json";
 const URL_BASE = "https://apps.fake-ms.invalid";
-const BOOLEAN_FLAGS = new Set(["no-browser", "json", "non-interactive", "open-browser", "force-reauth", "help", "version"]);
+const checkOnly = env.FAKE_MS_CHECK_ONLY === "1";
 // This package's own name and version, as the harness packed it.
 const self = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 // The SDK this CLI's code generator writes for: managed-apps-cli wrote @microsoft/managed-apps, cmr-cli writes
 // @microsoft/cmr-apps (scripts/install/setup-check.mjs, CODEGEN_PARTNER).
 const SDK = self.name === "@microsoft/managed-apps-cli" ? "@microsoft/managed-apps" : "@microsoft/cmr-apps";
-
-// "app add data-source --connector shared_x --as action" -> words [app, add, data-source], flags { connector, as }
-const words = [];
-const flags = {};
-for (let i = 0; i < argv.length; i++) {
-  const a = argv[i];
-  if (a.startsWith("--")) {
-    const [name, inline] = a.slice(2).split(/=(.*)/s);
-    if (inline !== undefined) flags[name] = inline;
-    else if (!BOOLEAN_FLAGS.has(name) && i + 1 < argv.length && !argv[i + 1].startsWith("--")) flags[name] = argv[++i];
-    else flags[name] = true;
-  } else {
-    words.push(a);
-  }
-}
 
 const extra = {};
 function finish(code, ...lines) {
@@ -77,16 +71,106 @@ function finish(code, ...lines) {
   process.exit(code);
 }
 
+// One print of the error stream in red, as the real tool prints its errors through Node's colour helper, which drops the
+// colour on a stream that isn't a console unless FORCE_COLOR is set.
+const red = (text) => process.stderr.write(`${styleText("red", text, { stream: process.stderr })}\n`);
+
 // A failed command, printed as cmr-cli 1.1.0 prints one (its Cli-*.js catch): the message in red on the error stream, a
-// "Details: <server message>" line when the service gave one, then "Session ID: <id>", each a print of its own through
-// Node's colour helper, which drops the colour on a stream that isn't a console unless FORCE_COLOR is set. Exit code 1.
+// "Details: <server message>" line when the service gave one, then "Session ID: <id>", each a print of its own. Exit code 1.
 function fail(message, details = "") {
-  const red = (text) => process.stderr.write(`${styleText("red", text, { stream: process.stderr })}\n`);
   red(message);
   if (details) red(`Details: ${details}`);
   red(`Session ID: ${crypto.randomUUID()}`);
   finish(1);
 }
+
+/**
+ * Whether a call fits the contract snapshot. Fits: { path, words, flags } ("app share a@b" -> path "app share", words
+ * [app, share, a@b], flags { long name: value or true }). Refused: { refusal: [lines], exit } in the real tool's words:
+ * commander's "error: unknown option", "argument missing" and "too many arguments" (exit 1); the router's "Unknown type"
+ * for a type a group doesn't list, and its "Unknown command" for any other command, both with the exit code of the
+ * snapshot's probe, whose recorded refusal is the unknown command's text.
+ */
+function checkCall(contract, args) {
+  const commands = contract.commands;
+  const probe = contract.probe;
+  const refuse = (lines, exit = 1) => ({ refusal: lines, exit });
+  const lead = [];
+  for (const a of args) {
+    if (a.startsWith("-")) break;
+    lead.push(a);
+  }
+  // The longest path the snapshot knows (the tool itself, "", is always one), and the words after it.
+  let n = lead.length;
+  while (n > 0 && (!commands[lead.slice(0, n).join(" ")] || commands[lead.slice(0, n).join(" ")].group)) n--;
+  const at = lead.slice(0, n).join(" ");
+  if (!commands[at]) return refuse([`mordecai-fake-ms: the snapshot records no help for 'ms ${at}'.`], 2);
+  if (commands[at].missing) return refuse([`mordecai-fake-ms: the snapshot records 'ms ${at}' as missing from the tool.`], 2);
+  if (n === 0 && lead.length) {
+    const group = Object.keys(commands).find((g) => commands[g].group && lead.slice(0, g.split(" ").length).join(" ") === g && lead.length > g.split(" ").length);
+    if (group) {
+      const type = lead[group.split(" ").length];
+      if (!commands[group].types.some((t) => t.split(" ")[0] === type)) {
+        return refuse([`Unknown type '${type}' for 'ms ${group}'. Run "ms ${group} --help" for available types.`, "Session ID: <id>"], probe.exit);
+      }
+    }
+    const known = Object.keys(commands).filter(Boolean);
+    if (!known.some((p) => p.split(" ")[0] === lead[0])) {
+      return refuse(probe.stderr.trimEnd().split("\n").map((line) => line.replaceAll(probe.args[0], lead[0])), probe.exit);
+    }
+    if (lead[1] && !known.some((p) => p.split(" ").slice(0, 2).join(" ") === lead.slice(0, 2).join(" "))) {
+      return refuse([`Unknown command '${lead[1]}' under 'ms ${lead[0]}'. Run "ms ${lead[0]} --help" for available commands.`, "Session ID: <id>"], probe.exit);
+    }
+    return refuse([`mordecai-fake-ms: 'ms ${lead.join(" ")}' isn't in the contract snapshot (scripts/install/cli/contract.json): no installer calls it.`], 2);
+  }
+  const command = commands[at];
+  const flags = {};
+  const positional = lead.slice(n);
+  for (let i = lead.length; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") {
+      positional.push(...args.slice(i + 1));
+      break;
+    }
+    if (!a.startsWith("-") || a === "-") {
+      positional.push(a);
+      continue;
+    }
+    const [name, inline] = a.startsWith("--") ? a.slice(2).split(/=(.*)/s) : [a.slice(1, 2), a.length > 2 ? a.slice(2) : undefined];
+    const option = command.options.find((o) => (a.startsWith("--") ? o.long === name : o.alias === name));
+    if (!option || (inline !== undefined && option.value === false)) return refuse([`error: unknown option '${a}'`]);
+    if (inline !== undefined) flags[option.long] = inline;
+    else if (option.value === true) {
+      if (i + 1 >= args.length) return refuse([`error: option '${option.flags}' argument missing`]);
+      flags[option.long] = args[++i];
+    } else if (option.value === "optional" && i + 1 < args.length && !args[i + 1].startsWith("-")) flags[option.long] = args[++i];
+    else flags[option.long] = true;
+  }
+  if (positional.length && !command.positional) {
+    const name = at.split(" ").pop() || "ms";
+    return refuse([`error: too many arguments for '${name}'. Expected 0 arguments but got ${positional.length}.`]);
+  }
+  return { path: at, words: [...lead.slice(0, n), ...positional], flags };
+}
+
+// The snapshot gate, before anything else: a call the snapshot doesn't allow is refused here and does nothing.
+let contract;
+try {
+  contract = JSON.parse(fs.readFileSync(env.FAKE_MS_CONTRACT || "", "utf8"));
+} catch {
+  process.stderr.write(`mordecai-fake-ms: FAKE_MS_CONTRACT must name the contract snapshot (scripts/install/cli/contract.json); it is ${JSON.stringify(env.FAKE_MS_CONTRACT ?? "")}.\n`);
+  process.exit(2);
+}
+const checked = checkCall(contract, argv);
+if (checked.refusal) {
+  for (const line of checked.refusal) red(line.replace(/: <id>$/, `: ${crypto.randomUUID()}`));
+  if (checkOnly) process.exit(1);
+  extra.refused = checked.refusal[0];
+  finish(checked.exit);
+}
+if (checkOnly) process.exit(0);
+// "app add data-source --connector shared_x --as action" -> words [app, add, data-source], flags { connector, as }
+const { words, flags } = checked;
 
 // Where this call's standard output goes: a real "console"; the harness's black window ("window": the harness answered
 // the window check line printed here, FAKE_MS_WINDOW); "redirected" (no answer within 10 s: what was printed never reached

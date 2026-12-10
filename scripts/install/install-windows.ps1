@@ -160,7 +160,8 @@ function Stop-Cancelled { Write-Host ''; Write-Host 'Setup cancelled. Nothing mo
 
 function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/]*[@-~]', '' -replace '\x1b\][^\x07\x1b]*(\x07|\x1b\\)?', '') }
 
-# Every call to Microsoft's setup tool goes through Invoke-Ms, each argument written out at the call site. Standard input and
+# Every call to Microsoft's setup tool goes through Invoke-Ms, each argument written out at the call site (a variable in double
+# quotes, so it is always one argument; tests/lint/installer.mjs checks every call against the contract). Standard input and
 # output stay on the black window, where the tool asks its questions and signs in, so call it as a statement of its own:
 # its output caught in a variable would take them away (only -Read does that, below). cmd runs the tool so that only its
 # error stream goes to ms-error.txt in the setup folder (PowerShell 5.1 can't send one stream of a program to a file);
@@ -369,10 +370,10 @@ if (-not (Test-Path 'ms.config.json')) {
 
   Write-Step "Registering $name in your Microsoft 365"
   if ($envId) {
-    Invoke-Ms app init --display-name $name --repo native --environment-id $envId
+    Invoke-Ms app init --display-name "$name" --repo native --environment-id "$envId"
     if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment." -Said $MsSaid }
   } else {
-    Invoke-Ms app init --display-name $name --repo native
+    Invoke-Ms app init --display-name "$name" --repo native
     if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you." -Said $MsSaid }
   }
 }
@@ -547,7 +548,7 @@ if ($who -like 'Specific*') {
   if ($emails) {
     $emails = $emails -replace '\s', ''
     Write-Step "Sharing with $emails"
-    Invoke-Ms app share $emails
+    Invoke-Ms app share "$emails"
     if ($LASTEXITCODE -ne 0) { Show-Info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email" }
   }
 } elseif ($who -like 'Anyone*') {

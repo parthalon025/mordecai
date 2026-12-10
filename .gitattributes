@@ -7,6 +7,8 @@
 # Agent tooling for working on the repository, not part of the app: left out of git archive (the release zip, and the zip
 # the installers' harness builds), so a person's copy of Mordecai doesn't carry it.
 .claude export-ignore
+# The contract snapshot of Microsoft's setup tool (scripts/ms-contract.mjs) is for the repository's checks, not a person's copy.
+scripts/install/cli/contract.json export-ignore
 
 *.png binary
 *.pdf binary

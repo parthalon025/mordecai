@@ -126,16 +126,22 @@ function Get-PinnedCli {
 
 # The fake ms CLI as a package file, so the installer's "npm install --prefix" copies it like a registry download. It is
 # packed under the name and version the installers pin, so their check of the setup folder (setup-check.mjs tool) sees
-# the tool they ask for and replaces any other, as with the real one.
+# the tool they ask for and replaces any other, as with the real one. The contract snapshot (scripts/install/cli/contract.json)
+# goes into the package, and FAKE_MS_CONTRACT names the copy npm installs in the setup folder (Get-FakeMsContract): the fake
+# refuses every call it doesn't allow, as Microsoft's tool would.
 function New-FakeMsPackage([string]$Destination, [string]$NpmCache) {
   $pin = Get-PinnedCli
   $source = Join-Path $Destination 'fake-ms'
   Remove-Item -LiteralPath $source -Recurse -Force -ErrorAction SilentlyContinue
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fake-ms') -Destination $source -Recurse
+  $contract = Join-Path $script:RepoRoot $script:ContractPath
+  if (-not (Test-Path -LiteralPath $contract)) { throw "$($script:ContractPath) is missing: make it with node scripts/ms-contract.mjs." }
+  Copy-Item -LiteralPath $contract -Destination (Join-Path $source 'contract.json')
   $manifestPath = Join-Path $source 'package.json'
   $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
   $manifest['name'] = $pin.Name
   $manifest['version'] = $pin.Version
+  $manifest['files'] = @($manifest['files']) + 'contract.json'
   [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
   $npmCli = Join-Path (Split-Path (Get-Command node -CommandType Application | Select-Object -First 1).Source) 'node_modules\npm\bin\npm-cli.js'
   $saved = $env:npm_config_cache
@@ -151,6 +157,15 @@ function New-FakeMsPackage([string]$Destination, [string]$NpmCache) {
 
 # The repository path of the setup tool's lock, which the installers hand to setup-check.mjs and install with npm ci.
 $script:ToolLockPath = 'scripts/install/cli/package-lock.json'
+# The contract snapshot beside it (scripts/ms-contract.mjs), which the fake ms checks every call against.
+$script:ContractPath = 'scripts/install/cli/contract.json'
+
+# Where the fake ms's copy of the contract snapshot lands: in its package, which npm ci installs in the setup folder under
+# the pinned tool's name.
+function Get-FakeMsContract($Sandbox) {
+  $pin = Get-PinnedCli
+  return Join-Path $Sandbox.Setup ("node_modules\$($pin.Name)\contract.json" -replace '/', '\')
+}
 
 # The setup tool's lock as the release zip carries it in the sandbox: scripts/install/cli/package-lock.json with the tool
 # itself resolved to the fake ms package file (its checksum, and its own ms command), every other part as locked. So npm ci
@@ -236,6 +251,7 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   $e['FAKE_MS_LOG'] = $Sandbox.MsLog
   $e['FAKE_MS_STATE'] = $Sandbox.Harness
   $e['FAKE_MS_REMOTES'] = Join-Path $Sandbox.Harness 'remotes'
+  $e['FAKE_MS_CONTRACT'] = Get-FakeMsContract $Sandbox
   # Where the harness answers the fake ms's window checks (Invoke-Installer -WindowChecks).
   $e['FAKE_MS_WINDOW'] = $Sandbox.Window
   $e['FAKE_NPM_LOG'] = $Sandbox.NpmLog

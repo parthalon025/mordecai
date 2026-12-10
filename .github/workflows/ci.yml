@@ -116,6 +116,59 @@ jobs:
           npm ci --prefix "$RUNNER_TEMP/setup-tool" --registry https://packagefeedproxy.microsoft.io/npm/ \
             --cache "$RUNNER_TEMP/npm-cache-empty" --ignore-scripts --no-fund --no-audit
 
+  # The installers' contract with Microsoft's setup tool (spec #95). scripts/ms-contract.mjs installs the tool exactly as its
+  # lock pins it and records the version, the help of every command path the installers call and the refusal of one unknown
+  # command; the installer lint and the harness's fake ms hold the installers to that file. Made twice (the runs must match,
+  # so a difference is drift, never noise), then compared with the committed snapshot. When they differ, or none is
+  # committed, the fresh one is uploaded: review it and commit it as scripts/install/cli/contract.json. No dependency on the
+  # gate, so a pin change yields its snapshot in the same run while the lint is red. Windows: the installers' main platform
+  # and the tool's launcher they run. Nothing signs in: the maker runs only the version, help and the one unknown command,
+  # with no console input, a short time limit, the tool's remote reporting off and its profile folders in a temporary folder.
+  ms-contract:
+    name: Microsoft's setup tool matches the contract snapshot
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # The setup tool asks for Node >= 24.11.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Make the snapshot twice from the pinned tool
+        shell: bash
+        run: |
+          node scripts/ms-contract.mjs --out "$RUNNER_TEMP/contract-1.json"
+          node scripts/ms-contract.mjs --out "$RUNNER_TEMP/contract-2.json"
+          mkdir -p "$RUNNER_TEMP/ms-contract"
+          cp "$RUNNER_TEMP/contract-1.json" "$RUNNER_TEMP/ms-contract/contract.json"
+
+      - name: The two runs are identical
+        shell: bash
+        run: diff "$RUNNER_TEMP/contract-1.json" "$RUNNER_TEMP/contract-2.json"
+
+      - name: The snapshot is the committed one
+        id: compare
+        shell: bash
+        run: |
+          if [ ! -f scripts/install/cli/contract.json ]; then
+            echo "::error::No contract snapshot is committed. Commit this job's artifact as scripts/install/cli/contract.json."
+            exit 1
+          fi
+          diff scripts/install/cli/contract.json "$RUNNER_TEMP/contract-1.json" || {
+            echo "::error::Microsoft's setup tool differs from scripts/install/cli/contract.json. Review this job's artifact (ms-contract) and commit it there; the installer lint then says which installer call no longer fits."
+            exit 1
+          }
+
+      - name: Upload the fresh snapshot
+        if: failure() && steps.compare.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ms-contract
+          path: ${{ runner.temp }}/ms-contract/contract.json
+          retention-days: 30
+
   # macOS ships bash 3.2. Parse every Mac script with it (bash -n sees syntax only; the bash 4+
   # features that fail when a line runs are caught by tests/lint/installer.mjs in the gate).
   mac-bash-syntax:
