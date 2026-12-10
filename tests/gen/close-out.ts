@@ -297,7 +297,9 @@ for (const file of Object.keys(PATHS) as FileId[]) {
       outcomes: [{ id: "o9", name: "José García", role: "lead", result: "well", date: "2026-11-01", note: "Ola helped José" }],
     } as unknown as Session;
     const other = { ...bossSession(), id: "s9", room: { ...room, title: "Retro after Ola's handover", pressures: ["time"] }, group: { key: "", name: "Party", members: ["José García"] }, loadouts: [], held: [], debrief: [], whyText: {}, reasons: {} } as unknown as Session;
-    const quiet3 = { ...bossSession(), id: "s8", room: { ...room, title: "Nobody named", pressures: ["time"] }, group: { key: "", name: "Party", members: ["José García"] }, loadouts: [], held: [], debrief: [], whyText: {}, reasons: {} } as unknown as Session;
+    // José's saved why line names nobody who leaves: the Session isn't counted, and it is written exactly as it was, why lines included.
+    const quiet3 = { ...bossSession(), id: "s8", room: { ...room, title: "Nobody named", pressures: ["time"] }, group: { key: "", name: "Party", members: ["José García"] }, loadouts: [], held: [], debrief: [],
+      whyText: { "7": "Ask  José first; Olafsson has the numbers" }, reasons: { "7": { tags: ["people"], matches: true } } } as unknown as Session;
     const d4 = createMemoryDrive();
     setDriveAdapter(d4);
     d4.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [written, other, quiet3] }));
@@ -314,7 +316,7 @@ for (const file of Object.keys(PATHS) as FileId[]) {
     ok(s1!.moves[0]!.injects.join("|") === "[person] calls again|The client calls" && s1!.review.planned === "[person] leads the call" && s1!.review.happened === "José led" && s1!.outcomes[0]!.note === "[person] helped José", "injects, the review and a result's note");
     ok(s1!.group.name === "[person]'s Guild" && s1!.tree!.room.title === "[person]'s escalation" && s1!.tree!.reactions[0]!.normal === "[person] writes back." && s1!.tree!.merge.text === "[person] signs off.", "the Guild name and the Raid tree it played");
     ok(s1!.tree!.approaches[0]!.goesTo === "R1" && s1!.tree!.counteractions[0]!.goesTo === "MERGE" && s1!.room.category === "customer-escalation" && s1!.tree!.reactions[0]!.source === "Email", "ids, links and set values are untouched");
-    ok(JSON.stringify((await fetchSessions()).find((s) => s.id === "s8")) === quietBefore, "a Session that never names them is written as it was");
+    ok(JSON.stringify((await fetchSessions()).find((s) => s.id === "s8")) === quietBefore, "a Session that never names them, why lines included, is written as it was");
     ok((await planRemoval(leaver)).files.length === 0, "nothing left to remove");
     const read = partyRead(s1!, { sessions: [s1!], anchorRoom: "", today: "2026-11-02", ...scrubNames({ roster: ["José García", "Ama Mensah"], members: s1!.group.members, group: s1!.group }) });
     ok(!!read.packet && !/\bola\b/i.test(JSON.stringify(read.packet)), `the Party read after Remove names no one: ${read.problem || read.packet?.raid.title}`);
