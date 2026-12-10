@@ -136,6 +136,26 @@ ok(
   `1.14.0 items (got ${v1140.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
 );
 ok(!v1140.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.0 wording");
+// 1.14.1: a Raid decision point with no "Most like me" answers lets the Manager choose (#66), and Remove replaces a leaver's
+// name with "[person]" in why lines other Crawlers wrote (#80, ADR 0016).
+const v1141 = RELEASES.find((r) => r.version === "1.14.1")!;
+ok(RELEASES[RELEASES.indexOf(v1141) + 1] === v1140, `release 1.14.1 follows 1.14.0 (got ${RELEASES[RELEASES.indexOf(v1141) + 1]?.version})`);
+ok(
+  v1141.items.map((i) => `${i.title} ${i.to}`).join("; ") === 'Choose when nobody answers "Most like me" /encounters?tab=boss; Remove takes their name out of why lines others wrote /people',
+  `1.14.1 items (got ${v1141.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(
+  /you choose the option yourself, from all four/.test(v1141.items[0]!.text) && /the only way on was to delete the/.test(v1141.items[0]!.text) &&
+    v1141.items[0]!.text.includes(bySkin({ dungeon: "opens the Merge", plain: "opens the shared sequel" })),
+  `1.14.1's first item: you choose from all four, what the choice plays, and that delete was the only way on (got ${v1141.items[0]!.text})`,
+);
+ok(!/\bleader/i.test(v1141.name + v1141.summary + v1141.items[0]!.text), "1.14.1 never calls the Manager the leader");
+ok(
+  v1141.items[1]!.text.includes('"[person]" in place of their name') &&
+    bySkin({ dungeon: /a why line another crawler wrote that names them keeps its words/, plain: /a why line another person wrote that names them keeps its words/ }).test(v1141.items[1]!.text),
+  `1.14.1's second item: other Crawlers' why lines keep their words with "[person]" (got ${v1141.items[1]!.text})`,
+);
+ok(!v1141.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.14.1 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);
