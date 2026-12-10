@@ -25,10 +25,14 @@ const counted = built({ "party: edit saves": [READ, SAVE, READ] });
 check("a journey's calls are counted per connector and operation", JSON.stringify(counted["party: edit saves"]) === JSON.stringify({ "onedriveforbusiness.GetFileContentByPath": 2, "onedriveforbusiness.UpdateFile": 1 }));
 check("the same operation on another connector is counted apart", built({ j: [["onedriveforbusiness", "UpdateFile"], ["sharepointonline", "UpdateFile"]] }).j["sharepointonline.UpdateFile"] === 1);
 
-// A poll's count follows how long the journey ran, not what the app does: it counts as called.
-const polled = built({ "boss: vote": [["microsoftforms", "GetFormResponseById"], ["microsoftforms", "GetFormResponseById"], ["microsoftforms", "GetFormResponseById"], READ] });
-check("an operation the app polls on a timer counts as called once, however often it was asked", polled["boss: vote"]["microsoftforms.GetFormResponseById"] === 1 && polled["boss: vote"]["onedriveforbusiness.GetFileContentByPath"] === 1);
-check("the poll's count never differs between runs", compareCounts(captured({ "boss: vote": [["microsoftforms", "GetFormResponseById"]] }), built({ "boss: vote": Array(40).fill(["microsoftforms", "GetFormResponseById"]) })).length === 0);
+// A poll's count follows how long the journey ran, not what the app does; a photo's follows how a page happens to mount.
+// Such an operation counts as called.
+const FORM = ["microsoftforms", "GetFormResponseById"], PHOTO = ["office365users", "UserPhoto_V2"];
+const once = built({ "boss: vote": [FORM, FORM, FORM, READ], "people: faces": [PHOTO, PHOTO, PHOTO, PHOTO, PHOTO, PHOTO] });
+check("an operation the app polls on a timer counts as called once, however often it was asked", once["boss: vote"]["microsoftforms.GetFormResponseById"] === 1 && once["boss: vote"]["onedriveforbusiness.GetFileContentByPath"] === 1);
+check("so does a photo, which loads as the page mounts", once["people: faces"]["office365users.UserPhoto_V2"] === 1);
+check("the poll's count never differs between runs", compareCounts(captured({ "boss: vote": [FORM] }), built({ "boss: vote": Array(40).fill(FORM) })).length === 0);
+check("an operation that counts once still differs when it is not called at all", compareCounts(captured({ "boss: vote": [FORM] }), built({ "boss: vote": [] })).length === 1);
 
 // Comparing.
 const baseline = captured({ "party: edit saves": [READ, SAVE, READ], "mail: sends": [MAIL] });

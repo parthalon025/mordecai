@@ -13,16 +13,18 @@ export const newCounts = () => ({});
 export const countJourney = (counts, journey) => (counts[journey] ??= {});
 
 /**
- * Operations the app repeats on a timer: how often one is asked follows how long a journey ran, not what the app does, so it
- * counts once ("called"). Boss Rooms reads a form's responses one by one, again at each check for new votes, for as long as a Session is open.
+ * Operations counted as called, not as how often. How often follows the clock, not what the app does: Boss Rooms reads a
+ * form's responses one by one, again at each check for new votes, for as long as a Session is open (28 to 81 calls across
+ * runs of one journey); a person's photo is asked for as the page mounts and, with no photo set, again as parts of the page
+ * mount in another order (4 or 6 calls). Their absence is still a difference.
  */
-export const TIMED = new Set(["microsoftforms.GetFormResponseById"]);
+export const ONCE = new Set(["microsoftforms.GetFormResponseById", "office365users.UserPhoto_V2"]);
 
 /** Counts one connector call in `journey`. */
 export function countCall(counts, journey, src, op) {
   const mine = countJourney(counts, journey);
   const key = `${src}.${op}`;
-  mine[key] = TIMED.has(key) ? 1 : (mine[key] ?? 0) + 1;
+  mine[key] = ONCE.has(key) ? 1 : (mine[key] ?? 0) + 1;
 }
 
 /**
