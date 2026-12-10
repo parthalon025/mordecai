@@ -1,12 +1,14 @@
 // The Microsoft 365 route's Outlook connector calls, as main makes them (#112, spec #94). Literal data only: each row names its
 // scenario and the exported function it drives, scripts what each connector operation answers (one list per operation: the nth call
 // takes the nth answer, the last repeats), and states the connector calls expected in order, [connector, operation, arguments], and
-// the outcome. Nothing here is built by a loop or a helper, so it cannot drift with the code it records. tests/gen/calendar-mail-calls.ts
-// runs it. The Calendar and mail move onto its Interface drives the same functions and passes this file unedited. People are invented.
+// the outcome. Nothing here is built by a loop or a helper, so it cannot drift with the code it records; the one exception is
+// PDF_OVER_3_MB, a literal repeated past 3 MB. tests/gen/calendar-mail-calls.ts runs it. The Calendar and mail move onto its
+// Interface drives the same functions and passes this file unedited. People are invented.
 //
 // Order matters. The calendar-id cache lives in the Module for the whole run, so the rows run top to bottom: the lookup rows come
 // first, while the cache is empty, the first lookup that finds a calendar fills it, and every row after it finds the id kept.
-// A row that adds a lookup scenario goes above "finding the calendar id", one that needs the id kept goes below it.
+// A row that adds a lookup scenario goes above "finding the calendar id", one that needs the id kept goes below it. A second way of
+// finding the id can only be recorded with the cache empty again: a row marked freshProcess runs in a process of its own.
 
 export const CALENDAR_MAIL_FUNCTIONS = ["primaryCalendarId", "createCheckIn", "fetchCalendarWindow", "sendEmail"] as const;
 export type CalendarMailFunction = (typeof CALENDAR_MAIL_FUNCTIONS)[number];
@@ -15,6 +17,9 @@ export const PURE_EXPORTS = [
   "matchDuels", "cadencePhrase",
   "parseRecipients", "escapeHtml", "blobToBase64", "personEmailHtml", "teamEmailHtml", "inviteEmailHtml", "pairEmailHtml", "all34EmailHtml", "prepEmailHtml", "noteEmailHtml", "sheetEmailHtml",
 ] as const;
+
+/** A PDF's base64 text of 3,150,000 bytes, past the 3 MB that the On this computer route refuses to attach; Microsoft 365 sends it. */
+const PDF_OVER_3_MB = "JVBERi0xLjQK".repeat(350_000);
 
 export interface CalendarMailCallRow {
   scenario: string;
@@ -28,6 +33,8 @@ export interface CalendarMailCallRow {
   calls: readonly (readonly [string, string, readonly unknown[]])[];
   /** What the function returns, throws (the value thrown), or throws as an Error (its message). */
   ends: { returns: unknown } | { throws: unknown } | { throwsError: string };
+  /** Runs in a new process, where the calendar-id cache starts empty (calendar-mail-calls runs these rows in a second run of itself). */
+  freshProcess?: true;
 }
 
 export const CALENDAR_MAIL_CALLS: readonly CalendarMailCallRow[] = [
@@ -57,6 +64,17 @@ export const CALENDAR_MAIL_CALLS: readonly CalendarMailCallRow[] = [
     },
     calls: [["Office365OutlookService", "CalendarGetTables", []]],
     ends: { returns: "id-main" },
+  },
+  {
+    scenario: "finding the calendar id: with no table named Calendar, the first table's name is the id",
+    drives: "primaryCalendarId",
+    freshProcess: true,
+    input: [],
+    answers: {
+      "Office365OutlookService.CalendarGetTables": [{ success: true, data: { value: [{ DisplayName: "Birthdays", Name: "id-birthdays" }, { DisplayName: "Work", Name: "id-work" }] } }],
+    },
+    calls: [["Office365OutlookService", "CalendarGetTables", []]],
+    ends: { returns: "id-birthdays" },
   },
   {
     scenario: "finding the calendar id: once found it is reused, and the connector is not asked again",
@@ -293,6 +311,20 @@ export const CALENDAR_MAIL_CALLS: readonly CalendarMailCallRow[] = [
     answers: { "Office365OutlookService.SendEmailV2": [{ success: true }] },
     calls: [
       ["Office365OutlookService", "SendEmailV2", [{ To: "ada@example.com", Cc: undefined, Subject: "A note", Body: "<p>Hello Ada</p>", Importance: "Normal", Attachments: undefined }]],
+    ],
+    ends: { returns: undefined },
+  },
+  {
+    scenario: "sending an email: a PDF over 3 MB is sent as it is (Microsoft 365 has no cap)",
+    drives: "sendEmail",
+    input: [{ to: ["ada@example.com"], cc: [], subject: "Your strengths summary", html: "<p>Hello Ada</p>", attachment: { name: "ada-strengths.pdf", base64: PDF_OVER_3_MB } }],
+    answers: { "Office365OutlookService.SendEmailV2": [{ success: true }] },
+    calls: [
+      [
+        "Office365OutlookService",
+        "SendEmailV2",
+        [{ To: "ada@example.com", Cc: undefined, Subject: "Your strengths summary", Body: "<p>Hello Ada</p>", Importance: "Normal", Attachments: [{ Name: "ada-strengths.pdf", ContentBytes: PDF_OVER_3_MB }] }],
+      ],
     ],
     ends: { returns: undefined },
   },

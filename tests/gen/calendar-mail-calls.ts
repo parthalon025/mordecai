@@ -4,8 +4,10 @@
 // The rows are literal data in ./lib/fixtures/calendar-mail-calls.ts: the scripted answers, the connector calls expected in order
 // (connector, operation, arguments) and the outcome. This suite only runs them (runCallRows, ./lib/connectors), in the order they are written: the calendar-id
 // cache lives in the Module for the whole run (and each suite is its own process), so the rows before the first successful lookup
-// see it empty and every row after it sees the id kept. The Calendar and mail move drives the same functions and must pass the
-// same fixture, unedited.
+// see it empty and every row after it sees the id kept. The rows marked freshProcess need it empty again, so this suite runs a second
+// time in a new process (CALENDAR_MAIL_FRESH) for only those rows, and their failures count here. The Calendar and mail move drives
+// the same functions and must pass the same fixture, unedited.
+import { spawnSync } from "node:child_process";
 import * as calendar from "@/lib/calendar";
 import * as duels from "@/lib/duels";
 import * as email from "@/lib/email";
@@ -29,7 +31,18 @@ function drive(row: CalendarMailCallRow): Promise<unknown> {
   }
 }
 
-await runCallRows(CALENDAR_MAIL_CALLS, drive, ok);
+const FRESH = process.env.CALENDAR_MAIL_FRESH === "1";
+await runCallRows(CALENDAR_MAIL_CALLS.filter((row) => !!row.freshProcess === FRESH), drive, ok);
+if (FRESH) {
+  console.log(`calendar-mail-calls, in a fresh process: ${CALENDAR_MAIL_CALLS.filter((row) => row.freshProcess).length} rows; checks: ${checks}; failures: ${fails}`);
+  process.exit(fails ? 1 : 0);
+}
+{
+  const fresh = spawnSync(process.execPath, [process.argv[1]!], { env: { ...process.env, CALENDAR_MAIL_FRESH: "1" }, encoding: "utf8" });
+  process.stdout.write(fresh.stdout ?? "");
+  process.stderr.write(fresh.stderr ?? "");
+  ok(fresh.status === 0, `the rows marked freshProcess pass in a process of their own (exit ${fresh.status})`);
+}
 
 // A deleted row would shrink what the Calendar and mail move must keep: every function keeps at least one row, and a function
 // added to one of the three Modules without a row (or a name in PURE_EXPORTS) fails.
