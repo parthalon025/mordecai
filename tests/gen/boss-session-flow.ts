@@ -228,6 +228,9 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
   const t1 = sessionFlow(c1, input({ approaches: none }));
   ok(t1.actions.tie?.line === T.noAnswers && t1.actions.tie.options.join("") === "ABCD", "counteraction point: the no-answers line and all four options");
   ok(t1.chosen === null && t1.actions.playTurn2 === null && t1.actions.merge?.disabled === true, "counteraction point, no choice: no Turn 2, the Merge waits");
+  // Choosing there records the option on that move (counter-1), as the Manager's decision with an all-zero split.
+  const counterPick = t1.actions.tie!.pick("B").moves.find((m) => m.id === "counter-1");
+  ok(counterPick?.chosen === "B" && counterPick.tieBreak === true && JSON.stringify(counterPick.split) === JSON.stringify({ A: 0, B: 0, C: 0, D: 0 }), `counteraction point: choosing with no answers records the option, tieBreak and an all-zero split on that move (${JSON.stringify(counterPick)})`);
   // Option B after R2 goes to Turn 2: Play turn 2 and the early Merge.
   const toTurn2 = sessionFlow(t1.actions.tie!.pick("B"), input({ approaches: none }));
   ok(toTurn2.chosen === "B" && toTurn2.actions.playTurn2?.disabled === false && toTurn2.actions.merge?.label === T.earlyEnd && toTurn2.actions.merge.disabled === false, "a choice that goes to Turn 2 offers Play turn 2 and the early Merge");
@@ -244,7 +247,7 @@ for (const [kind, base] of [["single", single], ["legacy", legacy], ["tree", tre
   // The Merge is no decision point: a revealed Merge move with no answers offers no pick and still closes.
   const merged = { ...at(t2chosen.actions.merge!.next(), "revealed"), currentMove: "merge" };
   const mf = sessionFlow(merged, input({ approaches: none }));
-  ok(mf.actions.tie?.line === "" && mf.chosen === null && mf.actions.closeSession, "a revealed Merge with no answers: no pick line, and it closes");
+  ok(mf.actions.tie?.line === "" && mf.actions.tie.options.length === 0 && mf.chosen === null && mf.actions.closeSession, `a revealed Merge with no answers: no pick line, no options, and it closes (${mf.actions.tie?.options})`);
 }
 
 /* ---------- v1.5.0 plan Raids with no answers: each step waits for the Manager's choice ---------- */

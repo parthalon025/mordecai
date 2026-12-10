@@ -88,6 +88,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const one = picks(other);
   check("<spec>@<skin id> picks only that run, whole", one.status === 0 && [...one.runs.keys()].join() === other && one.runs.get(other).whole);
   check("spec names are matched in any case, spaces trimmed", same([...picks(" Boss-Raid ").runs.keys()].sort(), [...want].sort()));
+  // The start Skin's run is named by the spec alone, as --changed prints it, so "<spec>@<start Skin id>" names no run.
+  const startAt = `boss-raid@${START_SKIN.id}`;
+  const none = picks(startAt);
+  check(`"${startAt}" names no run: it fails before anything runs and names itself`, none.status !== 0 && none.runs.size === 0 && none.out.includes(`"${startAt}"`));
 }
 {
   const mixed = picks("agent|Built-in agent");
@@ -111,26 +115,29 @@ for (const term of ["|agent", "agent|", "agent| |party"]) {
   check(`"${term}" fails before anything runs and says it has a blank part`, status !== 0 && runs.size === 0 && out.includes("blank part"));
 }
 
-// A run knows its steps before it starts (createRun's pick, by the names learnStepNames learns). No step here needs a browser.
+// A run knows its steps before it starts (createRun's pick, by the names learnStepNames learns), and closing it adds a failed check
+// to its results for each picked step it never came to. No step here needs a browser.
 {
   const { createRun, learnStepNames } = await import("./harness.mjs");
   const ran = [];
   const spec = async ({ step }) => { for (const n of ["one", "two", "three"]) await step(n, async () => { ran.push(n); }); };
+  // A run's results once it is closed, as the runner closes every run: "ok" or "failed", and the step.
+  const closed = async (run) => { await run.closeAll(); return run.results.map((r) => `${r.ok ? "ok" : "failed"}: ${r.test}`); };
   const names = await learnStepNames(spec);
   check("step names are learned without running a step", same(names, ["one", "two", "three"]) && ran.length === 0);
   const picked = createRun(null, "walk", ["one", "two"]);
   await spec(picked.api);
-  check("a run with a pick runs those steps, in order, and no other", same(ran, ["one", "two"]) && picked.unreached().length === 0);
+  check("a run with a pick runs those steps, in order, and no other", same(ran, ["one", "two"]) && same(await closed(picked), []));
   ran.length = 0;
   const whole = createRun(null, "walk");
   await spec(whole.api);
-  check("a run with no pick runs every step, as the README pictures script's run does", same(ran, ["one", "two", "three"]) && whole.unreached().length === 0);
+  check("a run with no pick runs every step, as the README pictures script's run does", same(ran, ["one", "two", "three"]) && same(await closed(whole), []));
   // A step whose name comes from what an earlier step did is named one way while learning and another while running.
   let calls = 0;
   const drifting = async ({ step }) => { await step(`call ${++calls}`, async () => {}); };
   const drifted = createRun(null, "walk", await learnStepNames(drifting));
   await drifting(drifted.api);
-  check("a picked step the run never reaches is reported, not passed over", same(drifted.unreached(), ["call 1"]));
+  check("a picked step the run never reaches is a failed check in the run's results once it closes", same(await closed(drifted), ["failed: call 1"]));
   // A run on any but the start Skin names each step "<step> (<Skin name>)", while learning and while running alike.
   const other = SKINS.find((s) => s.id !== START_SKIN.id);
   const onOther = await learnStepNames(spec, other.id);
@@ -138,7 +145,7 @@ for (const term of ["|agent", "agent|", "agent| |party"]) {
   ran.length = 0;
   const skinRun = createRun(null, "walk", onOther.slice(0, 2), other.id);
   await spec(skinRun.api);
-  check("a run on another Skin runs the steps picked by those names", same(ran, ["one", "two"]) && skinRun.unreached().length === 0);
+  check("a run on another Skin runs the steps picked by those names", same(ran, ["one", "two"]) && same(await closed(skinRun), []));
   // A run picks its steps by name, so a spec that names two steps alike can't be picked from: a step after the match would run.
   const twice = async ({ step }) => { for (const n of ["Open the page", "Save", "Open the page", "Delete"]) await step(n, async () => {}); };
   const refused = await learnStepNames(twice).then(() => "", (e) => e.message);

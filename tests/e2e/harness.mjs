@@ -672,10 +672,10 @@ export async function learnStepNames(steps, skin = START_SKIN.id) {
 /**
  * One spec's run: its own results, console errors and browser contexts, so specs can run in parallel. Returns what
  * a spec's `steps()` receives as `api`. `pick` lists the steps to run, by the names `learnStepNames` gives (a run knows
- * them before it starts, so a step's setup can run with it); every other step is left out, and `unreached()` lists
- * the picked steps the run never came to. With no `pick`, every step runs. `skin` is the id of the Skin the app
- * starts on (the registry's start Skin, or another seeded in the settings file): a spec that exports `skins` runs
- * once per Skin.
+ * them before it starts, so a step's setup can run with it); every other step is left out, and `closeAll()` adds a failed
+ * check to `results` for each picked step the run never came to, so a pick that went wrong fails. With no `pick`, every
+ * step runs. `skin` is the id of the Skin the app starts on (the registry's start Skin, or another seeded in the
+ * settings file): a spec that exports `skins` runs once per Skin.
  */
 export function createRun(h, spec, pick = null, skin = START_SKIN.id) {
   const picked = pick && new Set(pick), reached = new Set();
@@ -775,9 +775,12 @@ export function createRun(h, spec, pick = null, skin = START_SKIN.id) {
       console.log(`✗ [${spec}] ${name}: ${String(e.message || e).split("\n").slice(0, 12).join(" | ").slice(0, 1500)}`);
     }
   }
-  const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
+  const closeAll = async () => {
+    // A picked step the run never came to fails: nothing tested is not a pass.
+    for (const name of pick ?? []) if (!reached.has(name)) results.push({ test: name, ok: false, what: "picked, but the run never reached it" });
+    for (const c of contexts) await c.close().catch(() => {});
+  };
   // errorsIn(step): the console errors the browser logged while that step ran, without the step-name prefix.
   const errorsIn = (name) => consoleErrors.filter((e) => e.startsWith(`[${name}] `)).map((e) => e.slice(name.length + 3));
-  const unreached = () => (pick ? pick.filter((name) => !reached.has(name)) : []);
-  return { results, consoleErrors, closeAll, unreached, api: { ...runValues(skin), step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn } };
+  return { results, consoleErrors, closeAll, api: { ...runValues(skin), step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn } };
 }

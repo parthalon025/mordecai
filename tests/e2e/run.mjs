@@ -132,8 +132,6 @@ async function worker() {
     const run = createRun(h, s.name, plan.get(s.name) ?? null, s.skin);
     const t = Date.now();
     try { await s.steps(run.api); } catch (e) { run.results.push({ test: s.name, ok: false, what: `spec threw: ${String(e.message || e).split("\n")[0]}` }); }
-    // A picked step the run never came to fails: nothing tested is not a pass.
-    for (const name of run.unreached()) run.results.push({ test: name, ok: false, what: "picked, but the run never reached it" });
     await run.closeAll();
     took[s.name] = Date.now() - t;
     results.push(...run.results.map((r) => ({ spec: s.name, ...r })));
