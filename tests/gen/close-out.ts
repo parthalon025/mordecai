@@ -9,9 +9,10 @@ import { NOTES_PATH, fetchNotes } from "@/lib/manager-notes";
 import { fetchInsights, saveInsights } from "@/lib/insights-store";
 import { GUILDS_PATH, createGuild, fetchGuilds } from "@/lib/guilds";
 import { emptyPlan, fetchPlans, savePlan } from "@/lib/development";
-import { SESSIONS_PATH, fetchSessions } from "@/lib/boss-store";
+import { SESSIONS_PATH, fetchSessions, saveSession } from "@/lib/boss-store";
 import { reveal, roomLoadouts, totalsRow } from "@/lib/boss-engine";
-import { recount } from "@/lib/boss-vote-reader";
+import { readVotes, recount } from "@/lib/boss-vote-reader";
+import { voteSource, type VoteConnectors } from "@/lib/vote-source";
 import type { CountedLoadout, RawResponse, Session } from "@/lib/boss-types";
 import { LOOT_PATH } from "@/lib/loot";
 import { partyRead, scrubNames } from "@/lib/party-read";
@@ -195,6 +196,92 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   const third = await runRemoval(OLA);
   ok(third.done && third.results.length === 0 && third.plan.files.length === 0, `${file} fails: a third Remove has nothing to do`);
 }
+/* ---------- Loot boxes that name the leaver in their words, under any field name (#148, ADR 0013) ---------- */
+{
+  const d = await seed();
+  // Gestalt's words arrive under several field names; a Boss Room box carries its words in a payload. Each box below names Ola in one place only.
+  const boxes = [
+    { id: "w-detail", kind: "insight", detail: "Ola Nord stepped up on the kickoff" },
+    { id: "w-headline", kind: "insight", text: "A good week", headline: "Ola Nord led the demo" },
+    { id: "w-first", kind: "tactic", title: "Pair for the demo", text: "Ola asked for a pairing" },
+    { id: "w-boss", kind: "room-draft", room: "r1", title: "A room", payload: { happening: "Ola Nord leaves mid-launch", approaches: [{ text: "Ask", domain: "Executing" }] } },
+    { id: "w-about", kind: "insight", about: ["OLA  nord"], text: "A good week" },
+    { id: "w-deep", kind: "insight", text: "Fine", extra: { notes: ["nothing", { who: "ola nord" }] } },
+    { id: "k-party", kind: "insight", text: "Everyone shipped on time", about: [] },
+    { id: "k-jose", kind: "insight", text: "José García coached well", about: ["José García"] },
+    { id: "k-ama", kind: "insight", detail: "Ama asked twice; Ama Mensah decides", headline: "Ama's call" },
+    { id: "k-word", kind: "insight", text: "Nola Nordic and Olaf, a hold-over", title: "Words that only contain a name" },
+    { id: "k-boss", kind: "room-draft", room: "r2", title: "Another room", payload: { happening: "A customer escalates", approaches: [{ text: "Ask", domain: "Executing" }] } },
+  ];
+  const ids = (text: string) => JSON.parse(text).boxes.map((b: { id: string }) => b.id).join();
+  const file = { schemaVersion: 1, note: "kept as written", boxes };
+  d.files.set(LOOT_PATH, JSON.stringify(file));
+  const plan = await planRemoval(OLA);
+  ok(plan.counts.lootBoxes === 6, `Remove counts a box that names them only in detail, headline, a Boss Room payload, a first name, about or deep inside: ${plan.counts.lootBoxes}`);
+  ok(plan.files.includes("loot"), `the loot file has something to change: ${plan.files}`);
+  const run = await runRemoval(OLA);
+  ok(run.done && run.results.find((r) => r.file === "loot")?.counts.lootBoxes === 6, `the removal takes the six it counted: ${JSON.stringify(run.results)}`);
+  const after = d.files.get(LOOT_PATH)!;
+  ok(ids(after) === "k-party,k-jose,k-ama,k-word,k-boss", `a box naming no leaver stays: ${ids(after)}`);
+  ok(JSON.stringify(JSON.parse(after)) === JSON.stringify({ ...file, boxes: boxes.filter((b) => b.id.startsWith("k-")) }), "every other field and box of the file is kept as written");
+  ok((await planRemoval(OLA)).counts.lootBoxes === 0, "counting again finds nothing");
+}
+{
+  // The same words under another list key, one Gestalt has used: counted and removed, the rest of the file as written.
+  const d = await seed();
+  d.files.set(LOOT_PATH, JSON.stringify({ suggestions: [{ id: "a", detail: "Ola Nord shone" }, { id: "b", text: "Everyone shone" }], version: 2 }));
+  ok((await planRemoval(OLA)).counts.lootBoxes === 1, "a box naming them in its words is counted under another list key");
+  await runRemoval(OLA);
+  ok(d.files.get(LOOT_PATH) !== undefined && JSON.stringify(JSON.parse(d.files.get(LOOT_PATH)!)) === JSON.stringify({ suggestions: [{ id: "b", text: "Everyone shone" }], version: 2 }), `and removed, the rest as written: ${d.files.get(LOOT_PATH)}`);
+}
+{
+  // A Crawler who stays and shares a first name with the leaver keeps their boxes; the leaver's full name still goes (the Session rule).
+  const d = await seed();
+  await partyWrites.upsertProfile({ name: "Ola Berg", themes, dominant: [], consentDate: "2026-10-01" });
+  d.files.set(LOOT_PATH, JSON.stringify({ boxes: [{ id: "a", text: "Ola asked for help" }, { id: "b", text: "Ola Berg and Ola Nord paired" }, { id: "c", text: "Ola Berg ran the demo" }] }));
+  const run = await runRemoval(OLA);
+  ok(run.done && JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "a,c", `a first name a Crawler who stays also has is not enough; the full name is: ${d.files.get(LOOT_PATH)}`);
+}
+{
+  // A leaver whose first name is a theme name ("Harmony") does not take boxes that only list that theme: themes, ids, kinds and dates hold no names.
+  const d = await seed();
+  d.files.set(LOOT_PATH, JSON.stringify({ boxes: [
+    { id: "Harmony", kind: "synergy", created: "2026-10-01", about: ["Ama Mensah"], themes: ["Harmony", "Includer"], rarity: "Harmony", text: "Pair them on onboarding" },
+    { id: "g", kind: "insight", text: "Harmony Ross ran the demo" },
+  ] }));
+  const who = { names: ["Harmony Ross"] };
+  ok((await planRemoval(who)).counts.lootBoxes === 1, `a box that only lists the theme is not counted: ${(await planRemoval(who)).counts.lootBoxes}`);
+  await runRemoval(who);
+  ok(JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "Harmony", "the box that lists the theme stays; the one whose text names them goes");
+}
+{
+  // A failed write to Gestalt's file is named, and a second Remove finishes it.
+  const d = await seed();
+  d.files.set(LOOT_PATH, JSON.stringify({ boxes: [{ id: "a", headline: "Ola Nord" }, { id: "b", text: "Everyone" }] }));
+  await refuseWrites(d, LOOT_PATH);
+  const q = quiet();
+  const run = await runRemoval(OLA);
+  q.restore();
+  ok(!run.done && run.results.filter((r) => !r.ok && !r.held).map((r) => r.file).join() === "loot", `the loot file is named: ${JSON.stringify(run.results)}`);
+  setDriveAdapter(d);
+  ok((await runRemoval(OLA)).done && JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "b", "a second run finishes it");
+}
+{
+  // Clear leftovers runs the same remover for each stray name it gathers; free text never adds a stray name.
+  const d = await seed();
+  d.files.set(LOOT_PATH, JSON.stringify({ boxes: [
+    { id: "s1", about: ["Pat Quill"], text: "About a leaver" },
+    { id: "s2", detail: "Pat Quill left; Pat Quill's work stays", about: [] },
+    { id: "s3", detail: "Nova Reed wrote this", about: [] },
+    { id: "s4", text: "Everyone" },
+  ] }));
+  const plan = await planLeftovers();
+  ok(plan.who.names.join() === "Pat Quill", `only the about names are stray: ${plan.who.names}`);
+  ok(plan.counts.lootBoxes === 2, `both boxes that name the stray name, in about or in words, are counted: ${plan.counts.lootBoxes}`);
+  await runLeftovers();
+  ok(JSON.parse(d.files.get(LOOT_PATH)!).boxes.map((b: { id: string }) => b.id).join() === "s3,s4", "and cleared; a name found only in free text is no stray name");
+}
+
 {
   // A file that can't be read: nothing is deleted, and the run says so by throwing before any write.
   const d = await seed();
@@ -296,7 +383,9 @@ for (const file of Object.keys(PATHS) as FileId[]) {
       outcomes: [{ id: "o9", name: "José García", role: "lead", result: "well", date: "2026-11-01", note: "Ola helped José" }],
     } as unknown as Session;
     const other = { ...bossSession(), id: "s9", room: { ...room, title: "Retro after Ola's handover", pressures: ["time"] }, group: { key: "", name: "Party", members: ["José García"] }, loadouts: [], held: [], debrief: [], whyText: {}, reasons: {} } as unknown as Session;
-    const quiet3 = { ...bossSession(), id: "s8", room: { ...room, title: "Nobody named", pressures: ["time"] }, group: { key: "", name: "Party", members: ["José García"] }, loadouts: [], held: [], debrief: [], whyText: {}, reasons: {} } as unknown as Session;
+    // José's saved why line names nobody who leaves: the Session isn't counted, and it is written exactly as it was, why lines included.
+    const quiet3 = { ...bossSession(), id: "s8", room: { ...room, title: "Nobody named", pressures: ["time"] }, group: { key: "", name: "Party", members: ["José García"] }, loadouts: [], held: [], debrief: [],
+      whyText: { "7": "Ask  José first; Olafsson has the numbers" }, reasons: { "7": { tags: ["people"], matches: true } } } as unknown as Session;
     const d4 = createMemoryDrive();
     setDriveAdapter(d4);
     d4.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [written, other, quiet3] }));
@@ -313,7 +402,7 @@ for (const file of Object.keys(PATHS) as FileId[]) {
     ok(s1!.moves[0]!.injects.join("|") === "[person] calls again|The client calls" && s1!.review.planned === "[person] leads the call" && s1!.review.happened === "José led" && s1!.outcomes[0]!.note === "[person] helped José", "injects, the review and a result's note");
     ok(s1!.group.name === "[person]'s Guild" && s1!.tree!.room.title === "[person]'s escalation" && s1!.tree!.reactions[0]!.normal === "[person] writes back." && s1!.tree!.merge.text === "[person] signs off.", "the Guild name and the Raid tree it played");
     ok(s1!.tree!.approaches[0]!.goesTo === "R1" && s1!.tree!.counteractions[0]!.goesTo === "MERGE" && s1!.room.category === "customer-escalation" && s1!.tree!.reactions[0]!.source === "Email", "ids, links and set values are untouched");
-    ok(JSON.stringify((await fetchSessions()).find((s) => s.id === "s8")) === quietBefore, "a Session that never names them is written as it was");
+    ok(JSON.stringify((await fetchSessions()).find((s) => s.id === "s8")) === quietBefore, "a Session that never names them, why lines included, is written as it was");
     ok((await planRemoval(leaver)).files.length === 0, "nothing left to remove");
     const read = partyRead(s1!, { sessions: [s1!], anchorRoom: "", today: "2026-11-02", ...scrubNames({ roster: ["José García", "Ama Mensah"], members: s1!.group.members, group: s1!.group }) });
     ok(!!read.packet && !/\bola\b/i.test(JSON.stringify(read.packet)), `the Party read after Remove names no one: ${read.problem || read.packet?.raid.title}`);
@@ -328,7 +417,10 @@ for (const file of Object.keys(PATHS) as FileId[]) {
     d5.files.set(ROSTER_PATH, JSON.stringify({ people: [entry("Avery Brooks"), { name: "Avery Chen", sharedWithConsent: "2026-11-01", note: "themes pending" }, entry("Mika Jordan"), entry("Jordan Lee")], pairingHistory: [] }));
     const shared = {
       ...bossSession(), id: "s5", room: { ...room, title: "Avery Brooks hands over to Avery Chen", pressures: ["time"] }, group: { key: "", name: "Party", members: ["Avery Chen", "Mika Jordan"] },
-      moves: [{ id: "main", turn: 1, type: "action", chosen: null, tieBreak: false, injects: ["Avery asks for the numbers", "Jordan asks Mika Jordan"] }], loadouts: [], held: [], debrief: [], whyText: {}, reasons: {},
+      moves: [{ id: "main", turn: 1, type: "action", chosen: null, tieBreak: false, injects: ["Avery asks for the numbers", "Jordan asks Mika Jordan"] }], held: [], debrief: [],
+      loadouts: [vote("w1", "mika@contoso.com", 0, "3"), vote("w2", "mika@contoso.com", 0, "4"), vote("w1", "chen@contoso.com", 1, "5")],
+      // Why lines Mika and Avery Chen wrote: the same rule as the Manager's text (ADR 0018).
+      whyText: { "3": "Avery asked twice about risk", "4": "Ask Avery Chen", "5": "Ask Avery Brooks" }, reasons: { "3": { tags: ["risk"], matches: true }, "4": { tags: ["untagged"], matches: null }, "5": { tags: ["untagged"], matches: null } },
     } as unknown as Session;
     d5.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [shared] }));
     const avery = { names: ["Avery Brooks"], mails: [] };
@@ -337,10 +429,65 @@ for (const file of Object.keys(PATHS) as FileId[]) {
     let s5 = (await fetchSessions())[0]!;
     ok(s5.room.title === "[person] hands over to Avery Chen", `removing Avery Brooks leaves Avery Chen's name in Session text: ${s5.room.title}`);
     ok(s5.moves[0]!.injects[0] === "Avery asks for the numbers", `"Avery" alone stays: Avery Chen, still on the roster without themes, has that first name: ${s5.moves[0]!.injects[0]}`);
+    ok(JSON.stringify(s5.whyText) === JSON.stringify({ "3": "Avery asked twice about risk", "4": "Ask Avery Chen", "5": "Ask [person]" }), `in saved why lines too, "Avery" alone and Avery Chen stay, Avery Brooks goes: ${JSON.stringify(s5.whyText)}`);
     const jordan = { names: ["Jordan Lee"], mails: [] };
     await runRemoval(jordan);
     s5 = (await fetchSessions())[0]!;
     ok(s5.moves[0]!.injects[1] === "[person] asks Mika Jordan", `removing Jordan Lee scrubs "Jordan" alone and leaves Mika Jordan whole: ${s5.moves[0]!.injects[1]}`);
+  }
+
+  {
+    // Why lines other Crawlers wrote (ADR 0018): a saved line that names the leaver keeps its words, with their name replaced by "[person]"
+    // by the rule Remove uses for the Manager's text. The leaver's own lines go (ADR 0013); every other line, every reason tag and the totals
+    // stay as they were. No one who stays is named Avery, so "Avery" alone goes too.
+    const AVERY = "avery@contoso.com", SAM = "sam@contoso.com", PRIYA = "priya@contoso.com";
+    const d6 = createMemoryDrive();
+    setDriveAdapter(d6);
+    const entry = (name: string) => ({ name, themes: ["Achiever", "Focus", "Discipline", "Responsibility", "Learner"], dominantDomains: ["Executing"], sharedWithConsent: "2026-09-01" });
+    d6.files.set(ROSTER_PATH, JSON.stringify({ people: ["Avery Brooks", "Sam Ito", "Priya Nair"].map(entry), pairingHistory: [] }));
+    const UNTOUCHED = "Ça dépend 🙂 — the  customer first, Averyville style";
+    const tags = { tags: ["people"], matches: true }, data = { tags: ["evidence"], matches: null }, fast = { tags: ["customer", "speed"], matches: false };
+    const votedIn = (id: string, whyText: Record<string, string>): Session => ({
+      ...bossSession(), id, group: { key: "", name: "Party", members: ["Avery Brooks", "Sam Ito", "Priya Nair"] }, held: [], debrief: [],
+      // Each vote inside its window, so a recount from the Form puts it back where it was.
+      loadouts: [vote("w1", AVERY, 0, "1"), vote("w2", AVERY, 1, "2"), vote("w1", SAM, 1, "3"), vote("w2", SAM, 1, "4"), vote("w1", PRIYA, 2, "5"), vote("w2", PRIYA, 2, "6")].map((l) => (l.window === "w2" ? { ...l, submitted: "2026-10-27T10:11:00Z" } : l)),
+      whyText, reasons: { "1": tags, "2": data, "3": tags, "4": data, "5": fast, "6": fast },
+    } as unknown as Session);
+    // s1: Avery voted; Sam's lines name her, Priya's doesn't. s2: she never voted and isn't listed; three lines name her, counted once.
+    // s3: only her own line names her: it goes with her votes, and the Session's text doesn't count.
+    const s1 = votedIn("s1", { "1": "Ask me, Avery Brooks", "3": "Ask Avery Brooks, she knows", "4": "Avery asked twice about risk", "5": UNTOUCHED });
+    const s2 = { ...votedIn("s2", { "3": "Ask Avery Brooks, she knows", "4": "Avery asked twice about risk", "5": "AVERY BROOKS has the data" }), group: { key: "", name: "Party", members: ["Sam Ito", "Priya Nair"] }, loadouts: votedIn("s2", {}).loadouts.filter((l) => l.voter !== AVERY) } as Session;
+    const s3 = votedIn("s3", { "1": "Avery Brooks here: data first", "3": UNTOUCHED });
+    d6.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [s1, s2, s3] }));
+    const avery = { names: ["Avery Brooks"], mails: [AVERY] };
+    const plan = await planRemoval(avery);
+    ok(plan.counts.texts === 2 && plan.counts.votes === 4 && plan.counts.groupPlaces === 2, `the Sessions whose saved lines from others name her are counted once each: ${JSON.stringify(plan.counts)}`);
+    ok(removalLines(plan).includes("Their name in the text of 2 Boss Room sessions (the sessions stay)"), `in the line Remove already has: ${JSON.stringify(removalLines(plan))}`);
+    const before = await fetchSessions();
+    ok((await runRemoval(avery)).done, "Avery Brooks is removed");
+    const after = await fetchSessions();
+    const [a1, a2, a3] = after;
+    ok(a1!.whyText?.["3"] === "Ask [person], she knows" && a1!.whyText?.["4"] === "[person] asked twice about risk", `a staying Crawler's lines read with "[person]" in her place: ${JSON.stringify(a1!.whyText)}`);
+    ok(a1!.whyText?.["5"] === UNTOUCHED && a3!.whyText?.["3"] === UNTOUCHED, "a line that doesn't name her is unchanged, character for character");
+    ok(!a1!.whyText?.["1"] && !a3!.whyText?.["1"], "her own lines go");
+    ok(a2!.whyText?.["3"] === "Ask [person], she knows" && a2!.whyText?.["4"] === "[person] asked twice about risk" && a2!.whyText?.["5"] === "[person] has the data", `a Session she never joined is rewritten too: ${JSON.stringify(a2!.whyText)}`);
+    ok(after.every((s, i) => JSON.stringify(s.reasons) === JSON.stringify(before[i]!.reasons)), "every reason tag and matches value is unchanged");
+    ok(after.every((s, i) => totalsOf(s) === totalsOf(before[i]!)), "the totals are unchanged");
+    ok(!/avery/i.test(d6.files.get(SESSIONS_PATH)!.replace(/Averyville/g, "")), "nothing in the file names her, nor holds her address");
+    ok((await planRemoval(avery)).files.length === 0, "counting again finds nothing to remove");
+
+    // The Form still holds the original answers. A later read of the closed Session recounts its votes and captures why lines again from
+    // them; the saved lines stay rewritten, because a line whose reason tags are saved is never saved again.
+    // The real Forms reader on a fake of the connector calls: each response number answers with its original record.
+    const original = new Map(s1.loadouts.map((l) => [l.ref, { responder: l.voter, submitDate: l.submitted, q1: l.picks[0], q2: l.picks[1], q3: l.picks[2], qw: s1.whyText?.[l.ref] ?? "" }]));
+    const port: VoteConnectors = { formsResponse: async (_f, n) => original.get(String(n)) ?? null, excelRows: async () => [], listItems: async () => [], deleteListItems: async () => 0 };
+    const form = voteSource({ kind: "forms", formId: "f1", link: "", title: "", map: { first: "q1", second: "q2", third: "q3", why: "qw", want: "", most: "", least: "" }, calibratedRef: 0, sequential: "yes" }, port)!;
+    const read = await readVotes({ session: a1!, fresh: (id) => after.find((s) => s.id === id), source: form, group: { ready: true, members: [SAM, PRIYA], manager: "boss@contoso.com" } });
+    ok(!!read.changed, "the read recounts the closed Session from the Form");
+    if (read.changed) await saveSession(read.changed);
+    const back = (await fetchSessions())[0]!;
+    ok(JSON.stringify((read.changed ?? a1)!.whyText) === JSON.stringify(a1!.whyText) && JSON.stringify(back.whyText) === JSON.stringify(a1!.whyText), `read again from the original answers, the lines stay rewritten: ${JSON.stringify(read.changed?.whyText)}`);
+    ok(totalsOf(back) === totalsOf(before[0]!) && !JSON.stringify(back).includes(AVERY), "the recount keeps the totals, and her votes anonymous");
   }
 
   ({ d, who } = await start(["Ola Nord", "Ama Mensah"]));
@@ -516,6 +663,27 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   ok(after.files.length === 0 && Object.values(after.counts).every((n) => n === 0), "nothing left to clear afterwards");
   const again = await runLeftovers();
   ok(again.done && again.results.length === 0, "running it again does nothing");
+}
+{
+  // Why lines other Crawlers wrote (ADR 0018): a former Crawler Clear leftovers already finds (off the roster, still named on a Quest) is
+  // replaced with "[person]" in a staying Crawler's saved line, counted in the same line as Remove's. A line naming only people on the roster
+  // is untouched, and an empty roster still clears nothing.
+  const d = await seed();
+  const roster = JSON.parse(d.files.get(ROSTER_PATH)!);
+  const file = JSON.parse(d.files.get(SESSIONS_PATH)!);
+  const reasons = { "1": { tags: ["people"], matches: true }, "2": { tags: ["customer"], matches: null } };
+  file.sessions.push({ id: "s3", room, group: { key: "", name: "Party", members: ["José García", "Ama Mensah"] }, decisions: [], outcomes: [], loadouts: [], held: [], whyText: { "1": "Ask ola  NORD first", "2": "José García knows the account" }, reasons });
+  d.files.set(SESSIONS_PATH, JSON.stringify(file));
+  d.files.set(ROSTER_PATH, JSON.stringify({ ...roster, people: [] }));
+  const empty = snapshot(d);
+  ok((await planLeftovers()).files.length === 0 && (await runLeftovers()).results.length === 0 && snapshot(d) === empty, "an empty roster clears nothing, saved why lines included");
+  d.files.set(ROSTER_PATH, JSON.stringify({ ...roster, people: roster.people.filter((p: { name: string }) => p.name !== "Ola Nord") }));
+  const plan = await planLeftovers();
+  ok(plan.counts.texts === 1 && removalLines(plan).includes("Their name in the text of 1 Boss Room session (the session stays)"), `the Session whose saved line names them is counted: ${JSON.stringify(removalLines(plan))}`);
+  ok((await runLeftovers()).done, "cleared");
+  const s3 = (await fetchSessions()).find((s) => s.id === "s3")!;
+  ok(JSON.stringify(s3.whyText) === JSON.stringify({ "1": "Ask [person] first", "2": "José García knows the account" }), `rewritten, and a line naming only the Party is untouched: ${JSON.stringify(s3.whyText)}`);
+  ok(JSON.stringify(s3.reasons) === JSON.stringify(reasons) && (await planLeftovers()).files.length === 0, "the reason tags stay, and nothing is left to clear");
 }
 {
   // Boss Room votes carry a sign-in address: a leftover person's votes are cleared when the lookup knows it, never anyone else's.

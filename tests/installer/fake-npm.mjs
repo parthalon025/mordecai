@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { npmCliPath } from "./mac-harness.mjs";
 
 const realBuild = process.argv[2] === "--real-build";
 const argv = process.argv.slice(realBuild ? 3 : 2);
@@ -74,6 +75,14 @@ if (!realBuild && positional[0] === "run" && positional[1] === "build") {
   finish(0, true);
 }
 
-const realNpm = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+// The real npm comes with this Node.js; mac-harness.mjs's npmCliPath finds it (next to node on Windows, one folder up on a Mac or
+// Linux, or wherever the npm command next to node really lives), and the self-test exercises that one lookup on fixtures.
+let realNpm;
+try {
+  realNpm = npmCliPath();
+} catch (error) {
+  console.error(`harness: ${error.message}`);
+  finish(1, false);
+}
 const result = spawnSync(process.execPath, [realNpm, ...argv], { stdio: "inherit" });
 finish(result.status ?? 1, false);

@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { defaultOut } from "../tools/default-out.mjs";
 import { loadSkins } from "../wording/skin-registry.mjs";
+import { countCall, countJourney, newCounts } from "./connector-counts.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The one test clock: every browser context starts at this instant (America/Chicago) and time runs on from it.
  *  Fixtures and checks derive dates from it. E2E_NOW (any Date-parsable string) moves it. */
@@ -377,6 +378,8 @@ function handle(p) {
   let parsed = body;
   if (typeof body === "string") { try { parsed = JSON.parse(body); } catch { parsed = body; } }
   S.calls.push({ src, op, method: p.method, url: p.url, q, body, headers: p.headers });
+  // The run counts each journey's connector operations (connector-counts.mjs); the binding is there when the harness made the context.
+  if (window.__e2eCalled) window.__e2eCalled(src, op).catch(() => {});
   if (src === "onedriveforbusiness") {
     if (op === "GetFileContentByPath") {
       if (S.fail.roster && q.path === ROSTER_PATH) return json(500, { error: { message: "simulated outage" } });
@@ -557,6 +560,8 @@ frame.src = ${embed(appUrl.href)} + (params.get("route") || "");
 export { HERE, APP, OUT };
 /** One budget for page-load waits (party ready, a page's h1). Checks keep their own timeouts. */
 export const LOAD_MS = Number(process.env.E2E_LOAD_MS || 45000);
+/** A journey's connector calls are counted once the app has been settled and quiet for QUIET_MS, or DRAIN_MS after a step ends, whichever is first. */
+const QUIET_MS = 400, DRAIN_MS = 8000;
 export const DISCLOSURE_IDS = ["this-week", "loot", "lead-this-week", "connect-season", "log", "lens", "notes", "recognize", "combos", "party-flex-map", "my-synergies", "my-tensions", "versions", "stack", "glossary", "loot-lead", "loot-grow", "loot-duel"];
 /**
  * Console errors that come from simulated failures, not bugs. The last is the browser's own line when a content
@@ -659,18 +664,48 @@ export async function startHarness() {
   return { browser, port, close: async () => { await browser.close(); server.close(); await app.stop(); } };
 }
 
+/** A step's name in a run on `skin`: a run on any but the start Skin names each step "<step> (<Skin name>)". */
+const stepName = (name, skin) => (skin === START_SKIN.id ? name : `${name} (${SKINS.find((s) => s.id === skin)?.name ?? skin})`);
+/** What a run gives a spec's `steps()` that is a value, not a browser helper. */
+const runValues = (skin) => ({ skin, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay });
+
 /**
- * Per-spec run: its own results, console errors and browser contexts, so specs can run in parallel.
- * Returns what a spec's `steps()` receives. `only` = "a|b" step-name filter.
+ * The names a run of a spec's `steps` on `skin` gives its steps, in order, exactly as a full run names them (names built
+ * from constants or in loops, and the Skin's name). It calls `steps` with a `step` that only records the name: no step
+ * body runs, and any browser helper called outside a step throws, so nothing opens a browser or needs a dev server.
+ * A name used twice throws too: a run picks its steps by name, so a later step of that name would run with the first.
  */
+export async function learnStepNames(steps, skin = START_SKIN.id) {
+  const names = [];
+  const step = async (name) => {
+    name = stepName(name, skin);
+    if (names.includes(name)) throw new Error(`two steps are named "${name}": a term picks steps by name, so give each its own`);
+    names.push(name);
+  };
+  const values = { ...runValues(skin), step };
+  const noBrowser = (key) => () => { throw new Error(`${key}() outside a step: step names are learned without a browser`); };
+  await steps(new Proxy(values, { get: (v, key) => (key in v ? v[key] : noBrowser(String(key))) }));
+  return names;
+}
+
 /**
- * One spec's run. `skin` is the id of the Skin the app starts on (the registry's start Skin, or another seeded in
- * the settings file): a spec that exports `skins` runs once per Skin, and a run on any but the start Skin names
- * each step "<step> (<Skin name>)".
+ * One spec's run: its own results, console errors and browser contexts, so specs can run in parallel. Returns what
+ * a spec's `steps()` receives as `api`. `pick` lists the steps to run, by the names `learnStepNames` gives (a run knows
+ * them before it starts, so a step's setup can run with it); every other step is left out, and `closeAll()` adds a failed
+ * check to `results` for each picked step the run never came to, so a pick that went wrong fails. With no `pick`, every
+ * step runs. `skin` is the id of the Skin the app starts on (the registry's start Skin, or another seeded in the
+ * settings file): a spec that exports `skins` runs once per Skin.
  */
-export function createRun(h, spec, only = "", skin = START_SKIN.id) {
+export function createRun(h, spec, pick = null, skin = START_SKIN.id) {
+  const picked = pick && new Set(pick), reached = new Set();
   const results = [], consoleErrors = [], contexts = [];
+  // Connector operations per journey ("<spec>: <step>"), counted as the host mock answers them. A call belongs to the step
+  // that opened its browser context; a step's journey stops counting once the step is over and the app has gone quiet (drain).
+  const counts = newCounts();
+  const frozen = new Set(); // journeys whose step is over and drained: later calls (a page left open) are not counted
+  let calls = 0; // every connector call this run's mock has answered, so a drain can tell the app has gone quiet
   let current = "";
+  let stepContexts = [];
   function check(cond, what) {
     results.push({ test: current, ok: !!cond, what });
     if (!cond) console.log(`   ✗ [${spec}] ${what}`);
@@ -678,6 +713,14 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
   async function open(query = "", opts = {}) {
     const ctx = await h.browser.newContext({ viewport: opts.viewport || { width: 1440, height: 1000 }, colorScheme: opts.dark ? "dark" : "light", acceptDownloads: true, timezoneId: TEST_TZ });
     contexts.push(ctx);
+    const journey = `${spec}: ${current || "(outside a step)"}`;
+    countJourney(counts, journey);
+    await ctx.exposeBinding("__e2eCalled", (_source, src, op) => { calls++; if (!frozen.has(journey)) countCall(counts, journey, src, op); });
+    stepContexts.push(ctx);
+    // A spec closes its browser the moment its checks pass, while the app may still be loading: the calls in flight would be
+    // lost to chance. Closing waits for the app to go quiet first, so a journey's count is the same on every run.
+    const close = ctx.close.bind(ctx);
+    ctx.close = async (...a) => { await drain([ctx]); return close(...a); };
     for (const origin of [`http://localhost:${h.port}`, appUrl.origin]) await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     // Pinned clock: Date starts at TEST_NOW and keeps running. Only Date moves; timers, requestAnimationFrame
     // and performance.now stay real (Playwright's clock.install fakes those too and stalls the app's animations).
@@ -749,10 +792,27 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
     const app = page.frameLocator("#app");
     return { ctx, page, app, github };
   }
+  /**
+   * Waits until the app in each context is settled (settled()) and no connector call has been answered for a short while,
+   * for at most DRAIN_MS: a page that polls never goes quiet, and its count is then the calls up to that time.
+   */
+  async function drain(ctxs) {
+    const pages = ctxs.flatMap((c) => c.pages()).filter((pg) => !pg.isClosed());
+    if (!pages.length) return;
+    const end = Date.now() + DRAIN_MS;
+    for (;;) {
+      const before = calls;
+      for (const pg of pages) await settled(pg, Math.max(1, end - Date.now())).catch(() => {});
+      await pages[0].waitForTimeout(QUIET_MS).catch(() => {}); // elapsed-time: a connector call that is still to come has no event to wait on
+      if (calls === before || Date.now() >= end) return;
+    }
+  }
   async function step(name, fn) {
-    if (skin !== START_SKIN.id) name = `${name} (${SKINS.find((s) => s.id === skin)?.name ?? skin})`;
-    if (only && !only.split("|").some((o) => name.toLowerCase().includes(o.toLowerCase()))) return;
+    name = stepName(name, skin);
+    if (picked && !picked.has(name)) return;
+    reached.add(name);
     current = name;
+    stepContexts = [];
     const t = Date.now();
     try {
       await fn();
@@ -763,9 +823,16 @@ export function createRun(h, spec, only = "", skin = START_SKIN.id) {
       try { let k = 0; for (const c of contexts) for (const pg of c.pages()) { await pg.screenshot({ path: path.join(OUT, `${tag}-${k++}.png`) }); const fr = pg.frame({ url: APP_FRAME }); if (fr) fs.writeFileSync(path.join(OUT, `${tag}-${k}.txt`), (await fr.evaluate(() => document.body.innerText)).slice(0, 4000)); } } catch {}
       console.log(`✗ [${spec}] ${name}: ${String(e.message || e).split("\n").slice(0, 12).join(" | ").slice(0, 1500)}`);
     }
+    // The step is over: let what it started finish, then stop counting its journey (a page it left open goes on running).
+    await drain(stepContexts);
+    frozen.add(`${spec}: ${name}`);
   }
-  const closeAll = async () => { for (const c of contexts) await c.close().catch(() => {}); };
+  const closeAll = async () => {
+    // A picked step the run never came to fails: nothing tested is not a pass.
+    for (const name of pick ?? []) if (!reached.has(name)) results.push({ test: name, ok: false, what: "picked, but the run never reached it" });
+    for (const c of contexts) await c.close().catch(() => {});
+  };
   // errorsIn(step): the console errors the browser logged while that step ran, without the step-name prefix.
   const errorsIn = (name) => consoleErrors.filter((e) => e.startsWith(`[${name}] `)).map((e) => e.slice(name.length + 3));
-  return { results, consoleErrors, closeAll, api: { skin, step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn, OUT, HERE, APP, DISCLOSURE_IDS, LOAD_MS, TEST_NOW, testDay } };
+  return { results, consoleErrors, counts, closeAll, api: { ...runValues(skin), step, check, open, go, partyReady, pickInEntra, navLabels, state, waitFor, settled, shot, withClipboard, errorsIn } };
 }

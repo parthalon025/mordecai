@@ -17,7 +17,8 @@ const { SKINS, PLAIN } = await loadSkins();
  */
 export const SAYS = {
   dungeon: {
-    bossRooms: "Boss Rooms", bossRoomsTab: "Boss Rooms (scenario voting)", partyNav: "Party", handbook: "Player's handbook",
+    bossRooms: "Boss Rooms", bossRoomsTab: "Boss Rooms (scenario voting)", raidsTab: "Raids (wargames)", battleKitTab: "Battle kit (meetings)", partyNav: "Party", handbook: "Player's handbook",
+    raid: "Raid", noRaids: "No Raids in this pack yet.", addExample: "Add the example Raid", wholeParty: (n) => `the whole party (${n})`,
     openVote1: "Open vote 1", closeVote1: /Close vote 1/, openVote2: "Open vote 2",
     locked: (n, of) => `${n} of ${of} loadouts locked in`, oneDuplicate: /One loadout picked a strength twice/,
     presentingRoom: /Presenting mode is on for this Boss Room/, partyLoadout: "The party's loadout",
@@ -27,6 +28,7 @@ export const SAYS = {
     fromBossRooms: "From Boss Rooms", duelQuestion: /You changed your loadout after the discussion on "Down for three hours, renewal in four months"\. What moved you\?/,
     log: /Adventure log/,
     endOrMerge: /End the Raid early: go to the Merge|Go to the merge phase/, noEndYet: /End the Raid early|Go to the merge phase/, toMerge: "Go to the merge phase",
+    noAnswers: 'No "Most like me" answers: the leader decides',
     moved: /Where the Party moved under pressure: toward/, pathTaken: "The path the party took", merge: "Merge", mergeRe: /Merge/,
     position: "Path", pathsNotTaken: "Paths not taken", closeRaid: "Close the Raid", vote1Spread: "Vote 1 spread: every first read, no names",
     partyRole: "Your party's role", formReady: "Your form is ready for Boss Rooms.",
@@ -38,7 +40,8 @@ export const SAYS = {
     pasteNext: "Paste the next vignette", arrivedDraft: "arrived as a draft Raid", duelNext: /Next vignette for Avery:/,
   },
   plain: {
-    bossRooms: "Work scenarios", bossRoomsTab: "Work scenarios", partyNav: "Org", handbook: "Handbook",
+    bossRooms: "Work scenarios", bossRoomsTab: "Work scenarios", raidsTab: "Wargames", battleKitTab: "Meeting kit", partyNav: "Org", handbook: "Handbook",
+    raid: "Wargame", noRaids: "No wargames in this pack yet.", addExample: "Add the example wargame", wholeParty: (n) => `the whole org (${n})`,
     openVote1: "Open first vote", closeVote1: /Close first vote/, openVote2: "Open second vote",
     locked: (n, of) => `${n} of ${of} top-3 votes locked in`, oneDuplicate: /One top-3 vote picked a strength twice/,
     presentingRoom: /Presenting mode is on for this work scenario/, partyLoadout: "The org's top-3 vote",
@@ -48,6 +51,7 @@ export const SAYS = {
     fromBossRooms: "From work scenarios", duelQuestion: /You changed your top-3 vote after the discussion on "Down for three hours, renewal in four months"\. What moved you\?/,
     log: /Activity log/,
     endOrMerge: /End the wargame early: go to the shared sequel|Go to the shared sequel phase/, noEndYet: /End the wargame early|Go to the shared sequel phase/, toMerge: "Go to the shared sequel phase",
+    noAnswers: 'No "Most like me" answers: the leader decides',
     moved: /Where the org moved under pressure: toward/, pathTaken: "The path the org took", merge: "Shared sequel", mergeRe: /Shared sequel/,
     position: "Branch", pathsNotTaken: "Branches not taken", closeRaid: "Close the wargame", vote1Spread: "First-vote spread: every first take, no names",
     partyRole: "Your org's role", formReady: "Your form is ready for work scenarios.",
@@ -79,7 +83,9 @@ export function derivedSays(skin) {
   const either = (...texts) => new RegExp(texts.map(escape).join("|"));
   const sequel = `Go to the ${lower("merge")} phase`;
   return {
-    bossRooms: label("bossRoom", true), bossRoomsTab: glossed("bossRoom", label("bossRoom", true), "scenario voting"), partyNav: label("party"), handbook: label("handbook"),
+    bossRooms: label("bossRoom", true), bossRoomsTab: glossed("bossRoom", label("bossRoom", true), "scenario voting"), raidsTab: glossed("raid", label("raid", true), "wargames"),
+    battleKitTab: glossed("battle", `${label("battle")} kit`, "meetings"), partyNav: label("party"), handbook: label("handbook"),
+    raid: label("raid"), noRaids: `No ${mid("raid", true)} in this pack yet.`, addExample: `Add the example ${mid("raid")}`, wholeParty: (n) => `the whole ${mid("party")} (${n})`,
     openVote1: `Open ${lower("vote1")}`, closeVote1: re(`Close ${lower("vote1")}`), openVote2: `Open ${lower("vote2")}`,
     locked: (n, of) => `${n} of ${of} ${mid("loadout", true)} locked in`, oneDuplicate: re(`One ${mid("loadout")} picked a strength twice`),
     presentingRoom: re(`Presenting mode is on for this ${mid("bossRoom")}`), partyLoadout: `The ${mid("party")}'s ${mid("loadout")}`,
@@ -89,6 +95,7 @@ export function derivedSays(skin) {
     fromBossRooms: `From ${mid("bossRoom", true)}`, duelQuestion: re(`You changed your ${mid("loadout")} after the discussion on "Down for three hours, renewal in four months". What moved you?`),
     log: re(label("adventureLog")),
     endOrMerge: either(`End the ${mid("raid")} early: go to the ${mid("merge")}`, sequel), noEndYet: either(`End the ${mid("raid")} early`, sequel), toMerge: sequel,
+    noAnswers: 'No "Most like me" answers: the leader decides',
     moved: re(`${label("movedUnderPressure")}: toward`), pathTaken: `The path the ${mid("party")} took`, merge: label("merge"), mergeRe: re(label("merge")),
     position: skin.labels.branch, pathsNotTaken: label("pathsNotTaken"), closeRaid: `Close the ${mid("raid")}`, vote1Spread: `${label("vote1Spread")}: every ${mid("firstRead")}, no names`,
     partyRole: `Your ${mid("party")}'s role`, formReady: `Your form is ready for ${mid("bossRoom", true)}.`,

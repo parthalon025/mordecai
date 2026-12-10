@@ -14,3 +14,5 @@ Managers want Copilot or Gestalt to draft Raids, but the app can't call Gestalt 
 - The same format serves single rooms, starter packs, Gestalt loot-box Raids and sharing locked Raids between managers, with no Party data inside.
 - Schema and brief files carry their version in the file name; a breaking change means `mordecai.raid/2`.
 - The v1.5.0 `RaidPlan` (one approach map, one shared counteraction set, likely/dangerous sets, free-text source) must be migrated to the new tree; v1.5.0 Raids import as tree version 1.
+
+Amended by ADR 0019: the app's own example Raid is added locked, through the same lock and names check as a Manager's lock; every import from outside the app still arrives unlocked.
