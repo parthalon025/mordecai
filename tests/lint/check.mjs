@@ -34,7 +34,11 @@
 //    is why the two xlsx Dependabot alerts are dismissed as "vulnerable code not used" (issue #197: the prototype-pollution alert needs SheetJS to
 //    read a crafted file; the regular-expression alert names no code path). Unlike 2 to 6 this is an ESLint rule, so the check here runs the project's
 //    own ESLint config on sample sources: a config that loses the rule fails.
-// The checks in 2 to 7 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, SHEETJS_PROBES); a rule that stops matching fails the gate.
+// 8. The wire Module and the CMR Adapter Modules (spec #94). src/lib/wire-shapes.ts, the shapes that cross the wire, holds types only
+//    (interfaces and type aliases) and imports nothing: the program takes it with a type-only import, and staging copies only the
+//    program's folder. A CMR Adapter Module (src/lib/*-cmr.ts) imports only the generated clients, the connector-error Module and the
+//    wire Module, never the area Module above it, so the route's Adapter swaps whole.
+// The checks in 2 to 8 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, SHEETJS_PROBES, WIRE_SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -327,9 +331,9 @@ const MAY_REACH_GENERATED = {
   "src/lib/boss-sources.ts": ["ExcelOnline_Business_Service", "SharePointService"],
   "src/lib/calendar.ts": ["Office365OutlookService"],
   "src/lib/directory.ts": ["Office365UsersService"],
-  "src/lib/drive.ts": ["OneDriveforBusinessService", "SharePointService"],
   "src/lib/duels.ts": ["Office365OutlookService"],
   "src/lib/email.ts": ["Office365OutlookService"],
+  "src/lib/files-cmr.ts": ["OneDriveforBusinessService", "SharePointService"],
 };
 // The one Module that may glob the generated folder, and the only client its glob may name: Ask Gestalt's optional Copilot Studio client.
 // Anywhere else a glob string that names the generated folder counts as an import.
@@ -426,8 +430,8 @@ const REACH_SELF_TESTS = [
   ["a Module off the list imports a client by name", "src/lib/x.ts", 'import { OneDriveforBusinessService } from "../../generated";', 1, ["src/lib/x.ts", "OneDriveforBusinessService"]],
   ["a hit for each client a Module off the list names", "src/lib/x.ts", 'import { Office365UsersService, MicrosoftFormsService } from "../../generated";', 2, ["src/lib/x.ts"]],
   ["a client renamed on import is named by its own name", "src/lib/x.ts", 'import { Office365UsersService as U } from "../../generated";', 1, ["src/lib/x.ts", "Office365UsersService"]],
-  ["a listed Module may name its own clients", "src/lib/drive.ts", 'import { OneDriveforBusinessService, SharePointService } from "../../generated";', 0, []],
-  ["a listed Module may not name another Module's client", "src/lib/drive.ts", 'import { OneDriveforBusinessService, Office365UsersService } from "../../generated";', 1, ["src/lib/drive.ts", "Office365UsersService"]],
+  ["a listed Module may name its own clients", "src/lib/files-cmr.ts", 'import { OneDriveforBusinessService, SharePointService } from "../../generated";', 0, []],
+  ["a listed Module may not name another Module's client", "src/lib/files-cmr.ts", 'import { OneDriveforBusinessService, Office365UsersService } from "../../generated";', 1, ["src/lib/files-cmr.ts", "Office365UsersService"]],
   ["a client's own file by path", "src/lib/x.ts", 'import { S } from "../../generated/services/Office365OutlookService";', 1, ["src/lib/x.ts", "Office365OutlookService"]],
   ["a client's model by path", "src/lib/x.ts", 'import type { M } from "../../generated/models/SharePointModel";', 1, ["src/lib/x.ts", "SharePointModel"]],
   ["a client, re-exported by name", "src/lib/x.ts", 'export { SharePointService } from "../../generated";', 1, ["src/lib/x.ts", "SharePointService"]],
@@ -437,7 +441,7 @@ const REACH_SELF_TESTS = [
   ["every client, as export * as", "src/lib/x.ts", 'export * as G from "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
   ["every client, as a bare import", "src/lib/x.ts", 'import "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
   ["every client, as a dynamic import of the folder", "src/lib/x.ts", 'const g = await import("../../generated");', 1, ["src/lib/x.ts", "every generated client"]],
-  ["a listed Module may not take every client", "src/lib/drive.ts", 'import * as G from "../../generated"; export const all = G;', 1, ["src/lib/drive.ts", "every generated client"]],
+  ["a listed Module may not take every client", "src/lib/files-cmr.ts", 'import * as G from "../../generated"; export const all = G;', 1, ["src/lib/files-cmr.ts", "every generated client"]],
   ["the path counts from the file, and the folder is generated/ at the app root", "src/lib/deep/x.ts", 'import { A } from "../../../generated/services/SharePointService"; import { B } from "../../generated/services/SharePointService"; import { C } from "../generated";', 1, ["src/lib/deep/x.ts", "SharePointService"]],
   ["an alias into src is not the generated folder", "src/lib/x.ts", 'import { A } from "@/lib/generated-names"; import { B } from "generated-things";', 0, []],
   ["a glob naming the generated folder, outside the agent Module", "src/lib/x.ts", 'const all = import.meta.glob("../../generated/services/*.ts");', 1, ["src/lib/x.ts", "../../generated/services/*.ts"]],
@@ -451,7 +455,7 @@ const REACH_SELF_TESTS = [
   ["the agent Module's glob for the Copilot Studio client passes", "src/lib/agent.ts", 'const found = import.meta.glob("../../generated/services/MicrosoftCopilotStudioService.ts");', 0, []],
   ["the agent Module's glob for any other client fails", "src/lib/agent.ts", 'const found = import.meta.glob("../../generated/services/*.ts");', 1, ["src/lib/agent.ts", "../../generated/services/*.ts"]],
   ["the agent Module may not import the client", "src/lib/agent.ts", 'import { MicrosoftCopilotStudioService } from "../../generated";', 1, ["src/lib/agent.ts", "MicrosoftCopilotStudioService"]],
-  ["a listed Module may not glob the folder", "src/lib/drive.ts", 'const all = import.meta.glob("../../generated/services/OneDriveforBusinessService.ts");', 1, ["src/lib/drive.ts", "OneDriveforBusinessService.ts"]],
+  ["a listed Module may not glob the folder", "src/lib/files-cmr.ts", 'const all = import.meta.glob("../../generated/services/OneDriveforBusinessService.ts");', 1, ["src/lib/files-cmr.ts", "OneDriveforBusinessService.ts"]],
   ["comments and strings are not imports", "src/lib/x.ts", '// import { SharePointService } from "../../generated";\nconst s = \'import { SharePointService } from "../../generated"\';', 0, []],
 ];
 for (const [name, rel, source, want, words] of REACH_SELF_TESTS) {
@@ -486,13 +490,86 @@ for (const [name, files, list, want, words] of REACH_ALL_TESTS) {
   if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}`); process.exit(1); }
 }
 
+/* ---------- 8. The wire Module holds types only; a CMR Adapter Module imports only its clients and two Modules ---------- */
+const WIRE_MODULE = "src/lib/wire-shapes.ts";
+const isCmrAdapter = (rel) => /^src\/lib\/[^/]+-cmr\.tsx?$/.test(rel);
+/** What a CMR Adapter Module may import besides the generated clients (rule 6 says which of those). */
+const CMR_MAY_IMPORT = ["src/lib/connector-error", "src/lib/wire-shapes"];
+
+/** The Module a specifier written in `rel` names: an app path without its extension, or the package name as written. */
+function modulePath(rel, spec) {
+  let p = spec;
+  if (p.startsWith("@/")) p = "src/" + p.slice(2);
+  else if (p.startsWith(".")) p = path.posix.join(path.posix.dirname(rel), p);
+  else return p;
+  return path.posix.normalize(p).replace(/\.(?:tsx?|m?js)$/, "");
+}
+
+/** Every import in one source file, type-only ones too: import and export-from declarations, dynamic imports and import types. */
+function importsOf(sf) {
+  const out = [];
+  const visit = (n) => {
+    if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteralLike(n.moduleSpecifier)) out.push({ n, spec: n.moduleSpecifier.text });
+    else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0])) out.push({ n, spec: n.arguments[0].text });
+    else if (ts.isImportTypeNode(n) && ts.isLiteralTypeNode(n.argument) && ts.isStringLiteral(n.argument.literal)) out.push({ n, spec: n.argument.literal.text });
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+function wireRule(rel, text) {
+  if (rel !== WIRE_MODULE && !isCmrAdapter(rel)) return [];
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const at = (n) => `${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+  const hits = [];
+  if (rel === WIRE_MODULE) {
+    for (const { n, spec } of importsOf(sf)) hits.push(`${at(n)}: ${rel} imports "${spec}": the wire Module imports nothing (the program takes it with a type-only import, and staging copies only the program's folder)`);
+    for (const st of sf.statements) {
+      if (ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st)) continue;
+      if (ts.isExportDeclaration(st) && (st.moduleSpecifier || st.isTypeOnly)) continue; // an export-from is an import, counted above; `export type { X }` is a type
+      if (ts.isImportDeclaration(st)) continue; // counted above
+      hits.push(`${at(st)}: ${rel} holds \`${st.getText(sf).split("\n")[0].slice(0, 60)}\`: the wire Module holds types only (interfaces and type aliases)`);
+    }
+  } else {
+    for (const { n, spec } of importsOf(sf)) {
+      const p = modulePath(rel, spec);
+      if (p === "generated" || p.startsWith("generated/") || CMR_MAY_IMPORT.includes(p)) continue;
+      hits.push(`${at(n)}: ${rel} imports "${spec}": a CMR Adapter Module imports only the generated clients, the connector-error Module (src/lib/connector-error.ts) and the wire Module (src/lib/wire-shapes.ts), never the area Module above it`);
+    }
+  }
+  return hits;
+}
+
+const WIRE_SELF_TESTS = [
+  // [name, rel, source, number of hits, words every hit must hold]
+  ["the wire Module: interfaces and type aliases pass", "src/lib/wire-shapes.ts", 'export interface A { a: string }\nexport type B = "x" | { v: A };\ntype C = A;\nexport type { C };', 0, []],
+  ["the wire Module: an import fails", "src/lib/wire-shapes.ts", 'import { x } from "@/lib/payload";\nexport type A = string;', 1, ["src/lib/wire-shapes.ts", "@/lib/payload", "imports nothing"]],
+  ["the wire Module: a type-only import fails too", "src/lib/wire-shapes.ts", 'import type { Files } from "./files-cmr";', 1, ["src/lib/wire-shapes.ts", "./files-cmr"]],
+  ["the wire Module: an import type fails", "src/lib/wire-shapes.ts", 'export type A = import("./drive").DriveResult<string>;', 1, ["src/lib/wire-shapes.ts", "./drive"]],
+  ["the wire Module: an export-from fails", "src/lib/wire-shapes.ts", 'export type { A } from "./other";', 1, ["src/lib/wire-shapes.ts", "./other"]],
+  ["the wire Module: a value fails", "src/lib/wire-shapes.ts", 'export const METHODS = ["read"] as const;', 1, ["src/lib/wire-shapes.ts", "types only", "METHODS"]],
+  ["the wire Module: a function, a class and an enum fail", "src/lib/wire-shapes.ts", "export function f() {}\nexport class K {}\nexport enum E { A }", 3, ["src/lib/wire-shapes.ts", "types only"]],
+  ["a CMR Adapter: its clients, the connector-error and wire Modules pass", "src/lib/files-cmr.ts", 'import { SharePointService } from "../../generated";\nimport type { Files } from "@/lib/wire-shapes";\nimport { connectorErrorMessage } from "./connector-error";\nimport { A } from "../../generated/services/SharePointService";', 0, []],
+  ["a CMR Adapter: the area Module above it fails", "src/lib/files-cmr.ts", 'import { isNotFound } from "@/lib/drive";', 1, ["src/lib/files-cmr.ts", "@/lib/drive", "never the area Module"]],
+  ["a CMR Adapter: a type-only import of another Module fails", "src/lib/mail-cmr.ts", 'import type { Mail } from "./email";', 1, ["src/lib/mail-cmr.ts", "./email"]],
+  ["a CMR Adapter: a dynamic import and an export-from fail", "src/lib/files-cmr.ts", 'const p = await import("@/lib/payload");\nexport { readJson } from "./drive";', 2, ["src/lib/files-cmr.ts"]],
+  ["a CMR Adapter: a package fails", "src/lib/files-cmr.ts", 'import { z } from "zod";', 1, ["src/lib/files-cmr.ts", "zod"]],
+  ["any other Module may import the Drive Module", "src/lib/roster.ts", 'import { readFile } from "@/lib/drive";', 0, []],
+];
+for (const [name, rel, source, want, words] of WIRE_SELF_TESTS) {
+  const found = wireRule(rel, source);
+  const missing = found.flatMap((h) => words.filter((w) => !h.includes(w)));
+  if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}`); process.exit(1); }
+}
+
 const bad = [];
 const srcFiles = walk(path.join(APP, "src")).filter((f) => /\.(ts|tsx)$/.test(f));
 const srcTexts = {};
 for (const f of srcFiles) {
   const rel = path.relative(APP, f).replaceAll("\\", "/");
   const text = fs.readFileSync(f, "utf8");
-  bad.push(...bypasses(rel, text), ...cuts(rel, text), ...top5s(rel, text));
+  bad.push(...bypasses(rel, text), ...cuts(rel, text), ...top5s(rel, text), ...wireRule(rel, text));
   srcTexts[rel] = text;
 }
 bad.push(...reachesAll(srcTexts));
@@ -581,4 +658,4 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
   });
 }
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + SHEETJS_PROBES.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
+console.log(`test lint ok (${srcFiles.length} src files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + SHEETJS_PROBES.length + WIRE_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
