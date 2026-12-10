@@ -35,7 +35,7 @@ In November 2026 Microsoft renamed the SDK Mordecai is built on, `@microsoft/man
 ## Consequences
 
 - Copies connected before the rename convert on their next update. No user action is needed.
-- `src/lib/directory.ts` decodes a photo from bytes as well as from base64 text (`photoDataUrl`). The payload readers in loot and the company file accept a `Uint8Array`. The gen suites cover all three. cmr-apps decodes an image response from base64 only when the host marks it `bodyEncoding: "base64"`; otherwise it hands back the text's bytes. `photoDataUrl` reads either, and the e2e host mock sends the marked form.
+- `src/lib/directory.ts` decodes a photo from bytes as well as from base64 text (`photoDataUrl`; since #108 it lives in the directory's Microsoft 365 Adapter, `src/lib/directory-cmr.ts`). The payload readers in loot and the company file accept a `Uint8Array`. The gen suites cover all three. cmr-apps decodes an image response from base64 only when the host marks it `bodyEncoding: "base64"`; otherwise it hands back the text's bytes. `photoDataUrl` reads either, and the e2e host mock sends the marked form.
 - `.vite-cache` built against the earlier name must be cleared once on a developer's machine. Vite rebuilds it.
 - The uninstallers need no change: they already remove the setup folder whichever tool it holds.
 

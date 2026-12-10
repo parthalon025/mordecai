@@ -1,7 +1,7 @@
 // The shapes that cross the wire, defined once for both sides (spec #94): the page's area Interfaces and the program's typed
 // calls. Types only, with no imports: the program takes them with a type-only import, which Node erases, so staging copies
-// only the program's folder. Each area Module re-exports its own (src/lib/drive.ts for Files). The test lint holds this
-// Module to types only (tests/lint/check.mjs, rule 8).
+// only the program's folder. Each area Module re-exports its own (src/lib/drive.ts for Files, src/lib/directory.ts for the
+// Directory). The test lint holds this Module to types only (tests/lint/check.mjs, rule 8).
 
 /* ---------- Files ---------- */
 
@@ -82,4 +82,67 @@ export interface FilesCalls {
   "files.locate": { args: { path: string }; result: LocatedFile | null };
   "files.readSharePoint": { args: { site: string; path: string }; result: string | null };
   "files.writeSharePoint": { args: { site: string; path: string; text: string }; result: null };
+}
+
+/* ---------- Directory ---------- */
+
+/** A person in the Microsoft Entra ID directory, as the app shows them. A field the directory leaves out is "". */
+export interface DirectoryPerson {
+  /** Their Entra ID. */
+  id: string;
+  displayName: string;
+  givenName: string;
+  /** Their mail address, or their sign-in name when they have none. */
+  mail: string;
+  jobTitle: string;
+  department: string;
+  office: string;
+}
+
+/** What a Directory Adapter declares; contract cases branch on it. */
+export interface DirectoryCapabilities {
+  /** The most people one person's reports list: under Microsoft 365 the connector's one page of 200 (issue #88); null when everyone is listed. */
+  reportsCap: number | null;
+}
+
+/**
+ * The Directory Interface: Microsoft Entra ID lookups, with the signed-in Manager's own permissions. The directory Module sits above
+ * it and keeps the org walk (breadth first, 5 levels, 500 people, the truncation note), name matching and the person shape.
+ *
+ * Expected absence is a value, never a failure: no manager, no photo and an Entra ID the directory doesn't know come back as null, and
+ * an unknown person's reports as an empty list. Every other failure is thrown once, as the route says it, for the connector-error
+ * Module to read. The error modes: refused, throttled, sign-in, policy block, an answer the route cannot read, and the route's own
+ * kinds. Each Adapter decides what "missing" is, and its own edges: on Microsoft 365 a refused manager lookup is thrown, and a photo
+ * is null whenever the connector answers with a failure (a connector call that rejects is thrown).
+ */
+export interface Directory {
+  readonly capabilities: DirectoryCapabilities;
+  /** The signed-in Manager's own profile. */
+  me(): Promise<DirectoryPerson>;
+  /**
+   * One person by their Entra ID, or null when the directory doesn't know that ID: the lookup release 1.14.0 added (#81), which finds
+   * a linked Crawler by who they are.
+   */
+  person(id: string): Promise<DirectoryPerson | null>;
+  /**
+   * The reports of a whole level of people: one list per Entra ID, in the order given, each in the order the directory lists them
+   * and at most `capabilities.reportsCap` long. A person the directory doesn't know has an empty list. One failure fails the level.
+   */
+  reports(ids: readonly string[]): Promise<DirectoryPerson[][]>;
+  /** A person's manager, or null when they have none. */
+  manager(id: string): Promise<DirectoryPerson | null>;
+  /** The people a name or sign-in address the Manager is typing matches, asking the directory for at most `limit`. */
+  search(term: string, limit: number): Promise<DirectoryPerson[]>;
+  /** A person's profile photo as a data: URL (the only image source the player allows), or null when they have none. */
+  photo(id: string): Promise<string | null>;
+}
+
+/** The Directory calls as they cross the wire, keyed "directory.<method>" (see FilesCalls). */
+export interface DirectoryCalls {
+  "directory.me": { args: Record<string, never>; result: DirectoryPerson };
+  "directory.person": { args: { id: string }; result: DirectoryPerson | null };
+  "directory.reports": { args: { ids: string[] }; result: DirectoryPerson[][] };
+  "directory.manager": { args: { id: string }; result: DirectoryPerson | null };
+  "directory.search": { args: { term: string; limit: number }; result: DirectoryPerson[] };
+  "directory.photo": { args: { id: string }; result: string | null };
 }
