@@ -14,13 +14,15 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { HERE, APP, OUT, EXPECTED_ERRORS, START_SKIN, startHarness, createRun, learnStepNames } from "./harness.mjs";
-import { compareCounts, describeDifference, loadBaseline, newCounts, saveBaseline, widenBaseline } from "./connector-counts.mjs";
+import { baselineRefusal, compareCounts, describeDifference, loadBaseline, newCounts, saveBaseline, widenBaseline } from "./connector-counts.mjs";
 
 const args = process.argv.slice(2);
 const CHANGED = args.includes("--changed");
 const LIST = args.includes("--list");
 const SAVE_COUNTS = args.includes("--save-counts");
 const COMPARE_COUNTS = args.includes("--compare-counts");
+// Only a run that saves or compares counts waits for each step's connector calls to finish (createRun's `count`).
+const COUNTING = SAVE_COUNTS || COMPARE_COUNTS;
 const TERM = args.find((a) => !a.startsWith("--")) || "";
 const COUNTS = process.env.E2E_COUNTS || path.join(OUT, "connector-counts.json");
 const WORKERS = Math.max(1, Number(process.env.E2E_WORKERS || Math.min(4, os.cpus().length)));
@@ -56,11 +58,9 @@ if (SAVE_COUNTS) {
 }
 if (COMPARE_COUNTS) {
   try { baseline = loadBaseline(COUNTS); } catch (e) { console.error(e.message); process.exit(2); }
-  // A baseline holds only for the main it was captured from: this checkout must be built on that commit.
-  try { git("merge-base", "--is-ancestor", baseline.commit, "HEAD"); } catch {
-    console.error(`The baseline at ${COUNTS} was captured from ${baseline.commit}, and this checkout is not built on it. Capture a new baseline from the main this branch started from.`);
-    process.exit(2);
-  }
+  // A baseline holds only for the main it was captured from: this branch must meet main at that commit.
+  const refusal = baselineRefusal(baseline, git);
+  if (refusal) { console.error(`${COUNTS}: ${refusal}`); process.exit(2); }
 }
 
 let picked = all;
@@ -153,7 +153,7 @@ const results = [], consoleErrors = [], took = {}, counts = newCounts();
 const t0 = Date.now();
 async function worker() {
   for (let s = queue.shift(); s; s = queue.shift()) {
-    const run = createRun(h, s.name, plan.get(s.name) ?? null, s.skin);
+    const run = createRun(h, s.name, plan.get(s.name) ?? null, s.skin, { count: COUNTING });
     const t = Date.now();
     try { await s.steps(run.api); } catch (e) { run.results.push({ test: s.name, ok: false, what: `spec threw: ${String(e.message || e).split("\n")[0]}` }); }
     await run.closeAll();
