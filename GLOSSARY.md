@@ -6,7 +6,9 @@ A strengths-based leadership playbook for managers, built from each person's Cli
 
 Every entry below is a Skin word (`tests/gen/skin.ts` checks each has a Dungeon word and a Plain word). Where Mordecai runs is not a Skin word, so its terms sit here:
 
-**Microsoft 365 route**: Mordecai running inside Microsoft 365 as a Copilot Managed Runtime app, reading the Manager's files, mail, calendar and directory through Microsoft's connectors. It is how Mordecai has always run. The Manager-facing name is **Mordecai for Microsoft 365** (the Skin's product name, then "for Microsoft 365"; the icon is always called Mordecai). Forms votes and Ask Gestalt work only on this route. _Avoid_: web app, cloud version, online mode.
+**Microsoft 365 route**: Mordecai running inside Microsoft 365 as a Copilot Managed Runtime (CMR) app, reading the Manager's files, mail, calendar and directory through Microsoft's connectors. It is how Mordecai has always run. The Manager-facing name is **Mordecai for Microsoft 365** (the Skin's product name, then "for Microsoft 365"; the icon is always called Mordecai). Forms votes and Ask Gestalt work only on this route. _Avoid_: web app, cloud version, online mode.
+
+**On this computer**: Mordecai running from a small program on the Manager's own computer, reading the same files, mail, calendar and directory through Microsoft Graph with the Manager's own sign-in instead of through the connectors (spec #94). The code calls it the On this computer route. Forms votes and Ask Gestalt stay on the **Microsoft 365 route**. Its failures carry a route code, which `src/lib/connector-error.ts` reads as one of the route's failure kinds, each with its own sentence. _Avoid_: local mode, desktop app, offline.
 
 ## People and groups
 
