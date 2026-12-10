@@ -987,16 +987,17 @@ function Get-LastMessage($Result, [switch]$Node) {
 # at the window's width mid-word, so it is read with the window's lines joined. The "==== Checking for Git" step lines say
 # nothing: install-windows.ps1 prints them too. Returns the failures: a run that fell back to the black window without
 # cause, ran install-windows.ps1 where it must fall back, or started neither route is red for that, rather than checked
-# against the wrong route's checks or stop reading.
-function Test-Route($Result, [ValidateSet('ps', 'node')][string]$Route) {
+# against the wrong route's checks or stop reading. A phase that declares none (zip-not-extracted: Install-Mordecai.cmd with
+# nothing of Mordecai beside it) must stop before either route starts.
+function Test-Route($Result, [ValidateSet('ps', 'node', 'none')][string]$Route) {
   $t = "$($Result.Transcript)"
-  $names = @{ ps = 'the PowerShell route (pop-ups)'; node = 'the Node.js route (the black window)' }
+  $names = @{ ps = 'the PowerShell route (pop-ups)'; node = 'the Node.js route (the black window)'; none = 'neither route (it must stop before setup starts)' }
   $took, $how = if ($t -match 'Press Y to (start|update) or N to cancel:') { 'node', $names.node }
   elseif ($Result.LastDialog) { 'ps', $names.ps }
   elseif (($t -replace '\r?\n', '') -match 'install-windows\.ps1\s*cannot\s*be\s*loaded') { 'ps', 'the PowerShell route, and PowerShell refused install-windows.ps1 before its first pop-up' }
   else { 'none', $null }
-  if ($took -eq 'none') { return , @("neither route started (no setup pop-up, no refusal of install-windows.ps1, no first question in the black window), but this run must take $($names[$Route])") }
   if ($took -eq $Route) { return , @() }
+  if ($took -eq 'none') { return , @("neither route started (no setup pop-up, no refusal of install-windows.ps1, no first question in the black window), but this run must take $($names[$Route])") }
   return , @("it took $how, but this run must take $($names[$Route])")
 }
 

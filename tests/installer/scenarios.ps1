@@ -3,16 +3,21 @@
 #   Entry       package       Install-Mordecai.cmd in the release unzipped to Documents (unzipped on first use)
 #               get-mordecai  Get-Mordecai.cmd from Downloads, with MORDECAI_ARCHIVE = a zip of this working tree
 #               update-icon   the Update Mordecai.cmd the installer left in the setup folder (MORDECAI_ARCHIVE as above)
+#               app-getter    the Get-Mordecai.cmd in the app folder the setup folder records, double-clicked there, so its
+#                             copy step rewrites the file it runs (MORDECAI_ARCHIVE as above)
 #               uninstall     the Uninstall Mordecai.cmd the installer left in the setup folder
+#               zip-view      Install-Mordecai.cmd double-clicked inside Mordecai.zip without extracting it: that one file
+#                             alone in a temporary folder (Temp1_Mordecai.zip), as Windows runs it
 #   PowerShell  ok (default); blocked: a powershell.exe first on PATH that runs nothing, records every start's command
 #               line and makes the run red for any start but the .cmd files' route check (recording-powershell.cs,
 #               harness.psm1: Test-PowerShellStarts); blocked-file: one Windows can't start (fresh-node only, so the
 #               real refusal the route check handles stays proven); policy-allsigned or
 #               policy-remotesigned: scripts run under that execution policy, as when Group Policy sets it (it outranks
 #               the installers' -ExecutionPolicy Bypass; policy-powershell.cs)
-#   Route       ps | node: the route the run must take (install-windows.ps1 and its pop-ups, or install-windows.cmd and .mjs in
-#               the black window). Defaults from PowerShell: blocked means node, anything else ps. It picks the icon checks, the
-#               last-message reading and the route's own setup checks; a run that takes the other route is red.
+#   Route       ps | node | none: the route the run must take (install-windows.ps1 and its pop-ups, or install-windows.cmd and
+#               .mjs in the black window), or none for a run that must stop before setup starts. Defaults from PowerShell:
+#               blocked means node, anything else ps. It picks the icon checks, the last-message reading and the route's own
+#               setup checks; a run that takes another route is red.
 #   Motw        $true: the unzipped release is marked as downloaded from the internet, as Explorer's Extract All marks it
 #   Release     a release tag (v1.13.2): this phase installs that release as published, from the repository's history: its own
 #               Get-Mordecai.cmd or Install-Mordecai.cmd and installers, with the fake ms package as MORDECAI_CLI_PACKAGE, as every
@@ -241,6 +246,15 @@ $FallbackLine = "PowerShell on this computer won't run Mordecai's setup script, 
 $NoRouteLines = @($BlockedLine, $FallbackLine)
 # The Node.js route's closing words about the weekly check, which fit a blocked PowerShell and one that won't run scripts alike.
 $NoWeeklyCheckWords = 'The weekly check for new versions needs PowerShell scripts, so it isn''t set up on this computer\.'
+# What Install-Mordecai.cmd says when nothing of Mordecai is beside it (double-clicked inside the zip), and what it must not
+# show instead: a route line that blames PowerShell, cmd's or PowerShell's own words about a missing file, a setup step.
+$NotUnzippedLine = "Mordecai isn't unzipped yet\. Right-click Mordecai\.zip, choose Extract All, then double-click Install-Mordecai in the new folder\."
+$MissingFileWords = @('cannot find the path specified', 'to the -File parameter does not exist', 'is not recognized as an internal or external command', '(?m)^==== ')
+# What a person sees when cmd reads on in a Get-Mordecai.cmd its own copy step replaced, from the wrong place: part of a line
+# run as a command, a false stop after a copy that worked, or the file gone from under it.
+$GetterMisreadWords = @('is not recognized as an internal or external command', "Setup stopped: couldn't copy the new version", 'The batch file cannot be found')
+# Every ms verb an installer can reach: a run that must start nothing reaches none.
+$EveryMsVerb = @('--version', 'auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
 
 $Scenarios = @{
   'fresh-ps' = @{
@@ -643,8 +657,25 @@ $Scenarios = @{
         Saw = @("Start now\? Press Y to start[\s\S]*==== Checking for Git[\s\S]*Mordecai needs Git\.[\s\S]*Install it now\? Press Y to install[\s\S]*==== Installing Git[\s\S]*this window can't find it yet")
         NotSaw = @('download page opens now', '==== Checking for Node', 'Mordecai needs Node')
         LastSaw = @('Close this window and double-click Install-Mordecai again')
-        NoMsCalls = @('--version', 'auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
+        NoMsCalls = $EveryMsVerb
       })
+  }
+  'zip-not-extracted' = @{
+    Description = 'Install-Mordecai.cmd double-clicked inside Mordecai.zip without extracting it: Windows runs that one file alone from a temporary folder. It says in one line to extract the zip first and starts nothing: no route line that blames PowerShell, no error about a missing file.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'zip-view'; Route = 'none'; ExpectStop = $NotUnzippedLine; Saw = @($NotUnzippedLine); NotSaw = $NoRouteLines + $MissingFileWords; NoMsCalls = $EveryMsVerb })
+  }
+  'app-getter-from-1.15.2' = @{
+    Description = 'Release 1.15.2 as published, through its own Get-Mordecai.cmd, then the Get-Mordecai.cmd it left in the app folder, double-clicked there, against this working tree''s release: its copy step puts this release''s Get-Mordecai.cmd over the file it runs, and cmd reads on in the new text from where its own copy step ended. That must be a place that carries the update on: no part of a line run as a command, no false "couldn''t copy" stop.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; Release = 'v1.15.2'; Check = 'released' },
+      @{ Entry = 'app-getter'; ToolReplaced = $true; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GetterMisreadWords; Check = 'update' })
+  }
+  'app-getter-to-1.15.2' = @{
+    Description = 'Get-Mordecai.cmd, then the Get-Mordecai.cmd it left in the app folder, double-clicked there, against release 1.15.2 as published, whose Get-Mordecai.cmd is another length: this release''s getter runs from a temporary copy of itself, so its copy step never rewrites the file it runs, and the update finishes with nothing misread.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; Check = 'fresh' },
+      @{ Entry = 'app-getter'; Release = 'v1.15.2'; NotSaw = $GetterMisreadWords; Check = 'released' })
   }
 }
 

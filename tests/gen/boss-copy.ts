@@ -229,7 +229,15 @@ ok(!/(\bthe|\ba|'s) Gestalt's/.test(v1152?.items[0]?.text ?? ""), `1.15.2 item t
 // set up there, and tells whoever was stopped to get the newest copy and double-click again.
 const v1153 = RELEASES.find((r) => r.version === "1.15.3")!;
 ok(!!v1153 && RELEASES[RELEASES.indexOf(v1153) + 1] === v1152, `release 1.15.3 follows 1.15.2 (got ${RELEASES[RELEASES.indexOf(v1153) + 1]?.version})`);
-ok(v1153?.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Set up where only signed scripts run /handbook", `1.15.3 items (got ${v1153?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(
+  v1153?.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    "Set up where only signed scripts run /handbook; The installer says when the zip isn't extracted /handbook; Update with the one-file installer in your app folder /handbook",
+  `1.15.3 items (got ${v1153?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+// The installer double-clicked inside the zip says how to extract it, in the words Windows uses; the one-file installer in the app
+// folder runs from a copy of itself, and an older one double-clicked there finishes the update.
+ok(/right-click the zip, choose Extract All, then double-click the installer in the new folder/.test(v1153?.items[1]?.text ?? ""), "1.15.3 says how to extract the zip, as the installer does");
+ok(/runs from a copy of itself/.test(v1153?.items[2]?.text ?? "") && /older copy double-clicked in the app folder carries the update through/.test(v1153?.items[2]?.text ?? ""), "1.15.3 says the app folder's one-file installer runs from a copy and an older one finishes the update");
 ok(/runs only signed PowerShell scripts/.test(v1153?.summary ?? "") && /finishes in the black window/.test(v1153?.summary ?? ""), "1.15.3's summary says where setup stopped and how it finishes now, in plain words");
 ok(
   /same questions/.test(v1153?.items[0]?.text ?? "") && /weekly check for new versions isn't set up/.test(v1153?.items[0]?.text ?? "") && /double-click it again/.test(v1153?.items[0]?.text ?? ""),

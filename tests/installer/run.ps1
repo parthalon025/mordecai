@@ -102,7 +102,7 @@ try {
     # The route this run must take (scenarios.ps1, Route): it picks the icon checks, the last-message reading and the route's
     # own setup checks, and a run that takes the other one is red.
     $route = if ($ph.Route) { "$($ph.Route)" } elseif ($blocked) { 'node' } else { 'ps' }
-    if ($route -notin 'ps', 'node') { throw "Unknown route '$route' (ps or node)." }
+    if ($route -notin 'ps', 'node', 'none') { throw "Unknown route '$route' (ps, node or none)." }
     # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else.
     $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
     $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare)
@@ -139,6 +139,15 @@ try {
         }
         $file = Join-Path $appDir 'Install-Mordecai.cmd'
       }
+      'zip-view' {
+        # Install-Mordecai.cmd double-clicked inside Mordecai.zip without extracting it: Windows copies that one file out to a
+        # temporary folder of its own and runs it there, with nothing of Mordecai beside it.
+        $appDir = Join-Path $sandbox.Temp "Temp1_Mordecai.zip\Mordecai-$phaseVersion"
+        New-Item -ItemType Directory -Force -Path $appDir | Out-Null
+        $file = Join-Path $appDir 'Install-Mordecai.cmd'
+        $archive = [IO.Compression.ZipFile]::OpenRead($phaseZip)
+        try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("Mordecai-$phaseVersion/Install-Mordecai.cmd"), $file, $true) } finally { $archive.Dispose() }
+      }
       'get-mordecai' {
         $appDir = Join-Path $sandbox.Home 'Mordecai'
         $file = Join-Path $sandbox.Home 'Downloads\Get-Mordecai.cmd'
@@ -149,6 +158,8 @@ try {
         } else { Copy-Item -LiteralPath (Join-Path $RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force }
       }
       'update-icon' { $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Update Mordecai.cmd' }
+      # The Get-Mordecai.cmd an install left in the app folder, double-clicked there: the copy step rewrites the file it runs.
+      'app-getter' { $appDir = $recorded; $file = if ($recorded) { Join-Path $recorded 'Get-Mordecai.cmd' } else { '' } }
       'uninstall' {
         $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Uninstall Mordecai.cmd'
         $titles = @('Uninstall Mordecai'); $dialogs = $UninstallDialogs
@@ -184,7 +195,7 @@ try {
       New-Item -ItemType Directory -Force -Path $phaseCache | Out-Null
     }
     $extra = @{ MORDECAI_DIR = $appDir }
-    if ($ph.Entry -in 'get-mordecai', 'update-icon') { $extra['MORDECAI_ARCHIVE'] = $phaseZip }
+    if ($ph.Entry -in 'get-mordecai', 'update-icon', 'app-getter') { $extra['MORDECAI_ARCHIVE'] = $phaseZip }
     if ($ph.Release) { $extra['MORDECAI_CLI_PACKAGE'] = $cliPackage }
     if ($bare) {
       # The Program Files folder install-windows.cmd looks in for Git and Node.js after an install is the run's own.
@@ -200,7 +211,7 @@ try {
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
 
-    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($ph.Entry -ne 'uninstall') { ", $(if ($route -eq 'node') { 'Node.js' } else { 'PowerShell' }) route" })"
+    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($ph.Entry -ne 'uninstall') { ", $(@{ ps = 'PowerShell route'; node = 'Node.js route'; none = 'no route' }[$route])" })"
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
