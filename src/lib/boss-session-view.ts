@@ -282,10 +282,11 @@ export function branchesNotTaken(s: Session): { id: string; text: string }[] {
 
 /**
  * The shared-screen line at a decision point the Manager decides: a tie, or no leading option at all, which means
- * Vote 2 had no "Most like me" answer. Empty when one option leads. No names, no counts.
+ * Vote 2 had no "Most like me" answer. Empty when one option leads. No names, no counts. The no-answers line says
+ * "the leader decides" like the tie line, by the owner's choice (#66); rewording both is a separate change.
  */
 export function tieLine(result: { leaders: ApproachId[] }): string {
-  if (!result.leaders.length) return `No "Most like me" answers: the ${midWord("manager")} decides`;
+  if (!result.leaders.length) return 'No "Most like me" answers: the leader decides';
   return result.leaders.length > 1 ? "Tie: the leader decides" : "";
 }
 

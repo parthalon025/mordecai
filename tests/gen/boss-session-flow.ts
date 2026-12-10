@@ -47,8 +47,8 @@ const ALL: SessionStatus[] = ["draft", "panel", ...LIVE, "merge", "review", "clo
 
 /** The words these checks expect, per Skin: literal, from the Skin word lists. */
 const T = bySkin({
-  dungeon: { vote1: "Vote 1", vote2: "Vote 2", room: "Boss Room", raid: "Raid", earlyEnd: "End the Raid early: go to the Merge", toMerge: "Go to the merge phase", noAnswers: "No \"Most like me\" answers: the manager decides" },
-  plain: { vote1: "First vote", vote2: "Second vote", room: "Work scenario", raid: "Wargame", earlyEnd: "End the wargame early: go to the shared sequel", toMerge: "Go to the shared sequel phase", noAnswers: "No \"Most like me\" answers: the manager decides" },
+  dungeon: { vote1: "Vote 1", vote2: "Vote 2", room: "Boss Room", raid: "Raid", earlyEnd: "End the Raid early: go to the Merge", toMerge: "Go to the merge phase", noAnswers: "No \"Most like me\" answers: the leader decides" },
+  plain: { vote1: "First vote", vote2: "Second vote", room: "Work scenario", raid: "Wargame", earlyEnd: "End the wargame early: go to the shared sequel", toMerge: "Go to the shared sequel phase", noAnswers: "No \"Most like me\" answers: the leader decides" },
 });
 
 /* ---------- Every step × Presenting × room kind ---------- */
