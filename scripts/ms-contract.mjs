@@ -77,9 +77,10 @@ export function takesPositional(help, commandPath) {
 }
 
 /**
- * The tool's environment: a Manager's computer, with the profile folders moved into `profile`. CI is dropped because the tool
- * reads CI=true (which GitHub Actions sets) as "sign in as a service principal", and then answers `ms app add --help` with a
- * service-principal error instead of the help a Manager sees.
+ * The tool's environment: a Manager's computer, with the profile folders moved into `profile`. CI is left out because the
+ * tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a service principal", and then
+ * refuses every call but --version with a service-principal error. Help included: `ms app add --help` would answer with that
+ * error instead of the help a Manager sees. The installers' helpers leave CI out for the same reason.
  */
 export function toolEnv(base, profile) {
   const env = { ...base };

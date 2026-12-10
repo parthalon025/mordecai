@@ -25,7 +25,8 @@ function checkout(name, { esbuild }) {
     fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "esbuild", version: "0.0.0-stub", main: "lib/main.js" }));
     fs.mkdirSync(path.join(pkg, "lib"));
     // A stand-in for esbuild's JavaScript interface: one output file per entry, importing the generated connector
-    // client as a suite's source does ("../../generated"), and saying which esbuild wrote it. As esbuild does, it
+    // client as a suite's source does ("../../generated") and the stub's own script and call log as tests/gen/lib/connectors.ts
+    // does ("../stub/generated.mjs"), and saying which esbuild wrote it. As esbuild does, it
     // asks the build's plugins to resolve that import first and keeps a path a plugin marks external.
     fs.writeFileSync(path.join(pkg, "lib", "main.js"), `
 const path = require("node:path");
@@ -37,9 +38,9 @@ async function resolve(o, spec) {
   return spec;
 }
 exports.build = async (o) => {
-  const spec = await resolve(o, "../../generated");
-  const text = 'import { Office365UsersService } from "' + spec + '";\\n' +
-    'const r = await Office365UsersService.MyProfile();\\nconsole.log("stub esbuild; connector says " + r.error.message);\\n';
+  const spec = await resolve(o, "../../generated"), scriptSpec = await resolve(o, "../stub/generated.mjs");
+  const text = 'import { Office365UsersService } from "' + spec + '";\\nimport { connectorScript } from "' + scriptSpec + '";\\n' +
+    'const r = await Office365UsersService.MyProfile();\\nconsole.log("stub esbuild; connector says " + r.error.message + "; log " + JSON.stringify(connectorScript.calls()));\\n';
   const outputFiles = o.entryPoints.map((e) => ({ path: file(o.outdir, e), text, contents: Buffer.from(text) }));
   if (o.write === false) return { outputFiles, errors: [], warnings: [] };
   const fs = require("node:fs"); fs.mkdirSync(o.outdir, { recursive: true });
@@ -63,7 +64,8 @@ try {
   check("the bundled suite is written to the output folder", fs.existsSync(written));
   const ran = fs.existsSync(written) ? spawnSync(process.execPath, [written], { encoding: "utf8" }) : { stdout: "", stderr: "" };
   check("it was built by the checkout's own esbuild (the stub), not another one", /^stub esbuild;/.test(ran.stdout), ran.stdout + ran.stderr);
-  check("it loads the stub connector client in the output folder", ran.stdout.trim() === "stub esbuild; connector says stub", ran.stdout + ran.stderr);
+  check("the suite's own import of the stub is the same file: one call, one log entry", ran.stdout.trim().endsWith('; log [{"connector":"Office365UsersService","operation":"MyProfile","args":[]}]'), ran.stdout + ran.stderr);
+  check("it loads the stub connector client in the output folder", /^stub esbuild; connector says stub;/.test(ran.stdout), ran.stdout + ran.stderr);
 
   // No esbuild in the checkout: one plain line naming the install command, no stack trace.
   const bare = checkout("without-esbuild", { esbuild: false });

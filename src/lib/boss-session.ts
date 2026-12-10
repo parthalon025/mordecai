@@ -313,7 +313,7 @@ export function sessionFootprint(s: Session, who: Leavers, stay: readonly string
  * one leaver in this Session only, so their Vote 1 and Vote 2 still pair and two leavers still count as two); their held responses,
  * debrief answers and why text are deleted (the reason tags stay); they leave the frozen group; their name in the text the Manager wrote
  * (a Raid title, injects, the review, a Guild name) becomes "[person]", because once they leave the group nothing tells the Party read to
- * scrub it, and so does their name in why lines other Crawlers wrote (ADR 0016). `stay` is everyone still on the roster: a name of theirs is
+ * scrub it, and so does their name in why lines other Crawlers wrote (ADR 0018). `stay` is everyone still on the roster: a name of theirs is
  * never rewritten, so the leaver's first name alone stays when one of them has it. Response numbers are remembered as numbers only, so a
  * recount never reads them by name again. The same Session comes back when it held nothing of theirs.
  */

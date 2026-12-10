@@ -47,7 +47,7 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
-    version: "1.14.1",
+    version: "1.14.2",
     date: "2026-12-10",
     name: "You choose when nobody answers, and Remove reaches why lines others wrote",
     summary: "When nobody answers \"Most like me\" at a {decisionPoint}, you now choose the option and the {raid} moves on, and Remove replaces a leaver's name with \"[person]\" in why lines other {crawler:many} wrote.",
@@ -61,6 +61,19 @@ const RELEASE_TEXT: Release[] = [
         title: "Remove takes their name out of why lines others wrote",
         text: "When you remove {crawler:a}, a why line another {crawler} wrote that names them keeps its words, with \"[person]\" in place of their name, in every {bossRoom} {session}. Their name no longer shows in the round robin, in a Private export with why text or in your {thinkingMap}. Remove counts those {session:many} in its \"Their name in the text of\" line before anything goes, and Clear leftovers does the same for someone who left earlier. Reason tags and totals don't change.",
         to: "/people",
+      },
+    ],
+  },
+  {
+    version: "1.14.1",
+    date: "2026-12-10",
+    name: "Setup signs you in on every computer",
+    summary: "On a computer set up for automated builds or deployment pipelines, setup no longer stops at sign-in.",
+    items: [
+      {
+        title: "Sign in on any computer",
+        text: "Some computers are set up for automated builds, and an IT admin may run setup from a deployment pipeline. There, the setup tool asked for a kind of sign-in made for automated builds, which needs codes no person has, so setup stopped at sign-in. Setup now signs you in and asks its questions in the window, as on any other computer, and everything else it does stays the same. If setup stopped at sign-in before, running it again finishes the install. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
+        to: "/handbook",
       },
     ],
   },

@@ -151,7 +151,7 @@ for (const d of DESTINATIONS)
 }
 
 // A Crawler who left (ADR 0013): their why text goes with them, the tags and everyone else's text stay, and no destination keeps their address.
-// A line another Crawler wrote that names them keeps its words, with their name replaced by "[person]" (ADR 0016), in every copy that can
+// A line another Crawler wrote that names them keeps its words, with their name replaced by "[person]" (ADR 0018), in every copy that can
 // show why text, also where a live read still holds the original line.
 {
   const gone = forgetPeople(playedOnce.s, { names: [NAMES[0]!], mails: [VOTERS[0]!] }, NAMES.slice(1));

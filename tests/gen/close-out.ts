@@ -331,7 +331,7 @@ for (const file of Object.keys(PATHS) as FileId[]) {
       ...bossSession(), id: "s5", room: { ...room, title: "Avery Brooks hands over to Avery Chen", pressures: ["time"] }, group: { key: "", name: "Party", members: ["Avery Chen", "Mika Jordan"] },
       moves: [{ id: "main", turn: 1, type: "action", chosen: null, tieBreak: false, injects: ["Avery asks for the numbers", "Jordan asks Mika Jordan"] }], held: [], debrief: [],
       loadouts: [vote("w1", "mika@contoso.com", 0, "3"), vote("w2", "mika@contoso.com", 0, "4"), vote("w1", "chen@contoso.com", 1, "5")],
-      // Why lines Mika and Avery Chen wrote: the same rule as the Manager's text (ADR 0016).
+      // Why lines Mika and Avery Chen wrote: the same rule as the Manager's text (ADR 0018).
       whyText: { "3": "Avery asked twice about risk", "4": "Ask Avery Chen", "5": "Ask Avery Brooks" }, reasons: { "3": { tags: ["risk"], matches: true }, "4": { tags: ["untagged"], matches: null }, "5": { tags: ["untagged"], matches: null } },
     } as unknown as Session;
     d5.files.set(SESSIONS_PATH, JSON.stringify({ version: 1, sessions: [shared] }));
@@ -349,7 +349,7 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   }
 
   {
-    // Why lines other Crawlers wrote (ADR 0016): a saved line that names the leaver keeps its words, with their name replaced by "[person]"
+    // Why lines other Crawlers wrote (ADR 0018): a saved line that names the leaver keeps its words, with their name replaced by "[person]"
     // by the rule Remove uses for the Manager's text. The leaver's own lines go (ADR 0013); every other line, every reason tag and the totals
     // stay as they were. No one who stays is named Avery, so "Avery" alone goes too.
     const AVERY = "avery@contoso.com", SAM = "sam@contoso.com", PRIYA = "priya@contoso.com";
@@ -577,7 +577,7 @@ for (const file of Object.keys(PATHS) as FileId[]) {
   ok(again.done && again.results.length === 0, "running it again does nothing");
 }
 {
-  // Why lines other Crawlers wrote (ADR 0016): a former Crawler Clear leftovers already finds (off the roster, still named on a Quest) is
+  // Why lines other Crawlers wrote (ADR 0018): a former Crawler Clear leftovers already finds (off the roster, still named on a Quest) is
   // replaced with "[person]" in a staying Crawler's saved line, counted in the same line as Remove's. A line naming only people on the roster
   // is untouched, and an empty roster still clears nothing.
   const d = await seed();

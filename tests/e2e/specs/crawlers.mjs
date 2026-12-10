@@ -307,7 +307,7 @@ await step("Add crawler: typed themes are checked, not silently dropped", async 
 });
 
 // Remove (ADR 0013): Elena has a Quest, an ended Alliance with Avery, a Loot box, and is the partner on Avery's Quest. In a Boss Room Session
-// she never joined, Priya's saved why line names her (ADR 0016).
+// she never joined, Priya's saved why line names her (ADR 0018).
 const ROSTER = "/Team Strengths Tracker/roster.json", PLANS = "/Team Strengths Tracker/development-plans.json", LOOT = "/Team Strengths Tracker/gestalt-loot.json", SESSIONS = "/Team Strengths Tracker/boss-sessions.json";
 const ROOM = { key: "room-rm-e2e", source: "custom", title: "Launch slip", category: "customer-escalation", role: "general", pressures: ["time"], happening: "x", involved: "x", stakes: "x", success: "x", constraints: "x", type: "single", referenceType: "none", updated: "",
   approaches: [["A", "Executing"], ["B", "Influencing"], ["C", "Relationship Building"], ["D", "Strategic Thinking"]].map(([id, domain]) => ({ id, text: `Approach ${id}`, domain })) };

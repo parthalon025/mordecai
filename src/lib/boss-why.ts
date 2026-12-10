@@ -3,7 +3,7 @@ import type { RawResponse, ReasonEntry, Session } from "@/lib/boss-types";
 import { fromSkin, midWord, productName } from "@/lib/skin";
 import { removeNames } from "@/lib/names";
 
-// The one owner of why text and its privacy rules (ADR 0006, 0010, 0016). Why lines are
+// The one owner of why text and its privacy rules (ADR 0006, 0010, 0018). Why lines are
 // coded into reason tags by fixed word rules (no AI); tags are shown as tags and
 // counts, never as quotes, and outlive deleted text. Text is kept in
 // boss-sessions.json until the manager deletes it (no timed purge). Every exit
@@ -96,7 +96,7 @@ function withoutWhyOf(s: Session, refs: readonly string[]): Session {
 /**
  * A Session's saved why text once people leave the Party. Their own lines (`own`, their response refs) are deleted (ADR 0013). In every
  * other saved line their names become "[person]" by the rule Remove uses for the Manager's text (`removeNames`; a name in `keep`, everyone
- * who stays, is never rewritten), and every other character stays (ADR 0016). Reason tags and matches stay as they were, never worked out
+ * who stays, is never rewritten), and every other character stays (ADR 0018). Reason tags and matches stay as they were, never worked out
  * again from the new text; `captureWhy` never saves a tagged line again, so a later read of the original answers can't bring the name back.
  * `named`: another Crawler's saved line named them. The same Session comes back when there was nothing to change.
  */
