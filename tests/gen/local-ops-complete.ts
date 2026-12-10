@@ -99,7 +99,7 @@ for (const key of called.keys()) ok(answered.has(key), `${key} is answered by th
 for (const [key, where] of answered) if (where !== "the typed call table") ok(called.has(key), `${key} (${where}) is an operation the app calls`);
 ok(inPage.join() === "microsoftcopilotstudio.ExecuteCopilotAsyncV2", `Copilot Studio counts as answered in the page, and only it (${inPage.join(", ")})`);
 ok(ANSWERED_IN_PAGE["microsoftcopilotstudio.ExecuteCopilotAsyncV2"]?.code === "microsoft365Only", "with the Microsoft-365-only failure");
-ok(typed.length === 0, `the typed call table is empty until the wire Module's list reaches this branch with the Files move (${typed.join(", ")})`);
+ok(typed.length === 0, `the typed call table is empty until #121 binds it to the wire Module's Files calls (${typed.join(", ")})`);
 ok(Object.keys(OPS).sort().join() === [
   "office365users.DirectReports_V2", "office365users.Manager_V2", "office365users.MyProfile_V2", "office365users.SearchUserV2", "office365users.UserPhoto_V2",
   "onedriveforbusiness.GetFileContentByPath", "onedriveforbusiness.GetFileMetadataByPath",

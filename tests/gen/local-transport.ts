@@ -152,7 +152,7 @@ type Probes = {
   "probe.read": CallSpec<{ path: string }, { text: string }>;
   "probe.save": CallSpec<{ path: string; text: string }, { saved: true }>;
 };
-/** Test-only calls that read and write a OneDrive file: the wire Module's real list reaches this branch with the Files move. */
+/** Test-only calls that read and write a OneDrive file: the wire Module's real list (FilesCalls) came with the Files move, and #121 binds the table to it. */
 const probes = callTable<Probes>({
   "probe.read": {
     fields: { path: "required" },

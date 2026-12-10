@@ -1,8 +1,10 @@
 // Runs on the local route.
-// OneDrive reads by path end to end (docs/specs/local-route.md, section 16): the app's drive module -> the generated
-// client -> the stand-in and the page transport -> a program in this process -> the fake Graph. Content through
-// Graph's download redirect, a missing file as 404 (readJson's fallback), the metadata shape and its FileLocator,
-// refused paths, and the one file-id parser, which takes back the FileLocator metadata gives.
+// OneDrive reads by path end to end (docs/specs/local-route.md, section 16): the app's Drive Module and its CMR Files
+// Adapter (src/lib/files-cmr.ts) -> the generated client -> the stand-in and the page transport -> a program in this
+// process -> the fake Graph. Content through Graph's download redirect, a missing file as 404 (readJson's fallback), the
+// metadata shape and its FileLocator, refused paths, and the one file-id parser, which takes back the FileLocator metadata
+// gives. Since the Files move (#106) the Drive Module answers a file's text and where it is, so the connector's own shapes
+// (bytes, the metadata's fields) are read on the generated client, the operations the Files Adapter calls.
 import path from "node:path";
 import { isNotFound, lookupFile, readFile, readJson } from "@/lib/drive";
 import { OneDriveforBusinessService } from "../../generated/services/OneDriveforBusinessService";
@@ -32,8 +34,9 @@ asPage(server.program.port, await openWindow(server.program.port, server.program
   ok(download?.host === DOWNLOAD_HOST && !download.auth && g.log.length === 2, "the 302 is followed once, without Authorization");
   const raw = await OneDriveforBusinessService.GetFileContentByPath(ROSTER, false);
   ok(raw.success && raw.data instanceof Uint8Array && (raw as unknown as { fileName?: string }).fileName === "roster.json", "the content arrives as bytes with the file's name");
-  const binary = await readFile("/Team Strengths Tracker/Photos/a b#c.png");
-  ok(binary.success && Array.from(binary.data as Uint8Array).join() === "137,80,78,71", "a name with a space and # is encoded and read");
+  ok((await readFile(ROSTER)).data === appFiles(REPO)[ROSTER], "the Drive Module's readFile answers the file's text");
+  const binary = await OneDriveforBusinessService.GetFileContentByPath("/Team Strengths Tracker/Photos/a b#c.png", false);
+  ok(binary.success && binary.data instanceof Uint8Array && Array.from(binary.data).join() === "137,80,78,71", "a name with a space and # is encoded and read");
   ok(g.log.some((e) => e.path === "/v1.0/me/drive/root:/Team Strengths Tracker/Photos/a b#c.png:/content"), "each segment is encoded once");
 
   g.log.length = 0;
@@ -45,7 +48,7 @@ asPage(server.program.port, await openWindow(server.program.port, server.program
 
 /* ---------- Metadata by path ---------- */
 {
-  const meta = await lookupFile(ROSTER);
+  const meta = await OneDriveforBusinessService.GetFileMetadataByPath(ROSTER);
   const m = (meta.data ?? {}) as Record<string, unknown>;
   ok(meta.success && typeof m.Id === "string" && m.Name === "roster.json" && m.NameNoExt === "roster" && m.DisplayName === "roster.json", "metadata names the file");
   ok(m.Path === ROSTER && m.IsFolder === false && m.MediaType === "application/json" && typeof m.Size === "number" && typeof m.ETag === "string" && m.LastModified === "2026-10-01T12:00:00Z", "metadata has the connector's fields");
@@ -53,6 +56,8 @@ asPage(server.program.port, await openWindow(server.program.port, server.program
   ok(/b![A-Za-z0-9_-]{20,}/.exec(String(m.FileLocator))?.[0] === FAKE_DRIVE_ID, "the drive id is found in FileLocator as boss-sources.ts finds it");
   const line = g.log.at(-1)!;
   ok(line.path === `/v1.0/me/drive/root:${ROSTER}` && line.query === "$select=id,name,size,eTag,lastModifiedDateTime,file,folder,parentReference", `metadata asks for its fields (${line.query})`);
+  const located = await lookupFile(ROSTER);
+  ok(located.success && located.data?.Id === m.Id && located.data?.FileLocator === m.FileLocator, "the Drive Module's lookupFile takes the item id and FileLocator from it");
   const gone = await lookupFile("/Team Strengths Tracker/missing.json");
   ok(!gone.success && isNotFound(gone.error), "missing metadata answers 404, which mutateFile reads as create");
 }

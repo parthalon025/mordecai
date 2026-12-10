@@ -2,7 +2,7 @@
 // connector name both pass the endpoint's one name check and reach their handler; an unknown name is refused before any
 // request; an argument that fails validation sends nothing to Graph; Graph failures keep their status. The compile-time
 // half (a call with no handler does not compile) is tests/local/call-table-types.ts, run by the gate's tsc.
-// The list of calls here is test-only: the wire Module's real list reaches this branch with the Files move.
+// The list of calls here is test-only: the wire Module's real list (FilesCalls) came with the Files move, and #121 binds the table to it.
 import path from "node:path";
 import { createGraph } from "../../local/src/graph.ts";
 import { BadParameter, callTable, ok as okGraph, type CallSpec, type OpContext } from "../../local/src/ops/handler.ts";

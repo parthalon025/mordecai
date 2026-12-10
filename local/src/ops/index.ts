@@ -13,9 +13,9 @@ import { getFileContentByPath, getFileMetadataByPath } from "./onedrive.ts";
 import { directReports, manager, myProfile, searchUser, userPhoto } from "./users.ts";
 
 /**
- * The typed calls, over a list of calls. Empty until the wire Module's list (the types-only Module on main) reaches this
- * branch with the Files move; the first local Files ticket binds this table to that list, so a call without a handler
- * fails to compile (tests/local/call-table-types.ts).
+ * The typed calls, over a list of calls. The wire Module's list (FilesCalls in src/lib/wire-shapes.ts) came with the Files
+ * move; this table stays empty until the first local Files ticket (#121) binds it to that list, so a call without a
+ * handler fails to compile (tests/local/call-table-types.ts).
  */
 export type WireCalls = Record<never, never>;
 export const CALLS: AnyCallTable = callTable<WireCalls>({});

@@ -1,4 +1,4 @@
-// Lint for what eslint cannot say. Run by the gate:
+// Lint for what eslint cannot say, and the self-test of Mordecai's one ESLint rule (7). Run by the gate:
 //   node tests/lint/check.mjs
 // 1. Test lint: no unexplained sleeps or wall-clock reads in the e2e.
 //    Marker on the same or previous line: `// elapsed-time: <reason>` (waitForTimeout), `// clock-ok: <reason>` (Date in specs).
@@ -28,15 +28,27 @@
 //    a namespace, `export *` or a bare import) from any other Module fails, naming the Module and the client; so does a client the Module
 //    is not listed for. A glob string that names generated/ counts as an import everywhere except the agent Module, whose glob may name
 //    only the Copilot Studio client (MAY_GLOB_GENERATED). An entry that no longer holds fails too, so the list shrinks as each area moves
-//    onto its CMR Adapter Module. The check is here, not in the ESLint config (a protected scaffold file).
-// 7. src/index.css leaves the On this computer route's files out of Tailwind's scan, so the CMR stylesheet never changes.
-// 8. No two decision records (docs/adr/NNNN-<title>.md) share a number. Branches take their numbers ahead (the work-in-flight
-//    issue), and a merge can still bring two records with one number.
-// The checks in 2 to 8 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, CSS_SELF_TESTS, ADR_SELF_TESTS); a rule that stops matching fails the gate.
+//    onto its CMR Adapter Module. The check is here rather than in the ESLint config, a template-owned file where Mordecai keeps its edits to the one rule in 7 (issue #197).
+// 7. No spreadsheet reading with SheetJS in src: the ESLint rule `aether-app/no-sheetjs-read` (eslint.config.js) fails app code that names SheetJS's
+//    `read`, `readFile` or `readFileSync` (on the namespace or default import, imported by name, taken out of the namespace or re-exported), imports
+//    `xlsx` dynamically, or uses the namespace or default import in any way it cannot follow (copied, passed, spread, exported, a computed member):
+//    only direct member access (`XLSX.write`, `XLSX.utils...`), a destructuring with static keys and types pass. Mordecai only writes workbooks, which
+//    is why the two xlsx Dependabot alerts are dismissed as "vulnerable code not used" (issue #197: the prototype-pollution alert needs SheetJS to
+//    read a crafted file; the regular-expression alert names no code path). Unlike 2 to 6 this is an ESLint rule, so the check here runs the project's
+//    own ESLint config on sample sources: a config that loses the rule fails.
+// 8. The wire Module and the CMR Adapter Modules (spec #94). src/lib/wire-shapes.ts, the shapes that cross the wire, holds types only
+//    (interfaces and type aliases) and imports nothing: the program takes it with a type-only import, and staging copies only the
+//    program's folder. A CMR Adapter Module (src/lib/*-cmr.ts) imports only the generated clients, the connector-error Module and the
+//    wire Module, never the area Module above it, so the route's Adapter swaps whole.
+// 9. src/index.css leaves the On this computer route's files out of Tailwind's scan, so the CMR stylesheet never changes.
+// 10. No two decision records (docs/adr/NNNN-<title>.md) share a number. Branches take their numbers ahead (the work-in-flight
+//     issue), and a merge can still bring two records with one number.
+// The checks in 2 to 10 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, SHEETJS_PROBES, WIRE_SELF_TESTS, CSS_SELF_TESTS, ADR_SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { ESLint } from "eslint";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.join(HERE, "..", "..");
@@ -344,9 +356,9 @@ const MAY_REACH_GENERATED = {
   "src/lib/boss-sources.ts": ["ExcelOnline_Business_Service", "SharePointService"],
   "src/lib/calendar.ts": ["Office365OutlookService"],
   "src/lib/directory.ts": ["Office365UsersService"],
-  "src/lib/drive.ts": ["OneDriveforBusinessService", "SharePointService"],
   "src/lib/duels.ts": ["Office365OutlookService"],
   "src/lib/email.ts": ["Office365OutlookService"],
+  "src/lib/files-cmr.ts": ["OneDriveforBusinessService", "SharePointService"],
 };
 // The one Module that may glob the generated folder, and the only client its glob may name: Ask Gestalt's optional Copilot Studio client.
 // Anywhere else a glob string that names the generated folder counts as an import.
@@ -443,8 +455,8 @@ const REACH_SELF_TESTS = [
   ["a Module off the list imports a client by name", "src/lib/x.ts", 'import { OneDriveforBusinessService } from "../../generated";', 1, ["src/lib/x.ts", "OneDriveforBusinessService"]],
   ["a hit for each client a Module off the list names", "src/lib/x.ts", 'import { Office365UsersService, MicrosoftFormsService } from "../../generated";', 2, ["src/lib/x.ts"]],
   ["a client renamed on import is named by its own name", "src/lib/x.ts", 'import { Office365UsersService as U } from "../../generated";', 1, ["src/lib/x.ts", "Office365UsersService"]],
-  ["a listed Module may name its own clients", "src/lib/drive.ts", 'import { OneDriveforBusinessService, SharePointService } from "../../generated";', 0, []],
-  ["a listed Module may not name another Module's client", "src/lib/drive.ts", 'import { OneDriveforBusinessService, Office365UsersService } from "../../generated";', 1, ["src/lib/drive.ts", "Office365UsersService"]],
+  ["a listed Module may name its own clients", "src/lib/files-cmr.ts", 'import { OneDriveforBusinessService, SharePointService } from "../../generated";', 0, []],
+  ["a listed Module may not name another Module's client", "src/lib/files-cmr.ts", 'import { OneDriveforBusinessService, Office365UsersService } from "../../generated";', 1, ["src/lib/files-cmr.ts", "Office365UsersService"]],
   ["a client's own file by path", "src/lib/x.ts", 'import { S } from "../../generated/services/Office365OutlookService";', 1, ["src/lib/x.ts", "Office365OutlookService"]],
   ["a client's model by path", "src/lib/x.ts", 'import type { M } from "../../generated/models/SharePointModel";', 1, ["src/lib/x.ts", "SharePointModel"]],
   ["a client, re-exported by name", "src/lib/x.ts", 'export { SharePointService } from "../../generated";', 1, ["src/lib/x.ts", "SharePointService"]],
@@ -454,7 +466,7 @@ const REACH_SELF_TESTS = [
   ["every client, as export * as", "src/lib/x.ts", 'export * as G from "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
   ["every client, as a bare import", "src/lib/x.ts", 'import "../../generated";', 1, ["src/lib/x.ts", "every generated client"]],
   ["every client, as a dynamic import of the folder", "src/lib/x.ts", 'const g = await import("../../generated");', 1, ["src/lib/x.ts", "every generated client"]],
-  ["a listed Module may not take every client", "src/lib/drive.ts", 'import * as G from "../../generated"; export const all = G;', 1, ["src/lib/drive.ts", "every generated client"]],
+  ["a listed Module may not take every client", "src/lib/files-cmr.ts", 'import * as G from "../../generated"; export const all = G;', 1, ["src/lib/files-cmr.ts", "every generated client"]],
   ["the path counts from the file, and the folder is generated/ at the app root", "src/lib/deep/x.ts", 'import { A } from "../../../generated/services/SharePointService"; import { B } from "../../generated/services/SharePointService"; import { C } from "../generated";', 1, ["src/lib/deep/x.ts", "SharePointService"]],
   ["an alias into src is not the generated folder", "src/lib/x.ts", 'import { A } from "@/lib/generated-names"; import { B } from "generated-things";', 0, []],
   ["a glob naming the generated folder, outside the agent Module", "src/lib/x.ts", 'const all = import.meta.glob("../../generated/services/*.ts");', 1, ["src/lib/x.ts", "../../generated/services/*.ts"]],
@@ -468,7 +480,7 @@ const REACH_SELF_TESTS = [
   ["the agent Module's glob for the Copilot Studio client passes", "src/lib/agent.ts", 'const found = import.meta.glob("../../generated/services/MicrosoftCopilotStudioService.ts");', 0, []],
   ["the agent Module's glob for any other client fails", "src/lib/agent.ts", 'const found = import.meta.glob("../../generated/services/*.ts");', 1, ["src/lib/agent.ts", "../../generated/services/*.ts"]],
   ["the agent Module may not import the client", "src/lib/agent.ts", 'import { MicrosoftCopilotStudioService } from "../../generated";', 1, ["src/lib/agent.ts", "MicrosoftCopilotStudioService"]],
-  ["a listed Module may not glob the folder", "src/lib/drive.ts", 'const all = import.meta.glob("../../generated/services/OneDriveforBusinessService.ts");', 1, ["src/lib/drive.ts", "OneDriveforBusinessService.ts"]],
+  ["a listed Module may not glob the folder", "src/lib/files-cmr.ts", 'const all = import.meta.glob("../../generated/services/OneDriveforBusinessService.ts");', 1, ["src/lib/files-cmr.ts", "OneDriveforBusinessService.ts"]],
   ["comments and strings are not imports", "src/lib/x.ts", '// import { SharePointService } from "../../generated";\nconst s = \'import { SharePointService } from "../../generated"\';', 0, []],
 ];
 for (const [name, rel, source, want, words] of REACH_SELF_TESTS) {
@@ -503,13 +515,86 @@ for (const [name, files, list, want, words] of REACH_ALL_TESTS) {
   if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}`); process.exit(1); }
 }
 
+/* ---------- 8. The wire Module holds types only; a CMR Adapter Module imports only its clients and two Modules ---------- */
+const WIRE_MODULE = "src/lib/wire-shapes.ts";
+const isCmrAdapter = (rel) => /^src\/lib\/[^/]+-cmr\.tsx?$/.test(rel);
+/** What a CMR Adapter Module may import besides the generated clients (rule 6 says which of those). */
+const CMR_MAY_IMPORT = ["src/lib/connector-error", "src/lib/wire-shapes"];
+
+/** The Module a specifier written in `rel` names: an app path without its extension, or the package name as written. */
+function modulePath(rel, spec) {
+  let p = spec;
+  if (p.startsWith("@/")) p = "src/" + p.slice(2);
+  else if (p.startsWith(".")) p = path.posix.join(path.posix.dirname(rel), p);
+  else return p;
+  return path.posix.normalize(p).replace(/\.(?:tsx?|m?js)$/, "");
+}
+
+/** Every import in one source file, type-only ones too: import and export-from declarations, dynamic imports and import types. */
+function importsOf(sf) {
+  const out = [];
+  const visit = (n) => {
+    if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteralLike(n.moduleSpecifier)) out.push({ n, spec: n.moduleSpecifier.text });
+    else if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0])) out.push({ n, spec: n.arguments[0].text });
+    else if (ts.isImportTypeNode(n) && ts.isLiteralTypeNode(n.argument) && ts.isStringLiteral(n.argument.literal)) out.push({ n, spec: n.argument.literal.text });
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+function wireRule(rel, text) {
+  if (rel !== WIRE_MODULE && !isCmrAdapter(rel)) return [];
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const at = (n) => `${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+  const hits = [];
+  if (rel === WIRE_MODULE) {
+    for (const { n, spec } of importsOf(sf)) hits.push(`${at(n)}: ${rel} imports "${spec}": the wire Module imports nothing (the program takes it with a type-only import, and staging copies only the program's folder)`);
+    for (const st of sf.statements) {
+      if (ts.isInterfaceDeclaration(st) || ts.isTypeAliasDeclaration(st)) continue;
+      if (ts.isExportDeclaration(st) && (st.moduleSpecifier || st.isTypeOnly)) continue; // an export-from is an import, counted above; `export type { X }` is a type
+      if (ts.isImportDeclaration(st)) continue; // counted above
+      hits.push(`${at(st)}: ${rel} holds \`${st.getText(sf).split("\n")[0].slice(0, 60)}\`: the wire Module holds types only (interfaces and type aliases)`);
+    }
+  } else {
+    for (const { n, spec } of importsOf(sf)) {
+      const p = modulePath(rel, spec);
+      if (p === "generated" || p.startsWith("generated/") || CMR_MAY_IMPORT.includes(p)) continue;
+      hits.push(`${at(n)}: ${rel} imports "${spec}": a CMR Adapter Module imports only the generated clients, the connector-error Module (src/lib/connector-error.ts) and the wire Module (src/lib/wire-shapes.ts), never the area Module above it`);
+    }
+  }
+  return hits;
+}
+
+const WIRE_SELF_TESTS = [
+  // [name, rel, source, number of hits, words every hit must hold]
+  ["the wire Module: interfaces and type aliases pass", "src/lib/wire-shapes.ts", 'export interface A { a: string }\nexport type B = "x" | { v: A };\ntype C = A;\nexport type { C };', 0, []],
+  ["the wire Module: an import fails", "src/lib/wire-shapes.ts", 'import { x } from "@/lib/payload";\nexport type A = string;', 1, ["src/lib/wire-shapes.ts", "@/lib/payload", "imports nothing"]],
+  ["the wire Module: a type-only import fails too", "src/lib/wire-shapes.ts", 'import type { Files } from "./files-cmr";', 1, ["src/lib/wire-shapes.ts", "./files-cmr"]],
+  ["the wire Module: an import type fails", "src/lib/wire-shapes.ts", 'export type A = import("./drive").DriveResult<string>;', 1, ["src/lib/wire-shapes.ts", "./drive"]],
+  ["the wire Module: an export-from fails", "src/lib/wire-shapes.ts", 'export type { A } from "./other";', 1, ["src/lib/wire-shapes.ts", "./other"]],
+  ["the wire Module: a value fails", "src/lib/wire-shapes.ts", 'export const METHODS = ["read"] as const;', 1, ["src/lib/wire-shapes.ts", "types only", "METHODS"]],
+  ["the wire Module: a function, a class and an enum fail", "src/lib/wire-shapes.ts", "export function f() {}\nexport class K {}\nexport enum E { A }", 3, ["src/lib/wire-shapes.ts", "types only"]],
+  ["a CMR Adapter: its clients, the connector-error and wire Modules pass", "src/lib/files-cmr.ts", 'import { SharePointService } from "../../generated";\nimport type { Files } from "@/lib/wire-shapes";\nimport { connectorErrorMessage } from "./connector-error";\nimport { A } from "../../generated/services/SharePointService";', 0, []],
+  ["a CMR Adapter: the area Module above it fails", "src/lib/files-cmr.ts", 'import { isNotFound } from "@/lib/drive";', 1, ["src/lib/files-cmr.ts", "@/lib/drive", "never the area Module"]],
+  ["a CMR Adapter: a type-only import of another Module fails", "src/lib/mail-cmr.ts", 'import type { Mail } from "./email";', 1, ["src/lib/mail-cmr.ts", "./email"]],
+  ["a CMR Adapter: a dynamic import and an export-from fail", "src/lib/files-cmr.ts", 'const p = await import("@/lib/payload");\nexport { readJson } from "./drive";', 2, ["src/lib/files-cmr.ts"]],
+  ["a CMR Adapter: a package fails", "src/lib/files-cmr.ts", 'import { z } from "zod";', 1, ["src/lib/files-cmr.ts", "zod"]],
+  ["any other Module may import the Drive Module", "src/lib/roster.ts", 'import { readFile } from "@/lib/drive";', 0, []],
+];
+for (const [name, rel, source, want, words] of WIRE_SELF_TESTS) {
+  const found = wireRule(rel, source);
+  const missing = found.flatMap((h) => words.filter((w) => !h.includes(w)));
+  if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}`); process.exit(1); }
+}
+
 const bad = [];
 const srcFiles = walk(path.join(APP, "src")).filter((f) => /\.(ts|tsx)$/.test(f));
 const srcTexts = {};
 for (const f of srcFiles) {
   const rel = path.relative(APP, f).replaceAll("\\", "/");
   const text = fs.readFileSync(f, "utf8");
-  bad.push(...bypasses(rel, text), ...cuts(rel, text), ...top5s(rel, text));
+  bad.push(...bypasses(rel, text), ...cuts(rel, text), ...top5s(rel, text), ...wireRule(rel, text));
   srcTexts[rel] = text;
 }
 bad.push(...reachesAll(srcTexts));
@@ -518,6 +603,64 @@ const pageFiles = walk(path.join(APP, "local", "pages")).filter((f) => f.endsWit
 for (const f of pageFiles) bad.push(...bypasses(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
 const styleSheets = walk(path.join(APP, "src")).filter((f) => f.endsWith(".css"));
 for (const f of styleSheets) bad.push(...cuts(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
+
+/* ---------- 7. The ESLint rule that keeps SheetJS from reading spreadsheets (issue #197) ---------- */
+// The two Dependabot alerts on xlsx 0.18.5 are dismissed as "vulnerable code not used" because Mordecai only writes workbooks.
+// `aether-app/no-sheetjs-read` in eslint.config.js keeps that true. This proves, with the project's own ESLint config, that the rule
+// goes red on a read and stays green on a write, so a config that loses the rule (a template refresh, a re-listed rule block) fails the gate.
+const SHEETJS_RULE = "aether-app/no-sheetjs-read";
+const SHEETJS_PROBES = [
+  // [name, file the source is linted as, source, number of reports from the rule]
+  ["XLSX.read on the namespace import", "src/lib/x.ts", 'import * as XLSX from "xlsx"; export const b = (d: ArrayBuffer) => XLSX.read(d);', 1],
+  ["readFile on the namespace import", "src/lib/x.ts", 'import * as XLSX from "xlsx"; XLSX.readFile("a.xlsx");', 1],
+  ["readFileSync on the namespace import", "src/lib/x.ts", 'import * as XLSX from "xlsx"; XLSX.readFileSync("a.xlsx");', 1],
+  ["the namespace under another name", "src/lib/x.ts", 'import * as Sheets from "xlsx"; Sheets.read(new Uint8Array());', 1],
+  ["the default import", "src/lib/x.ts", 'import XLSX from "xlsx"; XLSX.read(new Uint8Array());', 1],
+  ["read imported by name", "src/lib/x.ts", 'import { read } from "xlsx"; read(new Uint8Array());', 1],
+  ["read imported by name and renamed", "src/lib/x.ts", 'import { read as parse } from "xlsx"; parse(new Uint8Array());', 1],
+  ["readFile imported by name next to writers", "src/lib/x.ts", 'import { readFile, write, utils } from "xlsx"; readFile("a.xlsx");', 1],
+  ["read named by a string key", "src/lib/x.ts", 'import * as XLSX from "xlsx"; XLSX["read"](new Uint8Array());', 1],
+  ["read taken out of the namespace", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const { read } = XLSX; read(new Uint8Array());', 1],
+  ["read kept in a variable", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const r = XLSX.read; r(new Uint8Array());', 1],
+  ["the namespace copied to a variable", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const X = XLSX; X.read(new Uint8Array());', 1],
+  ["read through .default on the namespace", "src/lib/x.ts", 'import * as XLSX from "xlsx"; XLSX.default.read(new Uint8Array());', 1],
+  ["read assigned out of the namespace", "src/lib/x.ts", 'import * as XLSX from "xlsx"; let r: unknown; ({ read: r } = XLSX); void r;', 1],
+  ["read left in the rest of a destructuring", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const { utils, ...rest } = XLSX; void utils; rest.read(new Uint8Array());', 1],
+  ["read taken out by a template key", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const { [`read`]: r } = XLSX; r(new Uint8Array());', 1],
+  ["the namespace handed to a function that reads", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const f = (m: typeof XLSX) => m.read(new Uint8Array()); f(XLSX);', 1],
+  ["the namespace exported for another Module to read", "src/lib/x.ts", 'import * as XLSX from "xlsx"; export { XLSX };', 1],
+  ["a member named by a variable", "src/lib/x.ts", 'import * as XLSX from "xlsx"; const k = "read"; (XLSX as unknown as Record<string, (d: Uint8Array) => unknown>)[k](new Uint8Array());', 1],
+  ["the namespace spread into an object", "src/lib/x.ts", 'import * as XLSX from "xlsx"; export const all = { ...XLSX };', 1],
+  ["the default taken by name", "src/lib/x.ts", 'import { default as Sheets } from "xlsx"; const S = Sheets; S.read(new Uint8Array());', 1],
+  ["only writers named on the namespace and its default", "src/lib/x.ts", 'import * as XLSX from "xlsx"; XLSX.default.utils.book_new(); const { utils, write } = XLSX; void utils; void write;', 0],
+  ["a type of the namespace and a type taken from it", "src/lib/x.ts", 'import * as XLSX from "xlsx"; export type W = XLSX.WorkBook; export type T = typeof XLSX; export type U = typeof XLSX.utils;', 0],
+  ["read through a type assertion", "src/lib/x.ts", 'import * as XLSX from "xlsx"; (XLSX as unknown as { read: (d: Uint8Array) => unknown }).read(new Uint8Array());', 1],
+  ["read re-exported by name", "src/lib/x.ts", 'export { read } from "xlsx";', 1],
+  ["everything re-exported", "src/lib/x.ts", 'export * from "xlsx";', 1],
+  ["the default re-exported for another Module to read", "src/lib/x.ts", 'export { default } from "xlsx";', 1],
+  ["the default re-exported under another name", "src/lib/x.ts", 'export { default as Sheets } from "xlsx";', 1],
+  ["an import-equals require, which the rule cannot follow", "src/lib/x.ts", 'import XLSX = require("xlsx"); XLSX.read(new Uint8Array());', 1],
+  ["writers re-exported by name", "src/lib/x.ts", 'export { write, utils } from "xlsx";', 0],
+  ["a file in a tsx Module", "src/components/x.tsx", 'import * as XLSX from "xlsx"; export const X = () => <p>{String(XLSX.read(new Uint8Array()))}</p>;', 1],
+  ["a subpath of the package", "src/lib/x.ts", 'import * as XLSX from "xlsx/xlsx.mjs"; XLSX.read(new Uint8Array());', 1],
+  ["a dynamic import, which the rule cannot follow", "src/lib/x.ts", 'export const load = () => import("xlsx");', 1],
+  ["a require, which the rule cannot follow", "src/lib/x.ts", 'const XLSX = require("xlsx"); XLSX.read(new Uint8Array());', 1],
+  ["a Module that locks its own rule block still has the rule", "src/lib/barcode-scan.ts", 'import * as XLSX from "xlsx"; XLSX.read(new Uint8Array());', 1],
+  ["the export's own calls: build, append, write and read back what it built", "src/lib/boss-export.ts", 'import * as XLSX from "xlsx"; const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[1]]), "a"); XLSX.utils.sheet_to_json(wb.Sheets.a, { header: 1 }); XLSX.write(wb, { bookType: "xlsx", type: "array" }); XLSX.writeFile(wb, "a.xlsx");', 0],
+  ["writers imported by name", "src/lib/x.ts", 'import { write, writeFile, utils } from "xlsx"; write(utils.book_new(), { bookType: "xlsx", type: "array" }); writeFile(utils.book_new(), "a.xlsx");', 0],
+  ["a type from the package", "src/lib/x.ts", 'import type { WorkBook } from "xlsx"; export type W = WorkBook;', 0],
+  ["a read that is not SheetJS's", "src/lib/x.ts", 'import { read } from "./other"; import * as Other from "./other2"; const reader = { read() { return 1; } }; read(); Other.read(); reader.read();', 0],
+  ["a local object that happens to be called XLSX", "src/lib/x.ts", 'const XLSX = { read() { return 1; } }; XLSX.read();', 0],
+  ["a stream reader", "src/lib/x.ts", 'export const next = (r: ReadableStreamDefaultReader<string>) => r.read();', 0],
+  ["outside src the rule does not apply", "scripts/x.mjs", 'import * as XLSX from "xlsx"; XLSX.read(new Uint8Array());', 0],
+];
+const sheetjsEslint = new ESLint({ cwd: APP, overrideConfigFile: path.join(APP, "eslint.config.js") });
+for (const [name, rel, source, want] of SHEETJS_PROBES) {
+  const [result] = await sheetjsEslint.lintText(source, { filePath: path.join(APP, rel) });
+  const hits = result.messages.filter((m) => m.ruleId === SHEETJS_RULE);
+  const words = hits.filter((m) => !m.message.includes("#197") || !/read/i.test(m.message));
+  if (hits.length !== want || words.length) { console.error(`lint self-test failed: "${name}" gave ${hits.length} ${SHEETJS_RULE} report(s), wanted ${want}${words.length ? "; a report does not name issue #197 and say why reading is banned" : ""}${result.messages.length && !hits.length ? ` (ESLint said: ${result.messages.map((m) => m.message).join("; ")})` : ""}`); process.exit(1); }
+}
 
 /* ---------- The generated Copilot Studio client still fits the call agent.ts makes ---------- */
 // agent.ts finds the client with a glob, so tsc can't check the call. This compiles tests/lint/copilot-client.types.ts, which
@@ -543,7 +686,7 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
   });
 }
 
-/* ---------- 7. The Copilot Managed Runtime stylesheet ignores the On this computer route ---------- */
+/* ---------- 9. The Copilot Managed Runtime stylesheet ignores the On this computer route ---------- */
 // Tailwind scans the repo for utility names, so a file the local route adds could change the stylesheet CMR ships
 // (docs/adr/0017-on-this-computer-route.md). src/index.css keeps the automatic scan, because a source("../src") narrowing
 // dropped 12 utilities that only docs named, and excludes each of these paths (relative to src/index.css).
@@ -575,7 +718,7 @@ for (const [name, css, want] of CSS_SELF_TESTS) {
 }
 bad.push(...stylesheetProblems(fs.readFileSync(path.join(APP, "src", "index.css"), "utf8")));
 
-/* ---------- 8. No two decision records share a number ---------- */
+/* ---------- 10. No two decision records share a number ---------- */
 /** One problem per number that more than one record in docs/adr holds, naming them all. `names` are the folder's file names. */
 function adrNumberProblems(names) {
   const byNumber = new Map();
@@ -601,4 +744,4 @@ const ADR_DIR = path.join(APP, "docs", "adr");
 bad.push(...adrNumberProblems(fs.readdirSync(ADR_DIR)));
 
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src files, ${pageFiles.length} page files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + CSS_SELF_TESTS.length + ADR_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
+console.log(`test lint ok (${srcFiles.length} src files, ${pageFiles.length} page files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + SHEETJS_PROBES.length + WIRE_SELF_TESTS.length + CSS_SELF_TESTS.length + ADR_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
