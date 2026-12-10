@@ -114,6 +114,9 @@ try {
       default { throw "Unknown entry '$($ph.Entry)'." }
     }
     if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
+    # Dialogs / Console: this phase's own answers, tried before the scenario file's (an environment ID, a sharing choice).
+    if ($ph.Dialogs) { $dialogs = @($ph.Dialogs) + @($dialogs) }
+    $console = if ($ph.Console) { @($ph.Console) + @($ConsoleAnswers) } else { $ConsoleAnswers }
     if (-not (Test-Path -LiteralPath $file)) { throw "The installer file isn't there: $file" }
     # Before: what an earlier run left behind (a different setup tool, regenerated code), made just before this phase.
     if ($ph.Before) {
@@ -158,7 +161,7 @@ try {
     }
     $turn = Enter-ClipboardTurn
     try {
-      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $ConsoleAnswers -Titles $titles `
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
         -Say { param($line) Write-Host "   $line" }
     } finally { Exit-ClipboardTurn $turn }
@@ -171,6 +174,8 @@ try {
     Log $r.Transcript
     Log "`n### ms calls"
     $calls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+    $last = Get-LastMessage $r -Node:$blocked
+    Log "`n### Last message`n$last"
 
     $failures = @()
     # ExpectStop: this phase must stop where the regex says (what the person reads: the "Setup stopped" dialog, or the
@@ -189,6 +194,16 @@ try {
     # NoMsCalls: ms verbs this run must never have reached (a run that stops before publishing makes no deploy call).
     $seen = @($seen) + @($ph.NoMsCalls | Where-Object { $_ } | Where-Object { $verb = $_; @($calls | Where-Object { (Get-MsVerb $_) -eq $verb }).Count } |
       ForEach-Object { "ms was asked to '$_', which this run must never reach" })
+    # MsCalls: regexes for calls this run must have made (the arguments, joined by spaces), such as an environment ID.
+    $seen = @($seen) + @($ph.MsCalls | Where-Object { $_ } | Where-Object { $re = $_; -not @($calls | Where-Object { ($_.argv -join ' ') -match $re }).Count } |
+      ForEach-Object { "ms was never asked: $_ (it was asked: $(($calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" })
+    # LastSaw / LastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show, apart from
+    # what the setup tool itself printed in the black window above it.
+    $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +
+      @($ph.LastNotSaw | Where-Object { $_ } | Where-Object { $last -match $_ } | ForEach-Object { "the last message showed: $([regex]::Match($last, $_).Value.Trim())" }))
+    # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
+    $notOnWindow = Test-MsConsole $calls
+    $seen = @($seen) + @($notOnWindow)
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $path = if ($blocked) { 'node' } else { 'ps' }
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }

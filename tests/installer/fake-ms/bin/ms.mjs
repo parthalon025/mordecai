@@ -19,13 +19,22 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, deploy, play, share, link
+//                       data-source:<connector>, deploy, play, share, link. A failure is printed the way the real tool prints
+//                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
+//                       a "Session ID" line.
+//   FAKE_MS_WINDOW      a folder the harness answers in (Invoke-Installer -WindowChecks). "auth login", "app init" and
+//                       "app add data-source" print a window check line on standard output and wait for the harness to
+//                       answer that it saw the line in the black window while the call was running. They record stdout:
+//                       "window" (answered), "console" (a real console) or "redirected" (no answer: the installer took
+//                       standard output away from the window, where the real tool's prompts and sign-in would never reach
+//                       the person).
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { styleText } from "node:util";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -68,6 +77,36 @@ function finish(code, ...lines) {
   process.exit(code);
 }
 
+// A failed command, printed as cmr-cli 1.1.0 prints one (its Cli-*.js catch): the message in red on the error stream, a
+// "Details: <server message>" line when the service gave one, then "Session ID: <id>", each a print of its own through
+// Node's colour helper, which drops the colour on a stream that isn't a console unless FORCE_COLOR is set. Exit code 1.
+function fail(message, details = "") {
+  const red = (text) => process.stderr.write(`${styleText("red", text, { stream: process.stderr })}\n`);
+  red(message);
+  if (details) red(`Details: ${details}`);
+  red(`Session ID: ${crypto.randomUUID()}`);
+  finish(1);
+}
+
+// Where this call's standard output goes: a real "console"; the harness's black window ("window": the harness answered
+// the window check line printed here, FAKE_MS_WINDOW); "redirected" (no answer within 10 s: what was printed never reached
+// the window while the call ran); or "unknown" (no harness). The identity of a pipe can't be told on Windows (Node.js gives
+// a handle's number, which differs in a child that inherits the same pipe), so the harness is asked whether it saw the line.
+const WINDOW_CHECK_SECONDS = 10;
+function stdoutIs() {
+  if (process.stdout.isTTY) return "console";
+  if (!env.FAKE_MS_WINDOW) return "unknown";
+  const id = crypto.randomUUID().replace(/-/g, "");
+  fs.writeSync(1, `(fake ms: window check ${id})\n`);
+  const answer = path.join(env.FAKE_MS_WINDOW, id);
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let waited = 0; waited < WINDOW_CHECK_SECONDS * 1000; waited += 100) {
+    if (fs.existsSync(answer)) return "window";
+    Atomics.wait(pause, 0, 0, 100);
+  }
+  return "redirected";
+}
+
 const readConfig = () => (fs.existsSync(CONFIG) ? JSON.parse(fs.readFileSync(CONFIG, "utf8")) : null);
 const writeConfig = (config) => fs.writeFileSync(CONFIG, `${JSON.stringify(config, null, 2)}\n`);
 const isSignedIn = () => env.FAKE_MS_SIGNED_IN === "1" || fs.existsSync(signedInFile);
@@ -81,7 +120,7 @@ const git = (args, cwd = process.cwd()) => spawnSync("git", args, { cwd, encodin
 function needToken() {
   if (isSignedIn()) return;
   if (!interactive) {
-    finish(1, "You are not signed in. Interactive sign-in is required, but the CLI is running in non-interactive mode. Run `ms auth login` to sign in, then retry.");
+    fail("You are not signed in. Interactive sign-in is required, but the CLI is running in non-interactive mode. Run `ms auth login` to sign in, then retry.");
   }
   extra.implicitSignIn = true;
   signIn();
@@ -90,7 +129,7 @@ function needToken() {
 
 function needConfig() {
   const config = readConfig();
-  if (!config) finish(1, `${CONFIG} is required. Run this command from a directory created by \`ms app create\`.`);
+  if (!config) fail(`${CONFIG} is required. Run this command from a directory created by \`ms app create\`.`);
   return config;
 }
 
@@ -134,7 +173,7 @@ function regenerate() {
 const verb = words.join(" ");
 
 if (flags.version === true || verb === "version") {
-  if (fails.has("version")) finish(1, "Error: the fake ms CLI was told to fail (FAKE_MS_FAIL=version).");
+  if (fails.has("version")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=version).");
   finish(0, `${self.version} (mordecai-fake-ms)`);
 }
 
@@ -143,7 +182,7 @@ if (flags.help === true || words.length === 0) {
 }
 
 if (verb === "auth status") {
-  if (fails.has("auth-status")) finish(1, "Error: the fake ms CLI was told to fail (FAKE_MS_FAIL=auth-status).");
+  if (fails.has("auth-status")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=auth-status).");
   const account = { username: "harness@contoso.example", homeAccountId: "fake-home-account" };
   extra.signedIn = isSignedIn();
   if (authStyle === "cmr-1.1.0" && flags.json === true) {
@@ -154,15 +193,17 @@ if (verb === "auth status") {
 }
 
 if (verb === "auth login") {
-  if (fails.has("login")) finish(1, "AADSTS50020: User account from identity provider does not exist in tenant (fake).");
+  extra.stdout = stdoutIs();
+  if (fails.has("login")) fail("AADSTS50020: User account from identity provider does not exist in tenant (fake, FAKE_MS_FAIL=login).");
   signIn();
   finish(0, "Signed in as harness@contoso.example");
 }
 
 if (verb === "app init") {
+  extra.stdout = stdoutIs();
   needToken();
-  if (fails.has("init")) finish(1, "Error: The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
-  if (readConfig()) finish(1, `${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
+  if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
+  if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
   const appId = crypto.randomUUID();
   const environmentId = typeof flags["environment-id"] === "string" ? flags["environment-id"] : "00000000-0000-0000-0000-00000fa4e0e1";
   writeConfig({
@@ -187,14 +228,15 @@ if (verb === "app init") {
 }
 
 if (verb === "app add data-source") {
+  extra.stdout = stdoutIs();
   needToken();
   const config = needConfig();
   const api = typeof flags.connector === "string" ? flags.connector : "";
   const name = api.replace(/^shared_/, "");
   extra.connector = name;
-  if (!name) finish(1, "Error: --connector is required.");
+  if (!name) fail("--connector is required.");
   if (fails.has("data-source") || fails.has(`data-source:${name}`)) {
-    finish(1, `Error: The API '${api}' is blocked by your organization's data loss prevention (DLP) policy (fake).`);
+    fail(`The API '${api}' is blocked by your organization's data loss prevention (DLP) policy (fake, FAKE_MS_FAIL=data-source).`);
   }
   // The shape the repository's own ms.config.json has, which the installers' "already connected" check reads.
   config.connectionReferences ??= {};
@@ -217,14 +259,16 @@ if (verb === "app deploy") {
   const pushed = remote ? git(["--git-dir", remote, "cat-file", "-e", `${head}^{commit}`]).status === 0 : false;
   const built = fs.existsSync(path.join(config.buildPath || "dist", config.buildEntryPoint || "index.html"));
   Object.assign(extra, { head, pushed, built, appId: config.appId });
-  if (fails.has("deploy")) finish(1, "Error: Deployment failed: the service returned 500 Internal Server Error (fake, FAKE_MS_FAIL=deploy).");
-  if (!built) finish(1, `Error: Build output '${config.buildPath || "dist"}' not found. Run your build first.`);
+  if (fails.has("deploy")) {
+    fail("Deployment failed: the service returned 500 Internal Server Error (fake, FAKE_MS_FAIL=deploy).", "The app package was refused by the service (fake).");
+  }
+  if (!built) fail(`Build output '${config.buildPath || "dist"}' not found. Run your build first.`);
   finish(0, `Deployed ${config.appDisplayName}.`, `Play URL: ${URL_BASE}/play/${config.appId}`);
 }
 
 if (verb === "app play") {
   const config = needConfig();
-  if (fails.has("play")) finish(1, "Error: the fake ms CLI was told to fail (FAKE_MS_FAIL=play).");
+  if (fails.has("play")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=play).");
   // Never opens a browser; a call without --no-browser is logged so a check can flag it.
   extra.wouldOpenBrowser = flags["no-browser"] !== true;
   finish(0, `Play URL: ${URL_BASE}/play/${config.appId}`);
@@ -233,7 +277,7 @@ if (verb === "app play") {
 if (verb === "app share link create") {
   needToken();
   const config = needConfig();
-  if (fails.has("link")) finish(1, "Error: the fake ms CLI was told to fail (FAKE_MS_FAIL=link).");
+  if (fails.has("link")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=link).");
   finish(0, `Share link created for '${config.appDisplayName}'. Share URL:`, `${URL_BASE}/share/${config.appId}`);
 }
 
@@ -241,7 +285,7 @@ if (words[0] === "app" && words[1] === "share") {
   needToken();
   needConfig();
   extra.shareWith = words.slice(2).join(" ");
-  if (fails.has("share")) finish(1, "Error: the fake ms CLI was told to fail (FAKE_MS_FAIL=share).");
+  if (fails.has("share")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=share).");
   finish(0, `Shared with ${extra.shareWith}.`);
 }
 

@@ -1,6 +1,7 @@
-// The installers' three checks that read files or JSON, which bash 3.2 on a Mac can't do: whether the setup
-// folder holds the right one of Microsoft's setup tools, whether the generated folder fits package.json, and
-// whether `ms auth status --json` says someone is signed in.
+// The installers' checks that read files, JSON or the setup tool's error output, which bash 3.2 on a Mac can't do: whether
+// the setup folder holds the right one of Microsoft's setup tools, whether the generated folder fits package.json, whether
+// `ms auth status --json` says someone is signed in, whether gestalt.config.json names an agent, and the one line of what
+// the setup tool said when a call failed.
 // install-windows.ps1 and install-mac.sh run it with node; install-windows.mjs imports it. The installer lint
 // (tests/lint/installer.mjs) runs the same functions on the repository and proves them on fixtures.
 //
@@ -32,6 +33,9 @@
 //     0  gestalt.config.json names the organization's agent (a schema name, the rule in src/lib/gestalt.ts)
 //     1  it doesn't: the file is missing, empty or garbled. Ask Gestalt stays off until it is filled in and the app
 //        is published again, whether or not Copilot Studio is connected.
+//   <what ms printed on its error stream> | node scripts/install/setup-check.mjs error-line
+//     0  the line a stop adds after "Microsoft said:" is printed (errorLine below)
+//     1  the text holds no such line: nothing is printed, and the stop says only its own words
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -407,6 +411,105 @@ export function gestaltNamed(appDir) {
   }
 }
 
+// The setup tool's own lines after a failure that are never what it said: the IDs to quote to Microsoft's support.
+const SESSION_LINE = /^(Session ID|Operation ID):/i;
+const RED = new Set([31, 91]);
+const ERROR_LINE_MAX = 300;
+
+// Terminal sequences, built from the escape character (no control characters in a regex literal: the lint's no-control-regex).
+const ESC = String.fromCharCode(27);
+const BEL = String.fromCharCode(7);
+const SEQUENCE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]|${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)?|${ESC}[@-Z\\\\-_]`, "g");
+const COLOUR = new RegExp(`${ESC}\\[([0-9;]*)m`, "g");
+
+/** Text without colour codes or other terminal sequences, its lines as they were. */
+export const withoutColour = (text) => String(text ?? "").replace(SEQUENCE, "");
+
+// Terminal sequences and control characters out; one line of single spaces, at most 300 characters.
+function plainLine(text) {
+  const line = [...withoutColour(text)]
+    .map((ch) => {
+      const code = ch.codePointAt(0);
+      return code < 32 || (code >= 127 && code < 160) ? " " : ch;
+    })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+  return line.length > ERROR_LINE_MAX ? `${line.slice(0, ERROR_LINE_MAX - 3)}...` : line;
+}
+
+const linesOf = (text) =>
+  String(text)
+    .split(/\r\n|\r|\n/)
+    .map(plainLine)
+    .filter(Boolean);
+
+/**
+ * The text split where its foreground colour changes: [{ red, text }]. Microsoft's setup tool prints each part of an error
+ * as its own red print (util.styleText): the message, "Details: <the service's words>", the tails of what a program it ran
+ * printed, then "Session ID: ..." and "Operation ID: ...". A warning before it is yellow.
+ */
+function colouredPrints(text) {
+  const prints = [];
+  let red = false;
+  let coloured = false;
+  let at = 0;
+  const add = (part) => {
+    if (!part) return;
+    const last = prints[prints.length - 1];
+    if (last && last.red === red && last.coloured === coloured) last.text += part;
+    else prints.push({ red, coloured, text: part });
+  };
+  for (const m of String(text).matchAll(COLOUR)) {
+    add(text.slice(at, m.index));
+    at = m.index + m[0].length;
+    const codes = m[1] === "" ? [0] : m[1].split(";").map(Number);
+    for (let i = 0; i < codes.length; i++) {
+      const c = codes[i];
+      if (c === 0 || c === 39) [red, coloured] = [false, false];
+      else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) [red, coloured] = [RED.has(c), true];
+      else if (c === 38) {
+        [red, coloured] = [false, true];
+        i += codes[i + 1] === 5 ? 2 : 4; // 38;5;n or 38;2;r;g;b
+      }
+    }
+  }
+  add(text.slice(at));
+  return prints;
+}
+
+/**
+ * The one line a stop adds after "Microsoft said:", out of what Microsoft's setup tool printed on its error stream (the
+ * installers run it with FORCE_COLOR=1, so its errors stay red when the stream is a file or a pipe). "" when it said
+ * nothing a person can use.
+ *  - The message is the first line of the first red print in the last run of red prints (prints with only blank text
+ *    between them). When the next red print starts with "Details:", its text is added. Tails and session lines (Session
+ *    ID, Operation ID) are never the message: a run of only session lines gives no line.
+ *  - With no red: the first line that starts with "error:" or names an error ("TypeError: ..."), else the last line that
+ *    isn't blank or a session line.
+ */
+export function errorLine(text) {
+  const all = String(text ?? "");
+  const runs = [];
+  let run = null;
+  for (const p of colouredPrints(all)) {
+    if (p.red) {
+      if (!run) runs.push((run = []));
+      run.push(p.text);
+    } else if (p.text.trim()) run = null;
+  }
+  if (runs.length) {
+    const prints = runs[runs.length - 1].map(linesOf).filter((lines) => lines.length);
+    const at = prints.findIndex((lines) => !SESSION_LINE.test(lines[0]));
+    if (at < 0) return "";
+    const details = prints[at + 1];
+    const said = details && /^Details:/i.test(details[0]) ? `${prints[at][0]} ${details.join(" ")}` : prints[at][0];
+    return plainLine(said);
+  }
+  const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line));
+  return lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
+}
+
 // What was piped in; nothing when there is no input to read.
 function readStdin() {
   try {
@@ -430,7 +533,14 @@ function main([command, folder, spec, lockDir]) {
   if (command === "sdk" && folder) return { fits: 0, foreign: 1, stuck: 2 }[prepareSdk(folder)];
   if (command === "auth") return signedOut(readStdin()) ? 1 : 0;
   if (command === "gestalt" && folder) return gestaltNamed(folder) ? 0 : 1;
-  console.log("Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder>");
+  if (command === "error-line") {
+    const line = errorLine(readStdin());
+    if (line) console.log(line);
+    return line ? 0 : 1;
+  }
+  console.log(
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream)",
+  );
   return 2;
 }
 

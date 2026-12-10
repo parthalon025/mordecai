@@ -64,6 +64,7 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
     Harness = Join-Path $dir 'harness'
     MsLog = Join-Path $dir 'harness\fake-ms.jsonl'
     NpmLog = Join-Path $dir 'harness\fake-npm.jsonl'
+    Window = Join-Path $dir 'harness\window-checks'
   }
   foreach ($d in @($sb.Temp, $sb.Roaming, (Join-Path $sb.Roaming 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $home_ 'Desktop'),
       (Join-Path $home_ 'Documents'), (Join-Path $home_ 'Downloads'), (Join-Path $sb.OneDrive 'Desktop'),
@@ -235,6 +236,8 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   $e['FAKE_MS_LOG'] = $Sandbox.MsLog
   $e['FAKE_MS_STATE'] = $Sandbox.Harness
   $e['FAKE_MS_REMOTES'] = Join-Path $Sandbox.Harness 'remotes'
+  # Where the harness answers the fake ms's window checks (Invoke-Installer -WindowChecks).
+  $e['FAKE_MS_WINDOW'] = $Sandbox.Window
   $e['FAKE_NPM_LOG'] = $Sandbox.NpmLog
   foreach ($k in $Extra.Keys) { if ($null -eq $Extra[$k]) { [void]$e.Remove($k) } else { $e[$k] = [string]$Extra[$k] } }
   return $e
@@ -468,6 +471,8 @@ function Invoke-DialogRule($Dialog, $Rule) {
 # the first matching dialog rule and every console question with the first matching console rule, and returns what the
 # person would have seen. Rules: Dialogs @{ Match; Click; Fill; Choose; Done; Symptom }, Console @{ Prompt; Send; Close;
 # Done; Symptom }. A rule with Symptom = $true marks the run red with what the dialog or line says; Done marks the end.
+# $WindowChecks: a folder (FAKE_MS_WINDOW) where each "(fake ms: window check <id>)" line the black window shows is answered
+# with a file named <id>, while the fake ms that printed it waits (Test-MsConsole). LastDialog is the text of the last dialog.
 function Invoke-Installer {
   param(
     [string]$File,
@@ -477,7 +482,8 @@ function Invoke-Installer {
     [string[]]$Titles = @('Mordecai setup'),
     [int]$IdleSeconds = 180,
     [int]$TimeoutSeconds = 900,
-    [scriptblock]$Say = { param($line) }
+    [scriptblock]$Say = { param($line) },
+    [string]$WindowChecks = ''
   )
   $start = Get-Date
   $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\cmd.exe'), "/c `"`"$File`" 2>&1`"")
@@ -496,7 +502,7 @@ function Invoke-Installer {
 
   $result = [pscustomobject]@{
     Done = $false; Symptom = $null; Events = [Collections.Generic.List[string]]::new(); Transcript = ''
-    Seconds = 0; ExitCode = $null; Ids = @()
+    Seconds = 0; ExitCode = $null; Ids = @(); LastDialog = $null
   }
   $note = {
     param($line)
@@ -513,6 +519,7 @@ function Invoke-Installer {
   $stdinOpen = $true
   $handled = [Collections.Generic.HashSet[string]]::new()
   $stepsShown = 0
+  $checksAnswered = 0
   $exitedAt = $null
 
   try {
@@ -528,6 +535,13 @@ function Invoke-Installer {
       $text = $out.ToString()
       $steps = [regex]::Matches($text, '(?m)^==== (.+?)\r?$')
       for (; $stepsShown -lt $steps.Count; $stepsShown++) { & $note "step: $($steps[$stepsShown].Groups[1].Value)" }
+      if ($WindowChecks) {
+        $checks = [regex]::Matches($text, '\(fake ms: window check ([0-9a-f]{32})\)')
+        for (; $checksAnswered -lt $checks.Count; $checksAnswered++) {
+          [void](New-Item -ItemType Directory -Force -Path $WindowChecks)
+          [IO.File]::WriteAllText((Join-Path $WindowChecks $checks[$checksAnswered].Groups[1].Value), '')
+        }
+      }
       # Done once cmd has exited and its output has ended (or a leftover process holds it open for 5 s).
       if ($proc.HasExited) {
         if (-not $exitedAt) { $exitedAt = Get-Date }
@@ -545,6 +559,7 @@ function Invoke-Installer {
         $key = "$($d.Handle)|$($d.Text)"
         if (-not $handled.Add($key)) { continue }
         $lastActivity = Get-Date
+        $result.LastDialog = $d.Text
         $rule = $Dialogs | Where-Object { $d.Text -match $_.Match } | Select-Object -First 1
         $flat = ($d.Text -replace '\s*\n\s*', ' | ').Trim()
         if (-not $rule) {
@@ -646,6 +661,30 @@ function Get-MsVerb($call) {
   if ($words.Count -ge 2 -and $words[0] -in 'app', 'auth') { return "$($words[0]) $($words[1])" }
   if ($call.argv -contains '--version') { return '--version' }
   return ($call.argv -join ' ')
+}
+
+# The installer's last message: on the PowerShell path its last dialog (Setup stopped, or the closing one); on the Node.js
+# path, where there are no dialogs, the black window from its last "Setup stopped:" or "==== Done" line on. What a stop or the
+# closing message tells the person, without the setup tool's own output the window shows above it.
+function Get-LastMessage($Result, [switch]$Node) {
+  if (-not $Node) { return "$($Result.LastDialog)" }
+  $t = "$($Result.Transcript)"
+  $at = [Math]::Max($t.LastIndexOf('Setup stopped:'), $t.LastIndexOf('==== Done'))
+  if ($at -lt 0) { return '' }
+  return $t.Substring($at)
+}
+
+# Registering, adding a connector and signing in must run with standard output on the black window (or a console): the real
+# tool draws its prompts there, and its spinners and sign-in check look at it. The fake records where it was (stdout); a call
+# whose standard output an installer took away is a prompt the person would never see. Returns the failures.
+function Test-MsConsole([object[]]$Calls) {
+  $f = [Collections.Generic.List[string]]::new()
+  foreach ($c in @($Calls | Where-Object { (Get-MsVerb $_) -in 'auth login', 'app init', 'app add data-source' })) {
+    $where = "$($c.stdout)"
+    if ($where -eq 'redirected') { $f.Add("'ms $($c.argv -join ' ')' ran with its standard output taken away from the black window, so its prompts would never show") }
+    elseif ($where -notin 'window', 'console') { $f.Add("'ms $(Get-MsVerb $c)' left no record of where its standard output went (the fake ms ran without FAKE_MS_WINDOW)") }
+  }
+  return , $f
 }
 
 # The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls (logged

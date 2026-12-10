@@ -14,6 +14,7 @@ TOOLS="${MORDECAI_SETUP_DIR:-$HOME/.mordecai-setup}"   # where Microsoft's `ms` 
 CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/cmr-cli@1.1.0}"
 SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
+MS_ERRORS="$TOOLS/ms-error.txt"   # what the last ms call printed on its error stream (ms_call)
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 ORIGINAL_APP_ID="ae965b09-e8d9-4df7-838a-94b9628c18d7"
 # The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
@@ -96,6 +97,32 @@ The Terminal window shows the details.$AGAIN" "$TITLE" >/dev/null 2>&1
 cancelled() { printf '\nSetup cancelled. Nothing more was changed.\n'; exit 0; }
 
 first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
+
+# Every call to Microsoft's setup tool goes through ms_call, each argument written out at the call site. Standard input and
+# output stay on the Terminal window, where the tool asks its questions and signs in. Its error stream goes through tee to
+# ms-error.txt in the setup folder and on to the window as it comes, so a stop can add what Microsoft said (ms_said).
+# FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found. The exit code is the tool's.
+# CI runs this function by itself under bash 3.2 (.github/workflows/ci.yml): keep its name and keep it to one function.
+ms_call() {
+  local status
+  { FORCE_COLOR=1 "$MS" "$@" 2>&1 1>&3 3>&- | tee "$MS_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
+  return "$status"
+}
+
+# ms_read: ms_call whose standard output is what it returns, without colour codes (whether anyone is signed in, the app's
+# link, a share link). Only for calls that ask nothing.
+ms_read() {
+  ms_call "$@" | sed $'s/\033\\[[0-9;?]*[ -/]*[@-~]//g'
+  return "${PIPESTATUS[0]}"
+}
+
+# What a stop adds after its plain words when the ms call before it failed: "Microsoft said: <line>" after a blank line
+# (setup-check.mjs error-line reads ms-error.txt). Nothing when the tool said nothing a person can use.
+ms_said() {
+  local said
+  said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || return 0
+  printf '\n\nMicrosoft said: %s' "$said"
+}
 
 # npm_trouble "what": why an npm install of it failed, in plain words. Work computers often get packages
 # from the organization's own package source, which holds new versions back for about a week.
@@ -185,7 +212,7 @@ case "$TOOL_CHECK" in
 
 Install the newest Mordecai the way INSTALL.md says." fresh ;;
 esac
-"$MS" --version || stop "Microsoft's setup tool didn't start."
+ms_call --version || stop "Microsoft's setup tool didn't start.$(ms_said)"
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 # a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
 if [ -n "$(printf '%s' "${MORDECAI_GESTALT:-}" | tr -d '[:space:]')" ]; then
@@ -198,14 +225,14 @@ step "Signing in to Microsoft 365"
 # Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
 # in its --json text (setup-check.mjs auth reads it). A tool that exits 1 when signed out still counts as signed out.
 SIGNED_OUT=no
-AUTH_TEXT="$("$MS" auth status --json 2>/dev/null)" || SIGNED_OUT=yes
+AUTH_TEXT="$(ms_read auth status --json)" || SIGNED_OUT=yes
 if [ "$SIGNED_OUT" = no ]; then
   printf '%s\n' "$AUTH_TEXT" | node "$SETUP_CHECK" auth
   [ $? -ne 1 ] || SIGNED_OUT=yes
 fi
 if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
-  "$MS" auth login || stop "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
+  ms_call auth login || stop "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.$(ms_said)"
 fi
 
 # ---- 4. Register the app as yours ----
@@ -234,9 +261,9 @@ If not, leave this empty: Mordecai goes in your own developer environment." "")"
 
   step "Registering $NAME in your Microsoft 365"
   if [ -n "$ENV_ID" ]; then
-    "$MS" app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || stop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
+    ms_call app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || stop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.$(ms_said)"
   else
-    "$MS" app init --display-name "$NAME" --repo native || stop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you."
+    ms_call app init --display-name "$NAME" --repo native || stop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you.$(ms_said)"
   fi
 fi
 
@@ -251,6 +278,7 @@ if [ "$WANT_GESTALT" = yes ] && ! grep -Eq "\"(shared_)?$GESTALT_CONNECTOR\"" ms
   MISSING+=("$GESTALT_CONNECTOR")
 fi
 GESTALT_OFF=no
+GESTALT_SAID=""
 if [ "${#MISSING[@]}" -gt 0 ]; then
   if [ "${#MISSING[@]}" -gt 1 ]; then CONNECTING="${#MISSING[@]} Microsoft services, one at a time"
   elif [ "${MISSING[0]}" = "$GESTALT_CONNECTOR" ]; then CONNECTING="Microsoft Copilot Studio"
@@ -260,13 +288,14 @@ if [ "${#MISSING[@]}" -gt 0 ]; then
 For each one, the Terminal window asks which connection to use. Use the arrow keys and Return to choose a new connection (or your existing one, if it lists one). If a browser opens, sign in there."
   for c in "${MISSING[@]}"; do
     step "Connecting $c"
-    if ! "$MS" app add data-source --connector "shared_$c" --as action; then
+    if ! ms_call app add data-source --connector "shared_$c" --as action; then
       if [ "$c" = "$GESTALT_CONNECTOR" ]; then
         # Optional: Microsoft's default allowed list leaves Copilot Studio out. Everything else works without it.
         GESTALT_OFF=yes
+        GESTALT_SAID="$(ms_said)"
         printf "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on.\n"
       else
-        stop "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector."
+        stop "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector.$(ms_said)"
       fi
     fi
   done
@@ -301,9 +330,9 @@ save_to_git "Set up Mordecai"
 git push -q 2>/dev/null || git push -u "$(git remote | head -1)" HEAD || stop "Couldn't upload your copy to Microsoft."
 
 step "Publishing"
-"$MS" app deploy || stop "Publishing didn't finish."
+ms_call app deploy || stop "Publishing didn't finish.$(ms_said)"
 
-URL="$("$MS" app play --no-browser 2>/dev/null | first_url)"
+URL="$(ms_read app play --no-browser | first_url)"
 
 # ---- 7. Updates ----
 
@@ -392,12 +421,12 @@ case "$WHO" in
     EMAILS="$(printf '%s' "$EMAILS" | tr -d '[:space:]')"
     if [ -n "$EMAILS" ]; then
       step "Sharing with $EMAILS"
-      "$MS" app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
+      ms_call app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
     fi
     ;;
   Anyone*)
     step "Creating a link for your organization"
-    OUT="$("$MS" app share link create 2>&1)"; printf '%s\n' "$OUT"
+    OUT="$(ms_read app share link create)"; printf '%s\n' "$OUT"
     LINK="$(printf '%s' "$OUT" | first_url)"
     [ -n "$LINK" ] && URL="$LINK"
     ;;
@@ -423,7 +452,7 @@ if [ "$GESTALT_OFF" = yes ]; then
   [ "$AGENT_NAMED" = yes ] || MISSING_PART="allow that connector, and put your agent in gestalt.config.json in $APP_DIR"
   DONE="$DONE
 
-Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to $MISSING_PART, then update Mordecai to turn Ask Gestalt on."
+Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio. Everything else in Mordecai works. Ask your IT admin to $MISSING_PART, then update Mordecai to turn Ask Gestalt on.$GESTALT_SAID"
 elif [ "$WANT_GESTALT" = yes ] && [ "$AGENT_NAMED" = no ]; then
   DONE="$DONE
 
@@ -439,6 +468,6 @@ The first time you open it, Mordecai asks where your company file is. Ask your C
 To update later, double-click Update Mordecai on your desktop. Uninstall Mordecai, next to it, removes Mordecai from this computer.
 
 Tip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon." "Open Mordecai"; then
-  if [ -n "$URL" ]; then open "$URL"; else "$MS" app play; fi
+  if [ -n "$URL" ]; then open "$URL"; else ms_call app play; fi
 fi
 exit 0

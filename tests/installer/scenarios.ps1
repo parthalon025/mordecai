@@ -18,11 +18,18 @@
 #   ExpectStop  a regex: this run must stop there ("Setup stopped" dialog, or the black window on the node path); the stop
 #               isn't a symptom, and the next phase runs. Check is skipped.
 #   Saw/NotSaw  regexes the dialogs and the black window of this run must (not) show
+#   LastSaw/LastNotSaw  regexes the installer's last message must (not) show: its last dialog (Setup stopped, or the closing
+#               one), or on the Node.js path the black window from its last "Setup stopped:" or "==== Done" line on
+#               (harness.psm1: Get-LastMessage). What Microsoft's setup tool printed in the black window above it doesn't count.
+#   Dialogs/Console  this phase's own dialog and console answers, tried before the ones below (an environment ID, a choice)
+#   MsCalls     regexes for ms calls this run must have made, matched against each call's arguments joined by spaces
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up before 1.13.2
 #               lacks: the update brings in the release's empty one)
 #   NoMsCalls   ms verbs this run must never have reached (['app deploy']: a stop before publishing), as the log names them
+# Every phase is also held to Test-MsConsole: signing in, registering and adding a connector ran with standard output on the
+# black window, where the real tool draws its prompts.
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
 # A scenario with RealBuild = $true always runs the real npm install and vite build (as with -RealBuild).
@@ -166,6 +173,8 @@ $GitIndexLocked = {
 # What a person must be told when Git can't save their copy: that, and the file Git names; never the upload's words.
 $CouldntSaveWords = @("Couldn't save your copy[^\n]*index\.lock")
 $NotTheUploadWords = @("Couldn't upload your copy")
+# Nothing is registered, connected or published after a failed save.
+$NothingAfterAFailedSave = @('app init', 'app add data-source', 'app deploy')
 # The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
 $PicksUpWhereItStopped = @('picks up where it stopped')
 # A copy whose setup tool lock (scripts\install\cli\package-lock.json) is gone, or no longer pins the tool the installers
@@ -183,6 +192,27 @@ $ToolLockChanged = {
   [IO.File]::WriteAllText($p, ($lock | ConvertTo-Json -Depth 50))
 }
 $ToolLockStop = "the list of the tool's parts in scripts.install.cli is missing or was changed"
+# What the fake setup tool says when it is told to fail (FAKE_MS_FAIL), which a stop or the closing message must pass on after
+# "Microsoft said:". The session ID it prints after that stays in the black window.
+$SaidDeploy = 'Microsoft said: Deployment failed: the service returned 500 Internal Server Error \(fake, FAKE_MS_FAIL=deploy\)\. Details: The app package was refused by the service \(fake\)\.'
+$SaidBlocked = "Microsoft said: The API 'shared_office365' is blocked by your organization's data loss prevention \(DLP\) policy \(fake, FAKE_MS_FAIL=data-source\)\."
+$SaidCopilotStudioBlocked = "Microsoft said: The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention \(DLP\) policy"
+$SaidInit = 'Microsoft said: The environment is not enabled for Copilot Managed Runtime \(fake, FAKE_MS_FAIL=init\)\.'
+$SaidSignIn = 'Microsoft said: AADSTS50020: User account from identity provider does not exist in tenant \(fake, FAKE_MS_FAIL=login\)\.'
+$NoSessionId = @('Session ID', 'Operation ID')
+$WindowShowsSessionId = @('Session ID: [0-9a-f-]{36}')
+# A made-up environment ID, and made-up people to share with.
+$MadeUpEnvId = '11111111-2222-4333-8444-555555555555'
+$EnvIdDialogs = @(@{ Match = '^Did your IT admin give you an environment ID'; Fill = $MadeUpEnvId; Click = 'OK' })
+$EnvIdConsole = @(@{ Prompt = 'developer environment: '; Send = "$MadeUpEnvId`r`n" })
+$EnvIdCall = "^app init --display-name Mordecai --repo native --environment-id $MadeUpEnvId`$"
+$SharePeopleDialogs = @(@{ Match = '^Mordecai is published\. Who else'; Choose = "Specific people (I'll type their work emails)"; Click = 'OK' },
+  @{ Match = '^Type their work emails'; Fill = 'ana@example.com, ben@example.com'; Click = 'OK' })
+$SharePeopleConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "2`r`n" },
+  @{ Prompt = 'Type their work emails, separated by commas: '; Send = "ana@example.com, ben@example.com`r`n" })
+$SharePeopleCall = '^app share ana@example\.com,ben@example\.com$'
+$ShareLinkDialogs = @(@{ Match = '^Mordecai is published\. Who else'; Choose = 'Anyone in my organization who has the link'; Click = 'OK' })
+$ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
 
 @{
   'fresh-ps' = @{
@@ -191,14 +221,74 @@ $ToolLockStop = "the list of the tool's parts in scripts.install.cli is missing 
     Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords; Check = 'fresh' })
   }
   'fault-deploy' = @{
-    Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): the person must be told.'
-    Expect = "red: Setup stopped: Publishing didn't finish."
-    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'deploy' }; Check = 'fresh' })
+    Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): setup stops in plain words, adds what Microsoft said with its details on one line and never the session ID, and goes no further.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'deploy' }; ExpectStop = "Publishing didn't finish\."; LastSaw = @($SaidDeploy); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app play', 'app share', 'app share link create') })
+  }
+  'fault-deploy-node' = @{
+    Description = 'fault-deploy where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'deploy' }; ExpectStop = "Publishing didn't finish\."; LastSaw = @($SaidDeploy); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app play', 'app share', 'app share link create') })
   }
   'fault-connector' = @{
-    Description = 'fresh-ps where a connector is blocked by policy (FAKE_MS_FAIL=data-source:office365).'
-    Expect = "red: Setup stopped: Couldn't connect office365. ..."
-    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'data-source:office365' }; Check = 'fresh' })
+    Description = 'fresh-ps where a required connector is blocked by policy (FAKE_MS_FAIL=data-source:office365): setup stops naming it, adds what Microsoft said, and publishes nothing.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'data-source:office365' }; ExpectStop = "Couldn't connect office365\."; LastSaw = @($SaidBlocked); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app deploy', 'app play') })
+  }
+  'fault-connector-node' = @{
+    Description = 'fault-connector where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'data-source:office365' }; ExpectStop = "Couldn't connect office365\."; LastSaw = @($SaidBlocked); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app deploy', 'app play') })
+  }
+  'fault-register' = @{
+    Description = 'fresh-ps where Microsoft refuses to register the app (FAKE_MS_FAIL=init): setup stops in plain words, adds what Microsoft said, and connects nothing.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+  }
+  'fault-register-node' = @{
+    Description = 'fault-register where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+  }
+  'fault-register-env-id' = @{
+    Description = 'fault-register with a made-up environment ID typed in: the call carries it, and the stop says to check it and adds what Microsoft said.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+  }
+  'fault-register-env-id-node' = @{
+    Description = 'fault-register-env-id where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+  }
+  'fault-signin' = @{
+    Description = 'fresh-ps where Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'login' }; ExpectStop = "Sign-in didn't finish\. If your account was refused"; LastSaw = @($SaidSignIn); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app init', 'app add data-source', 'app deploy') })
+  }
+  'fault-signin-node' = @{
+    Description = 'fault-signin where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'login' }; ExpectStop = "Sign-in didn't finish\. If your account was refused"; LastSaw = @($SaidSignIn); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app init', 'app add data-source', 'app deploy') })
+  }
+  'env-id-share-ps' = @{
+    Description = 'fresh-ps registering in a made-up environment ID, then sharing with two made-up example.com addresses: both calls carry what was typed.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Dialogs = $EnvIdDialogs + $SharePeopleDialogs; MsCalls = @($EnvIdCall, $SharePeopleCall); Check = 'fresh' })
+  }
+  'env-id-share-node' = @{
+    Description = 'env-id-share-ps where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $EnvIdConsole + $SharePeopleConsole; MsCalls = @($EnvIdCall, $SharePeopleCall); Check = 'fresh' })
+  }
+  'share-link-ps' = @{
+    Description = 'fresh-ps sharing with anyone in the organization who has the link: a link is created, and the closing message gives it.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Dialogs = $ShareLinkDialogs; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/'); Check = 'fresh' })
+  }
+  'share-link-node' = @{
+    Description = 'share-link-ps where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $ShareLinkConsole; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/'); Check = 'fresh' })
   }
   'fault-build' = @{
     Description = 'fresh-ps where the app does not build (FAKE_NPM_FAIL=build).'
@@ -267,19 +357,19 @@ $ToolLockStop = "the list of the tool's parts in scripts.install.cli is missing 
     Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Before = $OwnGestaltSettings; NotSaw = $GestaltFileNamedNotSaw + @('To turn on Ask Gestalt'); Gestalt = 'added'; Check = 'fresh' })
   }
   'gestalt-failed-ps' = @{
-    Description = 'fresh-ps with MORDECAI_GESTALT=1 where Microsoft refuses the Copilot Studio connector (FAKE_MS_FAIL=data-source:microsoftcopilotstudio): setup carries on to a finished install and says Ask Gestalt is off.'
+    Description = 'fresh-ps with MORDECAI_GESTALT=1 where Microsoft refuses the Copilot Studio connector (FAKE_MS_FAIL=data-source:microsoftcopilotstudio): setup carries on to a finished install and says Ask Gestalt is off, with what Microsoft said.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords + $GestaltFileEmptyOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); Gestalt = 'failed'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords + $GestaltFileEmptyOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); LastSaw = @($SaidCopilotStudioBlocked); LastNotSaw = $NoSessionId; Gestalt = 'failed'; Check = 'fresh' })
   }
   'gestalt-failed-node' = @{
     Description = 'gestalt-failed-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords + $GestaltFileEmptyOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); Gestalt = 'failed'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords + $GestaltFileEmptyOffWords; NotSaw = @("Couldn't connect microsoftcopilotstudio"); LastSaw = @($SaidCopilotStudioBlocked); LastNotSaw = $NoSessionId; Gestalt = 'failed'; Check = 'fresh' })
   }
   'gestalt-failed-named-node' = @{
     Description = 'gestalt-failed-node where the organization has already named its agent in gestalt.config.json: only the connector is still missing, and the words say only that.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Before = $OwnGestaltSettings; Saw = @('Ask your IT admin to allow that connector, then update Mordecai'); NotSaw = $GestaltFileNamedNotSaw; Gestalt = 'failed'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Before = $OwnGestaltSettings; Saw = @('Ask your IT admin to allow that connector, then update Mordecai'); NotSaw = $GestaltFileNamedNotSaw; LastSaw = @($SaidCopilotStudioBlocked); LastNotSaw = $NoSessionId; Gestalt = 'failed'; Check = 'fresh' })
   }
   'gestalt-resume-ps' = @{
     Description = 'A first install with MORDECAI_GESTALT=1 that stops at a blocked required connector (FAKE_MS_FAIL=data-source:office365), run again with no MORDECAI_GESTALT: the answer was remembered when it was decided, so Copilot Studio is still connected.'
@@ -296,13 +386,13 @@ $ToolLockStop = "the list of the tool's parts in scripts.install.cli is missing 
   'gestalt-remembered-ps' = @{
     Description = 'gestalt-failed-ps, then the update with no MORDECAI_GESTALT: the remembered answer asks for Copilot Studio again, and now that Microsoft allows it, it connects.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; Gestalt = 'failed'; Check = 'fresh' },
+    Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; LastSaw = @($SaidCopilotStudioBlocked); LastNotSaw = $NoSessionId; Gestalt = 'failed'; Check = 'fresh' },
       @{ Entry = 'package'; Saw = $UpdateWordsPs + @('Next, Mordecai connects to Microsoft Copilot Studio\.'); NotSaw = @('connects to 1 Microsoft services') + $NoFirstInstallWords + $GestaltOffWords; Gestalt = 'added'; Check = 'update' })
   }
   'gestalt-remembered-node' = @{
     Description = 'gestalt-remembered-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; Gestalt = 'failed'; Check = 'fresh' },
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source:microsoftcopilotstudio' }; Saw = $GestaltOffWords; LastSaw = @($SaidCopilotStudioBlocked); LastNotSaw = $NoSessionId; Gestalt = 'failed'; Check = 'fresh' },
       @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode + @('Next, Mordecai connects to Microsoft Copilot Studio\.'); NotSaw = @('connects to 1 Microsoft services') + $NoFirstInstallWords + $GestaltOffWords; Gestalt = 'added'; Check = 'update' })
   }
   'update-keeps-gestalt-ps' = @{
@@ -443,14 +533,14 @@ $ToolLockStop = "the list of the tool's parts in scripts.install.cli is missing 
       @{ Entry = 'get-mordecai'; Before = $SetupAsFromRegistry; Saw = $FirstInstallWordsPs; NotSaw = @($NoUpdateWords) + @('Converted \d+ files?'); Check = 'resume' })
   }
   'git-add-fails' = @{
-    Description = 'fresh-ps where Git can''t write its index (a leftover .git/index.lock): stops saying it couldn''t save the copy and which file, not that the upload failed, and never gets as far as publishing.'
+    Description = 'fresh-ps where Git can''t write its index (a leftover .git/index.lock): stops saying it couldn''t save the copy and which file, not that the upload failed, and never registers, connects or publishes.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = @('app deploy') })
+    Phases = @(@{ Entry = 'package'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = $NothingAfterAFailedSave })
   }
   'git-add-fails-node' = @{
     Description = 'git-add-fails where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = @('app deploy') })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = $NothingAfterAFailedSave })
   }
   'cli-lock-missing' = @{
     Description = 'fresh-ps where the release''s setup tool lock (scripts\install\cli\package-lock.json) is missing: setup stops before installing anything, says which file, and says to get Mordecai again, not that running again picks up.'

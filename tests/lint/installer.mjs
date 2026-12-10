@@ -40,8 +40,11 @@
 // every part is a download from the public npm registry (npm swaps its address for the company feed's) with a checksum, and
 // the three installers hand the lock folder to setup-check.mjs and run npm ci. CI's company-feed job fetches every part
 // of it from the feed (scripts/check-npm-feed.mjs) and runs that npm ci there.
+// The line a stop adds after "Microsoft said:" (setup-check.mjs error-line, errorLine) is proven on fixtures of what the
+// setup tool prints on its error stream, and so are the command's exit codes.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,6 +53,7 @@ import { gzipSync } from "node:zlib";
 import {
   CODEGEN_PARTNER,
   clearTool,
+  errorLine,
   foreignSdkImports,
   gestaltNamed,
   microsoftImports,
@@ -249,6 +253,47 @@ const SIGNED_OUT_TESTS = [
 ];
 for (const [text, want] of SIGNED_OUT_TESTS) {
   if (signedOut(text) !== want) failures.push(`self-test: expected signedOut ${want} for: ${JSON.stringify(text)}`);
+}
+// What Microsoft's setup tool prints on its error stream when a call fails (the installers run it with FORCE_COLOR=1): each
+// part of an error a red print of its own (util.styleText), a warning yellow. All of it made up.
+const red = (text) => `\x1b[31m${text}\x1b[39m\n`;
+const yellow = (text) => `\x1b[33m${text}\x1b[39m\n`;
+const SESSION = red("Session ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b");
+const ERROR_LINE_TESTS = [
+  // a warning before the message
+  [yellow("A newer version of the CLI is available (fake).") + red("Couldn't reach the environment (fake).") + SESSION, "Couldn't reach the environment (fake)."],
+  // the message, then the service's details
+  [red("Deployment failed: the service returned 500 (fake).") + red("Details: The app package was refused (fake).") + SESSION + red("Operation ID: op-0001"),
+    "Deployment failed: the service returned 500 (fake). Details: The app package was refused (fake)."],
+  // the message, then the tails of what a program it ran printed, over several lines each
+  [red("The build didn't finish (fake).") + red("npm error code 1\nnpm error path C:\\x\nnpm error command failed") + red("vite v7 building\nerror during build") + SESSION,
+    "The build didn't finish (fake)."],
+  // a run of only session lines: nothing a person can use
+  [SESSION + red("Operation ID: op-0001"), ""],
+  // a red message earlier, then plain lines, then only session lines: the last run decides
+  [red("An earlier problem (fake).") + "Retrying\n" + SESSION, ""],
+  // a Node.js stack trace, no colour
+  ["node:internal/modules/cjs/loader:1228\n  throw err;\n  ^\n\nError: Cannot find module 'x' (fake)\nRequire stack:\n- C:\\fake\\index.js\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)\n{\n  code: 'MODULE_NOT_FOUND'\n}\n\nNode.js v24.0.0\n",
+    "Error: Cannot find module 'x' (fake)"],
+  ["", ""],
+  // the refusal of a command the tool doesn't know: commander's plain "error:" line (from the tool's code; G6b's snapshot
+  // records what the pinned tool really prints)
+  ["error: unknown command 'mordecai-contract-probe'\n", "error: unknown command 'mordecai-contract-probe'"],
+  // no colour and no error named: the last line that isn't a session line
+  ["Something went wrong (fake).\nSession ID: 0f8e3c2a\n", "Something went wrong (fake)."],
+  // colour codes, control characters and a spinner's carriage returns out; at most 300 characters on one line
+  [red("\x1b[1mBold\x1b[22m and \x07plain (fake)."), "Bold and plain (fake)."],
+  [red("x".repeat(400)), `${"x".repeat(297)}...`],
+];
+for (const [text, want] of ERROR_LINE_TESTS) {
+  const got = errorLine(text);
+  if (got !== want) failures.push(`self-test: expected errorLine ${JSON.stringify(want)}, got ${JSON.stringify(got)}, for: ${JSON.stringify(text)}`);
+}
+// The command the installers run: the line and exit 0, or nothing and exit 1.
+for (const [text, want] of [[ERROR_LINE_TESTS[1][0], ERROR_LINE_TESTS[1][1]], [SESSION, ""]]) {
+  const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "error-line"], { input: text, encoding: "utf8" });
+  const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+  if (!ok) failures.push(`self-test: setup-check.mjs error-line gave exit ${run.status} and ${JSON.stringify(run.stdout)} for: ${JSON.stringify(text)}`);
 }
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-installer-lint-"));
 try {
