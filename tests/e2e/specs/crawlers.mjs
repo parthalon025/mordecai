@@ -304,8 +304,18 @@ await step("Add crawler: typed themes are checked, not silently dropped", async 
   await ctx.close();
 });
 
-// Remove (ADR 0013): Elena has a Quest, an ended Alliance with Avery, a Loot box, and is the partner on Avery's Quest.
-const ROSTER = "/Team Strengths Tracker/roster.json", PLANS = "/Team Strengths Tracker/development-plans.json", LOOT = "/Team Strengths Tracker/gestalt-loot.json";
+// Remove (ADR 0013): Elena has a Quest, an ended Alliance with Avery, a Loot box, and is the partner on Avery's Quest. In a Boss Room Session
+// she never joined, Priya's saved why line names her (ADR 0016).
+const ROSTER = "/Team Strengths Tracker/roster.json", PLANS = "/Team Strengths Tracker/development-plans.json", LOOT = "/Team Strengths Tracker/gestalt-loot.json", SESSIONS = "/Team Strengths Tracker/boss-sessions.json";
+const ROOM = { key: "room-rm-e2e", source: "custom", title: "Launch slip", category: "customer-escalation", role: "general", pressures: ["time"], happening: "x", involved: "x", stakes: "x", success: "x", constraints: "x", type: "single", referenceType: "none", updated: "",
+  approaches: [["A", "Executing"], ["B", "Influencing"], ["C", "Relationship Building"], ["D", "Strategic Thinking"]].map(([id, domain]) => ({ id, text: `Approach ${id}`, domain })) };
+// Refs are out of the mock form's range, so a read of the votes finds nothing.
+const whySession = () => ({ id: "rm-s1", roomKey: ROOM.key, room: ROOM, group: { key: "party", name: "Party", members: ["Avery Brooks", "Priya Shah"] }, date: testDay(-20),
+  settings: { wantToLead: false, approachRound: false, managerVotes: false, excludeManager: false }, windows: [{ id: "rm-w1", kind: "vote1", move: "main", open: `${testDay(-20)}T09:00:00Z`, close: `${testDay(-20)}T09:05:00Z` }],
+  status: "closed", approachOrder: ["A", "B", "C", "D"], domainOrder: [], chosen: null, tieBreak: false, moves: [], endedEarly: false, revealedAt: "", review: { planned: "", happened: "", why: "", sustain: "", improve: "" },
+  loadouts: [{ window: "rm-w1", voter: "priya.shah@contoso.com", picks: ["Woo", "Communication", "Activator"], want: null, most: null, least: null, ref: "901", submitted: `${testDay(-20)}T09:01:00Z`, flags: {} }],
+  held: [], decisions: [], outcomes: [], cursor: 999, startRef: 900, overrides: { assign: {}, ignore: [] }, currentMove: "main", stepAt: "", stepSeconds: 0, source: "forms", totalsKey: "rm-s1",
+  whyText: { "901": "Ask Elena Ruiz about the long term" }, reasons: { "901": { tags: ["long term"], matches: null } } });
 const leaver = () => ({
   [ROSTER]: JSON.stringify({ people: [
     { name: "Avery Brooks", themes: ["Achiever", "Focus", "Discipline", "Responsibility", "Learner"], dominantDomains: ["Executing"], sharedWithConsent: testDay(-60) },
@@ -323,7 +333,9 @@ const leaver = () => ({
     { id: "rm-1", created: testDay(-2), about: ["Elena Ruiz"], kind: "insight", title: "Ask Elena for the long view", text: "Her Futuristic pulls the room forward." },
     { id: "rm-2", created: testDay(-2), about: ["Priya Shah"], kind: "insight", title: "Priya opens doors", text: "Her Woo brings new partners in." },
   ] }),
+  [SESSIONS]: JSON.stringify({ version: 1, sessions: [whySession()] }),
 });
+const whyAfter = (all) => JSON.parse(all[SESSIONS]).sessions[0].whyText["901"];
 const files = async (page) => (await state(page)).files;
 const names = (text, who) => new RegExp(who, "i").test(text);
 // The fixture's Crawlers have no stored identity; each one exactly one person in Entra ID matches is linked once the app has read the roster.
@@ -340,11 +352,11 @@ await step("Remove a crawler: counts first, then no Quest, ended Alliance or Loo
   const list = dlg.getByRole("list", { name: "What this removes" });
   await list.waitFor({ timeout: LOAD_MS });
   const lines = await list.getByRole("listitem").allInnerTexts();
-  check(["Their profile", "1 quest", "Their name as partner on 1 other quest (the quest stays)", "1 alliance that names them", "1 loot box that names them"].every((l) => lines.includes(l)), `the dialog counts each kind from the files, in the Skin's words (${JSON.stringify(lines)})`);
+  check(["Their profile", "1 quest", "Their name as partner on 1 other quest (the quest stays)", "1 alliance that names them", "1 loot box that names them", "Their name in the text of 1 Boss Room session (the session stays)"].every((l) => lines.includes(l)), `the dialog counts each kind from the files, in the Skin's words (${JSON.stringify(lines)})`);
   check(!(await dlg.innerText()).includes("Past pairings"), "the dialog no longer says past pairings stay");
   check(!/can't be found/.test(await dlg.innerText()), "a linked Crawler's Boss Room answers are found from their stored address: no can't-be-found note");
   const now = await files(page);
-  check([ROSTER, PLANS, LOOT].every((p) => now[p] === before[p]), "nothing is deleted before the Manager confirms");
+  check([ROSTER, PLANS, LOOT, SESSIONS].every((p) => now[p] === before[p]), "nothing is deleted before the Manager confirms");
   await dlg.getByRole("button", { name: "Remove", exact: true }).click();
   await waitFor(page, (s) => !/Elena Ruiz/.test(s.files["/Team Strengths Tracker/roster.json"] || "Elena Ruiz"), "roster written last", LOAD_MS);
   await partyReady(app);
@@ -355,6 +367,7 @@ await step("Remove a crawler: counts first, then no Quest, ended Alliance or Loo
   const plans = JSON.parse(after[PLANS]).plans;
   check(plans.length === 1 && plans[0].person === "Avery Brooks" && plans[0].partner === "" && plans[0].goal === "Run the launch checklist", `their Quest goes; Avery's stays without the partner name (${JSON.stringify(plans)})`);
   check(JSON.parse(after[LOOT]).boxes.map((b) => b.id).join() === "rm-2", "their Loot box goes, Priya's stays");
+  check(whyAfter(after) === "Ask [person] about the long term", `Priya's saved why line keeps its words, with "[person]" for them (${whyAfter(after)})`);
   check(!Object.values(after).some((t) => names(t, "Elena Ruiz")), "no file names them");
   await ctx.close();
 });
@@ -420,7 +433,7 @@ await step("Clear leftovers: counts first, clears only what names someone off th
   const list = dlg.getByRole("list", { name: "What this clears" });
   await list.waitFor({ timeout: LOAD_MS });
   const lines = await list.getByRole("listitem").allInnerTexts();
-  check(["1 quest", "Their name as partner on 1 other quest (the quest stays)", "1 alliance that names them", "1 loot box that names them"].every((l) => lines.includes(l)), `the dialog counts each kind from the files (${JSON.stringify(lines)})`);
+  check(["1 quest", "Their name as partner on 1 other quest (the quest stays)", "1 alliance that names them", "1 loot box that names them", "Their name in the text of 1 Boss Room session (the session stays)"].every((l) => lines.includes(l)), `the dialog counts each kind from the files (${JSON.stringify(lines)})`);
   const now = await files(page);
   check([ROSTER, PLANS, LOOT].every((p) => now[p] === before[p]), "nothing is deleted before the Manager confirms");
   await dlg.getByRole("button", { name: "Clear", exact: true }).click();
@@ -431,6 +444,7 @@ await step("Clear leftovers: counts first, clears only what names someone off th
   const plans = JSON.parse(after[PLANS]).plans;
   check(plans.length === 1 && plans[0].person === "Avery Brooks" && plans[0].goal === "Run the launch checklist", "Avery's Quest stays");
   check(JSON.parse(after[LOOT]).boxes.map((b) => b.id).join() === "rm-2", "Priya's Loot box stays");
+  check(whyAfter(after) === "Ask [person] about the long term", `Priya's saved why line keeps its words, with "[person]" for them (${whyAfter(after)})`);
   check(!Object.values(after).some((t) => names(t, "Elena Ruiz")), "no file names them");
   await app.getByRole("button", { name: "Clear leftovers", exact: true }).click();
   await app.getByRole("alertdialog").getByText("Nothing to clear.").waitFor({ timeout: LOAD_MS });

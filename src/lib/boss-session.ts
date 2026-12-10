@@ -5,7 +5,7 @@ import { derive } from "@/lib/boss-capture";
 import { MERGE, validate, type RaidTree, type TreeCounteraction } from "@/lib/raid-tree";
 import { fromSkin, labelWord, mapStrings, midWord } from "@/lib/skin";
 import { mailKey, nameKey, removeNames } from "@/lib/names";
-import { withoutWhyOf } from "@/lib/boss-why";
+import { whyAfterLeaving } from "@/lib/boss-why";
 
 // The session state machine: pure steps from one status to the next.
 
@@ -281,16 +281,30 @@ function withoutNamesIn(s: Session, names: readonly string[], stay: readonly str
   return { session, named };
 }
 
+/** The leavers' own answers, found by sign-in address: counted votes not yet anonymous, held responses and debrief answers. */
+function answersOf(s: Session, is: ReturnType<typeof isLeaver>) {
+  return {
+    counted: (s.loadouts ?? []).filter((l) => !l.flags?.left && is.mail(l.voter)),
+    held: (s.held ?? []).filter((h) => is.mail(h.voter)),
+    debrief: (s.debrief ?? []).filter((d) => is.mail(d.voter)),
+  };
+}
+
+const refsOf = (a: ReturnType<typeof answersOf>) => [...a.counted, ...a.held, ...a.debrief].map((x) => x.ref);
+
 /**
  * What one Session holds of the leavers: votes (counted, held and debrief answers, found by sign-in address), their place in the frozen
- * group, which holds display names and so is read by name or by address, and whether the text the Manager wrote into it names them.
+ * group, which holds display names and so is read by name or by address, and whether the text the Manager wrote into it or a why line
+ * another Crawler wrote names them (one per Session, however many places do).
  */
 export function sessionFootprint(s: Session, who: Leavers, stay: readonly string[]): { votes: number; listed: number; text: number } {
   const is = isLeaver(who);
+  const mine = answersOf(s, is);
+  const named = withoutNamesIn(s, who.names, stay).named || whyAfterLeaving(s, { own: refsOf(mine), names: who.names, keep: stay }).named;
   return {
     listed: (s.group?.members ?? []).filter((m) => is.name(m) || is.mail(m)).length,
-    votes: (s.loadouts ?? []).filter((l) => !l.flags?.left && is.mail(l.voter)).length + (s.held ?? []).filter((h) => is.mail(h.voter)).length + (s.debrief ?? []).filter((d) => is.mail(d.voter)).length,
-    text: withoutNamesIn(s, who.names, stay).named ? 1 : 0,
+    votes: mine.counted.length + mine.held.length + mine.debrief.length,
+    text: named ? 1 : 0,
   };
 }
 
@@ -299,9 +313,9 @@ export function sessionFootprint(s: Session, who: Leavers, stay: readonly string
  * one leaver in this Session only, so their Vote 1 and Vote 2 still pair and two leavers still count as two); their held responses,
  * debrief answers and why text are deleted (the reason tags stay); they leave the frozen group; their name in the text the Manager wrote
  * (a Raid title, injects, the review, a Guild name) becomes "[person]", because once they leave the group nothing tells the Party read to
- * scrub it. `stay` is everyone still on the roster: a name of theirs is never rewritten, so the leaver's first name alone stays when one of
- * them has it. Response numbers are remembered as numbers only, so a recount never reads them by name again. The same Session comes back
- * when it held nothing of theirs.
+ * scrub it, and so does their name in why lines other Crawlers wrote (ADR 0016). `stay` is everyone still on the roster: a name of theirs is
+ * never rewritten, so the leaver's first name alone stays when one of them has it. Response numbers are remembered as numbers only, so a
+ * recount never reads them by name again. The same Session comes back when it held nothing of theirs.
  */
 export function forgetPeople(s: Session, who: Leavers, stay: readonly string[]): Session {
   const f = sessionFootprint(s, who, stay);
@@ -314,11 +328,11 @@ export function forgetPeople(s: Session, who: Leavers, stay: readonly string[]):
     if (!labels.has(v)) labels.set(v, `left:${++top}`);
     return labels.get(v)!;
   };
-  const mine = (s.loadouts ?? []).filter((l) => !l.flags?.left && is.mail(l.voter));
-  const loadouts = (s.loadouts ?? []).map((l) => (mine.includes(l) ? { ...l, voter: label(l.voter), flags: { ...l.flags, left: true } } : l));
-  const gone = [...mine.map((l) => l.ref), ...(s.held ?? []).filter((h) => is.mail(h.voter)).map((h) => h.ref), ...(s.debrief ?? []).filter((d) => is.mail(d.voter)).map((d) => d.ref)];
+  const mine = answersOf(s, is);
+  const loadouts = (s.loadouts ?? []).map((l) => (mine.counted.includes(l) ? { ...l, voter: label(l.voter), flags: { ...l.flags, left: true } } : l));
+  const gone = refsOf(mine);
   const scrubbed = withoutNamesIn(s, who.names, stay).session;
-  return withoutWhyOf(
+  return whyAfterLeaving(
     {
       ...scrubbed,
       loadouts,
@@ -327,6 +341,6 @@ export function forgetPeople(s: Session, who: Leavers, stay: readonly string[]):
       anonymousRefs: [...new Set([...(s.anonymousRefs ?? []), ...gone])],
       ...(scrubbed.group ? { group: { ...scrubbed.group, members: scrubbed.group.members.filter((m) => !is.name(m) && !is.mail(m)) } } : {}),
     },
-    gone,
-  );
+    { own: gone, names: who.names, keep: stay },
+  ).session;
 }

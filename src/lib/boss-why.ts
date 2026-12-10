@@ -1,8 +1,9 @@
 import { THEME_DOMAIN, type Domain } from "@/lib/roster";
 import type { RawResponse, ReasonEntry, Session } from "@/lib/boss-types";
 import { fromSkin, midWord, productName } from "@/lib/skin";
+import { removeNames } from "@/lib/names";
 
-// The one owner of why text and its privacy rules (ADR 0006, 0010). Why lines are
+// The one owner of why text and its privacy rules (ADR 0006, 0010, 0016). Why lines are
 // coded into reason tags by fixed word rules (no AI); tags are shown as tags and
 // counts, never as quotes, and outlive deleted text. Text is kept in
 // boss-sessions.json until the manager deletes it (no timed purge). Every exit
@@ -83,13 +84,34 @@ export function withoutWhyText(s: Session): Session {
   return rest;
 }
 
-/** Delete the saved why text of some responses (a Crawler who left, ADR 0013); their reason tags stay. */
-export function withoutWhyOf(s: Session, refs: readonly string[]): Session {
+/** Delete the saved why text of some responses; their reason tags stay. */
+function withoutWhyOf(s: Session, refs: readonly string[]): Session {
   if (!s.whyText || !refs.some((r) => r in s.whyText!)) return s;
   const kept = Object.fromEntries(Object.entries(s.whyText).filter(([ref]) => !refs.includes(ref)));
   const { whyText: _w, ...rest } = s;
   void _w;
   return Object.keys(kept).length ? { ...rest, whyText: kept } : rest;
+}
+
+/**
+ * A Session's saved why text once people leave the Party. Their own lines (`own`, their response refs) are deleted (ADR 0013). In every
+ * other saved line their names become "[person]" by the rule Remove uses for the Manager's text (`removeNames`; a name in `keep`, everyone
+ * who stays, is never rewritten), and every other character stays (ADR 0016). Reason tags and matches stay as they were, never worked out
+ * again from the new text; `captureWhy` never saves a tagged line again, so a later read of the original answers can't bring the name back.
+ * `named`: another Crawler's saved line named them. The same Session comes back when there was nothing to change.
+ */
+export function whyAfterLeaving(s: Session, o: { own: readonly string[]; names: readonly string[]; keep: readonly string[] }): { session: Session; named: boolean } {
+  const rest = withoutWhyOf(s, o.own);
+  if (!rest.whyText) return { session: rest, named: false };
+  let named = false;
+  const whyText = Object.fromEntries(
+    Object.entries(rest.whyText).map(([ref, text]) => {
+      const out = removeNames(text, o.names, { keep: o.keep });
+      named ||= out !== text;
+      return [ref, out];
+    }),
+  );
+  return { session: named ? { ...rest, whyText } : rest, named };
 }
 
 /** Delete saved why text for some Sessions, or all; tags stay. Deleting a Session deletes its text with it. */

@@ -62,6 +62,9 @@ const raw = (d: { files: Map<string, string> }) => d.files.get(SESSIONS_PATH) ??
   ok(a.whyText?.["1"] === QUOTE_A && !a.whyText?.["9"] && !a.whyText?.["4"], `captured only this Session's lines, no setup check: ${JSON.stringify(a.whyText)}`);
   ok(a.reasons?.["1"]?.tags.join() === "risk,evidence" && a.reasons?.["1"]?.matches === true && a.reasons?.["3"]?.tags.join() === "untagged", `tags and matches kept per line: ${JSON.stringify(a.reasons)}`);
   ok(captureWhy(a, memA) === a, "nothing new: same Session back (no save)");
+  // A saved line Remove rewrote (someone it named left, ADR 0016) stays rewritten when a later read still holds the original answer.
+  const renamed = { ...a, whyText: { ...a.whyText, "1": "Look at the data before [person] risks the launch" } };
+  ok(captureWhy(renamed, memA) === renamed, "a line whose reason tags are saved is never saved again: a rewritten line stays rewritten");
   const b = captureWhy(session("s-b", ["1"]), [resp("1", "v0@x.com", QUOTE_B)]);
   await saveSession(a);
   await saveSession(b);

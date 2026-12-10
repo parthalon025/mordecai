@@ -43,7 +43,7 @@ export interface Counts {
   votes: number;
   /** Boss Room sessions whose group lists them. */
   groupPlaces: number;
-  /** Boss Room sessions whose own text names them (a Raid title, injects, the review): their name becomes "[person]", the Session stays. */
+  /** Boss Room sessions whose own text (a Raid title, injects, the review) or a why line another Crawler wrote names them (ADR 0016): their name becomes "[person]", the Session stays. */
   texts: number;
 }
 

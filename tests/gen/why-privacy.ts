@@ -15,6 +15,7 @@ import { deleteWhyText, fetchSessions, saveSession, SESSIONS_PATH } from "@/lib/
 import { privateWorkbook, shareWorkbook } from "@/lib/boss-export";
 import { sharedItem } from "@/lib/boss-sources";
 import { partyRead } from "@/lib/party-read";
+import { crawlerMap } from "@/lib/thinking-map";
 import type { CountedLoadout, RawResponse, Room, Session } from "@/lib/boss-types";
 
 let fails = 0, checks = 0;
@@ -150,13 +151,25 @@ for (const d of DESTINATIONS)
 }
 
 // A Crawler who left (ADR 0013): their why text goes with them, the tags and everyone else's text stay, and no destination keeps their address.
+// A line another Crawler wrote that names them keeps its words, with their name replaced by "[person]" (ADR 0016), in every copy that can
+// show why text, also where a live read still holds the original line.
 {
   const gone = forgetPeople(playedOnce.s, { names: [NAMES[0]!], mails: [VOTERS[0]!] }, NAMES.slice(1));
-  ok(!flat(gone).includes(TEXT[0]!) && !flat(gone).includes(VOTERS[0]!), "after Remove: the store holds no text or address of the leaver");
-  ok(TEXT.slice(1).every((t) => flat(gone).includes(t)), "after Remove: everyone else's text stays");
-  ok(Object.keys(gone.reasons ?? {}).length === 6, "after Remove: all reason tags stay");
-  const priv = cellsOf(privateWorkbook({ today: "2026-10-29", sessions: [gone], nameOf, live: {}, includeWhy: true }, XLSX.utils.book_new()));
-  ok(!priv.includes(TEXT[0]!) && !priv.includes(VOTERS[0]!), "after Remove: the Private export carries nothing of the leaver's text or address");
+  const RENAMED = "Trust people; ask [person]";
+  const leaver = (out: string) => [NAMES[0]!, "Zoë", VOTERS[0]!, TEXT[0]!].filter((t) => out.includes(t));
+  const liveById = { [gone.id]: Object.fromEntries(playedOnce.live.map((r) => [r.ref, r])) };
+  const copies: [string, string][] = [
+    ["the store", await DESTINATIONS[0]!.out(gone, { optIn: true, live: playedOnce.live })],
+    ["the shared screen", flat(safeCopy("screen", gone, { responses: playedOnce.live, refs: gone.loadouts.map((l) => l.ref) }))],
+    ["the Private export", cellsOf(privateWorkbook({ today: "2026-10-29", sessions: [gone], nameOf, live: liveById, includeWhy: true }, XLSX.utils.book_new()))],
+    ["the staying Crawler's Thinking map", flat(crawlerMap(VOTERS[2]!, NAMES[2]!, [gone]).map((m) => m.quotes))],
+  ];
+  for (const [where, out] of copies) {
+    ok(out.includes(RENAMED) && !out.includes(TEXT[2]!), `after Remove, ${where}: the staying Crawler's line reads with "[person]" in the leaver's place`);
+    ok(leaver(out).length === 0, `after Remove, ${where}: nothing of the leaver's name, address or text: ${leaver(out)}`);
+  }
+  ok(flat(gone).includes(TEXT[1]!), "after Remove: a line that doesn't name them stays as written");
+  ok(JSON.stringify(gone.reasons) === JSON.stringify(playedOnce.s.reasons), "after Remove: all reason tags stay, as they were");
   ok(JSON.stringify(totals(gone)) === JSON.stringify(totals(playedOnce.s)), "after Remove: totals are the same");
 }
 
