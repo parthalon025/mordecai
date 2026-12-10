@@ -5,7 +5,8 @@ import { createMemoryDrive, createMemorySharePoint, setDriveAdapter, setSharePoi
 import { COMPANY_MODEL, circlesOfImpact } from "@/lib/company-model";
 import { PRINCIPLES, careSteps, lenses, principleShares } from "@/lib/leadership";
 import { PRACTICES, PRINCIPLE_DOT } from "@/lib/practices";
-import { PRINCIPLE_IDS, fetchClaims, fetchLootRaw, parseLoot, setClaim, LOOT_PATH } from "@/lib/loot";
+import { PRINCIPLE_IDS, fetchClaims, fetchLootRaw, setClaim, LOOT_PATH } from "@/lib/loot";
+import { readLoot } from "@/lib/loot-reader";
 import { seasonDays } from "@/lib/campaign-log";
 import { THEME_DOMAIN } from "@/lib/roster";
 import { chooseSkin, loadCompany, openCompanyFile, recordCompanyLocation, saveCompanyFile, LAST_GOOD_PATH, MICROSOFT_LOCATION } from "@/lib/company-store";
@@ -178,12 +179,12 @@ function manager(sharePoint: Record<string, string>, folder: Record<string, stri
   const lootBefore = drive.files.get(LOOT_PATH);
   setSharePointAdapter(createMemorySharePoint({ [`${SITE}|${PATH}`]: text(TEST_COMPANY_FILE) }));
   await loadCompany();
-  ok(parseLoot(await fetchLootRaw(), [avery]).boxes.length === 0, "under a model without that Principle, the box is held back");
+  ok(readLoot(await fetchLootRaw(), [avery], "2026-10-01").boxes.length === 0, "under a model without that Principle, the box is held back");
   ok(drive.files.get(LOOT_PATH) === lootBefore && (await fetchClaims())["g-1"]?.status === "claimed", "and the Loot box with its Principle id, and its claim, are kept");
   // Back on Microsoft's file: the box shows again under its Principle.
   setSharePointAdapter(createMemorySharePoint({ [`${SITE}|${PATH}`]: text(MICROSOFT_FILE) }));
   await loadCompany();
-  ok(parseLoot(await fetchLootRaw(), [avery]).boxes[0]?.principle === "clarity", "back on a model with that Principle, the box names it again");
+  ok(readLoot(await fetchLootRaw(), [avery], "2026-10-01").boxes[0]?.principle === "clarity", "back on a model with that Principle, the box names it again");
 }
 
 /* ---------- The Company admin opens the company file from its SharePoint location ---------- */

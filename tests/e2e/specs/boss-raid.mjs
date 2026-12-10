@@ -45,10 +45,11 @@ const round = async (app, page, picks, mosts) => {
   await app.getByRole("button", { name: "Close voting and reveal" }).click();
 };
 let HUB = "";
-// ?bossTree=1 seeds the locked tree at start. A later run goes back to the Boss Rooms tab for a new Session.
-const startRaid = async (app, page) => {
+// ?bossTree=1 seeds the locked tree at start. A later run goes back to the Boss Rooms tab for a new Session; a step
+// with its own page (fresh) is already there.
+const startRaid = async (app, page, fresh = false) => {
   const frame = () => page.frame({ url: /\/v1\/dev\// });
-  if (HUB) await frame().goto(HUB);
+  if (HUB && !fresh) await frame().goto(HUB);
   await app.locator("select#boss-room").waitFor({ timeout: 45000 });
   if (!HUB) HUB = frame().url();
   await app.locator("select#boss-room").selectOption("room-raid-e2e");
@@ -75,7 +76,7 @@ await step("Live Raid: a Party of 8 ties, the leader decides, and Turn 1 Normal 
   const t = await frameText(page);
   check(!/Avery|Priya|contoso/i.test(t), "the shared screen shows no names at the tie");
   check(!S.noEndYet.test(t), "no Merge straight from the approach vote");
-  await app.locator("#tie-pick").selectOption({ label: `Option ${B}` });
+  await app.locator("#manager-pick").selectOption({ label: `Option ${B}` });
   await app.getByRole("button", { name: "Release the reaction" }).click({ timeout: 20000 });
   await app.getByRole("heading", { name: /The situation reacts · Message/ }).waitFor({ timeout: 15000 });
   check(await app.getByText(text("R2").slice(0, 60)).isVisible(), "approach B plays R2 Normal on the first run");
@@ -143,6 +144,31 @@ await step("Live Raid: Walk a path is private and off in Presenting mode", async
     await shot(page, `raid-walk-${width}`);
   }
   await r.ctx.close();
+});
+
+// It opens its own page and Session, so it needs nothing from the steps before it. The term "no approach answers"
+// still runs those earlier steps first, as setup, like any step term.
+await step("Live Raid: no approach answers from a Party of 8, the Manager chooses and that reaction plays", async () => {
+  const n = await open("?boss=1&bossRaid=1&bossTree=1&route=" + encodeURIComponent("tactics?tab=boss"));
+  const { app, page } = n;
+  await startRaid(app, page, true);
+  const s = (await sessions(page)).at(-1);
+  await round(app, page, V2, Array(8).fill(null));
+  await app.getByText(S.noAnswers, { exact: true }).waitFor({ timeout: 20000 });
+  check(!/Avery|Priya|contoso/i.test(await frameText(page)), "the shared screen shows no names with no answers");
+  const offered = await app.locator("#manager-pick option").allInnerTexts();
+  check(offered.join("|") === "Choose…|Option A|Option B|Option C|Option D", `the pick offers all four approaches: ${offered.join("|")}`);
+  // Approach C goes to R3 in the owner's tree.
+  await app.locator("#manager-pick").selectOption({ label: `Option ${shown(s, "C")}` });
+  await app.getByRole("button", { name: "Release the reaction" }).click({ timeout: 20000 });
+  await app.getByRole("heading", { name: /The situation reacts · Phone call/ }).waitFor({ timeout: 15000 });
+  check(await app.getByText(text("R3").slice(0, 60)).isVisible(), "approach C plays R3 Normal");
+  await settled(page, (x) => x.id === s.id && x.moves?.[1]?.reaction, "Turn 1 move saved");
+  const m = (await sessions(page)).at(-1).moves;
+  check(m[0].chosen === "C" && m[0].tieBreak === true && JSON.stringify(m[0].split) === JSON.stringify({ A: 0, B: 0, C: 0, D: 0 }), `the choice is saved as the Manager's with an all-zero split (${JSON.stringify(m[0])})`);
+  check(m[1].reaction === "R3" && m[1].version === "normal", "the move records R3 Normal");
+  await shot(page, "raid-no-answers");
+  await n.ctx.close();
 });
 
 await step("Boss Rooms: session at 390 px", async () => {
