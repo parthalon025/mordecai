@@ -307,20 +307,20 @@ const LOCK_FOLDER = "scripts/install/cli";
 
 /**
  * Every file the first two rules read, as paths relative to `app`: the .cmd and .command files at the top, and every file
- * in scripts/install and its sub-folders, except the setup tool's lock folder.
+ * in scripts/install and its sub-folders, except the setup tool's lock folder. Paths use "/" on every system, as the frozen names do.
  */
 export function installerFiles(app = APP) {
   const walk = (rel) =>
     fs.readdirSync(path.join(app, rel), { withFileTypes: true }).flatMap((e) => {
-      const child = path.join(rel, e.name);
-      if (e.isDirectory()) return child.split(path.sep).join("/") === LOCK_FOLDER ? [] : walk(child);
+      const child = path.posix.join(rel, e.name);
+      if (e.isDirectory()) return child === LOCK_FOLDER ? [] : walk(child);
       return e.isFile() ? [child] : [];
     });
-  return [...fs.readdirSync(app).filter((f) => /\.(cmd|command)$/i.test(f)), ...walk(path.join("scripts", "install"))];
+  return [...fs.readdirSync(app).filter((f) => /\.(cmd|command)$/i.test(f)), ...walk("scripts/install")];
 }
 
 // The frozen names: the one place each is listed. A later ticket adds a name here with one edit (a file, or a variable with the
-// files that read it). The ADR with the same list is docs/adr/0016.
+// files that read it). docs/adr/0016 lists them.
 export const FROZEN_FILES = [
   "Install-Mordecai.cmd",
   "Install-Mordecai.command",
@@ -392,6 +392,23 @@ export const ROUTE_SHELLS = ["Get-Mordecai.cmd", "Install-Mordecai.cmd", "Uninst
 const isCommentLine = (rel, line) =>
   (/\.cmd$/i.test(rel) ? /^\s*(rem\b|::)/i : /\.(mjs|js)$/i.test(rel) ? /^\s*(\/\/|\/?\*)/ : /^\s*#/).test(line);
 
+/**
+ * The lines of a file's text that are code, as { line, n } (n counts from 1): not a comment by the file's own syntax, and in a
+ * .ps1 file not inside a <# ... #> block.
+ */
+export function codeLines(rel, text) {
+  const block = /\.ps1$/i.test(rel);
+  let inBlock = false;
+  const code = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (block && !inBlock && /^\s*<#/.test(line)) inBlock = true;
+    const skip = inBlock || isCommentLine(rel, line);
+    if (inBlock && line.includes("#>")) inBlock = false;
+    if (!skip) code.push({ line, n: i + 1 });
+  });
+  return code;
+}
+
 /** The frozen files that `listing(folder)` (the names in a folder, "." for the top) doesn't list, by exact name: a case-only rename counts. */
 export function frozenFileProblems(files, listing) {
   return files
@@ -407,25 +424,25 @@ export function frozenEnvProblems(table, read) {
     for (const rel of readers) {
       const text = read(rel);
       if (text === null) problems.push(`${rel}: the file that reads ${name} is missing`);
-      else if (!text.split(/\r?\n/).some((line) => !isCommentLine(rel, line) && word.test(line))) {
-        problems.push(`${rel}: no longer reads ${name}, a frozen environment-variable name (docs/adr/0016). A getter or an installed copy sets it: keep the name.`);
+      else if (!codeLines(rel, text).some(({ line }) => word.test(line))) {
+        problems.push(`${rel}: no longer names ${name}, a frozen environment-variable name (docs/adr/0016). A getter or an installed copy sets it: keep the name.`);
       }
     }
   }
   return problems;
 }
 
-// A start of PowerShell by path or as pwsh: a folder before the program (\ or /), the WindowsPowerShell folder, $PSHOME, or pwsh.
-const POWERSHELL_BY_PATH = /[\\/]powershell(\.exe)?(?![\w-])|\bWindowsPowerShell\b|\$(env:)?PSHOME\b|%PSHOME%/i;
+// A start of PowerShell by path or as pwsh: a folder before the program (\ or /), the WindowsPowerShell folder, $PSHOME, a path
+// built at run time (path.join, path.resolve or Join-Path with the program's name as a string), or pwsh.
+const POWERSHELL_BY_PATH = /[\\/]powershell(\.exe)?(?![\w-])|\bWindowsPowerShell\b|\$(env:)?PSHOME\b|%PSHOME%|\b(path\.(join|resolve)|Join-Path)\b[^\n]*["']powershell(\.exe)?["']/i;
 const PWSH = /(?<![\w-])pwsh(\.exe)?(?![\w-])/i;
 /** The lines of one shell's text that start PowerShell other than as the bare program name powershell.exe. */
 export function powershellStartProblems(rel, text) {
   const problems = [];
-  text.split(/\r?\n/).forEach((line, i) => {
-    if (isCommentLine(rel, line)) return;
-    if (PWSH.test(line)) problems.push(`${rel}:${i + 1}: starts PowerShell as pwsh. Start the bare powershell.exe: the installer harness's recording PowerShell sees only starts that find it through PATH, and pwsh is not on every computer.`);
-    else if (POWERSHELL_BY_PATH.test(line)) problems.push(`${rel}:${i + 1}: starts PowerShell by path. Start the bare program name powershell.exe: the installer harness's recording PowerShell sees only starts that find it through PATH.`);
-  });
+  for (const { line, n } of codeLines(rel, text)) {
+    if (PWSH.test(line)) problems.push(`${rel}:${n}: starts PowerShell as pwsh. Start the bare powershell.exe: the installer harness's recording PowerShell sees only starts that find it through PATH, and pwsh is not on every computer.`);
+    else if (POWERSHELL_BY_PATH.test(line)) problems.push(`${rel}:${n}: starts PowerShell by path. Start the bare program name powershell.exe: the installer harness's recording PowerShell sees only starts that find it through PATH.`);
+  }
   return problems;
 }
 
@@ -434,7 +451,11 @@ export function routeChecksDiffer(texts) {
   const problems = [];
   const lines = {};
   for (const [rel, text] of Object.entries(texts)) {
-    const found = (text ?? "").split(/\r?\n/).filter((line) => !isCommentLine(rel, line) && /\bLanguageMode\b/.test(line));
+    if (text === null) {
+      problems.push(`${rel}: is missing`);
+      continue;
+    }
+    const found = codeLines(rel, text).map(({ line }) => line).filter((line) => /\bLanguageMode\b/.test(line));
     if (found.length !== 1) problems.push(`${rel}: has ${found.length} route-check lines (the line that reads $ExecutionContext.SessionState.LanguageMode); it needs exactly one.`);
     else lines[rel] = found[0];
   }
@@ -525,14 +546,16 @@ function lint() {
       "scripts/install/cli/lock.sh": `${bash4Line}\n${cradleLine}\n`,
       "scripts/other/stray.sh": `${bash4Line}\n`,
     };
-    for (const [rel, text] of Object.entries(fixtureFiles)) {
+    // The files on disk are empty: the walk is what the disk proves, and the rules run on the text kept in memory, so no
+    // download-and-run line is ever written to a file (Defender scans for one).
+    for (const rel of Object.keys(fixtureFiles)) {
       fs.mkdirSync(path.dirname(path.join(fixtureApp, rel)), { recursive: true });
-      fs.writeFileSync(path.join(fixtureApp, rel), text);
+      fs.writeFileSync(path.join(fixtureApp, rel), "");
     }
-    const scanned = installerFiles(fixtureApp).map((rel) => rel.split(path.sep).join("/"));
+    const scanned = installerFiles(fixtureApp);
     const want = ["Install-Mordecai.cmd", "scripts/install/setup/dialogs/ask.cmd", "scripts/install/setup/module.sh"];
     if (scanned.slice().sort().join() !== want.join()) failures.push(`self-test: the installer scan found ${scanned.join(", ")}, expected ${want.join(", ")}`);
-    const found = scanned.flatMap((rel) => fileProblems(rel, fs.readFileSync(path.join(fixtureApp, rel), "utf8")));
+    const found = scanned.flatMap((rel) => fileProblems(rel, fixtureFiles[rel]));
     if (found.length !== 2 || !found.some((p) => p.startsWith("scripts/install/setup/module.sh:1: bash 4+")) || !found.some((p) => p.startsWith("scripts/install/setup/dialogs/ask.cmd:1: PowerShell is given"))) {
       failures.push(`self-test: a file in a sub-folder must be held to the download-and-run rule and the bash 4 rule, got: ${JSON.stringify(found)}`);
     }
@@ -541,6 +564,14 @@ function lint() {
   }
 
   const files = installerFiles(APP);
+
+  // Tenth rule on the real files, first: the later rules read frozen files by name, so a renamed one would stop them with a
+  // stack trace before this message. Stop here with every failure so far.
+  const frozenMissing = frozenFileProblems(FROZEN_FILES, (dir) => (fs.existsSync(path.join(APP, dir)) ? fs.readdirSync(path.join(APP, dir)) : []));
+  if (frozenMissing.length) {
+    console.error([...failures, ...frozenMissing].join("\n"));
+    process.exit(1);
+  }
   for (const rel of files) failures.push(...fileProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
   const macFiles = files.filter((f) => /\.(sh|command)$/i.test(f));
 
@@ -945,25 +976,25 @@ function lint() {
   // ---- Fifth rule: the sign-in state is read from --json ----
 
   const AUTH_STATUS = /\bauth\b["',\s]+status\b/;
-  const authStatusHit = (line) => !/^\s*(#|\/\/|rem\b)/i.test(line) && AUTH_STATUS.test(line) && !line.includes("--json");
+  const authStatusHit = (rel, line) => !isCommentLine(rel, line) && AUTH_STATUS.test(line) && !line.includes("--json");
   const AUTH_TESTS = [
-    ["& $Ms auth status *> $null", true],
-    ['if ! "$MS" auth status >/dev/null 2>&1; then', true],
-    ['if (!ms(["auth", "status"], "quiet").ok) {', true],
-    ["$authText = (& $Ms auth status --json 2>$null | Out-String)", false],
-    ['const authStatus = ms(["auth", "status", "--json"], "capture");', false],
-    ["# says what `ms auth status` exits with", false],
-    ["// Microsoft's cmr-cli answers auth status with 0", false],
+    ["x.ps1", "& $Ms auth status *> $null", true],
+    ["x.sh", 'if ! "$MS" auth status >/dev/null 2>&1; then', true],
+    ["x.mjs", 'if (!ms(["auth", "status"], "quiet").ok) {', true],
+    ["x.ps1", "$authText = (& $Ms auth status --json 2>$null | Out-String)", false],
+    ["x.mjs", 'const authStatus = ms(["auth", "status", "--json"], "capture");', false],
+    ["x.sh", "# says what `ms auth status` exits with", false],
+    ["x.mjs", "// Microsoft's cmr-cli answers auth status with 0", false],
   ];
-  for (const [line, want] of AUTH_TESTS) {
-    if (authStatusHit(line) !== want) failures.push(`self-test: expected ${want ? "a hit" : "no hit"} for: ${line}`);
+  for (const [rel, line, want] of AUTH_TESTS) {
+    if (authStatusHit(rel, line) !== want) failures.push(`self-test: expected ${want ? "a hit" : "no hit"} for: ${line}`);
   }
   for (const rel of ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"]) {
     const lines = fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/);
     lines.forEach((line, i) => {
-      if (authStatusHit(line)) failures.push(`${rel}:${i + 1}: asks "ms auth status" without --json; cmr-cli 1.1.0 exits 0 when signed out, so the exit code can't tell. Read --json through setup-check.mjs (auth / signedOut).`);
+      if (authStatusHit(rel, line)) failures.push(`${rel}:${i + 1}: asks "ms auth status" without --json; cmr-cli 1.1.0 exits 0 when signed out, so the exit code can't tell. Read --json through setup-check.mjs (auth / signedOut).`);
     });
-    if (!lines.some((line) => AUTH_STATUS.test(line) && line.includes("--json") && !/^\s*(#|\/\/)/.test(line))) failures.push(`${rel}: never asks "ms auth status --json".`);
+    if (!lines.some((line) => AUTH_STATUS.test(line) && line.includes("--json") && !isCommentLine(rel, line))) failures.push(`${rel}: never asks "ms auth status --json".`);
   }
 
   // ---- Sixth rule: Copilot Studio is optional, and the three installers decide it the same way ----
@@ -1278,8 +1309,8 @@ function lint() {
   expectProblems("a renamed entry file", frozenFileProblems(FROZEN_FILES, listingOf(renamed("scripts/install/install-mac.sh", "scripts/install/install-macos.sh"))), 1);
   expectProblems("a renamed getter", frozenFileProblems(FROZEN_FILES, listingOf(renamed("Get-Mordecai.cmd", "Get-Mordecai-latest.cmd"))), 1);
   expectProblems("a case-only rename", frozenFileProblems(FROZEN_FILES, listingOf(renamed("scripts/install/get-mordecai.sh", "scripts/install/Get-Mordecai.sh"))), 1);
-  expectProblems("a missing folder", frozenFileProblems(FROZEN_FILES, listingOf(FROZEN_FILES.filter((rel) => !rel.startsWith("scripts/install/")))), 6);
-  failures.push(...frozenFileProblems(FROZEN_FILES, (dir) => (fs.existsSync(path.join(APP, dir)) ? fs.readdirSync(path.join(APP, dir)) : [])));
+  const underInstall = FROZEN_FILES.filter((rel) => rel.startsWith("scripts/install/"));
+  expectProblems("a missing folder", frozenFileProblems(FROZEN_FILES, listingOf(FROZEN_FILES.filter((rel) => !underInstall.includes(rel)))), underInstall.length);
 
   // Eleventh: frozen environment-variable names, each in the files that read it.
   const envTable = { MORDECAI_REPO: ["a.cmd", "b.ps1"], MORDECAI_DIR: ["c.sh"] };
@@ -1290,7 +1321,8 @@ function lint() {
   expectProblems("a renamed variable", frozenEnvProblems(envTable, envRead({ ...envTexts, "c.sh": 'dir="${MORDECAI_HOME:-x}"\n' })), 1);
   expectProblems("a variable named only in a comment", frozenEnvProblems(envTable, envRead({ ...envTexts, "a.cmd": "rem MORDECAI_REPO\n" })), 1);
   expectProblems("a reader that is gone", frozenEnvProblems(envTable, envRead({ ...envTexts, "c.sh": undefined })), 1);
-  failures.push(...frozenEnvProblems(FROZEN_ENV, (rel) => (fs.existsSync(path.join(APP, rel)) ? fs.readFileSync(path.join(APP, rel), "utf8") : null)));
+  const readApp = (rel) => (fs.existsSync(path.join(APP, rel)) ? fs.readFileSync(path.join(APP, rel), "utf8") : null);
+  failures.push(...frozenEnvProblems(FROZEN_ENV, readApp));
 
   // Twelfth: PowerShell started as the bare program name only.
   const startsAt = (rel, line) => powershellStartProblems(rel, `${line}\n`);
@@ -1312,6 +1344,10 @@ function lint() {
     ["x.cmd", '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -File x.ps1', 1],
     ["x.sh", "pwsh -File x.ps1", 1],
     ["x.mjs", 'spawnSync("pwsh.exe", args);', 1],
+    ["x.mjs", 'spawnSync(path.join(dir, "powershell.exe"), args);', 1],
+    ["x.ps1", "& (Join-Path $dir 'powershell.exe') -File x.ps1", 1],
+    ["x.ps1", "<#\n  C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\n#>", 0],
+    ["x.ps1", "<#\n  help\n#>\n& C:\\Windows\\System32\\powershell.exe -File x.ps1", 1],
   ]) {
     expectProblems(`PowerShell start ${line}`, startsAt(rel, line), count);
   }
@@ -1326,12 +1362,12 @@ function lint() {
   expectProblems("a route check that differs by a space", routeChecksDiffer({ ...routeTexts, [ROUTE_SHELLS[2]]: shellText(`${routeLine} `) }), 1);
   expectProblems("a shell without the route check", routeChecksDiffer({ ...routeTexts, [ROUTE_SHELLS[0]]: "@echo off\n" }), 1);
   expectProblems("a shell with two route checks", routeChecksDiffer({ ...routeTexts, [ROUTE_SHELLS[0]]: shellText(routeLine + "\n" + routeLine) }), 1);
-  failures.push(...routeChecksDiffer(Object.fromEntries(ROUTE_SHELLS.map((rel) => [rel, fs.existsSync(path.join(APP, rel)) ? fs.readFileSync(path.join(APP, rel), "utf8") : null]))));
+  failures.push(...routeChecksDiffer(Object.fromEntries(ROUTE_SHELLS.map((rel) => [rel, readApp(rel)]))));
 
   // ---- The task name seam: nothing the harness runs may touch the real weekly task ----
 
   // The index of the first line matching `re` in a file's non-comment lines, or -1.
-  const firstLine = (rel, re) => fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/).findIndex((line) => !/^\s*(#|rem\b)/i.test(line) && re.test(line));
+  const firstLine = (rel, re) => fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/).findIndex((line) => !isCommentLine(rel, line) && re.test(line));
   const seamAt = firstLine("Uninstall-Mordecai.cmd", /MORDECAI_TASK_NAME/);
   const queryAt = firstLine("Uninstall-Mordecai.cmd", /\bschtasks\b/i);
   if (seamAt < 0 || (queryAt >= 0 && queryAt < seamAt)) {
@@ -1372,7 +1408,7 @@ function lint() {
     proof("another PowerShell for /f line before the route check", routeCheckProblems("fixture.cmd", `${popup}\n${line}`, harnessLine).length, 0);
     proof("another PowerShell for /f line that is not the route check, alone", routeCheckProblems("fixture.cmd", popup, harnessLine).length, 1);
     proof("two route check lines", routeCheckProblems("fixture.cmd", `${line}\n${line}`, harnessLine).length, 1);
-    for (const rel of ["Install-Mordecai.cmd", "Get-Mordecai.cmd", "Uninstall-Mordecai.cmd"]) {
+    for (const rel of ROUTE_SHELLS) {
       failures.push(...routeCheckProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), harnessText));
     }
   }
