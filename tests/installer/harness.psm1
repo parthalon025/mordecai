@@ -723,6 +723,18 @@ function Test-Route($Result, [ValidateSet('ps', 'node')][string]$Route) {
   return , @("it took $($names[$took]), but this run must take $($names[$Route])")
 }
 
+# What a run that didn't finish shows the person, as the verdict's reason: the one place that reason is chosen (a dialog's own
+# "Setup stopped: <reason>" is built by Invoke-Installer's dialog rule). In order: a symptom a dialog or console rule already
+# set; on the Node.js path, where there are no dialogs, the last "Setup stopped:" line of the black window (the anchor
+# Get-LastMessage uses, and only its first line: the window prints the retry line right below it); else the window's last line, for a run that ended with no stop message.
+function Get-StopSymptom($Result, [switch]$Node) {
+  if ($Result.Symptom) { return "$($Result.Symptom)" }
+  $t = "$($Result.Transcript)"
+  $at = $t.LastIndexOf('Setup stopped:')
+  if ($Node -and $at -ge 0) { return @($t.Substring($at) -split '\r?\n')[0].Trim() }
+  return "the installer ended without finishing; its last line: $(Get-LastLine $t)"
+}
+
 # Registering, adding a connector and signing in must run with standard output on the black window (or a console): the real
 # tool draws its prompts there, and its spinners and sign-in check look at it. The fake records where it was (stdout); a call
 # whose standard output an installer took away is a prompt the person would never see. Returns the failures.
