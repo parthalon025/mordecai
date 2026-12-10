@@ -17,9 +17,10 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-  GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, gitHistory, invokeEntry, keepEvidence,
-  macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msVerb, newSandbox, pinnedCli, platformProblem, readFootprint, readJsonLines, readRecords,
-  putWeeklyCheck, recordOffsets, removeOldHarnessFiles, removeSandbox, setting, stopSymptom, testInstall, testMsConsole, testUninstalled, treeHash, writeStandins,
+  GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gitHistory, invokeEntry, keepEvidence,
+  lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msVerb, newSandbox, pinnedCli, platformProblem, prepareBefore, privateTextProblems, readFootprint,
+  readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
+  testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
 } from "./mac-harness.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
 
@@ -42,7 +43,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
   const def = SCENARIOS[name];
   for (const ph of def.phases) {
     if (!ENTRIES.includes(ph.entry)) throw new Error(`Unknown entry '${ph.entry}' (${ENTRIES.join(", ")}).`);
-    if (!CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}).`);
+    // A phase that must stop (expectStop) names no check: it is held to what it showed and called.
+    if (ph.check === undefined ? !ph.expectStop : !CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}), or no check and no expectStop.`);
     if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
   }
   const started = Date.now();
@@ -52,6 +54,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
   let where = null;
   let before = null;
   let report = null;
+  let gitHost = null;
   const log = (text) => sandbox && fs.appendFileSync(sandbox.log, `${text}\n`);
   try {
     removeOldHarnessFiles();
@@ -72,6 +75,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     const zip = makeReleaseZip({ destination: path.join(sandbox.harness, "Mordecai.zip"), prefix: `Mordecai-${version}`, scratch: sandbox.harness, replace: { [TOOL_LOCK_PATH]: toolLock } });
     log(`Release zip: ${zip} (version ${version})\nStand-in setup tool: ${cliPackage}\nSetup tool lock in the zip: ${toolLock}`);
     const toolContract = path.join(sandbox.setup, "node_modules", ...pin.name.split("/"), "contract.json");
+    // The platform's Git host for this scenario run (fake-git.mjs): the stand-in setup tool links each copy to it.
+    gitHost = await startFakeGitHost(sandbox);
+    log(`Stand-in Git host: ${sandbox.gitHost}`);
 
     for (let i = 0; i < def.phases.length; i++) {
       const ph = def.phases[i];
@@ -114,7 +120,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       }
       if (!appDir) throw new Error(`No app folder for entry '${ph.entry}': the setup folder records none.`);
       if (ph.entry !== "get-mordecai" && !fs.existsSync(file)) throw new Error(`The installer file isn't there: ${file}`);
-      if (ph.before === "weekly-check") putWeeklyCheck(sandbox);
+      if (ph.before !== undefined) prepareBefore(ph.before, sandbox, appDir);
       fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes }));
 
       // What the phase must leave as it was, read now.
@@ -127,6 +133,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const extra = {};
       if (["get-mordecai", "update-icon"].includes(ph.entry)) extra.MORDECAI_ARCHIVE = zip;
       Object.assign(extra, ph.env ?? {});
+      setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
       const env = buildEnvironment({ sandbox, extra, pathFirst: [bin], toolContract });
       const label = `run ${i + 1} of ${def.phases.length}: ${ph.entry}`;
       say(`\n== ${label}`);
@@ -152,14 +159,41 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
 
       const done = r.done || records.dialogs.some((d) => d.done);
       const hasSymptom = Boolean(r.symptom) || records.dialogs.some((d) => d.symptom || d.rule === null) || records.problems.length > 0;
+      const last = lastMessage(r, records);
+      log(`\n### Last message\n${last}`);
       let failures = [];
-      if (hasSymptom || !done) {
-        symptom = stopSymptom(r, records);
-      } else {
+      // expectStop: this phase must stop where the regex says (the "Setup stopped." dialog). A stop it expects isn't a symptom, and the
+      // next phase runs; any other stop is.
+      if (ph.expectStop) {
+        const said = stopSymptom(r, records);
+        if (!hasSymptom && done) failures.push(`it finished, but this run must stop: ${ph.expectStop}`);
+        else if (!new RegExp(ph.expectStop).test(said)) symptom = said;
+        else {
+          log(`\n### Stopped as expected (${ph.expectStop})`);
+          say(`   stopped as expected: ${ph.expectStop}`);
+        }
+      } else if (hasSymptom || !done) symptom = stopSymptom(r, records);
+      if (!symptom) {
         const shown = `${r.events.join("\n")}\n${r.transcript}`;
+        const windows = records.gcm.filter((c) => c.window).length;
+        const tracks = ph.upstream ? trackedRemote(appDir) : null;
         failures = [
+          ...failures,
           ...(ph.saw ?? []).filter((re) => !new RegExp(re).test(shown)).map((re) => `the Manager was never shown: ${re}`),
           ...(ph.notSaw ?? []).filter((re) => new RegExp(re).test(shown)).map((re) => `the Manager was shown: ${new RegExp(re).exec(shown)[0].trim()}`),
+          // sawInWindow: what the Terminal itself must show (not a dialog), in the order a regex with [\s\S]* names.
+          ...(ph.sawInWindow ?? []).filter((re) => !new RegExp(re).test(r.transcript)).map((re) => `the Terminal window never showed: ${re}`),
+          // lastSaw / lastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show.
+          ...(ph.lastSaw ?? []).filter((re) => !new RegExp(re).test(last)).map((re) => `the last message never showed: ${re}`),
+          ...(ph.lastNotSaw ?? []).filter((re) => new RegExp(re).test(last)).map((re) => `the last message showed: ${new RegExp(re).exec(last)[0].trim()}`),
+          // Git reached no credential helper but the stand-in (Git's trace), in any run: a real one would sign in for real.
+          ...credentialHelperProblems(sandbox),
+          // gcmWindows: how many times the stand-in Git Credential Manager opened its sign-in window in this run.
+          ...(ph.gcmWindows !== undefined && windows !== ph.gcmWindows ? [`Git Credential Manager opened its sign-in window ${windows} time(s) in this run, not ${ph.gcmWindows}`] : []),
+          // noPrivateText: the last message holds no address of the Git host, no id and no home folder.
+          ...(ph.noPrivateText ? privateTextProblems(last, sandbox) : []),
+          // upstream: the remote the copy's branch tracks afterwards.
+          ...(ph.upstream && tracks !== ph.upstream ? [`the copy's branch tracks '${tracks}', not '${ph.upstream}'`] : []),
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
           ...npmCalls.filter((c) => c.refused).map((c) => `the installer tried to install the setup tool without its lock (npm ${c.argv.join(" ")})`),
@@ -168,8 +202,12 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...testMsConsole(calls),
         ];
         const gestalt = ph.gestalt ?? "none";
-        if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock }));
+        if (ph.expectStop) {
+          /* a phase that stops is held to what it showed and called, not to a finished install */
+        } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock }));
         else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
+        // A first install run again after it stopped: registering and connecting were done, so it does neither again.
+        else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
         if (ph.entry === "update-icon") {
           const urls = records.curl.map((c) => c.url);
@@ -187,9 +225,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
             else if (now !== was) failures.push(`the app folder's '${k}' was overwritten by the update`);
           }
         }
-        log(`\n### Checks (${ph.check})`);
+        log(`\n### Checks (${ph.check ?? "stopped"})`);
         log(failures.length ? failures.map((x) => `FAIL ${x}`).join("\n") : "all passed");
-        say(`   checks (${ph.check}): ${failures.length ? `${failures.length} failed` : "all passed"}`);
+        say(`   checks (${ph.check ?? "stopped"}): ${failures.length ? `${failures.length} failed` : "all passed"}`);
         failures.forEach((x) => say(`     FAIL ${x}`));
         if (failures.length) symptom = `check failed: ${failures[0]}${failures.length > 1 ? ` (and ${failures.length - 1} more, see the log)` : ""}`;
       }
@@ -210,6 +248,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     symptom = `harness: ${error.message}`;
     log(`\n### Harness error\n${error.stack}`);
   } finally {
+    stopFakeGitHost(gitHost);
     let kept = true;
     if (sandbox) {
       if (verdict !== "green") keepEvidence(sandbox);

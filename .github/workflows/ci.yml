@@ -232,21 +232,66 @@ jobs:
           grep -q 'The API is blocked by policy (stand-in)' "$t/window-errors.txt" || { echo "::error::the error line didn't reach the window"; ok=no; }
           [ "$ok" = yes ]
 
+      # setup's upload goes through git_call, ms_call's twin (install-mac.sh). Taken out by name and run on its own under bash 3.2
+      # against a stand-in git, it must leave Git's standard output where it was, show Git's error stream in the window as it comes
+      # and keep it in the file a stop reads "Git said" from, return Git's exit code, and turn Git's own console question off for Git
+      # alone (GIT_TERMINAL_PROMPT=0: no one can answer it for Microsoft's host, so a sign-in that didn't finish ends in a stop, not a
+      # wait), leaving the shell that called git_call as it was.
+      - name: git_call runs under bash 3.2
+        run: |
+          t="$RUNNER_TEMP/git-call"
+          mkdir -p "$t/bin"
+          sed -n '/^git_call() {$/,/^}$/p' scripts/install/install-mac.sh > "$t/git_call.sh"
+          grep -q '^git_call() {$' "$t/git_call.sh" || { echo "::error::scripts/install/install-mac.sh has no git_call() function"; exit 1; }
+          # The stand-in: records the GIT_TERMINAL_PROMPT it received, prints a line on standard output, then Git Credential
+          # Manager's cancel line and Git's closing line on the error stream, exit 128.
+          cat > "$t/bin/git" <<'STUB'
+          #!/usr/bin/env bash
+          printf '%s\n' "${GIT_TERMINAL_PROMPT-unset}" > /t/git-prompt.txt
+          printf 'To the stand-in host (standard output)\n'
+          printf 'info: user cancelled the credential request.\n' >&2
+          printf 'error: failed to push some refs to the stand-in host\n' >&2
+          exit 128
+          STUB
+          chmod +x "$t/bin/git"
+          cat > "$t/run.sh" <<'RUN'
+          set -u
+          PATH="/t/bin:$PATH"
+          GIT_ERRORS=/t/git-error.txt
+          . /t/git_call.sh
+          git_call push -u origin HEAD > /t/stdout.txt 2> /t/window-errors.txt
+          echo "$?" > /t/status.txt
+          printf '%s\n' "${GIT_TERMINAL_PROMPT-unset}" > /t/shell-prompt.txt
+          RUN
+          docker run --rm -v "$t:/t" bash:3.2 bash /t/run.sh
+          ok=yes
+          [ "$(cat "$t/git-prompt.txt")" = 0 ] || { echo "::error::git_call ran Git with GIT_TERMINAL_PROMPT=$(cat "$t/git-prompt.txt"), not 0, so Git can wait on a question no one can answer"; ok=no; }
+          [ "$(cat "$t/shell-prompt.txt")" = unset ] || { echo "::error::git_call set GIT_TERMINAL_PROMPT for the rest of setup, not only for Git"; ok=no; }
+          grep -q 'To the stand-in host (standard output)' "$t/stdout.txt" || { echo "::error::Git's standard output didn't stay on standard output"; ok=no; }
+          ! grep -q 'standard output' "$t/git-error.txt" || { echo "::error::Git's standard output went into the error file"; ok=no; }
+          [ "$(cat "$t/status.txt")" = 128 ] || { echo "::error::git_call returned $(cat "$t/status.txt") for a Git that exited 128"; ok=no; }
+          grep -q 'info: user cancelled the credential request' "$t/git-error.txt" || { echo "::error::Git's error line isn't in git-error.txt"; ok=no; }
+          grep -q 'info: user cancelled the credential request' "$t/window-errors.txt" || { echo "::error::Git's error line didn't reach the window"; ok=no; }
+          [ "$ok" = yes ]
+
   # The Mac installer, run end to end on a real Mac (spec #145). The entries a Manager runs (the Terminal line, Install-Mordecai.command in the
   # unzipped release, the Update and Uninstall Mordecai icons) run unchanged under a pseudo-terminal, with the programs they call by bare name
   # (osascript, pbcopy, open, launchctl, curl) swapped for stand-ins and Microsoft's setup tool swapped for tests/installer/fake-ms, so nothing
   # signs in, opens a browser, shows a dialog or schedules anything. Five scenarios, one after another (a red one never hides the rest): fresh
   # (with the real darwin npm install and build), update, gestalt-added, uninstall, and fault-build, which must come out red with "The app
-  # didn't build" (exit 1; any other verdict exits 3). tests/installer/mac-selftest.mjs first shows the runner's own guards red on fixtures.
+  # didn't build" (exit 1; any other verdict exits 3). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
+  # Git host and Git Credential Manager (tests/installer/fake-git.mjs, on 127.0.0.1) fail the upload the ways the platform does, and each must
+  # come out green. tests/installer/mac-selftest.mjs first shows the runner's own guards red on fixtures.
   # The runner image is pinned, not macos-latest, so a new image is a deliberate edit. release.yml cuts a release only after this workflow
   # passed, so this job also gates releases. It needs no secret and calls no Microsoft system; the public npm registry is its only network.
   mac-installer:
     name: Mac installer runs end to end (macOS)
     runs-on: macos-15
-    # The harness's own limits add up to 80 minutes in the worst case (40 for fresh with the real build, 10 for each of the other four).
-    # The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the job's own limit
-    # is above it, so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too.
-    timeout-minutes: 90
+    # The harness's own limits add up to 80 minutes in the worst case for the five (40 for fresh with the real build, 10 for each of the
+    # other four). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
+    # upload scenarios' step has a limit of its own (each takes well under a minute with the fake build). The job's own limit is above
+    # both, so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too.
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v7
 
@@ -279,6 +324,28 @@ jobs:
           run_one gestalt-added 0
           run_one uninstall 0
           run_one fault-build 1
+          exit $status
+
+      # A step of its own, so a red among the five never hides these (and theirs never hides the five).
+      - name: The upload scenarios (#214)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          for s in upload-told-first upload-window-closed upload-window-closed-2.9 upload-code-window-closed upload-blocked \
+            upload-browser-refused upload-refused upload-refused-once upload-rejected upload-check-timeout upload-behind upload-cut-off \
+            upload-update-expired upload-update-closed upload-update-shows-git upload-tracked-remote; do
+            echo "::group::$s"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$s" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != 0 ]; then
+              echo "::error::Mac scenario $s exited $code, not 0 (1 red, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          done
           exit $status
 
       - name: Upload the logs

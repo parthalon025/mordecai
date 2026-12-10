@@ -10,17 +10,19 @@
 //   - the environment an installer gets is built, not inherited (no CI, GITHUB_*, RUNNER_*, MORDECAI_*, npm_config_*)
 //   - the stand-in osascript reads the dialogs the installers really make (their functions, run in bash with osascript recorded)
 //   - the verdict and exit codes of a scenario that must come out red
+//   - Git runs cut off from the Mac's own Git settings, and a run where Git asked any credential helper but the stand-in is red
+//   - an upload stop that shows the stand-in host's address, an id or the home folder is red; every Windows upload scenario has its Mac twin
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, invokeEntry, msVerb, npmCliPath, pinnedCli, platformProblem, putWeeklyCheck, readFootprint, readJsonLines,
-  stopSymptom, testManifest, testMsConsole, testUninstalled,
+  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, invokeEntry, lastMessage, msVerb, npmCliPath, pinnedCli, platformProblem,
+  prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, stopSymptom, testManifest, testMsConsole, testUninstalled,
 } from "./mac-harness.mjs";
 import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, UPLOAD_SCENARIOS } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 
 const failures = [];
@@ -90,7 +92,7 @@ expect("the uninstaller's note reads as OK-only", unNote?.buttons.join() === "OK
 // The scenarios' own rules: each compiles, and none clicks a button the plan may not.
 const everyRule = [...SETUP_DIALOGS, ...UNINSTALL_DIALOGS, ...Object.values(SCENARIOS).flatMap((s) => s.phases.flatMap((p) => p.dialogs ?? []))];
 expect("every dialog rule compiles and avoids the buttons the plan may not click", everyRule.every((r) => new RegExp(r.match).source === r.match && !NEVER_CLICK.includes(r.click)));
-expect("every scenario phase names an entry, a check and a set-up step this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => ENTRIES.includes(p.entry) && CHECKS.includes(p.check) && (p.before === undefined || BEFORES.includes(p.before)))));
+expect("every scenario phase names an entry, a check (or a stop it expects) and a set-up step this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => ENTRIES.includes(p.entry) && (p.check === undefined ? Boolean(p.expectStop) : CHECKS.includes(p.check)) && (p.before === undefined || BEFORES.includes(p.before)))));
 expect("the closing question of the .command files is answered", CONSOLE_ANSWERS.some((c) => new RegExp(`${c.prompt}\\s*$`).test("Press Return to close this window. ")));
 expect("the one scenario that must come out red says with what symptom", SCENARIOS["fault-build"].expect === "red" && /didn't build/.test(SCENARIOS["fault-build"].expectSymptom));
 expect("the five scenarios of the spec exist", ["fresh", "update", "gestalt-added", "uninstall", "fault-build"].every((n) => SCENARIOS[n]));
@@ -225,6 +227,69 @@ expect("it holds the scenario's own variables", env.MORDECAI_GESTALT === "1" && 
 expect("HOME and TMPDIR are the sandbox's", env.HOME === "/sb/home" && env.TMPDIR === "/sb/tmp/");
 expect("PATH is the stand-ins, then Node's folder, then the system folders (the system's bash), then Git's", env.PATH === "/sb/harness/bin/fake-build:/n/bin:/usr/bin:/bin:/usr/sbin:/sbin");
 expect("the npm cache and the stand-in tool's settings are set", env.npm_config_cache === "/sb/cache" && env.FAKE_MS_CONTRACT === "/sb/contract.json" && env.FAKE_MS_LOG === "/sb/ms.jsonl");
+
+expect("Git runs without the Mac's system Git settings, with Git Credential Manager's prompts off, traced, with the stand-in helper", env.GIT_CONFIG_NOSYSTEM === "1" && env.GCM_INTERACTIVE === "never" && !("GIT_TRACE" in env) && /fake-git\.mjs$/.test(env.FAKE_GIT) && !("FAKE_GIT_HOST" in env));
+const gitEnv = buildEnvironment({
+  sandbox: { home: "/sb/home", tmp: "/sb/tmp", harness: "/sb/harness", gitTrace: "/sb/harness/git-trace.txt", gitHost: "http://127.0.0.1:5" },
+  pathFirst: [],
+  base: { PATH: "/usr/bin", GIT_CONFIG_GLOBAL: "/Users/runner/.gitconfig", GIT_ASKPASS: "/x", GCM_CREDENTIAL_STORE: "keychain" },
+});
+expect("the trace file and the stand-in host's address are the sandbox's, and the runner's GIT_* and GCM_* settings stay out", gitEnv.GIT_TRACE === "/sb/harness/git-trace.txt" && gitEnv.FAKE_GIT_HOST === "http://127.0.0.1:5" && !("GIT_CONFIG_GLOBAL" in gitEnv) && !("GIT_ASKPASS" in gitEnv) && !("GCM_CREDENTIAL_STORE" in gitEnv));
+
+// ---- Git asked no credential helper but the stand-in ----
+
+const traceDir = fresh("git-trace");
+const traced = (name, lines) => {
+  const file = path.join(traceDir, name);
+  fs.writeFileSync(file, lines.join("\n"));
+  return credentialHelperProblems({ gitTrace: file });
+};
+const standinLine = "12:00:00.000000 run-command.c:673 trace: run_command: '\"/n/bin/node\" \"/r/tests/installer/fake-git.mjs\" credential get'";
+expect("a run where Git asked only the stand-in helper passes", traced("standin.txt", [standinLine, "12:00:00.100000 git.c:463 trace: built-in: git push -u origin HEAD"]).length === 0);
+expect("a run where Git asked the Mac's keychain helper is red, naming it", /credential-osxkeychain get/.test(traced("keychain.txt", [standinLine, "12:00:00.000000 run-command.c:673 trace: run_command: 'git credential-osxkeychain get'"]).join()));
+expect("a run where Git asked Git Credential Manager itself is red", traced("gcm.txt", ["12:00:00.000000 run-command.c:673 trace: run_command: 'git credential-manager get'"]).length === 1);
+expect("a run with no Git trace has nothing to say", credentialHelperProblems({ gitTrace: path.join(traceDir, "none.txt") }).length === 0);
+
+// ---- What an upload stop must never show ----
+
+const privateHome = { home: "/Users/runner/work/_temp/mordecai-mac-harness/upload-x-1/home" };
+expect("the stand-in host's address in the stop is red", privateTextProblems("Git said: fatal: Authentication failed for 'http://127.0.0.1:5123/x.git/'", privateHome).length === 1);
+expect("an id shaped like a GUID in the stop is red", privateTextProblems("Git said: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b", privateHome).length === 1);
+expect("the sandbox's home folder in the stop is red", privateTextProblems(`Git said: fatal: ${privateHome.home}/Documents/x`, privateHome).length === 1);
+expect("a clean stop passes", privateTextProblems("Couldn't upload your copy to Microsoft. Git said: fatal: Authentication failed for '<address>'", privateHome).length === 0);
+const stopText = "Setup stopped.\n\nCouldn't upload your copy to Microsoft. Git said: x\n\nThe Terminal window shows the details. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped.";
+expect("the last message is the stop dialog, whole", lastMessage({ transcript: "Setup stopped: Couldn't upload your copy to Microsoft.\n" }, { dialogs: [{ text: "Next, setup uploads your copy to Microsoft." }, { text: stopText }] }) === stopText.replace(/\s+/g, " "));
+expect("with no stop dialog it is the Terminal from its last stop", lastMessage({ transcript: "a\nSetup stopped: b\n" }, { dialogs: [] }) === "Setup stopped: b");
+
+// ---- The set-up steps a phase may name ----
+
+const prep = fresh("prepare");
+const prepSandbox = { harness: path.join(prep, "harness"), home: path.join(prep, "home") };
+fs.mkdirSync(prepSandbox.harness, { recursive: true });
+fs.writeFileSync(path.join(prep, "README.md"), "# Mordecai\n");
+prepareBefore("expired-sign-in", prepSandbox, prep);
+expect("expired-sign-in leaves the stand-in Credential Manager a stored sign-in that expired, which it can renew", JSON.parse(fs.readFileSync(path.join(prepSandbox.harness, "fake-gcm.json"), "utf8")).renewable === true);
+prepareBefore("no-stored-sign-in", prepSandbox, prep);
+expect("no-stored-sign-in leaves it none", !fs.existsSync(path.join(prepSandbox.harness, "fake-gcm.json")));
+prepareBefore("changed", prepSandbox, prep);
+expect("changed changes a file of the app", /Changed since the last upload/.test(fs.readFileSync(path.join(prep, "README.md"), "utf8")));
+let unknownStep = "";
+try {
+  prepareBefore("nope", prepSandbox, prep);
+} catch (error) {
+  unknownStep = error.message;
+}
+expect("an unknown set-up step is refused, naming it", /Unknown set-up step 'nope'/.test(unknownStep));
+
+// ---- The upload: the Mac has every Windows scenario, and the dialog before it is answered ----
+
+const windowsUpload = [...fs.readFileSync(path.join(REPO_ROOT, "tests/installer/scenarios.ps1"), "utf8").matchAll(/^Add-UploadScenario \$Upload '([^']+)'/gm)].map((m) => m[1]);
+expect("the scan finds the Windows upload scenarios", windowsUpload.length >= 10);
+// The macOS CI job runs them by name (.github/workflows/ci.yml, "The upload scenarios"): a scenario left off that list would never run.
+const ciUploadStep = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").match(/- name: The upload scenarios[\s\S]*?\bdone\b/)?.[0] ?? "";
+const ciUploadNames = ciUploadStep.match(/for s in ([\s\S]*?); do/)?.[1].split(/[\s\\]+/).filter(Boolean) ?? [];
+expect("the macOS CI job runs every Mac upload scenario, and nothing that isn't one", ciUploadNames.length > 0 && Object.keys(UPLOAD_SCENARIOS).every((n) => ciUploadNames.includes(n)) && ciUploadNames.every((n) => UPLOAD_SCENARIOS[n]));
+expect("every Windows upload scenario has its Mac twin", windowsUpload.every((n) => UPLOAD_SCENARIOS[n]) && Object.keys(UPLOAD_SCENARIOS).every((n) => windowsUpload.includes(n)));
 
 // ---- npm is found in the Unix layout as well as the Windows one ----
 

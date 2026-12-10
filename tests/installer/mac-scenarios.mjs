@@ -6,17 +6,30 @@
 //               update-icon   the Update Mordecai.command the installer left in the setup folder; the curl stand-in serves the getter
 //                             from the working tree for the one address the icon asks for, at the repository and branch the setup folder records
 //               uninstall     the Uninstall Mordecai.command the installer left in the setup folder
-//   env         more environment for the installer (MORDECAI_GESTALT, FAKE_MS_FAIL, FAKE_NPM_FAIL, ...)
-//   before      weekly-check: what the sandbox needs before the entry runs. The runs decline the weekly check (the harness never clicks
-//               "Check weekly"), so the uninstall phase puts one in place first: the launch agent file and the script it runs
-//   check       fresh | update | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled)
+//   env         more environment for the installer (MORDECAI_GESTALT, FAKE_MS_FAIL, FAKE_NPM_FAIL, ...). FAKE_MS_FAIL also reaches the
+//               stand-in Git host and Git Credential Manager (fake-git.mjs lists their upload-* and gcm-* words)
+//   before      what the sandbox needs before the entry runs (mac-harness.mjs prepareBefore). weekly-check: the runs decline the weekly
+//               check (the harness never clicks "Check weekly"), so the uninstall phase puts one in place first: the launch agent file
+//               and the script it runs. expired-sign-in | no-stored-sign-in: the stand-in Git Credential Manager holds a stored sign-in
+//               that expired (which it renews silently), or none. changed: a file of the app changed since the last upload.
+//               expired-and-changed: both. second-remote: both, and a remote whose name sorts before origin, on the same host
+//   check       fresh | update | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
+//               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
+//               expectStop names none
+//   expectStop  a regex: this run must stop, and the "Setup stopped." dialog must say this; the next phase then runs
 //   gestalt     none (default) | added | failed | kept | remembered: what the run must have done about Copilot Studio
 //   saw/notSaw  regexes the dialogs and the Terminal of this run must (not) show (a dialog is shown as "dialog: <its text>")
+//   sawInWindow regexes the Terminal itself must show (not a dialog)
+//   lastSaw/lastNotSaw  regexes the last message (the stop dialog, whole) must (not) show
+//   gcmWindows  how many times the stand-in Git Credential Manager opened its sign-in window in this run
+//   noPrivateText  the last message holds no address of the Git host, no id shaped like a GUID and no home folder
+//   upstream    the remote the copy's branch tracks afterwards
 //   keeps       files and folders of the app folder this phase must leave as they were, and its Git history
 //   noMsCalls   setup-tool verbs this run must never have reached
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
 // expect is what the scenario says today: green, or red with the symptom (expectSymptom, a regex) a Manager sees.
-// Every phase is also held to testMsConsole: signing in, registering and adding a connector ran with standard output on the Terminal.
+// Every phase is also held to testMsConsole: signing in, registering and adding a connector ran with standard output on the Terminal;
+// and to credentialHelperProblems: Git ran no credential helper but the stand-in.
 
 // Dialog answers (install-mac.sh, window title "Mordecai setup"): the first rule whose match fits the dialog's text. `match` is a
 // regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai", "Open download page" or
@@ -28,6 +41,7 @@ export const SETUP_DIALOGS = [
   { match: "^Mordecai needs ", click: "Cancel", symptom: true },
   { match: "^Your Mac needs Apple's command line tools", click: "OK", symptom: true },
   { match: "^Next, a browser opens", click: "OK" },
+  { match: "^Next, setup uploads your copy to Microsoft", click: "OK" },
   { match: "^What should the app be called", fill: "Mordecai", click: "OK" },
   { match: "^Did your IT admin give you an environment ID", fill: "", click: "OK" },
   { match: "^Next, Mordecai connects to", click: "OK" },
@@ -50,8 +64,8 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall"];
-export const BEFORES = ["weekly-check"];
-export const CHECKS = ["fresh", "update", "uninstalled"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote"];
+export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
 
 // What an update must show (install-mac.sh's dialog), and what it must never show: the first install's welcome and its sharing question
 // (the Windows harness's $NoFirstInstallWords), and the weekly question, which a Manager who said no is never asked again. Without these
@@ -103,3 +117,164 @@ export const SCENARIOS = {
     phases: [{ entry: "get-mordecai", env: { FAKE_NPM_FAIL: "build" }, check: "fresh" }],
   },
 };
+
+// ---- Setup's upload (#214): the stand-in Git host and Git Credential Manager (fake-git.mjs) fail it the ways the platform does ----
+// The Windows harness's upload scenarios (scenarios.ps1, Add-UploadScenario), on the Mac: the same names, phases and words, with
+// "Terminal window" where the Mac differs. FAKE_MS_FAIL words: gcm-* for the stand-in Git Credential Manager's window, upload-* for the
+// stand-in host.
+
+// The words before the upload, in the Terminal, and the line Credential Manager prints when its window opens: told first means the one
+// comes before the other. A first install shows them in a dialog too.
+const UPLOAD_WARNING = "Git may ask you to sign in once more, in a small window named Git Credential Manager";
+const UPLOAD_ADVICE = `choose "Sign in with your browser" and sign in as harness@contoso\\.example[\\s\\S]*Don't close the small window: come back to the Terminal window`;
+const UPLOAD_UPDATE_LINE = "Git may ask you to sign in again, in a small window named Git Credential Manager";
+const NO_UPLOAD_WARNING_ON_UPDATE = ["Next, setup uploads your copy to Microsoft", "sign in once more"];
+const UPLOAD_STOPPED = "Couldn't upload your copy to Microsoft\\.";
+const STOP_WINDOW_CLOSED = `${UPLOAD_STOPPED} The Git Credential Manager sign-in window was closed before the sign-in finished\\.`;
+// Every upload stop says running setup again rebuilds before it uploads, and picks up where it stopped; it publishes nothing.
+const UPLOAD_STOP_WORDS = ["it builds the app again, then uploads", "picks up where it stopped"];
+const NOTHING_AFTER_UPLOAD = ["app deploy", "app play", "app share", "app share link create"];
+const SAID_WINDOW_CLOSED = "Git said: info: user cancelled the credential request\\.";
+// Run again with the fault gone: it publishes, registering and connecting nothing again (one registration across both runs).
+const RESUME = { entry: "package", check: "resume" };
+// A phase that must stop with an upload stop: the stop's words, what it quotes, nothing published, nothing private shown.
+const uploadStop = (fail, stop, said, more = {}) => ({
+  entry: "package",
+  env: { FAKE_MS_FAIL: fail },
+  expectStop: stop,
+  lastSaw: [...said, ...UPLOAD_STOP_WORDS],
+  noPrivateText: true,
+  noMsCalls: NOTHING_AFTER_UPLOAD,
+  ...more,
+});
+
+export const UPLOAD_SCENARIOS = {
+  "upload-told-first": {
+    description: "A first install: before the upload, setup says Git may ask for a sign-in in a window named Git Credential Manager (which button, which account, not to close it), in a dialog and in the Terminal before the window opens.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        saw: [`dialog: Next, setup uploads your copy to Microsoft\\.[ |]*${UPLOAD_WARNING}`],
+        sawInWindow: [`${UPLOAD_WARNING}[\\s\\S]*info: opening browser to complete authentication`, UPLOAD_ADVICE],
+        gcmWindows: 1,
+        check: "fresh",
+      },
+    ],
+  },
+  "upload-window-closed": {
+    description: "The Git Credential Manager window is closed (Credential Manager 3: an info: line, then the helper tells Git to quit): the stop says so, quotes Git, asks for the sign-in once, publishes nothing; run again, it publishes with one registration.",
+    expect: "green",
+    phases: [
+      uploadStop("gcm-cancel", STOP_WINDOW_CLOSED, [SAID_WINDOW_CLOSED], { sawInWindow: [`Setup stopped: ${STOP_WINDOW_CLOSED}`], gcmWindows: 1 }),
+      { ...RESUME, gcmWindows: 1 },
+    ],
+  },
+  "upload-window-closed-2.9": {
+    description: "The Git Credential Manager dialog is closed (Credential Manager 2.9, after which Git asks on its own console): the console question is off, so setup stops with the reason instead of waiting.",
+    expect: "green",
+    phases: [uploadStop("gcm-cancel-2.9", STOP_WINDOW_CLOSED, ["Git said: fatal: User cancelled dialog\\."], { sawInWindow: ["terminal prompts disabled"], gcmWindows: 1 }), RESUME],
+  },
+  "upload-code-window-closed": {
+    description: "The code window is closed: the stop says the sign-in window was closed and quotes Git.",
+    expect: "green",
+    phases: [uploadStop("gcm-cancel-code", STOP_WINDOW_CLOSED, ["Git said: fatal: User canceled device code authentication"], { gcmWindows: 1 }), RESUME],
+  },
+  "upload-blocked": {
+    description: "The organization blocks the sign-in (a Microsoft error line wrapped at 80 columns, with trace and correlation ids): the stop names the organization and the IT admin, keeps the AADSTS code and its words whole, and drops the ids.",
+    expect: "green",
+    phases: [
+      uploadStop(
+        "gcm-blocked-wrapped",
+        `${UPLOAD_STOPPED} Your organization blocked this sign-in\\.`,
+        ["IT admin", "Git said: fatal: invalid_grant: AADSTS53003: Access has been blocked by Conditional Access policies\\. The access policy does not allow token issuance\\."],
+        { lastNotSaw: ["Trace ID", "Correlation ID", "login\\.fake-ms\\.invalid"], gcmWindows: 1 },
+      ),
+      RESUME,
+    ],
+  },
+  "upload-browser-refused": {
+    description: "The browser comes back without a sign-in code: the stop says the browser sign-in didn't finish and that the browser page says why.",
+    expect: "green",
+    phases: [uploadStop("gcm-browser-refused", `${UPLOAD_STOPPED} The browser sign-in didn't finish: the browser page shows the reason\\.`, ["Git said: fatal: Missing 'code' in response\\."], { gcmWindows: 1 }), RESUME],
+  },
+  "upload-refused": {
+    description: "Signed in, and the host refuses the sign-in twice (upload-401): setup tries once more, silently, then stops naming the account setup signed in with.",
+    expect: "green",
+    phases: [uploadStop("upload-401", `${UPLOAD_STOPPED} You signed in, but the sign-in was refused`, ["different account than harness@contoso\\.example", "Git said: fatal: Authentication failed for '<address>'"], { gcmWindows: 1 }), RESUME],
+  },
+  "upload-refused-once": {
+    description: "A fresh sign-in refused on first use (upload-401-once): setup tries once more, silently, and publishes in one run.",
+    expect: "green",
+    phases: [{ entry: "package", env: { FAKE_MS_FAIL: "upload-401-once" }, gcmWindows: 1, check: "fresh" }],
+  },
+  "upload-rejected": {
+    description: "A check on the platform's side rejects the upload: the stop says Microsoft's checks rejected it and quotes their reason.",
+    expect: "green",
+    phases: [uploadStop("upload-check", `${UPLOAD_STOPPED} Microsoft's checks rejected the upload`, ["Git said: ! \\[remote rejected\\] HEAD -> main \\(The app package was refused by a check \\(fake, FAKE_MS_FAIL=upload-check\\)\\)"]), RESUME],
+  },
+  "upload-check-timeout": {
+    description: "A check on the platform's side times out once: setup waits, uploads once more and publishes.",
+    expect: "green",
+    phases: [{ entry: "package", env: { FAKE_MS_FAIL: "upload-check-timeout-once" }, sawInWindow: ["timed out[\\s\\S]*remote: Your upload reached the stand-in Git host"], check: "fresh" }],
+  },
+  "upload-behind": {
+    description: "Microsoft's copy already has a commit this computer doesn't: the stop says so and never says to force anything.",
+    expect: "green",
+    phases: [uploadStop("upload-behind", `${UPLOAD_STOPPED} Microsoft's copy of this app already has changes this computer doesn't have`, ["Git said: ! \\[rejected\\] HEAD -> main \\(fetch first\\)"], { lastNotSaw: ["\\b[Ff]orc(e|ing)\\b"] })],
+  },
+  "upload-cut-off": {
+    description: "The connection is cut while the upload is sent: the stop says it couldn't finish sending and names the IT admin.",
+    expect: "green",
+    phases: [uploadStop("upload-drop", `${UPLOAD_STOPPED} The upload started but couldn't finish sending`, ["IT admin", "Git said: error: RPC failed; curl"]), RESUME],
+  },
+  "upload-update-expired": {
+    description: "An update weeks later: the stored Git sign-in has expired (Credential Manager hands it over unchecked, the host refuses it): setup tries once more, the sign-in is renewed silently, and it publishes with no window.",
+    expect: "green",
+    phases: [
+      { entry: "package", check: "fresh" },
+      { entry: "package", before: "expired-and-changed", sawInWindow: [UPLOAD_UPDATE_LINE], notSaw: NO_UPLOAD_WARNING_ON_UPDATE, gcmWindows: 0, check: "update" },
+    ],
+  },
+  "upload-update-closed": {
+    description: "An update with no stored Git sign-in where the window is closed: one window only (no hidden attempt asks first), Git's lines in the Terminal, and the stop says the window was closed.",
+    expect: "green",
+    phases: [
+      { entry: "package", check: "fresh" },
+      {
+        entry: "package",
+        before: "no-stored-sign-in",
+        env: { FAKE_MS_FAIL: "gcm-cancel" },
+        expectStop: STOP_WINDOW_CLOSED,
+        sawInWindow: ["info: user cancelled the credential request\\."],
+        lastSaw: [SAID_WINDOW_CLOSED],
+        gcmWindows: 1,
+        noMsCalls: NOTHING_AFTER_UPLOAD,
+      },
+    ],
+  },
+  "upload-update-shows-git": {
+    description: "An update: every line Git prints during the upload is in the Terminal (the host's remote: line and the branch it updated).",
+    expect: "green",
+    phases: [
+      { entry: "package", check: "fresh" },
+      {
+        entry: "package",
+        before: "changed",
+        sawInWindow: ["remote: Your upload reached the stand-in Git host \\(fake\\)", "[0-9a-f]+\\.\\.[0-9a-f]+ +HEAD -> main"],
+        notSaw: NO_UPLOAD_WARNING_ON_UPDATE,
+        gcmWindows: 0,
+        check: "update",
+      },
+    ],
+  },
+  "upload-tracked-remote": {
+    description: "An update where the copy also has a remote the Manager added, whose name sorts before origin, and the stored sign-in has expired: the upload goes to origin, which the branch still tracks.",
+    expect: "green",
+    phases: [
+      { entry: "package", check: "fresh" },
+      { entry: "package", before: "second-remote", upstream: "origin", check: "update" },
+    ],
+  },
+};
+Object.assign(SCENARIOS, UPLOAD_SCENARIOS);
