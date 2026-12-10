@@ -157,7 +157,7 @@ ok(!v1143.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !
 // 1.14.4 (#97 items 1 to 3): the Party's Loot card no longer counts good boxes for rooms as left out, and the newest boxes for
 // rooms show in a long file. The note says what the Manager sees (the count, more than 200 boxes, the file's layout) and that
 // {product} shows the newest 300 (it never trims Gestalt's file), and takes the Skin's words for the Party, the box and the Raid.
-// It sits directly above 1.14.3 (#89). No 1.14.2 was published: #146 took 1.14.5, above this entry.
+// It sits directly above 1.14.3 (#89). No 1.14.2 was published: 1.14.5 (#53, #66 and #80, PR #146) sits above this entry.
 const v1144 = RELEASES.find((r) => r.version === "1.14.4")!;
 ok(RELEASES[RELEASES.indexOf(v1144) + 1] === v1143, `release 1.14.4 follows 1.14.3 (got ${RELEASES[RELEASES.indexOf(v1144) + 1]?.version})`);
 ok(v1144.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Loot boxes for your rooms read right /encounters?tab=boss#boss-library", plain: "Gestalt's suggestions for your rooms read right /encounters?tab=boss#boss-library" }), `1.14.4 items (got ${v1144.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
