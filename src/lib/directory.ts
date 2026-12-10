@@ -95,6 +95,17 @@ function isNotFound(error: unknown): boolean {
   return !!error && typeof error === "object" && (error as { status?: unknown }).status === 404;
 }
 
+/** A person by their Entra ID (the ID a linked Crawler stores), or null when the directory doesn't know that ID. Fails like the other lookups otherwise. */
+export async function fetchPerson(id: string): Promise<DirectoryPerson | null> {
+  const result = await Office365UsersService.UserProfile_V2(id, PROFILE_FIELDS);
+  if (!result.success) {
+    if (isNotFound(result.error)) return null;
+    console.warn("profile lookup failed", result.error);
+    throw result.error;
+  }
+  return fromGraph((result.data ?? {}) as Record<string, unknown>);
+}
+
 export async function fetchManager(id: string): Promise<DirectoryPerson | null> {
   const result = await Office365UsersService.Manager_V2(id, PROFILE_FIELDS);
   if (!result.success) {
@@ -204,8 +215,17 @@ export function photoDataUrl(data: unknown): string | null {
   return `data:${mime};base64,${b64}`;
 }
 
-/** Up to `top` directory matches for a name the user is typing. */
-export async function searchPeople(term: string, top = 5): Promise<DirectoryPerson[]> {
+/** Letters typed before the Entra ID search starts, in the Add dialog and the Crawler page's pick. */
+export const SEARCH_MIN_LETTERS = 3;
+/** Results a search shows. */
+export const SEARCH_RESULTS = 5;
+/** How long typing pauses before the search runs, in milliseconds. */
+export const SEARCH_DELAY_MS = 300;
+/** How long a search's results are reused before Entra ID is asked again, in milliseconds. */
+export const SEARCH_FRESH_MS = 10 * 60 * 1000;
+
+/** Up to `top` directory matches for a name (or sign-in address) the user is typing. */
+export async function searchPeople(term: string, top = SEARCH_RESULTS): Promise<DirectoryPerson[]> {
   const result = await Office365UsersService.SearchUserV2(term, top, true);
   if (!result.success) {
     console.warn("directory search failed", result.error);

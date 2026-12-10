@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { WrappingTabsList } from "@/components/strengths/wrapping-tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DomainBadge } from "@/components/strengths/primitives";
@@ -15,13 +16,13 @@ import { Block, EmailMe, PersonChip, PersonPicker } from "@/components/strengths
 import { CareTab, CoachingTab, DecisionTab, YourLeadershipTab } from "@/components/strengths/leadership-tools";
 import { useKnowledge } from "@/hooks/use-knowledge";
 import { WithRoster } from "@/components/strengths/with-roster";
-import { useDirectoryPerson, useSignOff } from "@/hooks/use-directory";
+import { useCrawlerPerson, useSignOff } from "@/hooks/use-directory";
 import { useRosterChanges } from "@/hooks/use-team-data";
 import { useScope, useScopeStage, useTerms } from "@/hooks/use-guilds";
 import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
 import { TEAMING, phaseName } from "@/lib/coaching";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { noteEmailHtml } from "@/lib/email";
 import { FEEDBACK_TOPICS, FRICTION_STEPS, KICKOFF, SAY_IT_STRAIGHT, STEP_IN, WORK_NEEDS, type Exercise, type FeedbackTopic, type Fit } from "@/lib/playbook";
 import type { Person, Roster } from "@/lib/roster";
@@ -48,7 +49,7 @@ type TabId = (typeof TABS)[number]["id"];
 /* ---------- Who should take this? ---------- */
 
 function OfferButton({ fit, work, needs }: { fit: Fit; work: string; needs: string }) {
-  const dir = useDirectoryPerson(fit.person.name);
+  const dir = useCrawlerPerson(fit.person);
   const signOff = useSignOff();
   const offer = offerEmail(fit, work, needs, signOff);
   return (
@@ -464,7 +465,7 @@ function NewcomerTab({ roster, initial }: { roster: Roster; initial: string }) {
 
   function makeBuddies(b: string) {
     pair.mutate(
-      { a: name, b, date: todayIso() },
+      { a: name, b, date: localToday() },
       {
         onSuccess: () => toast.success(fill("Onboarding {alliance} formed"), { description: `${name} + ${b}` }),
         onError: () => toast.error("Couldn't update the roster in OneDrive. Try again."),
@@ -694,13 +695,13 @@ function TacticsView({ roster }: { roster: Roster }) {
           return next;
         }, { replace: true })}
       >
-        <TabsList className="h-auto flex-wrap justify-start">
+        <WrappingTabsList>
           {TABS.map((t) => (
             <TabsTrigger key={t.id} value={t.id}>
               {t.label}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </WrappingTabsList>
         <div className="mt-3 rounded-xl border bg-card p-4">
           <TabsContent value="staffing">
             <StaffingTab people={roster.people} />

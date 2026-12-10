@@ -6,6 +6,7 @@ import { pdfContent } from "../pdf-ink.mjs";
 export const covers = [
   "tests/e2e/pdf-ink.mjs",
   "src/lib/this-week.ts",
+  "src/lib/day.ts",
   "src/components/strengths/this-week.tsx",
   "src/lib/manager-notes.ts",
   "src/lib/note-signals.ts",
@@ -22,16 +23,18 @@ export async function steps({ step, check, open, go, partyReady, state, settled,
 await step("This week: what needs the manager", async () => {
   const { app, ctx } = await open("?variant=raw&notes=1");
   const wk = app.locator("section", { has: app.getByRole("heading", { name: "This week", exact: true }) });
-  await wk.getByText("1 open follow-up with Avery").waitFor({ timeout: 25000 });
-  check(true, "open follow-ups from private notes");
+  // Nobody has a quest in this fixture: Avery (an open follow-up, old notes, old recognition) and Priya (no notes) each
+  // have three or more rows, so each folds into one row with the count and a brief list.
+  await wk.getByText("4 things for Avery").waitFor({ timeout: 25000 });
   const text = await wk.innerText();
-  check(/Do now/i.test(text) && /This week/i.test(text) && /Keep growing/i.test(text), "grouped by urgency");
-  check(/Recognize Avery/.test(text) && /Last recognized/.test(text), "recognition nudge with last date");
-  check(/Log a duel \(1:1\) with Priya/.test(text) && /No duel \(1:1\) notes yet/.test(text), "1:1 nudge for people with no notes");
-  check(/Set a check-in for Avery \+ Elena|Show all/.test(text), "alliance nudge or overflow");
-  await wk.getByRole("link", { name: /1 open follow-up with Avery/ }).click();
+  check(/Do now 1/.test(text) && /This week 3/.test(text), "grouped by urgency, counted after folding");
+  check(/Close follow-ups · Log a duel \(1:1\) · Recognize · Set a quest/.test(text), "folded row lists Avery's things briefly");
+  check(/3 things for Priya/.test(text) && /Log a duel \(1:1\) · Recognize · Set a quest/.test(text), "folded row for a crawler with no notes");
+  check(!/1 open follow-up with Avery|Recognize Avery/.test(text), "a folded crawler's rows aren't listed again");
+  check(!/Show all/.test(text) && (text.match(/\d things for /g) ?? []).length === 4, "a new party of four fits in four rows, before Show all");
+  await wk.getByRole("link", { name: /4 things for Avery/ }).click();
   await app.getByRole("heading", { name: "Avery Brooks", level: 1 }).waitFor({ timeout: LOAD_MS });
-  check(true, "item opens the person");
+  check(true, "folded row opens the person");
   await ctx.close();
 });
 

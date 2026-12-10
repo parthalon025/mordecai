@@ -8,7 +8,7 @@ import { DomainBadge } from "@/components/strengths/primitives";
 import { Block, EmailMe, PersonChip, PersonPicker } from "@/components/strengths/tactic-parts";
 import { useMyProfile } from "@/hooks/use-directory";
 import { useNotes, usePlans, useRoster } from "@/hooks/use-team-data";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { BURNOUT_SIGNS, COACHING_PURPOSES, ENERGY_PRACTICES, GROWTH_LANGUAGE, PLAYER_COACH, TRANSFER_JUDGMENT, careSteps, type CoachingPurpose } from "@/lib/leadership";
 import { careCheck, coachingPlan, decisionPlan, selfCheck, tickSelfCheck, yourLeadership } from "@/lib/leadership-tools";
 import { toast } from "sonner";
@@ -209,7 +209,7 @@ export function CareTab({ people }: { people: Person[] }) {
   const plans = usePlans();
   const notes = useNotes();
   const duels = useDuels();
-  const today = todayIso();
+  const today = localToday();
   const care = useMemo(
     () => careCheck(people, { notes: notes.data, plans: plans.data, duels: duels.byName, today, of, me }),
     [people, notes.data, plans.data, today, duels.byName, of, me],
@@ -306,7 +306,7 @@ export function CareTab({ people }: { people: Person[] }) {
 function SelfCheck() {
   const settings = useTeamSettings();
   const save = useSaveTeamSettings();
-  const today = todayIso();
+  const today = localToday();
   const all = settings.data?.selfChecks ?? {};
   const view = selfCheck(all, today);
   function toggle(label: string, on: boolean) {

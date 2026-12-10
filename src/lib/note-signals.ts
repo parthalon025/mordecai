@@ -1,4 +1,4 @@
-import { daysSince } from "@/lib/playbook";
+import { daysBetween } from "@/lib/day";
 import type { PersonNotes } from "@/lib/manager-notes";
 import type { PathId } from "@/lib/paths";
 
@@ -67,7 +67,7 @@ const STRAIN = [
 export function strainCues(pn: PersonNotes, today: string, withinDays = 45): { date: string; cue: string }[] {
   const out: { date: string; cue: string }[] = [];
   for (const n of pn.notes) {
-    if (!n.date || daysSince(n.date, today) > withinDays) continue;
+    if (!n.date || daysBetween(n.date, today) > withinDays) continue;
     const t = noteText(n);
     for (const { re } of STRAIN) {
       const m = re.exec(t);

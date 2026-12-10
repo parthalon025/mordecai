@@ -20,11 +20,11 @@ import { importRaid, roomFromTree } from "@/lib/raid-tree";
 import { saveImportedRaid } from "@/lib/raid-store";
 import { saveTextFile } from "@/lib/save-file";
 import { labelWord, midWord } from "@/lib/skin";
+import { localToday } from "@/lib/day";
 
 // The feedback loop for one played Session (ADR 0008): the totals-only Party
 // read, the anchor room, and "Draft next vignette" through the Copilot round trip.
 
-const today = () => new Date().toISOString().slice(0, 10);
 
 export function PartyReadPanel({ s }: { s: Session }) {
   const ids = useId();
@@ -40,7 +40,7 @@ export function PartyReadPanel({ s }: { s: Session }) {
   const anchor = boss.anchors?.[s.group.key] ?? "";
   const { guilds } = useScope();
   const scrub = useMemo(() => scrubNames({ roster: (roster.data?.people ?? []).map((p) => p.name), members: s.group.members, group: s.group, guilds }), [roster.data, s.group, guilds]);
-  const read = useMemo(() => partyRead(s, { sessions: sessions.data ?? [], anchorRoom: anchor, today: today(), names: scrub.names, groups: scrub.groups, th }), [s, sessions.data, anchor, scrub, th]);
+  const read = useMemo(() => partyRead(s, { sessions: sessions.data ?? [], anchorRoom: anchor, today: localToday(), names: scrub.names, groups: scrub.groups, th }), [s, sessions.data, anchor, scrub, th]);
   const p = read.packet;
   const tooLong = paste.length > MAX_PASTE;
 

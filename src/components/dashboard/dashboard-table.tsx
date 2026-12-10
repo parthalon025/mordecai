@@ -146,6 +146,7 @@ export function DashboardTable<T>({
                       {/* Cells never wrap, so long text is clipped here instead of
                           spilling over the next column; the full value is the hover title. */}
                       <div
+                        // cut-ok: the full value is the hover title (no screen uses the dashboard kit today)
                         className="max-w-xs overflow-hidden text-ellipsis"
                         title={
                           typeof value === "string" || typeof value === "number"

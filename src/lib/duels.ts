@@ -1,6 +1,7 @@
 import { Office365OutlookService } from "../../generated";
 import { primaryCalendarId } from "@/lib/calendar";
 import { firstName } from "@/lib/roster";
+import { momentDays, shiftMoment } from "@/lib/day";
 
 // Duels (1:1s) from your own Outlook calendar: a meeting with exactly one other
 // person who's in your party. Read live for your view only; nothing is stored.
@@ -41,8 +42,8 @@ const ONE_ON_ONE = /\b1\s*[:\-/]?\s*1\b|\bone[\s-]on[\s-]one\b|\b1on1\b|\bcheck[
 
 export async function fetchCalendarWindow(now: Date): Promise<CalEvent[]> {
   const calendarId = await primaryCalendarId();
-  const from = new Date(now.getTime() - PAST_DAYS * 86_400_000).toISOString();
-  const to = new Date(now.getTime() + AHEAD_DAYS * 86_400_000).toISOString();
+  const from = shiftMoment(now, -PAST_DAYS).toISOString();
+  const to = shiftMoment(now, AHEAD_DAYS).toISOString();
   const result = await Office365OutlookService.GetEventsCalendarViewV3(calendarId, from, to, undefined, undefined, 500);
   if (!result.success) {
     console.error("calendar read failed", result.error);
@@ -87,10 +88,10 @@ export function matchDuels(events: CalEvent[], myMail: string, people: { name: s
     const sorted = [...new Set(starts)].sort();
     const past = sorted.filter((s) => Date.parse(s) <= t);
     const future = sorted.filter((s) => Date.parse(s) > t);
-    const recent = past.filter((s) => t - Date.parse(s) <= PAST_DAYS * 86_400_000);
+    const recent = past.filter((s) => momentDays(Date.parse(s), t) <= PAST_DAYS);
     let cadenceDays: number | undefined;
     if (recent.length >= 2) {
-      const span = (Date.parse(recent[recent.length - 1]!) - Date.parse(recent[0]!)) / 86_400_000;
+      const span = momentDays(Date.parse(recent[0]!), Date.parse(recent[recent.length - 1]!));
       cadenceDays = Math.max(1, Math.round(span / (recent.length - 1)));
     }
     out[name] = {

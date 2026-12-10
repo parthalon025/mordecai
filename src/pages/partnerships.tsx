@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ClassTag, NamesWithClass } from "@/components/strengths/easter-eggs";
 import { Link } from "react-router-dom";
 import { Bot, CalendarDays, CheckCheck, Handshake, History, RotateCcw, Unlink } from "lucide-react";
-import { format, parseISO } from "date-fns";
+import { parseISO } from "date-fns";
 import { Calendar } from "@/components/ui/calendar";
 import { useScope, useTerms } from "@/hooks/use-guilds";
 import { STICKY_TITLE } from "@/lib/layout";
@@ -11,7 +11,8 @@ import { pairPrinciples } from "@/lib/flex";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "sonner";
 import { useRosterChanges } from "@/hooks/use-team-data";
-import { formatDate, todayIso } from "@/lib/development";
+import { formatDate } from "@/lib/development";
+import { dayOf, localToday } from "@/lib/day";
 import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/lib/store";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -19,7 +20,7 @@ import { EmptyState } from "@/components/states";
 import { Avatar, DomainDot } from "@/components/strengths/primitives";
 import { WithRoster } from "@/components/strengths/with-roster";
 import { EmailButton } from "@/components/strengths/share-actions";
-import { useDirectoryPerson, useSignOff } from "@/hooks/use-directory";
+import { useCrawlerPerson, useSignOff } from "@/hooks/use-directory";
 import { pairEmailHtml } from "@/lib/email";
 import { pairInsights, type PairInsight } from "@/lib/partners";
 import { DOMAIN_CONTRIBUTION } from "@/lib/theme-guide";
@@ -141,8 +142,8 @@ function PairCard({ pair }: { pair: PairInsight }) {
   const inB = guilds.filter((g) => g.members.includes(b.name));
   const crosses = inA.length > 0 && inB.length > 0 && !inA.some((g) => inB.includes(g));
   const principles = pairPrinciples(a, b);
-  const aDir = useDirectoryPerson(a.name);
-  const bDir = useDirectoryPerson(b.name);
+  const aDir = useCrawlerPerson(a);
+  const bDir = useCrawlerPerson(b);
   const signOff = useSignOff();
   const { pair: record } = useRosterChanges();
   const to = [aDir?.mail, bDir?.mail].filter(Boolean).join("; ");
@@ -188,7 +189,7 @@ function PairCard({ pair }: { pair: PairInsight }) {
             disabled={record.isPending}
             onClick={() =>
               record.mutate(
-                { a: a.name, b: b.name, date: todayIso() },
+                { a: a.name, b: b.name, date: localToday() },
                 {
                   onSuccess: () => toast.success(fill("{Alliance} formed"), { description: `${firstName(a.name)} + ${firstName(b.name)} is in the pairing history.` }),
                   onError: (err) => {
@@ -279,8 +280,8 @@ function PairCard({ pair }: { pair: PairInsight }) {
 function AllianceRow({ h }: { h: Pairing }) {
   const { alliance } = useRosterChanges();
   const [dateOpen, setDateOpen] = useState(false);
-  const overdue = h.status === "active" && !!h.checkIn && h.checkIn < todayIso();
-  const next = allianceNextMove(h, todayIso());
+  const overdue = h.status === "active" && !!h.checkIn && h.checkIn < localToday();
+  const next = allianceNextMove(h, localToday());
   const ref = { names: h.names, date: h.date };
   const change = (patch: { status?: "active" | "ended"; checkIn?: string; endedOn?: string }, done: string) =>
     alliance.mutate(
@@ -346,7 +347,7 @@ function AllianceRow({ h }: { h: Pairing }) {
                   selected={h.checkIn ? parseISO(h.checkIn) : undefined}
                   onSelect={(d) => {
                     setDateOpen(false);
-                    if (d) change({ checkIn: format(d, "yyyy-MM-dd") }, "Check-in set");
+                    if (d) change({ checkIn: dayOf(d) }, "Check-in set");
                   }}
                 />
               </PopoverContent>
@@ -356,7 +357,7 @@ function AllianceRow({ h }: { h: Pairing }) {
               variant="ghost"
               disabled={alliance.isPending}
               aria-label={fill`End the {alliance} between ${h.names.join(" and ")}`}
-              onClick={() => change({ status: "ended", endedOn: todayIso() }, fill("{Alliance} ended"))}
+              onClick={() => change({ status: "ended", endedOn: localToday() }, fill("{Alliance} ended"))}
             >
               <Unlink aria-hidden="true" className="size-4" />
               End

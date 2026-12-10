@@ -94,7 +94,7 @@ export function BossRecordCard({ person }: { person: Person }) {
             </li>
             {rec.ownTop5.of > 0 && (
               <li>
-                <span className="font-medium">#1 pick in their own Top 5: </span>
+                <span className="font-medium">#1 pick in their own {midWord("top5")}: </span>
                 {pct(rec.ownTop5)} Sessions
               </li>
             )}

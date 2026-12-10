@@ -10,7 +10,18 @@
 //    from building. src/lib/agent.ts reaches it through import.meta.glob, which finds the file or gives nothing; nothing else imports it,
 //    by name or as a namespace (`import * as G`, `G.MicrosoftCopilotStudioService`). Because that glob hides the client from tsc, a type
 //    check here (tests/lint/copilot-client.types.ts) proves the generated call still fits the shape agent.ts calls it with.
-// The checks in 2 are proven on sample sources every run (SELF_TESTS); a rule that stops matching fails the gate.
+// 3. Day maths in src: only src/lib/day.ts works out today, a local day, days between, added days, weekdays or ISO
+//    weeks. Elsewhere it flags a date's year, month, day or weekday parts (local or UTC, read or set), a timestamp cut
+//    to its date (`.slice(0, 10)` on a date, `.split("T")`), a "yyyy-MM-dd" format passed to a call, a day in
+//    milliseconds (86400000 in any spelling, 24 × 60 × 60 × 1000 in any order) and a day text with a time appended
+//    handed to Date or Date.parse ("T00:00:00"). Comments and copy don't count. A line that is not calendar-day maths
+//    carries `// day-ok: <reason>` on it or the line above. The template's unused dashboard helpers are exempt.
+// 4. No cut-off text in src: a `truncate`, `line-clamp-*` or `text-ellipsis` class, or `text-overflow: ellipsis` in a style sheet,
+//    cuts a name or sentence off with "…", unreadable on a shared screen or a touch screen. Let it wrap; a cut that is right
+//    (a fixed-size box) carries `// cut-ok: <reason>` or `{/* cut-ok: <reason> */}` on its line or the line above.
+// 5. No hand-typed "Top 5" in a src string: the term is the Skin's Top 5 word, and Gallup's report names are GALLUP_REPORTS
+//    (src/lib/report-import.ts). Elsewhere a literal one carries `// top5-ok: <reason>`.
+// The checks in 2 to 5 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -21,13 +32,16 @@ const APP = path.join(HERE, "..", "..");
 const E2E = path.join(HERE, "..", "e2e");
 const ts = createRequire(path.join(APP, "package.json"))("typescript");
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-const marked = (lines, i, tag) => [lines[i], lines[i - 1] || ""].some((l) => new RegExp(`//\\s*${tag}:\\s*\\S`).test(l));
+// A marker with a reason, as a line comment or a block comment (so it can sit inside JSX: {/* tag: reason */}).
+const marked = (lines, i, tag) => [lines[i], lines[i - 1] || ""].some((l) => new RegExp(`(?://|/\\*)\\s*${tag}:\\s*(?!\\*/)\\S`).test(l));
 
 /* ---------- 2. Single owners in src ---------- */
 const OWNERS = {
   clipboard: ["src/lib/copy-text.ts"],
   // pdf-export-button.tsx is a LOCKED template file with its own PDF download.
   download: ["src/lib/save-file.ts", "src/components/pdf-export-button.tsx"],
+  // The dashboard helpers are template scaffold the app doesn't use.
+  day: ["src/lib/day.ts", "src/lib/dashboard-data.ts", "src/lib/dashboard-charts.ts"],
   copilot: [],
   // The one place that may name the client's export, on the object the glob found.
   copilotName: ["src/lib/agent.ts"],
@@ -35,21 +49,84 @@ const OWNERS = {
 const USE = {
   clipboard: "copy through <CopyButton> (@/components/copy-button) or copyText (@/lib/copy-text), never the clipboard or execCommand directly",
   download: "save through saveBlob / saveTextFile (@/lib/save-file), never a hand-built download link",
+  day: 'work days out with @/lib/day (localToday, localDay, dayOf, daysBetween, addDays, addMonths, weekdayOf, isoWeek, DAY_MS, shiftMoment, momentDays), or mark a line that is not calendar-day maths "// day-ok: <reason>"',
   copilot: "the generated Copilot Studio client is optional (a copy without Gestalt doesn't have it): reach it only through import.meta.glob in src/lib/agent.ts, never an import",
   copilotName: "the generated Copilot Studio client is optional (a copy without Gestalt doesn't have it): only src/lib/agent.ts, which finds it with import.meta.glob, may use MicrosoftCopilotStudioService",
 };
+/** Kinds a marker on the line, or the line above, lets through. */
+const MARKER = { day: "day-ok" };
+
+// 3. Day maths: only src/lib/day.ts works out today, a local day, days between, added days, weekdays or ISO weeks.
+const DATE_PARTS = new Set(["getFullYear", "getMonth", "getDate", "getDay", "getYear", "getUTCFullYear", "getUTCMonth", "getUTCDate", "getUTCDay",
+  "setFullYear", "setMonth", "setDate", "setYear", "setUTCFullYear", "setUTCMonth", "setUTCDate"]);
+const DAY_MS = 86_400_000;
+/** A name that holds a date or timestamp text (cutting a list to ten items is not day maths). */
+const DATE_NAME = /(date|day|iso|time|stamp|when|start|end|updated|created|^at$|At$|On$)/i;
+/** A format pattern for a day, made only of format letters and separators. */
+const DAY_FORMAT = /^[yMdHhmsSaxXT':.\-/ ]*yyyy[-/.]?MM[-/.]?dd[yMdHhmsSaxXT':.\-/ ]*$/;
+/** A time of day appended to a day text ("T00:00:00", "T12:00:00Z"). */
+const TIME_SUFFIX = /^T\d{2}:\d{2}/;
 
 /** The calls in one source file that belong to another module. `rel` is the path from the app root, with forward slashes. */
 function bypasses(rel, text) {
   const S = ts.SyntaxKind;
   const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const found = [];
+  const lines = text.split("\n");
   const hit = (n, kind, what) => {
-    if (!OWNERS[kind].includes(rel)) found.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${what}: ${USE[kind]}`);
+    const line = sf.getLineAndCharacterOfPosition(n.getStart()).line;
+    if (OWNERS[kind].includes(rel) || (MARKER[kind] && marked(lines, line, MARKER[kind]))) return;
+    found.push(`${rel}:${line + 1}: ${what}: ${USE[kind]}`);
   };
   const nameOf = (n) => (ts.isPropertyAccessExpression(n) ? n.name.text : ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression) ? n.argumentExpression.text : "");
   const isNavigator = (e) => (ts.isIdentifier(e) && e.text === "navigator") || (ts.isPropertyAccessExpression(e) && e.name.text === "navigator"); // navigator, window.navigator, globalThis.navigator
+  const unwrap = (e) => (ts.isParenthesizedExpression(e) ? unwrap(e.expression) : e);
+  const isNumber = (e) => ts.isNumericLiteral(unwrap(e));
+  const numberOf = (e) => Number(unwrap(e).text.replaceAll("_", ""));
+  const isTimes = (e) => ts.isBinaryExpression(unwrap(e)) && unwrap(e).operatorToken.kind === S.AsteriskToken;
+  /** The factors of a chain of multiplications, parentheses removed. */
+  const factors = (e) => (isTimes(e) ? [...factors(unwrap(e).left), ...factors(unwrap(e).right)] : [unwrap(e)]);
+  /** The name a value is read from: an identifier, a property, or the receiver of toISOString(). */
+  const holder = (e) => {
+    e = unwrap(e);
+    if (ts.isCallExpression(e) && nameOf(e.expression) === "toISOString") return "iso";
+    return ts.isIdentifier(e) ? e.text : nameOf(e);
+  };
+  /** The literal texts of a template or a string concatenation. */
+  const literalParts = (e) => {
+    e = unwrap(e);
+    if (ts.isTemplateExpression(e)) return [e.head.text, ...e.templateSpans.map((s) => s.literal.text)];
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === S.PlusToken) return [...literalParts(e.left), ...literalParts(e.right)];
+    return ts.isStringLiteralLike(e) ? [e.text] : [];
+  };
+  const isDate = (e) => ts.isIdentifier(e) && e.text === "Date";
+  const dayMaths = (n) => {
+    if (ts.isCallExpression(n)) {
+      const name = nameOf(n.expression);
+      const [a, b] = n.arguments;
+      if (DATE_PARTS.has(name)) return `${name}()`;
+      if (["slice", "substring", "substr"].includes(name) && a && b && isNumber(a) && isNumber(b) && numberOf(a) === 0 && numberOf(b) === 10 && DATE_NAME.test(holder(n.expression.expression)))
+        return `${name}(0, 10) on a date`;
+      if (name === "split" && a && ts.isStringLiteralLike(a) && a.text === "T") return 'split("T")';
+      if (n.arguments.some((x) => ts.isStringLiteralLike(x) && DAY_FORMAT.test(x.text))) return 'a "yyyy-MM-dd" format';
+      if ((nameOf(n.expression) === "parse" && isDate(n.expression.expression)) || isDate(n.expression))
+        if (a && literalParts(a).some((t) => TIME_SUFFIX.test(t))) return "a day with a time appended, handed to Date";
+    }
+    if (ts.isNewExpression(n) && isDate(n.expression) && n.arguments?.[0] && literalParts(n.arguments[0]).some((t) => TIME_SUFFIX.test(t))) return "a day with a time appended, handed to Date";
+    if (ts.isNumericLiteral(n) && numberOf(n) === DAY_MS) return "a day in milliseconds";
+    if (isTimes(n) && !isTimes(n.parent)) {
+      const lits = factors(n).filter(isNumber).map(numberOf);
+      const all = lits.length === factors(n).length;
+      const need = [24, 60, 60, 1000];
+      const left = [...lits];
+      const has = need.every((x) => { const i = left.indexOf(x); return i >= 0 && left.splice(i, 1); });
+      if (has || (all && lits.reduce((p, x) => p * x, 1) === DAY_MS)) return "a day in milliseconds";
+    }
+    return "";
+  };
   const visit = (n) => {
+    const day = dayMaths(n);
+    if (day) hit(n, "day", day);
     if (nameOf(n) === "clipboard" && isNavigator(n.expression)) hit(n, "clipboard", "navigator.clipboard");
     else if (ts.isVariableDeclaration(n) && ts.isObjectBindingPattern(n.name) && n.initializer && isNavigator(n.initializer) && n.name.elements.some((e) => (e.propertyName ?? e.name).getText() === "clipboard")) hit(n, "clipboard", "navigator.clipboard");
     else if (ts.isCallExpression(n) && nameOf(n.expression) === "execCommand") hit(n, "clipboard", "execCommand");
@@ -95,15 +172,148 @@ const SELF_TESTS = [
   ["the save module may not use the clipboard", "src/lib/save-file.ts", 'navigator.clipboard.writeText("x");', 1],
   ["comments and strings are not code", "src/x.ts", '// navigator.clipboard.writeText(x); a.download = f\nconst s = "document.execCommand(\'copy\')";', 0],
   ["clipboardData and a download attribute on a button are not it", "src/x.tsx", "const f = (e: ClipboardEvent) => e.clipboardData?.setData('text/plain', 'x'); export const B = () => <button download=\"x\">x</button>;", 0],
+  // Day maths
+  ["a date's local parts", "src/x.ts", "const d = new Date(); const t = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;", 3],
+  ["a date's UTC parts and weekday", "src/x.ts", "const w = d.getUTCDay() || d.getDay(); const y = d.getUTCFullYear(); const m = d['getUTCMonth']();", 4],
+  ["setting a date's parts", "src/x.ts", "d.setDate(d.getDate() + 1); d.setUTCDate(1); d.setMonth(2); d.setFullYear(2027);", 5],
+  ["a timestamp cut to its date", "src/x.ts", "const a = new Date().toISOString().slice(0, 10); const b = s.date.slice(0, 10); const c = updatedAt.substring(0, 10);", 3],
+  ["a timestamp split at its T", "src/x.ts", 'const day = iso.split("T")[0];', 1],
+  ['a "yyyy-MM-dd" format', "src/x.ts", 'set(format(d, "yyyy-MM-dd")); formatDate(v, "yyyy-MM-dd\'T\'HH:mm");', 2],
+  ["a day in milliseconds, any spelling", "src/x.ts", "const a = 86400000, b = 86_400_000, c = 864e5, d = 8.64e7;", 4],
+  ["a day in milliseconds as a product, any order", "src/x.ts", "const a = 24 * 60 * 60 * 1000; const b = 1000 * 60 * 60 * 24; const c = (60 * 60) * 24 * 1000 * 7; const d = 86400 * 1000; const e = n * 24 * 60 * 60 * 1000;", 5],
+  ["a day text with a time appended, handed to Date", "src/x.ts", "const a = new Date(`${day}T00:00:00Z`); const b = Date.parse(`${day}T12:00:00`); const c = new Date(day + \"T00:00:00\");", 3],
+  ["the day module may do day maths", "src/lib/day.ts", "const t = `${d.getFullYear()}`; const n = 24 * 60 * 60 * 1000; const s = x.toISOString().slice(0, 10);", 0],
+  ["the dashboard helpers are exempt", "src/lib/dashboard-data.ts", 'const k = format(d, "yyyy-MM-dd"); d.setDate(d.getDate() - 1);', 0],
+  ["a day-ok marker passes, on the line or the line above", "src/x.ts", "const a = d.getDate(); // day-ok: a test of the marker\n// day-ok: an Excel serial date is days of time\nconst b = (v - 25569) * 86_400_000;", 0],
+  ["a day-ok marker needs a reason", "src/x.ts", "const a = d.getDate(); // day-ok:", 1],
+  ["a day-ok marker lets only day maths through", "src/x.ts", 'navigator.clipboard.writeText("x"); // day-ok: not a clipboard marker', 1],
+  ["comments and copy that mention dates are not day maths", "src/x.ts", '// d.getDate(); 24 * 60 * 60 * 1000; "yyyy-MM-dd"\nconst help = fill("Dates are written yyyy-MM-dd, like 2026-10-15T00:00:00."); const s = "86400000";', 0],
+  ["a timestamp cut to its time, a span in seconds and a top ten are not day maths", "src/x.ts", "const utc = (d: Date) => d.toISOString().slice(0, 19); const MAX_AGE = 60 * 60 * 24 * 7; const top = themes.slice(0, 10); const h = new Date().getHours(); const t = Date.UTC(2026, 0, 1);", 0],
 ];
 for (const [name, rel, source, want] of SELF_TESTS) {
   const got = bypasses(rel, source).length;
   if (got !== want) { console.error(`lint self-test failed: "${name}" gave ${got} hit(s), wanted ${want}`); process.exit(1); }
 }
 
+/* ---------- 3. No cut-off text, 4. No hand-typed Top 5 ---------- */
+// Files that may cut or say "Top 5", each with its reason, as the single owners above list the LOCKED PDF button.
+const MAY_CUT = [
+  // The shadcn primitives are template files; the caller's text decides what they hold.
+  "src/components/ui/",
+  // LOCKED template file: a fixed one-line title, not a name.
+  "src/components/connector-policy-banner.tsx",
+];
+const MAY_SAY_TOP5 = [
+  // A Skin's own words, Top 5 among them.
+  "src/lib/skins/",
+  // Reads and names Gallup's reports ("Top 5 or All 34"), which are Gallup's words, not the term.
+  "src/lib/report-import.ts",
+];
+const owns = (list, rel) => list.some((p) => (p.endsWith("/") ? rel.startsWith(p) : rel === p));
+const CUT = /(?<![\w-])(truncate|text-ellipsis|line-clamp-(?:\d+|\[[^\]\s]*\]))(?![\w-])/g;
+const TOP5 = /\btop(?: |\u00a0|\\u00a0|\\xa0|&nbsp;|&#160;)5(?!\d)/gi;
+const CUT_USE = 'let it wrap instead (min-w-0 wrap-anywhere), or mark "// cut-ok: <reason>" ({/* cut-ok: <reason> */} in JSX)';
+const TOP5_USE =
+  'say the Skin\'s Top 5 word ({top5} in fill, labelWord("top5") / midWord("top5")), or GALLUP_REPORTS (@/lib/report-import) for Gallup\'s report names, or mark "// top5-ok: <reason>"';
+
+/** A class list, not a sentence: no capital letter and no sentence punctuation outside arbitrary values ("[...]"). */
+const classLike = (s) => {
+  const bare = s.replace(/\[[^\]]*\]/g, "");
+  return !/[A-Z]/.test(bare) && !/[.!?,;:](?:\s|$)/.test(bare);
+};
+
+/** The string literals, template text and (with `jsxText`) JSX text of a source file, each with its raw text and where it starts. Comments, regular expressions and module paths are not among them. */
+function strings(rel, text, jsxText) {
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const out = [];
+  const visit = (n) => {
+    const isModulePath = n.parent && (ts.isImportDeclaration(n.parent) || ts.isExportDeclaration(n.parent)) && n.parent.moduleSpecifier === n;
+    if (!isModulePath && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n) || (jsxText && ts.isJsxText(n)))) {
+      out.push({ raw: n.getText(sf), start: n.getStart(sf), cooked: ts.isJsxText(n) ? n.text : n.text ?? "" });
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return { sf, out };
+}
+
+/** Each match of `re` in the strings `pick` keeps, unless marked with `tag`: "<rel>:<line>: <what>: <use>". */
+function hits(rel, text, re, tag, pick, what, use, jsxText) {
+  const lines = text.split("\n");
+  const { sf, out } = strings(rel, text, jsxText);
+  const found = [];
+  for (const s of out) {
+    if (!pick(s)) continue;
+    for (const m of s.raw.matchAll(re)) {
+      const line = sf.getLineAndCharacterOfPosition(s.start + m.index).line;
+      if (!marked(lines, line, tag)) found.push(`${rel}:${line + 1}: ${what(m[0])}: ${use}`);
+    }
+  }
+  return found;
+}
+
+/** Text cut off with an ellipsis: a class in a TS/TSX file, or text-overflow: ellipsis in a style sheet. */
+function cuts(rel, text) {
+  if (owns(MAY_CUT, rel)) return [];
+  if (rel.endsWith(".css")) {
+    const lines = text.split("\n");
+    return lines.flatMap((l, i) => (/text-overflow\s*:\s*ellipsis/.test(l) && !marked(lines, i, "cut-ok") ? [`${rel}:${i + 1}: text-overflow: ellipsis cuts text off: ${CUT_USE}`] : []));
+  }
+  return hits(rel, text, CUT, "cut-ok", (s) => classLike(s.cooked), (c) => `"${c}" cuts text off`, CUT_USE, false);
+}
+
+/** "Top 5" typed by hand in a string or JSX text. */
+function top5s(rel, text) {
+  if (owns(MAY_SAY_TOP5, rel)) return [];
+  return hits(rel, text, TOP5, "top5-ok", () => true, () => '"Top 5" typed by hand', TOP5_USE, true);
+}
+
+const TEXT_SELF_TESTS = [
+  // [name, rule, rel, source, number of hits]
+  ["truncate on a name", cuts, "src/x.tsx", 'export const N = ({ n }: { n: string }) => <span className="block truncate font-medium">{n}</span>;', 1],
+  ["line-clamp-2 in a class-joining call", cuts, "src/x.tsx", 'export const N = ({ on }: { on: boolean }) => <p className={cn("text-sm", on && "line-clamp-2")}>x</p>;', 1],
+  ["an arbitrary line-clamp", cuts, "src/x.ts", "const c = `text-sm line-clamp-[3] ${x}`;", 1],
+  ["a class list with capitals and commas inside an arbitrary value", cuts, "src/x.ts", 'const c = "grid-cols-[1fr,Auto] truncate";', 1],
+  ["text-ellipsis in a class string", cuts, "src/x.ts", 'const CELL = "max-w-xs overflow-hidden text-ellipsis";', 1],
+  ["text-overflow: ellipsis in a style sheet", cuts, "src/x.css", ".name {\n  text-overflow: ellipsis;\n}", 1],
+  ["a style sheet marked with a block comment", cuts, "src/x.css", ".name {\n  /* cut-ok: a fixed-size tile */\n  text-overflow: ellipsis;\n}", 0],
+  ["marked with a line comment on the line above", cuts, "src/x.ts", '// cut-ok: a fixed-size canvas node\nconst c = "line-clamp-2 block";', 0],
+  ["marked with a JSX block comment", cuts, "src/x.tsx", 'export const N = () => (\n  <div>\n    {/* cut-ok: a fixed-size canvas node */}\n    <span className="line-clamp-2">x</span>\n  </div>\n);', 0],
+  ["marked on the same line", cuts, "src/x.ts", 'const c = "truncate"; // cut-ok: the full value is the hover title', 0],
+  ["a block-comment marker with no reason", cuts, "src/x.tsx", 'export const N = () => (\n  <div>\n    {/* cut-ok: */}\n    <span className="truncate">x</span>\n  </div>\n);', 1],
+  ["a line-comment marker with no reason", cuts, "src/x.ts", '// cut-ok:\nconst c = "truncate";', 1],
+  ["truncated-row and the word in a sentence", cuts, "src/x.tsx", 'const c = "truncated-row flex"; export const N = () => <p title="Long names truncate.">Names never truncate here.</p>;', 0],
+  ["comments and identifiers are not classes", cuts, "src/x.ts", '// className="truncate"\nconst truncate = (s: string) => s; /* line-clamp-2 */', 0],
+  ["the shadcn primitives own their cuts", cuts, "src/components/ui/select.tsx", 'const c = "flex truncate";', 0],
+  ["the LOCKED connector policy banner", cuts, "src/components/connector-policy-banner.tsx", 'const c = "min-w-0 flex-1 truncate";', 0],
+  ["Top 5 in JSX text", top5s, "src/x.tsx", "export const H = () => <th>Top 5</th>;", 1],
+  ["top 5 mid-sentence in a template", top5s, "src/x.ts", "const s = `${n} in top 5, ${m} in 6–10`;", 1],
+  ["Top, a no-break space and 5", top5s, "src/x.ts", 'const s = "Top\\u00a05 only"; const t = "Top\u00a05";', 2],
+  ["Top and a no-break space entity in JSX", top5s, "src/x.tsx", "export const H = () => <th>Top&nbsp;5</th>;", 1],
+  ["Top 5 in a JSX attribute", top5s, "src/x.tsx", 'export const H = () => <th title="Top 5 only">x</th>;', 1],
+  ["other counts and a count built from a number", top5s, "src/x.ts", 'const a = "Top 10"; const b = "Top 3 only"; const c = `Top ${NATURAL_TOP}`; const d = "Top 50";', 0],
+  ["the band id top5", top5s, "src/x.ts", 'const b = "top5"; const r = { top5: 1 };', 0],
+  ["a comment and a regular expression", top5s, "src/x.ts", "// Top 5 report\n/** the Top 5 */\nconst re = /Top 5 for (.+)/;", 0],
+  ["a Skin's folder says its own Top 5 word", top5s, "src/lib/skins/plain-words.ts", 'const w = { top5: { one: "Top 5", many: "Top 5s" } };', 0],
+  ["the report import module names Gallup's reports", top5s, "src/lib/report-import.ts", 'export const GALLUP_REPORTS = "Top 5 or All 34";', 0],
+  ["marked top5-ok with a reason", top5s, "src/x.ts", "// top5-ok: the name of Gallup's download\nconst s = \"Top 5\";", 0],
+  ["marked top5-ok in JSX", top5s, "src/x.tsx", "export const H = () => (\n  <p>\n    {/* top5-ok: Gallup's report */}\n    Top 5\n  </p>\n);", 0],
+  ["marked top5-ok with no reason", top5s, "src/x.ts", '// top5-ok:\nconst s = "Top 5";', 1],
+];
+for (const [name, rule, rel, source, want] of TEXT_SELF_TESTS) {
+  const got = rule(rel, source).length;
+  if (got !== want) { console.error(`lint self-test failed: "${name}" gave ${got} hit(s), wanted ${want}`); process.exit(1); }
+}
+
 const bad = [];
 const srcFiles = walk(path.join(APP, "src")).filter((f) => /\.(ts|tsx)$/.test(f));
-for (const f of srcFiles) bad.push(...bypasses(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
+for (const f of srcFiles) {
+  const rel = path.relative(APP, f).replaceAll("\\", "/");
+  const text = fs.readFileSync(f, "utf8");
+  bad.push(...bypasses(rel, text), ...cuts(rel, text), ...top5s(rel, text));
+}
+const styleSheets = walk(path.join(APP, "src")).filter((f) => f.endsWith(".css"));
+for (const f of styleSheets) bad.push(...cuts(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
 
 /* ---------- The generated Copilot Studio client still fits the call agent.ts makes ---------- */
 // agent.ts finds the client with a glob, so tsc can't check the call. This compiles tests/lint/copilot-client.types.ts, which
@@ -129,4 +339,4 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
   });
 }
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src files, ${SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
+console.log(`test lint ok (${srcFiles.length} src files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);

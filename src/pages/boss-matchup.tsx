@@ -11,7 +11,8 @@ import { useBossChanges, useBossSessions, useBossSettings, useGroupContext } fro
 import { loadRisk, matchup, type Candidate } from "@/lib/boss-engine";
 import { revealFor } from "@/lib/boss-session";
 import { newId } from "@/lib/boss-store";
-import { todayIso, formatDate } from "@/lib/development";
+import { formatDate } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { personHref, firstName } from "@/lib/roster";
 import { notesFor } from "@/lib/manager-notes";
 import { PATH_REFRESH_DAYS } from "@/lib/paths";
@@ -35,7 +36,7 @@ function CandidateCard({ c, action, chosen }: { c: Candidate; action?: React.Rea
         <Link to={personHref(c.name)} className="hover:underline">
           {c.name}
         </Link>
-        {c.partial && <span className="rounded bg-muted px-1 text-xs font-normal">partial data (Top 5 report)</span>}
+        {c.partial && <span className="rounded bg-muted px-1 text-xs font-normal">partial data ({labelWord("top5")} report)</span>}
         {chosen && <span className="rounded bg-primary/30 px-1 text-xs font-normal">chosen</span>}
       </p>
       <ul className="list-disc pl-5">
@@ -52,7 +53,7 @@ function OutcomeLog({ s, onSave }: { s: Session; onSave: (s: Session) => void })
   const [notes, setNotes] = useState<Record<string, string>>({});
   if (!s.decisions.length) return null;
   const log = (d: Decision, result: Outcome["result"]) => {
-    const o: Outcome = { id: `${s.id}:${newId("o")}`, name: d.name, role: d.role, result, date: todayIso(), note: notes[d.name + d.role]?.slice(0, 300) };
+    const o: Outcome = { id: `${s.id}:${newId("o")}`, name: d.name, role: d.role, result, date: localToday(), note: notes[d.name + d.role]?.slice(0, 300) };
     const next = { ...s, outcomes: [...s.outcomes, o] };
     onSave(next);
   };
@@ -141,13 +142,13 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
         },
         readinessOf: (n) => notesFor(notes.data, n).readiness?.level ?? "",
         pathRefreshDays: PATH_REFRESH_DAYS,
-        today: todayIso(),
+        today: localToday(),
       }),
     [s, rv, people, group.nameOf, all, lead, pressed, th, notes.data],
   );
   const risk = loadRisk(all, th);
   const decide = (d: Omit<Decision, "date">) => {
-    const decisions = [...s.decisions.filter((x) => !(x.name === d.name && x.role === d.role) && !(d.role === "lead" && x.role === "lead")), { ...d, date: todayIso() }];
+    const decisions = [...s.decisions.filter((x) => !(x.name === d.name && x.role === d.role) && !(d.role === "lead" && x.role === "lead")), { ...d, date: localToday() }];
     changes.session.mutate({ ...s, decisions });
   };
   const undo = (d: Decision) => changes.session.mutate({ ...s, decisions: s.decisions.filter((x) => x !== d) });
@@ -228,7 +229,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">No {midWord("crawler")} in this group has the room's top strengths in their Top 5 or growth zone. Consider a mentor from outside the group.</p>
+              <p className="text-sm text-muted-foreground">No {midWord("crawler")} in this group has the room's top strengths in their {midWord("top5")} or growth zone. Consider a mentor from outside the group.</p>
             )}
           </section>
           {lead && (
@@ -254,7 +255,7 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
                   ))}
                 </ul>
               ) : (
-                <p className="text-sm text-muted-foreground">{lead}'s Top 5 already covers the room's top domains.</p>
+                <p className="text-sm text-muted-foreground">{lead}'s {midWord("top5")} already covers the room's top domains.</p>
               )}
             </section>
           )}

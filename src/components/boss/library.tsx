@@ -16,7 +16,7 @@ import { useAppStore } from "@/lib/store";
 import { CATEGORY_IDS, CATEGORY_LABEL, PRESSURE_LABEL, ROLE_IDS, ROLE_LABEL } from "@/lib/boss-content";
 import { checkRoom, packPressures, PRESSURES, wordCount } from "@/lib/boss-engine";
 import { newId } from "@/lib/boss-store";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { type ApproachId, type Pressure, type Room } from "@/lib/boss-types";
 import { BossLoot } from "@/components/boss/loot";
@@ -66,7 +66,7 @@ export function RoomEditor({ initial, onDone }: { initial: Room; onDone: () => v
   }, []);
   const save = async () => {
     if (!room.title.trim()) return void toast.error("Give the room a title.");
-    const out = { ...forkIfNeeded(initial, room), updated: todayIso() };
+    const out = { ...forkIfNeeded(initial, room), updated: localToday() };
     await changes.room.mutateAsync(out);
     toast.success(forked ? "Saved as your own copy." : "Room saved.");
     onDone();

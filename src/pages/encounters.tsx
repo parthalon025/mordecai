@@ -1,6 +1,7 @@
 import { useSearchParams } from "react-router-dom";
 import { BookOpen } from "lucide-react";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { WrappingTabsList } from "@/components/strengths/wrapping-tabs";
 import { WithRoster } from "@/components/strengths/with-roster";
 import { BossRoomsTab } from "@/components/boss/hub";
 import { MeetingTab } from "@/pages/tactics";
@@ -43,13 +44,13 @@ function EncountersView({ roster }: { roster: Roster }) {
           )
         }
       >
-        <TabsList className="h-auto flex-wrap justify-start">
+        <WrappingTabsList>
           {ENCOUNTER_TABS.map((t) => (
             <TabsTrigger key={t.id} value={t.id}>
               {tabLabel(t.id)}
             </TabsTrigger>
           ))}
-        </TabsList>
+        </WrappingTabsList>
         <div className="mt-3 rounded-xl border bg-card p-4">
           <TabsContent value="boss">
             <BossRoomsTab />

@@ -8,6 +8,7 @@ import { naturalPractices } from "@/lib/practices";
 import { circleName, pathById, pathName, type PathId } from "@/lib/paths";
 import { FIT_TOP, isNatural } from "@/lib/ranks";
 import { countWord, capitalize } from "@/lib/text";
+import { DUEL_GAP_DAYS, RECOGNITION_GAP_DAYS } from "@/lib/day";
 
 // Leadership layer for managers: the company's Manager expectations (at
 // Microsoft, Model · Coach · Care), its leadership principles, the circles of
@@ -699,6 +700,9 @@ export interface TeamMccInput {
   needPathNames?: string[];
 }
 
+/** A day limit as Lead this week states it: "3+ weeks" when it is whole weeks, "30+ days" otherwise. */
+const sinceLimit = (days: number) => (days % 7 === 0 ? `${days / 7}+ week${days === 7 ? "" : "s"}` : `${days}+ days`);
+
 /** "Priya", "Priya and Sam", "Priya, Sam, Ola and 2 more". */
 function whoList(names: string[]): string {
   const shown = names.slice(0, 3);
@@ -721,8 +725,8 @@ export function teamMcc(x: TeamMccInput): Record<Pillar, string[]> {
   coach.push("Define outcomes: connect each priority to one customer, business, security or quality result.");
 
   const care: string[] = [];
-  if (x.needOneOnOne) care.push(fill`${x.needOneOnOne} ${x.needOneOnOne === 1 ? fill("{crawler} hasn't") : fill("{crawler:many} haven't")} had {duel:plain,a} in 3+ weeks.`);
-  if (x.needRecognition) care.push(`${x.needRecognition} ${x.needRecognition === 1 ? fill("{crawler} hasn't") : fill("{crawler:many} haven't")} been recognized in 30+ days.`);
+  if (x.needOneOnOne) care.push(fill`${x.needOneOnOne} ${x.needOneOnOne === 1 ? fill("{crawler} hasn't") : fill("{crawler:many} haven't")} had {duel:plain,a} in ${sinceLimit(DUEL_GAP_DAYS)}.`);
+  if (x.needRecognition) care.push(`${x.needRecognition} ${x.needRecognition === 1 ? fill("{crawler} hasn't") : fill("{crawler:many} haven't")} been recognized in ${sinceLimit(RECOGNITION_GAP_DAYS)}.`);
   if (x.needPath) {
     const who = x.needPathNames?.length ? whoList(x.needPathNames) : x.needPath === 1 ? fill("1 {crawler}") : fill`${x.needPath} {crawler:many}`;
     care.push(`Ask ${who} what they want next: Specialist (deeper expertise), ${glossed("leader", fill("{Leader}"), "informal leadership")} or ${glossed("guide", fill("{Guide}"), "people management")}.`);

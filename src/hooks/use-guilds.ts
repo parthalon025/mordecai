@@ -1,7 +1,7 @@
 import { useContext, useMemo } from "react";
 import { GuildsContext, type GuildsValue } from "@/lib/guilds-context";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDirectoryPeople, useMe } from "@/hooks/use-directory";
+import { useCrawlerResolutions, useMe } from "@/hooks/use-directory";
 import { SETTINGS_KEY, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
 import type { TeamStage } from "@/lib/coaching";
 import { fetchDirectReports, fetchOrgTree } from "@/lib/directory";
@@ -64,7 +64,7 @@ export function useGuilds(roster: Roster | undefined): GuildsValue {
   const org = useOrgTree(reach === "org");
   const reports = useMyReports();
   const people = useMemo(() => roster?.people ?? [], [roster]);
-  const resolved = useDirectoryPeople(people.map((p) => p.name));
+  const resolved = useCrawlerResolutions(people);
   // The resolution map is a new object each render; key the memo on its contents.
   const idKey = JSON.stringify(foundIds(people.map((p) => p.name), resolved));
   const guilds = useMemo(

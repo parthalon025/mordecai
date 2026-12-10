@@ -13,7 +13,8 @@ import { CLAIMS_PATH, KIND, LOOT_KINDS, LOOT_LIMITS, LOOT_PATH, PRINCIPLE_IDS, R
 
 /** "a, b or c". */
 const orList = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} or ${xs[xs.length - 1]}`);
-import { GROWTH_RANGE, NATURAL_LABEL } from "@/lib/ranks";
+import { GROWTH_RANGE, naturalLabel } from "@/lib/ranks";
+import { GALLUP_REPORTS } from "@/lib/report-import";
 import { activeSkin, fill, glossed, isPlainWord, labelWord, midWord, productName, type TermId, withArticle, word } from "@/lib/skin";
 
 // Mordecai's rulebook as plain text, for Gestalt (the Copilot Studio agent) and
@@ -79,7 +80,7 @@ function rulebookBody(): string {
     for (const d of DOMAINS) lines.push(`- ${DOMAIN_CLASS[d]!.cls}: ${d}`);
   } else h("The domain someone leads with");
   lines.push(
-    "- Dominant domain: the domain with the most themes in their top 5. On a tie, every tied domain counts and the one holding their #1 theme leads.",
+    `- Dominant domain: the domain with the most themes in their ${midWord("top5")}. On a tie, every tied domain counts and the one holding their #1 theme leads.`,
   );
 
   h("The 34 themes by domain");
@@ -88,7 +89,7 @@ function rulebookBody(): string {
   h("How much each theme counts");
   lines.push(
     `- Signature theme (#1): ${weight(1)}. Themes 2–5: ${weight(2)}. Themes 6–10: ${weight(6)}. Themes 11–17 (growth zone): ${weight(11)}. Lower: ${weight(18)}.`,
-    "- Someone with only their Top 5 has the rest unknown, so never treat a missing theme as a weakness.",
+    `- Someone with only their ${midWord("top5")} has the rest unknown, so never treat a missing theme as a weakness.`,
   );
 
   h("Leadership principles and their practices (\"proficiencies\")");
@@ -195,7 +196,7 @@ function rulebookBody(): string {
   lines.push(
     `- ${fill("{BossRoom:a}")} is a common work situation. The ${midWord("party")} reads it in silence, each ${midWord("crawler")} votes privately for the three strengths it calls on (#1 = 3 points, #2 = 2, #3 = 1), they talk it through with the manager speaking last, and vote again. ${capitalize(room)} numbers come from ${vote2}.`,
     "- The reveal shows the top 3, the domain split (adds to 100), the shift between votes, agreement (Kendall's W: Strong 0.5 or more, Mixed 0.3 to 0.49, Scattered below 0.3, with a warning under 6 voters) and Contested (top two within 5% of the points).",
-    `- ${isPlainWord("bestiary") ? labelWord("bestiary") : `The ${labelWord("bestiary")}`} is what the work calls on across sessions (older than two quarters counts half). The gap map compares demand with natural supply (Top 5): Covered, Critical gap, Untapped, Low priority. Developed cover (completed ${midWord("quest", true)}) never changes a zone.`,
+    `- ${isPlainWord("bestiary") ? labelWord("bestiary") : `The ${labelWord("bestiary")}`} is what the work calls on across sessions (older than two quarters counts half). The gap map compares demand with natural supply (${naturalLabel()}): Covered, Critical gap, Untapped, Low priority. Developed cover (completed ${midWord("quest", true)}) never changes a zone.`,
     `- ${labelWord("matchup")} is private evidence for ${labelWord("lead")}, ${labelWord("support")} and ${labelWord("stretch")}, never a score and never "can't". It needs 6 votes and agreement that isn't Scattered. ${Rooms} data is not for performance reviews, hiring, promotion or pay.`,
     "- Privacy: you may read boss-rooms.json and boss-rooms-totals.json (totals only). Never open boss-sessions.json, and never try to work out who voted what.",
     `- ${labelWord("partyRead")} files (format mordecai.partyread/1) hold totals for one played ${labelWord("session")}: no names, ${midWord("crawler")} IDs, single answers or why text. Read one only when the manager gives it to you as a file. To draft the ${midWord("nextVignette")} from it, press the domain the ${midWord("party")} read least (a blind spot first), never the same domain more than 2 ${vignette(true)} in a row (history.lastPressedDomains), and stop when history.anchorDue is true: the quarterly ${midWord("anchorRoom")} comes first. Leave the draft as ${aLootBox}; the manager approves every ${vignette()}.`,
@@ -205,7 +206,7 @@ function rulebookBody(): string {
     `- reference-draft payload: {"top": three {"theme", "reason"}, "phaseNote"}. ${productName()} labels it "Judgment (Gestalt draft, approved by you)".`,
     `- inject-list payload: {"reactions": up to three {"approaches": ["A", ...], "likely": {"inject", "source", "presses"}, "dangerous": {...}}, "counterOptions": four {"text", "domain"}, "merge"}. Each reaction presses the domain its approaches neglect. "likely" is the ${labelWord("normal")} version (first run) and "dangerous" the ${labelWord("heroic")} version (reruns); say ${labelWord("normal")} and ${labelWord("heroic")} to the manager.`,
     '- room-review payload: {"rules": [{"rule": "No right answer", "pass": true, "note"}, {"rule": "Doesn\'t point to one strength", "pass": false, "note"}]}.',
-    `- The growth plan names ${labelWord("mentor", true)} (${midWord("crawler", true)} with the theme in their ${NATURAL_LABEL}) and ${labelWord("learner", true)} (ranks ${GROWTH_RANGE}) for each critical gap. ${labelWord("mentor")} is ${withArticle(rooms)} role, different from the ${labelWord("guide")} ${midWord("path")}.${circles ? ` Mentoring someone counts as ${mentoringImpact(circles.mentoring)}.` : ""}`,
+    `- The growth plan names ${labelWord("mentor", true)} (${midWord("crawler", true)} with the theme in their ${naturalLabel()}) and ${labelWord("learner", true)} (ranks ${GROWTH_RANGE}) for each critical gap. ${labelWord("mentor")} is ${withArticle(rooms)} role, different from the ${labelWord("guide")} ${midWord("path")}.${circles ? ` Mentoring someone counts as ${mentoringImpact(circles.mentoring)}.` : ""}`,
     `- Each ${midWord("crawler")}'s ${midWord("bossRoomsRecord")} (their picks against the ${midWord("party")}'s, changes after discussion, approaches, want to lead) is private to the manager and built from boss-sessions.json. Never ask for it or guess it. ${labelWord("matchup")} notes when a ${labelWord("lead")} or ${labelWord("stretch")} fits ${fill("{crawler:a}")}'s ${midWord("path")}, and a poor outcome prompts the manager to check readiness.`,
     "- Form questions: Strength #1, #2 and #3, Why? (one line), Want to lead this?, Most like me, Least like me, What will this situation test next?, How sure are you?, Most useful strength today and One thing to change. Everything after the why is optional.",
     `- Reason tags ${productName()} puts on why lines: customer, people, process, risk, speed, long term, evidence (or untagged). They describe thinking and are private to the manager.`,
@@ -229,11 +230,13 @@ function rulebookBody(): string {
   h("roster.json format");
   lines.push(
     "- One JSON object: {\"schemaVersion\": 1, \"people\": [...], \"pairingHistory\": [...], \"lastUpdatedUtc\": \"2026-01-31T12:00:00Z\"}. Keep any other top-level fields as they are.",
-    "- Each person: {\"name\", \"themes\": [{\"rank\", \"theme\", \"domain\"}], \"dominantDomain\", \"dominantDomains\", \"sharedWithConsent\"}.",
-    "- themes: in rank order, numbered from 1. Top 5 or all 34, using the exact theme names and domains listed above.",
+    `- Each person: {"name", "themes": [{"rank", "theme", "domain"}], "dominantDomain", "dominantDomains", "sharedWithConsent"}, and "identity" once ${productName()} has linked them to Entra ID.`,
+    `- themes: in rank order, numbered from 1. ${GALLUP_REPORTS.either}, using the exact theme names and domains listed above.`,
     "- dominantDomain: the leading dominant domain. dominantDomains: every tied dominant domain, leading one first.",
     `- sharedWithConsent: the date (YYYY-MM-DD) they agreed to share their results with the ${midWord("party")}, or "" if they haven't.`,
-    "- Names match case-insensitively. Updating someone replaces their entry; never create a second entry for the same name.",
+    // wording-ok: "entra-id" is the saved source id Gestalt must keep as written
+    `- identity: who the person is in Entra ID, {"source": "entra-id", "id", "mail"}. ${productName()} writes it when the manager picks them in Entra ID. Keep it exactly as written; never write, change or remove one. Someone you add by name is matched to Entra ID by ${productName()} later.`,
+    "- Names match case-insensitively. Updating someone keeps every field of their entry you weren't asked to change, identity included; never create a second entry for the same name.",
     `- Each ${midWord("alliance")} in pairingHistory: {"names": [two names], "date": "YYYY-MM-DD", "status": "active" or "ended"}, optionally "note", "checkIn" and "endedOn" dates. Add new ${midWord("alliance", true)}; don't delete old ones.`,
     `- Never put notes, ${midWord("path", true)}, readiness, recognition or opinions in the roster.`,
   );
@@ -242,7 +245,7 @@ function rulebookBody(): string {
   lines.push(
     `- ${productName()} can't read pictures of a report (PNG or JPEG), so it sends the manager to you. When the manager attaches an image, read the ranked themes from it.`,
     "- Before writing anything, show the manager the list you read (rank and theme) and ask them to confirm it.",
-    "- Write to roster.json in the format above: exact theme names from the 34 listed, numbered from 1 with no gaps, as Top 5 or All 34.",
+    `- Write to roster.json in the format above: exact theme names from the 34 listed, numbered from 1 with no gaps, as ${GALLUP_REPORTS.either}.`,
     "- Never invent a rank you can't read. If a rank or theme is missing or unclear, ask the manager instead of guessing.",
     `- Only add someone who agreed to share their results with the ${midWord("party")}; ask if you aren't sure, and set sharedWithConsent only to a date the manager gives.`,
     `- Then tell the manager to refresh ${productName()} to see the new ${midWord("crawler")}.`,

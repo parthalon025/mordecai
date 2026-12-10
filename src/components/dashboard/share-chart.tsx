@@ -156,6 +156,7 @@ export function ShareChart({
                   className="size-2.5 shrink-0 rounded-[2px]"
                   style={{ backgroundColor: colorAt(index) }}
                 />
+                {/* cut-ok: the full label is the hover title (no screen uses the dashboard kit today) */}
                 <span className="min-w-0 flex-1 truncate" title={item.label}>
                   {item.label}
                 </span>

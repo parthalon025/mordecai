@@ -2,6 +2,7 @@
 import path from "node:path";
 
 import { pdfContent } from "../pdf-ink.mjs";
+import { landedOnSheet } from "./_landing.mjs";
 import { APP_VERSION, RELEASE_VERSIONS, RELEASE_NAMES } from "../harness.mjs";
 
 export const covers = [
@@ -10,6 +11,7 @@ export const covers = [
   "src/lib/ranks.ts",
   "src/lib/leadership.ts",
   "src/lib/crawler-sheet.ts",
+  "src/components/strengths/person-insights.tsx",
   "src/components/strengths/leadership.tsx",
   "src/components/strengths/leadership-tools.tsx",
   "src/lib/leadership-tools.ts",
@@ -26,9 +28,11 @@ export const covers = [
   "src/pages/handbook.tsx",
   "src/lib/handbook-content.ts",
   "src/lib/theme-guide.ts",
+  "src/lib/deep-link.ts",
+  "src/lib/this-week.ts",
 ];
 
-export async function steps({ step, check, open, go, partyReady, state, waitFor, shot, OUT, LOAD_MS, testDay }) {
+export async function steps({ step, check, open, go, partyReady, state, waitFor, settled, shot, OUT, LOAD_MS, testDay }) {
 await step("Fused leadership: practices, paths, circles, co-op and tactics", async () => {
   const { app, page, ctx } = await open("?variant=raw&meAs=avery");
   await partyReady(app);
@@ -181,14 +185,15 @@ await step("Fused leadership: practices, paths, circles, co-op and tactics", asy
   await h.ctx.close();
 });
 
-await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, roles, Connect, sheet, rulebook", async () => {
+await step("Deeper and personal: deep link, flex, synergies, thrive, notes, calendar, log, roles, Connect, sheet, rulebook", async () => {
   const { app, page, ctx } = await open("?variant=raw&meAs=avery&deep=1&cal=1");
   await partyReady(app);
   // Party: This week reads the calendar; Connect season is on
   const wk = app.locator("section", { has: app.getByRole("heading", { name: "This week", exact: true }) });
   await wk.getByText("Duel with Priya tomorrow").waitFor({ timeout: 20000 });
   const wt = await wk.innerText();
-  check(/Add notes from your duel with Marcus/.test(wt) && !/Log a duel \(1:1\) with Marcus/.test(wt), "after a calendar duel: add notes, not a nag");
+  // Marcus has three things, folded into one row with a brief list
+  check(/3 things for Marcus\nRecognize · Add duel \(1:1\) notes · Set a quest/.test(wt), "after a calendar duel: add notes, not a nag");
   check(/Connect in 20 days: prep \d crawlers?/.test(wt), "Connect season item in This week");
   check(!/Elena 1:1|Party battle/.test(wt), "group battles and cancelled 1:1s aren't duels");
   const season = app.locator("#connect-season");
@@ -200,10 +205,23 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   await ins.getByText(/to lead it:/).first().waitFor({ timeout: 15000 });
   check(true, "co-op phases name who could lead them");
 
-  // Crawler sheet
-  await app.getByRole("link", { name: /^Priya Shah/ }).first().click();
+  // Crawler sheet, through the "Duel soon" row: a deep link to Priya's Duel region (lib/deep-link)
+  await wk.getByRole("link", { name: /Duel with Priya tomorrow/ }).click();
   await app.getByRole("heading", { name: "Priya Shah", level: 1 }).waitFor({ timeout: LOAD_MS });
+  await settled(page);
   const jump = app.getByRole("navigation", { name: "Priya's sheet" });
+  // Landed: the region holds focus and its top sits just under the top bar and the jump bar, inside the window.
+  const landed = async (id, what) => check(await landedOnSheet(page, id, LOAD_MS), `${what}: in view under the top bar and the jump bar, and focused`);
+  await landed("crawler-duel", "\"Duel soon\" opens the Duel region");
+  check((await app.locator("[data-focus-look=faded]").count()) === 0, "a deep link starts no Focus mode: nothing fades");
+  const width = page.viewportSize();
+  for (const [w, chip, id] of [[390, "Lead", "crawler-lead"], [900, "Grow", "crawler-grow"]]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await settled(page);
+    await jump.getByRole("link", { name: chip, exact: true }).click();
+    await landed(id, `the jump bar's ${chip} chip at ${w} px`);
+  }
+  await page.setViewportSize(width);
   check((await jump.getByRole("link").count()) === 5, "jump bar: Sheet, Lead, Grow, Duel, Connect");
   for (const g of ["Sheet", "Lead", "Grow", "Duel", "Connect"]) check(await app.getByRole("region", { name: g, exact: true }).count() === 1, `${g} region`);
   const syn = app.locator("section[aria-labelledby=synergy-heading]");
@@ -225,6 +243,29 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   check(/Possible strain: you wrote "overwhelmed"/.test(pt), "strain cue, as you wrote it");
   check(/From your calendar: next duel/.test(pt) && /about every 2 weeks/.test(pt), "calendar: next duel and cadence");
   check(/Flex:/.test(pt) || /FLEX/i.test(pt), "flex line in duel prep");
+  // Duel prep opens on the private notes, outside the PDF capture area, and says each line once.
+  const prepLayout = () => prep.evaluate((sec) => {
+    const priv = [...sec.querySelectorAll("h3")].find((h) => /from your private notes/i.test(h.textContent))?.closest("div");
+    const capture = [...sec.querySelectorAll("p.sr-only")].find((p) => /for Priya Shah/.test(p.textContent))?.parentElement;
+    return {
+      heads: [...sec.querySelectorAll("h2, h3")].map((h) => h.textContent.trim()),
+      excluded: !!priv?.hasAttribute("data-pdf-exclude"),
+      outside: !!priv && !!capture && !capture.contains(priv) && !!(priv.compareDocumentPosition(capture) & Node.DOCUMENT_POSITION_FOLLOWING),
+      items: [...(priv?.querySelectorAll("li") ?? []), ...(capture?.querySelectorAll("li") ?? [])].map((li) => li.textContent.replace(/\s+/g, " ").trim()),
+      spans: !!priv && !!capture && priv.getBoundingClientRect().width >= capture.getBoundingClientRect().width,
+    };
+  });
+  const pl = await prepLayout();
+  check(/^From your private notes$/i.test(pl.heads[1] ?? ""), `duel prep opens on your private notes (${pl.heads.slice(0, 3).join(" | ")})`);
+  check(pl.excluded && pl.outside, "the private block stays out of PDFs, above and outside the capture area");
+  check(pl.items.length > 5 && new Set(pl.items).size === pl.items.length, `no line in duel prep appears twice (${pl.items.filter((x, i) => pl.items.indexOf(x) !== i)})`);
+  const vp = page.viewportSize();
+  for (const width of [390, 900, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await settled(page);
+    check((await prepLayout()).spans, `the private block spans the card at ${width}`);
+  }
+  await page.setViewportSize(vp);
   const pathSec = app.locator("section", { has: app.getByRole("heading", { name: /Priya's path/ }) });
   check(/From your duel notes: "mentor"/.test(await pathSec.innerText()), "path hint from your notes");
   await pathSec.getByLabel("Their path").click();

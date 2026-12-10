@@ -20,7 +20,8 @@ import { STAGES, TEAMING, phaseName } from "@/lib/coaching";
 import { ruleStack } from "@/lib/handbook-content";
 import { DOMAIN_CLASS } from "@/lib/fun";
 import { KIND, LOOT_KINDS, RARITIES } from "@/lib/loot";
-import { DOMAINS } from "@/lib/roster";
+import { BAND_LABEL, DOMAINS } from "@/lib/roster";
+import { naturalLabel } from "@/lib/ranks";
 import { RELEASES } from "@/lib/versions";
 import { leakFinder, skinById } from "./lib/skin";
 import { done, ok } from "./lib/shapes";
@@ -79,6 +80,12 @@ ok(flourishesOf(CASTLE, true) === null, "a new Skin without flourishes offers no
 onSkin({ ...CASTLE, words: { ...CASTLE.words, campaign: { one: "Siege", many: "Sieges" } } }, () =>
   ok(isCampaignQuest("90-day siege: People manager"), "a quest from a campaign in a Skin the registry doesn't list is known"),
 );
+// Top 5 has one label, the Skin's word: the ranks module's natural label and the Top 5 band label follow a Skin that renames it.
+onSkin({ ...CASTLE, words: { ...CASTLE.words, top5: { one: "Crown Five", many: "Crown Fives", proper: true } } }, () => {
+  eq(naturalLabel(), "Crown Five", "the natural label says a Skin's own Top 5 word");
+  eq(BAND_LABEL.top5, "Crown Five", "and so does the Top 5 band label");
+});
+eq(`${naturalLabel()} / ${BAND_LABEL.top5}`, "Top 5 / Top 5", "and they say Top 5 again once the read returns");
 // Conformance catches what a Skin lacks.
 const broken = {
   ...CASTLE,
