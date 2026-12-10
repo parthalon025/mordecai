@@ -81,14 +81,41 @@ Expect "PowerShell path: a stop line in the window is not read as the verdict (g
 
 # ---- The route a setup run took, against the one its phase declares ----
 
-$popUps = [pscustomobject]@{ LastDialog = 'This sets up your own copy of Mordecai' }
-$blackWindow = [pscustomobject]@{ LastDialog = $null }
-Expect 'pop-ups on the PowerShell route: no problem' (@(Test-Route $popUps 'ps' | ForEach-Object { $_ }).Count -eq 0)
-Expect 'the black window on the Node.js route: no problem' (@(Test-Route $blackWindow 'node' | ForEach-Object { $_ }).Count -eq 0)
-$fell = @(Test-Route $blackWindow 'ps' | ForEach-Object { $_ })
+# Both routes print the same step lines in the black window (install-windows.ps1 writes them too), so they say nothing about
+# the route. Only the Node.js route asks its first question there; the PowerShell route asks in pop-ups.
+$steps = "`r`n==== Checking for Git`r`n`r`n==== Checking for Node.js`r`n"
+$popUps = [pscustomobject]@{ LastDialog = 'This sets up your own copy of Mordecai'; Transcript = $steps }
+$blackWindow = [pscustomobject]@{ LastDialog = $null; Transcript = "This sets up your own copy of Mordecai in your organization's Microsoft 365.`r`n`r`nStart now? Press Y to start or N to cancel: Y`r`n$steps" }
+$blackWindowUpdate = [pscustomobject]@{ LastDialog = $null; Transcript = "Publish the newest Mordecai?`r`n`r`nPress Y to update or N to cancel: Y`r`n$steps" }
+$route = { param($run, $declared) , @(Test-Route $run $declared | ForEach-Object { $_ }) }
+Expect 'pop-ups on the PowerShell route, with the same step lines as the Node.js route: no problem' ((& $route $popUps 'ps').Count -eq 0)
+Expect 'the black window on the Node.js route: no problem' ((& $route $blackWindow 'node').Count -eq 0)
+Expect 'the black window on the Node.js route, updating: no problem' ((& $route $blackWindowUpdate 'node').Count -eq 0)
+$fell = & $route $blackWindow 'ps'
 Expect "a run that fell back to the black window without cause is reported (got: $fell)" ($fell.Count -eq 1 -and $fell[0] -match 'took the Node\.js route')
-$stayed = @(Test-Route $popUps 'node' | ForEach-Object { $_ })
+$stayed = & $route $popUps 'node'
 Expect "a run that showed pop-ups where it must fall back is reported (got: $stayed)" ($stayed.Count -eq 1 -and $stayed[0] -match 'took the PowerShell route')
+# A shell that failed to fall back where PowerShell won't run the setup script: PowerShell refuses install-windows.ps1 before
+# its first pop-up, so the person sees no pop-up, only the refusal, wrapped at the window's width mid-word as PowerShell prints it.
+$refusal = "File C:\Users\someone\AppData\Local\Temp\mordecai-harness\policy-allsigned-1\home\Documents\Mordecai-1.15.2\scripts\insta`r`n" +
+  "ll\install-windows.ps1 cannot be loaded. The file C:\Users\someone\AppData\Local\Temp\mordecai-harness\policy-allsigned-1`r`n" +
+  "\home\Documents\Mordecai-1.15.2\scripts\install\install-windows.ps1 is not digitally signed. You cannot run this `r`n" +
+  "script on the current system.`r`n    + CategoryInfo          : SecurityError: (:) [], ParentContainsErrorRecordException`r`n" +
+  "    + FullyQualifiedErrorId : UnauthorizedAccess`r`n`r`nPress any key to continue . . . `r`n"
+$refused = & $route ([pscustomobject]@{ LastDialog = $null; Transcript = $refusal }) 'node'
+Expect "a refused PowerShell-route run where the phase must fall back is reported (got: $refused)" ($refused.Count -eq 1 -and $refused[0] -match 'refused install-windows\.ps1' -and $refused[0] -match 'must take the Node\.js route')
+$splitRefusal = "File C:\Users\someone\Mordecai\scripts\install\install-windows.ps1 cannot be lo`r`naded. The file is not digitally signed.`r`n"
+$split = & $route ([pscustomobject]@{ LastDialog = $null; Transcript = $splitRefusal }) 'node'
+Expect "a refusal wrapped inside its own words is still read as the PowerShell route (got: $split)" ($split.Count -eq 1 -and $split[0] -match 'refused install-windows\.ps1')
+# A run that fell back without cause and then stopped in the black window is a route mismatch, whatever stopped it.
+$stoppedInWindow = [pscustomobject]@{ LastDialog = $null; Symptom = $null; Transcript = "$($blackWindow.Transcript)`r`n==== Installing Git`r`n`r`nSetup stopped: the new program was installed, but this window can't find it yet.`r`n" }
+$stoppedFell = & $route $stoppedInWindow 'ps'
+Expect "a black-window run that stopped where the phase declares the PowerShell route is reported (got: $stoppedFell)" ($stoppedFell.Count -eq 1 -and $stoppedFell[0] -match 'took the Node\.js route')
+$neither = [pscustomobject]@{ LastDialog = $null; Transcript = "Downloading the latest Mordecai...`r`n`r`nSetup stopped: couldn't download Mordecai.`r`n" }
+foreach ($declared in 'ps', 'node') {
+  $none = & $route $neither $declared
+  Expect "a run where neither route started is reported on a $declared phase (got: $none)" ($none.Count -eq 1 -and $none[0] -match 'neither route started')
+}
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'

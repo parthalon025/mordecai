@@ -713,17 +713,28 @@ function Get-LastMessage($Result, [switch]$Node) {
 }
 
 # The route a setup run took, against the route its phase declares (ps: install-windows.ps1; node: install-windows.cmd and
-# .mjs), read from what the person saw: the PowerShell route asks in pop-ups (window title "Mordecai setup"), even to say it
-# stopped, and the Node.js route only in the black window. Returns the failures: a run that fell back to the black window
-# without cause, or showed pop-ups where it must fall back, is red rather than checked against the other route's checks.
+# .mjs), read from what each route itself shows the person. The Node.js route asks its first question in the black window
+# before anything else ("Start now? Press Y to start or N to cancel", or "Press Y to update or N to cancel"). The PowerShell
+# route asks in pop-ups (window title "Mordecai setup"), even to say it stopped; where PowerShell refuses install-windows.ps1
+# before its first pop-up (an execution policy that Group Policy sets), the black window shows the refusal instead, wrapped
+# at the window's width mid-word, so it is read with the window's lines joined. The "==== Checking for Git" step lines say
+# nothing: install-windows.ps1 prints them too. Returns the failures: a run that fell back to the black window without
+# cause, ran install-windows.ps1 where it must fall back, or started neither route is red for that, rather than checked
+# against the wrong route's checks or stop reading.
 function Test-Route($Result, [ValidateSet('ps', 'node')][string]$Route) {
-  $took = if ($Result.LastDialog) { 'ps' } else { 'node' }
-  if ($took -eq $Route) { return , @() }
+  $t = "$($Result.Transcript)"
   $names = @{ ps = 'the PowerShell route (pop-ups)'; node = 'the Node.js route (the black window)' }
-  return , @("it took $($names[$took]), but this run must take $($names[$Route])")
+  $took, $how = if ($t -match 'Press Y to (start|update) or N to cancel:') { 'node', $names.node }
+  elseif ($Result.LastDialog) { 'ps', $names.ps }
+  elseif (($t -replace '\r?\n', '') -match 'install-windows\.ps1\s*cannot\s*be\s*loaded') { 'ps', 'the PowerShell route, and PowerShell refused install-windows.ps1 before its first pop-up' }
+  else { 'none', $null }
+  if ($took -eq 'none') { return , @("neither route started (no setup pop-up, no refusal of install-windows.ps1, no first question in the black window), but this run must take $($names[$Route])") }
+  if ($took -eq $Route) { return , @() }
+  return , @("it took $how, but this run must take $($names[$Route])")
 }
 
-# What a run that didn't finish shows the person, as the verdict's reason: the one place that reason is chosen (a dialog's own
+# What a run that didn't finish shows the person, as the verdict's reason: the one place that reason is chosen for a run on
+# the route its phase declares (a run on the wrong route is red for that instead, Test-Route; a dialog's own
 # "Setup stopped: <reason>" is built by Invoke-Installer's dialog rule). In order: a symptom a dialog or console rule already
 # set; on the Node.js path, where there are no dialogs, the last "Setup stopped:" line of the black window (the anchor
 # Get-LastMessage uses, and only its first line: the window prints the retry line right below it); else the window's last line, for a run that ended with no stop message.
@@ -749,10 +760,11 @@ function Test-MsConsole([object[]]$Calls) {
 }
 
 # The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls. Returns the
-# failures. -ToolReplaced: an update from a release whose setup folder doesn't match this one's lock (1.13.2 installed the tool
-# unlocked), so it installs the tool from the lock, once, with npm ci.
+# failures. -Route: the route the phase declares (ps or node), which decides the icons and the weekly check setting the run
+# must have left. -ToolReplaced: an update from a release whose setup folder doesn't match this one's lock (1.13.2 installed
+# the tool unlocked), so it installs the tool from the lock, once, with npm ci.
 function Test-Install {
-  param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Path,
+  param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Route,
     [switch]$Update, [switch]$AddsAllowed, [switch]$ToolReplaced, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
     # What the run did about Copilot Studio: none (not asked for: never tried, not in ms.config.json), added (asked for and
     # connected), failed (asked for, the add failed, the install still finished), kept (a connection the copy already had stays
@@ -844,12 +856,12 @@ function Test-Install {
     if ($null -eq $drift) { $f.Add("the setup folder has no record of what npm installed (node_modules\.package-lock.json), so the tool wasn't installed from the release's lock") }
     elseif ($drift.Count) { $f.Add("the setup folder's tool isn't the release's lock: $(($drift | Select-Object -First 3) -join '; ')$(if ($drift.Count -gt 3) { " (and $($drift.Count - 3) more)" })") }
   }
-  if ($Path -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
+  if ($Route -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
 
   $shell = New-Object -ComObject WScript.Shell
   foreach ($folder in 'Desktop', 'Programs') {
     foreach ($n in 'Update Mordecai', 'Uninstall Mordecai') {
-      if ($Path -eq 'ps') {
+      if ($Route -eq 'ps') {
         $lnk = Join-Path $Sandbox.Icons "$folder\$n.lnk"
         if (-not (Test-Path -LiteralPath $lnk)) { $f.Add("no '$n' icon in $folder"); continue }
         $target = $shell.CreateShortcut($lnk).TargetPath

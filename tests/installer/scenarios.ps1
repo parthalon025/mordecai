@@ -596,9 +596,9 @@ $NoWeeklyCheckWords = 'The weekly check for new versions needs PowerShell script
     Phases = @(@{ Entry = 'package'; Before = $ToolLockChanged; ExpectStop = $ToolLockStop; Saw = @('locks @microsoft/cmr-cli 1\.0\.1, not @microsoft/cmr-cli 1\.1\.0'); NotSaw = $PicksUpWhereItStopped; NoMsCalls = @('--version') })
   }
   'policy-remotesigned-get' = @{
-    Description = 'Get-Mordecai.cmd where Group Policy sets RemoteSigned: its own download carries no internet mark, so it runs.'
+    Description = 'Get-Mordecai.cmd where Group Policy sets RemoteSigned: its own download carries no internet mark, so the probe answers, no route line shows and setup stays on the PowerShell route.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'policy-remotesigned'; Check = 'fresh' })
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'policy-remotesigned'; Route = 'ps'; NotSaw = $NoRouteLines; Check = 'fresh' })
   }
   'policy-allsigned-get' = @{
     Description = 'Get-Mordecai.cmd where Group Policy allows only signed scripts (AllSigned), then the Update Mordecai icon: both say in one line that PowerShell won''t run the setup script and set Mordecai up, then update it, on the Node.js route.'

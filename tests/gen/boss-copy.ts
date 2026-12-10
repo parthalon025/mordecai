@@ -221,7 +221,7 @@ ok(!!v1152 && RELEASES[RELEASES.indexOf(v1152) + 1] === v1151, `release 1.15.2 f
 ok(v1152?.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Set up where only signed scripts run /handbook", `1.15.2 items (got ${v1152?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(/runs only signed PowerShell scripts/.test(v1152?.summary ?? "") && /finishes in the black window/.test(v1152?.summary ?? ""), "1.15.2's summary says where setup stopped and how it finishes now, in plain words");
 ok(
-  /same questions/.test(v1152?.items[0]!.text ?? "") && /weekly check for new versions isn't set up/.test(v1152?.items[0]!.text ?? "") && /double-click it again/.test(v1152?.items[0]!.text ?? ""),
+  /same questions/.test(v1152?.items[0]?.text ?? "") && /weekly check for new versions isn't set up/.test(v1152?.items[0]?.text ?? "") && /double-click it again/.test(v1152?.items[0]?.text ?? ""),
   "1.15.2 says the questions are the same, the weekly check isn't set up there, and a stopped install finishes when run again",
 );
 ok(!!v1152 && !v1152.items.some((i) => /\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(v1152.name + v1152.summary), "1.15.2 wording");
