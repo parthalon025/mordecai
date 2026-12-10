@@ -11,6 +11,7 @@ node tests/wording/check.test.mjs
 node tests/lint/check.mjs
 node tests/lint/local-route.mjs
 node tests/lint/local-route.test.mjs
+node tests/tools/local-acl.test.mjs
 node tests/lint/names.mjs
 node tests/lint/installer.mjs
 node tests/tools/default-out.test.mjs

@@ -12,6 +12,7 @@
 @source not "../docs/adr/0017-on-this-computer-route.md";
 @source not "../tests/gen/local-*.ts";
 @source not "../tests/lint/local-route*.mjs";
+@source not "../tests/tools/local-*.mjs";
 
 @custom-variant data-open {
   &:where([data-state="open"]),
