@@ -145,15 +145,18 @@ ok(v1141.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Sign in on any c
 ok(/automated builds or deployment pipelines/.test(v1141.summary) && /no longer stops at sign-in/.test(v1141.summary), "1.14.1's summary says where setup stopped, in plain words");
 ok(/running it again finishes the install/.test(v1141.items[0]!.text) && /download the one-file installer again from the install guide/.test(v1141.items[0]!.text), "1.14.1 says a stopped install finishes when run again, and to get the installer again");
 ok(!v1141.items.some((i) => /\bteams?\b|Microsoft|\bCI\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|\bCI\b/i.test(v1141.name + v1141.summary), "1.14.1 wording");
-// 1.14.3 (#97 items 1 to 3): the Party's Loot card no longer counts good boxes for rooms as left out, and the newest boxes for
-// rooms show in a long file. The note says what the Manager sees (the count, more than 200 boxes, the file's layout) and that the
-// file keeps 300, and takes the Skin's words for the Party and the box.
-const v1143 = RELEASES.find((r) => r.version === "1.14.3")!;
-ok(RELEASES[RELEASES.indexOf(v1143) + 1] === v1141, `release 1.14.3 follows 1.14.1 (got ${RELEASES[RELEASES.indexOf(v1143) + 1]?.version})`);
-ok(v1143.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Loot boxes for your rooms read right /encounters?tab=boss#boss-library", plain: "Gestalt's suggestions for your rooms read right /encounters?tab=boss#boss-library" }), `1.14.3 items (got ${v1143.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
-ok(/no longer counted as left out/.test(v1143.summary) && /newest ones show/.test(v1143.summary), "1.14.3's summary says the left-out count and the newest boxes");
-ok(/more than 200/.test(v1143.items[0]!.text) && /newest 300 boxes in all/.test(v1143.items[0]!.text) && /still counted as left out/.test(v1143.items[0]!.text), "1.14.3 names the 200 that cut boxes, the 300 the file keeps, and what is still counted");
-ok(!v1143.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(v1143.name + v1143.summary), "1.14.3 wording");
+// 1.14.4 (#97 items 1 to 3): the Party's Loot card no longer counts good boxes for rooms as left out, and the newest boxes for
+// rooms show in a long file. The note says what the Manager sees (the count, more than 200 boxes, the file's layout) and that
+// {product} shows the newest 300 (it never trims Gestalt's file), and takes the Skin's words for the Party, the box and the Raid.
+// No pin on the release below it: other patches merge around this one, and "versions strictly descend" below checks the order.
+const v1144 = RELEASES.find((r) => r.version === "1.14.4")!;
+ok(v1144.items.map((i) => `${i.title} ${i.to}`).join("; ") === bySkin({ dungeon: "Loot boxes for your rooms read right /encounters?tab=boss#boss-library", plain: "Gestalt's suggestions for your rooms read right /encounters?tab=boss#boss-library" }), `1.14.4 items (got ${v1144.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/no longer counted as left out/.test(v1144.summary) && /newest ones show/.test(v1144.summary), "1.14.4's summary says the left-out count and the newest boxes");
+ok(/more than 200/.test(v1144.items[0]!.text) && /still counted as left out/.test(v1144.items[0]!.text), "1.14.4 names the 200 that cut boxes and what is still counted");
+ok(new RegExp(bySkin({ dungeon: "newest 300 loot boxes in all", plain: "newest 300 Gestalt's suggestions in all" })).test(v1144.items[0]!.text) && !/file keeps/.test(v1144.items[0]!.text), "1.14.4 says the app shows the newest 300 in the Skin's word, and never that the file keeps them");
+ok(new RegExp(bySkin({ dungeon: "Raid inject lists", plain: "Wargame inject lists" })).test(v1144.items[0]!.text), "1.14.4 names the inject lists in the Skin's word for the Raid");
+ok(bySkin({ dungeon: true, plain: !/\bbox/i.test(`${v1144.name} ${v1144.summary} ${v1144.items[0]!.title} ${v1144.items[0]!.text}`) }), "1.14.4 shows no box under the Plain Skin");
+ok(!v1144.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test(v1144.name + v1144.summary), "1.14.4 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

@@ -156,9 +156,20 @@ function derivedId(parts: string[]): string {
   return `auto-${(h >>> 0).toString(16).padStart(8, "0")}`;
 }
 
-/** The id a box keeps: the one it wrote when no earlier box in the file took it, otherwise one made from its parts. Marks it taken. */
+/** What an id an entry wrote must look like to be kept: letters, digits and . _ : -, up to LOOT_LIMITS.idLength long. */
+const WRITTEN_ID = new RegExp(`^[A-Za-z0-9._:-]{1,${LOOT_LIMITS.idLength}}$`);
+
+/** The id an entry wrote, as written ("" when it wrote none). takeId decides whether it is usable. */
+export const idWritten = (o: Record<string, unknown>): string => (typeof o.id === "string" ? o.id : "");
+
+/**
+ * The one id rule, for every kind of box: the id an entry wrote is kept when it is usable (WRITTEN_ID, after trimming) and no
+ * earlier box in the file took it; otherwise the box gets one made from its parts, so a claim sticks to the same box. A box
+ * without a usable id is read, not left out, whichever kind it is. Marks the id taken.
+ */
 export function takeId(written: string, parts: string[], seen: Set<string>, order: number): string {
-  let id = written;
+  const w = written.trim();
+  let id = WRITTEN_ID.test(w) ? w : "";
   if (!id || seen.has(id)) id = derivedId(parts);
   while (seen.has(id)) id = `${id}-${order}`;
   seen.add(id);
@@ -213,12 +224,20 @@ export async function removeLootNaming(names: readonly string[]): Promise<void> 
   });
 }
 
+/** A box one entry makes, before the reader gives it its final id: the id the entry wrote and what a derived id is made from. */
+export interface Checked<B extends { id: string }> {
+  box: Omit<B, "id">;
+  written: string;
+  parts: string[];
+}
+
 /**
  * One ordinary entry of Gestalt's file, checked against the party: the box it makes, or null when it is unreadable, about
  * someone who isn't in the party, names a Principle the company doesn't have, or is a partnership of other than two people.
- * The reader (loot-reader.ts) decides which kind an entry is, sorts, caps and counts what is left out.
+ * A pure check of the one entry: the reader (loot-reader.ts) decides which kind an entry is, gives every box its id, sorts,
+ * caps and counts what is left out.
  */
-export function partyBoxOf(o: Record<string, unknown>, party: ReadonlyMap<string, string>, seen: Set<string>, order: number): LootBox | null {
+export function partyBoxOf(o: Record<string, unknown>, party: ReadonlyMap<string, string>): Checked<LootBox> | null {
   const text = cleanText(o.text ?? o.detail ?? o.body ?? o.suggestion, LOOT_LIMITS.text);
   if (!text) return null;
   const kind: LootKind = KIND_ALIASES[kindWritten(o)] ?? "insight";
@@ -243,9 +262,7 @@ export function partyBoxOf(o: Record<string, unknown>, party: ReadonlyMap<string
   const principle = PRINCIPLE_IDS.find((id) => id.toLowerCase() === pr);
   if (named && !principle) return null;
   const created = lootDay(o);
-  const written = typeof o.id === "string" && /^[A-Za-z0-9._:-]{1,80}$/.test(o.id.trim()) ? o.id.trim() : "";
-  const id = takeId(written, [kind, about.join("|"), title, text, created], seen, order);
-  return { id, created, about, kind, title, text, themes, principle: principle ?? "", rarity: rarityOf(kind, about) };
+  return { box: { created, about, kind, title, text, themes, principle: principle ?? "", rarity: rarityOf(kind, about) }, written: idWritten(o), parts: [kind, about.join("|"), title, text, created] };
 }
 
 export async function fetchLootRaw(): Promise<unknown> {

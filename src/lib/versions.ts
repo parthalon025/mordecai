@@ -47,14 +47,14 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
-    version: "1.14.3",
+    version: "1.14.4",
     date: "2026-12-10",
     name: "{LootBox:many} for your rooms count and show right",
     summary: "{lootBox:many} for your rooms are no longer counted as left out, and the newest ones show however long Gestalt's file grows.",
     items: [
       {
         title: "{LootBox:many} for your rooms read right",
-        text: "Gestalt's file can hold {lootBox:many} for your {party} and ones for your rooms: room drafts, reference drafts, inject lists and room reviews. {product} now reads both the same way. The {party} page no longer says a good box for a room was \"left out\", the newest boxes for your rooms show when the file holds more than 200, and they show whichever way Gestalt laid the file out. The file keeps the newest 300 boxes in all, and a box that fails its checks is still counted as left out.",
+        text: "Gestalt's file can hold {lootBox:many} for your {party} and ones for your rooms: room drafts, reference drafts, {Raid} inject lists and room reviews. {product} now reads both the same way. The {party} page no longer says a good {lootBox} for a room was \"left out\", the newest {lootBox:many} for your rooms show when the file holds more than 200, and they show whichever way Gestalt laid the file out. {product} shows the newest 300 {lootBox:many} in all, and a {lootBox} that fails its checks is still counted as left out.",
         to: "/encounters?tab=boss#boss-library",
       },
     ],

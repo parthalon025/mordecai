@@ -6,6 +6,7 @@ import { weight } from "@/lib/playbook";
 import { synergyOf, allSynergies, synergies, comboOf, combosFor, partyCombos, sharedSynergy, THEME_FRAGMENTS, CURATED_PAIRS } from "@/lib/synergy";
 import { lootView, rarityOf, cleanText, LOOT_KINDS, LOOT_LIMITS, KIND, RARITIES, type Claims, type LootKind } from "@/lib/loot";
 import { readLoot } from "@/lib/loot-reader";
+import { BOSS_LOOT_KINDS } from "@/lib/boss-loot";
 import { RELEASES, APP_VERSION, compareVersions, releasesSince, lastSeenVersion, newPagePaths, pagePathOf, isVersion } from "@/lib/versions";
 import { rulebookMarkdown, rulebookVersion, savedRulebookVersion } from "@/lib/rulebook";
 import { FEATURES, DATA_FILES, ENCOUNTER_TABS, TACTICS_TABS } from "@/lib/features";
@@ -19,6 +20,8 @@ onCompanySkin();
 
 const TODAY = "2026-10-27";
 const read = (raw: unknown, people: Person[]) => readLoot(raw, people, TODAY);
+/** What an id a box keeps looks like: the longest allowed length comes from the module. */
+const ID_SHAPE = new RegExp(`^[A-Za-z0-9._:-]{1,${LOOT_LIMITS.idLength}}$`);
 
 const THEMES = Object.keys(THEME_DOMAIN);
 let fails = 0, checks = 0;
@@ -162,7 +165,7 @@ for (let n = 0; n < 1500; n++) {
   for (const b of parsed.boxes) {
     ok(!ids.has(b.id), "ids unique");
     ids.add(b.id);
-    ok(/^[A-Za-z0-9._:-]{1,80}$/.test(b.id) || /^auto-[0-9a-f]{8}(-\d+)*$/.test(b.id), `id shape: ${b.id}`);
+    ok(ID_SHAPE.test(b.id) || /^auto-[0-9a-f]{8}(-\d+)*$/.test(b.id), `id shape: ${b.id}`);
     ok(b.about.every((x) => names.has(x)) && new Set(b.about).size === b.about.length, "about only names in the party, once each");
     ok(b.kind !== "alliance" || b.about.length === 2, "alliance needs two crawlers");
     ok(b.title.length > 0 && b.title.length <= LOOT_LIMITS.title && b.text.length > 0 && b.text.length <= LOOT_LIMITS.text, "title and text within limits");
@@ -245,10 +248,19 @@ ok(over.slice(100).every((e) => keptIds.has(e.id)) && over.slice(0, 100).every((
 // One date rule: the same value reads as the same day for an ordinary box and a Boss Room box.
 for (const [field, value] of [["created", "2026-10-24"], ["created", "2026-10-24T23:30:00-05:00"], ["created", "2026-10-24T09:00:00Z"], ["created", "2026-10-24T09:00"], ["date", "2026-10-24"], ["createdOn", "2026-10-24T01:00:00+09:00"], ["created", "2026-02-30"], ["created", "not a date"], ["created", ""], ["created", 20261024]] as [string, unknown][]) {
   const both = read({ boxes: [{ id: "d-o", [field]: value, about: [], kind: "insight", text: "Hi." }, { id: "d-b", [field]: value, kind: "room-review", room: "r1", payload: { rules: [{ rule: "No right answer", pass: true, note: "ok" }] } }] }, party);
-  ok(both.boxes[0]?.created === both.boss[0]?.created, `${field} ${JSON.stringify(value)} reads as the same day for both kinds (${both.boxes[0]?.created} and ${both.boss[0]?.created})`);
+  ok(both.boxes.length === 1 && both.boss.length === 1 && both.boxes[0]!.created === both.boss[0]!.created, `${field} ${JSON.stringify(value)} reads as the same day for both kinds (${both.boxes[0]?.created} and ${both.boss[0]?.created})`);
 }
 const dated = read({ boxes: [{ id: "old-b", created: "2026-10-01", kind: "room-review", room: "r1", payload: { rules: [{ rule: "R", pass: true, note: "" }] } }, { id: "new-o", created: "2026-10-05", about: [], kind: "insight", text: "Hi." }, { id: "mid-b", date: "2026-10-03", kind: "room-review", room: "r1", payload: { rules: [{ rule: "R", pass: true, note: "" }] } }] }, party);
 ok(dated.boss.map((b) => b.id).join() === "mid-b,old-b", "a Boss Room box dated under `date` sorts by that day, like an ordinary box");
+
+// One id rule for both kinds: an id the entry wrote keeps when it is usable and no earlier box took it; otherwise the box gets a
+// derived one. A Boss Room box without a usable id is read, not left out, and a room draft's key follows its final id.
+const bossNoId = read({ boxes: [{ kind: "room-review", room: "r1", title: "Review", payload: { rules: [{ rule: "R", pass: true, note: "" }] } }, { id: "bad id with spaces", kind: "room-review", room: "r1", title: "Review", payload: { rules: [{ rule: "R", pass: true, note: "" }] } }, { id: "x".repeat(LOOT_LIMITS.idLength + 1), kind: "room-review", room: "r1", title: "Other", payload: { rules: [{ rule: "R", pass: true, note: "" }] } }] }, party);
+ok(bossNoId.boss.length === 3 && bossNoId.skipped === 0 && bossNoId.boss.every((b) => /^auto-[0-9a-f]{8}(-\d+)*$/.test(b.id)), `a Boss Room box with no usable id gets a derived id (${bossNoId.boss.map((b) => b.id)}, ${bossNoId.skipped} left out)`);
+ok(read({ boxes: [{ id: "y".repeat(LOOT_LIMITS.idLength), kind: "room-review", room: "r1", payload: { rules: [{ rule: "R", pass: true, note: "" }] } }] }, party).boss[0]?.id === "y".repeat(LOOT_LIMITS.idLength), "an id of the longest allowed length is kept, for a Boss Room box too");
+const sameId = read({ boxes: [BOSS_ENTRIES("a", "2026-10-01")[0]!, { ...BOSS_ENTRIES("b", "2026-10-02")[0]!, id: "rd-a" }, { ...BOSS_ENTRIES("c", "2026-10-03")[0]!, id: "rd-a", room: "kept-key" }] }, party);
+ok(sameId.boss.length === 3 && new Set(sameId.boss.map((b) => b.id)).size === 3, `three room drafts that wrote the same id get three ids (${sameId.boss.map((b) => b.id)})`);
+ok(sameId.boss.every((b) => b.draft!.key === (b.room || `gestalt-${b.id}`)), `a room draft's key comes from its final id, or its room key when it has one (${sameId.boss.map((b) => b.draft!.key)})`);
 
 // The reader over random files in the four shapes, both kinds mixed: every entry is read or counted, the cap holds, ids stay unique.
 const randomEntry = (i: number): unknown => {
@@ -276,7 +288,8 @@ for (let n = 0; n < 300; n++) {
   ok(r.boxes.length + r.boss.length <= LOOT_LIMITS.boxes, "at most 300 boxes across both kinds");
   ok(r.boxes.length + r.boss.length + r.skipped === list.length, `every entry is shown or counted (${r.boxes.length} + ${r.boss.length} + ${r.skipped} of ${list.length})`);
   ok(new Set(ids).size === ids.length, "ids are unique across both kinds");
-  ok(r.boss.every((b) => ["room-draft", "reference-draft", "inject-list", "room-review"].includes(b.kind)), "Boss Room boxes are of the four kinds");
+  ok(r.boss.every((b) => BOSS_LOOT_KINDS.some((k) => k.id === b.kind)), "Boss Room boxes are of the kinds the module lists");
+  ok(ids.every((id) => ID_SHAPE.test(id) || /^auto-[0-9a-f]{8}(-\d+)*$/.test(id)), "every id, of either kind, is a usable id or a derived one");
 }
 
 /* ---------- Payload text ---------- */

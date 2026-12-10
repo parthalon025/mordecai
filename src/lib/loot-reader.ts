@@ -1,5 +1,6 @@
-import { LOOT_LIMITS, entriesOf, kindWritten, lootDay, partyBoxOf, takeId, type LootBox } from "@/lib/loot";
-import { bossBoxOf, bossKindOf, type BossLootBox } from "@/lib/boss-loot";
+import { LOOT_LIMITS, entriesOf, kindWritten, partyBoxOf, takeId, type LootBox } from "@/lib/loot";
+import { bossBoxOf, bossBoxWithId, bossKindOf, type BossLootBox } from "@/lib/boss-loot";
+import { localToday } from "@/lib/day";
 import { nameKey } from "@/lib/names";
 import type { Person } from "@/lib/roster";
 
@@ -21,7 +22,7 @@ export interface LootRead {
  * in the file), the newest 300 kept across both kinds, and only then split by kind. An entry that fails its checks, or falls
  * past the limit, is counted; a valid box of either kind is not.
  */
-export function readLoot(raw: unknown, people: Person[], today: string): LootRead {
+export function readLoot(raw: unknown, people: Person[], today: string = localToday()): LootRead {
   const party = new Map(people.map((p) => [nameKey(p.name), p.name]));
   const names = people.map((p) => p.name);
   const seen = new Set<string>();
@@ -34,18 +35,16 @@ export function readLoot(raw: unknown, people: Person[], today: string): LootRea
     }
     const o = entry as Record<string, unknown>;
     const kind = bossKindOf(kindWritten(o));
-    if (!kind) {
-      const box = partyBoxOf(o, party, seen, order);
-      if (box) valid.push({ box, boss: false, order });
+    // Each kind checks its entry alone; the id (one rule, takeId) is given here, once, and the day is lootDay's inside each check.
+    if (kind) {
+      const c = bossBoxOf(o, kind, names, today);
+      if (c) valid.push({ box: bossBoxWithId(c.box, takeId(c.written, c.parts, seen, order)), boss: true, order });
       else skipped++;
-      return;
+    } else {
+      const c = partyBoxOf(o, party);
+      if (c) valid.push({ box: { ...c.box, id: takeId(c.written, c.parts, seen, order) }, boss: false, order });
+      else skipped++;
     }
-    const box = bossBoxOf(o, kind, names, today, lootDay(o));
-    if (!box) {
-      skipped++;
-      return;
-    }
-    valid.push({ box: { ...box, id: takeId(box.id, ["room", kind, box.room, box.title, box.created], seen, order) }, boss: true, order });
   });
   valid.sort((a, b) => b.box.created.localeCompare(a.box.created) || b.order - a.order);
   const kept = valid.slice(0, LOOT_LIMITS.boxes);

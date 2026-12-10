@@ -1,4 +1,4 @@
-import { cleanText } from "@/lib/loot";
+import { cleanText, idWritten, lootDay, type Checked } from "@/lib/loot";
 import { themeFrom } from "@/lib/boss-engine";
 import { CATEGORY_IDS } from "@/lib/boss-content";
 import { DOMAINS, type Domain } from "@/lib/roster";
@@ -45,17 +45,18 @@ function namesIn(text: string, names: string[]): boolean {
 export const bossKindOf = (written: string): BossLootKind | null => BOSS_LOOT_KINDS.find((k) => k.id === written)?.id ?? null;
 
 /**
- * One Boss Room entry of Gestalt's file, checked: the box it makes, or null when it has no id or its payload is unusable, or
- * it names a Crawler. The reader (loot-reader.ts) decides which entries come here, gives each its day (one date rule for
- * every kind), sorts, caps and counts what is left out.
+ * One Boss Room entry of Gestalt's file, checked: the box it makes, or null when its payload is unusable or it names a
+ * Crawler. A pure check of the one entry: the reader (loot-reader.ts) decides which entries come here, gives every box its id
+ * (bossBoxWithId finishes a room draft's key from it), sorts, caps and counts what is left out. The day is lootDay's, as for
+ * every kind; a box that wrote no usable id is read and gets a derived one, as an ordinary box does.
  */
-export function bossBoxOf(box: Record<string, unknown>, kind: BossLootKind, rosterNames: string[], today: string, created: string): BossLootBox | null {
-  const id = cleanText(box.id, 80);
-  if (!id) return null;
+export function bossBoxOf(box: Record<string, unknown>, kind: BossLootKind, rosterNames: string[], today: string): Checked<BossLootBox> | null {
+  const created = lootDay(box);
   const room = cleanText(box.room, 120);
   const title = cleanText(box.title, 120);
   const p = o(box.payload);
-  const base = { id, created, kind, room, title };
+  const base = { created, kind, room, title };
+  const checked = (made: Omit<BossLootBox, "id">): Checked<BossLootBox> => ({ box: made, written: idWritten(box), parts: ["room", kind, room, title, created] });
   // A box that names a crawler is left out: Boss Rooms loot is about rooms, never people.
   if (namesIn(JSON.stringify(box), rosterNames)) return null;
   if (kind === "room-draft") {
@@ -64,10 +65,11 @@ export function bossBoxOf(box: Record<string, unknown>, kind: BossLootKind, rost
       .map((x, i) => ({ id: APPROACH_IDS[i], text: cleanText(o(x).text, 200), domain: dom(o(x).domain) ?? DOMAINS[i] }));
     if (approaches.length !== 4 || !cleanText(p.happening, 1200)) return null;
     const category = (CATEGORY_IDS as string[]).includes(String(p.category)) ? (p.category as RoomCategory) : "customer-escalation";
-    return {
+    return checked({
       ...base,
       draft: {
-        key: room || `gestalt-${id}`,
+        // A draft with no room key gets one from its final id (bossBoxWithId): the id is not known here.
+        key: room,
         source: "gestalt",
         title: cleanText(p.title, 120) || title,
         category,
@@ -83,7 +85,7 @@ export function bossBoxOf(box: Record<string, unknown>, kind: BossLootKind, rost
         referenceType: "none",
         updated: today,
       },
-    };
+    });
   }
   if (kind === "reference-draft") {
     const top = a(p.top)
@@ -91,7 +93,7 @@ export function bossBoxOf(box: Record<string, unknown>, kind: BossLootKind, rost
       .map((x) => ({ theme: themeFrom(o(x).theme), reason: cleanText(o(x).reason, 200) }))
       .filter((x) => x.theme);
     if (top.length !== 3 || new Set(top.map((x) => x.theme)).size !== 3 || !room) return null;
-    return { ...base, reference: { points: Object.fromEntries(top.map((x, i) => [x.theme, 3 - i])), top, phaseNote: cleanText(p.phaseNote, 300), label: "gestalt" } };
+    return checked({ ...base, reference: { points: Object.fromEntries(top.map((x, i) => [x.theme, 3 - i])), top, phaseNote: cleanText(p.phaseNote, 300), label: "gestalt" } });
   }
   if (kind === "inject-list") {
     if (!room) return null;
@@ -108,7 +110,7 @@ export function bossBoxOf(box: Record<string, unknown>, kind: BossLootKind, rost
     const counter = a(p.counterOptions)
       .slice(0, 4)
       .map((x, i) => ({ id: APPROACH_IDS[i], text: cleanText(o(x).text, 200), domain: dom(o(x).domain) ?? DOMAINS[i] }));
-    return {
+    return checked({
       ...base,
       raid: {
         map,
@@ -117,7 +119,7 @@ export function bossBoxOf(box: Record<string, unknown>, kind: BossLootKind, rost
         ...(cleanText(p.merge, 400) ? { merge: cleanText(p.merge, 400) } : {}),
         locked: false,
       },
-    };
+    });
   }
   if (kind === "room-review") {
     if (!room) return null;
@@ -126,7 +128,13 @@ export function bossBoxOf(box: Record<string, unknown>, kind: BossLootKind, rost
       .map((x) => ({ rule: cleanText(o(x).rule, 80), pass: o(x).pass === true, note: cleanText(o(x).note, 300) }))
       .filter((x) => x.rule);
     if (!notes.length) return null;
-    return { ...base, review: { pass: notes.every((n) => n.pass), notes, date: created || today } };
+    return checked({ ...base, review: { pass: notes.every((n) => n.pass), notes, date: created || today } });
   }
   return null;
+}
+
+/** The box once the reader has given it its final id: a room draft that has no room key opens under `gestalt-` and that id. */
+export function bossBoxWithId(box: Omit<BossLootBox, "id">, id: string): BossLootBox {
+  const draft = box.draft && !box.draft.key ? { ...box.draft, key: `gestalt-${id}` } : box.draft;
+  return { ...box, id, ...(draft ? { draft } : {}) };
 }

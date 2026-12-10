@@ -19,7 +19,7 @@ export function useLoot() {
   const raw = useQuery({ queryKey: LOOT_KEY, queryFn: fetchLootRaw });
   const roster = useRoster();
   const people = roster.data?.people;
-  const parsed = useMemo(() => (raw.data !== undefined && people ? readLoot(raw.data, people, localToday()) : null), [raw.data, people]);
+  const parsed = useMemo(() => (raw.data !== undefined && people ? readLoot(raw.data, people) : null), [raw.data, people]);
   return { ...raw, loot: parsed };
 }
 
