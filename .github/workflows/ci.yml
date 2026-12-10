@@ -244,8 +244,6 @@ jobs:
     name: Mac installer runs end to end (macOS)
     runs-on: macos-15
     timeout-minutes: 45
-    env:
-      MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
     steps:
       - uses: actions/checkout@v7
 
@@ -258,6 +256,8 @@ jobs:
         run: node tests/installer/mac-selftest.mjs
 
       - name: The five scenarios
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
           status=0
           run_one() {
