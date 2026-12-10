@@ -38,10 +38,10 @@ ok(ORG_MAX_DEPTH === 5 && ORG_MAX_PEOPLE === 500, `the walk goes 5 levels or 500
     ok(tree.members.length === levels && !tree.truncated, `${levels} level(s) deep: everyone listed, no note (${tree.members.length} people, truncated ${tree.truncated})`);
   }
 
-  // Today's behaviour: someone at level 5 is enough for the note, though nobody sits below them.
+  // KNOWN BUG: #243: someone at level 5 is enough for the note, though nobody sits below them.
   const five = await walk(line(5));
   ok(five.members.length === 5 && five.members[4]!.depth === 5, "someone at exactly level 5 is listed");
-  ok(five.truncated, "…and the note shows, though nobody sits below them");
+  ok(five.truncated, "KNOWN BUG #243: …and the note shows, though nobody sits below them");
   ok(same(asked(), ["root", "l1", "l2", "l3", "l4"]), `…and the person at level 5 is never asked for their reports: ${JSON.stringify(asked())}`);
 
   const seven = await walk(line(7));

@@ -1,5 +1,5 @@
 import { nameKey, namesMatch } from "@/lib/names";
-import { isStatus404, mutateFile } from "@/lib/drive";
+import { mutateFile } from "@/lib/drive";
 import { ROSTER_PATH, allianceNames, entraOf, parseJsonPayload, readIdentity, type Domain, type RankedTheme, type StoredIdentity } from "@/lib/roster";
 import { fill } from "@/lib/skin";
 
@@ -34,7 +34,7 @@ function mutate(change: (r: RawRoster) => RawRoster): Promise<void> {
         2,
       );
     },
-    { label: "roster ", notFound: isStatus404 },
+    { label: "roster ", roster: true },
   );
 }
 
