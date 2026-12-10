@@ -90,6 +90,12 @@ const v1132 = RELEASES.find((r) => r.version === "1.13.2")!;
 ok(v1132.name === "The installer works on work computers again" && RELEASES[RELEASES.indexOf(v1132) + 1] === v1131, `release 1.13.2 follows 1.13.1 (got ${v1132.name})`);
 ok(v1132.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Install on work computers /handbook", `1.13.2 items (got ${v1132.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
 ok(!v1132.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.2 wording");
+// 1.13.3: Copilot Studio is optional. Its note must say what happens to a copy that has the connection already, since the installers keep it.
+const v1133 = RELEASES.find((r) => r.version === "1.13.3")!;
+ok(RELEASES[RELEASES.indexOf(v1133) + 1] === v1132, `release 1.13.3 follows 1.13.2 (got ${RELEASES[RELEASES.indexOf(v1133) + 1]?.version})`);
+ok(v1133.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Gestalt is optional /handbook", `1.13.3 items (got ${v1133.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/already has the connection keeps it/.test(v1133.items[0]!.text) && /unless your organization has its own Gestalt/.test(v1133.summary), "1.13.3 says who gets Copilot Studio and that an existing connection stays");
+ok(!v1133.items.some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)), "1.13.3 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

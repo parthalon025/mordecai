@@ -46,6 +46,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.13.3",
+    date: "2026-12-09",
+    name: "Copilot Studio is only for an organization with its own Gestalt",
+    summary: "A new copy no longer connects Copilot Studio unless your organization has its own Gestalt, so setup no longer stops at its last step.",
+    items: [
+      {
+        title: "Gestalt is optional",
+        text: "A new copy no longer connects Copilot Studio unless your organization has its own Gestalt; a copy that already has the connection keeps it. Where Gestalt isn't set up, the top bar says About Gestalt and explains it, and the rest of {product} works as before.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.13.2",
     date: "2026-12-09",
     name: "The installer works on work computers again",
@@ -53,7 +66,7 @@ const RELEASE_TEXT: Release[] = [
     items: [
       {
         title: "Install on work computers",
-        text: "Many work computers download the parts an app is built from through the company's own package source, which holds new versions back for about a week. {product} 1.13.1 needed parts too new for it, so the installer stopped at \"Building the app\" and wrongly blamed the internet connection. It now uses parts those sources have and says in plain words when one holds a part back. Running the installer again after it stopped finishes the first install, with the question of who else can open {product}, and a copy set up before keeps its connections when it updates. Setup now asks you to sign in when you are signed out, and the Update icon finds your copy when your Windows user name has accents. Setup connects Copilot Studio only when your organization has its own Gestalt, so a default install no longer stops at its last step and nobody is asked to approve a connection they don't use. Where Gestalt isn't set up, the top bar says About Gestalt and explains it. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
+        text: "Many work computers download the parts an app is built from through the company's own package source, which holds new versions back for about a week. {product} 1.13.1 needed parts too new for it, so the installer stopped at \"Building the app\" and wrongly blamed the internet connection. It now uses parts those sources have and says in plain words when one holds a part back. Running the installer again after it stopped finishes the first install, with the question of who else can open {product}, and a copy set up before keeps its connections when it updates. Setup now asks you to sign in when you are signed out, and the Update icon finds your copy when your Windows user name has accents. Whoever set up {product}: download the one-file installer again from the install guide and double-click it.",
         to: "/handbook",
       },
     ],
