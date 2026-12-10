@@ -1,13 +1,12 @@
 import { Gift } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useBossRooms } from "@/hooks/use-boss";
-import { useBossLootActions, useClaims, useLoot } from "@/hooks/use-loot";
+import { useBossLootActions, useClaims, useLoot, type OpenRoomEditor } from "@/hooks/use-loot";
 import { BOSS_LOOT_KINDS } from "@/lib/boss-loot";
-import type { Room } from "@/lib/boss-types";
 import { activeSkin, labelWord } from "@/lib/skin";
 
 /** Gestalt's Boss Rooms loot: room drafts, reference drafts, inject lists and reviews to claim or toss. */
-export function BossLoot({ onDraft }: { onDraft: (room: Room, saved: () => void) => void }) {
+export function BossLoot({ onDraft }: { onDraft: OpenRoomEditor }) {
   const { loot } = useLoot();
   const claims = useClaims();
   const { rooms } = useBossRooms();

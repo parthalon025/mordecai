@@ -2,14 +2,15 @@ import { alreadyAlliesLine, claimLine, tossLine, undoLine } from "@/lib/loot-ann
 import { questLeadTheme, type Claim, type Claims, type ClaimStatus, type LootBox } from "@/lib/loot";
 import { localToday } from "@/lib/day";
 import { personHref, type Roster } from "@/lib/roster";
-import type { BossLootBox } from "@/lib/boss-loot";
+import { BOSS_LOOT_KINDS, type BossLootBox } from "@/lib/boss-loot";
 import type { Room } from "@/lib/boss-types";
 import type { QuestDraft } from "@/lib/store";
 import { fill } from "@/lib/skin";
 
 // What claiming or tossing a Loot box does, and the note shown with it: the
 // announcer's voice while the extras switch is on, plain words otherwise. The
-// useLootActions hook carries out the step (navigation, saves, toasts).
+// useLootActions hook carries out the step (navigation, saves, toasts) for the Party's
+// boxes, and useBossLootActions for Boss Rooms boxes.
 
 export interface LootNote {
   title: string;
@@ -68,19 +69,20 @@ export const draftRoomKey = (boxId: string) => `gestalt-${boxId}`;
 
 /**
  * What claiming a Boss Rooms box does, given the room library. Nothing is written here: a room draft is claimed when its
- * room is saved, and the other three kinds change a saved room, so the view carries each step out in that order.
+ * room is saved, and the other three kinds change a saved room, so useBossLootActions carries each step out in that order.
  */
 export function bossClaimStep(box: BossLootBox, rooms: Room[]): BossClaimStep {
   if (box.kind === "room-draft") {
     if (!box.draft) return { kind: "refuse", message: "That room draft can't be opened." };
     const key = draftRoomKey(box.id);
     if (rooms.some((r) => r.key === key)) {
-      return { kind: "already-saved", note: { title: "Room already saved", description: fill("That room is already in your library, so the {lootBox} is claimed.") } };
+      return { kind: "already-saved", note: { title: "Room already saved", description: "That room is already in your library, so its draft is claimed." } };
     }
     return {
       kind: "open-editor",
       room: { ...box.draft, key },
-      failed: fill(`The room is saved, but the {lootBox} couldn't be marked claimed. It's still waiting: press "Open in the editor" on it again to claim it.`),
+      // No article or possessive before the Skin's word for a box (Plain's is "Gestalt's suggestion"), so the sentence says "draft".
+      failed: `The room is saved, but its draft couldn't be marked claimed. It's still listed: press "${BOSS_LOOT_KINDS.find((k) => k.id === "room-draft")!.claim}" on it again to claim it.`,
     };
   }
   const room = rooms.find((r) => r.key === box.room);

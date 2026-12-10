@@ -222,6 +222,8 @@ ok(v1152?.items.map((i) => `${i.title} ${i.to}`).join("; ") === "A room draft is
 ok(/Cancel/.test(v1152?.items[0]?.text ?? "") && /without opening a second copy/.test(v1152?.items[0]?.text ?? "") && /whichever room you opened last/.test(v1152?.items[0]?.text ?? ""), "1.15.2 says what was lost, the second copy and the editor's room");
 ok(v1152?.name === bySkin({ dungeon: "A room draft stays in loot boxes until you save the room", plain: "A room draft stays in Gestalt's suggestions until you save the room" }), `1.15.2 name in each Skin's words (got ${v1152?.name})`);
 ok(!(v1152?.items ?? []).some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test((v1152?.name ?? "") + (v1152?.summary ?? "")), "1.15.2 wording");
+// Plain's word for a loot box is a possessive ("Gestalt's suggestion"): no article or possessive goes in front of it.
+ok(!/(\bthe|\ba|'s) Gestalt's/.test(v1152?.items[0]?.text ?? ""), `1.15.2 item text reads right in each Skin (got ${v1152?.items[0]?.text})`);
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

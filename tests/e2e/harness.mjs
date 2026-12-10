@@ -277,6 +277,8 @@ if (params.get("loot")) put("/Team Strengths Tracker/gestalt-loot.json", JSON.st
   // Two valid drafts of a room (A and B), for the Boss Rooms library's claim-on-save journey: neither names a Crawler, both pass the room editor's checks.
   { id: "g-8", created: "2026-10-25", kind: "room-draft", room: "", title: "Late handoff draft", payload: ${embed(ROOM_DRAFT_PAYLOAD("Late handoff draft"))} },
   { id: "g-9", created: "2026-10-26", kind: "room-draft", room: "", title: "Silent vendor draft", payload: ${embed(ROOM_DRAFT_PAYLOAD("Silent vendor draft"))} },
+  // A review of the room that ?bossRaid=1 puts in the library, for the journey where a refused room write leaves its box listed.
+  { id: "g-10", created: "2026-10-27", kind: "room-review", room: "room-raid-e2e", title: "Review of the raid room", payload: { rules: [{ rule: "No right answer", pass: true, note: "Reads as a judgment call." }] } },
   "junk",
 ] }));
 const BOSS_SOURCE = { kind: "forms", formId: "FORMID_abcdefghijklmnopqrstuvwxyz0123", link: "https://forms.office.com/Pages/ResponsePage.aspx?id=FORMID_abcdefghijklmnopqrstuvwxyz0123", title: "Boss Rooms votes", map: { first: "r1", second: "r2", third: "r3", why: "r4", want: "r5", most: "r6", least: "r7" }, calibratedRef: 1, sequential: "yes" };

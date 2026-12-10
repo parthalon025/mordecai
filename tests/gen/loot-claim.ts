@@ -1,9 +1,10 @@
 // Claiming and tossing a Loot box, without the hook: what claiming each kind does (open a Quest, form an
-// Alliance, or just claim), the note shown with the System's voice on or off, and the claims cache.
+// Alliance, or just claim), the note shown with the System's voice on or off, and the claims cache; and Boss Rooms
+// boxes (a room draft is claimed when its room is saved; the other kinds change a saved room).
 import { claimStep, bossClaimStep, tossNote, restoreNote, questNote, decided, withClaim } from "@/lib/loot-claim";
 import { alreadyAlliesLine, claimLine, tossLine, undoLine } from "@/lib/loot-announcer";
 import type { LootBox } from "@/lib/loot";
-import type { BossLootBox } from "@/lib/boss-loot";
+import { BOSS_LOOT_KINDS, type BossLootBox } from "@/lib/boss-loot";
 import type { Room } from "@/lib/boss-types";
 import type { Roster } from "@/lib/roster";
 import { runOnSkin } from "@/lib/skin";
@@ -76,7 +77,8 @@ const roster: Roster = {
 
   const open = bossClaimStep(bossBox({}), library);
   ok(open.kind === "open-editor" && open.room.key === "gestalt-g-8" && open.room.title === "Drafted room" && open.room.source === "gestalt", `a room draft opens its draft under a key from the box id: ${JSON.stringify(open).slice(0, 120)}`);
-  ok(open.kind === "open-editor" && /saved/.test(open.failed) && /waiting|still/.test(open.failed) && /Open in the editor/.test(open.failed), `the failure note says the room is saved and the box still waits: ${open.kind === "open-editor" ? open.failed : ""}`);
+  const claimLabel = BOSS_LOOT_KINDS.find((k) => k.id === "room-draft")!.claim;
+  ok(open.kind === "open-editor" && /saved/.test(open.failed) && /still listed/.test(open.failed) && open.failed.includes(`"${claimLabel}"`), `the failure note says the room is saved, the box is still listed, and names the button by its label: ${open.kind === "open-editor" ? open.failed : ""}`);
   const again = bossClaimStep(bossBox({}), library);
   ok(open.kind === "open-editor" && again.kind === "open-editor" && again.room.key === open.room.key, "the same box twice opens under the same key");
   const crowded = bossClaimStep(bossBox({}), [...library, room({ key: "gestalt-g-9" }), room({ key: "gestalt-g-8-g-8" })]);
@@ -87,7 +89,7 @@ const roster: Roster = {
   ok(other.kind === "open-editor" && other.room.key === "gestalt-g-9", "another box, another key");
 
   const saved = bossClaimStep(bossBox({}), [...library, room({ key: "gestalt-g-8", title: "Drafted room" })]);
-  ok(saved.kind === "already-saved" && saved.note.title === "Room already saved" && /already in your library/.test(saved.note.description) && /loot box/.test(saved.note.description), `a draft whose room is already in the library is claimed, no second copy: ${JSON.stringify(saved)}`);
+  ok(saved.kind === "already-saved" && saved.note.title === "Room already saved" && saved.note.description === "That room is already in your library, so its draft is claimed.", `a draft whose room is already in the library is claimed, no second copy: ${JSON.stringify(saved)}`);
   ok(bossClaimStep(bossBox({ draft: undefined }), library).kind === "refuse", "a room draft with no draft in it is refused");
 
   const reference = bossBox({ kind: "reference-draft", room: "r1", draft: undefined, reference: { points: {}, top: [], phaseNote: "", label: "gestalt" } });
@@ -134,6 +136,12 @@ const roster: Roster = {
   ok(already.kind === "already-allies" && already.note.description === "Zoë Nguyễn and D'Angelo have an active partnership.", "Plain: already partners");
   const formed = claimStep({ ...a, about: ["Ola", "Zoë Nguyễn"] }, roster, false);
   ok(formed.kind === "ally" && formed.formed.title === "Partnership formed" && formed.failed === "Couldn't save the partnership to OneDrive. Try again.", "Plain: a partnership formed, or not saved");
+  // The notes for a room draft have no article or possessive in front of the Skin's word, which on Plain is "Gestalt's suggestion".
+  const draftBox: BossLootBox = { id: "g-8", created: "2026-10-24", kind: "room-draft", room: "", title: "Drafted room", draft: { key: "", source: "gestalt", title: "Drafted room" } as Room };
+  const saved = bossClaimStep(draftBox, [{ key: "gestalt-g-8" } as Room]);
+  const open = bossClaimStep(draftBox, []);
+  const words = [saved.kind === "already-saved" ? saved.note.description : "", open.kind === "open-editor" ? open.failed : ""];
+  ok(words.every((w) => w && !/(\bthe|\ba|'s) Gestalt's/.test(w)), `Plain: the room draft notes read right: ${words.join(" | ")}`);
   runOnSkin(skinById("dungeon"));
 }
 

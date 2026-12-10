@@ -192,10 +192,10 @@ export function RoomLibrary() {
   const { boss, save } = useBossSettings();
   const changes = useBossChanges();
   const confirm = useConfirm();
-  // The room on screen, and what to call when it's saved (set only for a room opened from a Loot box). Each open gets its own `n`, so a fresh editor.
-  const [editing, setEditing] = useState<{ room: Room; saved?: () => void; n: number } | null>(null);
+  // The room on screen, and what to call when it's saved (set only for a room opened from a Loot box). Each open gets its own `openId`, so a fresh editor.
+  const [editing, setEditing] = useState<{ room: Room; onSaved?: () => void; openId: number } | null>(null);
   const opened = useRef(0);
-  const openRoom = (room: Room, saved?: () => void) => setEditing({ room, saved, n: ++opened.current });
+  const openRoom = (room: Room, onSaved?: () => void) => setEditing({ room, onSaved, openId: ++opened.current });
   const [showArchived, setShowArchived] = useState(false);
   const pack = useMemo(() => inPack(rooms, boss.role), [rooms, boss.role]);
   const visible = pack.filter((r) => !!r.archived === showArchived);
@@ -237,7 +237,7 @@ export function RoomLibrary() {
           ))}
         </p>
         <BossLoot onDraft={openRoom} />
-        {editing && <RoomEditor key={editing.n} initial={editing.room} onSaved={editing.saved} onDone={() => setEditing(null)} />}
+        {editing && <RoomEditor key={editing.openId} initial={editing.room} onSaved={editing.onSaved} onDone={() => setEditing(null)} />}
         <ul className="divide-y rounded-lg border">
           {visible.map((r) => (
             <li key={r.key} className="flex flex-wrap items-center gap-2 p-2 text-sm">

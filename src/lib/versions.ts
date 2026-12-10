@@ -54,7 +54,7 @@ const RELEASE_TEXT: Release[] = [
     items: [
       {
         title: "A room draft is claimed when you save the room",
-        text: "Before, \"Open in the editor\" marked a room draft's {lootBox} claimed at once, so pressing Cancel, opening another room or leaving the page lost the draft. Now the {lootBox} stays in the list until you save the room, and a save that fails leaves both the room and the {lootBox} as they were. If the room saves but the claim doesn't, {product} says so, and \"Open in the editor\" on the {lootBox} claims it without opening a second copy. The editor also shows whichever room you opened last, so Edit or Duplicate on a room while a draft is open now shows that room.",
+        text: "Before, \"Open in the editor\" marked a room draft claimed at once, so pressing Cancel, opening another room or leaving the page lost the draft. Now the draft stays in the list until you save the room, and a save that fails leaves both the room and the draft as they were. If the room saves but the claim doesn't, {product} says so, and \"Open in the editor\" on the draft claims it without opening a second copy. The editor also shows whichever room you opened last, so Edit or Duplicate on a room while a draft is open now shows that room.",
         to: "/encounters?tab=boss",
       },
     ],
