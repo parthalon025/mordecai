@@ -1,4 +1,5 @@
 import { format, isValid, parseISO } from "date-fns";
+import { localToday } from "@/lib/day";
 import { isNotFound, mutateFile, readFile } from "@/lib/drive";
 import { namesMatch } from "@/lib/names";
 import { parseJsonPayload } from "@/lib/roster";
@@ -170,21 +171,15 @@ export function emptyPlan(person: string): DevelopmentPlan {
   };
 }
 
-export function todayIso(): string {
-  const d = new Date();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
-}
-
 /** "Next check-in", "Check-in was due" or "Last check-in", matching the quest's state. */
 export function checkInPhrase(plan: DevelopmentPlan): string {
   if (plan.status === "done") return "Last check-in";
   return isOverdue(plan) ? "Check-in was due" : "Next check-in";
 }
 
-export function isOverdue(plan: DevelopmentPlan): boolean {
-  return plan.status !== "done" && !!plan.checkIn && plan.checkIn < todayIso();
+/** A Quest not done whose check-in day is before today (the Manager's local day). */
+export function isOverdue(plan: DevelopmentPlan, today = localToday()): boolean {
+  return plan.status !== "done" && !!plan.checkIn && plan.checkIn < today;
 }
 
 // Formats an ISO date or timestamp from the file; returns "" for anything that

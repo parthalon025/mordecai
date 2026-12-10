@@ -4,7 +4,7 @@ import { CalledUponCard } from "@/components/boss/summary";
 import { Private } from "@/components/strengths/private";
 import { ClassTag } from "@/components/strengths/easter-eggs";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { format, parseISO } from "date-fns";
+import { parseISO } from "date-fns";
 import { toast } from "sonner";
 import { Bot, CalendarDays, ChevronDown, ClipboardList, Pencil, Save, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -43,17 +43,8 @@ import { THEME_COACHING } from "@/lib/coaching";
 import { useDirectoryResolution, useSignOff } from "@/hooks/use-directory";
 import { useInsights, useNotes, useNotesChanges, usePlans, useSavePlan } from "@/hooks/use-team-data";
 import { RemoveCrawlerDialog } from "@/components/strengths/remove-crawler-dialog";
-import {
-  PLAN_STATUSES,
-  STATUS_LABEL,
-  emptyPlan,
-  formatDate,
-  isOverdue,
-  todayIso,
-  type DevelopmentPlan,
-  type PlanStatus,
-  checkInPhrase,
-} from "@/lib/development";
+import { PLAN_STATUSES, STATUS_LABEL, emptyPlan, formatDate, isOverdue, type DevelopmentPlan, type PlanStatus, checkInPhrase } from "@/lib/development";
+import { dayOf, localToday } from "@/lib/day";
 import { all34EmailHtml, personEmailHtml } from "@/lib/email";
 import { THEME_GUIDE } from "@/lib/theme-guide";
 import { useAppStore } from "@/lib/store";
@@ -247,7 +238,7 @@ function PlanForm({
     save.mutate(plan, {
       onSuccess: () => {
         // A private line in their campaign log; a failed log write doesn't undo the quest.
-        if (logLine) log.mutate({ name: person.name, date: todayIso(), text: logLine });
+        if (logLine) log.mutate({ name: person.name, date: localToday(), text: logLine });
         toast.success(fill("{Quest} log updated"), { description: fill`${person.name}'s {quest} is saved.` });
         onSaved?.();
         onDone();
@@ -355,7 +346,7 @@ function PlanForm({
                   mode="single"
                   selected={draft.checkIn ? parseISO(draft.checkIn) : undefined}
                   onSelect={(d) => {
-                    set("checkIn", d ? format(d, "yyyy-MM-dd") : "");
+                    set("checkIn", d ? dayOf(d) : "");
                     setDateOpen(false);
                   }}
                 />

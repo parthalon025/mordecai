@@ -8,7 +8,7 @@ import { useBossChanges, useBossRooms } from "@/hooks/use-boss";
 import { CLAIMS_KEY, LOOT_KEY, useClaims } from "@/hooks/use-loot";
 import { fetchLootRaw, setClaim } from "@/lib/loot";
 import { BOSS_LOOT_KINDS, parseBossLoot, type BossLootBox } from "@/lib/boss-loot";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { saveImportedRaid } from "@/lib/raid-store";
 import { treeFromLoot } from "@/lib/raid-tree";
 import type { Room } from "@/lib/boss-types";
@@ -23,13 +23,13 @@ export function BossLoot({ onDraft }: { onDraft: (r: Room) => void }) {
   const changes = useBossChanges();
   const qc = useQueryClient();
   const boxes = useMemo(
-    () => (raw.data !== undefined && roster.data ? parseBossLoot(raw.data, roster.data.people.map((p) => p.name), todayIso()) : []),
+    () => (raw.data !== undefined && roster.data ? parseBossLoot(raw.data, roster.data.people.map((p) => p.name), localToday()) : []),
     [raw.data, roster.data],
   );
   const fresh = boxes.filter((b) => !claims.data?.[b.id]);
   if (!fresh.length) return null;
   const decide = async (b: BossLootBox, status: "claimed" | "tossed") => {
-    await setClaim(b.id, { status, on: todayIso() });
+    await setClaim(b.id, { status, on: localToday() });
     void qc.invalidateQueries({ queryKey: CLAIMS_KEY });
   };
   const claim = async (b: BossLootBox) => {

@@ -14,7 +14,8 @@ import { STICKY_TITLE } from "@/lib/layout";
 import { cn } from "@/lib/utils";
 import { useScope, useScopeStage } from "@/hooks/use-guilds";
 import { DOMAIN_GAP_MOVE, DOMAIN_NEEDS, STAGES, THEME_COACHING } from "@/lib/coaching";
-import { formatDate, todayIso } from "@/lib/development";
+import { formatDate } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { noteEmailHtml } from "@/lib/email";
 import { recognitionStyle } from "@/lib/playbook";
 import { PRINCIPLES, principleShares } from "@/lib/leadership";
@@ -156,7 +157,7 @@ function HandoffView({ roster }: { roster: Roster }) {
           <p className="font-mono text-xs tracking-[0.25em] text-primary uppercase">{productName()} handoff guide</p>
           <h2 className="text-2xl font-black tracking-wide">{guild ? `How to lead ${guild.name}` : fill("How to lead this {party}")}</h2>
           <p className="text-sm text-muted-foreground">
-            Prepared {formatDate(todayIso(), "MMMM d, yyyy")}
+            Prepared {formatDate(localToday(), "MMMM d, yyyy")}
             {me.data?.displayName ? ` by ${me.data.displayName}` : ""} · {included.length}{" "}
             {word("crawler", { many: included.length !== 1, lower: true })}
             {stage ? ` · ${word(guild ? "guild" : "party", { lower: true })} stage: ${stage.label}` : ""}

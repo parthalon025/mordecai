@@ -8,18 +8,19 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Avatar } from "@/components/strengths/primitives";
 import { EmailButton } from "@/components/strengths/share-actions";
-import { useMe } from "@/hooks/use-directory";
+import { useMe, useMyProfile } from "@/hooks/use-directory";
 import { useScopeStage, useTerms } from "@/hooks/use-guilds";
 import { fill } from "@/lib/skin";
 import { useKnowledge } from "@/hooks/use-knowledge";
 import { useDuels } from "@/hooks/use-duels";
-import { localDay } from "@/lib/this-week";
+import { leadCounts, weeklyScope } from "@/lib/this-week";
 import { thriveLines } from "@/lib/knowledge";
 import { ConnectDates } from "@/components/strengths/crawler-depth";
 import { useNotes, useNotesChanges, usePlans, useRoster } from "@/hooks/use-team-data";
-import { formatDate, isOverdue, todayIso } from "@/lib/development";
+import { formatDate } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { sheetEmailHtml, type PrepSection } from "@/lib/email";
-import { lastDate, notesFor, openFollowUps } from "@/lib/manager-notes";
+import { notesFor } from "@/lib/manager-notes";
 import {
   PRINCIPLES,
   READINESS,
@@ -35,8 +36,8 @@ import {
   type LeadColumn,
   type Readiness,
 } from "@/lib/leadership";
-import { daysSince, recognitionStyle } from "@/lib/playbook";
-import { PATH_REFRESH_DAYS, circleGap, circleTally, type CircleId } from "@/lib/paths";
+import { recognitionStyle } from "@/lib/playbook";
+import { circleGap, circleTally, type CircleId } from "@/lib/paths";
 import { PRINCIPLE_DOT, partyPractices } from "@/lib/practices";
 import { partyPrinciples, type PrincipleColumn } from "@/lib/party-overview";
 import { leadershipView, type PrincipleRow } from "@/lib/crawler-sheet";
@@ -110,40 +111,17 @@ export function LeadThisWeek({ people }: { people: Person[] }) {
   const notes = useNotes();
   const duels = useDuels();
   const { stage } = useScopeStage();
-  const today = todayIso();
+  const today = localToday();
   const boss = useBossSignals();
+  const me = useMyProfile({ people, pairingHistory: [] });
 
   const mcc = useMemo(() => {
-    const ps = plans.data ?? [];
-    let overdueQuests = 0;
-    let noQuest = 0;
-    let needOneOnOne = 0;
-    let needRecognition = 0;
-    let follow = 0;
-    let needPath = 0;
-    const needPathNames: string[] = [];
-    for (const p of people) {
-      const plan = ps.find((x) => x.person === p.name && x.goal.trim() && x.status !== "done");
-      if (!plan) noQuest++;
-      else if (isOverdue(plan)) overdueQuests++;
-      const pn = notesFor(notes.data, p.name);
-      const noted = lastDate(pn.notes);
-      const met = duels.byName[p.name]?.last ? localDay(duels.byName[p.name]!.last!) : "";
-      const l1 = met > noted ? met : noted;
-      if (!l1 || daysSince(l1, today) >= 21) needOneOnOne++;
-      const lr = lastDate(pn.recognitions);
-      if (!lr || daysSince(lr, today) >= 30) needRecognition++;
-      follow += openFollowUps(pn).length;
-      if (notes.data && (!pn.path || daysSince(pn.path.date, today) >= PATH_REFRESH_DAYS)) {
-        needPath++;
-        needPathNames.push(firstName(p.name));
-      }
-    }
-    const base = teamMcc({ people, stage, overdueQuests, noQuest, needOneOnOne, needRecognition, openFollowUps: follow, needPath, needPathNames });
-    const names = new Set(people.map((p) => p.name));
-    const extra = bossMoves(boss.sessions, boss.plan, (n) => names.has(n));
+    const scope = weeklyScope(people, me);
+    const counts = leadCounts(people, plans.data ?? [], notes.data, duels.byName, today, me);
+    const base = teamMcc({ people: scope.people, stage, ...counts });
+    const extra = bossMoves(boss.sessions, boss.plan, scope.covers);
     return { model: [...base.model, ...extra.model], coach: [...base.coach, ...extra.coach], care: [...base.care, ...extra.care] };
-  }, [people, plans.data, notes.data, stage, today, duels.byName, boss.sessions, boss.plan]);
+  }, [people, me, plans.data, notes.data, stage, today, duels.byName, boss.sessions, boss.plan]);
 
   const principles = useMemo(() => partyPrinciples(people), [people]);
   const light = principles.lightest;
@@ -275,7 +253,7 @@ export function PersonLeadership({ person }: { person: Person }) {
           disabled={notes.isPending || readiness.isPending}
           onValueChange={(v) =>
             readiness.mutate(
-              { name: person.name, level: v === "unset" ? "" : (v as Readiness), date: todayIso() },
+              { name: person.name, level: v === "unset" ? "" : (v as Readiness), date: localToday() },
               { onError: () => toast.error("Couldn't save to OneDrive. Try again.") },
             )
           }

@@ -15,7 +15,7 @@ import { useDirectoryPeople, useDirectoryTeam, useMe, useMyProfile, useSignOff }
 import { useRoster, useSaveTeamSettings, useTeamSettings } from "@/hooks/use-team-data";
 import { STAGES, type TeamStage } from "@/lib/coaching";
 import { APP_VERSION } from "@/lib/versions";
-import { todayIso } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { inviteEmailHtml } from "@/lib/email";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -279,7 +279,7 @@ export function IntakeWizard() {
   function close(finished: boolean) {
     setOpen(false);
     // Finishing the walkthrough also covers this release's "What's new".
-    const patch = { introCompleted: settings.data?.introCompleted || todayIso(), seenVersion: APP_VERSION, ...(stage ? { stage } : {}) };
+    const patch = { introCompleted: settings.data?.introCompleted || localToday(), seenVersion: APP_VERSION, ...(stage ? { stage } : {}) };
     save.mutate(patch, { onError: () => toast.error("Couldn't save your setup to OneDrive.") });
     if (finished) {
       toast.success(fill("{Party} assembled"), { description: "Your strengths playbook is ready." });

@@ -188,7 +188,8 @@ await step("Deeper and personal: flex, synergies, thrive, notes, calendar, log, 
   const wk = app.locator("section", { has: app.getByRole("heading", { name: "This week", exact: true }) });
   await wk.getByText("Duel with Priya tomorrow").waitFor({ timeout: 20000 });
   const wt = await wk.innerText();
-  check(/Add notes from your duel with Marcus/.test(wt) && !/Log a duel \(1:1\) with Marcus/.test(wt), "after a calendar duel: add notes, not a nag");
+  // Marcus has three things, folded into one row with a brief list
+  check(/3 things for Marcus\nRecognize · Add duel \(1:1\) notes · Set a quest/.test(wt), "after a calendar duel: add notes, not a nag");
   check(/Connect in 20 days: prep \d crawlers?/.test(wt), "Connect season item in This week");
   check(!/Elena 1:1|Party battle/.test(wt), "group battles and cancelled 1:1s aren't duels");
   const season = app.locator("#connect-season");

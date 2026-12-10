@@ -11,7 +11,8 @@ import { useBossChanges, useBossSessions, useBossSettings, useGroupContext } fro
 import { loadRisk, matchup, type Candidate } from "@/lib/boss-engine";
 import { revealFor } from "@/lib/boss-session";
 import { newId } from "@/lib/boss-store";
-import { todayIso, formatDate } from "@/lib/development";
+import { formatDate } from "@/lib/development";
+import { localToday } from "@/lib/day";
 import { personHref, firstName } from "@/lib/roster";
 import { notesFor } from "@/lib/manager-notes";
 import { PATH_REFRESH_DAYS } from "@/lib/paths";
@@ -52,7 +53,7 @@ function OutcomeLog({ s, onSave }: { s: Session; onSave: (s: Session) => void })
   const [notes, setNotes] = useState<Record<string, string>>({});
   if (!s.decisions.length) return null;
   const log = (d: Decision, result: Outcome["result"]) => {
-    const o: Outcome = { id: `${s.id}:${newId("o")}`, name: d.name, role: d.role, result, date: todayIso(), note: notes[d.name + d.role]?.slice(0, 300) };
+    const o: Outcome = { id: `${s.id}:${newId("o")}`, name: d.name, role: d.role, result, date: localToday(), note: notes[d.name + d.role]?.slice(0, 300) };
     const next = { ...s, outcomes: [...s.outcomes, o] };
     onSave(next);
   };
@@ -141,13 +142,13 @@ function MatchupView({ s, all }: { s: Session; all: Session[] }) {
         },
         readinessOf: (n) => notesFor(notes.data, n).readiness?.level ?? "",
         pathRefreshDays: PATH_REFRESH_DAYS,
-        today: todayIso(),
+        today: localToday(),
       }),
     [s, rv, people, group.nameOf, all, lead, pressed, th, notes.data],
   );
   const risk = loadRisk(all, th);
   const decide = (d: Omit<Decision, "date">) => {
-    const decisions = [...s.decisions.filter((x) => !(x.name === d.name && x.role === d.role) && !(d.role === "lead" && x.role === "lead")), { ...d, date: todayIso() }];
+    const decisions = [...s.decisions.filter((x) => !(x.name === d.name && x.role === d.role) && !(d.role === "lead" && x.role === "lead")), { ...d, date: localToday() }];
     changes.session.mutate({ ...s, decisions });
   };
   const undo = (d: Decision) => changes.session.mutate({ ...s, decisions: s.decisions.filter((x) => x !== d) });
