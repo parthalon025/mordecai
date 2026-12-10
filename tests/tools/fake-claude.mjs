@@ -3,10 +3,17 @@
 // answers with the nth entry of $FAKE_CLAUDE_DIR/responses.json (the last one repeats):
 //   { stdout, stderr, code }  prints stdout (an object is printed as JSON), stderr, exits with code (default 0)
 //   { hang: true }            never answers, so the caller's timeout has to kill it
+// `auth status --json` (how the script learns whose account it runs as) is answered from $FAKE_CLAUDE_DIR/auth.json
+// (default: signed in with no email) and is not recorded as a call.
 import fs from "node:fs";
 import path from "node:path";
 
 const dir = process.env.FAKE_CLAUDE_DIR;
+if (process.argv[2] === "auth") {
+  const file = path.join(dir, "auth.json");
+  process.stdout.write(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : JSON.stringify({ loggedIn: true }));
+  process.exit(0);
+}
 const stdin = await new Promise((resolve) => {
   const parts = [];
   process.stdin.on("data", (d) => parts.push(d));

@@ -75,8 +75,12 @@ sign-in: no API key, no model to load. GitHub's runners can't reach it, and a se
 repository would run a fork's code on that PC, so the owner runs the review by hand. It only reads the pull
 request as text, and the diff is treated as untrusted: the CLI runs with no tools (no shell, no file access, no web,
 no MCP servers, no skills or agents), without the owner's settings, hooks, plugins, memory or CLAUDE.md files, in an
-empty temporary folder, with its own system prompt. The pull request text and diff are sent to Anthropic's API, which
-is no more than a public repository already shows.
+empty temporary folder, with its own system prompt, and with only the environment variables it needs to start and find
+the sign-in (not the owner's other tokens; `ANTHROPIC_API_KEY` is left out so the sign-in is what is used). What the
+CLI knows about the signed-in account (its email address and organization) is kept out of the public comment: the
+script removes it from the model's text, and a review whose text spells the address in any form is an `error` and is
+not posted. The pull request text and diff are sent to Anthropic's API, which is no more than a public repository
+already shows.
 
 ```bash
 node scripts/review-pr.mjs 123             # review pull request 123 and post the result
@@ -90,8 +94,9 @@ comment (re-running edits that comment). The status means:
 - `success`: no blocking findings. Nits can remain.
 - `failure`: at least one blocking finding, each with a line quoted from the diff. Fix it and push, then re-run.
 - `error`: the review didn't run. The message in the status and the comment says why: the Claude Code CLI isn't
-  installed or isn't signed in (run `claude` once and use `/login`), Claude's usage limit was reached (try later),
-  the CLI didn't answer in time, its answer was unusable, gh failed, the pull request changed while it was read, an
+  installed or isn't signed in (run `claude` once and use `/login`), Claude's usage limit was reached (try later) or
+  its API is overloaded (try again shortly), the CLI didn't answer in time, its answer repeated private account
+  details, its answer was unusable, gh failed, the pull request changed while it was read, an
   empty diff, or a pull request that only changes lockfiles, which the model doesn't read. This is never a pass: a human
   reviews it and says so on the pull request.
 
@@ -120,7 +125,9 @@ pull request text, and splits the diff into as many requests as that takes. If L
 context, the review is an `error`.
 
 Settings are environment variables, listed at the top of `scripts/review-pr.mjs` (`REVIEW_CLAUDE_MODEL`,
-`REVIEW_EFFORT`, `REVIEW_CLAUDE_BIN` for Sonnet; `REVIEW_LLM_URL`, `REVIEW_MODEL`, `REVIEW_MIN_FREE_GB` for LM Studio).
+`REVIEW_EFFORT`, `REVIEW_CLAUDE_BIN` for Sonnet: the native `claude` program (`claude.exe` on Windows), not an npm
+`.cmd` shim, which cannot be started; `REVIEW_PASS_ENV` names extra environment variables to hand the CLI, such as
+`ANTHROPIC_API_KEY` to bill the API instead of the sign-in; `REVIEW_LLM_URL`, `REVIEW_MODEL`, `REVIEW_MIN_FREE_GB` for LM Studio).
 
 ## Agent skills
 
