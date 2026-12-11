@@ -1633,6 +1633,30 @@ export function readProxy({ env = process.env, exec = execText, platform = proce
   }
 }
 
+/**
+ * curl's connection exit codes (#377): 5 (the proxy's name didn't resolve), 6 (the host's didn't), 7 (no connection), 28 (timed out)
+ * and 56 (the connection broke). The one rule for a curl call that couldn't connect: the Windows getter (Get-Mordecai.cmd), which
+ * runs before Node.js exists, holds a copy of it, and the installer lint holds the copy equal to this.
+ */
+export const CURL_NETWORK_CODES = Object.freeze(["5", "6", "7", "28", "56"]);
+
+/**
+ * The Windows getter's words on a network that needs a proxy (#377, #380): its retry line and its three stops, each "Setup stopped:
+ * couldn't download Mordecai." then the lines below. Get-Mordecai.cmd runs before Node.js exists, so it echoes its own copy, which
+ * the installer lint holds to these (<N>: curl's exit code, %STOP_CODE% in the getter). The proxy add-on after the certificate retry
+ * line is PROXY_ADD_ON. Plain ASCII.
+ */
+export const GETTER_PROXY_WORDS = Object.freeze({
+  retry: "Windows couldn't connect to GitHub directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it.",
+  stopped: "Setup stopped: couldn't download Mordecai.",
+  proxy: "This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.",
+  afterRetry: "Show them the curl line above.",
+  code: "Tell them curl ended with code <N>.",
+  script: "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your Windows account.",
+  connection: "Check your internet connection and try again.",
+  connectionIt: "If websites open in your browser but this still stops, a company proxy or filter may be in the way. This is for your IT admin: tell them curl ended with code <N>.",
+});
+
 /** The reader's answer on one line, as the print command shows it: "none", "script", or "proxy <address>[ <list,to,leave,out>]". */
 export const proxyLine = (reading) => [reading.kind, reading.address, reading.leaveOut.join(",")].filter(Boolean).join(" ");
 

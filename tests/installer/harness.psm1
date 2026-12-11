@@ -422,13 +422,54 @@ function Get-ProxyGuardRisk($Environment, [string]$ProxyAddress) {
 }
 
 # Why a getter phase ($Entry: get-mordecai, update-icon or app-getter) must not run, or $null: without MORDECAI_ARCHIVE the getter
-# downloads with curl, which only the stand-in host's proxy may answer (Get-ProxyGuardRisk). Every other entry, and a getter with an
-# archive, is never refused here. A pure check the self-test proves; run.ps1 calls it before a run.
-function Get-GetterArchiveRisk([string]$Entry, $Environment, [string]$ProxyAddress) {
+# downloads with curl, which only the stand-in host's proxy may answer (Get-ProxyGuardRisk), or (#380) only the closed port the phase
+# holds ($HeldAddress, Get-HeldPortGuardRisk). Every other entry, and a getter with an archive, is never refused here. A pure check
+# the self-test proves; run.ps1 calls it before a run.
+function Get-GetterArchiveRisk([string]$Entry, $Environment, [string]$ProxyAddress, [string]$HeldAddress = '', [string]$CurlSettings = '') {
   if ($Entry -notin 'get-mordecai', 'update-icon', 'app-getter') { return $null }
   if ($Environment -and $Environment.ContainsKey('MORDECAI_ARCHIVE') -and "$($Environment['MORDECAI_ARCHIVE'])") { return $null }
   $risk = Get-ProxyGuardRisk $Environment $ProxyAddress
+  if ($risk -and $HeldAddress) {
+    $held = Get-HeldPortGuardRisk $Environment $HeldAddress $CurlSettings
+    if (-not $held) { return $null }
+    $risk = "$risk; nor is its first try held at the closed port: $held"
+  }
   if ($risk) { return "the getter runs with no MORDECAI_ARCHIVE, so it downloads for real: $risk" }
+  return $null
+}
+
+# Why a getter's first try could reach past the closed port the phase holds ($HeldAddress, http://127.0.0.1:<port>), or $null (#380).
+# NO_PROXY, ALL_PROXY, CURL_HOME and XDG_CONFIG_HOME (any case) are absent, so nothing sends curl elsewhere or to other curl settings.
+# Then either the run's HTTPS_PROXY is the held port (a user name and password allowed: the canary scenario's) and the sandbox's curl
+# settings file is absent ($CurlSettings ''), or the run has no HTTPS_PROXY and that file says only proxy = "<held port>" (curl reads
+# it from the sandbox's home; run.ps1 also proves curl reads it before the run, Test-CurlSettingsRead). A pure check the self-test proves.
+function Get-HeldPortGuardRisk($Environment, [string]$HeldAddress, [string]$CurlSettings = '') {
+  if ($HeldAddress -notmatch '^http://127\.0\.0\.1:(\d+)$') { return "the held port's address '$HeldAddress' isn't http://127.0.0.1:<port>" }
+  $port = $Matches[1]
+  $has = { param($k) $Environment -and $Environment.ContainsKey($k) -and "$($Environment[$k])" -ne '' }
+  foreach ($k in 'NO_PROXY', 'no_proxy', 'ALL_PROXY', 'all_proxy', 'CURL_HOME', 'XDG_CONFIG_HOME') { if (& $has $k) { return "$k is set ($($Environment[$k]))" } }
+  $own = @('HTTPS_PROXY', 'https_proxy' | Where-Object { & $has $_ } | ForEach-Object { "$($Environment[$_])" })
+  if ($own.Count) {
+    foreach ($v in $own) { if ($v -notmatch "^http://([^@/]*@)?127\.0\.0\.1:$port/?$") { return "HTTPS_PROXY is '$v', not the held port $HeldAddress" } }
+    if ($CurlSettings) { return 'the sandbox has curl settings as well as HTTPS_PROXY' }
+    return $null
+  }
+  if ("$CurlSettings".Trim() -ne "proxy = `"$HeldAddress`"") { return "the run has no HTTPS_PROXY and the sandbox's curl settings aren't proxy = `"$HeldAddress`"" }
+  return $null
+}
+
+# Proves the curl the getter runs reads the sandbox's curl settings before a getter's first try relies on them (#380): curl, with the
+# run's environment, asks for $Url (the stand-in host, on 127.0.0.1) and must end with exit code 7, its proxy the closed held port.
+# Any other answer (curl reached the stand-in itself, so it never read the file) refuses the run. Only loopback is ever asked.
+function Test-CurlSettingsRead($Environment, [string]$Url) {
+  if ($Url -notmatch '^http://127\.0\.0\.1:\d+/?$') { return "the probe address '$Url' isn't on 127.0.0.1" }
+  $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\curl.exe'), "-s -o nul -m 10 $($Url.TrimEnd('/'))/curl-settings-probe")
+  $psi.UseShellExecute = $false
+  $psi.Environment.Clear()
+  foreach ($k in $Environment.Keys) { $psi.Environment[$k] = "$($Environment[$k])" }
+  $p = [Diagnostics.Process]::Start($psi)
+  if (-not $p.WaitForExit(20000)) { try { $p.Kill() } catch {}; return "the curl settings probe didn't finish" }
+  if ($p.ExitCode -ne 7) { return "curl didn't read the sandbox's curl settings (the probe ended with exit code $($p.ExitCode), not 7)" }
   return $null
 }
 
@@ -457,7 +498,8 @@ function Get-LoopbackProxyRisk($Environment, [string]$SettingsText) {
   foreach ($k in 'HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy') {
     if (-not (& $has $k)) { continue }
     $v = "$($Environment[$k])"
-    if ($v -notmatch '^http://127\.0\.0\.1:\d+/?$') { return "$k is '$v', not a 127.0.0.1 address" }
+    # A user name and password are allowed before the host (#380's canary), never another host.
+    if ($v -notmatch '^http://([^@/]*@)?127\.0\.0\.1:\d+/?$') { return "$k is '$v', not a 127.0.0.1 address" }
   }
   return $null
 }
@@ -946,6 +988,15 @@ function Test-SetupFolder($Sandbox, [string[]]$Has = @(), [string[]]$Lacks = @()
   foreach ($n in @($Has | Where-Object { $_ })) { if (-not (Test-Path -LiteralPath (Join-Path $Sandbox.Setup $n))) { $f += "the setup folder has no '$n'" } }
   foreach ($n in @($Lacks | Where-Object { $_ })) { if (Test-Path -LiteralPath (Join-Path $Sandbox.Setup $n)) { $f += "the setup folder still has '$n'" } }
   return $f
+}
+
+# ShareLater: the setup folder's 'share-later' setting after a phase, read as setup reads it: first line, trimmed, any letter case.
+# 'yes' (setup asks the sharing question at the next update) or 'absent' (no file). Returns the failures.
+function Test-ShareLater($Sandbox, [ValidateSet('yes', 'absent')][string]$Want) {
+  $p = Join-Path $Sandbox.Setup 'share-later'
+  $got = if (-not (Test-Path -LiteralPath $p)) { 'absent' } else { $first = @(([IO.File]::ReadAllText($p)) -split '\r?\n')[0]; if ($first.Trim().ToLower() -eq 'yes') { 'yes' } else { "'$($first.Trim())'" } }
+  if ($got -ne $Want) { return @("the setup folder's 'share-later' reads $got, not $Want") }
+  return @()
 }
 
 # NoLocalPath: what the person was shown (the black window and the dialogs) holds no part of the sandbox's local app-data path.
