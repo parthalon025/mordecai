@@ -17,9 +17,9 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-  GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
+  DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  platformProblem, prepareBefore, prepareGcm, privateTextProblems, readFootprint,
+  downloadMarkProblems, platformProblem, prepareBefore, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
 } from "./mac-harness.mjs";
@@ -51,6 +51,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     if (ph.gcm !== undefined && !GCM_MODES.includes(ph.gcm)) throw new Error(`Unknown gcm mode '${ph.gcm}' (${GCM_MODES.join(", ")}).`);
     const unknownKeys = unknownPhaseKeys(ph);
     if (unknownKeys.length) throw new Error(`Unknown phase key '${unknownKeys[0]}' (see the header of tests/installer/mac-scenarios.mjs).`);
+    const unknownCopy = (ph.noDownloadMark ?? []).find((c) => !DOWNLOAD_MARK_COPIES.includes(c));
+    if (unknownCopy !== undefined) throw new Error(`Unknown copy '${unknownCopy}' in noDownloadMark (${DOWNLOAD_MARK_COPIES.join(", ")}).`);
     if (ph.git !== undefined && !(ph.git in PATH_GIT_MODES)) throw new Error(`Unknown stand-in Git '${ph.git}' (${Object.keys(PATH_GIT_MODES).join(", ")}).`);
   }
   const started = Date.now();
@@ -198,6 +200,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         const tracks = ph.upstream ? trackedRemote(appDir) : null;
         failures = [
           ...failures,
+          // noDownloadMark: the Uninstall Mordecai icon's copies that must carry no download mark (first, so it is the symptom a Manager meets).
+          ...(ph.noDownloadMark ? downloadMarkProblems({ sandbox, copies: ph.noDownloadMark }) : []),
           ...(ph.saw ?? []).filter((re) => !new RegExp(re).test(shown)).map((re) => `the Manager was never shown: ${re}`),
           ...(ph.notSaw ?? []).filter((re) => new RegExp(re).test(shown)).map((re) => `the Manager was shown: ${new RegExp(re).exec(shown)[0].trim()}`),
           // sawInWindow: what the Terminal itself must show (not a dialog), in the order a regex with [\s\S]* names.
