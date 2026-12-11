@@ -2795,6 +2795,39 @@ function lint() {
   const red = (text) => `\x1b[31m${text}\x1b[39m\n`;
   const yellow = (text) => `\x1b[33m${text}\x1b[39m\n`;
   const SESSION = red("Session ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b");
+  // The "Microsoft said:" line keeps the reason of a multi-line print and hides private details (#284): the print's non-blank lines joined
+  // in order with single spaces, stack frames dropped, hidePrivate's and the Git cleaner's rules applied, then cut at 300 (an AADSTS code the
+  // cut would drop or split kept whole). The first is the tool's real two-print shape for "no developer environment" (made-up words).
+  const NO_ENVIRONMENT =
+    red("Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): Routing is off (fake).\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.") +
+    red("Command failed: app init.") + SESSION;
+  const NO_ENVIRONMENT_SAID =
+    "Failed to resolve a developer environment. Could not provision a Developer environment for your tenant (status 403): Routing is off (fake). To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.";
+  const LONG_SERVICE_MESSAGE = "The service said no, and it said so at some length so that the line is long (fake). ".repeat(2).slice(0, 150);
+  const LONG_PRINT = red(`Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): ${LONG_SERVICE_MESSAGE}\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.`) + SESSION;
+  const AADSTS_LATE = `${"A long first part of Microsoft's sentence. ".repeat(7).trim()} Details follow here: AADSTS50076 asks for more. ${"More words follow it. ".repeat(4).trim()}`;
+  const MULTI_LINE_TESTS = [
+    // the tool's real shape: the whole first print, the second print and the session line left out
+    [NO_ENVIRONMENT, NO_ENVIRONMENT_SAID],
+    // the same with a 150-character service message: at most 300, the first words first
+    [LONG_PRINT, `${`Failed to resolve a developer environment. Could not provision a Developer environment for your tenant (status 403): ${LONG_SERVICE_MESSAGE} To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.`.slice(0, 297)}...`],
+    // a stack frame in a print is dropped, a sentence that begins "at least" is kept
+    [red("Couldn't run the step (fake).\n    at Object.run (C:\\fake\\cli.js:10:5)\n    at C:\\fake\\cli.js:11:7\nat least one connector was refused (fake).") + SESSION, "Couldn't run the step (fake). at least one connector was refused (fake)."],
+    // one line holding an email and a web address
+    [red("Couldn't sign megan@contoso.example in at https://login.fake-ms.invalid/authorize (fake).") + SESSION, "Couldn't sign <email> in at <address> (fake)."],
+    // one AADSTS sentence with a made-up address and quoted account, provider and organization names: the names hidden, the code kept
+    [red("AADSTS50020: User account 'megan@contoso.example' from identity provider 'https://sts.fake-ms.invalid/abc' does not exist in tenant 'Contoso' and cannot access the application 'Mordecai' (fake).") + SESSION,
+      "AADSTS50020: User account '<name>' from identity provider '<name>' does not exist in tenant '<name>' and cannot access the application '<name>' (fake)."],
+    // an apostrophe inside a word is no quote: only the quoted name is hidden
+    [red("AADSTS700016: Microsoft's sign-in can't find the application 'Mordecai' in the directory (fake).") + SESSION, "AADSTS700016: Microsoft's sign-in can't find the application '<name>' in the directory (fake)."],
+    // an AADSTS code after character 300 of a 400-character print is kept whole
+    [red(AADSTS_LATE) + SESSION, `${AADSTS_LATE.slice(0, 300 - "... AADSTS50076".length).trimEnd()}... AADSTS50076`],
+    // a made-up two-line Copilot Studio refusal (the closing message Ask Gestalt off shows)
+    [red("The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention (DLP) policy (fake).\n  Ask your admin to allow it (fake).") + SESSION,
+      "The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention (DLP) policy (fake). Ask your admin to allow it (fake)."],
+    // no red print: the one line setup picks, cleaned
+    ["Error: Cannot reach https://api.fake-ms.invalid/apps as megan@contoso.example (fake).\n", "Error: Cannot reach <address> as <email> (fake)."],
+  ];
   const ERROR_LINE_TESTS = [
     // a warning before the message
     [yellow("A newer version of the CLI is available (fake).") + red("Couldn't reach the environment (fake).") + SESSION, "Couldn't reach the environment (fake)."],
@@ -2825,6 +2858,7 @@ function lint() {
     // colour codes, control characters and a spinner's carriage returns out; at most 300 characters on one line
     [red("\x1b[1mBold\x1b[22m and \x07plain (fake)."), "Bold and plain (fake)."],
     [red("x".repeat(400)), `${"x".repeat(297)}...`],
+    ...MULTI_LINE_TESTS,
   ];
   for (const [text, want] of ERROR_LINE_TESTS) {
     const got = errorLine(text);
@@ -5538,7 +5572,7 @@ function lint() {
   }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
   // The sharing words and the link test (spec #295): the Module's fixtures, in tests/lint/installer-sharing.mjs.
-  failures.push(...sharingFailures());
+  failures.push(...sharingFailures({ codeLines, readGuide, files, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // What npm reported and what each stop says about it (spec #329, ticket #331): the Module's fixtures, in tests/lint/installer-npm.mjs.
   failures.push(...npmFailures());
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----

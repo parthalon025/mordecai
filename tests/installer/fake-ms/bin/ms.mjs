@@ -53,6 +53,10 @@
 //                       runs with NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY, as Node.js 24 then goes through the proxy (#381);
 //                       offline-init-always fails "app init" whatever the call carries, with the same sentence naming a made-up proxy
 //                       address and a made-up user:secret@, so a stop that shows it uncleaned goes red.
+//                       init-no-environment fails "app init" as the tool does when it can't give the Manager a developer environment (#284),
+//                       only when no --environment-id is passed (with one, "app init" registers as usual): a first red print of three parts
+//                       (the message, the service's reason on an indented line, the retry sentence), a second red print, and the session line.
+//                       The kind follows the call, hyphenated; a colon marks a target only.
 //                       init-remote-proxy (#377, #382) is not a failure: "app init" links the copy to an https:// address on a .invalid
 //                       host (https://git.fake-ms.invalid/<app id>.git) instead of the stand-in Git host, so the upload goes to the run's
 //                       proxy, the only way it can get anywhere: through a closed port the harness holds it reaches nothing, and
@@ -152,6 +156,14 @@ function fail(message, details = "", exit = 1) {
   red(`Session ID: ${crypto.randomUUID()}`);
   finish(exit);
 }
+
+// What "app init" prints with no environment ID when the service gives the Manager no developer environment (#284): the tool's own
+// wrapper text (the message, the reason after the status on an indented line, the retry sentence), then its top-level print. The service's
+// words and the status are made up.
+const NO_ENVIRONMENT = [
+  "Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): Routing is off (fake, FAKE_MS_FAIL=init-no-environment).\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.",
+  "Command failed: app init.",
+];
 
 // CI=true makes the real 1.1.0 sign in as a service principal, and without its three credentials every call but --version
 // fails with this sentence, exit 4 (checked on 2026-12-10 with an empty profile). See CI in the environment list above.
@@ -469,6 +481,11 @@ if (verb === "app init") {
   }
   networkFails("init");
   needToken();
+  if (fails.has("init-no-environment") && typeof flags["environment-id"] !== "string") {
+    for (const print of NO_ENVIRONMENT) red(print);
+    red(`Session ID: ${crypto.randomUUID()}`);
+    finish(1);
+  }
   if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
   if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
   const appId = crypto.randomUUID();

@@ -670,9 +670,9 @@ const COLOUR = new RegExp(`${ESC}\\[([0-9;]*)m`, "g");
 /** Text without colour codes or other terminal sequences, its lines as they were. */
 export const withoutColour = (text) => String(text ?? "").replace(SEQUENCE, "");
 
-// Terminal sequences and control characters out; one line of single spaces, at most 300 characters (or max).
-function plainLine(text, max = ERROR_LINE_MAX) {
-  const line = [...withoutColour(text)]
+// Terminal sequences and control characters out; one line of single spaces.
+const tidyLine = (text) =>
+  [...withoutColour(text)]
     .map((ch) => {
       const code = ch.codePointAt(0);
       return code < 32 || (code >= 127 && code < 160) ? " " : ch;
@@ -680,16 +680,24 @@ function plainLine(text, max = ERROR_LINE_MAX) {
     .join("")
     .replace(/\s+/g, " ")
     .trim();
+
+// The line tidied, at most 300 characters (or max).
+function plainLine(text, max = ERROR_LINE_MAX) {
+  const line = tidyLine(text);
   return line.length > max ? `${line.slice(0, max - 3)}...` : line;
 }
 
 // cmd.exe's own refusal when it can't find the tool to run: Windows' words, not the tool's, so never "Microsoft said".
 const CMD_REFUSAL = /is not recognized as an internal or external command|^operable program or batch file\.?$|^The system cannot find the (?:path|file) specified\.?$/i;
 
+// A line of a Node.js stack trace: "at <name> (<file>:<line>:<column>)" or "at <file>:<line>:<column>" (a sentence that begins "at least" is not one).
+const STACK_FRAME = /^at\s+(?!least\b)(?:.+\s\(.+:\d+:\d+\)|\S.*:\d+:\d+)$/;
+
+// The text's non-blank lines, tidied and not cut: a stop cuts the one line it quotes, once cleaned.
 const linesOf = (text) =>
   String(text)
     .split(/\r\n|\r|\n/)
-    .map((line) => plainLine(line))
+    .map(tidyLine)
     .filter(Boolean);
 
 /**
@@ -726,9 +734,10 @@ function colouredPrints(text) {
   return prints;
 }
 
-// errorLine's first rule: the message of the last run of red prints ("" when that run holds only session lines), or null when the
-// text has no red print at all.
-function redMessage(all) {
+// errorLine's first rule: the reason of the last run of red prints, whole (not yet cleaned or cut): the first print that isn't a session
+// line, with the next print added when it starts "Details:", their non-blank lines joined in order with single spaces and stack frames
+// dropped. "" when that run holds only session lines, or null when the text has no red print at all.
+function redReason(all) {
   const runs = [];
   let run = null;
   for (const p of colouredPrints(all)) {
@@ -738,34 +747,57 @@ function redMessage(all) {
     } else if (p.text.trim()) run = null;
   }
   if (!runs.length) return null;
-  const prints = runs[runs.length - 1].map(linesOf).filter((lines) => lines.length);
+  const prints = runs[runs.length - 1].map((text) => linesOf(text).filter((line) => !STACK_FRAME.test(line))).filter((lines) => lines.length);
   const at = prints.findIndex((lines) => !SESSION_LINE.test(lines[0]));
   if (at < 0) return "";
   const details = prints[at + 1];
-  const said = details && /^Details:/i.test(details[0]) ? `${prints[at][0]} ${details.join(" ")}` : prints[at][0];
-  return plainLine(said);
+  const said = details && /^Details:/i.test(details[0]) ? [...prints[at], ...details] : prints[at];
+  return said.filter((line) => !SESSION_LINE.test(line)).join(" ");
+}
+
+// A line cut at max characters ("..." at its end). An AADSTS code the cut would drop or split stays whole: the text is cut shorter, then
+// "... " and the code, so the IT admin can look it up.
+function cutLine(line, max = ERROR_LINE_MAX) {
+  if (line.length <= max) return line;
+  const code = /AADSTS\d+/.exec(line);
+  if (code && code.index + code[0].length > max - 3) {
+    const tail = `... ${code[0]}`;
+    return `${line.slice(0, max - tail.length).trimEnd()}${tail}`;
+  }
+  return `${line.slice(0, max - 3)}...`;
+}
+
+// Private details out of a line a stop quotes after "Microsoft said:" or "Git said:": trace and correlation ids dropped; in a sentence
+// with a Microsoft error code every value in single quotes (account, identity provider, organization, application; not an apostrophe
+// inside a word) hidden; then every web address, and what hidePrivate hides. The Microsoft error code and its wording stay.
+function cleanSaid(line) {
+  let text = line.replace(/\s*\b(?:Trace|Correlation) ID: \S+/g, "");
+  if (MICROSOFT_CODE.test(text)) text = text.replace(/(?<!\w)'[^']*'(?!\w)/g, "'<name>'");
+  return hidePrivate(text.replace(/\b(?:https?|ssh|git):\/\/[^\s'"<>\])]+/gi, "<address>"));
 }
 
 /**
  * The one line a stop adds after "Microsoft said:", out of what Microsoft's setup tool printed on its error stream (the
  * installers run it with FORCE_COLOR=1, so its errors stay red when the stream is a file or a pipe). "" when it said
  * nothing a person can use.
- *  - The message is the first line of the first red print in the last run of red prints (prints with only blank text
- *    between them). When the next red print starts with "Details:", its text is added. Tails and session lines (Session
- *    ID, Operation ID) are never the message: a run of only session lines gives no line.
+ *  - The reason is the last run of red prints' first print that isn't a session line (prints with only blank text between
+ *    them are one run), its non-blank lines joined in order with single spaces and its stack frames dropped. When the next red
+ *    print starts with "Details:", its lines are added. Tails and session lines (Session ID, Operation ID) are never the reason:
+ *    a run of only session lines gives no line.
  *  - With no red: the first line that starts with "error:" or names an error ("TypeError: ..."), else the last line that
  *    isn't blank or a session line. cmd.exe's "... is not recognized as an internal or external command, operable program
  *    or batch file." or "The system cannot find the path specified." (the tool isn't there to start) is Windows' own text and gives no line.
- *  - A line for a service the tool couldn't reach (toolCause "unreachable") goes through hidePrivate, so it names no proxy address,
- *    user name or password (#381).
+ *  - Private details are hidden on every line (cleanSaid: ids, quoted names beside a Microsoft error code, web addresses, email
+ *    addresses, user-folder paths), then the line is cut at 300 characters, keeping an AADSTS code whole (cutLine). A line for a
+ *    service the tool couldn't reach (toolCause "unreachable") goes through hidePrivate alone, so it names no proxy address,
+ *    user name or password and keeps the service's address, which is what IT looks up (#381).
  */
 export function errorLine(text) {
   const all = String(text ?? "");
-  const red = redMessage(all);
+  const red = redReason(all);
   const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
-  const line = red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
-  // The tool's line for a service it couldn't reach can name a proxy's address and a user name: cleaned before any stop shows it (#381).
-  return toolCause(line) === "unreachable" ? hidePrivate(line) : line;
+  const reason = red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
+  return cutLine(toolCause(reason) === "unreachable" ? hidePrivate(reason) : cleanSaid(reason));
 }
 
 /**
@@ -852,17 +884,9 @@ export function hidePrivate(line) {
     );
 }
 
-// Private details out of one line of what Git said: trace and correlation ids dropped; in a Microsoft error sentence every
-// value in single quotes (account, identity provider, organization, application) hidden; then every web address, and what
-// hidePrivate hides. The Microsoft error code and its wording stay.
+// Private details out of one line of what Git said: cleanSaid, and the address Git couldn't resolve or connect to.
 function cleanGitLine(line) {
-  let text = line.replace(/\s*\b(?:Trace|Correlation) ID: \S+/g, "");
-  if (MICROSOFT_CODE.test(text)) text = text.replace(/'[^']*'/g, "'<name>'");
-  text = hidePrivate(text.replace(/\b(?:https?|ssh|git):\/\/[^\s'"<>\])]+/gi, "<address>")).replace(
-    /(Could not resolve (?:host|proxy):|Failed to connect to) (?!<)\S+/gi,
-    "$1 <address>",
-  );
-  return plainLine(text);
+  return plainLine(cleanSaid(line).replace(/(Could not resolve (?:host|proxy):|Failed to connect to) (?!<)\S+/gi, "$1 <address>"));
 }
 
 /**
@@ -1108,7 +1132,7 @@ const GCM_SAID = [
  * (errorLine) still follows the stop.
  */
 export function gcmSaid(text, platform) {
-  const message = redMessage(String(text ?? ""));
+  const message = redReason(String(text ?? ""));
   const hit = message ? GCM_SAID.find(([sentence]) => sentence.test(message)) : undefined;
   return hit ? gcmStop(platform, hit[1]) : "";
 }
@@ -1136,7 +1160,7 @@ export function setupFolderShown(env = process.env) {
  */
 export function blockedToolStop(text, folderShown) {
   const all = String(text ?? "");
-  if (redMessage(all) !== null) return "";
+  if (redReason(all) !== null) return "";
   const line = linesOf(all).find((one) => WINDOWS_BLOCKED.test(one));
   if (!line) return "";
   return `Microsoft's setup tool didn't start: Windows blocked it. Your organization's rules don't let programs run from the setup folder (${folderShown}). This is for your IT admin: ask them to allow the places listed in INSTALL.md under "${IT_ADMIN_HEAD}".\n\nWindows said: ${line}`;

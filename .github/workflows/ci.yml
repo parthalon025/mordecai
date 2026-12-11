@@ -574,11 +574,12 @@ jobs:
           }
           run_one fault-signin 0
           run_one fault-register 0
+          run_one fault-register-no-environment 0
           exit $status
 
       # Who can open the link, and the sharing question an update asks only when sharing is open (spec #295, #301): the Mac twins of the Windows
       # sharing scenarios, with the Mac harness's per-phase dialog answers, its share-later setting check and its clipboard check. A step of its
-      # own, so a red here never hides the others. share-later was recorded red (exit 1) on the Mac installer before it said any of it, and is green (exit 0) since #301.
+      # own, so a red here never hides the others. Every one is green (exit 0): share-later since #301, the refused-share scenarios since #302, which recorded them red (exit 1) first.
       - name: The sharing scenarios (#301)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -596,11 +597,12 @@ jobs:
               status=1
             fi
           }
-          run_one share-people-fail 1
-          run_one share-link-fail 1
-          run_one share-link-url-fail 1
-          run_one share-link-no-url 1
-          run_one share-link-and-people-fail 1
+          run_one share-link 0
+          run_one share-people-fail 0
+          run_one share-link-fail 0
+          run_one share-link-url-fail 0
+          run_one share-link-no-url 0
+          run_one share-link-and-people-fail 0
           run_one share-later 0
           exit $status
 
@@ -634,6 +636,7 @@ jobs:
           run_one proxy-tool-env-credential 0
           run_one proxy-init-fails 0
           run_one update-icon-proxy 0
+          run_one node-update-icon-proxy 0
           run_one update-icon-proxy-script 0
           run_one update-icon-proxy-none 0
           run_one update-icon-old-folder 0
