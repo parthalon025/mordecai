@@ -36,11 +36,15 @@
 //     without the trust option, a retry that dropped the Manager's own NODE_OPTIONS, a trusting call where none may trust, and a run
 //     that wrote the sandbox home's .npmrc, .gitconfig or a shell profile are each red; and no run gets the runner's NODE_OPTIONS,
 //     NODE_USE_SYSTEM_CA, NODE_EXTRA_CA_CERTS or SSL_CERT_FILE
+//   - the stand-in Git host's test certificate loads whatever its random serial (DER's minimal form), so no host start ends as a
+//     harness error
 import { execFileSync, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
@@ -49,7 +53,7 @@ import {
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
-import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
+import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
 import { shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 
@@ -302,12 +306,35 @@ expect("launchctl answers a print of the weekly check's job as not loaded", prin
 const noDialog = runStandin("osascript", ["-e", "on run argv", "-e", 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"Cancel", item 2 of argv} default button 2 cancel button 1', "-e", "end run", "A new question?", "Go", "Mordecai setup"], { dialogs: [], curl: {} });
 expect("the osascript stand-in cancels a dialog no rule answers and records the problem", noDialog.status === 1 && readJsonLines(path.join(standinHome, "problems.jsonl")).some((p) => p.kind === "dialog" && p.text.includes("A new question?")));
 
+// ---- The stand-in Git host's test certificate loads, whatever its random serial (fake-git.mjs testCertificate) ----
+// The host makes one at every start, Mac and Windows. A serial whose bytes begin 00 then below 80 is not in DER's minimal form, and
+// OpenSSL refuses the certificate ("illegal padding"): about one host start in 256 ended as a harness error.
+for (const start of ["0050", "0000", "007f", "8000", "ff7f", "7fff"]) {
+  let loads = true;
+  try {
+    tls.createSecureContext(testCertificate(new Date(), { serial: Buffer.concat([Buffer.from(start, "hex"), crypto.randomBytes(14)]) }));
+  } catch {
+    loads = false;
+  }
+  expect(`the stand-in Git host's test certificate loads with a serial that begins ${start}`, loads);
+}
+
 // ---- The setup tool's standard output must stay on the Terminal ----
 
 expect("a sign-in whose standard output was taken away is a failure", testMsConsole([{ argv: ["auth", "login"], stdout: "redirected" }]).length === 1);
 expect("a connector call that left no record of where its output went is a failure", testMsConsole([{ argv: ["app", "add", "data-source", "--connector", "shared_office365"] }]).length === 1);
 expect("registering on a terminal passes", testMsConsole([{ argv: ["app", "init", "--display-name", "Mordecai", "--repo", "native"], stdout: "console" }]).length === 0);
 expect("a read call needs no terminal", testMsConsole([{ argv: ["auth", "status", "--json"] }]).length === 0);
+// That is the Mac's window check. The Windows harness pipes the tool's output and answers a "(fake ms: window check <id>)" line the stand-in
+// prints (FAKE_MS_WINDOW); here the tool runs on a pseudo-terminal and no run sets FAKE_MS_WINDOW, so the line never prints, and a Mac
+// scenario that waits for it can never be green.
+const windowCheckLine = (re) => re.replaceAll("\\s+", " ").replaceAll("\\", "").includes("fake ms: window check");
+const waitsForWindowCheck = Object.entries(SCENARIOS).filter(([, def]) =>
+  def.phases.some((ph) => [...(ph.saw ?? []), ...(ph.sawInWindow ?? []), ...(ph.lastSaw ?? []), ...(ph.stopDialog ?? []), ph.expectStop ?? ""].some(windowCheckLine)),
+);
+expect(`no Mac scenario waits for the Windows harness's window check line (${waitsForWindowCheck.map(([n]) => n).join(", ")})`, waitsForWindowCheck.length === 0);
+expect("a pattern that waits for the window check line is noticed, in words form too", windowCheckLine("Setup[\\s\\S]*\\(fake ms: window check") && windowCheckLine("\\(fake\\s+ms:\\s+window\\s+check"));
+expect("no other pattern is", !windowCheckLine("A\\s+browser\\s+opens\\s+again:\\s+sign\\s+in\\s+the\\s+same\\s+way\\.[\\s\\S]*Signed\\s+in\\s+as"));
 expect("the verbs read as the Windows harness reads them", msVerb({ argv: ["app", "add", "data-source", "--connector", "x"] }) === "app add data-source" && msVerb({ argv: ["app", "share", "link", "create"] }) === "app share link create");
 
 // ---- The real computer: what a run added, changed or removed ----
@@ -413,6 +440,11 @@ expect("the stand-in host's address in the stop is red", privateTextProblems("Gi
 expect("an id shaped like a GUID in the stop is red", privateTextProblems("Git said: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b", privateHome).length === 1);
 expect("the sandbox's home folder in the stop is red", privateTextProblems(`Git said: fatal: ${privateHome.home}/Documents/x`, privateHome).length === 1);
 expect("a clean stop passes", privateTextProblems("Couldn't upload your copy to Microsoft. Git said: fatal: Authentication failed for '<address>'", privateHome).length === 0);
+// A run that finishes ends on the closing message, whose link to the published app carries the app's id by design (copied for the Manager to share).
+const closing = (more = "") => `Mordecai is published. Its link is copied, so you can paste it into an email or chat: https://apps.fake-ms.invalid/play/bcf66016-6397-4580-b0ee-f756f7f7e861${more} The first time you open it, Mordecai asks where your company file is.`;
+expect("the published app's link in the closing message passes", privateTextProblems(closing(), privateHome).length === 0);
+expect("another id next to the published app's link is red", privateTextProblems(closing(" Operation 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b"), privateHome).length === 1);
+expect("the home folder next to the published app's link is red", privateTextProblems(closing(` ${privateHome.home}/Documents`), privateHome).length === 1);
 const stopText = "Setup stopped.\n\nCouldn't upload your copy to Microsoft. Git said: x\n\nThe Terminal window shows the details. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped.";
 expect("the last message is the stop dialog, whole", lastMessage({ transcript: "Setup stopped: Couldn't upload your copy to Microsoft.\n" }, { dialogs: [{ text: "Next, setup uploads your copy to Microsoft." }, { text: stopText }] }) === stopText.replace(/\s+/g, " "));
 expect("with no stop dialog it is the Terminal from its last stop", lastMessage({ transcript: "a\nSetup stopped: b\n" }, { dialogs: [] }) === "Setup stopped: b");
@@ -766,13 +798,22 @@ expect("a launcher in a sandbox folder whose name has a space counts too", launc
 expect("a Git Credential Manager outside the sandbox is flagged", launcherTrace("12:00:00.000000 run-command.c:674 trace: run_command: ''\\''/usr/local/bin/git-credential-manager'\\'' get'").length === 1);
 expect("a program of another name in the sandbox is flagged", launcherTrace(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/creds.sh'\\'' get'`).length === 1);
 
-// ---- gcmLauncher: Git signed in through the launcher the check found (Git's trace) ----
+// ---- gcmLauncher and gcmOwn: Git signed in through the launcher the check found, or through setup's own copy (Git's trace) ----
 
+// The runner hands over the sandbox and the launcher's folder; the trace is read from the sandbox's file here, as a run reads it.
 const ranIn = path.posix.join(sandboxDir, "harness", "gcm launcher");
-expect("a sign-in through the launcher in a folder whose name has a space passes", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`, ranIn).length === 0);
-expect("only a store through it is no sign-in", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' store'`, ranIn).length === 1);
-expect("a sign-in through the default launcher is not one through the found one", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/git-credential-manager'\\'' get'`, ranIn).length === 1);
-expect("no trace is no sign-in", launcherRanProblems(null, ranIn).length === 1);
+const ownCopy = path.posix.join(sandboxDir, "home", ".mordecai-setup", "gcm");
+const ranThrough = (line, launcherDir = ranIn) => {
+  const file = path.join(traceDir, `ran-${Math.random().toString(36).slice(2)}.txt`);
+  fs.writeFileSync(file, `12:00:00.000000 git.c:463 trace: built-in: git push -u origin HEAD\n${line}\n`);
+  return launcherRanProblems({ gitTrace: file }, launcherDir);
+};
+expect("a sign-in through the launcher in a folder whose name has a space passes", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`).length === 0);
+expect("only a store through it is no sign-in", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' store'`).length === 1);
+expect("a sign-in through the default launcher is not one through the found one", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/git-credential-manager'\\'' get'`).length === 1);
+expect("a sign-in through setup's own copy in the setup folder passes", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ownCopy}/git-credential-manager'\\'' get'`, ownCopy).length === 0);
+expect("a sign-in through the found launcher is not one through setup's own copy", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`, ownCopy).length === 1);
+expect("a run with no Git trace file is no sign-in, naming the folder", /"gcm launcher"/.test(launcherRanProblems({ gitTrace: path.join(traceDir, "none.txt") }, ranIn).join()));
 
 // ---- The Mac installer's reader of gcm-state (gcm_state): only exit 0 with a known word is acted on ----
 

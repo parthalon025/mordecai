@@ -250,8 +250,8 @@ gcm_state() {
   esac
 }
 
-# gcm_stop <missing|wont-start>: the Git Credential Manager stop for this Mac (setup-check.mjs gcm-stop), or, when the Module prints
-# nothing, a stop that names no program and asks for an issue (the maintainer's move).
+# gcm_stop <kind>: the Git Credential Manager stop for this Mac (setup-check.mjs gcm-stop: missing, wont-start, or a kind fetch_pinned
+# left in FETCH_STOP), or, when the Module prints nothing, a stop that names no program and asks for an issue (the maintainer's move).
 gcm_stop() {
   local words
   words="$(node "$SETUP_CHECK" gcm-stop mac "$1" 2>/dev/null)" || words=""
@@ -371,23 +371,25 @@ fetch_pinned() {
 # earlier run put in the setup folder (gcm) is used, with one line and no question, when it runs and reports the pinned version; else
 # setup asks (missing, or replace when that copy won't start or reports another version), downloads it with fetch_pinned, and uses
 # it: gcm goes first on PATH for this run, so Microsoft's setup tool finds it by name, and setup's Git calls get its helper value
-# (gcm_use_helper). It needs no administrator and writes no Git settings file. Cancel, and every failure until each has its own stop
-# (#376), give the missing stop.
+# (gcm_use_helper). It needs no administrator and writes no Git settings file. A pin it can't use gives the couldn't-check stop before
+# any question; a Mac older than the macOS the pinned copy needs (setup-check.mjs gcm-macos, sw_vers's version) is told so before the
+# question and any download; Cancel gives the missing stop; and each failure of the download gives its own stop (#376).
 gcm_own() {
-  local own="$TOOLS/gcm/git-credential-manager" cause=missing said ask helper
-  read_pin git-credential-manager || gcm_stop missing
+  local own="$TOOLS/gcm/git-credential-manager" cause=missing said ask helper old
+  read_pin git-credential-manager || gcm_stop unchecked
   if [ -e "$own" ]; then
     said="$("$own" --version 2>/dev/null | head -1)"
     said="${said%%+*}"
     if [ "$(printf '%s' "$said" | tr -d '[:space:]')" = "$PIN_VERSION" ]; then cause=""; else cause=replace; fi
   fi
   if [ -n "$cause" ]; then
+    if old="$(node "$SETUP_CHECK" gcm-macos "$(sw_vers -productVersion 2>/dev/null)" 2>/dev/null)" && [ -n "$old" ]; then stop "$old"; fi
     ask="$(node "$SETUP_CHECK" gcm-ask mac "$cause" 2>/dev/null)" || ask=""
     [ -n "$ask" ] || gcm_stop ""
     confirm "$ask
 
 Setup can download Git Credential Manager $PIN_VERSION from its makers' release page on GitHub into the setup folder and use it for Mordecai setup only. That needs no administrator password and changes none of your Git settings." "Download" || gcm_stop missing
-    fetch_pinned git-credential-manager gcm-unpack --version "Git Credential Manager" gcm-version gcm gcm-download.tar.gz "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS" || gcm_stop missing
+    fetch_pinned git-credential-manager gcm-unpack --version "Git Credential Manager" gcm-version gcm gcm-download.tar.gz "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS" || gcm_stop "$FETCH_STOP"
     printf '\n%s\n' "Git Credential Manager $PIN_VERSION is ready in the setup folder. Setup uses it for Mordecai setup only."
   else
     printf '\n%s\n' "Using Git Credential Manager $PIN_VERSION from the setup folder, where setup put it earlier."

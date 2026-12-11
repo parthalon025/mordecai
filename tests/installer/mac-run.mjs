@@ -27,9 +27,6 @@ import {
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { XCODE_SELECT_DEFAULT } from "./mac-standin.mjs";
 
-// A file's text, or null when it isn't there (Git's trace is absent when Git never ran).
-const readIfThere = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
-
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
 export function verdictLines({ def, verdict, symptom }) {
   const line = verdict === "green" ? "VERDICT: green" : `VERDICT: ${verdict}: ${symptom}`;
@@ -255,9 +252,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // Git reached no credential helper but the stand-in (Git's trace), in any run: a real one would sign in for real.
           ...credentialHelperProblems(sandbox),
           // gcmLauncher: Git signed in through the stand-in launcher in that folder of the harness folder (Git's trace).
-          ...(ph.gcmLauncher ? launcherRanProblems(readIfThere(sandbox.gitTrace), `${sandbox.harness}/${ph.gcmLauncher}`) : []),
+          ...(ph.gcmLauncher ? launcherRanProblems(sandbox, `${sandbox.harness}/${ph.gcmLauncher}`) : []),
           // gcmOwn: Git signed in through setup's own copy in the setup folder's gcm folder (Git's trace).
-          ...(ph.gcmOwn ? launcherRanProblems(readIfThere(sandbox.gitTrace), `${sandbox.setup}/gcm`) : []),
+          ...(ph.gcmOwn ? launcherRanProblems(sandbox, `${sandbox.setup}/gcm`) : []),
           // gcmStep: the Git Credential Manager part of the Terminal and its dialogs show no home folder and no helper value.
           ...(ph.gcmStep ? gcmStepProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
           // gcmWindows: how many times the stand-in Git Credential Manager opened its sign-in window in this run.

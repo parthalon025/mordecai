@@ -475,6 +475,14 @@ const GCM_NEEDS = "Microsoft's setup tool needs Git Credential Manager, the prog
 const GCM_STOP_MISSING = words(
   `${GCM_NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
 );
+const GCM_YOURSELF =
+  "install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.";
+// Each failure of setup's own download (#376): what failed first, then the Manager's move and IT's.
+const GCM_STOP_DOWNLOAD = words(`Couldn't download Git Credential Manager from GitHub. Check your internet connection. If it stops here again, ask your IT admin whether downloads from GitHub are blocked, or ${GCM_YOURSELF}`);
+const GCM_STOP_MISMATCH = words("The Git Credential Manager download didn't match the checksum GitHub lists for it, so setup deleted it without running it. If it stops here again, something on your network changes downloads: ask your IT admin to install Git Credential Manager on this Mac.");
+const GCM_STOP_UNCHECKED = words(`Setup couldn't check the Git Credential Manager download against the checksum GitHub lists for it, so it kept nothing and ran nothing. To go on, ${GCM_YOURSELF}`);
+const GCM_STOP_UNPACK = words(`Couldn't unpack Git Credential Manager into the setup folder. Close any other window that uses Mordecai setup. If it stops here again, ${GCM_YOURSELF}`);
+const GCM_STOP_WONT_RUN = words(`Git Credential Manager was downloaded, but this Mac wouldn't run it from the setup folder. To go on, ${GCM_YOURSELF}`);
 const GCM_STOP_WONT_START = words(`${GCM_NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`);
 const SAID_GCM_MISSING = words("Microsoft said: Git Credential Manager is required for the native app flow but was not found.");
 const SAID_GCM_START = words("Microsoft said: Git Credential Manager was found but could not be started.");
@@ -513,7 +521,7 @@ const gcmCheckStop = (description, stop, gcm, more = {}) => ({
 // sandbox's, named by MORDECAI_DOWNLOADS, so the announced line comes first), asks, and on Download writes the mark, copies the listed file
 // from MORDECAI_DOWNLOAD_DIR (curl never runs), checks it against the pinned hash, unpacks it into gcm-unpack, runs it, and makes it gcm;
 // later runs use it with no question while it reports the pinned version. Each was recorded red on #374's code, where the missing stop
-// came before any question. Until #376 every failure here gives the Mac missing stop.
+// came before any question. Each failure gives its own stop (#376): what failed first, then the Manager's move and IT's.
 const GCM_ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.");
 const GCM_VERSION = "\\d+\\.\\d+\\.\\d+";
 const GCM_ASK_MISSING = words(`${GCM_NEEDS} this Mac doesn't have it.`);
@@ -541,14 +549,14 @@ const GCM_DOWNLOADED = gcmNonePhase({
   check: "fresh",
 });
 // A download that fails after the question: the stop, only the mark left, nothing unpacked, no setup-tool call.
-const gcmFails = (variant, what) => ({
-  description: `${what} (gcmDownload ${variant}): after the question and Download, setup stops (the Mac missing stop until #376); nothing is unpacked, and nothing this run fetched stays in the setup folder but the mark.`,
+const gcmFails = (variant, what, stop) => ({
+  description: `${what} (gcmDownload ${variant}): after the question and Download, setup stops with that failure's own stop; nothing is unpacked, and nothing this run fetched stays in the setup folder but the mark.`,
   expect: "green",
   phases: [gcmNonePhase({
     gcmDownload: variant,
     saw: [GCM_ASK_MISSING, GCM_QUESTION],
     sawInWindow: [GCM_DOWNLOADING],
-    expectStop: GCM_STOP_MISSING,
+    expectStop: stop,
     setupHas: ["gcm-version"],
     setupLacks: ["gcm", "gcm-unpack", "gcm-download.tar.gz"],
     noMsCalls: EVERY_MS_VERB,
@@ -557,13 +565,13 @@ const gcmFails = (variant, what) => ({
 });
 // A pin setup can't use: the stop before any question, nothing in the setup folder.
 const gcmBadPin = (variant, what) => ({
-  description: `${what} (gcmDownload ${variant}): the reader reads the list MORDECAI_DOWNLOADS names (the announced line), finds no usable line and stops before any question (the Mac missing stop until #376); nothing is fetched or written in the setup folder.`,
+  description: `${what} (gcmDownload ${variant}): the reader reads the list MORDECAI_DOWNLOADS names (the announced line), finds no usable line and stops before any question with the couldn't-check stop; nothing is fetched or written in the setup folder.`,
   expect: "green",
   phases: [gcmNonePhase({
     gcmDownload: variant,
     sawInWindow: [GCM_ANNOUNCED],
     notSaw: [GCM_QUESTION, "==== Downloading Git Credential Manager"],
-    expectStop: GCM_STOP_MISSING,
+    expectStop: GCM_STOP_UNCHECKED,
     setupLacks: GCM_SETUP_NAMES,
     noMsCalls: EVERY_MS_VERB,
     noPrivateText: true,
@@ -623,10 +631,18 @@ export const GCM_SCENARIOS = {
         gcm: "not-set-up",
         check: "fresh",
         sawInWindow: [GCM_NOT_SET_UP_LINE],
+        // No question: the default dialogs answer the download question, so neither it nor a stop that says the tool needs Git
+        // Credential Manager may show.
+        notSaw: [words("Microsoft's setup tool needs Git Credential Manager"), GCM_QUESTION],
+        // Not the registration stop: only the last message, since the welcome dialog names Copilot Managed Runtime on every run.
         lastNotSaw: ["Copilot Managed Runtime"],
         msCallCounts: { "^app init": 1 },
         gcmLauncher: "gcm launcher",
         globalUnchanged: true,
+        // The Git Credential Manager part shows no home folder and no helper value (setup makes one from the launcher's path); the
+        // closing message no Git host address, no home folder, and no id but the published app's own link.
+        gcmStep: true,
+        noPrivateText: true,
       },
     ],
   },
@@ -638,18 +654,20 @@ export const GCM_SCENARIOS = {
   ),
   "gcm-said-missing": gcmStop("The default Mac, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_MISSING, { env: { FAKE_MS_FAIL: "init-gcm-missing" } }, [SAID_GCM_MISSING]),
   "gcm-said-start": gcmStop("The default Mac, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_WONT_START, { env: { FAKE_MS_FAIL: "init-gcm-start" } }, [SAID_GCM_START]),
-  "gcm-fetch-missing": gcmFails("file-missing", "The listed archive isn't in the download folder"),
-  "gcm-fetch-mismatch": gcmFails("wrong-hash", "The archive's hash isn't the listed one"),
+  "gcm-fetch-missing": gcmFails("file-missing", "The listed archive isn't in the download folder", GCM_STOP_DOWNLOAD),
+  "gcm-fetch-mismatch": gcmFails("wrong-hash", "The archive's hash isn't the listed one", GCM_STOP_MISMATCH),
   "gcm-fetch-no-chip-line": gcmBadPin("no-chip-line", "A downloads list with no Git Credential Manager line for this chip"),
   "gcm-fetch-short-hash": gcmBadPin("short-hash", "A downloads list whose Git Credential Manager hash has 63 characters"),
-  "gcm-fetch-bad-archive": gcmFails("bad-archive", "A file that isn't a .tar.gz, listed with its real hash: it passes the hash check and fails at the unpack"),
-  "gcm-fetch-not-a-program": gcmFails("not-a-program", "An archive whose program isn't a program"),
-  "gcm-fetch-other-version": gcmFails("other-version", "An archive whose program reports another version"),
+  "gcm-fetch-bad-archive": gcmFails("bad-archive", "A file that isn't a .tar.gz, listed with its real hash: it passes the hash check and fails at the unpack", GCM_STOP_UNPACK),
+  "gcm-fetch-not-a-program": gcmFails("not-a-program", "An archive whose program isn't a program", GCM_STOP_WONT_RUN),
+  "gcm-fetch-other-version": gcmFails("other-version", "An archive whose program reports another version", GCM_STOP_WONT_RUN),
   "gcm-own-broken": gcmReplace("own-gcm-broken", "Setup's own copy in the setup folder won't start"),
   "gcm-own-outdated": gcmReplace("own-gcm-outdated", "Setup's own copy in the setup folder reports another version than the pin"),
 };
 // Recorded red first (#375, CI run on the red commit): gcm-none, gcm-none-tool-fails and gcm-own-* with the missing stop, gcm-declined and
 // the after-question fetch failures never showing the question, no-chip-line and short-hash never showing the announced line. Green since.
+// The seven gcm-fetch-* scenarios were recorded red again (#376, CI run on its red commit) when each began to expect its own stop: the
+// Mac missing stop was the symptom. Green since.
 Object.assign(SCENARIOS, GCM_SCENARIOS);
 
 // ---- A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped" ----
@@ -1028,6 +1046,10 @@ const TOOL_CERT_LEAD =
 const TOOL_OFFLINE_LEAD =
   "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below.";
 const SIGN_IN_AGAIN = wordsPattern("A browser opens again: sign in the same way.");
+// The stand-in tool's line when a sign-in works (fake-ms/bin/ms.mjs, auth login). The Mac runs the tool on the Terminal itself (testMsConsole
+// holds every sign-in to it) and prints no "(fake ms: window check" line, so this line after the two above is the Mac's form of the Windows
+// twin's window check: the retried sign-in ran where the Manager sees it.
+const SIGNED_IN = wordsPattern("Signed in as harness@contoso.example");
 const SAID_TLS_TRUST = "Microsoft said: TLS certificate trust failed\\. Configure your operating system";
 const SAID_TLS_PRESENTED = "Microsoft said: The service presented a TLS certificate that could not be validated\\. Try again later\\.";
 const SAID_OFFLINE = "Microsoft said: Network request failed for POST https://api\\.fake-ms\\.invalid/apps\\. DNS lookup failed - unable to resolve hostname\\.";
@@ -1100,7 +1122,7 @@ export const CERT_SCENARIOS = {
     expect: "green",
     phases: [
       {
-        entry: "package", env: { FAKE_MS_FAIL: "cert-login" }, sawInWindow: [`${CERT_RETRY_LINE}[\\s\\S]*${SIGN_IN_AGAIN}[\\s\\S]*\\(fake ms: window check`], notSaw: ["Sign-in didn't finish"],
+        entry: "package", env: { FAKE_MS_FAIL: "cert-login" }, sawInWindow: [`${CERT_RETRY_LINE}[\\s\\S]*${SIGN_IN_AGAIN}[\\s\\S]*${SIGNED_IN}`], notSaw: ["Sign-in didn't finish"],
         msTrust: { "^auth login$": ["plain", "trust"] }, msCallCounts: { "^auth login$": 2 }, trustStays: true, globalUnchanged: true, check: "fresh",
       },
     ],

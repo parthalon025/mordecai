@@ -92,9 +92,15 @@
 //     Asked only after `git init -q -b main` failed.
 //     0  Git is older than GIT_FLOOR: the stop that names both versions is printed (gitFloorStop below)
 //     1  it isn't, or the text names no version: nothing is printed, and the stop keeps its own words
-//   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start>
-//     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is
+//   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run>
+//     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is. The last
+//        five are the Mac's own download's (#376)
 //     1  a platform or kind it doesn't know: nothing is printed
+//   node scripts/install/setup-check.mjs gcm-macos <what sw_vers -productVersion printed>
+//     Asked on a Mac without Git Credential Manager, after setup's own copy is found missing or unusable and before the download
+//     question and any download (#376).
+//     0  the macOS is older than GCM_MACOS_FLOOR: the too-old stop, naming the version, is printed (gcmMacosStop below)
+//     1  it isn't, or the text names no version: nothing is printed, and setup goes on to the question
 //   node scripts/install/setup-check.mjs gcm-ask <mac> <missing|replace>
 //     0  the first paragraph of the Mac's Git Credential Manager download question for that cause is printed (gcmAsk below)
 //     1  a platform or cause it doesn't know: nothing is printed
@@ -987,10 +993,34 @@ const GCM_STOPS = {
     "not-set-up": `${GCM_NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`,
     // Your IT admin's.
     "wont-start": `${GCM_NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`,
+    // Setup's own download (#376), one kind for each way install-mac.sh's fetch_pinned stops (FETCH_STOP), and unchecked also for a
+    // pin the downloads list can't give. Each says what failed first. Yours, then your IT admin's.
+    download: `Couldn't download Git Credential Manager from GitHub. Check your internet connection. If it stops here again, ask your IT admin whether downloads from GitHub are blocked, or ${GCM_YOURSELF}`,
+    mismatch: "The Git Credential Manager download didn't match the checksum GitHub lists for it, so setup deleted it without running it. If it stops here again, something on your network changes downloads: ask your IT admin to install Git Credential Manager on this Mac.",
+    unchecked: `Setup couldn't check the Git Credential Manager download against the checksum GitHub lists for it, so it kept nothing and ran nothing. To go on, ${GCM_YOURSELF}`,
+    unpack: `Couldn't unpack Git Credential Manager into the setup folder. Close any other window that uses Mordecai setup. If it stops here again, ${GCM_YOURSELF}`,
+    "wont-run": `Git Credential Manager was downloaded, but this Mac wouldn't run it from the setup folder. To go on, ${GCM_YOURSELF}`,
   },
 };
 
-/** The Git Credential Manager stop for a platform (windows, mac) and a kind (missing, not-set-up, wont-start); "" for any other. */
+// The oldest macOS the Git Credential Manager setup can download runs on (its release notes; a pin bump re-reads them, spec #369
+// decision 7). Below it, the Mac is told before the download question and any download (#376).
+export const GCM_MACOS_FLOOR = 14;
+
+/**
+ * The too-old stop for the Mac's macOS version as `sw_vers -productVersion` printed it (one to three dot-separated numbers): the stop
+ * when its major version is below GCM_MACOS_FLOOR, else "" (at or above the floor, or text that names no version). Yours, or your IT admin's.
+ */
+export function gcmMacosStop(text) {
+  const version = String(text ?? "").trim();
+  if (!/^\d+(?:\.\d+){0,2}$/.test(version) || Number(version.split(".")[0]) >= GCM_MACOS_FLOOR) return "";
+  return `${GCM_NEEDS} the one setup can download needs macOS ${GCM_MACOS_FLOOR} or newer. This Mac has macOS ${version}. Update macOS, or ask your IT admin to install Git Credential Manager.`;
+}
+
+/**
+ * The Git Credential Manager stop for a platform (windows, mac) and a kind (missing, not-set-up, wont-start; on the Mac also download,
+ * mismatch, unchecked, unpack, wont-run); "" for any other.
+ */
 export function gcmStop(platform, kind) {
   const stops = Object.hasOwn(GCM_STOPS, platform) ? GCM_STOPS[platform] : {};
   return Object.hasOwn(stops, kind) ? stops[kind] : "";
@@ -2130,6 +2160,11 @@ function main([command, ...args]) {
     if (stop) console.log(stop);
     return stop ? 0 : 1;
   }
+  if (command === "gcm-macos") {
+    const stop = gcmMacosStop(args[0]);
+    if (stop) console.log(stop);
+    process.exit(stop ? 0 : 1);
+  }
   if (command === "gcm-ask") {
     const ask = gcmAsk(args[0], args[1]);
     if (ask) console.log(ask);
@@ -2233,7 +2268,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in] | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in] | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
