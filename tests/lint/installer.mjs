@@ -160,6 +160,7 @@ import { gzipSync } from "node:zlib";
 import {
   actionsCheck,
   BLOCKED_ACTIONS_SHOWN,
+  ACCOUNT_TAILS,
   accountState,
   accountWords,
   activeAccount,
@@ -232,7 +233,7 @@ import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { npmFailures } from "./installer-npm.mjs";
 import { rerunFailures, rerunShellFailures } from "./installer-rerun.mjs";
-import { signInFailures } from "./installer-signin.mjs";
+import { accountTailFailures, signInFailures } from "./installer-signin.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -732,6 +733,9 @@ const MS_STOP_EXTRA_WORDS = [
   /Check the environment ID, or ask your IT admin/,
   /Allow app creation with the Copilot Managed Runtime command line interface/,
   /Check that you signed in with your Microsoft 365 work or school account/,
+  // The account sentences (#359): their keys are in MS_STOP_KEYS; the sign-in one has no guide row, so its words are here.
+  /the browser asks which account to use/,
+  /Setup used the account Microsoft's setup tool is signed in to/,
 ];
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const msStopWords = () => [...MS_STOP_KEYS().map(([key]) => new RegExp(escapeRegExp(key))), ...MS_STOP_EXTRA_WORDS];
@@ -2095,13 +2099,15 @@ export function npmGuideProblems(guide) {
  * The guide's rows for the registration and sign-in stops (spec #281, ticket #296): one row in "If something goes wrong" for each
  * stop of the Module's tables (REGISTER_TABLE, REGISTER_NOTHING, SIGN_IN_TABLE, SIGN_IN_NOTHING), written `... <key>` with the stop's own
  * key in its first cell, found through findGuideRow; no row holds the keys of two stops, and each row says whose move it is.
- * `stops` is the list [key, name] (the real tables by default), so a later ticket's row in a table is a row here with no edit.
+ * `stops` is the list [key, name] (the real tables by default), so a later ticket's row in a table is a row here with no edit. The two
+ * account sentences (ACCOUNT_TAILS, spec #354, ticket #359: the register stops' and the connector stop's) have a row each the same way.
  */
 export const MS_STOP_KEYS = () => [
   ...REGISTER_TABLE.map((row) => [row.key, `the register stop for ${row.cause}`]),
   ...Object.entries(REGISTER_NOTHING).map(([path, row]) => [row.key, `the register stop for nothing placed (${path})`]),
   ...SIGN_IN_TABLE.map((row) => [row.key, `the sign-in stop for ${row.cause}`]),
   [SIGN_IN_NOTHING.key, "the sign-in stop for nothing placed"],
+  ...Object.entries(ACCOUNT_TAILS).map(([step, tail]) => [tail.key, `the ${step} stop's account sentence`]),
 ];
 export function msStopGuideProblems(guide, stops = MS_STOP_KEYS()) {
   const problems = [];
@@ -3691,7 +3697,7 @@ function lint() {
     const WHERE = "(in the admin center, under Copilot > Settings > Managed apps)";
     const SENTENCE = {
       accounts:
-        "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts.",
+        "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. It is your move: run setup again. It offers to sign those accounts out, and then you sign in with your Microsoft 365 work or school account.",
       aadsts:
         "Microsoft didn't register the app: Microsoft refused the request. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
       timeout:
@@ -3745,7 +3751,11 @@ function lint() {
       ["no text, with an ID", "", true, "nothing", SENTENCE.nothingId, ""],
       ["only a session line", SESSION, false, "nothing", SENTENCE.nothingNoId, ""],
     ];
-    for (const [what, text, withId, cause, sentence, line] of REGISTER_TESTS) {
+    // Every row but several accounts ends with the account sentence (#359); with no account given, its unnamed form.
+    const REGISTER_ACCOUNT_UNNAMED =
+      'Setup used the account Microsoft\'s setup tool is signed in to. If that isn\'t your Microsoft 365 work or school account, it is your move: run setup again and choose "Use a different account".';
+    for (const [what, text, withId, cause, rowSentence, line] of REGISTER_TESTS) {
+      const sentence = cause === "accounts" ? rowSentence : `${rowSentence} ${REGISTER_ACCOUNT_UNNAMED}`;
       const got = msStop("register", text, { withId, platform: "windows", reading: NO_READING });
       const want = { cause, sentence, line };
       if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: msStop register (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
@@ -3818,7 +3828,10 @@ function lint() {
         ["several cached accounts text", ACCOUNTS, "nothing", SIGN_IN.nothing, ACCOUNTS_SAID],
         ["no developer environment text", NO_ENVIRONMENT, "nothing", SIGN_IN.nothing, NO_ENVIRONMENT_SAID],
       ];
-      for (const [what, text, cause, sentence, line] of SIGN_IN_TESTS) {
+      // Each row ends with the sign-in account sentence (#359).
+      const SIGN_IN_ACCOUNT = "When you run setup again, the browser asks which account to use: choose your Microsoft 365 work or school account.";
+      for (const [what, text, cause, rowSentence, line] of SIGN_IN_TESTS) {
+        const sentence = `${rowSentence} ${SIGN_IN_ACCOUNT}`;
         const got = msStop("sign-in", text, { platform: "windows", reading: NO_READING });
         if (JSON.stringify(got) !== JSON.stringify({ cause, sentence, line })) failures.push(`self-test: msStop sign-in (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify({ cause, sentence, line })}`);
         const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "sign-in", "windows", SIGN_IN_FALLBACK], { input: text, encoding: "utf8" });
@@ -3841,7 +3854,7 @@ function lint() {
         if (run.status !== 2) failures.push(`self-test: setup-check.mjs ms-stop ${args.join(" ")} gave exit ${run.status}, expected 2 (usage)`);
       }
       const bare = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "sign-in"], { input: "", encoding: "utf8" });
-      if (bare.status !== 0 || bare.stdout !== `${SIGN_IN.nothing}\n`) failures.push(`self-test: setup-check.mjs ms-stop sign-in gave exit ${bare.status} and ${JSON.stringify(bare.stdout)}`);
+      if (bare.status !== 0 || bare.stdout !== `${SIGN_IN.nothing} ${SIGN_IN_ACCOUNT}\n`) failures.push(`self-test: setup-check.mjs ms-stop sign-in gave exit ${bare.status} and ${JSON.stringify(bare.stdout)}`);
     }
     // an unknown step, or a path that is neither with-id nor no-id: null, and exit 2 from the command
     if (msStop("frobnicate", "", { withId: false }) !== null) failures.push("self-test: msStop for an unknown step gave something");
@@ -5441,7 +5454,7 @@ function lint() {
     const [firstKey] = keys[0];
     const [secondKey] = keys[1];
     expectProblems("the guide's registration and sign-in rows as they are", msStopGuideProblems(readGuide(real)), 0);
-    expectProblems("there is a key for each of the ten stops (the time limit's, #355, among them)", keys.length === 10 ? [] : ["not ten"], 0);
+    expectProblems("there is a key for each of the ten stops (the time limit's, #355, among them) and the two account sentences (#359)", keys.length === 12 ? [] : ["not twelve"], 0);
     for (const [key, name] of keys) expectProblems(`a guide that drops ${name}'s row while the other rows stay`, msStopGuideProblems(readGuide(real.replace(key, "something else"))), 1);
     expectProblems("two stops' keys in one row", msStopGuideProblems(readGuide(real.replace(firstKey, "unrelated").replace(`"... ${secondKey}`, `"... ${firstKey}" or "... ${secondKey}`))), 2);
     expectProblems("a row that says no one's move", msStopGuideProblems(readGuide(real.replace(/\| ("\.\.\. )?(Yours|Your IT admin's)/, "| Ask someone"))), 1);
@@ -6010,6 +6023,8 @@ function lint() {
   failures.push(...rerunFailures());
   // The sign-in's time limit (spec #354, ticket #355): the Module's runner, its words and the full-path rule, in tests/lint/installer-signin.mjs.
   failures.push(...signInFailures());
+  // The account sentences of the register, sign-in and connector stops (spec #354, ticket #359): in tests/lint/installer-signin.mjs too.
+  failures.push(...accountTailFailures());
   // The shells' half of the re-run rule on the black-window route (spec #305, ticket #312): Get-Mordecai's marker, the batch file's copy of the phrases, the Node.js script's reading.
   failures.push(...rerunShellFailures({ codeLines, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----

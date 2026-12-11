@@ -15,6 +15,7 @@ import {
   actionsCheck,
   actionsConnectors,
   accountState,
+  accountTail,
   accountWords,
   activeAccount,
   blockedToolStop,
@@ -221,8 +222,9 @@ function moduleStop(step, failed, options) {
   }
 }
 
-// The registration stop after a failed app init, with an environment ID or without one.
-const registerStop = (init, withId) => moduleStop("register", init, { withId });
+// The registration stop after a failed app init, with an environment ID or without one; its account sentence names the account accountState
+// read (#359; usedAccount, below).
+const registerStop = (init, withId) => moduleStop("register", init, { withId, account: usedAccount });
 
 // The sign-in stop (spec #281, ticket #294): the step has no path.
 const signInStop = (login) => moduleStop("sign-in", login);
@@ -514,6 +516,8 @@ if (!authStatus.ok || signedOut(authStatus.out)) {
 // The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
 // (read once more after a sign-in). Empty when it names none, and the words say which account to use.
 const account = activeAccount(authStatus.out);
+// The account the register and connector stops name (spec #354, ticket #359): the one accountState reads, "" when it names none.
+const usedAccount = accountState(authStatus.out).account;
 
 // ---- 4. Register the app as yours ----
 
@@ -629,7 +633,9 @@ if (toConnect.length > 0) {
       );
       continue;
     }
-    stopSetup(toolStop(`Couldn't connect ${c}.`, "If the message says it's blocked by policy, ask your IT admin to allow that connector.", added.said, toolRun()), { said: added.said });
+    // The connector sentence, then the account sentence that names the account the app was registered with (accountTail, #359).
+    const connectorStop = toolStop(`Couldn't connect ${c}.`, "If the message says it's blocked by policy, ask your IT admin to allow that connector.", added.said, toolRun());
+    stopSetup(`${connectorStop} ${accountTail("connect", usedAccount)}`, { said: added.said });
   }
 }
 // Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).

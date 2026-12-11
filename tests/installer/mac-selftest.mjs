@@ -830,7 +830,7 @@ expect("a scenario in no group is reported", ciGroupProblems(CI_GROUPS, { ...SCE
 expect("a Windows-only twin that has a Mac scenario is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: ["npm-app-control", "npm-network"] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-network has a Mac scenario/.test(p)));
 expect("a Windows twin with no Mac one, and not on the windows-only list, is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: [] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-app-control/.test(p)));
 expect("a Windows twin with no Mac one is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, `${windowsScenarios}\nAdd-UploadScenario $Upload 'upload-new-one' 'x' @()\n`).some((p) => /upload-new-one/.test(p)));
-// Every Windows register and sign-in fault scenario has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
+// Every Windows register, sign-in and connector fault scenario (fault-connector since #359) has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
 // gives the Mac its twin lands. A Windows name is the scenario's key or the name a route helper is given, its route suffix (-ps, -node) dropped.
 const FAULT_WAITING = [];
 function faultTwinProblems(macFaults, windowsText, waiting) {
@@ -838,7 +838,7 @@ function faultTwinProblems(macFaults, windowsText, waiting) {
   const names = new Set(
     [...windowsText.matchAll(/^\s*(?:'([^']+)' = @\{|Add-\w+ \$\w+ '([^']+)')/gm)]
       .map((m) => (m[1] ?? m[2]).replace(/-(?:ps|node)$/, ""))
-      .filter((n) => /^fault-(?:register|signin)/.test(n)),
+      .filter((n) => /^fault-(?:register|signin|connector)/.test(n)),
   );
   for (const n of names) if (!(n in macFaults) && !waiting.includes(n)) problems.push(`Windows scenario ${n} has no Mac twin in FAULT_SCENARIOS and is not on the waiting list`);
   for (const w of waiting) {
