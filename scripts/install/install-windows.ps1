@@ -108,6 +108,7 @@ function New-Dialog([string]$prompt) {
   $label = New-Object System.Windows.Forms.Label
   $label.Text = $prompt
   $label.AutoSize = $true
+  $label.UseMnemonic = $false   # an & in a stop (a folder named Smith & Jones) shows; the label would read it as a shortcut mark
   $label.MaximumSize = New-Object System.Drawing.Size(520, 0)
   $label.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 10)
   $panel.Controls.Add($label)
@@ -307,6 +308,22 @@ function Get-RegisterStop([string]$First, [string]$Advice) {
   Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
   if ($stop) { return $stop }
   return $today
+}
+
+# The stop for a tool Windows refused to start (an AppLocker rule on the setup folder): setup-check.mjs blocked-tool on the failed call's
+# error text, or '' when the tool's error isn't that refusal. Through files, as Get-RegisterStop's. blocked-tool reads MORDECAI_SETUP_DIR
+# from this run's environment for the setup folder it shows (else the default, as $Tools is). Its line breaks are the Module's.
+function Get-BlockedStop {
+  if (-not $MsErrorText.Trim()) { return '' }
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" blocked-tool <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $stop
 }
 
 # What setup-check.mjs gcm-state says, read the way every route reads it (gcmReading): ready, missing, wont-start or not-set-up, only on
@@ -687,6 +704,20 @@ if ($nodeMajor -lt $NodeFloor) {
   }
 }
 
+# The app folder's path (setup-check.mjs folder-stop, spec #304): where the build can't work (an &, a ^ or a ; in the path, or a network
+# share) or the setup tool can't start (those characters in the setup folder's path), setup stops here, before it installs anything for
+# the app and before every npm call, saying whose move it is and where to move the Mordecai folder. Nothing is shown when the path is
+# fine. Only exit code 3 with words in the file stops: any other result (the check couldn't run) goes on as today. The words come
+# through a file, so an accent and an & survive; node gets the paths as arguments, with no cmd between.
+$FolderStop = ''
+try {
+  $FolderWords = [IO.Path]::GetTempFileName()
+  & node $SetupCheck folder-stop $FolderWords $AppDir $Tools $env:USERPROFILE $env:SystemDrive *> $null
+  if ($LASTEXITCODE -eq 3) { $FolderStop = ([IO.File]::ReadAllText($FolderWords, (New-Object Text.UTF8Encoding $false))).Trim() }
+  Remove-Item -LiteralPath $FolderWords -Force -ErrorAction SilentlyContinue
+} catch { $FolderStop = '' }
+if ($FolderStop) { Stop-Setup -FreshStart $FolderStop }
+
 # Git Credential Manager, checked the setup tool's way (setup-check.mjs gcm-state; spec #369): the tool won't register the app without
 # it, so a computer whose Git doesn't use it, or where Windows won't start it, stops here, before the setup tool and the sign-in. Windows
 # never downloads it and never sets a helper. Nothing is shown when it is ready, and a check that couldn't run goes on as today (the
@@ -723,7 +754,12 @@ if ($toolCheck -eq 1) {
     'Download the newest Get-Mordecai.cmd and double-click it.')
 }
 Invoke-Ms --version
-if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Microsoft's setup tool didn't start." '') -Said $MsSaid }
+if ($LASTEXITCODE -ne 0) {
+  # Windows' own refusal is for the IT admin and isn't "Microsoft said:": the Module's stop, with this dialog's line breaks.
+  $blocked = Get-BlockedStop
+  if ($blocked) { Stop-Setup ($blocked -replace "`r?`n", "`r`n") }
+  Stop-Setup (Get-MsStop "Microsoft's setup tool didn't start." '') -Said $MsSaid
+}
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 # a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
 if ("$($env:MORDECAI_GESTALT)".Trim()) {
@@ -799,9 +835,9 @@ $config = if (Test-Path 'ms.config.json') { Get-Content 'ms.config.json' -Raw } 
 # of them once more when an action Mordecai calls is still left out of it (below).
 $held = @(foreach ($c in ($Connectors + $GestaltConnector)) { if ($config -match ('"(shared_)?' + $c + '"')) { $c } })
 $toConnect = [Collections.Generic.List[string]]::new()
-foreach ($c in $Connectors) { if ($config -notmatch ('"(shared_)?' + $c + '"')) { $toConnect.Add($c) } }
+foreach ($c in $Connectors) { if ($held -notcontains $c) { $toConnect.Add($c) } }
 # Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
-if ($WantGestalt -and $config -notmatch ('"(shared_)?' + $GestaltConnector + '"')) { $toConnect.Add($GestaltConnector) }
+if ($WantGestalt -and $held -notcontains $GestaltConnector) { $toConnect.Add($GestaltConnector) }
 $GestaltOff = $false
 $GestaltSaid = ''
 if ($toConnect.Count -gt 0) {
@@ -828,21 +864,36 @@ Write-Setting 'gestalt' $(if ($WantGestalt) { 'yes' } else { 'no' })
 # An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
 # in case IT has allowed it since (setup-check.mjs actions-connectors names the connectors, actions-again and actions-again-failed say
 # the words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never
-# get here ($Update is false: the policy has not changed). A failed call puts the registration and the connector code back as the run
-# began (the "Mordecai as downloaded" commit) and goes on.
+# get here ($Update is false: the policy has not changed). Before each call the registration and the connector code are copied into the
+# setup folder, so a failed call puts them back as they were before that call (not as downloaded: a connector this run just added
+# stays) and goes on.
 if ($Update -and $held.Count -gt 0) {
   $holes = @(& node $SetupCheck actions-connectors $AppDir @held)
   if ($LASTEXITCODE -eq 1) {
     foreach ($again in $holes) {
       $again = "$again".Trim()
-      if (-not $again -or $held -notcontains $again) { continue }
+      if (-not $again) { continue }
       Write-Step "Connecting $again again"
       Write-Host (& node $SetupCheck actions-again $again)
+      $copy = Join-Path $Tools 'before-again'
+      $copied = $false
+      try {
+        Remove-Item -Recurse -Force $copy -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $copy | Out-Null
+        Copy-Item -LiteralPath 'ms.config.json' -Destination $copy -ErrorAction Stop
+        Copy-Item -LiteralPath 'generated' -Destination $copy -Recurse -ErrorAction Stop
+        $copied = $true
+      } catch { }
       Invoke-Ms app add data-source --connector "shared_$again" --as action
       if ($LASTEXITCODE -ne 0) {
-        & git checkout -q HEAD -- ms.config.json generated
+        if ($copied) {
+          Remove-Item -Recurse -Force 'generated'
+          Copy-Item -LiteralPath (Join-Path $copy 'generated') -Destination 'generated' -Recurse
+          Copy-Item -LiteralPath (Join-Path $copy 'ms.config.json') -Destination 'ms.config.json' -Force
+        }
         Write-Host (& node $SetupCheck actions-again-failed $again)
       }
+      Remove-Item -Recurse -Force $copy -ErrorAction SilentlyContinue
     }
   }
 }

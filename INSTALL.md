@@ -21,9 +21,9 @@ has its own; see [Optional extras](#optional-extras).)
    and Office 365 Users. All six are on Microsoft's default allowed list. If one is blocked, Mordecai
    shows a one-line "blocked by your organization's policy" banner that names it. A data policy
    can also block single actions of a connector it allows, such as sending email from Office 365
-   Outlook; setup then finishes and names each one in the black window and in its last message.
+   Outlook; setup then finishes and names each one in the black window (the Terminal window on a Mac) and in its last message.
    Setup's own "Skipped N of M actions due to your organization's connector policy" line in the
-   black window is normal when the skipped actions are ones Mordecai doesn't use.
+   black or Terminal window is normal when the skipped actions are ones Mordecai doesn't use.
 3. **Which environment to use.** Leave this out to use your own developer environment; you need the
    environment's ID only if IT wants the app somewhere else.
 4. **Optional: Mordecai may check GitHub for a new version.** Ask IT to add `https://api.github.com`
@@ -164,8 +164,8 @@ folder (an AppLocker or App Control rule for that path), or install Node.js 24 o
 Git must already be installed ([Step 1](#step-1-install-the-tools)): setup downloads only Node.js.
 
 **For your IT admin: where AppLocker blocks scripts and programs.** With AppLocker script rules
-enforced, a Manager's double-click on a downloaded or unzipped `.cmd` file stops before any Mordecai
-line runs: the black window flashes and closes, or says "This program is blocked by group policy".
+enforced, a Manager's double-click (as a standard user, not an administrator) on a downloaded or unzipped
+`.cmd` file stops before any Mordecai line runs: the black window flashes and closes, or says "This program is blocked by group policy".
 Mordecai's files are not signed, so a publisher rule cannot match them and path rules fit. The places
 below are writable by the user, so a path rule on one lets anything placed there run: allow only what
 you accept. AppLocker reads its own path variables, not environment variables such as
@@ -518,7 +518,7 @@ What stays:
 | `ms` isn't found | Open a new terminal. If it still isn't found, run the `npm install -g` line again. |
 | The environment doesn't support these apps, or sign-in is refused | Copilot Managed Runtime isn't on for you yet. Ask IT (see "Before you start"). |
 | "Blocked by your organization's policy" banner in the app | A connector is blocked. Click **See more** for its name and ask IT to allow it. |
-| "Your organization's data policy blocks ..." (in the black window and the last message of setup, or in the app) | Your IT admin's. The line names the action, the connector and what won't work until it is allowed. Setup finished anyway, so everything else works. Show IT the line, and once they have allowed the action, update Mordecai: the update connects that connector again and checks. |
+| "Your organization's data policy blocks ..." (in the black or Terminal window and the last message of setup, or in the app) | Your IT admin's. The line names the action, the connector and what won't work until it is allowed. Setup finished anyway, so everything else works. Show IT the line, and once they have allowed the action, update Mordecai: the update connects that connector again and checks. |
 | `ms app init` says the folder is already an app | You skipped deleting `ms.config.json` in Step 4. |
 | "Your organization's package source (...) didn't have a part this version needs" | Work computers often get packages from the organization's own package source, which holds new versions back for about a week. Download the newest [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) and double-click it (on a Mac, install the newest Mordecai the same way as before); if it stops at the same place, try again in a few days, or show your IT admin the lines starting with `npm error`. |
 | "Couldn't download ... Check your internet connection, or ask your IT admin whether a proxy is in the way" | The download itself failed. The lines starting with `npm error` say why; if they mention a proxy or a certificate, your IT admin can tell you the settings npm and Node.js need. |
@@ -547,6 +547,9 @@ What stays:
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Mordecai isn't unzipped yet" on Windows | You double-clicked `Install-Mordecai.cmd` inside Mordecai.zip, so Windows ran it alone, without the rest of Mordecai. Right-click Mordecai.zip, choose **Extract All**, then double-click `Install-Mordecai.cmd` in the new folder. |
 | Setup stopped while building or saving, and a Manager's Mordecai folder is inside OneDrive | OneDrive syncs a build's tens of thousands of files, and an `&`, `^` or `;` in the OneDrive folder's name stops the build. Move the whole Mordecai folder to your user folder (`C:\Users\<you>` on Windows, the folder with your name under Users on a Mac), then double-click `Install-Mordecai` there: it finishes from where it stopped. |
+| "Mordecai can't be set up in this folder: its path has an &, a ^ or a ; in it (...)" on Windows | Yours. The path of the Mordecai folder holds one of those characters (often an organization's name in a OneDrive folder, such as `OneDrive - Smith & Jones`), and the app can't be built from a path like that. Setup stopped before it installed anything for the app. Move the whole Mordecai folder to the place the stop names (your user folder, `C:\Users\<you>`, or on a computer whose user folder name holds one of the characters, `C:\Mordecai`), renaming it first if its own name has one of them, then double-click `Install-Mordecai` in the moved folder. |
+| "Mordecai can't be set up in this folder: it is on a network share (...)" on Windows | Yours. Windows can't run setup's programs from a network share (a path that starts with two backslashes). Setup stopped before it installed anything for the app. Move the whole Mordecai folder to your own computer, to the place the stop names, then double-click `Install-Mordecai` in the moved folder. |
+| "Mordecai can't be set up on this computer yet: the setup folder (...) has an &, a ^ or a ; in its path ..." on Windows | Your IT admin's. The Windows user folder's name holds one of those characters, so the folder where setup keeps Microsoft's setup tool does too, and the tool can't start from it. Ask your IT admin to set up Mordecai from a Windows account whose user folder name has none of them. |
 | "Mordecai can't be set up on this computer: it runs 32-bit Windows ..." on Windows | Yours. Node.js, which Mordecai needs, comes only for 64-bit Windows, so setup stopped before it installed anything. Set Mordecai up on a 64-bit Windows computer or a Mac. (To see which Windows you have: **Settings** > **System** > **About**, **System type**.) |
 | "Windows couldn't install Git (winget ended with code 0x...)" on Windows | Windows' installer (winget) said Git didn't go in, for example because your organization turned winget off (code 0x8A15003A). Yours or your IT admin's: install Git for Windows yourself from [git-scm.com](https://git-scm.com/download/win) (it needs no administrator), or ask your IT admin to install it, then double-click Install-Mordecai again. Give IT the code. |
 | On a Mac: "Git won't run because Xcode's licence on this computer hasn't been accepted ..." and a line after "Git said:" | Yours if you are an administrator of this Mac, otherwise your IT admin's. Xcode is installed but its licence was never accepted, so Git refuses to run, and Apple's window for the command line tools can't fix that. Accepting the licence needs an administrator: open Xcode once and click Agree, or ask your IT admin to accept it. Then double-click Install-Mordecai again. Give IT the line after "Git said:". |

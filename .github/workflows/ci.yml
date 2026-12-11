@@ -499,8 +499,8 @@ jobs:
           run_one fault-register 0
           exit $status
 
-      # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". The first is
-      # recorded red (exit 1) on today's code, on the words a later ticket adds; the second stays green.
+      # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are
+      # green (exit 0): setup names the blocked action (#336), and an update connects the connector once more (#334).
       - name: The connector action scenarios (#318)
         if: ${{ !cancelled() }}
         timeout-minutes: 15
@@ -524,6 +524,7 @@ jobs:
           run_one connector-action-still-blocked 0
           run_one connector-action-resume 0
           run_one connector-action-reconnect-failed 0
+          run_one connector-action-reconnect-keeps-added 0
           exit $status
 
       # The scenarios with a stand-in Git (spec #320; a phase's git in mac-scenarios.mjs).

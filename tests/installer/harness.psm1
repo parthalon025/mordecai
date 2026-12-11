@@ -378,10 +378,16 @@ function Start-FakeGitHost($Sandbox) {
   $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
   $p = Start-Process -FilePath $node -ArgumentList @("`"$script:FakeGit`"", 'host', "`"$($Sandbox.Harness)`"") -WindowStyle Hidden -PassThru `
     -RedirectStandardError (Join-Path $Sandbox.Harness 'fake-git-host.err.txt') -RedirectStandardOutput (Join-Path $Sandbox.Harness 'fake-git-host.out.txt')
-  for ($i = 0; $i -lt 150 -and -not (Test-Path -LiteralPath $urlFile); $i++) { Start-Sleep -Milliseconds 100 }
+  # Up to a minute: a GitHub-hosted Windows machine under load has been seen to take longer than fifteen seconds to start Node.js
+  # (two runs in about 470 on CI, #307); a host that has already exited is not waited for.
+  for ($i = 0; $i -lt 600 -and -not (Test-Path -LiteralPath $urlFile) -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 100 }
   if (-not (Test-Path -LiteralPath $urlFile)) {
+    $state = if ($p.HasExited) { "it exited with code $($p.ExitCode)" } else { 'it was still starting after a minute' }
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-    throw "The stand-in Git host didn't start (fake-git.mjs host; see $($Sandbox.Harness)\fake-git-host.err.txt)."
+    $said = ''
+    $errFile = Join-Path $Sandbox.Harness 'fake-git-host.err.txt'
+    if (Test-Path -LiteralPath $errFile) { $said = ([IO.File]::ReadAllText($errFile)).Trim(); if ($said) { $said = " It said: $said" } }
+    throw "The stand-in Git host didn't start ($state; fake-git.mjs host; see $errFile).$said"
   }
   $Sandbox.GitHost = ([IO.File]::ReadAllText($urlFile)).Trim()
   return $p
