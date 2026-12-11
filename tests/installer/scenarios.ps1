@@ -31,6 +31,10 @@
 #               installs nothing. The run must have asked winget for exactly those ids, one `install --id <id>` request each, and
 #               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
 #               run where the first winget on PATH isn't the stand-in (Get-UnsafeWingetAnswer).
+#   Winget      a bare computer's stand-in winget answers per package id: @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = '<line>' } }
+#               (the code it exits with and the line it prints; an id without one exits 0). On the PowerShell route every id the
+#               installers can ask for must answer a code that didn't go in (harness.psm1: Get-PathRebuildRisk).
+#   KeepGit     $true: the bare computer keeps Git on PATH, so only Node.js is missing.
 #   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
@@ -255,6 +259,21 @@ $MissingFileWords = @('cannot find the path specified', 'to the -File parameter 
 $GetterMisreadWords = @('is not recognized as an internal or external command', "Setup stopped: couldn't copy the new version", 'The batch file cannot be found')
 # Every ms verb an installer can reach: a run that must start nothing reaches none.
 $EveryMsVerb = @('--version', 'auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
+
+# winget's result (#321): the stand-in winget's answers (Winget = @{ <package id> = ... }), each the code real winget ends with
+# and the line it prints, and the stops both Windows routes show when the code means the install didn't happen.
+$WingetBlocked = @{ Code = '0x8A15003A'; Says = 'Operation is blocked by Group Policy' }
+$WingetCancelled = @{ Code = '0x8A15010C'; Says = 'You cancelled the installation' }
+# The black window wraps a sentence over two echo lines: a node-route ExpectStop reads any space as any run of white space.
+$GitStop0x8A15003A = "Windows couldn't install Git \(winget ended with code 0x8A15003A\)\. Install Git for Windows yourself from git-scm\.com, or ask your IT admin to install it, then double-click Install-Mordecai again\."
+$NodeStop0x8A15010C = "Windows couldn't install Node\.js \(winget ended with code 0x8A15010C\)\. Ask your IT admin to install Node\.js 24 or newer \(an LTS version\) on this computer, then double-click Install-Mordecai again\."
+# The codes that mean the program is there, with the line real winget prints for each: today's path, today's restart words.
+$WingetWentInAnswers = [ordered]@{
+  '0x8A15002B' = 'No applicable update found.'
+  '0x8A150061' = 'Package is already installed.'
+  '0x8A150109' = 'Restart your PC to finish installation.'
+  '0x8A15010D' = 'Another version of this application is already installed.'
+}
 
 $Scenarios = @{
   'fresh-ps' = @{
@@ -660,6 +679,54 @@ $Scenarios = @{
         NoMsCalls = $EveryMsVerb
       })
   }
+  'winget-git-blocked-node' = @{
+    Description = 'bare-computer where winget is turned off by Group Policy: winget ends Git''s install with 0x8A15003A. Setup stops with the Git stop, which names the code and says to install Git from git-scm.com or ask IT, and never reaches the Node.js step.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git'); Winget = @{ 'Git.Git' = $WingetBlocked }
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = ("Setup stopped: $GitStop0x8A15003A" -replace ' ', '\s+')
+        Saw = @('==== Installing Git[\s\S]*Operation is blocked by Group Policy')
+        NotSaw = @('==== Checking for Node', "can't find it yet")
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-git-blocked' = @{
+    Description = 'winget-git-blocked-node on the PowerShell route, every package id answering a code that didn''t go in: the same Git stop in the stop dialog.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; Bare = @('Git.Git'); Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetBlocked }
+        Dialogs = @(@{ Match = '^Mordecai needs Git\. Install it now\?'; Click = 'Install' })
+        ExpectStop = ("Setup stopped: $GitStop0x8A15003A" -replace ' ', '\s+')
+        LastSaw = @($GitStop0x8A15003A)
+        NotSaw = @('==== Checking for Node', 'cannot find it yet')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-node-refused-node' = @{
+    Description = 'A computer with Git but no Node.js, PowerShell blocked: the Manager clicks No in the administrator box, so winget ends Node.js''s install with 0x8A15010C. Setup stops with the Node.js stop, which names the code and asks IT to install Node.js 24 or newer.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+        Console = @(@{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = ("Setup stopped: $NodeStop0x8A15010C" -replace ' ', '\s+')
+        Saw = @('==== Installing Node\.js[\s\S]*You cancelled the installation')
+        NotSaw = @("can't find it yet")
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-node-refused' = @{
+    Description = 'winget-node-refused-node on the PowerShell route, every package id answering a code that didn''t go in: the same Node.js stop in the stop dialog.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+        Dialogs = @(@{ Match = '^Mordecai needs Node\.js[^\n]*Install it now\?'; Click = 'Install' })
+        ExpectStop = ("Setup stopped: $NodeStop0x8A15010C" -replace ' ', '\s+')
+        LastSaw = @($NodeStop0x8A15010C)
+        NotSaw = @('was not found')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
   'zip-not-extracted' = @{
     Description = 'Install-Mordecai.cmd double-clicked inside Mordecai.zip without extracting it: Windows runs that one file alone from a temporary folder. It says in one line to extract the zip first and starts nothing: no route line that blames PowerShell, no error about a missing file.'
     Expect = 'green'
@@ -794,5 +861,24 @@ Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy als
   @{ Entry = 'package'; Check = 'fresh' },
   @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
 foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
+
+# Each code that means the program is there, as winget answers Git.Git: today's path and today's restart words, on today's code
+# and after (#321). The route without PowerShell only: on the PowerShell route a code that went in rebuilds PATH from this
+# computer's saved PATH, which the PATH rebuild guard refuses.
+foreach ($code in $WingetWentInAnswers.Keys) {
+  $Scenarios["winget-went-in-$code-node"] = @{
+    Description = "bare-computer where winget ends Git's install with $code ($($WingetWentInAnswers[$code])): a code that means the program is there, so setup stops with today's restart words."
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git'); Winget = @{ 'Git.Git' = @{ Code = $code; Says = $WingetWentInAnswers[$code] } }
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
+        Saw = @("==== Installing Git[\s\S]*$([regex]::Escape($WingetWentInAnswers[$code]))")
+        NotSaw = @('==== Checking for Node', "Windows couldn't install Git")
+        LastSaw = @('Close this window and double-click Install-Mordecai again')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+}
 
 $Scenarios
