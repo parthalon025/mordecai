@@ -83,6 +83,17 @@
 // (the default repository and branch), and `node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>` writes one
 // release's to a file, CRLF, and runs no lint, so the installer harness plants an older icon without a copy of its text here. It
 // refuses a text that starts PowerShell (1.8.0 to 1.13.0's pop-up icon). Proven on fixtures every run; v1.13.1's where tags are present.
+// Twenty-sixth rule: CI runs every listed Windows harness scenario on exactly one GitHub-hosted Windows machine (spec #394). This
+// lint can't run run.ps1 -List (the harness module loads Windows UI Automation, and the gate's CI job runs on Ubuntu), so it
+// proves the rule and the wiring, and the Windows machines read the live list with that same rule (tests/installer/ci-split.mjs).
+// The split: each name of a list lands on exactly one of the MACHINES machines and every not-on-hosted name on none, a name
+// added to the list needs no other edit, and the split refuses an empty list, a name listed twice, and a not-on-hosted entry
+// that names no listed scenario or gives no reason. The pass rule: exit 0, or exit 1 with a line that starts with EXPECTED:
+// (never UNEXPECTED:, never the word in the middle of a line). The workflow (.github/workflows/ci.yml): the Windows job takes
+// its machines from the plan job's output, which the split makes from MACHINES; it runs the split for its own machine and
+// names no scenario itself; it checks out full history and tags, sets fail-fast: false, points its share step's TEMP and TMP
+// at the runner's temp folder, and uploads the harness's logs from there when a machine fails or is cancelled. Each is shown
+// on fixtures every run, and every run prints the not-on-hosted list.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
@@ -174,6 +185,8 @@ import {
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
 import { FALLBACK_SHELLS, harnessFiles, networkFailures } from "./installer-network.mjs";
+// The CI split of the Windows harness (the twenty-sixth rule): the rule the Windows machines use, called here on fixtures.
+import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RUNS = /\b(iex|invoke-expression)\b/i;
@@ -1418,6 +1431,104 @@ export function macIconWriteProblems(rel, text, { moves = false } = {}) {
   }
   if (moves && !moved.setup) problems.push(`${rel}: never moves a file over the setup folder's Update Mordecai.command; ${why}.`);
   if (moves && !moved.desktop) problems.push(`${rel}: never moves a file over the Desktop's Update Mordecai.command; ${why}.`);
+  return problems;
+}
+
+// ---- The twenty-sixth rule: every listed Windows scenario runs on exactly one CI machine ----
+
+// Problems with a split of `run.ps1 -List` text across the MACHINES machines: a listed name that runs on no machine or on more
+// than one, a not-on-hosted name that runs at all, or a name no line lists. The names are read here on their own (the first
+// word of each line), so the check never agrees with the split just because it shares its reading. `shareOf` is the split
+// (ci-split.mjs's share); the self-tests hand it broken ones.
+function splitProblems(listText, notOnHosted, shareOf = share, machines = MACHINES) {
+  const names = listText.split(/\r?\n/).map((line) => line.trim().split(/\s+/)[0]).filter(Boolean);
+  const left = new Set(notOnHosted.map((e) => e.scenario));
+  const runsOn = new Map(names.map((n) => [n, []]));
+  const problems = [];
+  for (let k = 1; k <= machines; k++) {
+    for (const n of shareOf(listText, notOnHosted, k, machines)) {
+      if (runsOn.has(n)) runsOn.get(n).push(k);
+      else problems.push(`machine ${k} of ${machines} runs ${n}, which the list doesn't name`);
+    }
+  }
+  for (const [n, ks] of runsOn) {
+    if (left.has(n)) { if (ks.length) problems.push(`${n} is on the not-on-hosted list, yet machine ${ks.join(" and ")} runs it`); }
+    else if (ks.length !== 1) problems.push(`${n} runs on ${ks.length ? `machines ${ks.join(", ")}` : "no machine"}, not on exactly one`);
+  }
+  return problems;
+}
+
+// The CI workflow's Windows installer jobs: the plan job, whose output holds the machine numbers, and the Windows job.
+const CI_WORKFLOW = ".github/workflows/ci.yml";
+const WINDOWS_PLAN_JOB = "windows-plan";
+const WINDOWS_JOB = "windows-installer";
+// ci.yml's own layout, read by indentation (two spaces a level), with comment and blank lines dropped. Not a YAML parser: the
+// rule holds the workflow to the layout it has, and a fixture of that layout proves each check.
+const indentOf = (line) => line.length - line.trimStart().length;
+const yamlLines = (text) => text.split(/\r?\n/).filter((line) => line.trim() && !/^\s*#/.test(line));
+// The lines of `key:` at exactly `indent` spaces, the key's own line first, up to the next line at that indent or less; or null.
+function yamlBlock(lines, key, indent) {
+  const at = lines.findIndex((line) => line.startsWith(`${" ".repeat(indent)}${key}:`));
+  if (at < 0) return null;
+  const end = lines.findIndex((line, i) => i > at && indentOf(line) <= indent);
+  return lines.slice(at, end < 0 ? lines.length : end);
+}
+// A job's steps, each a list of lines (its "- " line first).
+function stepsOf(job) {
+  const steps = [];
+  for (const line of (yamlBlock(job, "steps", 4) ?? []).slice(1)) {
+    if (/^ {6}- /.test(line)) steps.push([line]);
+    else steps.at(-1)?.push(line);
+  }
+  return steps;
+}
+
+// The twenty-sixth rule's workflow half: the Windows job takes its machines from the plan job's output, which the CI split makes
+// from its one constant; it runs the CI split for its own machine over the live run.ps1 -List and names no scenario itself;
+// it checks out full history and tags; a red machine never cancels another; its share step's temporary folder is the runner's;
+// and a machine that fails or is cancelled uploads the harness's logs from there.
+function windowsJobProblems(text) {
+  const jobs = yamlBlock(yamlLines(text), "jobs", 0) ?? [];
+  const plan = yamlBlock(jobs, WINDOWS_PLAN_JOB, 2);
+  const job = yamlBlock(jobs, WINDOWS_JOB, 2);
+  if (!plan || !job) return [`${CI_WORKFLOW}: no job ${plan ? WINDOWS_JOB : WINDOWS_PLAN_JOB}; CI runs the Windows installer harness through the plan job and the Windows job (spec #394).`];
+  const at = `${CI_WORKFLOW}, job ${WINDOWS_JOB}:`;
+  const problems = [];
+  const joined = (lines) => (lines ?? []).join("\n");
+
+  const output = /^ {6}machines:\s*\$\{\{\s*steps\.([\w-]+)\.outputs\.machines\s*\}\}\s*$/m.exec(joined(yamlBlock(plan, "outputs", 4)));
+  const planStep = output && stepsOf(plan).map(joined).find((step) => new RegExp(`^ {6}(- | {2})id:\\s*${output[1]}\\s*$`, "m").test(step));
+  if (!planStep || !/node tests\/installer\/ci-split\.mjs machines\b/.test(planStep) || !/GITHUB_OUTPUT/.test(planStep)) {
+    problems.push(`${CI_WORKFLOW}, job ${WINDOWS_PLAN_JOB}: its output machines must come from a step that writes node tests/installer/ci-split.mjs machines to $GITHUB_OUTPUT, so the count is MACHINES, the one constant.`);
+  }
+  if (!new RegExp(`^ {4}needs:.*\\b${WINDOWS_PLAN_JOB}\\b`, "m").test(joined(job))) problems.push(`${at} it must need ${WINDOWS_PLAN_JOB}, whose output holds the machine numbers.`);
+
+  const strategy = yamlBlock(job, "strategy", 4) ?? [];
+  const matrix = (yamlBlock(strategy, "matrix", 6) ?? []).slice(1);
+  if (matrix.length !== 1 || !/^ {8}machine:\s*\$\{\{\s*fromJSON\(needs\.windows-plan\.outputs\.machines\)\s*\}\}\s*$/.test(matrix[0])) {
+    problems.push(`${at} its matrix must be only machine: \${{ fromJSON(needs.${WINDOWS_PLAN_JOB}.outputs.machines) }}: the machines come from the plan job, never a fixed list, and the matrix names no scenario.`);
+  }
+  if (!strategy.some((line) => /^ {6}fail-fast:\s*false\s*$/.test(line))) problems.push(`${at} its strategy must set fail-fast: false, or GitHub cancels the other machines when one fails and their scenarios never run.`);
+
+  const steps = stepsOf(job).map(joined);
+  const checkouts = steps.filter((step) => /uses:\s*actions\/checkout@/.test(step));
+  if (checkouts.length !== 1 || !/^\s+fetch-depth:\s*0\s*$/m.test(checkouts[0]) || !/^\s+fetch-tags:\s*true\s*$/m.test(checkouts[0])) {
+    problems.push(`${at} its checkout must fetch full history and tags (fetch-depth: 0, fetch-tags: true): the scenarios that install an older release read its tag.`);
+  }
+  const byHand = job.filter((line) => /\brun\.ps1\b|-Scenario\b|--scenario\b/i.test(line));
+  const shares = steps.filter((step) => /ci-split\.mjs\s+run\b/.test(step));
+  if (byHand.length) problems.push(`${at} it names a scenario by hand (${byHand[0].trim()}); it runs only the CI split's share, which reads run.ps1 -List.`);
+  else if (shares.length !== 1 || !/^\s+(- )?run:\s*node tests\/installer\/ci-split\.mjs run --machine \$\{\{\s*matrix\.machine\s*\}\}\s*$/m.test(shares[0])) {
+    problems.push(`${at} one step must run node tests/installer/ci-split.mjs run --machine \${{ matrix.machine }}, this machine's share of the live run.ps1 -List.`);
+  } else if (!["TEMP", "TMP"].every((name) => new RegExp(`^ {10}${name}:\\s*\\$\\{\\{\\s*runner\\.temp\\s*\\}\\}\\s*$`, "m").test(yamlBlock(shares[0].split("\n"), "env", 8)?.join("\n") ?? ""))) {
+    // The harness writes its logs under the temporary folder (mordecai-harness), and the upload reads them from the runner's;
+    // without both, the upload finds nothing and if-no-files-found: ignore would hide it.
+    problems.push(`${at} the share step must set env TEMP: \${{ runner.temp }} and TMP: \${{ runner.temp }}, so the harness's logs land where the upload step reads them.`);
+  }
+  const ifLine = (step) => /^ {6}(- | {2})if:(.*)$/m.exec(step)?.[2] ?? "";
+  if (!steps.some((step) => /uses:\s*actions\/upload-artifact@/.test(step) && /\bfailure\(\)/.test(ifLine(step)) && /\bcancelled\(\)/.test(ifLine(step)) && /\/mordecai-harness\//.test(step))) {
+    problems.push(`${at} a step must upload the harness's logs (mordecai-harness) with actions/upload-artifact if: \${{ failure() || cancelled() }}, so a failed or stopped machine keeps its evidence.`);
+  }
   return problems;
 }
 
@@ -3508,11 +3619,159 @@ function lint() {
     if (!/MORDECAI_HARNESS_SLOTS/.test(readApp("tests/README.md") ?? "")) failures.push("tests/README.md: the installer harness section must name MORDECAI_HARNESS_SLOTS, its default and the rule about the first run.");
   }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
+  // ---- Twenty-sixth rule: the CI split of the Windows installer harness (spec #394) ----
+  let notOnHostedList = [];
+  {
+    // run.ps1 -List's own shape: the name padded to 20, the description, then [expect ...].
+    const listOf = (names) => names.map((n) => `${n.padEnd(20)} ${n} as a fixture  [expect green]`).join("\r\n") + "\r\n";
+    const SAMPLE = ["fresh-ps", "fresh-node", "bare-computer", "fault-build", "update-ps", "update-node", "ci-true", "company-feed", "uninstall-ps", "gestalt-added-ps", "fault-tool-unlocked", "app-getter-from-1.15.2", "cli-mismatch"];
+    // A split is shown on a list: every name it holds runs on exactly one machine, every not-on-hosted name on none, and the
+    // runs add up to the count given here (worked out by hand from the list, not by the split).
+    const expectSplit = (what, listText, notOnHosted, runs) => {
+      const problems = splitProblems(listText, notOnHosted);
+      if (problems.length) failures.push(`self-test: the CI split of ${what}: ${problems.join("; ")}`);
+      const total = Array.from({ length: MACHINES }, (_, i) => share(listText, notOnHosted, i + 1).length).reduce((a, b) => a + b, 0);
+      if (total !== runs) failures.push(`self-test: the CI split of ${what} runs ${total} scenarios across the ${MACHINES} machines, not ${runs}`);
+    };
+    expectSplit("a sample list", listOf(SAMPLE), [], 13);
+    expectSplit("the same list with one name added", listOf([...SAMPLE, "fresh-ps-accents"]), [], 14);
+    expectSplit("a list with a not-on-hosted entry", listOf(SAMPLE), [{ scenario: "bare-computer", reason: "the hosted image's Git can't be taken off its PATH" }], 12);
+    // The checker itself is red on a split that drops a name, runs one twice, or runs a not-on-hosted one.
+    const broken = {
+      "a split that drops the last name": (text, noh, k) => share(text, noh, k).filter((n) => n !== "update-ps"),
+      "a split that runs a name on every machine": (text, noh, k) => [...new Set([...share(text, noh, k), "fresh-ps"])],
+      "a split that ignores the not-on-hosted list": (text, _noh, k) => share(text, [], k),
+    };
+    const noh = [{ scenario: "bare-computer", reason: "a fixture reason" }];
+    for (const [what, shareOf] of Object.entries(broken)) {
+      if (splitProblems(listOf(SAMPLE), noh, shareOf).length === 0) failures.push(`self-test: the CI split check missed ${what}`);
+    }
+    // What the split refuses.
+    const refuses = (what, run, want) => {
+      try { run(); failures.push(`self-test: the CI split accepted ${what}`); }
+      catch (error) { if (!want.test(error.message)) failures.push(`self-test: the CI split refused ${what} for another reason: ${error.message}`); }
+    };
+    refuses("a not-on-hosted entry that names no listed scenario", () => share(listOf(SAMPLE), [{ scenario: "fresh-ps-renamed", reason: "a fixture reason" }], 1), /names no listed scenario/);
+    refuses("a not-on-hosted entry with no reason", () => share(listOf(SAMPLE), [{ scenario: "fresh-ps", reason: " " }], 1), /gives no reason/);
+    refuses("a list with a name twice", () => share(listOf([...SAMPLE, "fresh-ps"]), [], 1), /fresh-ps more than once/);
+    refuses("an empty list", () => share("\r\n", [], 1), /printed no scenario/);
+
+    // The pass rule, on what run.ps1 prints at the end of a run: exit 0, or exit 1 with a line that starts with EXPECTED:.
+    const tail = (...lines) => ["Installing Mordecai...", "Mordecai needs one more step.", "", "TIME: 31 s", "LOG: C:\\t\\mordecai-harness\\x-1.log", ...lines].join("\r\n") + "\r\n";
+    for (const [what, code, output, want] of [
+      ["exit 0, green as expected", 0, tail("VERDICT: green", "EXPECTED: green, as the scenario says"), true],
+      ["exit 1 with a line that starts with EXPECTED:", 1, tail("VERDICT: red: Couldn't build the app", "EXPECTED: red, as the scenario says"), true],
+      ["exit 1 with an UNEXPECTED: line", 1, tail("VERDICT: red: Couldn't build the app", "UNEXPECTED: red, but the scenario expects green"), false],
+      ["exit 1 with EXPECTED: in the middle of a line", 1, tail("The dialog said: EXPECTED: red", "VERDICT: red: Couldn't build the app"), false],
+      ["exit 1 with no expectation line", 1, tail("VERDICT: red: Couldn't build the app"), false],
+      ["exit 2, the harness failed", 2, tail("VERDICT: error: harness: no sandbox"), false],
+      ["exit 3, not what the scenario expects", 3, tail("VERDICT: green", "UNEXPECTED: green, but the scenario expects red"), false],
+      // Only exit 1 reads the EXPECTED: line: a 2 or a 3 fails whatever the output holds.
+      ["exit 2 beside a line that starts with EXPECTED:", 2, tail("VERDICT: red: x", "EXPECTED: red, as the scenario says"), false],
+      ["exit 3 beside a line that starts with EXPECTED:", 3, tail("VERDICT: red: x", "EXPECTED: red, as the scenario says"), false],
+    ]) {
+      if (passed(code, output) !== want) failures.push(`self-test: the CI pass rule gave ${want ? "a fail" : "a pass"} for ${what}`);
+    }
+
+    // The workflow's wiring, on a fixture workflow laid out as ci.yml is; each fault below is red on its own.
+    const workflow = [
+      "name: CI",
+      "on: [push, pull_request]",
+      "jobs:",
+      "  gate:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - uses: actions/checkout@v7",
+      "  windows-plan:",
+      "    runs-on: ubuntu-latest",
+      "    outputs:",
+      "      machines: ${{ steps.plan.outputs.machines }}",
+      "    steps:",
+      "      - uses: actions/checkout@v7",
+      "      - name: The machine numbers",
+      "        id: plan",
+      "        run: |",
+      '          echo "machines=$(node tests/installer/ci-split.mjs machines)" >> "$GITHUB_OUTPUT"',
+      "  windows-installer:",
+      "    needs: windows-plan",
+      "    runs-on: windows-latest",
+      "    strategy:",
+      "      # A red machine never cancels the others.",
+      "      fail-fast: false",
+      "      matrix:",
+      "        machine: ${{ fromJSON(needs.windows-plan.outputs.machines) }}",
+      "    steps:",
+      "      - uses: actions/checkout@v7",
+      "        with:",
+      "          fetch-depth: 0",
+      "          fetch-tags: true",
+      "      - name: The harness's own guards hold",
+      "        run: pwsh -NoProfile -File tests/installer/selftest.ps1",
+      "      - name: This machine's share of the scenarios",
+      "        shell: pwsh",
+      "        env:",
+      "          TEMP: ${{ runner.temp }}",
+      "          TMP: ${{ runner.temp }}",
+      "        run: node tests/installer/ci-split.mjs run --machine ${{ matrix.machine }}",
+      "      - name: Upload the logs",
+      "        if: ${{ failure() || cancelled() }}",
+      "        uses: actions/upload-artifact@v7",
+      "        with:",
+      "          name: windows-installer-logs-${{ matrix.machine }}",
+      "          path: ${{ runner.temp }}/mordecai-harness/*.log",
+      "",
+    ].join("\n");
+    const MATRIX_LINE = "        machine: ${{ fromJSON(needs.windows-plan.outputs.machines) }}";
+    const SHARE_LINE = "        run: node tests/installer/ci-split.mjs run --machine ${{ matrix.machine }}";
+    expectProblems("the Windows job wired to the CI split", windowsJobProblems(workflow), 0);
+    for (const [what, text] of [
+      ["a fixed matrix", workflow.replace(MATRIX_LINE, "        machine: [1, 2, 3, 4, 5, 6]")],
+      ["a fixed matrix written as a list", workflow.replace(MATRIX_LINE, "        machine:\n          - 1\n          - 2")],
+      ["machine numbers the plan job doesn't take from the constant", workflow.replace("$(node tests/installer/ci-split.mjs machines)", "[1,2,3,4,5,6]")],
+      ["a Windows job that doesn't wait for the plan job", workflow.replace("    needs: windows-plan\n", "")],
+      ["a scenario named by hand in a step", workflow.replace("      - name: Upload the logs", "      - run: pwsh -NoProfile -File tests/installer/run.ps1 -Scenario fresh-ps\n      - name: Upload the logs")],
+      ["a scenario named by hand in the matrix", workflow.replace(MATRIX_LINE, `${MATRIX_LINE}\n        include:\n          - scenario: fresh-ps`)],
+      ["a share for a fixed machine", workflow.replace(SHARE_LINE, "        run: node tests/installer/ci-split.mjs run --machine 1")],
+      ["no share step", workflow.replace(`${SHARE_LINE}\n`, "        run: echo no share\n")],
+      ["a checkout without full history", workflow.replace("          fetch-depth: 0\n", "")],
+      ["a checkout without the tags", workflow.replace("          fetch-tags: true\n", "")],
+      ["no upload on failure", workflow.replace("        if: ${{ failure() || cancelled() }}\n", "")],
+      ["an upload on failure but not on cancel", workflow.replace("${{ failure() || cancelled() }}", "${{ failure() }}")],
+      ["an upload of another folder than the harness's logs", workflow.replace("/mordecai-harness/*.log", "/other/*.log")],
+      ["a share step without TEMP at the runner's temp folder", workflow.replace("          TEMP: ${{ runner.temp }}\n", "")],
+      ["a share step without TMP at the runner's temp folder", workflow.replace("          TMP: ${{ runner.temp }}\n", "")],
+      ["a share step with no env", workflow.replace("        env:\n          TEMP: ${{ runner.temp }}\n          TMP: ${{ runner.temp }}\n", "")],
+      ["TEMP at the runner's temp folder on another step", workflow.replace("        env:\n          TEMP: ${{ runner.temp }}\n          TMP: ${{ runner.temp }}\n", "").replace("        run: pwsh -NoProfile -File tests/installer/selftest.ps1\n", "        env:\n          TEMP: ${{ runner.temp }}\n          TMP: ${{ runner.temp }}\n        run: pwsh -NoProfile -File tests/installer/selftest.ps1\n")],
+      ["a matrix without fail-fast: false", workflow.replace("      fail-fast: false\n", "")],
+      ["a matrix with fail-fast: true", workflow.replace("fail-fast: false", "fail-fast: true")],
+      ["fail-fast: false only in a comment", workflow.replace("      fail-fast: false\n", "      # fail-fast: false\n")],
+      ["no Windows job", workflow.replace("  windows-installer:", "  windows-other:")],
+    ]) {
+      expectProblems(`the Windows job: ${what}`, windowsJobProblems(text), 1);
+    }
+    failures.push(...windowsJobProblems(fs.readFileSync(path.join(APP, CI_WORKFLOW), "utf8")));
+
+    // The not-on-hosted list: the scenarios CI leaves out and the landing runs locally. Every gate run prints it (below, pass or
+    // fail), one line per entry with its reason, or a line saying it is empty.
+    const printed = (entries) => notOnHostedLines(entries).join("\n");
+    if (!/empty/.test(printed([]))) failures.push(`self-test: the not-on-hosted list printed empty as ${JSON.stringify(printed([]))}, not as a line saying it is empty`);
+    const two = [{ scenario: "bare-computer", reason: "the image's Git can't leave its PATH" }, { scenario: "fresh-ps", reason: "a fixture reason" }];
+    if (!/^ +bare-computer: the image's Git can't leave its PATH$/m.test(printed(two)) || !/^ +fresh-ps: a fixture reason$/m.test(printed(two))) {
+      failures.push(`self-test: the not-on-hosted list of two printed as ${JSON.stringify(printed(two))}, not one line per entry with its reason`);
+    }
+    try {
+      notOnHostedList = readNotOnHosted();
+    } catch (error) {
+      failures.push(`tests/installer/not-on-hosted.json: ${error.message}`);
+    }
+  }
 
   for (const h of foreignSdkImports(APP)) {
     failures.push(`${h.file} imports ${h.pkg}, which package.json doesn't list: it was generated by a setup tool for another SDK (the third rule names the right one).`);
   }
 
+  // The not-on-hosted list, pass or fail: what CI leaves out is in front of every builder.
+  for (const line of notOnHostedLines(notOnHostedList)) console.log(line);
   if (failures.length) {
     console.error(failures.join("\n"));
     process.exit(1);
