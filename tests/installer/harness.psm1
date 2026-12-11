@@ -96,9 +96,11 @@ function Remove-Sandbox($Sandbox) {
 # The working tree (tracked and untracked files, minus .gitignore) as a zip, the way release.yml makes Mordecai.zip with
 # git archive. A throwaway index keeps the repository's own index and stash untouched. $Replace: repository paths whose
 # content in the zip comes from another file (the setup tool's lock that resolves the tool to the fake ms package).
-# $Tag: a release tag (v1.13.2) instead of the working tree: that release as published, from the repository's own history.
-function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch, [hashtable]$Replace = @{}, [string]$Tag = '') {
+# $Leave: repository paths the zip leaves out (a release cut before a file existed). $Tag: a release tag (v1.13.2) instead of
+# the working tree: that release as published, from the repository's own history.
+function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch, [hashtable]$Replace = @{}, [string[]]$Leave = @(), [string]$Tag = '') {
   if ($Tag) {
+    if ($Leave.Count) { throw 'A release as published (-Tag) is zipped whole: -Leave only changes this working tree''s release.' }
     & git -C $script:RepoRoot archive --format=zip "--prefix=$Prefix/" -o $Destination $Tag
     if ($LASTEXITCODE -ne 0) { throw "git archive of $Tag failed (is the tag fetched?)." }
     return $Destination
@@ -116,6 +118,12 @@ function New-ReleaseZip([string]$Destination, [string]$Prefix, [string]$Scratch,
       if ($LASTEXITCODE -ne 0) { throw "git hash-object of $($Replace[$rel]) failed." }
       & git -C $script:RepoRoot update-index --add --cacheinfo "100644,$blob,$rel"
       if ($LASTEXITCODE -ne 0) { throw "git update-index of $rel (into a throwaway index) failed." }
+    }
+    foreach ($rel in $Leave) {
+      # A path the release doesn't hold would leave nothing out, and the phase would test the whole release unawares.
+      if (-not (& git -C $script:RepoRoot ls-files -- $rel)) { throw "The release has no $rel to leave out." }
+      & git -C $script:RepoRoot update-index --force-remove -- $rel
+      if ($LASTEXITCODE -ne 0) { throw "git update-index --force-remove of $rel (from a throwaway index) failed." }
     }
     $tree = (& git -C $script:RepoRoot write-tree).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'git write-tree failed.' }
@@ -909,7 +917,30 @@ function Get-LastMessage($Result, [switch]$Node) {
   return $t.Substring($at)
 }
 
-# What a run that didn't finish shows the person, as the verdict's reason: the one place that reason is chosen (a dialog's own
+# The route a setup run took, against the route its phase declares (ps: install-windows.ps1; node: install-windows.cmd and
+# .mjs), read from what each route itself shows the person. The Node.js route asks its first question in the black window
+# before anything else ("Start now? Press Y to start or N to cancel", or "Press Y to update or N to cancel"). The PowerShell
+# route asks in pop-ups (window title "Mordecai setup"), even to say it stopped; where PowerShell refuses install-windows.ps1
+# before its first pop-up (an execution policy that Group Policy sets), the black window shows the refusal instead, wrapped
+# at the window's width mid-word, so it is read with the window's lines joined. The "==== Checking for Git" step lines say
+# nothing: install-windows.ps1 prints them too. Returns the failures: a run that fell back to the black window without
+# cause, ran install-windows.ps1 where it must fall back, or started neither route is red for that, rather than checked
+# against the wrong route's checks or stop reading. A phase that declares none (zip-not-extracted: Install-Mordecai.cmd with
+# nothing of Mordecai beside it) must stop before either route starts.
+function Test-Route($Result, [ValidateSet('ps', 'node', 'none')][string]$Route) {
+  $t = "$($Result.Transcript)"
+  $names = @{ ps = 'the PowerShell route (pop-ups)'; node = 'the Node.js route (the black window)'; none = 'neither route (it must stop before setup starts)' }
+  $took, $how = if ($t -match 'Press Y to (start|update) or N to cancel:') { 'node', $names.node }
+  elseif ($Result.LastDialog) { 'ps', $names.ps }
+  elseif (($t -replace '\r?\n', '') -match 'install-windows\.ps1\s*cannot\s*be\s*loaded') { 'ps', 'the PowerShell route, and PowerShell refused install-windows.ps1 before its first pop-up' }
+  else { 'none', $null }
+  if ($took -eq $Route) { return , @() }
+  if ($took -eq 'none') { return , @("neither route started (no setup pop-up, no refusal of install-windows.ps1, no first question in the black window), but this run must take $($names[$Route])") }
+  return , @("it took $how, but this run must take $($names[$Route])")
+}
+
+# What a run that didn't finish shows the person, as the verdict's reason: the one place that reason is chosen for a run on
+# the route its phase declares (a run on the wrong route is red for that instead, Test-Route; a dialog's own
 # "Setup stopped: <reason>" is built by Invoke-Installer's dialog rule). In order: a symptom a dialog or console rule already
 # set; on the Node.js path, where there are no dialogs, the last "Setup stopped:" line of the black window (the anchor
 # Get-LastMessage uses, and only its first line: the window prints the retry line right below it); else the window's last line, for a run that ended with no stop message.
@@ -935,10 +966,11 @@ function Test-MsConsole([object[]]$Calls) {
 }
 
 # The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls. Returns the
-# failures. -ToolReplaced: an update from a release whose setup folder doesn't match this one's lock (1.13.2 installed the tool
-# unlocked), so it installs the tool from the lock, once, with npm ci.
+# failures. -Route: the route the phase declares (ps or node), which decides the icons and the weekly check setting the run
+# must have left. -ToolReplaced: an update from a release whose setup folder doesn't match this one's lock (1.13.2 installed
+# the tool unlocked), so it installs the tool from the lock, once, with npm ci.
 function Test-Install {
-  param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Path,
+  param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Route,
     [switch]$Update, [switch]$AddsAllowed, [switch]$ToolReplaced, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
     # What the run did about Copilot Studio: none (not asked for: never tried, not in ms.config.json), added (asked for and
     # connected), failed (asked for, the add failed, the install still finished), kept (a connection the copy already had stays
@@ -1030,12 +1062,12 @@ function Test-Install {
     if ($null -eq $drift) { $f.Add("the setup folder has no record of what npm installed (node_modules\.package-lock.json), so the tool wasn't installed from the release's lock") }
     elseif ($drift.Count) { $f.Add("the setup folder's tool isn't the release's lock: $(($drift | Select-Object -First 3) -join '; ')$(if ($drift.Count -gt 3) { " (and $($drift.Count - 3) more)" })") }
   }
-  if ($Path -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
+  if ($Route -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
 
   $shell = New-Object -ComObject WScript.Shell
   foreach ($folder in 'Desktop', 'Programs') {
     foreach ($n in 'Update Mordecai', 'Uninstall Mordecai') {
-      if ($Path -eq 'ps') {
+      if ($Route -eq 'ps') {
         $lnk = Join-Path $Sandbox.Icons "$folder\$n.lnk"
         if (-not (Test-Path -LiteralPath $lnk)) { $f.Add("no '$n' icon in $folder"); continue }
         $target = $shell.CreateShortcut($lnk).TargetPath
@@ -1063,7 +1095,6 @@ function Test-Uninstalled($Sandbox, [string]$AppDir) {
   return , $f
 }
 
-# The last line the person reads in the black window, the final "Press any key" aside.
 # The last thing the black window said: a PowerShell error's message (the lines above its "+ CategoryInfo"), or the last
 # line before the closing "Press any key".
 function Get-LastLine([string]$Transcript) {

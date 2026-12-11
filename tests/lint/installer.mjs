@@ -37,6 +37,9 @@
 // default allowed list of 19 leaves out, so a default install that required it stopped at its last step. The three installers
 // require the same six connectors, never list Copilot Studio among them, and add it only when MORDECAI_GESTALT (or the
 // remembered answer in the setup folder) says the organization has its own Gestalt, with the same words for yes.
+// Seventh rule: a failed save stops the install. Each installer runs its one git add in its save helper, which tests the exit
+// codes of git add and git commit, stops with "Couldn't save your copy" and quotes Git's error: or fatal: line; setup's own
+// commits are unsigned; and the release zip leaves the agent tooling (.claude) out.
 // Eighth rule: Microsoft's setup tool installs from its lock, scripts/install/cli (package.json and package-lock.json).
 // `npm install --prefix <setup folder> <tool>` picked the newest of the tool's parts each time, and a company package feed
 // serves a version only once it is 7 days old, so a part published that week stopped every install on a company computer
@@ -63,6 +66,19 @@
 // route-check command line, the one that asks whether PowerShell may run scripts, is identical byte for byte in every Windows
 // shell (ROUTE_SHELLS). Each rule is proven on fixtures every run: a renamed entry file, a dropped variable name, PowerShell
 // started by path, PowerShell started as pwsh, and a route check that differs by one character.
+// Fourteenth rule: the Windows scripts (.ps1) and batch files (.cmd) are plain ASCII, with no byte order mark. Windows PowerShell
+// 5.1 reads a script without a byte order mark in the ANSI code page and cmd.exe reads a batch file in the console's, so
+// anything else is misread: a UTF-8 dash in a .ps1 can end a string early, and a byte order mark breaks a .cmd's first line.
+// Fifteenth rule: older getters land in the colons. cmd keeps its place in a running batch file as a byte count. Releases 1.8.0
+// to 1.15.2 ran Get-Mordecai.cmd where it was double-clicked, so one double-clicked in the app folder puts the new release's
+// Get-Mordecai.cmd over itself at its copy step and reads on in the new text from the byte its own copy step ended at
+// (RELEASED_GETTER_RESUMES). Each such byte must fall in Get-Mordecai.cmd's one block of lines made only of colons (labels, which
+// do nothing wherever cmd lands in them), which only such a getter reaches (a plain goto comes before it) and which sends it on
+// to just after this file's own update copy. Landing anywhere else runs half a line as a command: 1.15.2 landing in 1.15.3's
+// first draft stopped with a false "couldn't copy the new version", and 1.13.1 landing in 1.15.2 runs the first-install copy,
+// which overwrites ms.config.json. Get-Mordecai.cmd itself runs from a copy in the temporary folder, as Uninstall-Mordecai.cmd does,
+// so no later release joins the table. Proven on fixtures every run; where the release tags are present, the table is checked
+// against each tag's getter.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
@@ -100,6 +116,24 @@ const FETCHES = /\b(downloadstring|irm|invoke-restmethod|iwr|invoke-webrequest)\
 const STARTS_POWERSHELL = /\b(powershell|pwsh)(\.exe)?\b/i;
 // A line that hands PowerShell a download-and-run command. Comments that explain the rule name no command.
 const isCradle = (line) => STARTS_POWERSHELL.test(line) && RUNS.test(line) && FETCHES.test(line);
+// The Windows installer files a code page reads (the fourteenth rule), with how each misreads anything outside plain ASCII.
+const CODE_PAGE_READERS = [
+  [/\.ps1$/i, "Windows PowerShell 5.1 reads a script without a byte order mark in the computer's ANSI code page, so a UTF-8 dash or curly quote turns into other characters and can end a string early"],
+  [/\.cmd$/i, "cmd.exe reads a batch file in the console's code page, so the black window shows anything else garbled and a byte order mark breaks the first line"],
+];
+// Where a file's text first leaves plain ASCII, as "line n, column c (U+XXXX)", or "" when it never does.
+const nonAscii = (text) => {
+  const at = text.search(/[\u0080-\uffff]/);
+  if (at < 0) return "";
+  const lines = text.slice(0, at).split(/\r?\n/);
+  return `line ${lines.length}, column ${lines[lines.length - 1].length + 1} (U+${text.codePointAt(at).toString(16).toUpperCase().padStart(4, "0")})`;
+};
+// The fourteenth rule on one file: a .ps1 or .cmd that leaves plain ASCII, named with where and why; nothing for other files.
+const asciiProblems = (rel, text) => {
+  const reader = CODE_PAGE_READERS.find(([re]) => re.test(rel))?.[1];
+  const hit = reader ? nonAscii(text) : "";
+  return hit ? [`${rel}: not plain ASCII at ${hit}: ${reader}. Write it in plain ASCII (- for a dash, ' and " for quotes, no byte order mark).`] : [];
+};
 
 // ---- The ninth rule's extraction: every call the installers make to Microsoft's setup tool ----
 // Exported for the contract snapshot's maker (scripts/ms-contract.mjs), which runs the help of exactly these command paths.
@@ -466,6 +500,110 @@ export function routeChecksDiffer(texts) {
   return problems;
 }
 
+// ---- The fifteenth rule: where an older getter reads on in this one ----
+
+// The release zip's Get-Mordecai.cmd has CRLF line ends (.gitattributes: *.cmd text eol=crlf, which git archive applies), so every
+// byte below counts that text.
+const crlf = (text) => text.replace(/\r?\n/g, "\r\n");
+
+// Where each released getter that runs where it was double-clicked reads on in this release's Get-Mordecai.cmd: the byte just past
+// its own update copy (its robocopy line with /XD). The old texts stay out of the repository (1.8.0's starts PowerShell with a
+// download-and-run line that Microsoft Defender flags); the lint checks the table against the release tags where they are present.
+export const RELEASED_GETTER_RESUMES = [
+  { releases: "1.8.0 to 1.13.0", at: 4149 },
+  { releases: "1.13.1", at: 4179 },
+  { releases: "1.13.2", at: 4508 },
+  { releases: "1.13.3 to 1.15.2", at: 4582 },
+];
+
+// A getter that starts a copy of itself in the temporary folder before anything else, as Uninstall-Mordecai.cmd does.
+const RELAUNCH = /^copy \/y "%~f0" "%(\w+)%" >nul 2>&1 && "%\1%" \/from-temp$/i;
+
+/** The byte just past a getter's update copy (its robocopy line with /XD) in its CRLF text, where cmd reads on after it; -1 if none. */
+export function updateCopyEnd(text) {
+  let at = 0;
+  for (const line of crlf(text).split("\n")) {
+    at += line.length + 1;
+    if (/^robocopy .*\/XD /i.test(line)) return at;
+  }
+  return -1;
+}
+
+/**
+ * What keeps a Get-Mordecai.cmd text (`text`) from carrying on the released getters that land in it (`resumes`, as
+ * RELEASED_GETTER_RESUMES): it must start its temporary copy before its first copy step, and each byte must fall in its one block of
+ * colon-only lines, which a plain goto keeps the getter itself out of and which ends in "goto copied_by_older_getter", the label on
+ * the line after its update copy.
+ */
+export function olderGetterProblems(text, resumes, rel = "Get-Mordecai.cmd") {
+  const lines = crlf(text).split("\r\n");
+  const starts = [];
+  let at = 0;
+  for (const line of lines) {
+    starts.push(at);
+    at += line.length + 2;
+  }
+  const problems = [];
+  const relaunch = lines.findIndex((line) => RELAUNCH.test(line));
+  const firstCopy = lines.findIndex((line) => /^robocopy\b/i.test(line));
+  if (relaunch < 0 || (firstCopy >= 0 && firstCopy < relaunch)) {
+    problems.push(`${rel}: it must start a copy of itself in the temporary folder (copy /y "%~f0" ... /from-temp, as Uninstall-Mordecai.cmd does) before its first copy step, so its own update never rewrites the file it runs.`);
+  }
+  const copy = lines.findIndex((line) => /^robocopy .*\/XD /i.test(line));
+  if (copy < 0 || lines[copy + 1] !== ":copied_by_older_getter") {
+    problems.push(`${rel}: the label :copied_by_older_getter must be the line right after the update copy (the robocopy line with /XD), where an older getter's own copy step ended.`);
+  }
+  const blocks = [];
+  lines.forEach((line, i) => {
+    if (!/^:+$/.test(line)) return;
+    if (blocks.length && blocks.at(-1)[1] === i - 1) blocks.at(-1)[1] = i;
+    else blocks.push([i, i]);
+  });
+  if (blocks.length !== 1) {
+    problems.push(`${rel}: has ${blocks.length} blocks of lines made only of colons; it needs exactly one, where the released getters land (RELEASED_GETTER_RESUMES in tests/lint/installer.mjs).`);
+    return problems;
+  }
+  const [first, last] = blocks[0];
+  const from = starts[first];
+  const to = starts[last + 1];
+  if (!/^goto \w+$/i.test(lines[first - 1] ?? "")) {
+    problems.push(`${rel}:${first}: the line before the colons must be a plain goto, so that only an older getter that lands in them runs what follows them.`);
+  }
+  if (lines.slice(last + 1).find((line) => line.trim() !== "" && !isCommentLine(rel, line)) !== "goto copied_by_older_getter") {
+    problems.push(`${rel}: the first command after the colons must be "goto copied_by_older_getter", which carries an older getter on from its own copy step.`);
+  }
+  for (const { releases, at: byte } of resumes) {
+    if (byte >= from && byte < to) continue;
+    const n = starts.findLastIndex((start) => start <= byte) + 1;
+    const fix = byte < from ? `The lines above the colons grew: shorten them by at least ${from - byte} byte(s).` : `Add at least ${byte - to + 1} colon(s) to them.`;
+    problems.push(`${rel}:${n}: release ${releases}'s getter, double-clicked in the app folder, reads on at byte ${byte} of this file once its copy step has put this file over it, which is not in the lines of colons (bytes ${from} to ${to - 1}). ${fix}`);
+  }
+  return problems;
+}
+
+/** The update-copy byte of each release tag's Get-Mordecai.cmd that runs where it was double-clicked, as { tag, at }; none without tags. */
+function releasedGetterResumesFromTags() {
+  const tags = spawnSync("git", ["-C", APP, "tag", "--list", "v*"], { encoding: "utf8" });
+  const names = tags.status === 0 ? tags.stdout.split(/\r?\n/).filter(Boolean) : [];
+  if (!names.length) return [];
+  const read = spawnSync("git", ["-C", APP, "cat-file", "--batch"], { input: names.map((tag) => `${tag}:Get-Mordecai.cmd\n`).join(""), maxBuffer: 1 << 26 });
+  if (read.status !== 0) return [];
+  const out = read.stdout;
+  const found = [];
+  let i = 0;
+  for (const tag of names) {
+    const end = out.indexOf(10, i);
+    const size = /^\S+ blob (\d+)$/.exec(out.subarray(i, end).toString())?.[1];
+    i = end + 1;
+    if (size === undefined) continue;
+    const text = out.subarray(i, i + Number(size)).toString("latin1");
+    i += Number(size) + 1;
+    const at = updateCopyEnd(text);
+    if (at >= 0 && !crlf(text).split("\r\n").some((line) => RELAUNCH.test(line))) found.push({ tag, at });
+  }
+  return found;
+}
+
 // The rules. Run only when the lint itself runs (the snapshot maker imports the extraction above).
 function lint() {
   const SELF_TESTS = [
@@ -520,6 +658,17 @@ function lint() {
     if (!!bash4Hit(line) !== want) failures.push(`self-test: expected ${want ? "a bash 4 hit" : "no hit"} for: ${line}`);
   }
 
+  // The fourteenth rule's reading: where a Windows installer file first leaves plain ASCII, proven on samples every run.
+  const ASCII_TESTS = [
+    ["rem Keep this file plain ASCII.\r\nWrite-Host 'Setup stopped: no network.'\r\n", ""],
+    ["rem one\r\nrem caf\u00e9", "line 2, column 8 (U+00E9)"],
+    ["Write-Host 'a \u2013 b'", "line 1, column 15 (U+2013)"],
+    ["\uFEFF@echo off", "line 1, column 1 (U+FEFF)"],
+  ];
+  for (const [text, want] of ASCII_TESTS) {
+    if (nonAscii(text) !== want) failures.push(`self-test: expected ${want ? want : "plain ASCII"} for: ${JSON.stringify(text)} (got ${nonAscii(text) || "plain ASCII"})`);
+  }
+  if (asciiProblems("fixture.ps1", "a \u2013 b").length !== 1 || asciiProblems("fixture.mjs", "a \u2013 b").length !== 0) failures.push("self-test: the plain ASCII rule must hold a .ps1 to it and leave a .mjs alone");
   // The first two rules on one installer file's text: a download-and-run command line in any file, and for a Mac script (every
   // .sh file in scripts/install and its folders, and the .command file at the top) a bash 4+ feature.
   const fileProblems = (rel, text) => {
@@ -572,7 +721,10 @@ function lint() {
     console.error([...failures, ...frozenMissing].join("\n"));
     process.exit(1);
   }
-  for (const rel of files) failures.push(...fileProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+  for (const rel of files) {
+    const text = fs.readFileSync(path.join(APP, rel), "utf8");
+    failures.push(...fileProblems(rel, text), ...asciiProblems(rel, text));
+  }
   const macFiles = files.filter((f) => /\.(sh|command)$/i.test(f));
 
   // ---- Third rule: one pinned default ms CLI, the partner of the app's SDK ----
@@ -1410,6 +1562,46 @@ function lint() {
     proof("two route check lines", routeCheckProblems("fixture.cmd", `${line}\n${line}`, harnessLine).length, 1);
     for (const rel of ROUTE_SHELLS) {
       failures.push(...routeCheckProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), harnessText));
+    }
+  }
+
+  // ---- Fifteenth rule: the released getters that ran where they were double-clicked land in Get-Mordecai.cmd's colons ----
+  {
+    const colons = ":".repeat(20);
+    const getter = [
+      "@echo off",
+      'if "%~1"=="/from-temp" goto start',
+      'set "COPY=%TEMP%\\get.cmd"',
+      'copy /y "%~f0" "%COPY%" >nul 2>&1 && "%COPY%" /from-temp',
+      ":start",
+      "goto downloaded",
+      colons,
+      colons,
+      colons,
+      "rem Older getters land in the colons.",
+      "goto copied_by_older_getter",
+      ":downloaded",
+      'robocopy "%SRC%" "%DEST%" /E /XD .git >nul',
+      ":copied_by_older_getter",
+      "if errorlevel 8 goto copy_failed",
+      "",
+    ].join("\n");
+    const from = crlf(getter).indexOf(colons);
+    const lands = [{ releases: "first", at: from }, { releases: "last", at: from + 3 * (colons.length + 2) - 1 }];
+    expectProblems("older getters that land in the colons", olderGetterProblems(getter, lands), 0);
+    expectProblems("a line added above the colons", olderGetterProblems(getter.replace(":start\n", ":start\nrem one more line\n"), lands), 1);
+    expectProblems("colons cut short", olderGetterProblems(getter.replace(`${colons}\n`, ""), lands), 1);
+    expectProblems("a getter with no colons", olderGetterProblems(getter.replaceAll(`${colons}\n`, ""), lands), 1);
+    expectProblems("colons split in two", olderGetterProblems(getter.replace(`${colons}\n${colons}\n`, `${colons}\nrem\n${colons}\n`), lands), 1);
+    expectProblems("colons the getter itself runs into", olderGetterProblems(getter.replace("goto downloaded\n", "echo downloaded\n"), lands), 1);
+    expectProblems("colons that lead elsewhere", olderGetterProblems(getter.replace("goto copied_by_older_getter\n", "goto downloaded\n"), lands), 1);
+    expectProblems("the label away from the update copy", olderGetterProblems(getter.replace(":copied_by_older_getter\nif", "if"), lands), 1);
+    expectProblems("a getter that runs where it was double-clicked", olderGetterProblems(getter.replace(/^copy .*$/m, (line) => `rem ${"x".repeat(line.length - 4)}`), lands), 1);
+    if (updateCopyEnd("@echo off\nrobocopy a b /XD x >nul\nrem\n") !== 36) failures.push("self-test: updateCopyEnd must count the CRLF bytes through the update copy's line end (36)");
+    failures.push(...olderGetterProblems(fs.readFileSync(path.join(APP, "Get-Mordecai.cmd"), "utf8"), RELEASED_GETTER_RESUMES));
+    const listed = new Set(RELEASED_GETTER_RESUMES.map(({ at }) => at));
+    for (const { tag, at } of releasedGetterResumesFromTags()) {
+      if (!listed.has(at)) failures.push(`Get-Mordecai.cmd: release ${tag}'s getter runs where it was double-clicked and reads on at byte ${at} after its copy step; RELEASED_GETTER_RESUMES in tests/lint/installer.mjs doesn't list that byte: add it.`);
     }
   }
 

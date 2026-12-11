@@ -2,10 +2,14 @@
 rem Windows: download this one file and double-click it to install or update Mordecai. See INSTALL.md.
 rem It downloads the newest Mordecai release with Windows' own curl and tar, then runs the installer
 rem in the downloaded copy: install-windows.ps1, or install-windows.cmd (Node.js) where PowerShell is
-rem blocked.
-rem Never give PowerShell a command line that downloads a script and runs it: Microsoft Defender
-rem blocks that as Trojan:PowerShell/Sacepos, and the window only says "Access is denied".
-rem tests/lint/installer.mjs checks for it.
+rem blocked or won't run Mordecai's scripts (Group Policy allows only signed ones).
+rem It runs from a copy of itself in the temporary folder, so its copy step never rewrites the file it runs (as in
+rem Uninstall-Mordecai.cmd; see "Older getters" below). Started without "call", the copy has this window for good.
+if "%~1"=="/from-temp" goto start
+set "MORDECAI_GET_COPY=%TEMP%\mordecai-get-%RANDOM%%RANDOM%.cmd"
+copy /y "%~f0" "%MORDECAI_GET_COPY%" >nul 2>&1 && "%MORDECAI_GET_COPY%" /from-temp
+rem The copy couldn't be made: carry on from here.
+:start
 setlocal
 rem PowerShell must answer: when Windows refuses to start it ("Access is denied"), cmd may leave the
 rem error code unset, so a check of the code alone takes the PowerShell path anyway.
@@ -56,6 +60,19 @@ if defined MORDECAI_ARCHIVE goto copy_archive
 "%SystemRoot%\System32\curl.exe" -fsSL -o "%WORK%\mordecai.zip" "%URL%"
 if errorlevel 1 goto download_failed
 goto downloaded
+::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::
+rem Older getters. Release 1.15.2 and every one before it ran where it was double-clicked, and cmd reads a running batch
+rem file by its place in the file. Double-clicked in the app folder, such a getter copies this file over its own at its
+rem copy step, then reads on in this one from the byte its own copy step ended at: a byte in the lines of colons above (a
+rem line that starts with a colon is a label, so they do nothing wherever it lands in them). Only such a getter gets here,
+rem and it goes on from its own copy step. tests/lint/installer.mjs (the fifteenth rule) holds the byte each released
+rem getter lands on, and says how many colons to add or remove when the lines above them grow or shrink.
+goto copied_by_older_getter
 :copy_archive
 copy /y "%MORDECAI_ARCHIVE%" "%WORK%\mordecai.zip" >nul
 :downloaded
@@ -74,6 +91,7 @@ goto copied
 echo Updating your Mordecai in "%DEST%"
 rem Keeps what makes the app yours: ms.config.json, gestalt.config.json (the organization's own Gestalt), generated and the Git history.
 robocopy "%SRC%" "%DEST%" /E /NFL /NDL /NJH /NJS /NP /XD .git generated node_modules dist /XF ms.config.json gestalt.config.json >nul
+:copied_by_older_getter
 if errorlevel 8 goto copy_failed
 rem A copy set up with 1.13.2 or earlier has no gestalt.config.json: the release's empty one goes in, only when the app folder has none.
 robocopy "%SRC%" "%DEST%" gestalt.config.json /XC /XN /XO /NFL /NDL /NJH /NJS /NP >nul
@@ -85,6 +103,21 @@ rd /s /q "%WORK%" 2>nul
 set "MORDECAI_REPO=%REPO%"
 set "MORDECAI_BRANCH=%BRANCH%"
 if not "%PS_OK%"=="ok" goto install_without_powershell
+rem The second question, asked with the real thing: execution policy doesn't govern a command, so PowerShell can answer the
+rem first and then refuse the script file. PowerShell runs probe-windows.ps1, beside install-windows.ps1 in the copy it is
+rem about to run, the way it would run install-windows.ps1; no answer means it won't run the setup script either. Asked
+rem only after the first said yes, so a blocked PowerShell is never started twice. A release cut before the probe existed
+rem has none (this file is republished from main ahead of the next release): then the first answer stands, as before.
+if not exist "%DEST%\scripts\install\probe-windows.ps1" goto install_with_powershell
+set "PS_RUNS="
+for /f %%r in ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%DEST%\scripts\install\probe-windows.ps1" 2^>nul') do set "PS_RUNS=%%r"
+if "%PS_RUNS%"=="ok" goto install_with_powershell
+echo PowerShell on this computer won't run Mordecai's setup script, so Mordecai installs without it.
+goto install_without_powershell
+rem Never give PowerShell a command line that downloads a script and runs it: Microsoft Defender
+rem blocks that as Trojan:PowerShell/Sacepos, and the window only says "Access is denied".
+rem tests/lint/installer.mjs checks for it.
+:install_with_powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%DEST%\scripts\install\install-windows.ps1"
 goto done
 :install_without_powershell
@@ -108,3 +141,5 @@ goto done
 endlocal
 echo.
 pause
+rem The temporary copy removes itself last.
+if "%~1"=="/from-temp" (goto) 2>nul & del "%~f0"

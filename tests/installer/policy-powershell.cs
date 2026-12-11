@@ -2,8 +2,9 @@
 // The harness compiles it into the sandbox and puts it first on the installer's PATH. It runs the real Windows
 // PowerShell with the same command line, except that a script run with -File gets the execution policy in
 // HARNESS_PS_POLICY (AllSigned or RemoteSigned) instead of the -ExecutionPolicy Bypass it asked for: what a Group
-// Policy execution policy does, since it outranks -ExecutionPolicy. -Command lines (the installers' "is PowerShell
-// usable" check, the uninstaller's pop-ups) run unchanged, as they do under that policy. No policy is changed.
+// Policy execution policy does, since it outranks -ExecutionPolicy. So the setup scripts and the shells' probe beside them
+// (scripts/install/probe-windows.ps1, their second route question) meet the policy alike. -Command lines (the shells' first
+// "is PowerShell usable" question, the uninstaller's pop-ups) run unchanged, as they do under that policy. No policy is changed.
 using System;
 using System.Diagnostics;
 using System.IO;

@@ -47,6 +47,29 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.15.3",
+    date: "2026-12-10",
+    name: "Setup finishes where only signed scripts run",
+    summary: "On a computer that runs only signed PowerShell scripts, setup no longer stops before it starts: it finishes in the black window.",
+    items: [
+      {
+        title: "Set up where only signed scripts run",
+        text: "Some companies let PowerShell run only signed scripts, or only signed ones among the files you download. On those computers, double-clicking the installer showed PowerShell's refusal in a black window and stopped before setup began. Setup now notices, says so in one line, and finishes in that window: it asks the same questions there instead of in pop-ups, and leaves the Update and Uninstall icons as before. Only the weekly check for new versions isn't set up, because it needs PowerShell scripts; update with the icon instead. If setup stopped this way before, download {product} or the one-file installer again from the install guide and double-click it again.",
+        to: "/handbook",
+      },
+      {
+        title: "The installer says when the zip isn't extracted",
+        text: "Double-clicking the Windows installer inside the zip you downloaded, before extracting it, showed a line about PowerShell and a path it couldn't find, and stopped there. Now it says what to do: right-click the zip, choose Extract All, then double-click the installer in the new folder.",
+        to: "/handbook",
+      },
+      {
+        title: "Update with the one-file installer in your app folder",
+        text: "Setup leaves a copy of the one-file installer in your app folder. Double-clicked there to update, it put the new version over itself while it ran and then read the wrong lines: it could stop with \"couldn't copy the new version\", and a copy from 1.13.1 or earlier copied over your app's settings file. Now it runs from a copy of itself, and an older copy double-clicked in the app folder carries the update through to the end.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.15.2",
     date: "2026-12-10",
     name: "A room draft stays in {lootBox:many} until you save the room",

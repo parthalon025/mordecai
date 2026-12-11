@@ -1,6 +1,7 @@
 @echo off
 rem Mordecai setup for Windows computers where PowerShell is blocked. Install-Mordecai.cmd and
-rem Get-Mordecai.cmd run this when PowerShell won't start. It gets Git and Node.js ready, then
+rem Get-Mordecai.cmd run this when PowerShell won't start, or won't run Mordecai's setup script (an
+rem execution policy Group Policy sets, such as AllSigned). It gets Git and Node.js ready, then
 rem install-windows.mjs does the rest of what install-windows.ps1 does, asking in this window.
 rem Safe to run again: steps that are already done are skipped. See INSTALL.md.
 setlocal

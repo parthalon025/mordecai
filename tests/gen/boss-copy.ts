@@ -224,6 +224,26 @@ ok(v1152?.name === bySkin({ dungeon: "A room draft stays in loot boxes until you
 ok(!(v1152?.items ?? []).some((i) => /\bteams?\b|Microsoft/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft/i.test((v1152?.name ?? "") + (v1152?.summary ?? "")), "1.15.2 wording");
 // Plain's word for a loot box is a possessive ("Gestalt's suggestion"): no article or possessive goes in front of it.
 ok(!/(\bthe|\ba|'s) Gestalt's/.test(v1152?.items[0]?.text ?? ""), `1.15.2 item text reads right in each Skin (got ${v1152?.items[0]?.text})`);
+// 1.15.3: on a computer whose PowerShell runs only signed scripts (#143), setup finishes in the black window instead of stopping
+// at PowerShell's refusal. The note says where in a Manager's words (never the policy's name), what is the same and what isn't
+// set up there, and tells whoever was stopped to get the newest copy and double-click again.
+const v1153 = RELEASES.find((r) => r.version === "1.15.3")!;
+ok(!!v1153 && RELEASES[RELEASES.indexOf(v1153) + 1] === v1152, `release 1.15.3 follows 1.15.2 (got ${RELEASES[RELEASES.indexOf(v1153) + 1]?.version})`);
+ok(
+  v1153?.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    "Set up where only signed scripts run /handbook; The installer says when the zip isn't extracted /handbook; Update with the one-file installer in your app folder /handbook",
+  `1.15.3 items (got ${v1153?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+// The installer double-clicked inside the zip says how to extract it, in the words Windows uses; the one-file installer in the app
+// folder runs from a copy of itself, and an older one double-clicked there finishes the update.
+ok(/right-click the zip, choose Extract All, then double-click the installer in the new folder/.test(v1153?.items[1]?.text ?? ""), "1.15.3 says how to extract the zip, as the installer does");
+ok(/runs from a copy of itself/.test(v1153?.items[2]?.text ?? "") && /older copy double-clicked in the app folder carries the update through/.test(v1153?.items[2]?.text ?? ""), "1.15.3 says the app folder's one-file installer runs from a copy and an older one finishes the update");
+ok(/runs only signed PowerShell scripts/.test(v1153?.summary ?? "") && /finishes in the black window/.test(v1153?.summary ?? ""), "1.15.3's summary says where setup stopped and how it finishes now, in plain words");
+ok(
+  /same questions/.test(v1153?.items[0]?.text ?? "") && /weekly check for new versions isn't set up/.test(v1153?.items[0]?.text ?? "") && /double-click it again/.test(v1153?.items[0]?.text ?? ""),
+  "1.15.3 says the questions are the same, the weekly check isn't set up there, and a stopped install finishes when run again",
+);
+ok(!!v1153 && !v1153.items.some((i) => /\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(v1153.name + v1153.summary), "1.15.3 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

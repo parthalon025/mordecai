@@ -1,4 +1,5 @@
-// Mordecai setup for Windows computers where PowerShell is blocked. install-windows.cmd runs this once
+// Mordecai setup for Windows computers where PowerShell is blocked or won't run Mordecai's scripts (an
+// execution policy Group Policy sets, such as AllSigned). install-windows.cmd runs this once
 // Git and Node.js are ready. It does what install-windows.ps1 does from there, asking its questions in
 // the black window instead of pop-ups. Safe to run again: steps that are already done are skipped.
 // Keep it in step with install-windows.ps1: the two must leave the same copy of the app behind.
@@ -392,7 +393,8 @@ let url = firstUrl(ms.read("app", "play", "--no-browser").out);
 // ---- 7. Updates ----
 
 // The Update Mordecai icon runs a copy of the app's own Get-Mordecai.cmd, which finds PowerShell
-// blocked and updates without it. It never changes, so an update never rewrites it while it runs.
+// blocked, or unwilling to run the setup script, and updates without it. It never changes, so an
+// update never rewrites it while it runs.
 const updater = [
   "@echo off",
   "rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.",
@@ -451,7 +453,7 @@ try {
   }
   console.log("To update later, double-click Update Mordecai on your desktop or in the Start menu.");
   console.log("Uninstall Mordecai, next to it, removes Mordecai from this computer.");
-  console.log("The weekly check for new versions needs PowerShell, so it isn't set up on this computer.");
+  console.log("The weekly check for new versions needs PowerShell scripts, so it isn't set up on this computer.");
 } catch (error) {
   console.log(error instanceof Error ? error.message : String(error));
   console.log(
