@@ -419,7 +419,7 @@ setup_updates() {
   # Fetches the newest downloader each time and hands off to it. An update runs from this icon, so setup
   # writes it while it runs, and bash reads on in a running script at its old byte count: each Update
   # icon is written to a hidden file beside it, made runnable and moved over it, so a running icon keeps
-  # the file it opened and finishes its own text (the installer lint's eighteenth rule).
+  # the file it opened and finishes its own text (the installer lint's nineteenth rule).
   # No MORDECAI_BRANCH here: set, it would make every update download the branch instead of the newest
   # release. The downloader reads the branch from the setup folder when it needs one.
   local updater="$TOOLS/Update Mordecai.command"
