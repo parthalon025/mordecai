@@ -17,8 +17,7 @@ import {
   activeAccount,
   blockedToolStop,
   errorLine,
-  folderKind,
-  folderStop,
+  folderStopWords,
   gcmReading,
   gcmSaid,
   gcmStateAnswer,
@@ -322,15 +321,14 @@ function npmCall(kind, args) {
 
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
 
-// The app folder's path (setup-check.mjs folderKind and folderStop, the Module's; spec #304): where the build can't work (an &, a ^ or a ; in
+// The app folder's path (setup-check.mjs folderStopWords, the Module's; spec #304): where the build can't work (an &, a ^ or a ; in
 // the path, or a network share) or the setup tool can't start (those characters in the setup folder's path), setup stops here, before it
 // installs anything for the app and before every npm call, saying whose move it is and where to move the Mordecai folder. Nothing is shown
 // when the path is fine, and a check that throws goes on as today.
 {
   let words = "";
   try {
-    const kind = folderKind(appDir, tools);
-    words = kind === "fine" ? "" : folderStop(kind, appDir, tools, env.USERPROFILE, env.SystemDrive);
+    words = folderStopWords({ app: appDir, setup: tools, user: env.USERPROFILE, drive: env.SystemDrive });
   } catch {
     words = "";
   }
