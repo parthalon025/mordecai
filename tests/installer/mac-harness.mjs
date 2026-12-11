@@ -447,14 +447,15 @@ export function prepareGcm(sandbox, mode = "set-up") {
 }
 
 /**
- * The phase key gcmLauncher: Git's trace (`trace`, its text, or null when there is none) must show Git ran the stand-in launcher in
- * `launcherDir` for a sign-in (get), the way a helper value in the "!" form runs it: a run_command line that holds the launcher's full
- * path and ends with get (Git's trace quotes the command again, so the path's own quotes come back as '\''). Returns the failure, or none.
+ * The phase key gcmLauncher: Git's trace in the sandbox (none counts as no sign-in) must show Git ran the stand-in launcher in `folder` of
+ * the sandbox's harness folder for a sign-in (get), the way a helper value in the "!" form runs it: a run_command line that holds the
+ * launcher's full path and ends with get (Git's trace quotes the command again, so the path's own quotes come back as '\''). Reads the
+ * trace here, as credentialHelperProblems does, so the runner names only the sandbox and the phase's folder. Returns the failure, or none.
  */
-export function launcherRanProblems(trace, launcherDir) {
-  const launcher = `${launcherDir}/git-credential-manager`; // the Mac's path, also where the self-test runs on Windows
-  const ran = (trace ?? "").split(/\r?\n/).some((line) => /\brun_command:/.test(line) && line.includes(launcher) && /\sget'?\s*$/.test(line));
-  return ran ? [] : [`Git's trace shows no sign-in through the launcher in the folder "${path.basename(launcherDir)}"`];
+export function launcherRanProblems(sandbox, folder) {
+  const launcher = `${sandbox.harness}/${folder}/git-credential-manager`; // the Mac's path, also where the self-test runs on Windows
+  const ran = (read(sandbox.gitTrace) ?? "").split(/\r?\n/).some((line) => /\brun_command:/.test(line) && line.includes(launcher) && /\sget'?\s*$/.test(line));
+  return ran ? [] : [`Git's trace shows no sign-in through the launcher in the folder "${folder}"`];
 }
 
 /**

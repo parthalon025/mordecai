@@ -252,7 +252,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // Git reached no credential helper but the stand-in (Git's trace), in any run: a real one would sign in for real.
           ...credentialHelperProblems(sandbox),
           // gcmLauncher: Git signed in through the stand-in launcher in that folder of the harness folder (Git's trace).
-          ...(ph.gcmLauncher ? launcherRanProblems(read(sandbox.gitTrace), `${sandbox.harness}/${ph.gcmLauncher}`) : []),
+          ...(ph.gcmLauncher ? launcherRanProblems(sandbox, ph.gcmLauncher) : []),
           // gcmWindows: how many times the stand-in Git Credential Manager opened its sign-in window in this run.
           ...(ph.gcmWindows !== undefined && windows !== ph.gcmWindows ? [`Git Credential Manager opened its sign-in window ${windows} time(s) in this run, not ${ph.gcmWindows}`] : []),
           // noPrivateText: the last message holds no address of the Git host, no id and no home folder.

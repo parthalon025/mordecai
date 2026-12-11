@@ -768,11 +768,17 @@ expect("a program of another name in the sandbox is flagged", launcherTrace(`12:
 
 // ---- gcmLauncher: Git signed in through the launcher the check found (Git's trace) ----
 
+// The runner hands over the sandbox and the phase's folder; the trace is read from the sandbox's file here, as a run reads it.
 const ranIn = path.posix.join(sandboxDir, "harness", "gcm launcher");
-expect("a sign-in through the launcher in a folder whose name has a space passes", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`, ranIn).length === 0);
-expect("only a store through it is no sign-in", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' store'`, ranIn).length === 1);
-expect("a sign-in through the default launcher is not one through the found one", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/git-credential-manager'\\'' get'`, ranIn).length === 1);
-expect("no trace is no sign-in", launcherRanProblems(null, ranIn).length === 1);
+const ranThrough = (line) => {
+  const file = path.join(traceDir, `ran-${Math.random().toString(36).slice(2)}.txt`);
+  fs.writeFileSync(file, `12:00:00.000000 git.c:463 trace: built-in: git push -u origin HEAD\n${line}\n`);
+  return launcherRanProblems({ gitTrace: file, harness: path.posix.join(sandboxDir, "harness") }, "gcm launcher");
+};
+expect("a sign-in through the launcher in a folder whose name has a space passes", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`).length === 0);
+expect("only a store through it is no sign-in", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' store'`).length === 1);
+expect("a sign-in through the default launcher is not one through the found one", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/git-credential-manager'\\'' get'`).length === 1);
+expect("a run with no Git trace file is no sign-in, naming the folder", /"gcm launcher"/.test(launcherRanProblems({ gitTrace: path.join(traceDir, "none.txt"), harness: path.posix.join(sandboxDir, "harness") }, "gcm launcher").join()));
 
 // ---- The Mac installer's reader of gcm-state (gcm_state): only exit 0 with a known word is acted on ----
 
