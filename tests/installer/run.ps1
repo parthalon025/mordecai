@@ -369,7 +369,7 @@ try {
       if (-not $branch) { $seen = @($seen) + @("the copy is on no branch, so it tracks no remote (not '$($ph.Upstream)')") }
       elseif ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch $branch tracks '$tracks', not '$($ph.Upstream)'") }
     }
-    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
+    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
     $seen = @($seen) + @(Test-NpmTrust -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
     # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
     if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }

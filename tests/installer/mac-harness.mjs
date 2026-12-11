@@ -881,6 +881,8 @@ const callTrusts = (call) => trustsComputerCertificates(call.nodeOptions);
  *   trustStays       every npm and ms call from the first trusting one on trusts too (the rest of the run)
  *   nodeOptionsKept  text every trusting call's NODE_OPTIONS still holds (the Manager's own options)
  *   noTrust          no call trusts (a failure that isn't a certificate one never retries)
+ *   msTrust          { <regex>: "plain"/"trust" for each ms call of that kind, in order }: { "^auth login$": ["plain", "trust"] } is a
+ *                    sign-in that failed on a certificate and was tried once more with the trust option
  * Returns the problems.
  */
 export function npmTrustProblems({ npmCalls = [], msCalls = [], phase = {} }) {
@@ -906,6 +908,10 @@ export function npmTrustProblems({ npmCalls = [], msCalls = [], phase = {} }) {
   if (phase.nodeOptionsKept) {
     const dropped = all.filter((c) => callTrusts(c.call) && !String(c.call.nodeOptions).includes(phase.nodeOptionsKept));
     if (dropped.length) problems.push(`the retry dropped NODE_OPTIONS' '${phase.nodeOptionsKept}' from: ${dropped.map((c) => `${c.what} (NODE_OPTIONS=${c.call.nodeOptions})`).join(" | ")}`);
+  }
+  for (const [re, want] of Object.entries(phase.msTrust ?? {})) {
+    const got = msCalls.filter((c) => new RegExp(re).test(c.argv.join(" "))).map((c) => (callTrusts(c) ? "trust" : "plain")).join(",");
+    if (got !== want.join(",")) problems.push(`ms calls matching ${re} ran as [${got}], not [${want.join(",")}] ('trust': with the computer's certificates)`);
   }
   if (phase.noTrust) {
     const trusted = all.filter((c) => callTrusts(c.call));

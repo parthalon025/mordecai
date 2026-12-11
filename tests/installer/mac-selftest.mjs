@@ -481,6 +481,9 @@ expect(
 expect("the Manager's own options kept beside the trust option pass", npmTrustProblems({ npmCalls: [npmCall(2, ciTool, "--max-old-space-size=4096 --use-system-ca")], msCalls: [], phase: { nodeOptionsKept: "--max-old-space-size=4096" } }).length === 0);
 expect("any trusting call where none may trust is red", npmTrustProblems({ npmCalls: [npmCall(1, appInstall)], msCalls: [msCall(2, ["app", "deploy"], "--use-system-ca")], phase: { noTrust: true } }).length === 1);
 expect("the trust option as a whole word only (a longer option is not it)", npmTrustProblems({ npmCalls: [npmCall(1, appInstall, "--use-system-ca-not")], msCalls: [], phase: { noTrust: true } }).length === 0);
+const logins = [msCall(4, ["auth", "login"]), msCall(6, ["auth", "login"], "--use-system-ca")];
+expect("a sign-in tried once more with the trust option passes msTrust", npmTrustProblems({ msCalls: logins, phase: { msTrust: { "^auth login$": ["plain", "trust"] } } }).length === 0);
+expect("a second sign-in without the trust option is red, naming the kind", /auth login\$ ran as \[plain,plain\]/.test(npmTrustProblems({ msCalls: [logins[0], msCall(6, ["auth", "login"])], phase: { msTrust: { "^auth login$": ["plain", "trust"] } } }).join()));
 expect("a phase that names none of the keys is held to nothing", npmTrustProblems({ npmCalls: retried.npm, msCalls: retried.ms, phase: {} }).length === 0);
 
 // stopDialog: the stop dialog's own text, line breaks and all (lastSaw reads it flattened).
