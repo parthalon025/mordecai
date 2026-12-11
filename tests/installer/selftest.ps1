@@ -546,10 +546,15 @@ try {
   Expect "an elevated run is refused for a WindowsFolder phase too, and a normal one is not (got: $elevatedOnly)" ($elevatedOnly -match 'elevated' -and $null -eq (Get-ElevatedRunProblem $false 'x'))
   Expect 'the fallback folders are the Windows folder and Windows PowerShell''s own' ((Get-FallbackFolders).Count -eq 2 -and (Get-FallbackFolders)[1] -like '*\WindowsPowerShell\v1.0')
   # A whole run on a computer that is elevated, or can't open its share, ends with exit code 2 and the reason: never green or red.
-  foreach ($case in @(@{ Fixture = 'elevated'; Says = 'this run is elevated' }, @{ Fixture = 'no-share'; Says = "can't open the administrative share" })) {
+  # The elevated check comes first (harness.psm1: Get-NetworkRunProblem), so the no-share reason shows only on a computer that is not
+  # elevated; on an elevated one (GitHub's hosted Windows machines) a no-share run says the run is elevated. Read before the fixture is set.
+  $realElevated = Test-Elevated
+  $noShareSays = if ($realElevated) { 'this run is elevated' } else { "can't open the administrative share" }
+  foreach ($case in @(@{ Fixture = 'elevated'; Says = 'this run is elevated' }, @{ Fixture = 'no-share'; Says = $noShareSays })) {
     $env:MORDECAI_HARNESS_FIXTURE = $case.Fixture
     try { $ran = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'run.ps1') -Scenario 'unc-ps' 2>&1) -join "`n"; $ranExit = $LASTEXITCODE } finally { Remove-Item Env:MORDECAI_HARNESS_FIXTURE -ErrorAction SilentlyContinue }
-    Expect "a $($case.Fixture) computer ends a network scenario with exit code 2 and the reason (exit $ranExit; $ran)" ($ranExit -eq 2 -and $ran -match 'VERDICT: error' -and $ran -match [regex]::Escape($case.Says))
+    $shown = if ($case.Fixture -eq 'no-share' -and $realElevated) { ' (this computer is elevated, so the elevated reason comes first and the no-share reason can''t be shown here)' } else { '' }
+    Expect "a $($case.Fixture) computer ends a network scenario with exit code 2 and the reason$shown (exit $ranExit; $ran)" ($ranExit -eq 2 -and $ran -match 'VERDICT: error' -and $ran -match [regex]::Escape($case.Says))
   }
   # run.ps1 throws the problem for a Network phase, which ends the run as a harness failure (VERDICT: error, exit code 2).
   $liveProblem = Get-NetworkRunProblem (Join-Path $fixture.Dir 'x') (Test-Elevated)
