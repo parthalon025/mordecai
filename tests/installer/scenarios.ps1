@@ -32,8 +32,9 @@
 #               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
 #               run where the first winget on PATH isn't the stand-in (Get-UnsafeWingetAnswer).
 #   Winget      a bare computer's stand-in winget answers per package id: @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = '<line>' } }
-#               (the code it exits with and the line it prints; an id without one exits 0). On the PowerShell route every id the
-#               installers can ask for must answer a code that didn't go in (harness.psm1: Get-PathRebuildRisk).
+#               (the code it exits with and the line it prints; an id without one exits 0), or @{ UserGit = $true }: Git installed
+#               for one user, a stub git.exe in the sandbox's per-user Git folder (harness.psm1: Get-UserGitDir) and exit 0. On the
+#               PowerShell route every id the installers can ask for must answer a code that didn't go in (Get-PathRebuildRisk).
 #   KeepGit     $true: the bare computer keeps Git on PATH, so only Node.js is missing.
 #   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
 #               `git init -b`. Every call its mode doesn't answer runs this computer's Git. Not with Bare (no Git there at all).
@@ -1013,6 +1014,35 @@ foreach ($code in $WingetWentInAnswers.Keys) {
         NoMsCalls = $EveryMsVerb
       })
   }
+}
+
+# Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
+# standard user, where install-windows.cmd doesn't look today, so it stops once with the restart words right after the Git step.
+# Each scenario holds the run to the fixed path (#323): on to the Node.js check, whose answer is the default (exit 0, nothing
+# installed), and Node.js's restart words. No PowerShell twin: that route rebuilds PATH from this computer's saved PATH, which
+# the PATH rebuild guard refuses, and the real per-user installer writes that saved PATH.
+$RestartStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
+$UserGitPhase = @{
+  Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git', 'OpenJS.NodeJS.LTS')
+  Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  ExpectStop = "==== Checking for Node\.js[\s\S]*$RestartStop"
+  Saw = @("==== Installing Git[\s\S]*==== Checking for Node\.js[\s\S]*==== Installing Node\.js[\s\S]*this window can't find it yet")
+  NotSaw = @("Windows couldn't install Git")
+  LastSaw = @('Close this window and double-click Install-Mordecai again')
+  NoMsCalls = $EveryMsVerb
+}
+$Scenarios['git-per-user-node'] = @{
+  Description = 'bare-computer where winget installs Git for one user (the user-Git answer: a stub git.exe in the per-user Git folder, exit 0), PowerShell blocked: setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
+  Expect = "red: Setup stopped: the new program was installed, but this window can't find it yet. (right after ==== Installing Git: setup looks for Git in Program Files only)"
+  Phases = @($UserGitPhase + @{ Winget = @{ 'Git.Git' = @{ UserGit = $true } } })
+}
+$Scenarios['git-per-user-already-node'] = @{
+  Description = 'git-per-user-node where Git is already in the per-user Git folder (not on this window''s PATH), so winget answers 0x8A15002B (no applicable update): setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
+  Expect = "red: Setup stopped: the new program was installed, but this window can't find it yet. (right after ==== Installing Git: setup looks for Git in Program Files only)"
+  Phases = @($UserGitPhase + @{
+      Before = { param($Sandbox, $AppDir) Add-UserGitStub $Sandbox }
+      Winget = @{ 'Git.Git' = @{ Code = '0x8A15002B'; Says = $WingetWentInAnswers['0x8A15002B'] } }
+    })
 }
 
 $Scenarios
