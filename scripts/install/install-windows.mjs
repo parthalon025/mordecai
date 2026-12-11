@@ -17,7 +17,10 @@ import {
   activeAccount,
   blockedToolStop,
   errorLine,
+  gcmReading,
   gcmSaid,
+  gcmStateAnswer,
+  gcmStop,
   gestaltNamed,
   gitFloorStop,
   keepNpmLog,
@@ -299,6 +302,29 @@ function npmCall(kind, args) {
 }
 
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
+
+// Git Credential Manager, checked the setup tool's way (gcmStateAnswer, read as every route reads it, gcmReading; spec #369): the tool
+// won't register the app without it, so a computer whose Git doesn't use it, or where Windows won't start it, stops here, before the
+// setup tool and the sign-in. Windows never downloads it and never sets a helper. Nothing is shown when it is ready, and a check that
+// couldn't run (or throws) goes on as today: the tool's own check still stands behind it.
+{
+  let reading = null;
+  try {
+    const { status, text } = gcmStateAnswer();
+    reading = gcmReading(status, text);
+  } catch {
+    reading = null;
+  }
+  if (reading && reading.kind !== "ready") {
+    let words = "";
+    try {
+      words = gcmStop("windows", reading.kind);
+    } catch {
+      words = "";
+    }
+    stopSetup(words || "Setup couldn't finish getting ready to sign in. Please open an issue on Mordecai's GitHub page with the text in this window.");
+  }
+}
 
 step("Getting Microsoft's setup tool");
 // The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
