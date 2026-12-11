@@ -434,6 +434,15 @@ updates_words() {
   case $? in 0) return 0 ;; 1) UPDATES_TEXT=""; return 1 ;; *) UPDATES_TEXT=""; return 2 ;; esac
 }
 
+# Apple's download mark (the quarantine attribute) on a copy of Uninstall Mordecai: a browser and Archive Utility leave it on every file
+# of an unzipped Mordecai.zip, a copy keeps it (and so does a copy over an older marked file), and Gatekeeper refuses to open a marked
+# .command ("Apple could not verify ... is free of malware"). A copy with a mark loses it; a copy with none is left alone and nothing is
+# printed. A failure is ignored: the icon is then as it was, and the next update tries again.
+clear_download_mark() {
+  xattr -p com.apple.quarantine "$1" >/dev/null 2>&1 && xattr -d com.apple.quarantine "$1" >/dev/null 2>&1
+  return 0
+}
+
 # The setup folder's own files: what was downloaded and from where, and the two icons that live there. The Update icon fetches the newest
 # downloader each time and hands off to it. An update runs from this icon, so setup writes it while it runs, and bash reads on in a
 # running script at its old byte count: each Update icon is written to a hidden file beside it, made runnable and moved over it, so a
@@ -459,7 +468,9 @@ write_setup_files() {
     printf 'echo\nread -r -p "Press Return to close this window. " _\n'
   } > "$next" && chmod +x "$next" && mv -f "$next" "$updater" || { rm -f "$next"; return 1; }
   local uninstaller="$TOOLS/Uninstall Mordecai.command"
-  cp scripts/install/uninstall-mac.sh "$uninstaller" && chmod +x "$uninstaller"
+  cp scripts/install/uninstall-mac.sh "$uninstaller" && chmod +x "$uninstaller" || return 1
+  clear_download_mark "$uninstaller"
+  return 0
 }
 
 # The Desktop copies, checked one by one. The Desktop missing is "missing". The Desktop there and either copy failing (the tool's exit
@@ -475,6 +486,7 @@ write_desktop_icons() {
   if cp "$updater" "$desktop_next" 2>/dev/null && chmod +x "$desktop_next" 2>/dev/null && mv -f "$desktop_next" "$HOME/Desktop/Update Mordecai.command" 2>/dev/null; then :; else rm -f "$desktop_next" 2>/dev/null; made=no; fi
   [ -x "$HOME/Desktop/Update Mordecai.command" ] || made=no
   cp "$uninstaller" "$HOME/Desktop/Uninstall Mordecai.command" 2>/dev/null || made=no
+  clear_download_mark "$HOME/Desktop/Uninstall Mordecai.command"
   [ -x "$HOME/Desktop/Uninstall Mordecai.command" ] || made=no
   [ "$made" = yes ] || DESKTOP_STATE=denied
   return 0

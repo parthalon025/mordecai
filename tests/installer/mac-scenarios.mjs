@@ -179,9 +179,8 @@ export const SCENARIOS = {
     ],
   },
   "uninstall-icon-quarantine": {
-    description: "A first install from the unzipped release whose Mac uninstaller carries Apple's download mark (quarantined: as Safari and Archive Utility leave it), then an update over an Uninstall Mordecai icon on the Desktop that carries the mark: neither the Desktop copy nor the setup folder's may carry it afterwards, or Gatekeeper refuses the icon (\"Apple could not verify ... is free of malware\"). Macs only (extended attributes). Red until the Mac installer removes the mark (#289); if the first run is green the scenario stays as a guard, and #289 waits for #188's Gatekeeper check on a real Mac.",
-    expect: "red",
-    expectSymptom: "^check failed: the Uninstall Mordecai icon carries Apple's download mark",
+    description: "A first install from the unzipped release whose Mac uninstaller carries Apple's download mark (quarantined: as Safari and Archive Utility leave it), then an update over an Uninstall Mordecai icon on the Desktop that carries the mark: neither the Desktop copy nor the setup folder's may carry it afterwards, or Gatekeeper refuses the icon (\"Apple could not verify ... is free of malware\"). Macs only (extended attributes). Green since #289 (setup looks at each Uninstall Mordecai copy after copying it and removes the mark from a copy that carries one, so the update also repairs an icon an earlier setup left); Gatekeeper itself is checked by #188's run on a real Mac.",
+    expect: "green",
     phases: [
       { entry: "package", before: "quarantined", noDownloadMark: ["Desktop", "setup folder"], check: "fresh" },
       { entry: "package", before: "quarantined", noDownloadMark: ["Desktop", "setup folder"], check: "update" },
