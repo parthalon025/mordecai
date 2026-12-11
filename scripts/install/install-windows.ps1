@@ -236,15 +236,51 @@ function Update-Path {
 
 function Test-Command([string]$name) { return [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 
-# Why an npm install of $what failed, in plain words. Work computers often get packages from the
-# organization's own package source, which holds new versions back for about a week.
-function Get-NpmTrouble([string]$what) {
-  $registry = ((& npm config get registry 2>$null) | Out-String).Trim()
-  $source = try { ([Uri]$registry).Host } catch { '' }
-  if ($source -and $source -ne 'registry.npmjs.org') {
-    return "Couldn't download $what. Your organization's package source ($source) didn't have a part this version needs. Such sources often hold new versions back for about a week.`r`n`r`nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with ""npm error"" in the black window."
+# What setup-check.mjs prints for a command (each word one argument), without the last line break; $LASTEXITCODE is its exit
+# code. Through a file, so the text keeps every character (PowerShell 5.1 reads a program's output in the console's code page).
+function Read-SetupCheck {
+  $outFile = [IO.Path]::GetTempFileName()
+  $quoted = @($args | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }) -join ' '
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ' + $quoted + ' >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $code = $LASTEXITCODE
+  $out = [IO.File]::ReadAllText($outFile)
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+  $global:LASTEXITCODE = $code
+  return $out.TrimEnd("`r", "`n")
+}
+
+# Every npm install and npm ci goes through Invoke-Npm (tests/lint/installer.mjs holds the installer to it): -Kind tool (Microsoft's
+# setup tool, $CliPackage) or app (the parts the app is built from), then npm's arguments. Call it as a statement of its own, so
+# npm's output stays on the black window. When npm fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause.
+# A certificate Node.js doesn't trust (a company network that checks secure connections) gets one more try: retry-env says what
+# to set for the rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the certificates this computer trusts,
+# as the browser does) and the line to show, and the call runs again through the relay, which keeps npm's error text in
+# npm-error.txt. Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts the
+# computer's certificates. When the call still fails, $NpmStop is the stop's whole words (npm-stop), else ''.
+$NpmErrors = Join-Path $Tools 'npm-error.txt'
+$NpmStop = ''
+function Invoke-Npm([string]$Kind) {
+  $npmArgs = @($args)
+  $script:NpmStop = ''
+  $since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  & npm @npmArgs
+  $code = $LASTEXITCODE
+  if ($code -ne 0 -and (Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools) -eq 'certificate') {
+    $retry = Read-SetupCheck retry-env npm
+    if ($LASTEXITCODE -eq 0) {
+      foreach ($line in ($retry -split "`r?`n")) {
+        if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
+        elseif ($line) { Write-Host $line }
+      }
+      & node $SetupCheck tee-errors $NpmErrors npm @npmArgs
+      $code = $LASTEXITCODE
+    }
   }
-  return "Couldn't download $what. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in the black window say what went wrong."
+  if ($code -ne 0) { $script:NpmStop = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage }
+  Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
+  $global:LASTEXITCODE = $code
 }
 
 # Runs git add -A and, when something changed, git commit, and stops with plain words when either fails (git's own
@@ -389,11 +425,11 @@ if ($toolCheck -eq 1 -and $CliLock.Count) { $toolCheck = 4 }
 if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $Tools. Close any other window that uses it, then double-click Install-Mordecai again." }
 if ($toolCheck -eq 1) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
-  & npm install --prefix $Tools $CliPackage --no-fund --no-audit
-  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
+  Invoke-Npm tool install --prefix $Tools $CliPackage --no-fund --no-audit
+  if ($NpmStop) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -eq 3) {
-  & npm ci --prefix $Tools --no-fund --no-audit --ignore-scripts
-  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
+  Invoke-Npm tool ci --prefix $Tools --no-fund --no-audit --ignore-scripts
+  if ($NpmStop) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -ne 0) {
   Stop-Setup -FreshStart ("This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\install\cli is missing or was changed. The black window says what is wrong.`r`n`r`n" +
     'Download the newest Get-Mordecai.cmd and double-click it.')
@@ -512,8 +548,8 @@ if ($sdkCheck -ne 0) {
   Stop-Setup -FreshStart ("This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.`r`n`r`n" +
     "Delete this folder:`r`n$AppDir`r`nand the setup folder:`r`n$Tools`r`n`r`nThen download Get-Mordecai.cmd again and double-click it.")
 }
-& npm install --no-fund --no-audit
-if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble 'the parts the app is built from') }
+Invoke-Npm app install --no-fund --no-audit
+if ($NpmStop) { Stop-Setup $NpmStop }
 & npm run build
 if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 

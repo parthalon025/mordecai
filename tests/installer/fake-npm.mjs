@@ -7,14 +7,21 @@
 // in the sandbox, so the call is refused and the run is red.
 // The rules are npmAnswer below, which the routing exec Adapter (routing-exec.mjs) answers npm calls with too: one set of
 // rules for the harness and the setup Module's tests.
-//   FAKE_NPM_LOG   JSON lines, one per call: { at, argv, cwd, faked, exit, refused? }
-//   FAKE_NPM_FAIL  comma list: install, build
+// A network that checks secure connections: FAKE_NPM_FAIL=cert fails every npm install and npm ci (the setup tool's ci from its
+// lock and the app's install) with npm 11's certificate failure (SELF_SIGNED_CERT_IN_CHAIN) unless NODE_OPTIONS holds the trust
+// option, as Node.js does once it trusts the computer's certificates; cert-always fails them even then (a certificate the
+// computer doesn't trust either). Like npm, it writes a debug log for every call it answers itself: <time>-debug-0.log in
+// npm_config_logs_dir, else in _logs under npm_config_cache, with the failure's "<n> error" lines (tests/installer/npm-samples.mjs).
+//   FAKE_NPM_LOG   JSON lines, one per call: { at, argv, cwd, faked, exit, trust, nodeOptions, refused? }
+//   FAKE_NPM_FAIL  comma list: install (a dropped connection, ECONNRESET), build, cert, cert-always
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 import { npmCliPath } from "./mac-harness.mjs";
+import { NPM_SAMPLES, npmDebugLogName, npmDebugLogText, npmErrorText } from "./npm-samples.mjs";
 
 // What the real build does with code in generated/ that imports a package package.json doesn't depend on (a setup
 // tool for another SDK wrote it, or an earlier one that the installers' conversion didn't cover): Rollup can't
@@ -33,20 +40,28 @@ function unresolvedImport(cwd) {
 
 /**
  * The stand-in npm's answer to one call, made in `cwd`: { exit, stdout, stderr, faked: true, refused? } for a call it fakes or
- * refuses (the app's install or build is done in `cwd`), or null for one the real npm would get. `fails` holds "install" and
- * "build" for the calls that fail the way the network or the build does; `realBuild` fakes nothing but the refusal.
+ * refuses (the app's install or build is done in `cwd`), or null for one the real npm would get. `fails` holds "install",
+ * "build", "cert" and "cert-always" for the calls that fail the way the network or the build does; `trusting`: whether Node.js
+ * trusts the computer's certificates (the trust option in NODE_OPTIONS); `realBuild` fakes nothing but the refusal and the
+ * certificate failures. A failure from npm-samples.mjs carries its `sample`, for the debug log.
  */
-export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false } = {}) {
+export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false, trusting = false } = {}) {
   const positional = argv.filter((a) => !a.startsWith("-"));
-  const answer = (exit, { stdout = "", stderr = "", refused } = {}) => ({ exit, stdout, stderr, faked: true, ...(refused ? { refused } : {}) });
+  const answer = (exit, { stdout = "", stderr = "", refused, sample } = {}) => ({ exit, stdout, stderr, faked: true, ...(refused ? { refused } : {}), ...(sample ? { sample } : {}) });
+  const failWith = (sample) => answer(1, { stderr: npmErrorText(sample), sample });
 
   // npm install --prefix <folder> @microsoft/cmr-cli[@version]: the setup tool, by name, from the registry.
   const toolByName = ["install", "i"].includes(positional[0]) && argv.includes("--prefix") && positional.slice(1).some((spec) => /^@microsoft\/cmr-cli(@|$)/.test(spec));
   if (toolByName) return answer(1, { stderr: "harness: the installer tried to install the setup tool without its lock\n", refused: "setup tool without its lock" });
 
+  // A network that checks secure connections: every install, the setup tool's from its lock too, meets a certificate Node.js
+  // doesn't trust.
+  const installs = ["install", "i", "ci"].includes(positional[0]);
+  if (installs && (fails.has("cert-always") || (fails.has("cert") && !trusting))) return failWith(NPM_SAMPLES.SELF_SIGNED_CERT_IN_CHAIN);
+
   const appInstall = !realBuild && ["install", "i", "ci"].includes(positional[0]) && positional.length === 1 && !argv.includes("--prefix");
   if (appInstall) {
-    if (fails.has("install")) return answer(1, { stderr: "npm error code ECONNRESET\nnpm error network request to https://registry.npmjs.org/ failed (fake, FAKE_NPM_FAIL=install)\n" });
+    if (fails.has("install")) return failWith(NPM_SAMPLES.ECONNRESET);
     fs.mkdirSync(path.join(cwd, "node_modules"), { recursive: true });
     fs.writeFileSync(path.join(cwd, "node_modules", ".fake-npm-install"), "Installed by tests/installer/fake-npm.mjs\n");
     return answer(0, { stdout: "added 0 packages (fake npm install)\n" });
@@ -67,16 +82,20 @@ function main() {
   const realBuild = process.argv[2] === "--real-build";
   const argv = process.argv.slice(realBuild ? 3 : 2);
   const fails = new Set((process.env.FAKE_NPM_FAIL || "").split(",").map((s) => s.trim()).filter(Boolean));
+  const nodeOptions = process.env.NODE_OPTIONS ?? "";
+  const trust = trustsComputerCertificates(nodeOptions);
+  const started = new Date();
 
   function finish(code, faked, refused = false) {
     if (process.env.FAKE_NPM_LOG) {
-      fs.appendFileSync(process.env.FAKE_NPM_LOG, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), faked, exit: code, ...(refused ? { refused } : {}) })}\n`);
+      fs.appendFileSync(process.env.FAKE_NPM_LOG, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), faked, exit: code, trust, nodeOptions, ...(refused ? { refused } : {}) })}\n`);
     }
     process.exit(code);
   }
 
-  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild });
+  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild, trusting: trust });
   if (answered) {
+    writeDebugLog(argv, started, answered.sample ?? null);
     process.stdout.write(answered.stdout);
     process.stderr.write(answered.stderr);
     finish(answered.exit, true, answered.refused);
@@ -93,6 +112,14 @@ function main() {
   }
   const result = spawnSync(process.execPath, [realNpm, ...argv], { stdio: "inherit" });
   finish(result.status ?? 1, false);
+}
+
+/** npm's debug log of a call the stand-in answered, where npm writes it: npm_config_logs_dir, else _logs in npm_config_cache. */
+function writeDebugLog(argv, started, sample) {
+  const folder = process.env.npm_config_logs_dir || (process.env.npm_config_cache && path.join(process.env.npm_config_cache, "_logs"));
+  if (!folder) return;
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, npmDebugLogName(started)), npmDebugLogText(argv, sample));
 }
 
 /**

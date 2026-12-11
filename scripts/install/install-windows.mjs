@@ -9,7 +9,23 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { activeAccount, errorLine, gestaltNamed, gitFloorStop, prepareSdk, prepareTool, signedOut, uploadRetry, uploadStop, uploadWords, withoutColour } from "./setup-check.mjs";
+import {
+  activeAccount,
+  errorLine,
+  gestaltNamed,
+  gitFloorStop,
+  keepNpmLog,
+  NPM_ERRORS,
+  npmStop,
+  prepareSdk,
+  prepareTool,
+  retryEnv,
+  signedOut,
+  uploadRetry,
+  uploadStop,
+  uploadWords,
+  withoutColour,
+} from "./setup-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, "..", "..");
@@ -206,24 +222,32 @@ function stopSetup(text, { freshStart = false, said = "" } = {}) {
 
 const firstUrl = (text) => /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null;
 
-// Why an npm install of `what` failed, in plain words. Work computers often get packages from the
-// organization's own package source, which holds new versions back for about a week.
-function npmTrouble(what) {
-  const registry = npm(["config", "get", "registry"], "capture").out.trim();
-  let source = "";
-  try {
-    source = new URL(registry).host;
-  } catch {
-    // no registry named: npm's own
+/**
+ * Every npm install and npm ci, through one helper (tests/lint/installer.mjs holds the installer to it): `kind` "tool" (Microsoft's
+ * setup tool, cliPackage) or "app" (the parts the app is built from), `args` npm's arguments. npm's output stays on this window.
+ * Returns "" when npm finished, else the stop's whole words (npmStop in setup-check.mjs). When npm fails, its debug log of the call
+ * gives the cause (keepNpmLog). A certificate Node.js doesn't trust (a company network that checks secure connections) gets one
+ * more try: retryEnv says what to set for the rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the
+ * certificates this computer trusts, as the browser does) and the line to show, and the call runs again through the relay, which
+ * keeps npm's error text. Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts
+ * the computer's certificates.
+ */
+function npmCall(kind, args) {
+  const errorsFile = path.join(tools, NPM_ERRORS);
+  const ask = (key) => npm(["config", "get", key], "capture").out.trim();
+  const since = Date.now();
+  let ok = npm(args).ok;
+  if (!ok && keepNpmLog(ask, since, args[0], errorsFile) === "certificate") {
+    const retry = retryEnv("npm", env);
+    if (retry) {
+      for (const line of retry.says) console.log(line);
+      Object.assign(env, retry.vars);
+      ok = spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, "npm", ...args], { stdio: "inherit" }).status === 0;
+    }
   }
-  if (source && source !== "registry.npmjs.org") {
-    return (
-      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. ` +
-      "Such sources often hold new versions back for about a week.\n" +
-      'Download the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.'
-    );
-  }
-  return `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.`;
+  const errors = !ok && fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
+  fs.rmSync(errorsFile, { force: true });
+  return ok ? "" : npmStop("node", kind, { spec: cliPackage, errors, ask });
 }
 
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
@@ -252,11 +276,11 @@ if (toolReady === "broken") {
 }
 if (toolReady === "install") {
   fs.mkdirSync(tools, { recursive: true });
-  if (!npm(["install", "--prefix", tools, cliPackage, "--no-fund", "--no-audit"]).ok) {
-    stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
-  }
+  const stop = npmCall("tool", ["install", "--prefix", tools, cliPackage, "--no-fund", "--no-audit"]);
+  if (stop) stopSetup(stop);
 } else if (toolReady === "install-locked") {
-  if (!npm(["ci", "--prefix", tools, "--no-fund", "--no-audit", "--ignore-scripts"]).ok) stopSetup(npmTrouble(`Microsoft's setup tool (${cliPackage})`));
+  const stop = npmCall("tool", ["ci", "--prefix", tools, "--no-fund", "--no-audit", "--ignore-scripts"]);
+  if (stop) stopSetup(stop);
 }
 const toolStarts = ms("--version");
 if (!toolStarts.ok) stopSetup("Microsoft's setup tool didn't start.", { said: toolStarts.said });
@@ -403,9 +427,8 @@ if (sdkReady !== "fits") {
     { freshStart: true },
   );
 }
-if (!npm(["install", "--no-fund", "--no-audit"]).ok) {
-  stopSetup(npmTrouble("the parts the app is built from"));
-}
+const appStop = npmCall("app", ["install", "--no-fund", "--no-audit"]);
+if (appStop) stopSetup(appStop);
 if (!npm(["run", "build"]).ok) {
   stopSetup("The app didn't build. Please open an issue on Mordecai's GitHub page with the text in this window.");
 }
