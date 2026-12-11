@@ -43,6 +43,10 @@
 //               space, and no helper setting; wont-run a launcher on PATH without execute permission; none no launcher and no setting
 //               (the runner first looks, the setup tool's way, for any Git Credential Manager the phase could reach, and ends the run
 //               as harness-failed, exit 2, naming it)
+//   gcmDownload the download stand-in for Git Credential Manager in this phase (mac-harness.mjs prepareDownloads, DOWNLOAD_VARIANTS):
+//               good (default), file-missing, wrong-hash, no-chip-line, short-hash, bad-archive, not-a-program, other-version. Every
+//               phase gets MORDECAI_DOWNLOADS (the sandbox's list) and MORDECAI_DOWNLOAD_DIR (its download folder); env may set both
+//               to null, which unsets them
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
 //   npmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
@@ -53,11 +57,21 @@
 //   globalUnchanged  true: the run changed none of the sandbox home's .npmrc, .gitconfig and shell profiles (mac-harness.mjs
 //               GLOBAL_SETTING_FILES)
 //   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
-//               `git init -b`. Every call its mode doesn't answer runs this Mac's Git
+//               `git init -b`; no-tools, licence, licence-admin and licence-home = Apple's Git that won't run (`git --version` fails with
+//               Apple's no-developer-tools note, or its Xcode licence text, one of them with a line that holds the sandbox's home
+//               folder). Every call its mode doesn't answer runs this Mac's Git
+//   xcodeSelect the stand-in xcode-select (mac-standin.mjs, which records each call): what `--install` does. opens-window (default) =
+//               Apple's "install requested" note, exit 0; refuses = "command line tools are already installed", exit 1; refuses-home =
+//               a refusal whose line holds the sandbox's home folder, exit 1
+//   xcodeInstallCalls  how many `xcode-select --install` calls this run must have made (the licence stops make none)
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
+// A scenario with pristine = true sets FAKE_MS_PRISTINE, for every phase, to the working tree's generated folder: the stand-in setup tool then
+// puts back a connector file it trimmed (FAKE_MS_SKIP) when a later add comes without the policy; a file it never trimmed is never touched.
 // expect is what the scenario says today: green, or red with the symptom (expectSymptom, a regex) a Manager sees.
 // Every phase is also held to testMsConsole: signing in, registering and adding a connector ran with standard output on the Terminal;
 // and to credentialHelperProblems: Git ran no credential helper but the stand-in.
+
+import { APPLE_LICENCE, APPLE_LICENCE_ADMIN } from "./fake-git.mjs";
 
 // Dialog answers (install-mac.sh, window title "Mordecai setup"): the first rule whose match fits the dialog's text. `match` is a
 // regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai", "Open download page" or
@@ -67,6 +81,9 @@ export const SETUP_DIALOGS = [
   { match: "^This sets up your own copy of Mordecai", click: "Start" },
   { match: "^Publish Mordecai", click: "Update" },
   { match: "^Mordecai needs ", click: "Cancel", symptom: true },
+  // The Git Credential Manager download question (spec #369): Download, which the osascript stand-in answers only while
+  // MORDECAI_DOWNLOAD_DIR names the sandbox's download folder; a scenario answers Cancel with a rule of its own (its dialogs come first).
+  { match: "^Microsoft's setup tool needs Git Credential Manager", click: "Download" },
   { match: "^Your Mac needs Apple's command line tools", click: "OK", symptom: true },
   { match: "^Next, a browser opens", click: "OK" },
   { match: "^Next, setup uploads your copy to Microsoft", click: "OK" },
@@ -97,7 +114,7 @@ export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "globalUnchanged", "stopDialog",
+  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -187,9 +204,8 @@ export const SCENARIOS = {
     ],
   },
   "uninstall-icon-quarantine": {
-    description: "A first install from the unzipped release whose Mac uninstaller carries Apple's download mark (quarantined: as Safari and Archive Utility leave it), then an update over an Uninstall Mordecai icon on the Desktop that carries the mark: neither the Desktop copy nor the setup folder's may carry it afterwards, or Gatekeeper refuses the icon (\"Apple could not verify ... is free of malware\"). Macs only (extended attributes). Red until the Mac installer removes the mark (#289); if the first run is green the scenario stays as a guard, and #289 waits for #188's Gatekeeper check on a real Mac.",
-    expect: "red",
-    expectSymptom: "^check failed: the Uninstall Mordecai icon carries Apple's download mark",
+    description: "A first install from the unzipped release whose Mac uninstaller carries Apple's download mark (quarantined: as Safari and Archive Utility leave it), then an update over an Uninstall Mordecai icon on the Desktop that carries the mark: neither the Desktop copy nor the setup folder's may carry it afterwards, or Gatekeeper refuses the icon (\"Apple could not verify ... is free of malware\"). Macs only (extended attributes). Green since #289 (setup looks at each Uninstall Mordecai copy after copying it and removes the mark from a copy that carries one, so the update also repairs an icon an earlier setup left); Gatekeeper itself is checked by #188's run on a real Mac.",
+    expect: "green",
     phases: [
       { entry: "package", before: "quarantined", noDownloadMark: ["Desktop", "setup folder"], check: "fresh" },
       { entry: "package", before: "quarantined", noDownloadMark: ["Desktop", "setup folder"], check: "update" },
@@ -421,6 +437,106 @@ export const GCM_SCENARIOS = {
 };
 Object.assign(SCENARIOS, GCM_SCENARIOS);
 
+// ---- A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped" ----
+// The Windows twins are scenarios.ps1's Add-ConnectorActionScenario block (<name>-ps and <name>-node). FAKE_MS_SKIP (fake-ms/bin/ms.mjs)
+// does what a data policy does: an add for office365 leaves the listed method out of the connector's service file, prints the "Skipped"
+// line and exits 0, so setup finishes and publishes with nothing said. pristine: the stand-in can put a trimmed file back (later tickets).
+// connector-action-skipped is recorded red on today's code, on the words a later ticket adds; the other stays green.
+const SKIPPED_LINE = words("Skipped 1 of");
+const BLOCKS_OUTLOOK_SEND = words("Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work.");
+const ASK_IT_ALLOW = words("Ask your IT admin to allow it, then update Mordecai.");
+
+export const CONNECTOR_ACTION_SCENARIOS = {
+  "connector-action-skipped": {
+    description: "A first install where the data policy leaves Send an email (V2) out of the Office 365 Outlook code (FAKE_MS_SKIP=office365:SendEmailV2): setup finishes and publishes, the Terminal shows the tool's Skipped line, and the Terminal and the last message must name the blocked action, the connector, the feature and whose move it is. Today nothing does, so it is red on the missing words.",
+    expect: "red",
+    expectSymptom: "check failed: the Terminal window never showed: Your\\\\s\\+organization",
+    pristine: true,
+    phases: [{ entry: "package", env: { FAKE_MS_SKIP: "office365:SendEmailV2" }, notSaw: ["Setup stopped"], sawInWindow: [SKIPPED_LINE, BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW], lastSaw: [BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW], check: "fresh" }],
+  },
+  "connector-action-unused-skipped": {
+    description: "A first install where the data policy leaves out an action Mordecai does not call (FAKE_MS_SKIP=office365:SharedMailboxSendEmailV2): the Terminal shows the tool's Skipped line and nothing about a data policy; setup finishes as it always did.",
+    expect: "green",
+    pristine: true,
+    phases: [{ entry: "package", env: { FAKE_MS_SKIP: "office365:SharedMailboxSendEmailV2" }, notSaw: ["Setup stopped", "data policy blocks"], sawInWindow: [SKIPPED_LINE], lastNotSaw: ["data policy blocks"], check: "fresh" }],
+  },
+};
+Object.assign(SCENARIOS, CONNECTOR_ACTION_SCENARIOS);
+
+// ---- The Git step (spec #361): Apple's Git that won't run, and Apple's request to install the command line tools ----
+// Each is recorded red on today's code with today's symptom: setup throws away what Git and Apple said, asks Apple anyway, and shows
+// "A window to install them should be open now" (exit 0) even when Git refuses over Xcode's licence and when Apple's request failed. The
+// phases name the fix's words (#363), so its ticket flips `expect` to green and the CI code to 0, with no phase edit. tools-install-window
+// is the working path: red today only for the one sentence the fix adds.
+const reEscape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const TOOLS_DIALOG_TODAY = "^Your Mac needs Apple's command line tools";
+const FALSE_WINDOW_DIALOG = "A window to install them should be open now";
+const LICENCE_STOP = "Git won't run because Xcode's licence on this computer hasn't been accepted\\. Accepting it needs an administrator: if you are one, open Xcode once and click Agree; if not, ask your IT admin to accept it\\. Then double-click Install-Mordecai again\\. Git said: ";
+const APPLE_STOP = "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't\\. Ask your IT admin to install or repair Apple's command line tools \\(they include Git\\), then double-click Install-Mordecai again\\. Apple said: ";
+const APPLE_REFUSAL = 'xcode-select: error: command line tools are already installed, use "Software Update" to install updates';
+const APPLE_REFUSAL_HOME = "xcode-select: error: invalid developer directory '~/Applications/Xcode.app/Contents/Developer' (stand-in)";
+const LICENCE_HOME_LINE = "You have not agreed to the Xcode license agreements. They are in ~/Applications/Xcode.app/Contents/Resources/English.lproj/License.rtf (stand-in)";
+// The sandbox's home folder is <root>/<scenario>-<n>/home (newSandbox): a run that names the scenario shows it in a path with this tail.
+const sandboxHome = (scenario) => `${reEscape(scenario)}-\\d+/home`;
+const gitStop = (scenario, git, xcodeSelect, stop, calls, more = {}) => ({
+  entry: "package",
+  git,
+  xcodeSelect,
+  expectStop: stop,
+  lastSaw: [stop],
+  notSaw: [FALSE_WINDOW_DIALOG, ...(more.home ? [sandboxHome(scenario)] : [])],
+  noPrivateText: true,
+  xcodeInstallCalls: calls,
+  noMsCalls: ["app init", "app add data-source", "app deploy"],
+});
+const toolsRed = (description, phase) => ({ description, expect: "red", expectSymptom: TOOLS_DIALOG_TODAY, phases: [phase] });
+
+export const TOOLS_SCENARIOS = {
+  "git-licence-window": toolsRed(
+    "Git refuses because Xcode's licence was never accepted (git licence: exit 69) and Apple's request would open a window (opens-window): setup stops with the licence words and Git's line, and never asks Apple (xcodeInstallCalls 0). Red today: the false \"a window should be open\" dialog.",
+    gitStop("git-licence-window", "licence", "opens-window", `${LICENCE_STOP}${reEscape(APPLE_LICENCE)}`, 0),
+  ),
+  "git-licence-no-window": toolsRed(
+    "Git refuses with Apple's second licence text (licence-admin: accepting needs an administrator) and Apple's request would refuse (refuses): the same stop with that Git line, and no request. Red today: the false dialog.",
+    gitStop("git-licence-no-window", "licence-admin", "refuses", `${LICENCE_STOP}${reEscape(APPLE_LICENCE_ADMIN)}`, 0),
+  ),
+  "git-licence-home": toolsRed(
+    "Git's licence line holds the home folder (licence-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder; no request. Red today: the false dialog.",
+    gitStop("git-licence-home", "licence-home", "opens-window", `${LICENCE_STOP}${reEscape(LICENCE_HOME_LINE)}`, 0, { home: true }),
+  ),
+  "tools-refused": toolsRed(
+    "Git says no developer tools are installed (no-tools) and Apple's request is refused as already installed (refuses): setup stops with Apple's sentence and Apple's line, one request. Red today: the false dialog.",
+    gitStop("tools-refused", "no-tools", "refuses", `${APPLE_STOP}${reEscape(APPLE_REFUSAL)}`, 1),
+  ),
+  "tools-refused-home": toolsRed(
+    "No developer tools (no-tools) and Apple's refusal holds the home folder (refuses-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder. Red today: the false dialog.",
+    gitStop("tools-refused-home", "no-tools", "refuses-home", `${APPLE_STOP}${reEscape(APPLE_REFUSAL_HOME)}`, 1, { home: true }),
+  ),
+  "tools-install-window": {
+    description: "No developer tools (no-tools) and Apple's request opens its window (opens-window), the working path: the dialog says a window is open, click Install, double-click Install-Mordecai again, and (added by the fix) to ask the IT admin if Apple's window says it can't install them; exit 0, no stop, one request. Red today only for the added sentence.",
+    expect: "red",
+    expectSymptom: "^check failed: the last message never showed: If Apple's window says it can't install them",
+    phases: [
+      {
+        entry: "package",
+        git: "no-tools",
+        xcodeSelect: "opens-window",
+        // The working path's dialog is today's symptom rule (it ends the run at a pause), so the run counts as the stop it is.
+        expectStop: TOOLS_DIALOG_TODAY,
+        lastSaw: [
+          "A window to install them should be open now; click Install there\\.",
+          "When it finishes, double-click Install-Mordecai again\\.",
+          "If Apple's window says it can't install them, close it and ask your IT admin to install them\\.",
+        ],
+        lastNotSaw: ["Setup stopped"],
+        xcodeInstallCalls: 1,
+        noMsCalls: ["app init", "app add data-source", "app deploy"],
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, TOOLS_SCENARIOS);
+
 // ---- A network that checks secure connections (#339) ----
 // The Windows harness's certificate scenarios (scenarios.ps1, Add-RouteScenario $Cert), on the Mac: the same names and phases, with
 // "Terminal window" where the Mac differs. The stand-in npm fails every install with npm 11's certificate failure (FAKE_NPM_FAIL=cert)
@@ -513,7 +629,10 @@ export const CI_GROUPS = [
   { step: "The seven scenarios", scenarios: ciCodes(["fresh", "update", "update-icon-older", "gestalt-added", "uninstall", "fault-build", "desktop-unwritable"]), windows: null },
   { step: "The download mark scenario (#288)", scenarios: ciCodes(["uninstall-icon-quarantine"]), windows: null },
   { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
-  { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
+  { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => !(n in TOOLS_SCENARIOS) && SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
+  { step: "The Git and Apple tool scenarios (#362)", scenarios: ciCodes(Object.keys(TOOLS_SCENARIOS)), windows: null },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
+  { step: "The connector action scenarios (#318)", scenarios: ciCodes(Object.keys(CONNECTOR_ACTION_SCENARIOS)), windows: { helper: "Add-ConnectorActionScenario", list: "$ConnectorAction", macOnly: [] } },
+
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
 ];

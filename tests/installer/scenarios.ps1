@@ -109,6 +109,8 @@
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
 # A scenario with RealBuild = $true always runs the real npm install and vite build (as with -RealBuild).
+# A scenario with Pristine = $true sets FAKE_MS_PRISTINE, for every phase, to the working tree's generated folder: the stand-in setup tool then
+# puts back a connector file it trimmed (FAKE_MS_SKIP) when a later add comes without the policy; a file it never trimmed is never touched.
 # Expect is what the scenario says today: green, or red with the symptom a person sees; ExpectSymptom, a regex, holds a red one to
 # that symptom (red with another is UNEXPECTED, exit 3).
 
@@ -1106,29 +1108,50 @@ $Scenarios['odd-name-node'] = @{
 
 # A refused icon folder (spec #280): the Desktop, the Start menu (Programs) or both are denied the right to create files, as Defender's
 # Controlled folder access or an offline redirected Desktop does. The folders are the sandbox's own (MORDECAI_SHORTCUT_DIR); the rule is reset
-# when the sandbox is removed. The install check expects no icons in a refused folder and both icons in the other. Red today: one refused
-# write loses everything after it, and the closing words still name a place that was not made.
+# when the sandbox is removed. The install check expects no icons in a refused folder and both icons in the other. Each part of the last
+# step runs on its own: the other folder's icons are made, the weekly question is asked (PowerShell route), and the warning, the question's
+# last sentence and the closing words name only the places that were made. The warning is answered OK, as its own phase rule says: it is not
+# a symptom here, as it is anywhere else.
 $DenyDesktop = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop') }
 $DenyPrograms = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Programs') }
 $DenyBoth = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop', 'Programs') }
-$IconsRefusedPs = "red: Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
-$IconsRefusedNode = "red: check failed (the Update or Uninstall Mordecai icon couldn't be set up, and the closing lines never came)"
-# What the last message must hold once the fix is in: the update line still comes, and no place that was not made is named.
 $ClosingUpdateLine = 'To update later, double-click Update Mordecai'
 $WeeklyQuestion = 'Check for new versions of Mordecai each week'
+$IconsWarningDialogs = @(@{ Match = "^Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons"; Click = 'OK' })
+# The words as setup-check.mjs updates-words says them (spec #280), any run of spaces between words (a window may wrap them).
+function Get-IconWords([string]$Text) { return ([regex]::Escape($Text)) -replace '\\ ', '\s+' }
+$IconsLead = "Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons"
+$DesktopRefused = { param($Program) "Windows refused to change your desktop folder. If your company turned on Controlled folder access, ask your IT admin to allow $Program to change it, then run setup again." }
+$ProgramsRefused = { param($Program) "Windows refused to change your Start menu folder. Ask your IT admin to allow $Program to change it, then run setup again." }
 foreach ($case in @(
-    @{ Name = 'icons-desktop-denied'; What = 'the Desktop'; Before = $DenyDesktop; NoIcons = @('Desktop'); Never = @('on your desktop') },
-    @{ Name = 'icons-programs-denied'; What = 'the Start menu (Programs)'; Before = $DenyPrograms; NoIcons = @('Programs'); Never = @('in the Start menu') },
-    @{ Name = 'icons-both-denied'; What = 'the Desktop and the Start menu (Programs)'; Before = $DenyBoth; NoIcons = @('Desktop', 'Programs'); Never = @('on your desktop', 'in the Start menu') })) {
-  $Scenarios["$($case.Name)-ps"] = @{
-    Description = "fresh-ps where Windows refuses new files in $($case.What). Red today (spec #280): the dialog 'Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up', no weekly question, a closing dialog that names a place that was not made."
-    Expect = $IconsRefusedPs
-    Phases = @(@{ Entry = 'package'; Before = $case.Before; NoIcons = $case.NoIcons; Saw = @($WeeklyQuestion); LastSaw = @($ClosingUpdateLine); LastNotSaw = $case.Never; Check = 'fresh' })
-  }
-  $Scenarios["$($case.Name)-node"] = @{
-    Description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs). Red today (spec #280): the warning 'Mordecai is published, but the Update or Uninstall Mordecai icon couldn't be set up.', no closing lines, and no Start menu copies when the Desktop is refused."
-    Expect = $IconsRefusedNode
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $case.Before; NoIcons = $case.NoIcons; LastSaw = @($ClosingUpdateLine); LastNotSaw = $case.Never; Check = 'fresh' })
+    @{ Name = 'icons-desktop-denied'; What = 'the Desktop'; Before = $DenyDesktop; NoIcons = @('Desktop')
+       Lead = "$IconsLead on your desktop."; Reasons = @($DesktopRefused); Update = 'You can update any time with the Update Mordecai icon in the Start menu.'
+       Where = 'in the Start menu'; Never = @('on your desktop'); NeverWhere = 'Update Mordecai (icon )?on your desktop' },
+    @{ Name = 'icons-programs-denied'; What = 'the Start menu (Programs)'; Before = $DenyPrograms; NoIcons = @('Programs')
+       Lead = "$IconsLead in the Start menu."; Reasons = @($ProgramsRefused); Update = 'You can update any time with the Update Mordecai icon on your desktop.'
+       Where = 'on your desktop'; Never = @('in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop or )?in the Start menu' },
+    @{ Name = 'icons-both-denied'; What = 'the Desktop and the Start menu (Programs)'; Before = $DenyBoth; NoIcons = @('Desktop', 'Programs')
+       Lead = "$IconsLead on your desktop or in the Start menu."; Reasons = @($DesktopRefused, $ProgramsRefused); Update = 'You can update any time with Update Mordecai in this folder:'
+       Where = 'in this folder:'; Never = @('on your desktop', 'in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop|in the Start menu)' })) {
+  foreach ($route in 'ps', 'node') {
+    $program = if ($route -eq 'ps') { 'powershell.exe' } else { 'node.exe' }
+    $warning = Get-IconWords ((@($case.Lead) + @($case.Reasons | ForEach-Object { & $_ $program }) + @($case.Update)) -join ' ')
+    $phase = @{ Entry = 'package'; Before = $case.Before; NoIcons = $case.NoIcons; Saw = @($warning); NotSaw = @($case.NeverWhere); Check = 'fresh' }
+    if ($route -eq 'ps') {
+      # The question is asked whatever happened to the icons (answered Cancel, as every run does), with the Module's last sentence;
+      # the closing dialog names only a place that was made, and the warning dialog is the Module's.
+      $phase.Dialogs = $IconsWarningDialogs
+      $phase.Saw += @($WeeklyQuestion, (Get-IconWords "You can also update any time with $(if ($case.Where -eq 'in this folder:') { 'Update Mordecai ' } else { 'the Update Mordecai icon ' })$($case.Where)"))
+      $phase.LastSaw = @((Get-IconWords "$ClosingUpdateLine $($case.Where)"))
+      $phase.LastNotSaw = $case.Never
+      $description = "fresh-ps where Windows refuses new files in $($case.What): the other icons are still made, the weekly question is still asked, and the warning, the question and the closing dialog name only what was made (spec #280, #285)."
+    } else {
+      # The route without PowerShell prints its closing lines in the "Setting up updates" step, above the last message's "==== Done".
+      $phase.PowerShell = 'blocked'
+      $phase.SawInWindow = @("$(Get-IconWords $ClosingUpdateLine)\s+$(Get-IconWords $case.Where)[\s\S]*Uninstall\s+Mordecai,\s+next\s+to\s+it,\s+removes\s+Mordecai\s+from\s+this\s+computer\.")
+      $description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs): the black window's warning is the Module's, naming node.exe, and its closing lines name only what was made (spec #280, #285)."
+    }
+    $Scenarios["$($case.Name)-$route"] = @{ Description = $description; Expect = 'green'; Phases = @($phase) }
   }
 }
 
@@ -1216,6 +1239,29 @@ Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm 
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\. $NpmNetworkWords"; NotSaw = @($CertRetryLine, 'NODE_EXTRA_CA_CERTS')
     NoTrust = $true; NpmInstalls = @('plain', 'plain'); NoMsCalls = @('app deploy') }) -BarePs
 foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
+
+# ---- A data policy that leaves one action out of a connector (spec #317) ----
+# The stand-in setup tool (FAKE_MS_SKIP, tests/installer/fake-ms/bin/ms.mjs) does what a data policy does: an add for office365 leaves the
+# listed method out of the connector's service file, prints "Skipped <n> of <m> actions ...", and exits 0. Setup checks only that exit code,
+# so it finishes and publishes with nothing said. Each scenario is a first install (Pristine: the stand-in can put a trimmed file back, for the
+# later tickets' updates). The Mac twins are mac-scenarios.mjs CONNECTOR_ACTION_SCENARIOS, under the same names.
+$SkippedLine = Get-WordsPattern 'Skipped 1 of'
+$BlocksOutlookSend = Get-WordsPattern "Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work."
+$AskItAllow = Get-WordsPattern 'Ask your IT admin to allow it, then update Mordecai.'
+function Add-ConnectorActionScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '') {
+  Add-RouteScenario $To $Name $Description $Phases $Expect $ExpectSymptom
+  foreach ($route in 'ps', 'node') { $To["$Name-$route"].Pristine = $true }
+}
+
+$ConnectorAction = @{}
+# The words are a later ticket's; today nothing says them, so the first install finishes and the run is red on the missing words.
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-skipped' 'A first install where the data policy leaves Send an email (V2) out of the Office 365 Outlook code (FAKE_MS_SKIP=office365:SendEmailV2): setup finishes and publishes, the window shows the tool''s Skipped line, and the window and the last message must name the blocked action, the connector, the feature and whose move it is. Today nothing does, so it is red on the missing words.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2' }; NotSaw = @('Setup stopped')
+    SawInWindow = @($SkippedLine, $BlocksOutlookSend, $AskItAllow); LastSaw = @($BlocksOutlookSend, $AskItAllow); Check = 'fresh' }) 'red' 'check failed: the black window never showed: Your\\s\+organization'
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-unused-skipped' 'A first install where the data policy leaves out an action Mordecai does not call (FAKE_MS_SKIP=office365:SharedMailboxSendEmailV2): the window shows the tool''s Skipped line and nothing about a data policy; setup finishes as it always did.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SharedMailboxSendEmailV2' }; NotSaw = @('Setup stopped', 'data policy blocks')
+    SawInWindow = @($SkippedLine); LastNotSaw = @('data policy blocks'); Check = 'fresh' })
+foreach ($k in $ConnectorAction.Keys) { $Scenarios[$k] = $ConnectorAction[$k] }
 
 # Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
 # standard user. Before #323 install-windows.cmd looked only in Program Files and stopped with the restart words right after the

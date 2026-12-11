@@ -24,7 +24,14 @@
 //   - quarantined writes a well-formed download mark (Apple's semicolon form) on the unzipped release's Mac uninstaller, and on an
 //     Uninstall Mordecai icon already on the Desktop, and stops the run when the file does not read the mark back; noDownloadMark is red
 //     for a named copy that carries a mark or is missing, and refuses a copy it does not know
+//   - the Apple stand-ins (spec #361): git (no-tools, licence, licence-admin, licence-home) and xcode-select (opens-window, refuses,
+//     refuses-home) answer each mode with Apple's exact text, record each call, and refuse a call or a mode they don't have; a phase that
+//     names an unknown mode is refused; xcodeInstallCalls counts the --install calls; the six Git-step scenarios are recorded red
 //   - older-update-icon leaves the setup folder an Update icon one line shorter: its remark is gone, the rest is as setup wrote it
+//   - the download stand-in: the one downloads-list writer lists the built .tar.gz (flat, the launcher reporting the listed version) with
+//     its real hash under the publisher's file name, and each variant differs from the good case only in what it names; every phase gets
+//     both levers (MORDECAI_DOWNLOADS, MORDECAI_DOWNLOAD_DIR) and may unset both; Download is answered only while MORDECAI_DOWNLOAD_DIR
+//     names the sandbox's download folder; a curl call for a stand-in's file is red (a download left the runner)
 //   - the certificate retry (#339): npm installs that ran other than plain or trusting as a phase names them, a call after the retry
 //     without the trust option, a retry that dropped the Manager's own NODE_OPTIONS, a trusting call where none may trust, and a run
 //     that wrote the sandbox home's .npmrc, .gitconfig or a shell profile are each red; and no run gets the runner's NODE_OPTIONS,
@@ -35,13 +42,13 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadMarkProblems, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, pinnedCli, platformProblem,
-  prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, removeSandbox, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote,
+  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
-import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { NEVER_CLICK, XCODE_SELECT_MODES, answerDialog, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
-import { PATH_GIT_MODES, pathGitAnswer } from "./fake-git.mjs";
+import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
 import { uploadWords } from "../../scripts/install/setup-check.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 
@@ -122,6 +129,116 @@ expect("every phase's stand-in Git is a mode fake-git.mjs path-git has", Object.
   expect("the old stand-in Git refuses init -b with Git's usage text and exit 129", oldInit?.exit === 129 && /^error: unknown switch `b'\nusage: git init /.test(oldInit.stderr) && oldInit.stdout === "");
   expect("the old stand-in Git refuses --initial-branch too, after Git's own options", pathGitAnswer("old", ["-C", "x", "init", "--initial-branch=main"], "darwin")?.exit === 129);
   expect("the old stand-in Git leaves every other call to the real Git", [["init", "-q"], ["-C", "x", "status"], ["commit", "-m", "-b"], ["config", "user.email"]].every((a) => pathGitAnswer("old", a, "darwin") === null));
+}
+// Apple's Git that won't run (spec #361): `git --version` answers Apple's words on the standard error stream, and every other call is the real Git's.
+{
+  const env = { HOME: "/sandbox/home" };
+  const answers = [
+    ["no-tools", 1, APPLE_NO_TOOLS],
+    ["licence", 69, APPLE_LICENCE],
+    ["licence-admin", 69, APPLE_LICENCE_ADMIN],
+    ["licence-home", 69, appleLicenceHome("/sandbox/home")],
+  ];
+  for (const [mode, exit, text] of answers) {
+    const a = pathGitAnswer(mode, ["--version"], "darwin", env);
+    expect(`the ${mode} stand-in Git answers --version with its exact text on the error stream and exit ${exit}`, a?.exit === exit && a.stdout === "" && a.stderr === `${text}\n`);
+    expect(`the ${mode} stand-in Git answers --version after Git's own options too`, pathGitAnswer(mode, ["-C", "x", "--version"], "darwin", env)?.exit === exit);
+    expect(`the ${mode} stand-in Git leaves every other call to the real Git`, [["init", "-q"], ["init", "-q", "-b", "main"], ["-C", "x", "status"], ["config", "user.email"]].every((c) => pathGitAnswer(mode, c, "darwin", env) === null));
+  }
+  expect("the exact texts: Apple's licence words, the admin variant, and the stand-in tag where they could pass for real", /^You have not agreed to the Xcode license agreements\./.test(APPLE_LICENCE) && APPLE_LICENCE.endsWith("(stand-in)") && APPLE_LICENCE_ADMIN === "Agreeing to the Xcode/iOS license requires admin privileges, please run sudo xcodebuild -license and then retry this command." && APPLE_NO_TOOLS.endsWith("(stand-in)"));
+  expect("licence-home's first line holds the sandbox's home folder (HOME), and the others hold none", appleLicenceHome("/sandbox/home").split("\n")[0].includes("/sandbox/home") && ![APPLE_NO_TOOLS, APPLE_LICENCE, APPLE_LICENCE_ADMIN].some((t) => t.includes("/sandbox/home")));
+  expect("licence-home takes the home folder from the environment it runs in", pathGitAnswer("licence-home", ["--version"], "darwin", { HOME: "/other/home" })?.stderr.includes("/other/home/Applications/Xcode.app"));
+  // The one stand-in git: no second program, only more modes of the same wrapper.
+  const standinBin = fresh("standin-bin");
+  const bin = writeStandins({ bin: standinBin }, { realBuild: false });
+  expect("the stand-in folder holds an xcode-select wrapper that runs the stand-in", /mac-standin\.mjs' xcode-select "\$@"/.test(fs.readFileSync(path.join(bin, "xcode-select"), "utf8")));
+  expect("the Apple modes join the one path-git stand-in (no second git)", ["no-tools", "licence", "licence-admin", "licence-home", "old"].every((m) => m in PATH_GIT_MODES));
+}
+// The stand-in xcode-select (mac-standin.mjs): `--install` answers by mode with Apple's exact words, each call is recorded, and a mode it doesn't have is refused.
+{
+  const home = "/sandbox/home";
+  const want = {
+    "opens-window": [0, "xcode-select: note: install requested for command line developer tools\n"],
+    refuses: [1, 'xcode-select: error: command line tools are already installed, use "Software Update" to install updates\n'],
+    "refuses-home": [1, `xcode-select: error: invalid developer directory '${home}/Applications/Xcode.app/Contents/Developer' (stand-in)\n`],
+  };
+  expect("the xcode-select stand-in has exactly the modes opens-window, refuses and refuses-home", XCODE_SELECT_MODES.join() === Object.keys(want).join());
+  for (const [mode, [exit, text]] of Object.entries(want)) {
+    const a = xcodeSelectAnswer(mode, ["--install"], home);
+    expect(`xcode-select --install in ${mode} answers its exact text and exit ${exit}`, a.exit === exit && a.stdout === "" && a.stderr === text);
+    expect(`xcode-select in ${mode} refuses a call it wasn't asked to answer, naming it (exit 2)`, xcodeSelectAnswer(mode, ["-p"], home).exit === 2 && xcodeSelectAnswer(mode, ["-p"], home).stderr.includes("xcode-select -p"));
+  }
+  let thrown = "";
+  try {
+    xcodeSelectAnswer("opens-windows", ["--install"], home);
+  } catch (e) {
+    thrown = e.message;
+  }
+  expect("the xcode-select stand-in refuses a mode it doesn't have, naming it", /no mode 'opens-windows'/.test(thrown));
+}
+// The program itself: a call is recorded with its mode, whatever it answers; a call it won't answer is also a problem that turns the run red.
+{
+  const dir = fresh("xcode-select-program");
+  const run = (args, rules) => {
+    fs.writeFileSync(path.join(dir, "rules.json"), JSON.stringify(rules));
+    return spawnSync(process.execPath, [STANDIN, "xcode-select", ...args], { env: { ...process.env, MAC_HARNESS_DIR: dir, HOME: "/sandbox/home" }, encoding: "utf8" });
+  };
+  const opens = run(["--install"], { xcodeSelect: "opens-window" });
+  const refused = run(["--install"], { xcodeSelect: "refuses-home" });
+  const unplanned = run(["-p"], {});
+  const noMode = run(["--install"], {});
+  const records = readJsonLines(path.join(dir, "xcode-select.jsonl"));
+  expect("the xcode-select program exits as its mode says and prints Apple's line on the error stream", opens.status === 0 && opens.stderr.includes("install requested") && refused.status === 1 && refused.stderr.includes("'/sandbox/home/Applications/Xcode.app/Contents/Developer' (stand-in)"));
+  expect("the xcode-select program records every call with its arguments and mode", records.length === 4 && records[0].argv.join() === "--install" && records[0].mode === "opens-window" && records[1].mode === "refuses-home" && records[2].argv.join() === "-p");
+  expect("a phase that names no xcodeSelect mode gets opens-window", noMode.status === 0 && records[3].mode === "opens-window");
+  expect("a call the stand-in won't answer is a problem, so the run is red", unplanned.status === 2 && readJsonLines(path.join(dir, "problems.jsonl")).some((p) => p.kind === "xcode-select" && /xcode-select -p/.test(p.text)));
+  // xcodeInstallCalls counts the --install calls in the records.
+  const asked = records.filter((r) => r.argv.includes("--install"));
+  expect("xcodeInstallCalls counts the --install calls, not the others", xcodeInstallCallProblems(3, records).length === 0 && xcodeInstallCallProblems(3, asked).length === 0 && /asked to --install 3 time\(s\), not 0/.test(xcodeInstallCallProblems(0, records).join()));
+  expect("a phase naming no xcodeInstallCalls is not held to a count", xcodeInstallCallProblems(undefined, records).length === 0);
+  expect("a run that never called xcode-select fails a count of one, naming both numbers", /asked to --install 0 time\(s\), not 1/.test(xcodeInstallCallProblems(1, []).join()));
+}
+// A phase that names a mode no stand-in has is refused, not ignored (a typo would otherwise run the real programs' behaviour).
+expect("a phase naming an unknown stand-in Git mode is refused, naming it and the modes", /Unknown stand-in Git 'licence-hom'.*licence-home/.test(phaseModeProblem({ entry: "package", git: "licence-hom" }) ?? ""));
+expect("a phase naming an unknown xcodeSelect mode is refused, naming it and the modes", /Unknown stand-in xcode-select 'open-window'.*opens-window/.test(phaseModeProblem({ entry: "package", xcodeSelect: "open-window" }) ?? ""));
+expect("a phase whose modes all exist is accepted", phaseModeProblem({ entry: "package", git: "no-tools", xcodeSelect: "refuses" }) === null && phaseModeProblem({ entry: "package" }) === null);
+expect("every scenario phase's xcodeSelect and git are modes the stand-ins have", Object.values(SCENARIOS).every((sc) => sc.phases.every((p) => phaseModeProblem(p) === null)));
+expect("xcodeSelect and xcodeInstallCalls are phase keys", PHASE_KEYS.includes("xcodeSelect") && PHASE_KEYS.includes("xcodeInstallCalls"));
+// The six Git-step scenarios (#362): each recorded red on today's code with today's symptom, in a group (CI step) of their own with exit code 1.
+{
+  const want = {
+    "git-licence-window": ["licence", "opens-window", 0],
+    "git-licence-no-window": ["licence-admin", "refuses", 0],
+    "git-licence-home": ["licence-home", "opens-window", 0],
+    "tools-refused": ["no-tools", "refuses", 1],
+    "tools-refused-home": ["no-tools", "refuses-home", 1],
+    "tools-install-window": ["no-tools", "opens-window", 1],
+  };
+  expect("the Git-step scenarios are the six the ticket names", Object.keys(TOOLS_SCENARIOS).join() === Object.keys(want).join());
+  for (const [name, [git, xcodeSelect, calls]] of Object.entries(want)) {
+    const [phase] = TOOLS_SCENARIOS[name].phases;
+    expect(`${name} runs git ${git} with xcode-select ${xcodeSelect} and expects ${calls} --install request(s)`, TOOLS_SCENARIOS[name].phases.length === 1 && phase.git === git && phase.xcodeSelect === xcodeSelect && phase.xcodeInstallCalls === calls);
+    expect(`${name} is recorded red`, TOOLS_SCENARIOS[name].expect === "red" && typeof TOOLS_SCENARIOS[name].expectSymptom === "string");
+  }
+  const todaysSymptom = "Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there. | When it finishes, double-click Install-Mordecai again.";
+  const falseDialog = Object.entries(want).filter(([n]) => n !== "tools-install-window").map(([n]) => n);
+  expect("the five false-dialog scenarios expect today's symptom words, which today's dialog gives", falseDialog.every((n) => new RegExp(TOOLS_SCENARIOS[n].expectSymptom).test(todaysSymptom) && TOOLS_SCENARIOS[n].expectSymptom === "^Your Mac needs Apple's command line tools"));
+  const working = TOOLS_SCENARIOS["tools-install-window"];
+  const sentences = working.phases[0].lastSaw.join("\n");
+  expect("tools-install-window states today's two sentences and the added one, and is red only for the added one", /A window to install them should be open now; click Install there/.test(sentences) && /double-click Install-Mordecai again/.test(sentences) && /If Apple's window says it can't install them, close it and ask your IT admin to install them/.test(sentences) && new RegExp(working.expectSymptom).test("check failed: the last message never showed: If Apple's window says it can't install them, close it and ask your IT admin to install them\\.") && !new RegExp(working.expectSymptom).test(todaysSymptom));
+  // Today's dialog (install-mac.sh) holds today's two sentences, so only the added one can fail.
+  const today = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").replace(/\s+/g, " ");
+  const missing = working.phases[0].lastSaw.filter((re) => !new RegExp(re).test(today));
+  expect("today's installer has every sentence of tools-install-window but the added one", missing.length === 1 && /^If Apple's window/.test(missing[0]));
+  // The five name the fix's stop words, each quoting the stand-in's own line, and the home ones add the sandbox-home check.
+  expect("each stop scenario names the stop's sentence and the stand-in's own line", TOOLS_SCENARIOS["git-licence-window"].phases[0].lastSaw[0].includes("Git said: ") && TOOLS_SCENARIOS["git-licence-window"].phases[0].lastSaw[0].includes("agreed to the Xcode license agreements") && TOOLS_SCENARIOS["tools-refused"].phases[0].lastSaw[0].includes("Apple said: ") && TOOLS_SCENARIOS["tools-refused"].phases[0].lastSaw[0].includes("Software Update"));
+  const homeSandbox = path.join(os.tmpdir(), "mordecai-mac-harness", "git-licence-home-1", "home");
+  const homeCheck = TOOLS_SCENARIOS["git-licence-home"].phases[0].notSaw.at(-1);
+  expect("the home scenarios refuse the sandbox's home folder in the Terminal, as newSandbox names it", new RegExp(homeCheck).test(`Setup folder ${homeSandbox}/.mordecai-setup`.replace(/\\/g, "/")) && !new RegExp(homeCheck).test("~/Applications/Xcode.app") && TOOLS_SCENARIOS["git-licence-home"].phases[0].noPrivateText === true);
+  expect("the licence and Apple stops make no false 'a window should be open' dialog", Object.entries(want).filter(([n]) => n !== "tools-install-window").every(([n]) => TOOLS_SCENARIOS[n].phases[0].notSaw.includes("A window to install them should be open now")));
+  expect("the licence stops make no --install request and the Apple stops make one", want["git-licence-window"][2] === 0 && want["tools-refused"][2] === 1);
+  const toolsGroup = CI_GROUPS.find((g) => g.step === "The Git and Apple tool scenarios (#362)");
+  expect("the six are one CI group with exit code 1 each, and none is in the Git scenarios group", Object.keys(want).join() === Object.keys(toolsGroup?.scenarios ?? {}).join() && Object.values(toolsGroup.scenarios).every((c) => c === 1) && Object.keys(want).every((n) => !(n in CI_GROUPS.find((g) => g.step === "The Git scenarios (#320)").scenarios)));
 }
 expect("the closing question of the .command files is answered", CONSOLE_ANSWERS.some((c) => new RegExp(`${c.prompt}\\s*$`).test("Press Return to close this window. ")));
 expect("the one scenario that must come out red says with what symptom", SCENARIOS["fault-build"].expect === "red" && /didn't build/.test(SCENARIOS["fault-build"].expectSymptom));
@@ -429,9 +546,9 @@ expect("a copy the runner does not know is red, naming it", downloadMarkProblems
 expect("the phase key and the set-up step are known to the runner", PHASE_KEYS.includes("noDownloadMark") && BEFORES.includes("quarantined") && DOWNLOAD_MARK_COPIES.join() === "Desktop,setup folder");
 const quarantine = SCENARIOS["uninstall-icon-quarantine"];
 expect(
-  "uninstall-icon-quarantine is two package phases that mark the download and look at both copies, expected red with the symptom words",
-  quarantine?.expect === "red" &&
-    new RegExp(quarantine.expectSymptom).test("check failed: the Uninstall Mordecai icon carries Apple's download mark (Desktop: com.apple.quarantine 0083;x)") &&
+  "uninstall-icon-quarantine is two package phases that mark the download and look at both copies, expected green since #289",
+  quarantine?.expect === "green" &&
+    quarantine.expectSymptom === undefined &&
     quarantine.phases.length === 2 &&
     quarantine.phases.every((p) => p.entry === "package" && p.before === "quarantined" && p.noDownloadMark?.join() === "Desktop,setup folder") &&
     quarantine.phases.map((p) => p.check).join() === "fresh,update",
@@ -657,6 +774,166 @@ fs.rmSync(path.join(reachDir, "bin", "git-credential-manager"));
 fs.writeFileSync(path.join(reachDir, "git-core", "git-credential-manager-core"), "");
 expect("one in Git's exec-path is refused, naming it", (gcmNoneRefusal({ PATH: path.join(reachDir, "bin") }, path.join(reachDir, "git-core")) ?? "").includes("git-credential-manager-core"));
 
+// ---- The download stand-in: one downloads-list writer, a .tar.gz with the launcher, and its variants ----
+
+const pins = pinnedDownloads("git-credential-manager");
+expect("the repository's list pins Git Credential Manager for both Mac chips", pins.length === 2 && pins.map((p) => p.chip).sort().join(",") === "darwin-arm64,darwin-x64");
+for (const chip of ["darwin-arm64", "darwin-x64"]) {
+  const dl = fresh(`downloads-${chip}`);
+  const good = writeDownloads({ list: path.join(dl, "good.txt"), dir: path.join(dl, "good") }, downloadItems({ pins, chip, variant: "good", build: gcmArchive }));
+  const pin = pins.find((p) => p.chip === chip);
+  const line = good.lines.find((l) => l.chip === chip);
+  const file = path.join(dl, "good", pin.file);
+  expect(`${chip}: the list names the publisher's file name and the pinned version`, line?.file === pin.file && line?.version === pin.version);
+  expect(`${chip}: the built archive's hash is the list's`, fs.existsSync(file) && sha256(fs.readFileSync(file)) === line?.hash);
+  const entries = readTarGz(fs.readFileSync(file));
+  const program = entries.find((e) => e.name === "git-credential-manager");
+  expect(`${chip}: the archive is flat, like the publisher's, and holds the launcher as a program`, entries.length > 0 && entries.every((e) => !e.name.includes("/")) && program && (program.mode & 0o111) !== 0);
+  expect(`${chip}: the launcher reports the listed version in the real program's form`, program && program.body.toString("utf8").includes(`--version) echo '${pin.version}+`));
+  expect(`${chip}: the list is in the downloads list's format, one line per item`, fs.readFileSync(path.join(dl, "good.txt"), "utf8").split("\n").filter((l) => l && !l.startsWith("#")).every((l) => /^git-credential-manager \d+\.\d+\.\d+ darwin-(arm64|x64) [0-9a-f]{64} gcm-osx-(arm64|x64)-\d+\.\d+\.\d+\.tar\.gz$/.test(l)));
+  // Each variant differs from the good case only in what it names: the list's lines and the folder's files, compared one by one.
+  const goodList = fs.readFileSync(path.join(dl, "good.txt"), "utf8");
+  const goodFiles = Object.fromEntries(fs.readdirSync(path.join(dl, "good")).map((f) => [f, fs.readFileSync(path.join(dl, "good", f))]));
+  const other = pins.find((p) => p.chip !== chip);
+  for (const variant of DOWNLOAD_VARIANTS.filter((v) => v !== "good")) {
+    const v = writeDownloads({ list: path.join(dl, `${variant}.txt`), dir: path.join(dl, variant) }, downloadItems({ pins, chip, variant, build: gcmArchive }));
+    const list = fs.readFileSync(path.join(dl, `${variant}.txt`), "utf8");
+    const files = Object.fromEntries(fs.readdirSync(path.join(dl, variant)).map((f) => [f, fs.readFileSync(path.join(dl, variant, f))]));
+    const mine = v.lines.find((l) => l.chip === chip);
+    const sameOther = v.lines.find((l) => l.chip === other.chip)?.hash === good.lines.find((l) => l.chip === other.chip)?.hash && files[other.file]?.equals(goodFiles[other.file]);
+    const sameLine = (keys) => keys.every((k) => mine?.[k] === line[k]);
+    const sameFile = files[pin.file]?.equals(goodFiles[pin.file]);
+    const ok = {
+      "file-missing": () => list === goodList && !(pin.file in files),
+      "wrong-hash": () => sameLine(["program", "version", "file"]) && /^[0-9a-f]{64}$/.test(mine?.hash ?? "") && mine?.hash !== line.hash && sameFile,
+      "no-chip-line": () => !mine && !list.includes(` ${chip} `) && sameFile,
+      "short-hash": () => sameLine(["program", "version", "file"]) && mine?.hash === line.hash.slice(0, 63) && sameFile,
+      "bad-archive": () => sameLine(["program", "version", "file"]) && files[pin.file] && !(files[pin.file][0] === 0x1f && files[pin.file][1] === 0x8b) && mine?.hash === sha256(files[pin.file]),
+      "not-a-program": () => sameLine(["program", "version", "file"]) && files[pin.file] && mine?.hash === sha256(files[pin.file]) && (() => {
+        const p = readTarGz(files[pin.file]).find((e) => e.name === "git-credential-manager");
+        return p && (p.mode & 0o111) === 0 && !p.body.toString("utf8").startsWith("#!");
+      })(),
+      "other-version": () => sameLine(["program", "version", "file"]) && files[pin.file] && mine?.hash === sha256(files[pin.file]) && (() => {
+        const p = readTarGz(files[pin.file]).find((e) => e.name === "git-credential-manager");
+        const said = /--version\) echo '([^']*)'/.exec(p?.body.toString("utf8") ?? "")?.[1] ?? "";
+        return (p.mode & 0o111) !== 0 && /^\d+\.\d+\.\d+\+/.test(said) && !said.startsWith(`${pin.version}+`);
+      })(),
+    }[variant]();
+    expect(`${chip}: the ${variant} variant differs from the good case only in what it names`, ok === true && sameOther === true && Object.keys(files).length === Object.keys(goodFiles).length - (variant === "file-missing" ? 1 : 0));
+  }
+}
+expect("a phase naming an unknown gcmDownload variant is refused, and a known one passes", /Unknown gcmDownload variant 'nope'/.test(phaseModeProblem({ gcmDownload: "nope" }) ?? "") && phaseModeProblem({ gcmDownload: "wrong-hash" }) === null);
+expect("an unknown variant is refused", (() => {
+  try {
+    downloadItems({ pins, chip: "darwin-arm64", variant: "nope", build: gcmArchive });
+    return false;
+  } catch (e) {
+    return /Unknown download variant 'nope'/.test(e.message);
+  }
+})());
+expect("the runner's chip is read the installer's way: sysctl's arm64 answer first, then uname", runnerChip({ sysctl: "1", uname: "x86_64" }) === "darwin-arm64" && runnerChip({ sysctl: "0", uname: "x86_64" }) === "darwin-x64" && runnerChip({ sysctl: "", uname: "arm64" }) === "darwin-arm64");
+
+// ---- The levers: on by default on every phase, a phase may unset both, and Download only with MORDECAI_DOWNLOAD_DIR naming the sandbox's folder ----
+
+const leverBox = { harness: "/sb/harness", downloads: "/sb/downloads", downloadsList: "/sb/harness/downloads.txt" };
+const byDefault = phaseExtra({ sandbox: leverBox, phase: { entry: "package" } });
+expect("every phase gets MORDECAI_DOWNLOADS (the written list) and MORDECAI_DOWNLOAD_DIR (the sandbox's download folder)", byDefault.MORDECAI_DOWNLOADS === "/sb/harness/downloads.txt" && byDefault.MORDECAI_DOWNLOAD_DIR === "/sb/downloads");
+const unset = phaseExtra({ sandbox: leverBox, phase: { entry: "package", env: { MORDECAI_DOWNLOADS: null, MORDECAI_DOWNLOAD_DIR: null } } });
+const unsetEnv = buildEnvironment({ sandbox: { home: "/sb/home", tmp: "/sb/tmp", harness: "/sb/harness" }, extra: unset, pathFirst: [], base: { PATH: "/usr/bin" } });
+expect("a phase may unset both levers", !("MORDECAI_DOWNLOADS" in unsetEnv) && !("MORDECAI_DOWNLOAD_DIR" in unsetEnv));
+expect("the getter's MORDECAI_ARCHIVE stays on the entries that fetch the getter", phaseExtra({ sandbox: leverBox, phase: { entry: "update-icon" }, zip: "/sb/Mordecai.zip" }).MORDECAI_ARCHIVE === "/sb/Mordecai.zip" && !("MORDECAI_ARCHIVE" in byDefault));
+const download = dialog("dialog", "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and this Mac doesn't have it.", ["Cancel", "Download"]);
+const downloadRule = SETUP_DIALOGS.find((r) => new RegExp(r.match).test(download.text));
+expect("a dialog rule answers the download question with Download by default", downloadRule?.click === "Download");
+expect("Download is answered when MORDECAI_DOWNLOAD_DIR names the sandbox's folder", answerDialog(SETUP_DIALOGS, download, { leverDir: "/sb/downloads", sandboxDir: "/sb/downloads" }).problem === null);
+for (const [why, guard] of [["is unset", { sandboxDir: "/sb/downloads" }], ["names another folder", { leverDir: "/elsewhere", sandboxDir: "/sb/downloads" }], ["has no sandbox folder to name", { leverDir: "/sb/downloads" }]]) {
+  const refused = answerDialog(SETUP_DIALOGS, download, guard);
+  expect(`Download is refused when MORDECAI_DOWNLOAD_DIR ${why}`, refused.exit === 1 && /may not click 'Download': MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder/.test(refused.problem ?? ""));
+}
+expect("a scenario can answer Cancel instead", answerDialog([{ match: "^Microsoft's setup tool needs Git Credential Manager", click: "Cancel" }, ...SETUP_DIALOGS], download, {}).problem === null);
+const askDownload = ["-e", "on run argv", "-e", 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"Cancel", "Download"} default button 2 cancel button 1', "-e", "end run", download.text, "Mordecai setup"];
+const leverRules = { dialogs: SETUP_DIALOGS, curl: {}, downloadDir: path.join(standinHome, "downloads") };
+const withLever = (dir) => {
+  fs.writeFileSync(path.join(standinHome, "rules.json"), JSON.stringify(leverRules));
+  const e = { ...process.env, MAC_HARNESS_DIR: standinHome };
+  if (dir === undefined) delete e.MORDECAI_DOWNLOAD_DIR;
+  else e.MORDECAI_DOWNLOAD_DIR = dir;
+  return spawnSync(process.execPath, [STANDIN, "osascript", ...askDownload], { env: e, encoding: "utf8" });
+};
+expect("the osascript stand-in answers Download with MORDECAI_DOWNLOAD_DIR naming the sandbox's folder", withLever(path.join(standinHome, "downloads")).status === 0);
+const before = readJsonLines(path.join(standinHome, "problems.jsonl")).length;
+expect("the osascript stand-in refuses Download without MORDECAI_DOWNLOAD_DIR", withLever(undefined).status === 1 && readJsonLines(path.join(standinHome, "problems.jsonl")).slice(before).some((p) => p.kind === "dialog" && /MORDECAI_DOWNLOAD_DIR/.test(p.text)));
+expect("and with MORDECAI_DOWNLOAD_DIR naming another folder", withLever(path.join(standinHome, "elsewhere")).status === 1);
+
+// ---- No download leaves the runner: the curl stand-in's log shows no call for a stand-in's file ----
+
+const listed = writeDownloads({ list: path.join(fresh("left"), "list.txt"), dir: fresh("left-dir") }, downloadItems({ pins, chip: "darwin-arm64", variant: "no-chip-line", build: gcmArchive })).files;
+expect("a curl log with no call for a stand-in's file passes", downloadLeftProblems([{ url: "https://raw.githubusercontent.com/x/y/main/scripts/install/get-mordecai.sh" }], listed).length === 0);
+const left = downloadLeftProblems([{ url: `https://github.com/git-ecosystem/git-credential-manager/releases/download/v${pins[0].version}/${pins[0].file}` }], listed);
+expect("a curl call for a stand-in's file, listed or not, is a failure naming it: the download left the runner", left.length === 1 && left[0].includes(pins[0].file) && /MORDECAI_DOWNLOAD_DIR/.test(left[0]));
+
+// ---- The stand-in setup tool's data-policy mode (fake-ms/bin/ms.mjs: FAKE_MS_SKIP, FAKE_MS_PRISTINE), on a copy of one committed service file ----
+// What a data policy does to the real tool: an add leaves the listed actions out of the connector's service file, prints the "Skipped" line and
+// exits 0. Run here as the harness runs it: a copy folder with the file and a registration, the tool called as `app add data-source`.
+
+const MS = path.join(REPO_ROOT, "tests", "installer", "fake-ms", "bin", "ms.mjs");
+const OUTLOOK_FILE = "generated/services/Office365OutlookService.ts";
+const committedOutlook = fs.readFileSync(path.join(REPO_ROOT, OUTLOOK_FILE), "utf8");
+const methodCount = (text) => (text.match(/^ {2}public static async \w+/gm) ?? []).length;
+const msCopy = (name) => {
+  const dir = fresh(name);
+  fs.mkdirSync(path.join(dir, "copy", "generated", "services"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "copy", OUTLOOK_FILE), committedOutlook);
+  fs.writeFileSync(path.join(dir, "copy", "ms.config.json"), `${JSON.stringify({ appDisplayName: "Mordecai", appId: "a", connectionReferences: {} }, null, 2)}\n`);
+  return { dir, copy: path.join(dir, "copy"), state: path.join(dir, "state"), log: path.join(dir, "state", "ms.jsonl") };
+};
+// The tool's add for one connector, with the policy words in `more` and nothing else from this computer (no CI: the real tool would sign in as a service).
+const msAdd = (c, connector, more = {}) => {
+  const env = { PATH: process.env.PATH ?? "", FAKE_MS_CONTRACT: path.join(REPO_ROOT, "scripts", "install", "cli", "contract.json"), FAKE_MS_LOG: c.log, FAKE_MS_STATE: c.state, FAKE_MS_SIGNED_IN: "1", ...more };
+  return spawnSync(process.execPath, [MS, "app", "add", "data-source", "--connector", `shared_${connector}`, "--as", "action"], { cwd: c.copy, env, encoding: "utf8" });
+};
+const outlookNow = (c) => fs.readFileSync(path.join(c.copy, OUTLOOK_FILE), "utf8");
+const registered = (c) => Object.values(JSON.parse(fs.readFileSync(path.join(c.copy, "ms.config.json"), "utf8")).connectionReferences).filter((r) => r.dataSources.includes("office365")).length;
+const total = methodCount(committedOutlook);
+
+const skip = msCopy("ms-skip");
+const skipped = msAdd(skip, "office365", { FAKE_MS_SKIP: "office365:SendEmailV2" });
+const afterSkip = outlookNow(skip);
+expect("a listed action's add exits 0 and prints the Skipped line with the real count", skipped.status === 0 && skipped.stdout.includes(`Skipped 1 of ${total} actions due to your organization's connector policy.`));
+expect("the listed method is gone from the service file, with its comment", !/SendEmailV2\(/.test(afterSkip.replace(/SharedMailboxSendEmailV2\(/g, "")) && !afterSkip.includes("Send an email (V2)\n") && !afterSkip.includes("This operation sends an email message."));
+expect("every other method is intact", methodCount(afterSkip) === total - 1 && afterSkip.includes("public static async SharedMailboxSendEmailV2(") && afterSkip.includes("public static async GetEmail(") && afterSkip.includes("   * Get email\n"));
+expect("the file the tool trimmed is recorded in its state folder", fs.existsSync(path.join(skip.state, "fake-ms-trimmed.json")) && fs.readFileSync(path.join(skip.state, "fake-ms-trimmed.json"), "utf8").includes("Office365OutlookService.ts"));
+expect("the registration holds the connector once", registered(skip) === 1);
+const pristine = path.join(skip.dir, "pristine");
+fs.mkdirSync(path.join(pristine, "services"), { recursive: true });
+fs.writeFileSync(path.join(pristine, "services", "Office365OutlookService.ts"), committedOutlook);
+const allowed = msAdd(skip, "office365", { FAKE_MS_PRISTINE: pristine });
+expect("a later add with the words off and the pristine folder set restores the method, and prints no Skipped line", allowed.status === 0 && outlookNow(skip) === committedOutlook && !/Skipped/.test(allowed.stdout));
+expect("the second add for a connector already registered leaves one reference", registered(skip) === 1);
+const again = msAdd(skip, "office365", { FAKE_MS_SKIP: "office365:SendEmailV2", FAKE_MS_PRISTINE: pristine });
+expect("with the words on again the pristine copy is trimmed afresh: one method gone, the real count", again.status === 0 && again.stdout.includes(`Skipped 1 of ${total} actions`) && methodCount(outlookNow(skip)) === total - 1);
+
+const unrestored = msCopy("ms-no-pristine");
+msAdd(unrestored, "office365", { FAKE_MS_SKIP: "office365:SendEmailV2" });
+msAdd(unrestored, "office365");
+expect("without the pristine folder a trimmed file stays trimmed", methodCount(outlookNow(unrestored)) === total - 1);
+
+const plain = msCopy("ms-plain");
+const plainAdd = msAdd(plain, "office365", { FAKE_MS_PRISTINE: path.join(plain.dir, "nowhere") });
+const plainLog = readJsonLines(plain.log).at(-1) ?? {};
+expect("an add with neither variable set leaves the file as it was", plainAdd.status === 0 && outlookNow(plain) === committedOutlook && !/Skipped/.test(plainAdd.stdout));
+expect("and its log entry has the fields it always had, none for the policy", Object.keys(plainLog).sort().join() === "argv,at,connector,cwd,exit,nodeOptions,regenerated,stdout" && !fs.existsSync(path.join(plain.state, "fake-ms-trimmed.json")));
+const foreign = msCopy("ms-foreign");
+fs.writeFileSync(path.join(foreign.copy, OUTLOOK_FILE), committedOutlook.replace("'@microsoft/cmr-apps/data'", "'@microsoft/managed-apps/data'"));
+msAdd(foreign, "office365", { FAKE_MS_PRISTINE: pristine });
+expect("a file the stand-in never trimmed is never touched by the pristine folder (only its import is rewritten, as before)", outlookNow(foreign) === committedOutlook && !fs.existsSync(path.join(foreign.state, "fake-ms-trimmed.json")));
+
+for (const [what, entry] of [["a connector with no service file", "nosuchconnector:SendEmailV2"], ["a method the file does not hold", "office365:NoSuchMethod"]]) {
+  const bad = msCopy(`ms-refused-${entry.split(":")[0]}`);
+  const refused = msAdd(bad, "office365", { FAKE_MS_SKIP: entry });
+  expect(`an entry naming ${what} is refused, loudly, and nothing is changed`, refused.status !== 0 && refused.stderr.includes(entry) && outlookNow(bad) === committedOutlook && registered(bad) === 0);
+}
+
 // ---- A run that waits for ever ends red, naming what it waited on ----
 
 const here = (argv) => [argv[0], argv.slice(1)];
@@ -676,6 +953,9 @@ expect("the closing question is answered and the run ends on its own", !closes.k
 const redProof = SCENARIOS["fault-build"];
 expect("red with the expected symptom is what fault-build expects (exit 1)", verdictLines({ def: redProof, verdict: "red", symptom: "Setup stopped: The app didn't build. Please open an issue" }).exit === 1);
 expect("red with another symptom is not (exit 3)", verdictLines({ def: redProof, verdict: "red", symptom: "Setup stopped: Couldn't download Microsoft's setup tool." }).exit === 3);
+const skippedWords = "Your\\s+organization's\\s+data\\s+policy\\s+blocks\\s+Send\\s+an\\s+email\\s+\\(V2\\)";
+expect("a first install with the words missing is what connector-action-skipped expects (exit 1), a stop is not (exit 3)", verdictLines({ def: SCENARIOS["connector-action-skipped"], verdict: "red", symptom: `check failed: the Terminal window never showed: ${skippedWords} (and 3 more, see the log)` }).exit === 1 && verdictLines({ def: SCENARIOS["connector-action-skipped"], verdict: "red", symptom: "Setup stopped: The app didn't build." }).exit === 3);
+expect("both connector action scenarios hold the stand-in's data policy for the run: Skipped words in the Terminal, a first install", ["connector-action-skipped", "connector-action-unused-skipped"].every((n) => SCENARIOS[n].pristine === true && SCENARIOS[n].phases[0].check === "fresh" && SCENARIOS[n].phases[0].sawInWindow.some((re) => re.startsWith("Skipped"))));
 expect("green where red is expected is not (exit 3)", verdictLines({ def: redProof, verdict: "green", symptom: null }).exit === 3);
 expect("green where green is expected is exit 0, red there is exit 3", verdictLines({ def: SCENARIOS.fresh, verdict: "green" }).exit === 0 && verdictLines({ def: SCENARIOS.fresh, verdict: "red", symptom: "x" }).exit === 3);
 expect("a harness error is exit 2 and says so", verdictLines({ def: SCENARIOS.fresh, verdict: "error", symptom: "harness: x" }).exit === 2);

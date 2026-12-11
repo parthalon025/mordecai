@@ -627,9 +627,99 @@ $url = Get-FirstUrl (Invoke-Ms -Read app play --no-browser)
 
 # ---- 7. Updates ----
 
-# Writes the Update and Uninstall Mordecai icons and, if wanted, the weekly check. A problem here never
-# undoes the publish.
+# Each part of the last step runs on its own, so a refusal in one never skips another: the setup folder's own files, the Desktop icons,
+# the Start menu icons, then the weekly question and the weekly task. A problem here never undoes the publish. $Updates holds what each
+# part made (State: made, denied, missing or failed; the weekly check also declined or not-offered) and the one line the platform said
+# (Said). Every word a person reads about it comes from setup-check.mjs updates-words, from what was made.
+$Updates = @{ State = @{ files = 'made'; programs = 'made'; desktop = 'made'; weekly = 'not-offered' }; Said = @{} }
+# How long the Module gets to say the last step's words (milliseconds); then setup goes on with words that need no Module.
+$UpdatesWordsMilliseconds = 20000
+
+# The first line of an exception's message, which is what a person is shown of it.
+function Get-FirstLine($Exception) {
+  $line = @("$($Exception.Message)" -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 1)
+  return "$line".Trim()
+}
+
+# True when the exception, or one inside it, carries the access-denied number (0x80070005) as its HResult or native error code.
+function Test-AccessDeniedNumber($Exception) {
+  for ($e = $Exception; $e; $e = $e.InnerException) {
+    if ($e.HResult -eq -2147024891) { return $true }
+    $native = $e.PSObject.Properties['NativeErrorCode']
+    if ($native -and (($native.Value -as [long]) -in @(2147942405, -2147024891))) { return $true }
+  }
+  return $false
+}
+
+# What setup-check.mjs updates-words says (question, warning or closing) for what each part made, or $null when it can't run in time.
+# '' means there is nothing to say (no failure to warn about, or no question to ask). The states go in a UTF-8 file and the words
+# come back in one, so a localized message or an accented setup folder keeps every character (PowerShell 5.1 pipes text in ASCII).
+function Read-UpdatesWords([string]$Kind) {
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  try {
+    $lines = @()
+    foreach ($part in 'files', 'programs', 'desktop', 'weekly') {
+      $lines += "$part=$($Updates.State[$part])"
+      if ($Updates.Said[$part]) { $lines += "$part.said=$($Updates.Said[$part])" }
+    }
+    [IO.File]::WriteAllText($inFile, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
+    $words = '"' + $SetupCheck + '" updates-words ' + $Kind + ' windows "' + $Tools.TrimEnd('\') + '" powershell.exe'
+    $p = Start-Process -FilePath 'node' -ArgumentList $words -RedirectStandardInput $inFile -RedirectStandardOutput $outFile -NoNewWindow -PassThru
+    $null = $p.Handle # Windows PowerShell 5.1 reads the exit code of a process it started only after its handle was taken
+    if (-not $p.WaitForExit($UpdatesWordsMilliseconds)) {
+      try { $p.Kill() } catch { }
+      return $null
+    }
+    $p.WaitForExit()
+    if ($p.ExitCode -eq 1) { return '' }
+    if ($p.ExitCode -ne 0) { return $null }
+    return ([IO.File]::ReadAllText($outFile)).Trim("`r", "`n")
+  } catch {
+    return $null
+  } finally {
+    Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# The closing words as one dialog paragraph: a space between the sentences, a line break where one ends in a path on its own line.
+function Join-ClosingWords([string]$Words) {
+  $lines = @($Words -split '\r?\n')
+  if ($lines.Count -lt 2) { return ($lines -join '') }
+  $first = @($lines[0..($lines.Count - 2)])
+  return (($first -join "`r`n") + $(if ($first.Count -gt 1) { "`r`n" } else { ' ' }) + $lines[-1])
+}
+
+# Makes the Update and Uninstall Mordecai icons in one folder (the desktop or the Start menu). Returns the folder's state and, for a
+# failure, what Windows said. When a shortcut can't be saved, a small temporary file tells a refused folder from any other failure:
+# an access-denied exception type there means the folder was refused (Controlled folder access, say).
+function Save-IconFolder([string]$Folder, $Icons) {
+  if (-not $Folder -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return @{ State = 'missing'; Said = '' } }
+  try {
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($icon in $Icons) {
+      $lnk = $shell.CreateShortcut((Join-Path $Folder "$($icon.Name).lnk"))
+      $lnk.TargetPath = $icon.Target
+      $lnk.WorkingDirectory = $Tools
+      $lnk.Description = $icon.Description
+      $lnk.Save()
+    }
+    return @{ State = 'made'; Said = '' }
+  } catch {
+    $said = Get-FirstLine $_.Exception
+    $probe = Join-Path $Folder ('.mordecai-probe-' + [guid]::NewGuid().ToString('N'))
+    try {
+      [IO.File]::WriteAllText($probe, '')
+      Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    } catch [UnauthorizedAccessException] {
+      return @{ State = 'denied'; Said = $said }
+    } catch { }
+    return @{ State = 'failed'; Said = $said }
+  }
+}
+
 function Set-Updates {
+  # The setup folder's own files (the settings, the updater, the uninstaller copy): without them nothing else can work.
   try {
     New-Item -ItemType Directory -Force -Path $Tools | Out-Null
     # The version in this folder's versions.ts: exactly what was downloaded (a release's tag names the
@@ -678,41 +768,48 @@ function Set-Updates {
     # a temporary copy of itself, so it can remove the folder it's in.
     $uninstaller = Join-Path $Tools 'Uninstall Mordecai.cmd'
     Copy-Item -LiteralPath (Join-Path $AppDir 'Uninstall-Mordecai.cmd') -Destination $uninstaller -Force -ErrorAction Stop
+  } catch {
+    Write-Host $_.Exception.Message
+    $Updates.State['files'] = 'failed'
+    $Updates.Said['files'] = Get-FirstLine $_.Exception
+    return
+  }
 
-    $shell = New-Object -ComObject WScript.Shell
-    $icons = @(
-      @{ Name = 'Update Mordecai'; Target = $updater; Description = 'Download the newest Mordecai and publish it' },
-      @{ Name = 'Uninstall Mordecai'; Target = $uninstaller; Description = 'Remove Mordecai from this computer' })
-    # The desktop and the Start menu. MORDECAI_SHORTCUT_DIR stands in for both (the installer harness, tests/installer).
-    $iconFolders = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
-    if ($env:MORDECAI_SHORTCUT_DIR) { $iconFolders = @((Join-Path $env:MORDECAI_SHORTCUT_DIR 'Desktop'), (Join-Path $env:MORDECAI_SHORTCUT_DIR 'Programs')) }
-    foreach ($folder in $iconFolders) {
-      if (-not $folder) { continue }
-      foreach ($icon in $icons) {
-        $lnk = $shell.CreateShortcut((Join-Path $folder "$($icon.Name).lnk"))
-        $lnk.TargetPath = $icon.Target
-        $lnk.WorkingDirectory = $Tools
-        $lnk.Description = $icon.Description
-        $lnk.Save()
-      }
-    }
+  # The desktop, then the Start menu, each in its own try and its own state. MORDECAI_SHORTCUT_DIR stands in for both (the installer
+  # harness, tests/installer).
+  $icons = @(
+    @{ Name = 'Update Mordecai'; Target = $updater; Description = 'Download the newest Mordecai and publish it' },
+    @{ Name = 'Uninstall Mordecai'; Target = $uninstaller; Description = 'Remove Mordecai from this computer' })
+  $iconFolders = [ordered]@{ desktop = [Environment]::GetFolderPath('Desktop'); programs = [Environment]::GetFolderPath('Programs') }
+  if ($env:MORDECAI_SHORTCUT_DIR) { $iconFolders = [ordered]@{ desktop = (Join-Path $env:MORDECAI_SHORTCUT_DIR 'Desktop'); programs = (Join-Path $env:MORDECAI_SHORTCUT_DIR 'Programs') } }
+  foreach ($part in $iconFolders.Keys) {
+    $made = Save-IconFolder $iconFolders[$part] $icons
+    $Updates.State[$part] = $made.State
+    if ($made.Said) { $Updates.Said[$part] = $made.Said; Write-Host $made.Said }
+  }
 
-    if (-not (Test-Path (Join-Path $Tools 'check-updates'))) {
-      $ask = "Check for new versions of Mordecai each week?`r`n`r`nWhen there's a new version, a window asks whether to update. Nothing updates without your click. You can also update any time with the Update Mordecai icon on your desktop or in the Start menu."
-      if (Confirm-Step $ask 'Check weekly') { Write-Setting 'check-updates' 'yes' } else { Write-Setting 'check-updates' 'no' }
-    }
-    if ((Read-Setting 'check-updates') -ne 'yes') { return $true }
+  # The weekly question, whatever happened to the icons (unless it was answered before): its last sentence says where Update Mordecai is.
+  if (-not (Test-Path (Join-Path $Tools 'check-updates'))) {
+    $ask = "Check for new versions of Mordecai each week?`r`n`r`nWhen there's a new version, a window asks whether to update. Nothing updates without your click."
+    $where = Read-UpdatesWords 'question'
+    if ($where) { $ask += ' ' + ($where -replace '\r?\n', "`r`n") }
+    if (Confirm-Step $ask 'Check weekly') { Write-Setting 'check-updates' 'yes' } else { Write-Setting 'check-updates' 'no' }
+  }
+  if ((Read-Setting 'check-updates') -ne 'yes') { $Updates.State['weekly'] = 'declined'; return }
 
+  # The weekly task, in its own try: denied only by the access-denied number, else failed with the message line.
+  try {
     $checker = Join-Path $Tools 'check-update.ps1'
     Copy-Item -Path (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $checker + '"')
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '10:00'
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $(if ($env:MORDECAI_TASK_NAME) { $env:MORDECAI_TASK_NAME } else { 'Mordecai update check' }) -Action $action -Trigger $trigger -Settings $settings -Description 'Asks whether to update Mordecai when a new version is out.' -Force -ErrorAction Stop | Out-Null
-    return $true
+    $Updates.State['weekly'] = 'made'
   } catch {
     Write-Host $_.Exception.Message
-    return $false
+    $Updates.State['weekly'] = $(if (Test-AccessDeniedNumber $_.Exception) { 'denied' } else { 'failed' })
+    $Updates.Said['weekly'] = Get-FirstLine $_.Exception
   }
 }
 
@@ -723,9 +820,10 @@ function Read-Setting([string]$name) {
 }
 
 Write-Step 'Setting up updates'
-if (-not (Set-Updates)) {
-  Show-Info "Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
-}
+try { Set-Updates } catch { Write-Host $_.Exception.Message }
+# What failed, in the Module's words (nothing when nothing did, or when the Module can't run: the lines above say what went wrong).
+$warning = Read-UpdatesWords 'warning'
+if ($warning) { Show-Info ($warning -replace '\r?\n', "`r`n") }
 
 # ---- 8. Sharing ----
 
@@ -770,8 +868,13 @@ if ($GestaltOff) {
   $done += "`r`n`r`nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $AppDir, then update Mordecai."
 }
 if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
+# Where Update Mordecai is comes from what was made. Without the Module, only what needs no Module: the folder, when its files were made.
+$closing = Read-UpdatesWords 'closing'
+if ($closing) { $closing = Join-ClosingWords $closing }
+elseif ($Updates.State['files'] -eq 'made') { $closing = "To update later, double-click Update Mordecai in this folder:`r`n$Tools" }
+else { $closing = 'To update later, update the way you installed.' }
 $done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
-  "`r`n`r`nTo update later, double-click Update Mordecai on your desktop or in the Start menu. Uninstall Mordecai, next to it, removes Mordecai from this computer." +
+  "`r`n`r`n$closing" +
   "`r`n`r`nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon."
 if (Confirm-Step $done 'Open Mordecai') {
   if ($url) { Start-Process $url } else { Invoke-Ms app play }
