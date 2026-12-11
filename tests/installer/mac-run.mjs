@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
+  clipboardProblems, downloadLeftProblems, downloadMarkProblems, shareLaterProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
   UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, macUninstallLine, uninstallLineProblems, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
@@ -271,6 +271,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...sudoProblems(records.sudo),
           ...(ph.noHomePathInNodeStep ? nodeStepHomeProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
           ...setupFolderProblems({ setup: sandbox.setup, has: ph.setupHas, lacks: ph.setupLacks }),
+          // shareLater: the 'share-later' setting after the phase (yes or absent); clipboard: what the last copied text must match.
+          ...shareLaterProblems(sandbox.setup, ph.shareLater),
+          ...clipboardProblems(ph.clipboard, records),
           ...setupNodeProblems(ph.setupNode, sandbox.setup),
           ...setupGcmProblems(ph.setupGcm, sandbox.setup),
           ...ownNodeProblems(ph.ownNode, records.ownNode),

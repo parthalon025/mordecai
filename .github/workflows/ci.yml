@@ -295,7 +295,7 @@ jobs:
     # other seven). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
     # upload, Node.js, Git Credential Manager, certificate, sign-in and register fault, connector action, Git, Git and Apple tool and pin-check
     # steps have limits of their own (each scenario takes well under a minute with the fake build). The job's own limit is above their sum
-    # (285 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
+    # (295 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
     # adds a step or raises a step's limit raises this one with it.
     timeout-minutes: 300
     steps:
@@ -509,6 +509,29 @@ jobs:
           }
           run_one fault-signin 0
           run_one fault-register 0
+          exit $status
+
+      # Who can open the link, and the sharing question an update asks only when sharing is open (spec #295, #301): the Mac twins of the Windows
+      # sharing scenarios, with the Mac harness's per-phase dialog answers, its share-later setting check and its clipboard check. A step of its
+      # own, so a red here never hides the others. share-later was recorded red (exit 1) on the Mac installer before it said any of it.
+      - name: The sharing scenarios (#301)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one share-later 1
           exit $status
 
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are

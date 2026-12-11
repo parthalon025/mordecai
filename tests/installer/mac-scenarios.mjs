@@ -92,6 +92,11 @@
 //   nodeDownload the download stand-in for Node.js (DOWNLOAD_VARIANTS, as gcmDownload): a .tar.gz in Node.js's layout (a top folder with bin/node
 //               and bin/npm; its node prints the listed version for the version switch, else runs the runner's Node.js; its npm runs the
 //               stand-in npm), listed in the downloads list with its real hash. Every phase has it, with the two levers
+//   shareLater  yes | absent: the setup folder's 'share-later' setting after the phase (first line, trimmed, any letter case; yes asks the sharing
+//               question at the next update). The before step share-later writes yes and a line break into it, as INSTALL.md's Terminal line does
+//   clipboard   a regex (its source) the last text copied must match: /share/ for a share link, /play/ for the app's own link
+//   dialogs     rules for this phase's dialogs, tried before the global ones, in their shape ({ match, choose, fill, click }): the sharing question
+//               and the addresses it asks for are answered here
 //   setupHas/setupLacks  names in the setup folder that must (not) be there after the phase
 //   setupNode   listed: the setup folder's node/bin/node reports the version the downloads list names
 //   ownNode     true: setup ran a program of its own Node.js (the stand-in in the setup folder records each call but its version switch)
@@ -148,13 +153,13 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "uninstall-line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
-  "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
+  "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -171,12 +176,20 @@ const MISREAD_WORDS = ["syntax error", "unexpected EOF", "command not found"];
 const ICON_CLOSES = "Press Return to close this window\\.";
 const NO_COPILOT_STUDIO_WORDS = ["Copilot Studio", "Gestalt"];
 
+// What the closing message says about who can open the link, by the state of the run (spec #295; the words are setup-check.mjs
+// shareClosing's, the Windows harness's $ClosingJustMe and its twins): a first install that chose "Just me", one that shared with the two
+// example people, an update that asked nothing, and an update that asked and added them. The paste sentence belongs to a made share link alone.
+const CLOSING_JUST_ME = ["Its link is copied\\. Only you can open it for now:", 'see "Share it later" in INSTALL\\.md'];
+const CLOSING_UPDATE = "Its link is copied\\. It opens for you and for anyone who already has access:";
+const CLOSING_UPDATE_PEOPLE = "Its link is copied\\. It opens for you, for ana@example\\.com,ben@example\\.com and for anyone who already has access:";
+const NO_PASTE_WORDS = ["paste it into an email"];
+
 export const SCENARIOS = {
   fresh: {
     description: "First install with the Terminal line (get-mordecai.sh to bash -c), the release zip of this working tree, the real npm install and build on this Mac.",
     expect: "green",
     realBuild: true,
-    phases: [{ entry: "get-mordecai", notSaw: NO_COPILOT_STUDIO_WORDS, check: "fresh" }],
+    phases: [{ entry: "get-mordecai", notSaw: NO_COPILOT_STUDIO_WORDS, lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
   },
   update: {
     description: "fresh with the fake build, then the Update Mordecai icon (Update Mordecai.command, which fetches the getter through the curl stand-in): an update that keeps the registered app.",
@@ -190,6 +203,8 @@ export const SCENARIOS = {
         keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"],
         noMsCalls: ["app init", "app add data-source"],
         msCallCounts: { "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
         check: "update",
       },
     ],
@@ -1148,6 +1163,57 @@ export const FAULT_SCENARIOS = {
 };
 Object.assign(SCENARIOS, FAULT_SCENARIOS);
 
+// ---- Sharing (spec #295, #301): who can open the link, and the question an update asks only when sharing is open ----
+// The Windows harness's sharing scenarios (scenarios.ps1, Add-ShareScenario), on the Mac: the same names and phases, with "Terminal window"
+// where the Mac differs. The names are fixed so the tickets and CI agree. The sharing question and the addresses it asks for are answered by
+// the phase's own rules (dialogs), which come before the global ones; shareLater reads the setup folder's setting after the phase, clipboard
+// the last text copied (/share/ for a share link, /play/ for the app's own link).
+
+// The Mac's answers to the sharing question: "Specific people" with two addresses typed (spaces after the comma, which setup takes out).
+const SHARE_PEOPLE_DIALOGS = [
+  { match: "^Mordecai is published\\. Who else", choose: "Specific people (I'll type their work emails)", click: "OK" },
+  { match: "^Type their work emails", fill: "ana@example.com, ben@example.com", click: "OK" },
+];
+const SHARE_PEOPLE_CALL = "^app share ana@example\\.com,ben@example\\.com$";
+const ASKED_WHO_ELSE = "Who else should be able to open it";
+const NOTHING_SHARED = ["app share", "app share link create"];
+
+export const SHARE_SCENARIOS = {
+  "share-later": {
+    description: "A first install that chose \"Just me\" says only the Manager can open the link and where to read how to share later, and copies the app's own link. The INSTALL.md line then writes yes into share-later: the Update Mordecai icon asks who else should open it, shares with two people, ends with the people it added and anyone who already has access, and the setting is gone. A third run asks nothing. A fourth is the uninstall, with the setting written again: no setup folder is left.",
+    expect: "red",
+    expectSymptom: "^check failed: the last message never showed: Its link is copied",
+    phases: [
+      { entry: "get-mordecai", lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, clipboard: "/play/", shareLater: "absent", check: "fresh" },
+      {
+        entry: "update-icon",
+        before: "share-later",
+        dialogs: SHARE_PEOPLE_DIALOGS,
+        saw: [ASKED_WHO_ELSE],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1, "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE_PEOPLE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      {
+        entry: "update-icon",
+        notSaw: [ASKED_WHO_ELSE],
+        noMsCalls: NOTHING_SHARED,
+        msCallCounts: { "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      { entry: "uninstall", before: "share-later", check: "uninstalled" },
+    ],
+  },
+};
+Object.assign(SCENARIOS, SHARE_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -1165,4 +1231,5 @@ export const CI_GROUPS = [
   { step: "The Node.js scenarios (#364)", scenarios: ciCodes(Object.keys(NODE_SCENARIOS)), windows: null },
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
+  { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: [] } },
 ];

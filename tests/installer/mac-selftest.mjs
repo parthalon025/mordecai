@@ -42,15 +42,15 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
+  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
-import { uploadWords } from "../../scripts/install/setup-check.mjs";
+import { shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 
 const failures = [];
@@ -1299,6 +1299,61 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("every Git Credential Manager phase names only modes, keys and entries this runner knows", names.every((n) => GCM_SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
   expect("every scenario of setup's own copy runs on a Mac with no Git Credential Manager", names.filter((n) => /^gcm-(none|declined|fetch-|own-)/.test(n)).every((n) => GCM_SCENARIOS[n].phases.every((p) => p.gcm === "none")));
   expect("every download failure keeps only the mark, or nothing for a pin setup can't use", names.filter((n) => n.startsWith("gcm-fetch-")).every((n) => { const p = GCM_SCENARIOS[n].phases[0]; return p.setupLacks.includes("gcm-unpack") && p.setupLacks.includes("gcm-download.tar.gz") && p.setupLacks.includes("gcm"); }));
+}
+
+// ---- Sharing (spec #295, #301): the setting, the clipboard, the per-phase answers, and the words ----
+
+{
+  const setup = fresh("share-later");
+  const file = path.join(setup, "share-later");
+  expect("no share-later file reads absent, and is red when the scenario says yes", shareLaterProblems(setup, "absent").length === 0 && shareLaterProblems(setup, "yes").join() === "the setup folder's 'share-later' reads absent, not yes");
+  expect("a phase that names no shareLater is not held to the setting", shareLaterProblems(setup, undefined).length === 0);
+  expect("a shareLater that is neither yes nor absent is refused", shareLaterProblems(setup, "maybe").length === 1);
+  for (const text of ["yes\n", "yes\r\n", " YES ", "Yes\nand a second line"]) {
+    fs.writeFileSync(file, text);
+    expect(`share-later written as ${JSON.stringify(text)} reads yes (first line, trimmed, any letter case), and is red when the scenario says absent`, shareLaterProblems(setup, "yes").length === 0 && shareLaterProblems(setup, "absent").length === 1);
+  }
+  for (const text of ["no\n", "\nyes", "yes please", ""]) {
+    fs.writeFileSync(file, text);
+    expect(`share-later written as ${JSON.stringify(text)} is not yes: red when the scenario says yes`, shareLaterProblems(setup, "yes").length === 1 && shareLaterProblems(setup, "absent").length === 1);
+  }
+  fs.rmSync(file, { force: true });
+  const box = { setup, harness: fresh("share-later-harness"), home: fresh("share-later-home") };
+  prepareBefore("share-later", box, fresh("share-later-app"));
+  expect("the share-later set-up step writes yes and a line break, as INSTALL.md's Terminal line does", fs.readFileSync(file, "utf8") === "yes\n" && shareLaterProblems(setup, "yes").length === 0);
+
+  const play = { clipboard: [{ text: "https://apps.fake-ms.invalid/play/a" }] };
+  const share = { clipboard: [{ text: "https://apps.fake-ms.invalid/play/a" }, { text: "https://apps.fake-ms.invalid/share/a" }] };
+  expect("the clipboard check tells the app's own link from a share link", clipboardProblems("/play/", play).length === 0 && clipboardProblems("/share/", share).length === 0 && clipboardProblems("/share/", play).length === 1 && clipboardProblems("/play/", share).length === 1);
+  expect("the clipboard check reads the last text copied, and names an empty clipboard", clipboardProblems("/play/", share).join().includes("/share/a") && /nothing reached the clipboard/.test(clipboardProblems("/play/", { clipboard: [] }).join()) && clipboardProblems(undefined, { clipboard: [] }).length === 0);
+}
+
+{
+  // The share-later scenario's own words and answers, held to what the Module and the installer really say.
+  const phases = SHARE_SCENARIOS["share-later"].phases;
+  const people = "ana@example.com,ben@example.com";
+  const flat = (t) => t.replace(/\s+/g, " ").trim();
+  const closing = (state, emails) => {
+    const w = shareClosing(state, emails, true);
+    return flat(`${w.before}\nhttps://apps.fake-ms.invalid/play/a\n\n${w.after}`);
+  };
+  expect("the first phase's words are the Module's just-me words", phases[0].lastSaw.every((re) => new RegExp(re).test(closing("just-me", ""))));
+  expect("the second phase's words are the Module's update-people words", phases[1].lastSaw.every((re) => new RegExp(re).test(closing("update-people", people))));
+  expect("the third phase's words are the Module's update words", phases[2].lastSaw.every((re) => new RegExp(re).test(closing("update", ""))));
+  expect("no phase's words fit a state that does not say who can open it (the paste sentence belongs to a made link)", phases.every((p) => (p.lastNotSaw ?? []).every((re) => !new RegExp(re).test(closing("just-me", "") + closing("update", "") + closing("update-people", people)))) && new RegExp(phases[0].lastNotSaw[0]).test(closing("link", "")));
+  expect("the four phases are a first install, the icon twice and the uninstall, with the setting written before the second and the fourth", phases.map((p) => p.entry).join() === "get-mordecai,update-icon,update-icon,uninstall" && phases[1].before === "share-later" && phases[3].before === "share-later" && phases[3].check === "uninstalled");
+  expect("the clipboard is the app's own link in every phase, and the setting is gone after each install phase", phases.slice(0, 3).every((p) => p.clipboard === "/play/" && p.shareLater === "absent"));
+
+  // The phase's rules answer the installer's real sharing dialogs (the choose and ask the installer makes), before the global rules, which would say Just me.
+  const rules = [...phases[1].dialogs, ...SETUP_DIALOGS];
+  const question = answerDialog(rules, dialog("choose", "Mordecai is published. Who else should be able to open it?\n\nEach person who opens it gets their own private Mordecai.", ["Cancel", "OK"], ["Just me for now", "Specific people (I'll type their work emails)", "Anyone in my organization who has the link"]));
+  expect("the phase's rule answers the sharing question with Specific people, before the global Just me", question.problem === null && question.stdout === "Specific people (I'll type their work emails)\n");
+  const emails = answerDialog(rules, dialog("ask", "Type their work emails, separated by commas.", ["Cancel", "OK"]));
+  expect("the phase's rule types the two addresses into the box that asks for them", emails.problem === null && emails.stdout === "ana@example.com, ben@example.com\n");
+  expect("a global-only run answers the same question Just me", answerDialog(SETUP_DIALOGS, dialog("choose", "Mordecai is published. Who else should be able to open it?", ["Cancel", "OK"], ["Just me for now", "Specific people (I'll type their work emails)"])).stdout === "Just me for now\n");
+  const reworded = answerDialog(rules, dialog("choose", "Who may open Mordecai?", ["Cancel", "OK"], ["Just me for now"]));
+  expect("a sharing question no rule matches is a problem that holds its words", /^unexpected dialog: Who may open Mordecai\?$/.test(reworded.problem ?? ""));
+
 }
 
 fs.rmSync(scratch, { recursive: true, force: true });

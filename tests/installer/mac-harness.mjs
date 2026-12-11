@@ -826,6 +826,10 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       if (fs.existsSync(onDesktop)) markDownload(onDesktop, tools.xattr);
       return;
     }
+    case "share-later":
+      // What INSTALL.md's Mac line writes (echo yes > ~/.mordecai-setup/share-later): the word and a line break, made before the phase.
+      fs.mkdirSync(sandbox.setup, { recursive: true });
+      return fs.writeFileSync(path.join(sandbox.setup, "share-later"), "yes\n");
     case "stale-own-node": {
       // An earlier setup left a Node.js in the setup folder that reports v22: older than the floor, so setup must not use it.
       const bin = path.join(sandbox.setup, "node", "bin");
@@ -1175,6 +1179,30 @@ export function setupFolderProblems({ setup, has = [], lacks = [] }) {
     ...has.filter((n) => !fs.existsSync(path.join(setup, n))).map((n) => `the setup folder lacks '${n}'`),
     ...lacks.filter((n) => fs.existsSync(path.join(setup, n))).map((n) => `the setup folder holds '${n}'`),
   ];
+}
+
+/**
+ * A phase's `shareLater` (`yes` or `absent`): the setup folder's 'share-later' setting after the phase, read as setup reads it (first line,
+ * trimmed, any letter case; yes asks the sharing question at the next update). Returns the problems.
+ */
+export function shareLaterProblems(setup, want) {
+  if (want === undefined) return [];
+  if (!["yes", "absent"].includes(want)) return [`shareLater is 'yes' or 'absent', not '${want}'`];
+  const file = path.join(setup, "share-later");
+  const first = fs.existsSync(file) ? (fs.readFileSync(file, "utf8").split(/\r?\n/)[0] ?? "").trim() : null;
+  const got = first === null ? "absent" : first.toLowerCase() === "yes" ? "yes" : `'${first}'`;
+  return got === want ? [] : [`the setup folder's 'share-later' reads ${got}, not ${want}`];
+}
+
+/**
+ * A phase's `clipboard`: a regex (its source) the last text copied must match, so a share link (/share/) can be told from the app's own
+ * link (/play/), which the install check's pattern for both cannot. Returns the problems.
+ */
+export function clipboardProblems(pattern, records) {
+  if (pattern === undefined) return [];
+  const copied = records.clipboard.at(-1)?.text ?? null;
+  if (copied === null) return [`nothing reached the clipboard, which must match ${pattern}`];
+  return new RegExp(pattern).test(copied) ? [] : [`the clipboard got '${copied}', which doesn't match ${pattern}`];
 }
 
 /** A phase's `opened`: exactly the addresses the open stand-in was asked for, in order (a page choice records one, nothing else any). */
