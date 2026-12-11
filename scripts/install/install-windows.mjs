@@ -28,7 +28,9 @@ import {
   msStop,
   msStopText,
   NPM_ERRORS,
+  NPM_RERUN_LINE,
   npmStop,
+  npmStopText,
   prepareSdk,
   prepareTool,
   regExe,
@@ -307,6 +309,7 @@ function step(text) {
 // freshStart: running again would stop at the same place (the text says to start over). said: what Microsoft's setup tool
 // said when the call before the stop failed (ms(...).said), added after the plain words; nothing when it said nothing.
 function stopSetup(text, { freshStart = false, said = "" } = {}) {
+  fs.rmSync(path.join(tools, NPM_ERRORS), { force: true }); // npm's error text an npm call kept for its stop (npmCall): the stop's words are made
   console.log(`\nSetup stopped: ${text}${said ? `\n\nMicrosoft said: ${said}` : ""}`);
   if (!freshStart) console.log("Fix the problem and double-click Install-Mordecai again: it picks up where it stopped.");
   process.exit(1);
@@ -317,29 +320,42 @@ const firstUrl = (text) => /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null;
 /**
  * Every npm install and npm ci, through one helper (tests/lint/installer.mjs holds the installer to it): `kind` "tool" (Microsoft's
  * setup tool, cliPackage) or "app" (the parts the app is built from), `args` npm's arguments. npm's output stays on this window.
- * Returns "" when npm finished, else the stop's whole words (npmStop in setup-check.mjs). When npm fails, its debug log of the call
- * gives the cause (keepNpmLog). A certificate Node.js doesn't trust (a company network that checks secure connections), a
- * connection that failed, or a proxy that refused gets one more try when retryEnv says one applies: it says what to set for the
- * rest of this run (the proxy this computer is set to use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS with
- * the trust option) and the lines to show (applyRetry), and the call runs again through the relay, which keeps npm's error text.
- * Nothing is set outside this run.
+ * Each call runs first exactly as it always did. Returns "" when npm finished, else the stop's whole words (npmStop and npmStopText
+ * in setup-check.mjs: what npm reported). When npm fails, its debug log of the call gives the cause (keepNpmLog). A certificate
+ * Node.js doesn't trust (a company network that checks secure connections), a connection that failed, or a proxy that refused gets
+ * one more try when retryEnv says one applies: it says what to set for the rest of this run (the proxy this computer is set to
+ * use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS with the trust option) and the lines to show
+ * (applyRetry), and the call runs again through the relay, which keeps npm's error text in npm-error.txt. When no such retry ran
+ * for the failure, setup says so (npmRerunLine) and runs the same call once more through the relay, to read what npm says (#331).
+ * Never a third run. Nothing is set outside this run. npm-error.txt stays until the stop's exit (stopSetup) removes it: neither
+ * this helper nor the relay deletes it on a failure.
  */
 function npmCall(kind, args) {
   const errorsFile = path.join(tools, NPM_ERRORS);
   const ask = (key) => npm(["config", "get", key], "capture").out.trim();
+  const relay = () =>
+    spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, "npm", ...args], { stdio: "inherit" }).status === 0;
   const since = Date.now();
   let ok = npm(args).ok;
-  const cause = ok ? "" : keepNpmLog(ask, since, args[0], errorsFile);
-  if (["certificate", "network", "proxy-refused"].includes(cause)) {
-    const retry = retryEnv("npm", env, { cause });
-    if (retry) {
-      applyRetry(retry);
-      ok = spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, "npm", ...args], { stdio: "inherit" }).status === 0;
-    }
+  if (!ok) {
+    const cause = keepNpmLog(ask, since, args[0], errorsFile);
+    const retry = ["certificate", "network", "proxy-refused"].includes(cause) ? retryEnv("npm", env, { cause }) : null;
+    if (retry) applyRetry(retry);
+    else console.log(NPM_RERUN_LINE);
+    ok = relay();
   }
-  const errors = !ok && fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
-  fs.rmSync(errorsFile, { force: true });
-  return ok ? "" : npmStop("node", kind, { spec: cliPackage, errors, ask, env });
+  if (ok) {
+    fs.rmSync(errorsFile, { force: true });
+    return "";
+  }
+  try {
+    const errors = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
+    const folder = kind === "tool" ? tools : appDir;
+    return npmStopText("node", npmStop("node", kind, { spec: cliPackage, folder, errors, ask, env }));
+  } catch {
+    const what = kind === "tool" ? `Microsoft's setup tool (${cliPackage})` : "the parts the app is built from";
+    return `Couldn't install ${what}. The lines starting with "npm error" in this window say what went wrong.`;
+  }
 }
 
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
