@@ -76,6 +76,16 @@ Expect "a connector added with standard output taken away is reported (got: $tak
 $unknown = @(Test-MsConsole @((& $call @('auth', 'login') $null)) | ForEach-Object { $_ })
 Expect "a sign-in with no record of standard output is reported (got: $unknown)" ($unknown.Count -eq 1)
 
+# MsCallCounts: the exact number of ms calls of each kind (a regex over the arguments joined by spaces) a phase must make.
+$deploy = & $call @('app', 'deploy') $null
+$play = & $call @('app', 'play', '--no-browser') $null
+Expect 'one deploy where one is wanted: no problem' (@(Test-MsCallCounts @($deploy, $play) @{ '^app deploy$' = 1 }).Count -eq 0)
+$twice = @(Test-MsCallCounts @($deploy, $play, $deploy) @{ '^app deploy$' = 1 })
+Expect "two deploys where one is wanted are reported, naming the count (got: $twice)" ($twice.Count -eq 1 -and $twice[0] -match '2 time' -and $twice[0] -match [regex]::Escape('^app deploy$'))
+$none = @(Test-MsCallCounts @($play) @{ '^app deploy$' = 1 })
+Expect "no deploy where one is wanted is reported (got: $none)" ($none.Count -eq 1 -and $none[0] -match '0 time')
+Expect 'no counts asked for: no problem' (@(Test-MsCallCounts @($deploy, $deploy) $null).Count -eq 0)
+
 # ---- The verdict of a run that didn't finish ----
 
 $npmStop = "npm error code ENOTFOUND`nnpm error network request failed`n`nSetup stopped: Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with `"npm error`" in this window say what went wrong.`nFix the problem and double-click Install-Mordecai again: it picks up where it stopped.`n"

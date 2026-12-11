@@ -393,7 +393,10 @@ export function trackedRemote(appDir) {
  * The set-up steps a phase may name (`before`), done just before its entry runs. The stand-in Git Credential Manager's state
  * (fake-gcm.json) holds a stored sign-in that expired since the last run, which it can renew silently as Credential Manager keeps a
  * way to, or none at all, so the next sign-in opens its window. A changed file gives an update something to upload. A second remote
- * the Manager added, whose name sorts before origin, sits on the same host.
+ * the Manager added, whose name sorts before origin, sits on the same host. An older Update icon: the setup folder's Update
+ * Mordecai.command without its second line (the remark), so the text an older release wrote is shorter than the one setup writes over
+ * it while it runs, and bash, which reads on in a running script at its old byte count, lands mid-line unless setup moves a new file
+ * into place.
  */
 export function prepareBefore(before, sandbox, appDir) {
   const expired = () => fs.writeFileSync(path.join(sandbox.harness, "fake-gcm.json"), '{"token":"expired-1","renewable":true,"next":1}');
@@ -414,6 +417,13 @@ export function prepareBefore(before, sandbox, appDir) {
     case "expired-and-changed":
       expired();
       return changed();
+    case "older-update-icon": {
+      const icon = path.join(sandbox.setup, "Update Mordecai.command");
+      const lines = fs.readFileSync(icon, "utf8").split("\n");
+      if (!/^#(?!!)/.test(lines[1] ?? "")) throw new Error(`older-update-icon: the second line of ${icon} isn't a remark: ${JSON.stringify(lines[1])}`);
+      lines.splice(1, 1);
+      return fs.writeFileSync(icon, lines.join("\n"));
+    }
     case "second-remote":
       expired();
       changed();
@@ -670,6 +680,18 @@ export function stopSymptom(result, records) {
 // ---- The checks ----
 
 /** The setup tool's verb for a logged call: "app add data-source", "auth login", "app share link create", "--version". */
+/**
+ * msCallCounts: a map from a call pattern (a regex, matched against each call's arguments joined by spaces, as the Windows harness's
+ * MsCalls) to the exact number of calls this run must have made that match it, beside the presence-only noMsCalls. A different count
+ * fails, naming it: one `^app deploy$` catches an update that ran twice.
+ */
+export function msCallCountProblems(counts, calls) {
+  return Object.entries(counts ?? {}).flatMap(([re, want]) => {
+    const got = calls.filter((c) => new RegExp(re).test(c.argv.join(" "))).length;
+    return got === want ? [] : [`ms was asked ${got} time(s) for /${re}/, not ${want}`];
+  });
+}
+
 export function msVerb(call) {
   const words = call.argv.filter((a) => !a.startsWith("--"));
   if (words.length >= 3 && words[0] === "app" && words[1] === "add") return "app add data-source";

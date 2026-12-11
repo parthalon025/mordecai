@@ -416,23 +416,28 @@ setup_updates() {
   printf '%s\n' "$REPO" > "$TOOLS/repo"
   printf '%s\n' "$BRANCH" > "$TOOLS/branch"
 
-  # Fetches the newest downloader each time, so an update never runs a script while replacing it.
+  # Fetches the newest downloader each time and hands off to it. An update runs from this icon, so setup
+  # writes it while it runs, and bash reads on in a running script at its old byte count: each Update
+  # icon is written to a hidden file beside it, made runnable and moved over it, so a running icon keeps
+  # the file it opened and finishes its own text (the installer lint's nineteenth rule).
   # No MORDECAI_BRANCH here: set, it would make every update download the branch instead of the newest
   # release. The downloader reads the branch from the setup folder when it needs one.
   local updater="$TOOLS/Update Mordecai.command"
+  local next="$TOOLS/.Update Mordecai.next"
   {
     printf '#!/bin/bash\n# Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.\n'
     printf 'export MORDECAI_DIR=%q MORDECAI_SETUP_DIR=%q MORDECAI_REPO=%q\n' "$APP_DIR" "$TOOLS" "$REPO"
     printf 'if script="$(curl -fsSL %q)"; then\n  /bin/bash -c "$script"\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh"
     printf 'else\n  echo "Couldn'"'"'t download the Mordecai updater. Check your internet connection and try again."\nfi\n'
     printf 'echo\nread -r -p "Press Return to close this window. " _\n'
-  } > "$updater" && chmod +x "$updater"
+  } > "$next" && chmod +x "$next" && mv -f "$next" "$updater" || rm -f "$next"
   # A copy of the app's own uninstaller, so it still works after the app folder is gone. It runs from a
   # temporary copy of itself, so it can remove the folder it's in.
   local uninstaller="$TOOLS/Uninstall Mordecai.command"
   cp scripts/install/uninstall-mac.sh "$uninstaller" && chmod +x "$uninstaller"
   if [ -d "$HOME/Desktop" ]; then
-    cp "$updater" "$HOME/Desktop/Update Mordecai.command"
+    local desktop_next="$HOME/Desktop/.Update Mordecai.next"
+    cp "$updater" "$desktop_next" && chmod +x "$desktop_next" && mv -f "$desktop_next" "$HOME/Desktop/Update Mordecai.command" || rm -f "$desktop_next"
     cp "$uninstaller" "$HOME/Desktop/Uninstall Mordecai.command"
   fi
 
