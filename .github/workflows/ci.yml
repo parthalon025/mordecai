@@ -332,6 +332,30 @@ jobs:
           run_one desktop-unwritable 1
           exit $status
 
+      # Apple's download mark on the Uninstall Mordecai icon (spec #280): the unzipped release's Mac uninstaller and the Desktop copy carry
+      # the mark (extended attributes: a real Mac, not the Docker bash 3.2 job). Recorded red (exit 1) with the symptom "the Uninstall
+      # Mordecai icon carries Apple's download mark"; the fix ticket (#289) moves it to green (exit 0) here and in mac-scenarios.mjs. If the
+      # run comes out green, the scenario stays as a guard and #289 waits for the Gatekeeper check on a real Mac (#188).
+      - name: The download mark scenario (#288)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one uninstall-icon-quarantine 1
+          exit $status
+
       # Each group of mac-scenarios.mjs CI_GROUPS is a step of its own, so a red in one never hides another; every step is run_one lines
       # with each scenario's expected exit code, exactly its group's (tests/installer/mac-selftest.mjs holds the two to each other).
       - name: The upload scenarios (#214)
