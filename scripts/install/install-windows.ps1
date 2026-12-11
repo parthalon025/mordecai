@@ -225,8 +225,7 @@ $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
 # What retry-env printed ($Retry), for the rest of this run: each NAME=value line sets that variable in this process, and every
-# other line is shown on the black window. The one reader of retry-env's output (Invoke-Ms, Invoke-Npm and Use-UploadProxy call it). Not named
-# for a retry: to the installer lint, a PowerShell function whose name holds retry is a curl retry.
+# other line is shown on the black window. The one reader of retry-env's output (Invoke-Ms, Invoke-Npm and Use-UploadProxy call it).
 function Set-RunVariables([string]$Retry) {
   foreach ($line in ($Retry -split "`r?`n")) {
     if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }
@@ -563,8 +562,7 @@ function Read-GitSaid([string[]]$Words) {
 # The upload's network step (#377, #382), asked after a failed push until it applied once: when Git couldn't connect or a proxy refused, retry-env git
 # says whether the upload can go a different way (the proxy this computer is set to use, the addresses it leaves out, with the trust
 # option) and prints what to set for the rest of this run and the lines to show (Set-RunVariables). $true when it did, so the loop
-# uploads once more; $false when nothing applies (any other cause, or nothing left to change). Not named for a retry: to the installer
-# lint, a PowerShell function whose name holds retry is a curl retry.
+# uploads once more; $false when nothing applies (any other cause, or nothing left to change).
 function Use-UploadProxy {
   $answer = Read-GitSaid @('retry-env', 'git')
   if (-not $answer) { return $false }
@@ -637,7 +635,7 @@ function Remove-NodeLeftovers {
   Remove-Item -LiteralPath (Join-Path $Tools 'node-unpack') -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# The Node.js download's seven stops, through the stop dialog: each removes what this run left (the download and the unpack folder)
+# The Node.js download's stops, through the stop dialog: each removes what this run left (the download and the unpack folder)
 # and leaves the setup folder first. Nothing curl, tar or Get-FileHash printed goes into the dialog.
 function Stop-NodeDownload([ValidateSet('download', 'certificate', 'proxy', 'script', 'mismatch', 'unchecked', 'unpack', 'no-tools', 'wont-run')][string]$Kind) {
   Remove-NodeLeftovers
@@ -752,9 +750,12 @@ function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
 # with 35 and curl's line names a certificate, or with 2 (curl older than 7.70 refused the option) after a first try that ended with 60;
 # then with the proxy stop when the retry went through the proxy and still couldn't get through (the proxy refused or asked for a
 # sign-in: curl 8 with --fail ends that with 22, older curl with 56; or couldn't be reached). The installer lint holds these codes and
-# names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs). After a retry through the proxy worked,
+# names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs), and the proxy stop's codes to
+# CURL_PROXY_STOP_CODES (setup-check.mjs). After a retry through the proxy worked,
 # the hand-on: the rest of this run (npm, Microsoft's setup tool and Git) uses that proxy from its first try, as after Get-Mordecai.cmd's:
 # HTTPS_PROXY, HTTP_PROXY, NO_PROXY (the run's own, with loopback added) and NODE_USE_ENV_PROXY, in this process only; nothing is saved.
+# The same narrower NO_PROXY rule as the route without PowerShell, on purpose: no computer's leave-out list, which a later npm, setup
+# tool or Git failure gets from the setup Module's leave-out retry (LEAVE_OUT_LINE).
 # Runs in the setup folder, with curl's certificate and settings variables unset for the call alone. --ssl-revoke-best-effort and -x are
 # written nowhere else in this file (tests/lint/installer-network.mjs).
 function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode, [string]$ProxyAddress) {

@@ -515,8 +515,10 @@ export const FROZEN_ENV = {
   // Mac installer reads both since its own Git Credential Manager (#375).
   MORDECAI_DOWNLOADS: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
   MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
-  // The proxy reader's lever (#377): a file holding what reg.exe prints, read instead of the computer's settings (the harness's only).
-  MORDECAI_PROXY_SETTINGS: ["scripts/install/setup-check.mjs"],
+  // The proxy reader's lever (#377): a file holding what reg.exe (Windows) or scutil --proxy (a Mac) prints, read instead of the
+  // computer's settings (the harness's only). The setup Module's reader, the getter's own reader (#380) and the shared reader the
+  // Node.js download calls on both Windows routes (#384) read it.
+  MORDECAI_PROXY_SETTINGS: ["Get-Mordecai.cmd", "scripts/install/proxy-reader.cmd", "scripts/install/setup-check.mjs"],
   MORDECAI_DIR: [
     "Get-Mordecai.cmd",
     "Uninstall-Mordecai.cmd",
@@ -2982,7 +2984,8 @@ function lint() {
   }
   // The stop a failed upload ends in: whose move it is in plain words, then "Git said:" and the line. The refused stop names the
   // account setup signed in with, or says which account to use when setup doesn't know it; Microsoft's copy never says to force.
-  const stopFor = (n, account = "") => uploadStop(GIT_SAID_TESTS.find(([what]) => what === n)[1], account);
+  // No proxy setting: the default reading reads the real computer's proxy.
+  const stopFor = (n, account = "") => uploadStop(GIT_SAID_TESTS.find(([what]) => what === n)[1], account, { reading: { kind: "none", address: "", leaveOut: [] } });
   const STOP_TESTS = [
     ["window closed (Credential Manager 3)", "", /^Couldn't upload your copy to Microsoft\. The Git Credential Manager sign-in window was closed[\s\S]*asks you to sign in once more[\s\S]*Git said: info: user cancelled the credential request\.$/],
     // A Conditional Access block is the IT admin's move; an account of another organization (AADSTS50020) is the Manager's.

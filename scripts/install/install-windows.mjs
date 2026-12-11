@@ -32,7 +32,7 @@ import {
   npmStop,
   prepareSdk,
   prepareTool,
-  readProxy,
+  regExe,
   RETRY_NAMES,
   retryEnv,
   setupFolderShown,
@@ -191,9 +191,9 @@ function blockedStop(errors) {
     return "";
   }
 }
-// What a setup tool stop's lead reads (toolStop): the run's variables after any retry, and this computer's proxy, read only when the
-// stop choice needs it.
-const toolRun = () => ({ env, reading: () => readProxy({ env }) });
+// What a setup tool stop's lead reads (toolStop): the run's variables after any retry (the setup Module reads this computer's proxy
+// with them, only when the stop choice needs it).
+const toolRun = () => ({ env });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
@@ -350,7 +350,7 @@ function npmCall(kind, args) {
   }
   const errors = !ok && fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
   fs.rmSync(errorsFile, { force: true });
-  return ok ? "" : npmStop("node", kind, { spec: cliPackage, errors, ask, env, reading: () => readProxy({ env }) });
+  return ok ? "" : npmStop("node", kind, { spec: cliPackage, errors, ask, env });
 }
 
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
@@ -660,7 +660,7 @@ for (;;) {
     continue;
   }
   const retry = uploadRetry(pushed.said, retried);
-  if (!retry) stopSetup(uploadStop(pushed.said, account, { env, reading: () => readProxy({ env }) }));
+  if (!retry) stopSetup(uploadStop(pushed.said, account, { env }));
   retried.push(retry.kind);
   console.log(retry.says);
   if (retry.wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retry.wait * 1000);
@@ -719,8 +719,7 @@ function writeIfChanged(file, text) {
 // name would find a reg.exe in the current folder or earlier on PATH first (#377).
 function desktopFolder() {
   const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
-  const reg = path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "reg.exe");
-  const result = spawnSync(reg, ["query", key, "/v", "Desktop"], { encoding: "utf8" });
+  const result = spawnSync(regExe(env), ["query", key, "/v", "Desktop"], { encoding: "utf8" });
   const value = /Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(result.stdout ?? "")?.[1]?.trim();
   if (!value) return path.join(env.USERPROFILE || "", "Desktop");
   return value.replace(/%([^%]+)%/g, (whole, name) => env[name] ?? whole);

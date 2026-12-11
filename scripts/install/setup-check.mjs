@@ -96,7 +96,7 @@
 //     Asked only after `git init -q -b main` failed.
 //     0  Git is older than GIT_FLOOR: the stop that names both versions is printed (gitFloorStop below)
 //     1  it isn't, or the text names no version: nothing is printed, and the stop keeps its own words
-//   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run>
+//   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>]
 //     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is. The last
 //        five are the Mac's own download's (#376). mac download with curl's exit code follows the stop choice (gcmDownloadStop, #383):
 //        the proxy or script sentence when the download couldn't connect through a proxy or with a proxy script, else the stop as it was
@@ -960,8 +960,11 @@ const UPLOAD_CAUSE = {
  * "proxy-refused" when a proxy refused the tunnel or asked for a sign-in, "" for any other cause (today's git-retry reads those).
  */
 export function gitNetworkCause(text) {
-  return { unreachable: "network", "proxy-refused": "proxy-refused" }[gitSaid(text).cause] ?? "";
+  return networkCauseOf(gitSaid(text).cause);
 }
+
+/** The network cause (gitNetworkCause's) of a cause gitSaid named: "network", "proxy-refused" or "". */
+const networkCauseOf = (cause) => ({ unreachable: "network", "proxy-refused": "proxy-refused" })[cause] ?? "";
 
 /**
  * The stop a failed upload ends in, for the black window and the dialog alike: "Couldn't upload your copy to Microsoft.",
@@ -969,16 +972,16 @@ export function gitNetworkCause(text) {
  * "Git said:" and the line (left out when Git named no cause). The stop choice (stopChoice, #382) comes first: a proxy that refused,
  * or a connection that failed while Git used a proxy (`env`: the run's variables after any retry; Git uses HTTPS_PROXY, else
  * ALL_PROXY), says the proxy sentence; one that failed with no proxy where the computer finds its proxy through a script (`reading`:
- * readProxy's answer, or a function that reads it, called only then) the script sentence; each in place of the cause's own words.
+ * readProxy's answer, or a function that reads it, called only then; by default the computer's, read with `env`'s lever) the script
+ * sentence; each in place of the cause's own words.
  */
-export function uploadStop(text, account = "", { env = {}, reading = NO_PROXY_SETTING } = {}) {
+export function uploadStop(text, account = "", { env = {}, reading = () => readProxy({ env }) } = {}) {
   const { cause, line, timedOut } = gitSaid(text);
-  const network = gitNetworkCause(text);
+  const network = networkCauseOf(cause);
   const choice = network ? stopChoice(network, { used: usedProxy("git", env), reading }) : "";
-  const sentence = { proxy: () => proxySentence(UPLOAD_SITE, UPLOAD_DETAIL), script: () => scriptSentence(UPLOAD_DETAIL) }[choice];
   return [
     "Couldn't upload your copy to Microsoft.",
-    sentence ? sentence() : UPLOAD_CAUSE[cause](accountName(account), timedOut),
+    choiceSentence(choice, UPLOAD_SITE, UPLOAD_DETAIL) || UPLOAD_CAUSE[cause](accountName(account), timedOut),
     "Running setup again asks no question it already asked: it builds the app again, then uploads.",
     line ? `Git said: ${line}` : "",
   ]
@@ -1643,16 +1646,16 @@ const TOOL_DETAIL = "the line below";
  * lead. An unreachable line goes through the stop choice (stopChoice, as cause network, #381): the proxy sentence when the run has an
  * HTTPS_PROXY (the tool went through it, or setup never told it to because it carries a user name, which setup never sends); the script
  * sentence when it has none and the computer finds its proxy through a script (`reading`: readProxy's answer, or a function that reads it,
- * called only then); else the unreachable lead. `env`: the run's variables after any retry.
+ * called only then; by default the computer's, read with `env`'s lever); else the unreachable lead. `env`: the run's variables after
+ * any retry.
  */
-export function toolLead(line, { env = {}, reading = NO_PROXY_SETTING } = {}) {
+export function toolLead(line, { env = {}, reading = () => readProxy({ env }) } = {}) {
   const cause = toolCause(line);
   if (cause === "certificate") return TOOL_CERTIFICATE_LEAD;
   if (cause !== "unreachable") return "";
-  const choice = stopChoice("network", { used: usedProxy("npm", env), reading });
-  if (choice === "proxy") return proxySentence(TOOL_SITE, TOOL_DETAIL);
-  if (choice === "script") return scriptSentence(TOOL_DETAIL);
-  return TOOL_UNREACHABLE_LEAD;
+  // The run's own proxy, whether or not the tool was told to use it.
+  const choice = stopChoice("network", { used: runProxy(envValue(env, "HTTPS_PROXY")), reading });
+  return choiceSentence(choice, TOOL_SITE, TOOL_DETAIL) || TOOL_UNREACHABLE_LEAD;
 }
 
 /**
@@ -1767,7 +1770,7 @@ export function msStop(step, text, { withId = false, fallback = REGISTER_FALLBAC
 /** A stop (msStop's answer) as the window shows it: the sentence, then a blank line and "Microsoft said: <line>" when there is a line. */
 export const msStopText = ({ sentence, line }) => (line ? `${sentence}\n\nMicrosoft said: ${line}` : sentence);
 
-// ---- Networks that need a proxy (#377) ----
+// ---- Networks that need a proxy (#377; docs/adr/0022: one more try through the computer's proxy, never a sign-in) ----
 
 /**
  * A host setup accepts from the computer's settings or the run's own: letters, digits, dots and hyphens only (no user name, "@",
@@ -1873,6 +1876,9 @@ function execText(file, args) {
   return result.status === 0 ? result.stdout : "";
 }
 
+/** reg.exe by its full path in the system folder (#377): a bare name would find a reg.exe in the current folder or earlier on PATH first. */
+export const regExe = (env = process.env) => path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "reg.exe");
+
 /**
  * The proxy this computer is set to use, as { kind, address, leaveOut } (parseWindowsProxy, parseMacProxy). It never throws: anything
  * it can't read is "none". With MORDECAI_PROXY_SETTINGS set (the harness's lever, never a Manager's), it reads that file, which holds
@@ -1889,7 +1895,7 @@ export function readProxy({ env = process.env, exec = execText, platform = proce
     }
     if (platform !== "win32") return NO_PROXY_SETTING;
     if (lever) return parseWindowsProxy(fs.readFileSync(lever, "utf8"));
-    const reg = path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "reg.exe");
+    const reg = regExe(env);
     return parseWindowsProxy(`${exec(reg, ["query", PROXY_KEYS.user])}\n${exec(reg, ["query", PROXY_KEYS.policy, "/v", "ProxySettingsPerUser"])}`);
   } catch {
     return NO_PROXY_SETTING;
@@ -1907,6 +1913,22 @@ export const CURL_NETWORK_CODES = Object.freeze(["5", "6", "7", "28", "56"]);
 export const curlCause = (code) => (CURL_NETWORK_CODES.includes(String(code ?? "").trim()) ? "network" : "");
 
 /**
+ * curl's exit codes that give the proxy stop when the call went through a proxy (#377): the connection codes (CURL_NETWORK_CODES),
+ * and 22 (curl 8 with --fail ends a proxy's refusal of the tunnel, 403 or 407, with 22: "The requested URL returned error: 407";
+ * measured with curl 8.21 on Windows), 35 (an inspecting proxy broke the handshake) and 52 (it answered nothing). The one rule for a
+ * curl call through a proxy that couldn't get through: the three Windows shells that download before Node.js exists (the getter's
+ * retry, and the Node.js download's on both routes) each hold a copy of it, and the installer lint holds each copy equal to this.
+ */
+export const CURL_PROXY_STOP_CODES = Object.freeze(["5", "6", "7", "22", "28", "35", "52", "56"]);
+
+/**
+ * The cause of a curl call that ended with exit code `code`, given the proxy it used (`used`: usedProxy's answer): through a proxy,
+ * "network" for any of CURL_PROXY_STOP_CODES, so the stop choice names the proxy; with none, curlCause's.
+ */
+export const curlStopCause = (code, used = runProxy("")) =>
+  used.address ? (CURL_PROXY_STOP_CODES.includes(String(code ?? "").trim()) ? "network" : "") : curlCause(code);
+
+/**
  * The Mac Update icon's words (#383): the line it shows before it fetches the getter once more through the Mac's proxy, and its stop,
  * "Couldn't download the Mordecai updater." then the proxy or script paragraph in place of today's advice (connection). Plain ASCII.
  */
@@ -1914,7 +1936,7 @@ export const UPDATE_ICON_WORDS = Object.freeze({
   retry: "The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.",
   first: "Couldn't download the Mordecai updater.",
   connection: "Check your internet connection and try again.",
-  proxy: "This Mac is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.",
+  proxy: "This Mac is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.",
   script: "This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.",
 });
 
@@ -1925,7 +1947,8 @@ export const UPDATE_ICON_WORDS = Object.freeze({
  * or a function that reads it (called only for a connection code with no proxy).
  */
 export function updateIconStop(code, { env = process.env, reading = () => readProxy({ env }) } = {}) {
-  const choice = stopChoice(curlCause(code), { used: usedProxy("curl", env), reading });
+  const used = usedProxy("curl", env);
+  const choice = stopChoice(curlStopCause(code, used), { used, reading });
   const paragraph = { proxy: UPDATE_ICON_WORDS.proxy, script: UPDATE_ICON_WORDS.script }[choice];
   return `${UPDATE_ICON_WORDS.first} ${paragraph ?? UPDATE_ICON_WORDS.connection}`;
 }
@@ -1936,11 +1959,10 @@ export function updateIconStop(code, { env = process.env, reading = () => readPr
  * was (gcmStop mac download). `env` and `reading` as updateIconStop's.
  */
 export function gcmDownloadStop(code, { env = process.env, reading = () => readProxy({ env }) } = {}) {
-  const choice = stopChoice(curlCause(code), { used: usedProxy("curl", env), reading });
-  const detail = "the curl line in the Terminal window";
-  if (choice === "proxy") return `Couldn't download Git Credential Manager from GitHub. ${proxySentence("GitHub", detail)}`;
-  if (choice === "script") return `Couldn't download Git Credential Manager from GitHub. ${scriptSentence(detail)}`;
-  return gcmStop("mac", "download");
+  const used = usedProxy("curl", env);
+  const choice = stopChoice(curlStopCause(code, used), { used, reading });
+  const sentence = choiceSentence(choice, "GitHub", "the curl line in the Terminal window");
+  return sentence ? `Couldn't download Git Credential Manager from GitHub. ${sentence}` : gcmStop("mac", "download");
 }
 
 /**
@@ -1952,7 +1974,7 @@ export function gcmDownloadStop(code, { env = process.env, reading = () => readP
 export const GETTER_PROXY_WORDS = Object.freeze({
   retry: "Windows couldn't connect to GitHub directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it.",
   stopped: "Setup stopped: couldn't download Mordecai.",
-  proxy: "This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.",
+  proxy: "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.",
   afterRetry: "Show them the curl line above.",
   code: "Tell them curl ended with code <N>.",
   script: "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your Windows account.",
@@ -2010,20 +2032,18 @@ export const NODE_DOWNLOAD_PROXY_WORDS = Object.freeze({
 /** The Node.js download's stop for the stop choice `choice` (proxy or script) on `route` (ps or node), the floor written `floor`. */
 export function nodeDownloadStop(choice, route, floor = "<floor>") {
   const w = NODE_DOWNLOAD_PROXY_WORDS;
-  const sentence = choice === "proxy" ? proxySentence(w.site, w.detail[route]) : scriptSentence(w.detail[route]);
-  return `${w.lead} ${sentence} ${w.also.replace("<floor>", floor)}`;
+  return `${w.lead} ${choiceSentence(choice, w.site, w.detail[route])} ${w.also.replace("<floor>", floor)}`;
 }
 
 /**
  * The Node.js download's stop on `route` (ps or node) after its last try ended with curl's exit code `code` (#384): the stop choice
  * (stopChoice) with a connection code (CURL_NETWORK_CODES) as the network cause, curl's proxy from the run's variables `env`
- * (usedProxy) and the computer's proxy `reading`; the proxy or script stop (nodeDownloadStop, the floor written `floor`), or "" for
+ * (usedProxy) and the computer's proxy `reading` (by default the computer's, read with `env`'s lever); the proxy or script stop (nodeDownloadStop, the floor written `floor`), or "" for
  * the download's own words. Both Windows routes run before Node.js exists and hold their own copy of this choice, which the installer
  * lint holds to this order (NODE_STOP_CHOICE).
  */
-export function nodeDownloadProxyStop(route, code, { env = {}, reading = NO_PROXY_SETTING, floor = "<floor>" } = {}) {
-  const cause = CURL_NETWORK_CODES.includes(String(code)) ? "network" : "";
-  const choice = stopChoice(cause, { used: usedProxy("curl", env), reading });
+export function nodeDownloadProxyStop(route, code, { env = {}, reading = () => readProxy({ env }), floor = "<floor>" } = {}) {
+  const choice = stopChoice(curlCause(code), { used: usedProxy("curl", env), reading });
   return choice === "proxy" || choice === "script" ? nodeDownloadStop(choice, route, floor) : "";
 }
 
@@ -2134,6 +2154,10 @@ export const proxySentence = (site, detail) =>
 export const scriptSentence = (detail) =>
   `This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them ${detail}.`;
 
+/** The sentence for the stop choice `choice`: the proxy sentence (with `site` and `detail`), the script sentence, or "" for any other. */
+export const choiceSentence = (choice, site, detail) =>
+  choice === "proxy" ? proxySentence(site, detail) : choice === "script" ? scriptSentence(detail) : "";
+
 /**
  * The stop choice, one table for every installer stop: "certificate" (#339's certificate stop) for a certificate cause; "proxy" (the
  * proxy sentence) for a proxy that refused, or a connection that failed while the program used a proxy (`used`: usedProxy's
@@ -2184,21 +2208,21 @@ export const NPM_STOP_ROUTES = Object.keys(NPM_ROUTES);
 /**
  * The whole stop of a failed npm install, never empty. `route`: ps, node or mac; `kind`: tool (with `spec`, the tool's package spec) or
  * app; `errors`: the error text kept from the call's last run ("" when none was kept); `env`: the run's variables after any retry;
- * `reading`: the computer's proxy (readProxy's answer, or a function that reads it). The stop choice (stopChoice) first: a certificate
+ * `reading`: the computer's proxy (readProxy's answer, or a function that reads it; by default the computer's, read with `env`'s
+ * lever). The stop choice (stopChoice) first: a certificate
  * cause gives "Couldn't download <what>. ", the npm certificate words, the route's paragraph break and "npm said: <line>"; the proxy or
  * script sentence comes after "Couldn't download <what>. ", with npm's package source and the route's window (ROUTE_WORDS), whatever
  * npm's registry. Anything else keeps today's words: the company package source's when `ask("registry")` names a registry other
  * than npm's own.
  */
-export function npmStop(route, kind, { spec = "", errors = "", ask = () => "", env = {}, reading = NO_PROXY_SETTING } = {}) {
+export function npmStop(route, kind, { spec = "", errors = "", ask = () => "", env = {}, reading = () => readProxy({ env }) } = {}) {
   const words = NPM_ROUTES[route];
   const what = NPM_WHAT[kind](spec);
   const said = npmLogSaid(errors);
   const choice = stopChoice(said.cause, { used: usedProxy("npm", env), reading });
   if (choice === "certificate") return `Couldn't download ${what}. ${NPM_CERTIFICATE_WORDS}${words.paragraph}npm said: ${said.line}`;
-  const detail = `the lines starting with "npm error" in ${ROUTE_WORDS[route]}`;
-  if (choice === "proxy") return `Couldn't download ${what}. ${proxySentence("npm's package source", detail)}`;
-  if (choice === "script") return `Couldn't download ${what}. ${scriptSentence(detail)}`;
+  const sentence = choiceSentence(choice, "npm's package source", `the lines starting with "npm error" in ${ROUTE_WORDS[route]}`);
+  if (sentence) return `Couldn't download ${what}. ${sentence}`;
   let source = "";
   try {
     source = words.source(new URL(String(ask("registry") ?? "").trim()));
@@ -2592,7 +2616,7 @@ function main([command, ...args]) {
   }
   if (command === "upload-stop") {
     const [account = ""] = args;
-    console.log(uploadStop(readStdin(), account, { env: process.env, reading: () => readProxy() }));
+    console.log(uploadStop(readStdin(), account, { env: process.env }));
     return 0;
   }
   if (command === "upload-words" && ["first", "update"].includes(args[0]) && args[1]) {
@@ -2640,12 +2664,12 @@ function main([command, ...args]) {
     const kept = path.join(setupFolder, NPM_ERRORS);
     const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
     // Written as bytes, so the PowerShell route's paragraph break (CRLF CRLF) reaches its dialog as it is.
-    process.stdout.write(`${npmStop(route, kind, { spec, errors, ask: askNpm, env: process.env, reading: () => readProxy() })}\n`);
+    process.stdout.write(`${npmStop(route, kind, { spec, errors, ask: askNpm, env: process.env })}\n`);
     return 0;
   }
   if (command === "tool-cause" || command === "tool-lead") {
     const line = readStdin().trim();
-    const said = command === "tool-cause" ? toolCause(line) : toolLead(line, { env: process.env, reading: () => readProxy() });
+    const said = command === "tool-cause" ? toolCause(line) : toolLead(line, { env: process.env });
     if (said) console.log(said);
     return said ? 0 : 1;
   }
