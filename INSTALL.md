@@ -176,8 +176,8 @@ folder (an AppLocker or App Control rule for that path), or install Node.js 24 o
 Git must already be installed ([Step 1](#step-1-install-the-tools)): setup downloads only Node.js.
 
 **For your IT admin: where AppLocker blocks scripts and programs.** With AppLocker script rules
-enforced, a Manager's double-click on a downloaded or unzipped `.cmd` file stops before any Mordecai
-line runs: the black window flashes and closes, or says "This program is blocked by group policy".
+enforced, a Manager's double-click (as a standard user, not an administrator) on a downloaded or unzipped
+`.cmd` file stops before any Mordecai line runs: the black window flashes and closes, or says "This program is blocked by group policy".
 Mordecai's files are not signed, so a publisher rule cannot match them and path rules fit. The places
 below are writable by the user, so a path rule on one lets anything placed there run: allow only what
 you accept. AppLocker reads its own path variables, not environment variables such as
