@@ -1271,6 +1271,38 @@ export function floorLiteralProblems(rel, text, floor) {
   );
 }
 
+// ---- The harness's slot rule (#390): how many installer runs go at once ----
+
+/**
+ * What keeps tests/installer/run.ps1's slot count from drifting from the guide (tests/README.md, the installer harness): the script
+ * reads MORDECAI_HARNESS_SLOTS once, with a default of 2; it checks the value is a whole number from 1 to 8 and stops with the
+ * harness-error code (2) before any scenario runs, so a typo never means "no limit"; the semaphore's count is that number; the
+ * waiting line names it. Reads the script's text without its comments, so the help block's words count for nothing.
+ */
+export function harnessSlotsProblems(rel, text) {
+  const code = text
+    .replace(/<#[\s\S]*?#>/g, "")
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n");
+  const problems = [];
+  const read = code.search(/\$env:MORDECAI_HARNESS_SLOTS\b/);
+  const make = code.search(/\[(?:System\.)?Threading\.Semaphore\]::new\(/);
+  if (read < 0) problems.push(`${rel}: never reads $env:MORDECAI_HARNESS_SLOTS, so a computer with more cores can't run more than the default at once.`);
+  if (!/\$slots\s*=\s*2\b/.test(code)) problems.push(`${rel}: has no default of 2 runs at once ($slots = 2), which a computer busy with other work needs when the variable isn't set.`);
+  const between = read >= 0 && make > read ? code.slice(read, make) : "";
+  if (!/-lt\s+1\b/.test(between) || !/-gt\s+8\b/.test(between)) {
+    problems.push(`${rel}: doesn't check the number is from 1 to 8 (-lt 1, -gt 8), so a typo could mean no limit.`);
+  }
+  if (read >= 0 && make > read && !/\bexit 2\b/.test(between)) {
+    problems.push(`${rel}: a value outside 1 to 8 must stop with exit 2 (the harness-error code) before the semaphore is made, naming what is allowed.`);
+  }
+  if (make < 0 || !/Semaphore\]::new\(\$slots,\s*\$slots,/.test(code)) problems.push(`${rel}: the semaphore's count must be $slots (Semaphore]::new($slots, $slots, $name)), not a number written out.`);
+  else if (read > make) problems.push(`${rel}: reads MORDECAI_HARNESS_SLOTS after it makes the semaphore; the number must be read first.`);
+  if (!/Waiting for a free slot[^\n]*\$slots/.test(code)) problems.push(`${rel}: the waiting line must name the number of runs at once ($slots), so a waiter knows why it waits.`);
+  return problems;
+}
+
 // ---- The nineteenth rule: the Mac Update icon is written by a move ----
 
 // A bash command line's words, with their quotes kept (a word in quotes stays one word).
@@ -3233,6 +3265,35 @@ function lint() {
     expectProblems("a copy onto the Desktop's icon by a variable", macIconWriteProblems("x.sh", 'D="$HOME/Desktop/Update Mordecai.command"\ncp -f a "${D}"\n'), 1);
     expectProblems("a copy of the icon somewhere else", macIconWriteProblems("x.sh", 'cp "$TOOLS/Update Mordecai.command" "$HOME/backup"\n'), 0);
     for (const rel of macFiles) failures.push(...macIconWriteProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), { moves: rel === "scripts/install/install-mac.sh" }));
+  }
+
+  // ---- The harness's slot rule (#390): MORDECAI_HARNESS_SLOTS, default 2, 1 to 8, the semaphore's count ----
+  {
+    const slotsOk = [
+      "<# Help: at most MORDECAI_HARNESS_SLOTS runs (2 by default) $env:MORDECAI_HARNESS_SLOTS #>",
+      "$slots = 2",
+      "$want = $env:MORDECAI_HARNESS_SLOTS",
+      "if ($want) {",
+      "  if ($want -notmatch '^\\d{1,3}$' -or [int]$want -lt 1 -or [int]$want -gt 8) { Write-Host 'VERDICT: error: MORDECAI_HARNESS_SLOTS must be a whole number from 1 to 8'; exit 2 }",
+      "  $slots = [int]$want",
+      "}",
+      "$slot = [Threading.Semaphore]::new($slots, $slots, $name)",
+      "Write-Host \"Waiting for a free slot ($slots installer runs at a time)...\"",
+      "",
+    ].join("\n");
+    const without = (re, to = "") => slotsOk.replace(re, to);
+    expectProblems("a run.ps1 with the whole slot rule", harnessSlotsProblems("x.ps1", slotsOk), 0);
+    expectProblems("a run.ps1 that never reads the variable", harnessSlotsProblems("x.ps1", without(/\$env:MORDECAI_HARNESS_SLOTS\n/, "$env:SLOTS\n")), 2);
+    expectProblems("a run.ps1 that only names the variable in its help", harnessSlotsProblems("x.ps1", slotsOk.replace(/\n\$want = [^\n]*/, "\n$want = $null")), 2);
+    expectProblems("a run.ps1 with another default", harnessSlotsProblems("x.ps1", without(/\$slots = 2\b/, "$slots = 3")), 1);
+    expectProblems("a run.ps1 without the range check", harnessSlotsProblems("x.ps1", without(/ -or \[int\]\$want -lt 1 -or \[int\]\$want -gt 8/)), 1);
+    expectProblems("a run.ps1 that checks only the top of the range", harnessSlotsProblems("x.ps1", without(/ -or \[int\]\$want -lt 1/)), 1);
+    expectProblems("a run.ps1 whose bad value doesn't stop with 2", harnessSlotsProblems("x.ps1", without(/; exit 2/, "; exit 1")), 1);
+    expectProblems("a run.ps1 whose semaphore count is a number written out", harnessSlotsProblems("x.ps1", without(/new\(\$slots, \$slots,/, "new(2, 2,")), 1);
+    expectProblems("a run.ps1 that makes the semaphore before it reads the variable", harnessSlotsProblems("x.ps1", slotsOk.split("\n").filter((l) => /Semaphore/.test(l)).concat(slotsOk.split("\n").filter((l) => !/Semaphore/.test(l))).join("\n")), 2);
+    expectProblems("a run.ps1 whose waiting line names no number", harnessSlotsProblems("x.ps1", without(/\(\$slots installer runs at a time\)/, "(two installer runs at a time)")), 1);
+    failures.push(...harnessSlotsProblems("tests/installer/run.ps1", readApp("tests/installer/run.ps1") ?? ""));
+    if (!/MORDECAI_HARNESS_SLOTS/.test(readApp("tests/README.md") ?? "")) failures.push("tests/README.md: the installer harness section must name MORDECAI_HARNESS_SLOTS, its default and the rule about the first run.");
   }
 
   for (const h of foreignSdkImports(APP)) {
