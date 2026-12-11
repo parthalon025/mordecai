@@ -30,6 +30,7 @@ import {
 import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, UPLOAD_SCENARIOS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
+import { PATH_GIT_MODES, pathGitAnswer } from "./fake-git.mjs";
 import { uploadWords } from "../../scripts/install/setup-check.mjs";
 
 const failures = [];
@@ -100,6 +101,16 @@ expect("the uninstaller's note reads as OK-only", unNote?.buttons.join() === "OK
 const everyRule = [...SETUP_DIALOGS, ...UNINSTALL_DIALOGS, ...Object.values(SCENARIOS).flatMap((s) => s.phases.flatMap((p) => p.dialogs ?? []))];
 expect("every dialog rule compiles and avoids the buttons the plan may not click", everyRule.every((r) => new RegExp(r.match).source === r.match && !NEVER_CLICK.includes(r.click)));
 expect("every scenario phase names an entry, a check (or a stop it expects) and a set-up step this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => ENTRIES.includes(p.entry) && (p.check === undefined ? Boolean(p.expectStop) : CHECKS.includes(p.check)) && (p.before === undefined || BEFORES.includes(p.before)))));
+expect("every phase's stand-in Git is a mode fake-git.mjs path-git has", Object.values(SCENARIOS).every((s) => s.phases.every((p) => p.git === undefined || p.git in PATH_GIT_MODES)));
+// The stand-in Git (fake-git.mjs path-git, old): Git 2.20.1 refuses init with a branch name, as every Git before 2.28 does, and leaves
+// every other call to the real Git.
+{
+  const oldInit = pathGitAnswer("old", ["init", "-q", "-b", "main"], "darwin");
+  expect("the old stand-in Git says it is 2.20.1 (on Windows, a Windows build)", pathGitAnswer("old", ["--version"], "darwin")?.stdout === "git version 2.20.1\n" && pathGitAnswer("old", ["--version"], "win32")?.stdout === "git version 2.20.1.windows.1\n");
+  expect("the old stand-in Git refuses init -b with Git's usage text and exit 129", oldInit?.exit === 129 && /^error: unknown switch `b'\nusage: git init /.test(oldInit.stderr) && oldInit.stdout === "");
+  expect("the old stand-in Git refuses --initial-branch too, after Git's own options", pathGitAnswer("old", ["-C", "x", "init", "--initial-branch=main"], "darwin")?.exit === 129);
+  expect("the old stand-in Git leaves every other call to the real Git", [["init", "-q"], ["-C", "x", "status"], ["commit", "-m", "-b"], ["config", "user.email"]].every((a) => pathGitAnswer("old", a, "darwin") === null));
+}
 expect("the closing question of the .command files is answered", CONSOLE_ANSWERS.some((c) => new RegExp(`${c.prompt}\\s*$`).test("Press Return to close this window. ")));
 expect("the one scenario that must come out red says with what symptom", SCENARIOS["fault-build"].expect === "red" && /didn't build/.test(SCENARIOS["fault-build"].expectSymptom));
 expect("every scenario phase uses only phase keys this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => unknownPhaseKeys(p).length === 0)));
@@ -375,6 +386,11 @@ expect("the scan finds the Windows upload scenarios", windowsUpload.length >= 10
 const ciUploadStep = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").match(/- name: The upload scenarios[\s\S]*?\bdone\b/)?.[0] ?? "";
 const ciUploadNames = ciUploadStep.match(/for s in ([\s\S]*?); do/)?.[1].split(/[\s\\]+/).filter(Boolean) ?? [];
 expect("the macOS CI job runs every Mac upload scenario, and nothing that isn't one", ciUploadNames.length > 0 && Object.keys(UPLOAD_SCENARIOS).every((n) => ciUploadNames.includes(n)) && ciUploadNames.every((n) => UPLOAD_SCENARIOS[n]));
+// The scenarios with a stand-in Git (a phase's git) run by name in their own step of the macOS CI job ("The Git scenarios").
+const ciGitStep = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").match(/- name: The Git scenarios[\s\S]*?\bdone\b/)?.[0] ?? "";
+const ciGitNames = ciGitStep.match(/for s in ([\s\S]*?); do/)?.[1].split(/[\s\\]+/).filter(Boolean) ?? [];
+const gitScenarios = Object.keys(SCENARIOS).filter((n) => SCENARIOS[n].phases.some((p) => p.git !== undefined));
+expect("the macOS CI job runs every Mac scenario with a stand-in Git, and nothing that isn't one", gitScenarios.length > 0 && gitScenarios.every((n) => ciGitNames.includes(n)) && ciGitNames.every((n) => gitScenarios.includes(n)));
 expect("every Windows upload scenario has its Mac twin", windowsUpload.every((n) => UPLOAD_SCENARIOS[n]) && Object.keys(UPLOAD_SCENARIOS).every((n) => windowsUpload.includes(n)));
 // The words come from setup-check.mjs upload-words (uploadWords), which the installer shows in a dialog as paragraphs.
 const uploadDialog = uploadWords("first", "the Terminal window").join("\n\n");

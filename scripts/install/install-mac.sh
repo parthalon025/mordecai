@@ -283,7 +283,13 @@ fi
 
 if [ ! -d .git ]; then
   step "Preparing this folder"
-  git init -q -b main || stop "Couldn't prepare this folder with Git."
+  if ! git init -q -b main; then
+    # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
+    # Anything else, a failure of that check included, keeps the plain words.
+    TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)" || TOO_OLD=""
+    [ -z "$TOO_OLD" ] || stop "$TOO_OLD"
+    stop "Couldn't prepare this folder with Git."
+  fi
 fi
 if [ -z "$(git config user.email)" ]; then
   git config user.name "Mordecai setup"

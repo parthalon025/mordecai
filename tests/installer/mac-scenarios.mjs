@@ -34,6 +34,8 @@
 //   noMsCalls   setup-tool verbs this run must never have reached
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
+//   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
+//               `git init -b`. Every call its mode doesn't answer runs this Mac's Git
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
 // expect is what the scenario says today: green, or red with the symptom (expectSymptom, a regex) a Manager sees.
 // Every phase is also held to testMsConsole: signing in, registering and adding a connector ran with standard output on the Terminal;
@@ -77,7 +79,7 @@ export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "desktopRefused",
+  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "git",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -159,6 +161,19 @@ export const SCENARIOS = {
         notSaw: ["dialog: Check for new versions of Mordecai each week\\?[^\\n]*on your desktop"],
         lastNotSaw: ["on your desktop"],
         check: "fresh",
+      },
+    ],
+  },
+  "git-too-old": {
+    description: "Install-Mordecai.command on a Mac whose Git is 2.20.1 (the stand-in Git, old): git init -b main fails, and setup stops naming the Git found and the 2.28 Mordecai needs, and says to update Git or ask IT. Nothing is registered, connected or published.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        git: "old",
+        expectStop: "Couldn't prepare this folder with Git\\. Mordecai needs Git 2\\.28 or newer, and this computer has Git 2\\.20\\.1\\.",
+        lastSaw: ["Update Git \\(git-scm\\.com has the newest\\), or ask your IT admin to update it"],
+        noMsCalls: ["app init", "app add data-source", "app deploy"],
       },
     ],
   },
