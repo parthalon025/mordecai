@@ -1120,9 +1120,9 @@ Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm 
 foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
 
 # Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
-# standard user, where install-windows.cmd doesn't look today, so it stops once with the restart words right after the Git step.
-# Each scenario holds the run to the fixed path (#323): on to the Node.js check, whose answer is the default (exit 0, nothing
-# installed), and Node.js's restart words. No PowerShell twin: that route rebuilds PATH from this computer's saved PATH, which
+# standard user. Before #323 install-windows.cmd looked only in Program Files and stopped with the restart words right after the
+# Git step; it now also looks in the per-user Git folder. Each scenario holds the run to that path: on to the Node.js check,
+# whose answer is the default (exit 0, nothing installed), and Node.js's restart words. No PowerShell twin: that route rebuilds PATH from this computer's saved PATH, which
 # the PATH rebuild guard refuses, and the real per-user installer writes that saved PATH.
 $RestartStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
 $UserGitPhase = @{
@@ -1136,12 +1136,12 @@ $UserGitPhase = @{
 }
 $Scenarios['git-per-user-node'] = @{
   Description = 'bare-computer where winget installs Git for one user (the user-Git answer: a stub git.exe in the per-user Git folder, exit 0), PowerShell blocked: setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
-  Expect = "red: Setup stopped: the new program was installed, but this window can't find it yet. (right after ==== Installing Git: setup looks for Git in Program Files only)"
+  Expect = 'green'
   Phases = @($UserGitPhase + @{ Winget = @{ 'Git.Git' = @{ UserGit = $true } } })
 }
 $Scenarios['git-per-user-already-node'] = @{
   Description = 'git-per-user-node where Git is already in the per-user Git folder (not on this window''s PATH), so winget answers 0x8A15002B (no applicable update): setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
-  Expect = "red: Setup stopped: the new program was installed, but this window can't find it yet. (right after ==== Installing Git: setup looks for Git in Program Files only)"
+  Expect = 'green'
   Phases = @($UserGitPhase + @{
       Before = { param($Sandbox, $AppDir) Add-UserGitStub $Sandbox }
       Winget = @{ 'Git.Git' = @{ Code = '0x8A15002B'; Says = $WingetWentInAnswers['0x8A15002B'] } }
