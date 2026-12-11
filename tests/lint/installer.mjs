@@ -537,15 +537,16 @@ export const FROZEN_ENV = {
     "scripts/install/install-mac.sh",
     "scripts/install/uninstall-mac.sh",
   ],
-  // How this run of setup started (spec #305; #312, #314): Get-Mordecai.cmd sets it for the black-window route's batch file and Node.js script,
-  // and the Mac getter sets it from the Terminal line or the Update icon's exports for the Mac installer's stops and pauses. The
-  // PowerShell route joins this list with its own ticket.
+  // How this run of setup started (spec #305; #312, #313, #314): Get-Mordecai.cmd sets it for the black-window route's batch file and Node.js
+  // script and for the PowerShell route's script, and the Mac getter sets it from the Terminal line or the Update icon's exports for the Mac
+  // installer's stops and pauses.
   MORDECAI_ENTRY: [
     "Get-Mordecai.cmd",
     "scripts/install/get-mordecai.sh",
     "scripts/install/install-mac.sh",
     "scripts/install/install-windows.cmd",
     "scripts/install/install-windows.mjs",
+    "scripts/install/install-windows.ps1",
   ],
   MORDECAI_GESTALT: [
     "scripts/install/install-mac.sh",
