@@ -76,6 +76,20 @@
 //     Asked only after `git init -q -b main` failed.
 //     0  Git is older than GIT_FLOOR: the stop that names both versions is printed (gitFloorStop below)
 //     1  it isn't, or the text names no version: nothing is printed, and the stop keeps its own words
+//   node scripts/install/setup-check.mjs npm-log <since> <command word> <setup folder>
+//     After an npm call failed: finds npm's debug log of the call that started at <since> (ms since 1970) with that command word
+//     ("ci", "install") in npm's log folder (logs-dir, else _logs in its cache; it asks npm), keeps the log's error lines in
+//     npm-error.txt in the setup folder (the error text npm-stop reads when the call ran once), and prints the cause: certificate
+//     (a certificate trust code, NPM_CAUSES) or unknown (any other code, or no log). Exit 0.
+//   node scripts/install/setup-check.mjs npm-stop <ps|node> <tool|app> <setup folder> [<spec>]
+//     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
+//     setup folder (the relay's from the call's last run, or npm-log's): a certificate stop, or today's words for any other cause
+//     and when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
+//     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog). Exit 0; 2 for other arguments.
+//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl>
+//     0  setup's one retry applies to the program: NAME=value lines (the environment to set for the rest of the run), then the
+//        lines the window shows. npm and the tool get NODE_OPTIONS with the trust option (TRUST_OPTION) added
+//     1  it doesn't (the run already trusts the computer's certificates, or the program gets nothing): nothing is printed
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
@@ -83,7 +97,7 @@
 //     error must not wait for the call to end, and a stop still adds the line the tool said (error-line, above). Setup's
 //     upload (git push) runs through it too, so Git's and Git Credential Manager's lines show as they come and the stop
 //     reads why the upload failed from the file (git-retry, upload-stop, above). install-mac.sh has git_call for that.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -968,6 +982,206 @@ function readParts(text) {
   return parts;
 }
 
+// ---- npm on a network that checks secure connections (#339) ----
+
+/**
+ * The certificate trust codes: the failures the certificates this computer already trusts can fix (a company network that checks
+ * secure connections signs each one again with its own certificate). An expired, revoked or wrong-name certificate is not here.
+ */
+export const CERTIFICATE_CODES = Object.freeze([
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "CERT_UNTRUSTED",
+]);
+
+/**
+ * Why an npm call failed, by npm's error code: each cause and its codes. Every other code, and a call with no log, is "unknown".
+ * Every reader of npm's words maps codes only through this table (npmCause).
+ */
+export const NPM_CAUSES = Object.freeze({ certificate: CERTIFICATE_CODES });
+
+/** The cause (NPM_CAUSES) of an npm error code: "unknown" for any code the table doesn't list, and for none. */
+export function npmCause(code) {
+  for (const [cause, codes] of Object.entries(NPM_CAUSES)) if (codes.includes(code)) return cause;
+  return "unknown";
+}
+
+/** Node.js's option to trust the certificates this computer trusts, as the browser does: setup's one retry adds it to NODE_OPTIONS. */
+export const TRUST_OPTION = "--use-system-ca";
+
+/** Whether NODE_OPTIONS already holds the trust option, as a whole word (NODE_USE_SYSTEM_CA is not read). */
+export const trustsComputerCertificates = (nodeOptions) => String(nodeOptions ?? "").split(/\s+/).includes(TRUST_OPTION);
+
+/** NODE_OPTIONS with the trust option added after the Manager's own options, which stay. */
+export function withTrustOption(nodeOptions) {
+  const now = String(nodeOptions ?? "").trim();
+  return trustsComputerCertificates(now) ? now : [now, TRUST_OPTION].filter(Boolean).join(" ");
+}
+
+/** The line the window shows before setup's one more try with the computer's certificates. */
+export const RETRY_LINE =
+  "The network showed a certificate that Node.js doesn't trust. Company networks that check secure connections do this. Setup tries once more, and for the rest of this run it trusts the certificates this computer already trusts, as your browser does.";
+
+/** What an npm stop says after "Couldn't download <what>." when npm's cause is a certificate. */
+export const NPM_CERTIFICATE_WORDS =
+  "Node.js doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it.";
+
+/**
+ * The environment setup's one retry sets for a program ("npm", "tool": Microsoft's setup tool; "git", "curl"), for the rest of the
+ * run: { vars: { NAME: value }, says: [lines the window shows] }, or null when no retry applies. For npm and the tool, NODE_OPTIONS
+ * with the trust option; null when the run already trusts the computer's certificates. Git and curl get nothing here.
+ */
+export function retryEnv(program, env = process.env) {
+  if (program !== "npm" && program !== "tool") return null;
+  const now = env.NODE_OPTIONS ?? "";
+  if (trustsComputerCertificates(now)) return null;
+  return { vars: { NODE_OPTIONS: withTrustOption(now) }, says: [RETRY_LINE] };
+}
+
+/** The file in the setup folder that keeps the error text of an npm call's last run, for its stop (npm-log, tee-errors, npm-stop). */
+export const NPM_ERRORS = "npm-error.txt";
+
+/** The time in an npm debug log's name (<time>-debug-<n>.log: when npm started, ":" and "." written "_"), in ms; NaN for another name. */
+export function npmLogTime(name) {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2})_(\d{2})_(\d{2})_(\d{3})Z-debug-\d+\.log$/.exec(String(name));
+  return m ? Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`) : NaN;
+}
+
+/**
+ * npm's log folder, found the way npm finds it: its logs-dir setting, else _logs in its cache. `ask(key)` is what
+ * `npm config get <key>` prints ("null" for a setting that isn't set). null when npm names neither.
+ */
+export function npmLogsFolder(ask) {
+  const setting = (key) => {
+    const value = String(ask(key) ?? "").trim();
+    return value && value !== "null" && value !== "undefined" ? value : "";
+  };
+  const dir = setting("logs-dir");
+  if (dir) return dir;
+  const cache = setting("cache");
+  return cache ? path.join(cache, "_logs") : null;
+}
+
+/**
+ * The debug log of the npm call that started at `since` (ms): among the logs in `folder` whose name time is at or after it, the
+ * oldest whose "verbose argv" line starts with the call's command word (`command`: "ci", "install"). The whole argv line is not
+ * compared: npm masks parts of paths in it. Its text, or null (no folder, or npm wrote no such log: logs-max 0).
+ */
+export function npmDebugLog(folder, since, command) {
+  let names;
+  try {
+    names = fs.readdirSync(folder);
+  } catch {
+    return null;
+  }
+  const logs = names
+    .map((name) => ({ name, at: npmLogTime(name) }))
+    .filter(({ at }) => at >= since)
+    .sort((a, b) => a.at - b.at || a.name.localeCompare(b.name));
+  for (const { name } of logs) {
+    let text;
+    try {
+      text = fs.readFileSync(path.join(folder, name), "utf8");
+    } catch {
+      continue;
+    }
+    if (/^\d+ verbose argv (.*)$/m.exec(text)?.[1].startsWith(`"${command}"`)) return text;
+  }
+  return null;
+}
+
+// One of npm's error lines, as its debug log writes it ("<n> error <text>") or its error stream ("npm error <text>").
+const NPM_ERROR_LINE = /^(?:\d+ error|npm error)(?: (.*))?$/;
+const npmErrorLines = (text) =>
+  withoutColour(text)
+    .split(/\r\n|\r|\n/)
+    .map((line) => NPM_ERROR_LINE.exec(line.trim()))
+    .filter(Boolean)
+    .map((m) => (m[1] ?? "").trim());
+
+/**
+ * What npm said when a call failed, from its debug log or its error text: { cause, code, line }. The cause is the "error code"
+ * line's code through NPM_CAUSES ("unknown" with no code). The line, for the stop's "npm said:", is the first error line's text
+ * after "failed, reason: " up to the first ";" (which drops Node.js's own hint), then " (<CODE>)"; the code alone when there is
+ * no such text or it holds an address, a user name or the trust option. "" with no code.
+ */
+export function npmLogSaid(text) {
+  const lines = npmErrorLines(text);
+  const code = lines.map((line) => /^code (\S+)$/.exec(line)?.[1]).find(Boolean) ?? "";
+  if (!code) return { cause: "unknown", code: "", line: "" };
+  const failed = lines.find((line) => line.includes("failed, reason: "));
+  let reason = failed ? failed.slice(failed.indexOf("failed, reason: ") + "failed, reason: ".length).split(";")[0].trim() : "";
+  if (reason.includes("://") || reason.includes("@") || reason.includes(TRUST_OPTION)) reason = "";
+  return { cause: npmCause(code), code, line: plainLine(reason ? `${reason} (${code})` : code) };
+}
+
+/**
+ * After an npm call failed: finds its debug log (npmLogsFolder from `ask`, npmDebugLog), keeps the log's error lines as the call's
+ * error text in `errorsFile` (what npm-stop reads when the call runs only once), and returns the cause ("unknown" with no log).
+ */
+export function keepNpmLog(ask, since, command, errorsFile) {
+  fs.rmSync(errorsFile, { force: true });
+  const folder = npmLogsFolder(ask);
+  const log = folder ? npmDebugLog(folder, since, command) : null;
+  if (!log) return "unknown";
+  fs.mkdirSync(path.dirname(errorsFile), { recursive: true });
+  fs.writeFileSync(errorsFile, `${log.split(/\r?\n/).filter((line) => /^\d+ error\b/.test(line)).join("\n")}\n`);
+  return npmLogSaid(log).cause;
+}
+
+// What each kind of npm install downloads, as its stop names it.
+const NPM_WHAT = { tool: (spec) => `Microsoft's setup tool (${spec})`, app: () => "the parts the app is built from" };
+// Each route's own text: the break between paragraphs of a certificate stop, and today's words for every other cause (byte for
+// byte as the routes said them: the PowerShell route's dialog, the Node.js route's window).
+const NPM_ROUTES = {
+  ps: {
+    paragraph: "\r\n\r\n",
+    source: (url) => url.hostname,
+    feed: (what, source) =>
+      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. Such sources often hold new versions back for about a week.\r\n\r\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in the black window.`,
+    other: (what) =>
+      `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.`,
+  },
+  node: {
+    paragraph: "\n\n",
+    source: (url) => url.host,
+    feed: (what, source) =>
+      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`,
+    other: (what) =>
+      `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.`,
+  },
+};
+export const NPM_STOP_ROUTES = Object.keys(NPM_ROUTES);
+
+/**
+ * The whole stop of a failed npm install, never empty. `route`: ps or node; `kind`: tool (with `spec`, the tool's package spec) or
+ * app; `errors`: the error text kept from the call's last run ("" when none was kept). A certificate cause: "Couldn't download
+ * <what>. ", the npm certificate words, the route's paragraph break and "npm said: <line>", whatever npm's registry. Any other cause
+ * keeps today's words: the company package source's when `ask("registry")` names a registry other than npm's own.
+ */
+export function npmStop(route, kind, { spec = "", errors = "", ask = () => "" } = {}) {
+  const words = NPM_ROUTES[route];
+  const what = NPM_WHAT[kind](spec);
+  const said = npmLogSaid(errors);
+  if (said.cause === "certificate") return `Couldn't download ${what}. ${NPM_CERTIFICATE_WORDS}${words.paragraph}npm said: ${said.line}`;
+  let source = "";
+  try {
+    source = words.source(new URL(String(ask("registry") ?? "").trim()));
+  } catch {
+    // no registry named: npm's own
+  }
+  return source && source !== "registry.npmjs.org" ? words.feed(what, source) : words.other(what);
+}
+
+// `npm config get <key>`, asked of the npm on PATH in this folder.
+function askNpm(key) {
+  const result = spawnSync("npm", ["config", "get", key], { shell: true, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  return result.status === 0 ? result.stdout.trim() : "";
+}
+
 // What was piped in; nothing when there is no input to read.
 function readStdin() {
   try {
@@ -1082,8 +1296,28 @@ function main([command, ...args]) {
     if (text) console.log(text);
     return text ? 0 : 1;
   }
+  if (command === "npm-log" && args.length === 3 && /^\d+$/.test(args[0])) {
+    const [since, word, setupFolder] = args;
+    console.log(keepNpmLog(askNpm, Number(since), word, path.join(setupFolder, NPM_ERRORS)));
+    return 0;
+  }
+  if (command === "npm-stop" && NPM_STOP_ROUTES.includes(args[0]) && ["tool", "app"].includes(args[1]) && args[2]) {
+    const [route, kind, setupFolder, spec = ""] = args;
+    const kept = path.join(setupFolder, NPM_ERRORS);
+    const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
+    // Written as bytes, so the PowerShell route's paragraph break (CRLF CRLF) reaches its dialog as it is.
+    process.stdout.write(`${npmStop(route, kind, { spec, errors, ask: askNpm })}\n`);
+    return 0;
+  }
+  if (command === "retry-env" && args[0]) {
+    const retry = retryEnv(args[0]);
+    if (!retry) return 1;
+    for (const [name, value] of Object.entries(retry.vars)) console.log(`${name}=${value}`);
+    for (const line of retry.says) console.log(line);
+    return 0;
+  }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id>",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl>",
   );
   return 2;
 }
