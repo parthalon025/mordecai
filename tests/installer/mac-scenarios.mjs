@@ -75,6 +75,16 @@
 //               trust option): { "^auth login$": ["plain", "trust"] } signs in once without the option and once with it
 //   globalUnchanged  true: the run changed none of the sandbox home's .npmrc, .gitconfig and shell profiles (mac-harness.mjs
 //               GLOBAL_SETTING_FILES)
+//   proxySettings  none (default) | manual | script: the settings fixture every installer of the phase reads as this Mac's proxy
+//               (MORDECAI_PROXY_SETTINGS, what /usr/sbin/scutil --proxy prints; tests/installer/proxy-samples.mjs), its proxy
+//               127.0.0.1 at the stand-in Git host's port. Every phase starts with no proxy variable of the runner's, in any letter case
+//               (the environment is built); a phase whose env names a proxy variable, NODE_USE_ENV_PROXY or the lever, or whose fixture
+//               or proxy names anything but 127.0.0.1, is refused (mac-harness.mjs proxyPhase, envProxyProblems)
+//   runProxy    fixture: the run's own HTTPS_PROXY, HTTP_PROXY, https_proxy and http_proxy are the fixture's proxy (needs manual)
+//   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (proxy: every spelling of HTTPS_PROXY and
+//               HTTP_PROXY the fixture's proxy, NO_PROXY and no_proxy holding loopback, NODE_USE_ENV_PROXY=1)
+//   proxyStays  true: every npm and ms call from the first one through the proxy on goes through it too
+//   noCanary    true: no file named CANARY exists anywhere in the sandbox after the run
 //   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
 //               `git init -b`; no-tools, licence, licence-admin and licence-home = Apple's Git that won't run (`git --version` fails with
 //               Apple's no-developer-tools note, or its Xcode licence text, one of them with a line that holds the sandbox's home
@@ -114,7 +124,7 @@
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN } from "./fake-git.mjs";
 
 // Dialog answers (install-mac.sh, window title "Mordecai setup"): the first rule whose match fits the dialog's text. `match` is a
-// regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai", "Open download page" or
+// regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai" or
 // "Check weekly": the stand-in refuses them. These are the Windows harness's rules (scenarios.ps1 $SetupDialogs) for the same words.
 export const SETUP_DIALOGS = [
   { match: "^Setup stopped\\.", click: "OK", symptom: true },
@@ -160,6 +170,7 @@ export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
+  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -861,12 +872,16 @@ export const TOOLS_SCENARIOS = {
 Object.assign(SCENARIOS, TOOLS_SCENARIOS);
 
 // ---- The Node.js step on a Mac with no Node.js and no administrator (spec #361, ticket #364) ----
-// Recorded red on today's code, whose Node.js step shows a dialog with one Open download page button and ends with exit code 0: it never
-// offers Node.js for this Mac alone. The fix tickets (#367 and the downloads-list reader of #375) turn each green with the words below,
-// which are the spec's, written out here: the harness never imports the installer. Every phase sets both levers (MORDECAI_DOWNLOADS the
-// sandbox's list, so the announced line leads the question; MORDECAI_DOWNLOAD_DIR its download folder).
+// Recorded red first (#364) on the code whose Node.js step showed a dialog with one Open download page button and ended with exit code 0:
+// it never offered Node.js for this Mac alone. Each is green since #367, with the words below, which are the spec's, written out here: the
+// harness never imports the installer. Every phase sets both levers (MORDECAI_DOWNLOADS the sandbox's list, so the announced line leads the
+// question; MORDECAI_DOWNLOAD_DIR its download folder).
 const ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.");
+// The announced line exactly once in the Terminal (the downloads-list reader says it once per run, whichever fetch reads first).
+const ANNOUNCED_ONCE = `^(?![\\s\\S]*${ANNOUNCED}[\\s\\S]*${ANNOUNCED})[\\s\\S]*${ANNOUNCED}`;
 const NODE_QUESTION = "^(Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\\.\\s+)?Mordecai needs Node\\.js";
+// The question as the stand-in flattens it for the run's last message (lines joined by " | "), with or without the announced line leading it.
+const NODE_QUESTION_SHOWN = "(^|\\| )Mordecai needs Node\\.js, version 24 or newer\\. \\| (This computer has|Setup can download Node\\.js)";
 const NODE_CHOICE = "Download Node\\.js for Mordecai only";
 const NODE_VERSION = "\\d+\\.\\d+\\.\\d+";
 const NODE_DOWNLOADING = `==== Downloading Node\\.js ${NODE_VERSION} from nodejs\\.org`;
@@ -889,10 +904,8 @@ NODE_STOPS.wontRun = "Node.js was downloaded, but this Mac wouldn't run it from 
 const NODE_NAMES = ["node", "node-version", "node-unpack", "node-download.tar.gz"];
 const NODE_FINISHED = { setupHas: ["node/bin/node", "node-version"], setupLacks: ["node-unpack", "node-download.tar.gz"] };
 const NODE_LEFT_NOTHING = { setupLacks: NODE_NAMES };
-// Today the question has no download choice: the dialog is one button and Open download page, so the choice the rule names isn't there.
-const TODAY_NO_CHOICE = "no choice 'Download Node\\.js for Mordecai only'";
 const nodePhase = (more) => ({ entry: "package", noNode: true, chip: "arm64", noHomePathInNodeStep: true, ...more });
-const nodeScenario = (description, phases, expectSymptom = TODAY_NO_CHOICE) => ({ description: `${description} Recorded red on today's code.`, expect: "red", expectSymptom, phases });
+const nodeScenario = (description, phases) => ({ description, expect: "green", phases });
 // A phase that must stop with a Node.js stop: the stop's words (exact, in the Terminal and in the dialog, which has no generic tail), the mark
 // and nothing else of the download left, no home folder and no private text, nothing registered or published.
 const nodeStop = (variant, stop, more = {}) => nodePhase({
@@ -935,39 +948,34 @@ export const NODE_SCENARIOS = {
   "node-chip-unknown": nodeScenario(
     "A Mac whose chip can't be told (chip unknown: sysctl and uname answer nothing useful): the Terminal says setup can't tell which build fits and the shared line, then today's dialog word for word; nothing is downloaded and nothing is in the setup folder.",
     [nodeToday(NODE_LINE_UNKNOWN_CHIP, { chip: "unknown" })],
-    "check failed: the Terminal window never showed",
   ),
   "node-pin-missing-line": nodeScenario(
     "A downloads list with no Node.js line for this chip (nodeDownload no-chip-line): the Terminal says the list is missing or damaged and the shared line, then today's dialog; nothing is downloaded.",
     [nodeToday(NODE_LINE_BAD_LIST, { nodeDownload: "no-chip-line" })],
-    "check failed: the Terminal window never showed",
   ),
   "node-pin-short-hash": nodeScenario(
     "A downloads list whose Node.js hash has 63 characters (nodeDownload short-hash): the same Terminal line and today's dialog; nothing is downloaded.",
     [nodeToday(NODE_LINE_BAD_LIST, { nodeDownload: "short-hash" })],
-    "check failed: the Terminal window never showed",
   ),
   "node-cancel": nodeScenario(
-    "The Manager cancels the question: today's quiet exit, nothing opened, nothing downloaded or written in the setup folder. The question must offer the download choice (today it can't), so this is red until the fix.",
+    "The Manager cancels the question: today's quiet exit, nothing opened, nothing downloaded or written in the setup folder. The question offers the download choice beside it.",
     [nodePhase({
       dialogs: [{ match: NODE_QUESTION, click: "Cancel", symptom: true }],
-      expectStop: NODE_QUESTION,
+      expectStop: NODE_QUESTION_SHOWN,
       saw: [NODE_CHOICE],
       opened: [],
       ...NODE_LEFT_NOTHING,
     })],
-    "check failed: the Manager was never shown: Download Node",
   ),
   "node-open-page": nodeScenario(
-    "The Manager chooses the download page: today's action (the page is opened, nothing else) and exit, nothing downloaded or written in the setup folder. The question must offer the download choice beside it (today it can't), so this is red until the fix.",
+    "The Manager chooses the download page: today's action (the page is opened, nothing else) and exit, nothing downloaded or written in the setup folder. The question offers the download choice beside it.",
     [nodePhase({
       dialogs: [{ match: NODE_QUESTION, choose: "Open the download page", click: "OK", symptom: true }],
-      expectStop: NODE_QUESTION,
+      expectStop: NODE_QUESTION_SHOWN,
       saw: [NODE_CHOICE],
       opened: ["https://nodejs.org/en/download"],
       ...NODE_LEFT_NOTHING,
     })],
-    "check failed: the Manager was never shown: Download Node",
   ),
   "node-update-icon": nodeScenario(
     "node-fallback, then the Update Mordecai icon with no downloads list and no download folder set: no question, no download, the Using Node.js line (setup's own Node.js, found in the setup folder) and the announced line absent, and a finished update.",
@@ -1010,6 +1018,19 @@ export const NODE_SCENARIOS = {
   "node-uninstall": nodeScenario(
     "node-fallback, then the Uninstall Mordecai icon: the setup folder (with its Node.js) and the app folder are gone, and files that are not Mordecai's stay.",
     [nodePhase(FALLBACK), nodePhase({ entry: "uninstall", before: "weekly-check", check: "uninstalled" })],
+  ),
+  "node-both-fallbacks": nodeScenario(
+    "A Mac with neither Node.js nor Git Credential Manager (gcm none, noNode) takes both fallbacks in one run: the Manager chooses Download Node.js for Mordecai only, then Download for Git Credential Manager; both downloads finish, Git Credential Manager is fetched and run by setup's own Node.js, and the announced line shows once in the Terminal.",
+    [nodePhase({
+      ...GCM_DOWNLOADED,
+      saw: [...FALLBACK.saw, ...GCM_DOWNLOADED.saw],
+      sawInWindow: [...GCM_DOWNLOADED.sawInWindow, `${NODE_DOWNLOADING}[\\s\\S]*${NODE_READY}[\\s\\S]*${GCM_DOWNLOADING}`, ANNOUNCED_ONCE],
+      ownNode: true,
+      opened: [],
+      noHomePathInNodeStep: true,
+      setupHas: [...NODE_FINISHED.setupHas, ...GCM_FINISHED.setupHas],
+      setupLacks: [...NODE_FINISHED.setupLacks, ...GCM_FINISHED.setupLacks],
+    })],
   ),
   "node-stop-uninstall": nodeScenario(
     "A checksum-mismatch stop, then INSTALL.md's no-icon Mac line through the uninstall-line entry (no Uninstall icon exists after a stop): the setup folder the mark made is gone. Package 12's line entry (#315) replaces this entry later.",
@@ -1156,6 +1177,83 @@ export const CERT_SCENARIOS = {
 };
 Object.assign(SCENARIOS, CERT_SCENARIOS);
 
+// ---- A network that needs a proxy: npm on the Mac (#377, #379) ----
+// The Windows harness's proxy scenarios (scenarios.ps1, $ProxyNet), on the Mac: every phase reads the Mac's proxy from a settings
+// fixture (proxySettings: none by default, manual or script), whose proxy is 127.0.0.1 at the stand-in Git host's port. The stand-in npm
+// fails every install the way npm does when it can't connect (FAKE_NPM_FAIL=offline) until the call goes through that proxy with
+// loopback left out of it, or always (offline-always). Setup tries once more through the Mac's proxy, exports it in both letter cases for
+// the rest of the run, and changes nothing outside the run. npmProxied and proxyStays read the stand-ins' logs.
+const PROXY_RETRY_LINE = wordsPattern("Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.");
+const PROXY_TRUST_ADD_ON = wordsPattern("For the rest of this run it also trusts the certificates this computer already trusts, as your browser does.");
+const PROXY_RETRIED = `${PROXY_RETRY_LINE}\\s*${PROXY_TRUST_ADD_ON}`;
+const TOOL_COULDNT_TEXT = "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0).";
+const NPM_PROXY_TEXT =
+  "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block npm's package source. Show them the lines starting with \"npm error\" in the Terminal window.";
+const NPM_SCRIPT_TEXT =
+  "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the lines starting with \"npm error\" in the Terminal window.";
+const NPM_TODAY_TEXT = "Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong.";
+// The whole stop dialog after the setup tool's install: its words, then the dialog's own closing paragraph.
+const npmToolStop = (text) => ({
+  expectStop: wordsPattern(`${TOOL_COULDNT_TEXT} ${text}`),
+  stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(`${TOOL_COULDNT_TEXT} ${text}`)}\\n\\nThe Terminal window shows the details\\.`],
+});
+// A Manager's own NODE_OPTIONS that a shell would run if it ever expanded the retry's answer: Node.js takes it as the process title.
+const CANARY_OPTIONS = '--title="$(touch CANARY)"';
+// A first install on a network that only works through the Mac's proxy: one failed npm call, the retry line and the trust add-on,
+// every later npm and ms call through the proxy in both letter cases with loopback left out, the upload to the loopback stand-in host
+// works, one registration and one publish.
+const proxyRecovers = (more = {}) => ({
+  entry: "package", proxySettings: "manual", env: { FAKE_NPM_FAIL: "offline", ...(more.env ?? {}) }, npmLogs: "sandbox", npmInstalls: ["plain", "trust", "trust"],
+  npmProxied: ["direct", "proxy", "proxy"], proxyStays: true, trustStays: true, globalUnchanged: true, sawInWindow: [PROXY_RETRIED], msCallCounts: { "^app init": 1, "^app deploy$": 1 },
+  check: "fresh", ...Object.fromEntries(Object.entries(more).filter(([k]) => k !== "env")),
+});
+// Before #379 the four that the failure reaches were red, each stopping at the setup tool's install with today's words ("Couldn't
+// download Microsoft's setup tool (...). Check your internet connection"); proxy-npm-none held today's path.
+
+export const PROXY_SCENARIOS = {
+  "proxy-npm": {
+    description: "A network that only works through the proxy this Mac is set to use (FAKE_NPM_FAIL=offline, a manual proxy in its settings): the setup tool's npm ci fails once, setup says it tries once more through that proxy and trusts the computer's certificates, and every later npm and ms call goes through it (HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy, NO_PROXY and no_proxy with loopback, NODE_USE_ENV_PROXY=1); the upload to the loopback Git host works; one registration, one publish; nothing outside the run changed.",
+    expect: "green",
+    phases: [proxyRecovers()],
+  },
+  "proxy-npm-fails": {
+    description: "The proxy this Mac is set to use doesn't get through either (offline-always): one retry through it, then \"Couldn't download Microsoft's setup tool (...).\" and the proxy sentence with npm's package source and the Terminal window; exactly two npm calls and nothing after.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_PROXY_TEXT), sawInWindow: [PROXY_RETRIED],
+        npmInstalls: ["plain", "trust"], npmProxied: ["direct", "proxy"], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-npm-script": {
+    description: "This Mac finds its proxy through a proxy script (ProxyAutoConfigEnable), and npm can't connect directly: no retry line, and the script sentence with the Terminal window; one npm call.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "script", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_SCRIPT_TEXT), notSaw: [PROXY_RETRY_LINE],
+        npmInstalls: ["plain"], npmProxied: ["direct"], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-npm-none": {
+    description: "No proxy setting at all (the default fixture), and npm can't connect (offline-always): no retry, today's words byte for byte, one npm call. It holds today's path.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_TODAY_TEXT), notSaw: [PROXY_RETRY_LINE, wordsPattern(NPM_PROXY_TEXT), wordsPattern(NPM_SCRIPT_TEXT)],
+        npmInstalls: ["plain"], npmProxied: ["direct"], noTrust: true, noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-npm-canary": {
+    description: `As proxy-npm, where the Manager's own NODE_OPTIONS holds ${CANARY_OPTIONS}: the retry keeps it word for word beside the trust option, applies its answer with read, case and export only (never eval or source), and no CANARY file exists afterwards.`,
+    expect: "green",
+    phases: [proxyRecovers({ env: { NODE_OPTIONS: CANARY_OPTIONS }, nodeOptionsKept: CANARY_OPTIONS, noCanary: true })],
+  },
+};
+Object.assign(SCENARIOS, PROXY_SCENARIOS);
+
 // ---- Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate stops change no other ----
 // The Windows harness's fault-signin and fault-register, on the Mac: the stop's words with Copilot Managed Runtime, "Microsoft said:" with
 // the tool's line (never its session ID, which the Terminal shows), and nothing after the stop.
@@ -1199,8 +1297,68 @@ const SHARE_PEOPLE_DIALOGS = [
 const SHARE_PEOPLE_CALL = "^app share ana@example\\.com,ben@example\\.com$";
 const ASKED_WHO_ELSE = "Who else should be able to open it";
 const NOTHING_SHARED = ["app share", "app share link create"];
+// A refused share with named people (the Windows share-people-fail's twin, #302 turns it green): the stop names the addresses and repeats
+// Microsoft's line, gives no command, and the closing words say only the Manager can open the link because sharing didn't work.
+const PEOPLE_STOP_DIALOG = { match: "^Sharing with ana@example\\.com,ben@example\\.com didn't work", click: "OK" };
+const STOP_PEOPLE = "Sharing with ana@example\\.com,ben@example\\.com didn't work, so these people were not added\\.";
+const SAID_SHARE = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=share\\)\\.";
+const TERMINAL_DETAILS = "The Terminal window shows the details\\.";
+const NO_SHARE_ADVICE = ["you can share later with", "ms app "];
+const CLOSING_FAILED = ["Its link is copied\\. Only you can open it for now, because sharing didn't work:", "Setup asks about sharing again the next time you update Mordecai\\."];
+const CLOSING_UPDATE_FAILED = [CLOSING_UPDATE, "Sharing didn't work this time\\. Setup asks about sharing again the next time you update Mordecai\\."];
+// "Specific people" with nothing typed: an update's answer that adds nobody and refuses nothing.
+const SHARE_NOBODY_DIALOGS = [
+  { match: "^Mordecai is published\\. Who else", choose: "Specific people (I'll type their work emails)", click: "OK" },
+  { match: "^Type their work emails", fill: "", click: "OK" },
+];
 
 export const SHARE_SCENARIOS = {
+  "share-people-fail": {
+    description: "Sharing with two people is refused (FAKE_MS_FAIL=share): the stop names the addresses setup sent and repeats Microsoft's line, says where the details are, gives no command to type, and the closing words say only the Manager can open the link because sharing didn't work, with the setting left on. An update with no fault asks the sharing question again: \"Specific people\" with nothing typed makes no share call, ends with the update words, and the setting is gone. An update where the share is refused again ends with the update-failed words, never \"Only you\", and the setting stays. Recorded red on the Mac installer, whose stop still gives the command; #302 turns it green.",
+    expect: "red",
+    expectSymptom: "^unexpected dialog: Sharing didn't work\\. Check the emails",
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "share" },
+        dialogs: [...SHARE_PEOPLE_DIALOGS, PEOPLE_STOP_DIALOG],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_PEOPLE, SAID_SHARE, TERMINAL_DETAILS],
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+      {
+        entry: "package",
+        dialogs: SHARE_NOBODY_DIALOGS,
+        saw: [ASKED_WHO_ELSE],
+        noMsCalls: NOTHING_SHARED,
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      {
+        entry: "package",
+        before: "share-later",
+        env: { FAKE_MS_FAIL: "share" },
+        dialogs: [...SHARE_PEOPLE_DIALOGS, PEOPLE_STOP_DIALOG],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_PEOPLE, SAID_SHARE],
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: CLOSING_UPDATE_FAILED,
+        lastNotSaw: ["Only you"],
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "update",
+      },
+    ],
+  },
   "share-later": {
     description: "A first install that chose \"Just me\" says only the Manager can open the link and where to read how to share later, and copies the app's own link. The INSTALL.md line then writes yes into share-later: the Update Mordecai icon asks who else should open it, shares with two people, ends with the people it added and anyone who already has access, and the setting is gone. A third run asks nothing. A fourth is the uninstall, with the setting written again: no setup folder is left.",
     expect: "green",
@@ -1253,4 +1411,5 @@ export const CI_GROUPS = [
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
   { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: [] } },
+  { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
 ];

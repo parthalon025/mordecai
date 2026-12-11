@@ -95,7 +95,11 @@ const env = process.env;
 // HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as this call had them, in any letter case (FAKE_MS_LOG's proxy, #377).
 const proxyVariables = () => {
   const of = (name) => String(env[Object.keys(env).find((k) => k.toUpperCase() === name) ?? name] ?? "");
-  return { https: of("HTTPS_PROXY"), http: of("HTTP_PROXY"), noProxy: of("NO_PROXY"), useEnvProxy: of("NODE_USE_ENV_PROXY") };
+  // exact: each letter case as it is, which a Mac keeps apart, in two objects with the same keys (fake-npm.mjs proxyOf's): never
+  // HTTPS_PROXY beside https_proxy in one object, which the Windows harness's ConvertFrom-Json refuses.
+  const spelled = (spell) => ({ https: String(env[spell("HTTPS_PROXY")] ?? ""), http: String(env[spell("HTTP_PROXY")] ?? ""), noProxy: String(env[spell("NO_PROXY")] ?? "") });
+  const exact = { upper: spelled((n) => n), lower: spelled((n) => n.toLowerCase()) };
+  return { https: of("HTTPS_PROXY"), http: of("HTTP_PROXY"), noProxy: of("NO_PROXY"), useEnvProxy: of("NODE_USE_ENV_PROXY"), exact };
 };
 const argv = process.argv.slice(2);
 const logFile = env.FAKE_MS_LOG || path.join(os.tmpdir(), "mordecai-fake-ms.log");

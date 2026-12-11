@@ -209,6 +209,7 @@ import {
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
+import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
@@ -278,6 +279,19 @@ const COMMENT = { ps: /^\s*#/, js: /^\s*(\/\/|\/?\*)/, sh: /^\s*#/ };
 // The contract snapshot, beside the lock it is made from (scripts/ms-contract.mjs), and the fake that checks calls against it.
 export const CONTRACT_REL = "scripts/install/cli/contract.json";
 const FAKE_MS = path.join(APP, "tests", "installer", "fake-ms", "bin", "ms.mjs");
+/** Each object in `value` (at any depth) holding two keys that differ only in letter case, as "path: KEY beside key". */
+export function caseClashKeys(value, at = "") {
+  if (!value || typeof value !== "object") return [];
+  const seen = new Map();
+  const clashes = [];
+  for (const [key, inner] of Object.entries(value)) {
+    const folded = key.toLowerCase();
+    if (seen.has(folded)) clashes.push(`${at || "the record"}: ${seen.get(folded)} beside ${key}`);
+    else seen.set(folded, key);
+    clashes.push(...caseClashKeys(inner, at ? `${at}.${key}` : key));
+  }
+  return clashes;
+}
 // A value's stand-in when the fake checks a call (a variable's real value is only known when the installer runs).
 const SAMPLE = "sample";
 
@@ -742,11 +756,22 @@ export function macAnnouncementProblems(rel, text) {
 }
 
 // The Mac uninstaller's lists (#375, docs/adr/0016's amendment): what it removes from the setup folder (SETUP_FILES) and what makes it
-// count the folder as Mordecai's (SETUP_MARKS) include setup's own Git Credential Manager: the four names, and the mark and the program.
-export const MAC_UNINSTALL_NAMES = { SETUP_FILES: ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"], SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager"] };
-/** The names a Mac uninstaller's SETUP_FILES and SETUP_MARKS lists lack, as one problem each. */
+// count the folder as Mordecai's (SETUP_MARKS) include setup's own Git Credential Manager: the four names, and the mark and the program; and
+// setup's own Node.js (#367): the four names, and the mark alone (a folder named node is not a mark: the Manager's own folder of that
+// name must not make a folder count as Mordecai's, and the mark is written before any node folder exists).
+export const MAC_UNINSTALL_NAMES = {
+  SETUP_FILES: ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz", "node-version", "node", "node-unpack", "node-download.tar.gz"],
+  SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager", "node-version"],
+};
+// What the Mac uninstaller never counts as a mark: the Node.js program or its folder.
+export const MAC_NOT_MARKS = ["node", "node/bin/node"];
+/** The names a Mac uninstaller's SETUP_FILES and SETUP_MARKS lists lack (or, for MAC_NOT_MARKS, hold wrongly), as one problem each. */
 export function macUninstallNameProblems(rel, text, want = MAC_UNINSTALL_NAMES) {
   const problems = [];
+  const marks = new RegExp(String.raw`^SETUP_MARKS=\(([^)]*)\)`, "m").exec(String(text));
+  for (const name of marks ? (marks[1].match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1")).filter((w) => MAC_NOT_MARKS.includes(w)) : []) {
+    problems.push(`${rel}: SETUP_MARKS holds ${name}; the Node.js program is never a mark, only node-version is (a folder of the Manager's own named node must not make a folder Mordecai's).`);
+  }
   for (const [list, names] of Object.entries(want)) {
     const m = new RegExp(String.raw`^${list}=\(([^)]*)\)`, "m").exec(String(text));
     const items = m ? (m[1].match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1")) : [];
@@ -1560,6 +1585,26 @@ export const PROXY_GUIDE_CLAUSES = [
   "without a sign-in",
   "Put only the proxy's address in HTTPS_PROXY, never a user name or password.",
 ];
+// ---- The Mac's Terminal line on a network it can't download through (#379): one row, two halves ----
+// The row's first cell opens with TERMINAL_LINE_ROW. Its first-install half sends the Manager to Mordecai.zip in the browser and
+// Install-Mordecai.command; its update half is a link to "Without the icon" under Updating, never a copy of its steps (a freshly
+// unzipped folder run on its own becomes a second copy). #315 reuses this row and adds none.
+export const TERMINAL_LINE_ROW = "On a Mac: the Terminal line stops with a `curl:` line";
+export const TERMINAL_LINE_HALVES = [
+  "[Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip)",
+  "`Install-Mordecai.command`",
+  "**Without the icon** in [Updating to a newer version](#updating-to-a-newer-version)",
+];
+export function terminalLineGuideProblems(guide) {
+  const rows = guide.rows.filter((row) => row.first.includes(TERMINAL_LINE_ROW));
+  if (rows.length !== 1) return [`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${TERMINAL_LINE_ROW}", expected one (#379).`];
+  const [row] = rows;
+  const problems = TERMINAL_LINE_HALVES.filter((half) => !row.whole.includes(half)).map((half) => `${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say ${half}.`);
+  if (/copy everything into your app folder/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row copies the steps of "Without the icon": link to them instead.`);
+  if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row says "team": the guide says "Manager".`);
+  return problems;
+}
+
 export function proxyGuideProblems(guide) {
   const problems = [];
   for (const lead of PROXY_GUIDE_ROWS) {
@@ -3803,6 +3848,20 @@ function lint() {
       const ruleTest = callProblems([{ where: "fixture", args: ["app", "deploy"] }, { where: "fixture", args: ["app", "deploy", "--mordecai-stray"] }], repoContract);
       if (ruleTest.length !== 1) failures.push(`self-test: expected one call that doesn't fit the contract, got ${JSON.stringify(ruleTest)}`);
 
+      // The stand-ins' logs (FAKE_MS_LOG, FAKE_NPM_LOG) are read by the Windows harness with ConvertFrom-Json, which refuses an
+      // object holding two keys that differ only in letter case: a record with every proxy spelling set must have none (#379).
+      if (caseClashKeys({ a: { HTTPS_PROXY: "x", https_proxy: "x" } }).length !== 1 || caseClashKeys({ upper: { https: "x" }, lower: { https: "x" } }).length) {
+        failures.push("self-test: caseClashKeys doesn't find HTTPS_PROXY beside https_proxy, or finds a clash between two objects");
+      }
+      const spellings = Object.fromEntries(["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY"].flatMap((n) => [[n, "http://127.0.0.1:9"], [n.toLowerCase(), "http://127.0.0.1:9"]]));
+      const msLog = path.join(checkFolder, "fake-ms-proxy.jsonl");
+      spawnSync(process.execPath, [FAKE_MS, "--version"], { cwd: checkFolder, encoding: "utf8", env: { ...process.env, ...spellings, FAKE_MS_CONTRACT: repoContract, FAKE_MS_LOG: msLog, FAKE_MS_STATE: checkFolder, FORCE_COLOR: "0" } });
+      const msRecords = fs.existsSync(msLog) ? fs.readFileSync(msLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+      if (!msRecords.length) failures.push("self-test: the fake ms logged nothing for --version with FAKE_MS_LOG set");
+      for (const [who, record] of [...msRecords.map((r) => ["FAKE_MS_LOG", r]), ["FAKE_NPM_LOG's proxy", { proxy: proxyOf(spellings) }]]) {
+        for (const clash of caseClashKeys(record)) failures.push(`${who}: ${clash} (the Windows harness's ConvertFrom-Json refuses keys that differ only in letter case)`);
+      }
+
       // The installers: every call through its helper and written out, the snapshot's paths and version theirs, and every
       // call, with its variables as sample values, one the fake accepts.
       const { calls, problems } = installerMsCalls(APP);
@@ -3871,9 +3930,14 @@ function lint() {
   const lists = (files, marks) => `SETUP_FILES=(app-dir ${files.join(" ")} node_modules)\nSETUP_MARKS=(app-dir "Update Mordecai.command" ${marks.join(" ")})\n`;
   const allFiles = MAC_UNINSTALL_NAMES.SETUP_FILES;
   const allMarks = MAC_UNINSTALL_NAMES.SETUP_MARKS;
-  expectProblems("the Mac uninstaller lists the four names and two marks", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks)), 0);
+  expectProblems("the Mac uninstaller lists the eight names and three marks", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks)), 0);
+  expectProblems("the Mac uninstaller without node-unpack", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "node-unpack"), allMarks)), 1);
+  expectProblems("the Mac uninstaller without node-download.tar.gz", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "node-download.tar.gz"), allMarks)), 1);
+  expectProblems("the Mac uninstaller without node-version as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks.filter((n) => n !== "node-version"))), 1);
+  expectProblems("the Mac uninstaller with node/bin/node as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, [...allMarks, "node/bin/node"])), 1);
+  expectProblems("the Mac uninstaller with the node folder as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, [...allMarks, "node"])), 1);
   expectProblems("the Mac uninstaller without gcm-unpack", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "gcm-unpack"), allMarks)), 1);
-  expectProblems("the Mac uninstaller without the program as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, ["gcm-version"])), 1);
+  expectProblems("the Mac uninstaller without the program as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, ["gcm-version", "node-version"])), 1);
   expectProblems("the Mac uninstaller with no lists", macUninstallNameProblems(UNINSTALL, "echo hello\n"), 2);
   failures.push(...macUninstallNameProblems(UNINSTALL, readApp(UNINSTALL) ?? ""));
   failures.push(...frozenEnvProblems(FROZEN_ENV, readApp));
@@ -4461,6 +4525,15 @@ function lint() {
     expectProblems("two rows for the getter's proxy stop", proxyGuideProblems(readGuide(real.replace(`| ${GETTER_GUIDE_ROWS[0]}`, `| ${GETTER_GUIDE_ROWS[0]} | Your IT admin's. |\n| ${GETTER_GUIDE_ROWS[0]}`))), 1);
     expectProblems("a getter row that says no one's move", proxyGuideProblems(readGuide(real.replace("Your IT admin's. Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and", "Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and"))), 1);
     failures.push(...proxyGuideProblems(readGuide()));
+    // The Mac's Terminal-line row (#379).
+    const row = real.split("\n").find((line) => line.includes(TERMINAL_LINE_ROW)) ?? "";
+    expectProblems("the Terminal line's row as it is", terminalLineGuideProblems(readGuide(real)), 0);
+    expectProblems("no Terminal line row", terminalLineGuideProblems(readGuide(real.replace(TERMINAL_LINE_ROW, "On a Mac: something else"))), 1);
+    expectProblems("two Terminal line rows", terminalLineGuideProblems(readGuide(real.replace(row, `${row}\n${row}`))), 1);
+    expectProblems("an update half that copies the steps", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(TERMINAL_LINE_HALVES[2], "download the newest Mordecai.zip, unzip it, copy everything into your app folder except ms.config.json")))), 2);
+    expectProblems("a row without Install-Mordecai.command", terminalLineGuideProblems(readGuide(real.replace(row, row.replaceAll(TERMINAL_LINE_HALVES[1], "the installer")))), 1);
+    expectProblems("a row that says team", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("|", "| team")))), 1);
+    failures.push(...terminalLineGuideProblems(readGuide()));
   }
 
   // ---- The AppLocker start-places rule: the guide's IT paragraph names every place the installers start something from ----

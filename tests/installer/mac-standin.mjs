@@ -23,8 +23,10 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-// Buttons the harness never presses: they open a browser, send a Manager to a download page, or register the weekly check.
-export const NEVER_CLICK = ["Open Mordecai", "Open download page", "Check weekly"];
+// Buttons the harness never presses: they open a browser or register the weekly check. (Open download page is no longer here: the Node.js
+// question's page choice is a list item, and today's dialog, with its one button, stays only where the chip or the pin can't be read, and
+// a scenario answers that one Cancel.)
+export const NEVER_CLICK = ["Open Mordecai", "Check weekly"];
 
 /**
  * What an `osascript -e ... -e ... arg ...` call asks: the dialog's kind, its text, its buttons, its choices.

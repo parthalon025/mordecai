@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { FAKE_GIT, PATH_GIT_MODES, otherHelpers } from "./fake-git.mjs";
 import { CHIPS, XCODE_SELECT_MODES } from "./mac-standin.mjs";
+import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1341,6 +1342,125 @@ export function trustRetryProblems({ npmCalls = [], msCalls = [], phase = {} }) 
     if (trusted.length) problems.push(`a call ran with the computer's certificates, though nothing failed on a certificate: ${trusted.map((c) => c.what).join(" | ")}`);
   }
   return problems;
+}
+
+// ---- A network that needs a proxy (#377, #379): every phase reads the computer's proxy from a settings fixture ----
+
+/** The settings fixtures a phase may name (proxySettings): none (every phase's default), manual, script (proxy-samples.mjs). */
+export const PROXY_SETTINGS = Object.keys(HARNESS_MAC_PROXY_SETTINGS);
+/** The run proxies a phase may name (runProxy): fixture, the settings fixture's own proxy as the run's HTTPS_PROXY and HTTP_PROXY. */
+export const RUN_PROXIES = ["fixture"];
+/** The variables no phase sets through env, in any letter case: a phase proxy is a named option, and the lever is the harness's. */
+export const PROXY_ENV_NAMES = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "MORDECAI_PROXY_SETTINGS"];
+// The variables that name a proxy, in any letter case.
+const PROXY_ADDRESS_NAMES = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"];
+// A proxy variable's host ("" when it names none).
+const hostOf = (value) => /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]*@)?(\[[^\]]*\]|[^:/@]+)/i.exec(String(value ?? "").trim())?.[1] ?? "";
+
+/** The hosts a settings fixture names: every "<...>Proxy : <host>" value, and the host of every address in it. */
+export function settingsHosts(text) {
+  const hosts = [];
+  for (const m of String(text).matchAll(/^\s*\w*Proxy : (.*?)\s*$/gm)) hosts.push(m[1]);
+  for (const m of String(text).matchAll(/\b[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?(\[[^\]]*\]|[^:/\s]+)/gi)) hosts.push(m[1]);
+  return hosts;
+}
+
+/** What is wrong with a phase's proxy options, or null: a proxy variable, NODE_USE_ENV_PROXY or the lever in its env, or an unknown option. */
+export function proxyPhaseProblem(phase) {
+  const named = Object.keys(phase.env ?? {}).filter((k) => PROXY_ENV_NAMES.includes(k.toUpperCase()));
+  if (named.length) return `A phase sets ${named.join(", ")} in env: a phase proxy is a named option (proxySettings, runProxy), never env.`;
+  if (phase.proxySettings !== undefined && !PROXY_SETTINGS.includes(phase.proxySettings)) return `Unknown proxySettings '${phase.proxySettings}' (${PROXY_SETTINGS.join(", ")}).`;
+  if (phase.runProxy !== undefined && !RUN_PROXIES.includes(phase.runProxy)) return `Unknown runProxy '${phase.runProxy}' (${RUN_PROXIES.join(", ")}).`;
+  if (phase.runProxy !== undefined && phase.proxySettings !== "manual") return "runProxy fixture names the settings fixture's proxy: it needs proxySettings manual.";
+  return null;
+}
+
+/**
+ * A phase's proxy environment (#379 owns the Mac harness's): { extra, proxy } or { problem }. Every phase gets MORDECAI_PROXY_SETTINGS,
+ * the settings fixture it names (proxySettings, none by default) written to the harness folder with `port` (the stand-in Git host's, so
+ * nothing that goes through the proxy reaches the network), and FAKE_NPM_PROXY, the fixture's proxy ("" for none and script), which the
+ * stand-in npm's offline modes wait for. runProxy fixture sets the run's HTTPS_PROXY, HTTP_PROXY and their lower-case spellings to it.
+ * Refused: proxyPhaseProblem's, and a fixture that names any host but 127.0.0.1 (`settings` is the fixtures, for the self-test).
+ */
+export function proxyPhase({ dir, phase, index = 0, port, settings = HARNESS_MAC_PROXY_SETTINGS }) {
+  const problem = proxyPhaseProblem(phase);
+  if (problem) return { problem };
+  const kind = phase.proxySettings ?? "none";
+  const text = settings[kind].replaceAll("{port}", String(port));
+  const off = settingsHosts(text).filter((host) => host !== "127.0.0.1");
+  if (off.length) return { problem: `The settings fixture '${kind}' names ${off.join(", ")}: a settings fixture names 127.0.0.1 only.` };
+  const file = path.join(dir, `proxy-settings-${index + 1}.txt`);
+  fs.writeFileSync(file, text);
+  const proxy = kind === "manual" ? `http://127.0.0.1:${port}` : "";
+  const extra = { MORDECAI_PROXY_SETTINGS: file, FAKE_NPM_PROXY: proxy };
+  if (phase.runProxy === "fixture") for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]) extra[name] = proxy;
+  return { extra, proxy };
+}
+
+/** The installer environment's proxy variables that name a host other than 127.0.0.1, in any letter case: the harness refuses the phase. */
+export function envProxyProblems(env) {
+  return Object.entries(env)
+    .filter(([name, value]) => PROXY_ADDRESS_NAMES.includes(name.toUpperCase()) && value && hostOf(value) !== "127.0.0.1")
+    .map(([name, value]) => `the phase's ${name} names ${hostOf(value) || value}: a phase proxy names 127.0.0.1 only`);
+}
+
+const LOOPBACK_ENTRIES = ["localhost", "127.0.0.1", "::1"];
+const holdsLoopback = (list) => LOOPBACK_ENTRIES.every((entry) => String(list ?? "").split(",").map((e) => e.trim().toLowerCase()).includes(entry));
+/**
+ * How one logged npm or ms call reached the network: "proxy" through `proxy` as a Mac retry sets it (HTTPS_PROXY, https_proxy,
+ * HTTP_PROXY and http_proxy all `proxy`, NO_PROXY and no_proxy holding loopback, NODE_USE_ENV_PROXY=1); "direct" with no proxy
+ * variable at all; "other" for anything between.
+ */
+export function callRoute(call, proxy) {
+  const p = call.proxy ?? {};
+  const upper = p.exact?.upper ?? {};
+  const lower = p.exact?.lower ?? {};
+  const named = [upper.https, lower.https, upper.http, lower.http];
+  if (!p.https && !p.http && named.every((v) => !v)) return "direct";
+  if (proxy && named.every((v) => v === proxy) && holdsLoopback(upper.noProxy) && holdsLoopback(lower.noProxy) && p.useEnvProxy === "1") return "proxy";
+  return "other";
+}
+
+/**
+ * The proxy retry as the stand-in npm's and ms's logs show it, against a phase's keys (the Windows harness's NpmProxied, ProxyStays):
+ *   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (callRoute, through the fixture's `proxy`)
+ *   proxyStays  every npm and ms call from the first one through the proxy on goes through it too (the rest of the run)
+ * Returns the problems.
+ */
+export function npmProxyProblems({ npmCalls = [], msCalls = [], phase = {}, proxy = "" }) {
+  const problems = [];
+  if (phase.npmProxied !== undefined) {
+    const installs = npmCalls.filter((c) => ["install", "i", "ci"].includes(c.argv?.[0]));
+    const got = installs.map((c) => callRoute(c, proxy)).join(",");
+    if (got !== phase.npmProxied.join(",")) problems.push(`npm installs went [${got}], not [${phase.npmProxied.join(",")}] ('proxy': through ${proxy || "the fixture's proxy"} with every spelling, loopback left out and NODE_USE_ENV_PROXY=1)`);
+  }
+  if (phase.proxyStays) {
+    const all = [
+      ...npmCalls.map((c) => ({ at: Date.parse(c.at), what: `npm ${c.argv.join(" ")}`, call: c })),
+      ...msCalls.map((c) => ({ at: Date.parse(c.at), what: `ms ${c.argv.join(" ")}`, call: c })),
+    ].sort((a, b) => a.at - b.at);
+    const first = all.findIndex((c) => callRoute(c.call, proxy) === "proxy");
+    if (first < 0) problems.push("no npm or ms call ever went through the computer's proxy");
+    else {
+      const lost = all.slice(first).filter((c) => callRoute(c.call, proxy) !== "proxy");
+      if (lost.length) problems.push(`after the retry these calls didn't go through the computer's proxy: ${lost.map((c) => c.what).join(" | ")}`);
+    }
+  }
+  return problems;
+}
+
+/** noCanary: the files named CANARY anywhere under `dir` (a value the retry handed on that a shell ran as a command would leave one). */
+export function canaryProblems(dir) {
+  const found = [];
+  const walk = (folder) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.name === "CANARY") found.push(full);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) walk(full);
+    }
+  };
+  if (fs.existsSync(dir)) walk(dir);
+  return found.map((file) => `a CANARY file exists (${file}): a value setup handed on ran as a command`);
 }
 
 /**
