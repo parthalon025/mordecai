@@ -1387,6 +1387,25 @@ export const ICON_PROXY_SCENARIOS = {
       },
     ],
   },
+  // #391: the same icon behind the same stand-in after a fallback install. The update phase keeps nodePhase's no-Node.js PATH, so the icon's
+  // retry call (retry-env curl, run as "$own" "$module" ...) can only run under the setup folder's node/bin/node: with no node on PATH the
+  // retry line, the second fetch with -x and the finished update are shown only if the setup folder's Node.js ran it.
+  "node-update-icon-proxy": {
+    description: "node-fallback, then the Update Mordecai icon on a network that only works through the proxy this Mac is set to use (curl proxy-only, a manual proxy in its settings), with no downloads list and no download folder set and no Node.js on PATH: the icon's fetch fails, its retry call runs under the setup folder's Node.js and shows the retry line, the second fetch carries -x through that proxy, and the update finishes with every npm and ms call through it, one publish, the registered app kept.",
+    expect: "green",
+    phases: [
+      nodePhase(FALLBACK),
+      nodePhase({
+        entry: "update-icon", proxySettings: "manual", curlMode: "proxy-only", curlProxied: ["direct", "proxy"],
+        env: { MORDECAI_DOWNLOADS: null, MORDECAI_DOWNLOAD_DIR: null },
+        sawInWindow: [`${CURL_FAILED_LINE}[\\s\\S]*${ICON_RETRY_LINE}`, ICON_CLOSES], saw: [...UPDATE_WORDS, NODE_USING],
+        notSaw: [...UPDATE_PHASE.notSaw, ANNOUNCED, "Mordecai needs Node", "==== Downloading Node", wordsPattern(ICON_TODAY)],
+        ownNode: true, proxyStays: true, globalUnchanged: true,
+        keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"], noMsCalls: ["app init", "app add data-source"], msCallCounts: { "^app deploy$": 1 },
+        check: "update",
+      }),
+    ],
+  },
   "update-icon-proxy-script": {
     description: "fresh, then the Update Mordecai icon where this Mac finds its proxy through a proxy script (curl proxy-only): one fetch, no retry line, and the script paragraph after today's first sentence; no update runs.",
     expect: "green",
