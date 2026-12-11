@@ -707,33 +707,36 @@ export function gcmLiteralProblems(rel, text) {
     .map(({ n }) => `${rel}:${n}: holds a Git Credential Manager stop's words. Take them from the Module (setup-check.mjs gcm-stop or gcm-said; install-windows.mjs imports gcmStop and gcmSaid), so every route says the same.`);
 }
 
-// The registration and sign-in stops' words rule (spec #281, tickets #291 and #294): the stop sentences of the register step's no-ID path and of the sign-in step are the Module's
-// (setup-check.mjs msStop, the command ms-stop), so every route says the same words and a new Microsoft wording is one change. A
-// shell holds only the fallback clauses ("Microsoft didn't register the app.", "Sign-in didn't finish.") for when the Module cannot run. The pieces only
-// those sentences hold, on both register paths (the ID path's too, #293: the old "turned on for that environment" advice sent IT the wrong way) and on
-// the sign-in step (#294). Comments are exempt, and so is the Module itself.
-const REGISTER_WORDS = [
+// The registration and sign-in stops' words rule (spec #281, tickets #291, #293 and #294): the stop sentences of the register step (both
+// paths) and of the sign-in step are the Module's (setup-check.mjs msStop, the command ms-stop), so every route says the same words and a
+// new Microsoft wording is one change. A shell holds only the fallback clauses ("Microsoft didn't register the app.", "Sign-in didn't
+// finish.") for when the Module cannot run. The words are the guide key of every stop in the Module's tables (MS_STOP_KEYS, so a row added
+// later is held to the rule with no edit here), and these pieces the stops hold: the old ID-path advice ("turned on for that environment"
+// sent IT the wrong way) and the creation-refused setting's name. Comments are exempt, and so is the Module itself.
+const MS_STOP_EXTRA_WORDS = [
   /Ask your IT admin whether Copilot Managed Runtime is turned on for you/,
   /ask them for an environment ID for Mordecai/,
   /couldn't give you a developer environment/,
   /more than one account is signed in/,
   /Microsoft refused the request/,
   /took too long to set up your developer environment/,
-  /show them this message/,
-  // The ID path (#293): the old advice, which asked IT whether Copilot Managed Runtime was turned on for an environment IT had supplied.
-  /turned on for that environment/,
-  /Check the environment ID, or ask your IT admin/,
-  // The sign-in step's two sentences (ticket #294): a shell holds only "Sign-in didn't finish.".
   /If your account was refused/,
   /Sign-in didn't finish: Microsoft refused it/,
+  /show them this message/,
+  /turned on for that environment/,
+  /Check the environment ID, or ask your IT admin/,
+  /Allow app creation with the Copilot Managed Runtime command line interface/,
   /Check that you signed in with your Microsoft 365 work or school account/,
 ];
-/** The code lines of an installer file (not the Module) that hold a no-ID registration stop's words, as one problem each. */
-export function registerLiteralProblems(rel, text) {
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const msStopWords = () => [...MS_STOP_KEYS().map(([key]) => new RegExp(escapeRegExp(key))), ...MS_STOP_EXTRA_WORDS];
+/** The code lines of an installer file (not the Module) that hold a registration or sign-in stop's words, as one problem each. */
+export function msStopLiteralProblems(rel, text) {
   if (rel === "scripts/install/setup-check.mjs") return [];
+  const words = msStopWords();
   return codeLines(rel, text)
-    .filter(({ line }) => REGISTER_WORDS.some((re) => re.test(line)))
-    .map(({ n }) => `${rel}:${n}: holds a registration stop's words. Take them from the Module (setup-check.mjs ms-stop; install-windows.mjs imports msStop), so every route says the same; the shell keeps only the fallback clause.`);
+    .filter(({ line }) => words.some((re) => re.test(line)))
+    .map(({ n }) => `${rel}:${n}: holds a registration or sign-in stop's words. Take them from the Module (setup-check.mjs ms-stop; install-windows.mjs imports msStop), so every route says the same; the shell keeps only the fallback clause.`);
 }
 
 // The Git Credential Manager check's place (spec #369 decision 10, #374): on every route it comes after the Node.js check, at its place
@@ -3676,6 +3679,9 @@ function lint() {
   // sentences are written out here in full, as the spec has them: a change to the words is a change to these fixtures too. All the text is made up.
   {
     const FALLBACK = "Microsoft didn't register the app.";
+    // The computer's proxy settings as no proxy: every fixture says so itself, so none reads this computer's own settings.
+    const NO_READING = { kind: "none", address: "", leaveOut: [] };
+    const SCRIPT_READING = { kind: "script", address: "", leaveOut: [] };
     const SETTING = '"Allow app creation with the Copilot Managed Runtime command line interface (CLI)"';
     const WHERE = "(in the admin center, under Copilot > Settings > Managed apps)";
     const SENTENCE = {
@@ -3735,7 +3741,7 @@ function lint() {
       ["only a session line", SESSION, false, "nothing", SENTENCE.nothingNoId, ""],
     ];
     for (const [what, text, withId, cause, sentence, line] of REGISTER_TESTS) {
-      const got = msStop("register", text, { withId, platform: "windows" });
+      const got = msStop("register", text, { withId, platform: "windows", reading: NO_READING });
       const want = { cause, sentence, line };
       if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: msStop register (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
       // the command prints the sentence, then a blank line and "Microsoft said: <line>" when there is a line
@@ -3745,7 +3751,7 @@ function lint() {
     }
     // a 150-character service message: the cut drops "--environment-id" from the line, and the stop's own sentence still says what to ask for
     {
-      const got = msStop("register", LONG_PRINT, { withId: false, platform: "windows" });
+      const got = msStop("register", LONG_PRINT, { withId: false, platform: "windows", reading: NO_READING });
       if (got.line.includes("--environment-id")) failures.push("self-test: msStop register (a 150-character service message) kept --environment-id in the line");
       if (got.cause !== "no-environment" || !msStopText(got).includes("environment ID for Mordecai")) failures.push(`self-test: msStop register (a 150-character service message) gave ${JSON.stringify(got)}`);
     }
@@ -3753,16 +3759,33 @@ function lint() {
     {
       const gcmText = red("Git Credential Manager is required for the native app flow but was not found. Install Git Credential Manager, then run `git-credential-manager configure` and retry.") + SESSION;
       for (const platform of ["windows", "mac"]) {
-        const got = msStop("register", gcmText, { withId: false, platform });
+        const got = msStop("register", gcmText, { withId: false, platform, reading: NO_READING });
         if (got.cause !== "gcm" || got.sentence !== gcmSaid(gcmText, platform)) failures.push(`self-test: msStop register (Git Credential Manager, ${platform}) gave ${JSON.stringify(got)}`);
       }
       const certificate = red("TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again.") + SESSION;
-      const got = msStop("register", certificate, { withId: false, platform: "windows", fallback: FALLBACK });
+      const got = msStop("register", certificate, { withId: false, platform: "windows", fallback: FALLBACK, reading: NO_READING });
       if (got.cause !== "tool" || got.sentence !== `${FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push(`self-test: msStop register (a certificate the network showed) gave ${JSON.stringify(got)}`);
       // an unreachable service with a run that carries a proxy: the proxy sentence (package 4), in the Module's order
       const offline = red("Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.") + SESSION;
-      const viaProxy = msStop("register", offline, { withId: false, platform: "windows", fallback: FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" } });
+      const viaProxy = msStop("register", offline, { withId: false, platform: "windows", fallback: FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" }, reading: NO_READING });
       if (viaProxy.cause !== "tool" || viaProxy.sentence !== `${FALLBACK} ${proxySentence("Microsoft's setup service", "the line below")}`) failures.push(`self-test: msStop register (unreachable through a proxy) gave ${JSON.stringify(viaProxy)}`);
+      // a computer that finds its proxy through a script: the script sentence, with the run's own variables empty (#281 review)
+      const viaScript = msStop("register", offline, { withId: false, platform: "windows", fallback: FALLBACK, env: {}, reading: SCRIPT_READING });
+      if (viaScript.cause !== "tool" || viaScript.sentence !== `${FALLBACK} ${scriptSentence("the line below")}`) failures.push(`self-test: msStop register (unreachable through a proxy script) gave ${JSON.stringify(viaScript)}`);
+      // the default reading is the computer's own, read once for the stop (as toolLead's), and it is the one the route without PowerShell passes
+      for (const [platform, settings] of [["win32", "    AutoConfigURL    REG_SZ    http://wpad.fake-ms.invalid/wpad.dat\n"], ["darwin", "<dictionary> {\n  ProxyAutoConfigEnable : 1\n}\n"]]) {
+        if (process.platform !== platform) continue;
+        const settingsFile = path.join(os.tmpdir(), `mordecai-ms-stop-proxy-${process.pid}.txt`);
+        fs.writeFileSync(settingsFile, settings);
+        try {
+          for (const [step, stopFallback] of [["register", FALLBACK], ["sign-in", "Sign-in didn't finish."]]) {
+            const got = msStop(step, offline, { fallback: stopFallback, env: { MORDECAI_PROXY_SETTINGS: settingsFile } });
+            if (got.cause !== "tool" || got.sentence !== `${stopFallback} ${scriptSentence("the line below")}`) failures.push(`self-test: msStop ${step} with no reading, on a computer whose proxy is a script, gave ${JSON.stringify(got)}`);
+          }
+        } finally {
+          fs.rmSync(settingsFile, { force: true });
+        }
+      }
     }
     // The sign-in stop (spec #281, ticket #294): the same Module, the step "sign-in". The readings of the packages before come first, then
     // an AADSTS code, then nothing placed, which is today's sentence byte for byte. The several-accounts text never comes from `auth login`.
@@ -3791,20 +3814,22 @@ function lint() {
         ["no developer environment text", NO_ENVIRONMENT, "nothing", SIGN_IN.nothing, NO_ENVIRONMENT_SAID],
       ];
       for (const [what, text, cause, sentence, line] of SIGN_IN_TESTS) {
-        const got = msStop("sign-in", text, { platform: "windows" });
+        const got = msStop("sign-in", text, { platform: "windows", reading: NO_READING });
         if (JSON.stringify(got) !== JSON.stringify({ cause, sentence, line })) failures.push(`self-test: msStop sign-in (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify({ cause, sentence, line })}`);
         const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "sign-in", "windows", SIGN_IN_FALLBACK], { input: text, encoding: "utf8" });
         if (run.status !== 0 || run.stdout !== `${stopWith(sentence, line)}\n`) failures.push(`self-test: setup-check.mjs ms-stop sign-in (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
       }
       // the readings of packages 2, 3 and 4 stay ahead of the rows, with the sign-in clause in front
       const certificate = red("TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again.") + SESSION;
-      const cert = msStop("sign-in", certificate, { platform: "windows", fallback: SIGN_IN_FALLBACK });
+      const cert = msStop("sign-in", certificate, { platform: "windows", fallback: SIGN_IN_FALLBACK, reading: NO_READING });
       if (cert.cause !== "tool" || cert.sentence !== `${SIGN_IN_FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push(`self-test: msStop sign-in (a certificate the network showed) gave ${JSON.stringify(cert)}`);
       const offline = red("Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.") + SESSION;
-      const viaProxy = msStop("sign-in", offline, { platform: "windows", fallback: SIGN_IN_FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" } });
+      const viaProxy = msStop("sign-in", offline, { platform: "windows", fallback: SIGN_IN_FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" }, reading: NO_READING });
       if (viaProxy.cause !== "tool" || viaProxy.sentence !== `${SIGN_IN_FALLBACK} ${proxySentence("Microsoft's setup service", "the line below")}`) failures.push(`self-test: msStop sign-in (unreachable through a proxy) gave ${JSON.stringify(viaProxy)}`);
+      const viaScript = msStop("sign-in", offline, { platform: "windows", fallback: SIGN_IN_FALLBACK, env: {}, reading: SCRIPT_READING });
+      if (viaScript.cause !== "tool" || viaScript.sentence !== `${SIGN_IN_FALLBACK} ${scriptSentence("the line below")}`) failures.push(`self-test: msStop sign-in (unreachable through a proxy script) gave ${JSON.stringify(viaScript)}`);
       // the fallback clause is the shell's: with none given, the Module's own clause is used
-      if (msStop("sign-in", certificate, { platform: "windows" }).sentence !== `${SIGN_IN_FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push("self-test: msStop sign-in with no fallback clause did not use \"Sign-in didn't finish.\"");
+      if (msStop("sign-in", certificate, { platform: "windows", reading: NO_READING }).sentence !== `${SIGN_IN_FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push("self-test: msStop sign-in with no fallback clause did not use \"Sign-in didn't finish.\"");
       // the command: no path word, and a platform that is neither windows nor mac is usage
       for (const args of [["sign-in", "no-id", "windows"], ["sign-in", "linux"]]) {
         const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", ...args], { input: "", encoding: "utf8" });
@@ -3821,7 +3846,7 @@ function lint() {
     }
     // The registration words rule: red on a fixture that puts a no-ID stop sentence back in a shell, then the installers on the repository.
     const registerLiteral = (what, rel, text, count) => {
-      const got = registerLiteralProblems(rel, text);
+      const got = msStopLiteralProblems(rel, text);
       if (got.length !== count) failures.push(`self-test: registration words rule, ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
     };
     registerLiteral("a PowerShell stop that holds the no-ID sentence", "scripts/install/install-windows.ps1", `Stop-Setup "${SENTENCE.nothingNoId}"\n`, 1);
@@ -3831,16 +3856,19 @@ function lint() {
     registerLiteral("a stop that is the fallback clause alone", "scripts/install/install-windows.ps1", `Stop-Setup "${FALLBACK}" -Said $MsSaid\n`, 0);
     registerLiteral("the ID path's old advice (#293)", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 1);
     registerLiteral("the ID path's old advice, as a Node.js stop's words", "scripts/install/install-windows.mjs", `stopSetup("Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.");\n`, 1);
-    registerLiteral("the ID path's nothing-placed sentence in the Module is not a shell's", "scripts/install/setup-check.mjs", `const S = "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.";\n`, 0);
+    registerLiteral("the old ID advice inside the Module itself is exempt", "scripts/install/setup-check.mjs", `const S = "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.";\n`, 0);
     // The sign-in stop (ticket #294): its sentences are the Module's too; a shell holds only "Sign-in didn't finish."
     registerLiteral("a Mac sign-in stop that holds today's sentence", "scripts/install/install-mac.sh", `ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 1);
     registerLiteral("a PowerShell sign-in stop that holds today's sentence", "scripts/install/install-windows.ps1", `Stop-Setup (Get-MsStop "Sign-in didn't finish." 'If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid\n`, 1);
     registerLiteral("a Node.js sign-in stop that holds the AADSTS sentence", "scripts/install/install-windows.mjs", 'stopSetup("Sign-in didn\'t finish: Microsoft refused it.");\n', 1);
     registerLiteral("a sign-in stop that holds the account advice", "scripts/install/install-mac.sh", 'stop "Check that you signed in with your Microsoft 365 work or school account."\n', 1);
     registerLiteral("a sign-in stop that is the fallback clause alone", "scripts/install/install-windows.mjs", 'stopSetup("Sign-in didn\'t finish.", { said: login.said });\n', 0);
+    registerLiteral("a Mac stop that holds the ID path's nothing-placed key", "scripts/install/install-mac.sh", 'stop "Microsoft didn\'t register the app. Check the environment ID first."\n', 1);
+    registerLiteral("a Node.js stop that holds the creation-refused sentence", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft didn\'t register the app: that environment doesn\'t let people create apps with the setup tool.");\n', 1);
+    registerLiteral("a PowerShell stop that holds the creation-refused setting", "scripts/install/install-windows.ps1", `Stop-Setup 'Turn on "Allow app creation with the Copilot Managed Runtime command line interface (CLI)"'\n`, 1);
     registerLiteral("a comment that names the sentence", "scripts/install/install-windows.ps1", `# the stop says "${SENTENCE.accounts}"\n`, 0);
     registerLiteral("the Module itself", "scripts/install/setup-check.mjs", `const S = "${SENTENCE.accounts}";\n`, 0);
-    for (const rel of files) failures.push(...registerLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+    for (const rel of files) failures.push(...msStopLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
   }
   // The stop for a blocked setup tool (setup-check.mjs blockedToolStop, setupFolderShown, the command blocked-tool; spec #275, ticket #278):
   // Windows' refusal "This program is blocked by group policy" on the tool's error stream gives the stop that says Windows blocked it and

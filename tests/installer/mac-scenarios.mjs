@@ -86,7 +86,7 @@
 //               (#386: a lock an earlier run changed never reaches Microsoft's build). Every phase is also held to the guard by its last
 //               app install: one npm run build after it when it worked, and no git push or app deploy after it when it failed and a stop
 //               ended the phase (mac-harness.mjs appBuildProblems)
-//   msCalls     (#293) a list of call patterns, beside the presence-only msCallCounts' counts: each regex (on the call's arguments joined by
+//   msCalls     (#293) a list of call patterns, presence only (msCallCounts, above, counts exactly): each regex (on the call's arguments joined by
 //               spaces, as the Windows harness's MsCalls) must match at least one setup-tool call this run made, as
 //               ["^app init --display-name Mordecai --repo native --environment-id <id>$"] (the call carried the ID the phase typed);
 //               a pattern no call matched fails, naming it. noMsCalls is the other presence key: verbs never reached
@@ -1601,7 +1601,7 @@ export const PROXY_UPLOAD_SCENARIOS = {
 };
 Object.assign(SCENARIOS, PROXY_UPLOAD_SCENARIOS);
 
-// ---- Microsoft's setup tool refuses sign-in or registering (#342, #291): today's sign-in words, and the registration stops of spec #281 ----
+// ---- Microsoft's setup tool refuses sign-in or registering (#342, #291): the sign-in stops, and the registration stops of spec #281 ----
 // The Windows harness's fault-signin and fault-register, on the Mac: the stop's words with Copilot Managed Runtime, "Microsoft said:" with
 // the tool's line (never its session ID, which the Terminal shows), and nothing after the stop.
 const SAID_NO_ENVIRONMENT = "Microsoft said: Failed to resolve a developer environment\\. Could not provision a Developer environment for your tenant \\(status 403\\): Routing is off \\(fake, FAKE_MS_FAIL=init-no-environment\\)\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
@@ -1680,7 +1680,7 @@ export const FAULT_SCENARIOS = {
       { entry: "package", check: "fresh" },
     ],
   },
-  // Microsoft's tool gives the Manager no developer environment (#284): with no ID typed, its two red prints; the stop's lead is still today's, and the
+  // Microsoft's tool gives the Manager no developer environment (#284): with no ID typed, its two red prints; the stop is the no-developer-environment sentence, and the
   // line after "Microsoft said:" holds the status, the service's words and the way past it, never the session ID. Run again with the fault gone: one registration.
   "fault-register-no-environment": registerFault(
     "Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with the no-developer-environment sentence (ask IT for an environment ID, and the routing group), the line after \"Microsoft said:\" holds the status, the service's words and the way past it (never the session ID), and nothing is connected. Run again with the fault gone: one registration.",

@@ -36,6 +36,7 @@ import {
   prepareSdk,
   prepareTool,
   regExe,
+  REGISTER_FALLBACK,
   RETRY_NAMES,
   rerunWords,
   retryEnv,
@@ -46,6 +47,7 @@ import {
   shareLink,
   shareState,
   shareStop,
+  SIGN_IN_FALLBACK,
   signedOut,
   toolCause,
   toolStop,
@@ -208,25 +210,22 @@ const toolRun = () => ({ env });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
-// The registration stop after a failed app init, with an environment ID or without one (spec #281): msStop reads what the failed call
-// printed on its error stream and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop
-// and the certificate and connection leads are its first readings). The shell holds only the fallback clause, used when the check throws.
-function registerStop(init, withId) {
+// The stop after a failed register or sign-in call (spec #281): msStop reads what the failed call printed on its error stream and gives the
+// whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop and the certificate and connection leads
+// are its first readings). The shell holds only the fallback clause, used when the check throws.
+function moduleStop(step, failed, options) {
   try {
-    return msStopText(msStop("register", init.errors, { withId, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
+    return msStopText(msStop(step, failed.errors, { platform: "windows", ...options, ...toolRun() }));
   } catch {
     return "";
   }
 }
 
-// The sign-in stop (spec #281, ticket #294): the same Module, the step sign-in. The shell holds only the fallback clause, used when the check throws.
-function signInStop(login) {
-  try {
-    return msStopText(msStop("sign-in", login.errors, { platform: "windows", fallback: "Sign-in didn't finish.", ...toolRun() }));
-  } catch {
-    return "";
-  }
-}
+// The registration stop after a failed app init, with an environment ID or without one.
+const registerStop = (init, withId) => moduleStop("register", init, { withId });
+
+// The sign-in stop (spec #281, ticket #294): the step has no path.
+const signInStop = (login) => moduleStop("sign-in", login);
 
 const git = (args, mode) => run("git", args, mode);
 const npm = (args, mode) => run("npm", args, mode);
@@ -480,7 +479,7 @@ function signIn() {
   if (!login.ok) {
     const stop = signInStop(login);
     if (stop) stopSetup(stop);
-    stopSetup("Sign-in didn't finish.", { said: login.said });
+    stopSetup(SIGN_IN_FALLBACK, { said: login.said });
   }
 }
 let authStatus = ms.read("auth", "status", "--json");
@@ -568,14 +567,14 @@ if (!fs.existsSync("ms.config.json")) {
     if (!init.ok) {
       const stop = registerStop(init, true);
       if (stop) stopSetup(stop);
-      stopSetup("Microsoft didn't register the app.", { said: init.said });
+      stopSetup(REGISTER_FALLBACK, { said: init.said });
     }
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
       const stop = registerStop(init, false);
       if (stop) stopSetup(stop);
-      stopSetup("Microsoft didn't register the app.", { said: init.said });
+      stopSetup(REGISTER_FALLBACK, { said: init.said });
     }
   }
 }
