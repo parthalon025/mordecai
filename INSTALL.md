@@ -19,7 +19,11 @@ has its own; see [Optional extras](#optional-extras).)
 2. **Your data policy allows these six Microsoft connectors** for Copilot Managed Runtime apps:
    OneDrive for Business, Excel Online (Business), Microsoft Forms, Office 365 Outlook, SharePoint
    and Office 365 Users. All six are on Microsoft's default allowed list. If one is blocked, Mordecai
-   shows a one-line "blocked by your organization's policy" banner that names it.
+   shows a one-line "blocked by your organization's policy" banner that names it. A data policy
+   can also block single actions of a connector it allows, such as sending email from Office 365
+   Outlook; setup then finishes and names each one in the black window and in its last message.
+   Setup's own "Skipped N of M actions due to your organization's connector policy" line in the
+   black window is normal when the skipped actions are ones Mordecai doesn't use.
 3. **Which environment to use.** Leave this out to use your own developer environment; you need the
    environment's ID only if IT wants the app somewhere else.
 4. **Optional: Mordecai may check GitHub for a new version.** Ask IT to add `https://api.github.com`
@@ -156,6 +160,37 @@ the Uninstall icon removes it. To allow it, let `https://nodejs.org/dist/` throu
 programs run from the setup folder (an AppLocker or App Control rule for that path), or install
 Node.js 24 or newer yourself. Git must already be installed ([Step 1](#step-1-install-the-tools)):
 setup downloads only Node.js.
+
+**For your IT admin: where AppLocker blocks scripts and programs.** With AppLocker script rules
+enforced, a Manager's double-click on a downloaded or unzipped `.cmd` file stops before any Mordecai
+line runs: the black window flashes and closes, or says "This program is blocked by group policy".
+Mordecai's files are not signed, so a publisher rule cannot match them and path rules fit. The places
+below are writable by the user, so a path rule on one lets anything placed there run: allow only what
+you accept. AppLocker reads its own path variables, not environment variables such as
+`%USERPROFILE%`, so each place is written the way AppLocker takes it. If your organization keeps user
+folders somewhere other than `%OSDRIVE%\Users`, use their real location. Git must already be
+installed ([Step 1](#step-1-install-the-tools)). Node.js too, unless place 3 is allowed: setup can
+then put its own copy there. Only AppLocker's script rules block `.cmd` files; App Control for
+Business does not control what `cmd.exe` runs, so it is not named as a cause. This paragraph is the
+one place this list is kept. The places, each with its rule collections:
+1. One-file way, Script rule only: `%OSDRIVE%\Users\*\Downloads\Get-Mordecai*.cmd` (the folder the file
+   was saved to). The getter starts no program from there, so it needs no Executable rule.
+2. The app folder, Script and Executable rules: `%OSDRIVE%\Users\*\Mordecai\*` for the one-file way;
+   for the ZIP way, the folder Mordecai was unzipped into. It holds the installer scripts and the
+   programs npm installs there and the build runs.
+3. The setup folder, Script and Executable rules: `%OSDRIVE%\Users\*\AppData\Local\MordecaiSetup\*`.
+   It holds Microsoft's setup tool and its programs, setup's own Node.js when winget can't install
+   it, the **Update Mordecai** and **Uninstall Mordecai** files and the weekly check.
+4. Script rule only: `%OSDRIVE%\Users\*\AppData\Local\Temp\mordecai-*.cmd`, the copies of the getter and
+   the uninstaller that the getters and the icons run.
+5. Script rule only, for the route without PowerShell, which a PC with AppLocker script rules always
+   takes: the two icon files `Update Mordecai.cmd` and `Uninstall Mordecai.cmd`, written to the Desktop
+   (wherever Windows keeps it, often in OneDrive) and to the Start menu's Programs folder:
+   `%OSDRIVE%\Users\*\Desktop\* Mordecai.cmd`, `%OSDRIVE%\Users\*\OneDrive*\Desktop\* Mordecai.cmd` and
+   `%OSDRIVE%\Users\*\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\* Mordecai.cmd`.
+6. The per-user Git folder, Executable rule only:
+   `%OSDRIVE%\Users\*\AppData\Local\Programs\Git\cmd\*` (`%LOCALAPPDATA%\Programs\Git\cmd`). Setup
+   starts Git from here when Git was installed for one user without administrator rights.
 
 The installer does exactly the steps below. Follow them by hand instead if you'd rather type the
 commands yourself.
@@ -478,6 +513,7 @@ What stays:
 | `ms` isn't found | Open a new terminal. If it still isn't found, run the `npm install -g` line again. |
 | The environment doesn't support these apps, or sign-in is refused | Copilot Managed Runtime isn't on for you yet. Ask IT (see "Before you start"). |
 | "Blocked by your organization's policy" banner in the app | A connector is blocked. Click **See more** for its name and ask IT to allow it. |
+| "Your organization's data policy blocks ..." (in the black window and the last message of setup, or in the app) | Your IT admin's. The line names the action, the connector and what won't work until it is allowed. Setup finished anyway, so everything else works. Show IT the line, and once they have allowed the action, update Mordecai: the update connects that connector again and checks. |
 | `ms app init` says the folder is already an app | You skipped deleting `ms.config.json` in Step 4. |
 | "Your organization's package source (...) didn't have a part this version needs" | Work computers often get packages from the organization's own package source, which holds new versions back for about a week. Download the newest [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) and double-click it (on a Mac, install the newest Mordecai the same way as before); if it stops at the same place, try again in a few days, or show your IT admin the lines starting with `npm error`. |
 | "Couldn't download ... Check your internet connection, or ask your IT admin whether a proxy is in the way" | The download itself failed. The lines starting with `npm error` say why; if they mention a proxy or a certificate, your IT admin can tell you the settings npm and Node.js need. |
@@ -485,6 +521,7 @@ What stays:
 | A stop that goes on "This computer couldn't reach Microsoft's setup service" | Microsoft's setup tool couldn't connect to Microsoft at all (the line after "Microsoft said:" starts "Network request failed"). Yours first: check your internet connection and run setup again; it picks up where it stopped. If it stops here again, it is your IT admin's: a firewall or proxy on your company network may block the tool, so show them the whole message. |
 | "This folder was set up by a different version of Microsoft's setup tool" | The connector code in the folder imports a Microsoft package this version of Mordecai doesn't use, and that code stays when you update. (Code written under the earlier names of Microsoft's packages isn't this case: the installer converts it and says so.) Delete both folders the message names (your Mordecai app folder and the setup folder), then download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install Mordecai again the way you did the first time). It sets Mordecai up fresh and publishes it as a new app. |
 | "Smart App Control blocked a file that may be unsafe", with no **Run anyway** button | Yours. Windows 11's Smart App Control blocks a downloaded .cmd file (Get-Mordecai.cmd, Install-Mordecai.cmd or Uninstall-Mordecai.cmd) because Windows marked it as downloaded, and it gives no button to run it. Right-click the file, choose **Properties**, tick **Unblock**, click **OK**, and double-click it again. For the ZIP way, unblock **Mordecai.zip** before you unzip it, so no file in the folder carries the mark; if you already unzipped, delete that folder and unzip again. Only unblock a file you downloaded from a link in this guide. If **Properties** has no **Unblock** box, the mark isn't the cause: ask your IT admin, and [open an issue](../../issues/new/choose) that names the dialog's title. |
+| The black window flashes and closes the moment you double-click, or says "This program is blocked by group policy" | Your IT admin's. Your organization's rules (AppLocker) don't let scripts or programs run from your user folders, so setup can't start. Give your IT admin the list under "For your IT admin: where AppLocker blocks scripts and programs" in [The easy way](#the-easy-way-double-click-the-installer). Run the installer again once they have allowed them: it picks up where it stopped. |
 | "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed" | A file of the release is missing or was edited (the black window or Terminal says which). Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install the newest Mordecai the same way as before). |
 | "Couldn't prepare this folder with Git. Mordecai needs Git 2.28 or newer, and this computer has Git ..." | The Git on this computer is too old to start your copy's history (Mordecai needs Git 2.28, from 2020, or newer), so setup stopped before it registered, connected or published anything. Yours, or your IT admin's if you can't install programs: update Git ([git-scm.com](https://git-scm.com) has the newest), then run setup again. The same stop without the second sentence means Git couldn't prepare the folder for another reason: the black window or Terminal shows Git's own words above it. |
 | "Couldn't save your copy. Close any other program that has the Mordecai folder open." and a line after "Git said:" | Git couldn't write to the Mordecai folder, so setup stopped there and published nothing. Setup saves your copy twice: a stop at the first save comes before anything was registered or connected, a stop at the second (after the build) comes after both, but before the upload and the publish. Git's own line names the cause. A file named `index.lock` is a leftover lock: close every program that has the Mordecai folder open (a code editor, a terminal, File Explorer, OneDrive's sync), and if none is running, delete the file Git names. "Filename too long" means the folder sits too deep for Git: ask IT whether `git config --global core.longpaths true` can be turned on. "Permission denied" or "unable to access" means a program holds a file, often antivirus or OneDrive: wait for it, or ask IT. Then double-click Install-Mordecai (or Get-Mordecai) again: it picks up where it stopped. |
