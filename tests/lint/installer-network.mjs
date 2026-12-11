@@ -98,8 +98,9 @@ export const GLOBAL_CHANGES = [
   ["networksetup", /\bnetworksetup\b/],
   ["scutil other than /usr/sbin/scutil --proxy", { test: (line) => /\bscutil\b/.test(line.replaceAll("/usr/sbin/scutil --proxy", "")) }],
   ["a write to a shell profile", new RegExp(String.raw`(>>?|\btee\b(\s+-a)?)\s*["']?[^\s"'|;&]*${SHELL_PROFILES}|\b(Add-Content|Set-Content|Out-File)\b[^\n]*\$PROFILE\b|>>?\s*["']?\$PROFILE\b`, "i")],
-  // A command, not words that name it in backticks (the setup tool's own sentences, which its stand-in quotes).
-  ["git-credential-manager configure", /(?<!`)\bgit-credential-manager(\.exe)?\s+configure\b/i],
+  // A command, not words that name it in backticks (the setup tool's own sentences, which its stand-in quotes) or after "type" (the
+  // Mac stop that asks the Manager to type it in Terminal, setup-check.mjs gcmStop).
+  ["git-credential-manager configure", /(?<!`|\btype )\bgit-credential-manager(\.exe)?\s+configure\b/i],
 ];
 
 /** The lines of one installer or harness file that write a setting outside the run. */
@@ -376,6 +377,7 @@ export function networkFailures(app, files, harness) {
     ["x.ps1", "& git config user.email 'mordecai-setup@users.noreply.localhost'"],
     ["x.ps1", "$env:NODE_OPTIONS = $value"],
     ["x.mjs", "const said = \"Run `git-credential-manager configure` and retry.\";"],
+    ["x.mjs", "const stop = \"To go on, open Terminal, type git-credential-manager configure and press Return.\";"],
   ]) {
     expect(`no global change, allowed: ${line}`, globalChangeProblems(rel, `${line}\n`), 0);
   }
