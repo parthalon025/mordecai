@@ -1581,7 +1581,8 @@ const UPLOAD_TODAY_TEXT =
   "Couldn't upload your copy to Microsoft. This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft.";
 // Git's line for a proxy that refused the tunnel, in today's curl words or an older curl's.
 const proxySaid = (code) => `Git said: fatal: unable to access '<address>': (CONNECT tunnel failed, response ${code}|Received HTTP code ${code} from proxy after CONNECT)`;
-const PUSH_FAILED_HELD = "Failed to connect to 127\\.0\\.0\\.1 port 1\\b";
+// Git's line for the held port: an older curl names the proxy and its port, a newer one the host and the proxy, without its port.
+const PUSH_FAILED_HELD = "Failed to connect to (?:127\\.0\\.0\\.1 port 1\\b|\\S+ over proxy 127\\.0\\.0\\.1\\b)";
 const uploadThroughProxy = (answer, code) => ({
   entry: "package", proxySettings: "manual", proxyAnswer: answer, runProxy: "held", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_PROXY_TEXT),
   sawInWindow: [`${PUSH_FAILED_HELD}[\\s\\S]*${PROXY_RETRIED}`], lastSaw: [proxySaid(code), ...UPLOAD_STOP_WORDS], lastNotSaw: ["127\\.0\\.0\\.1", "fake-ms\\.invalid"],
@@ -1616,7 +1617,7 @@ export const PROXY_UPLOAD_SCENARIOS = {
     phases: [
       {
         entry: "package", gitProxy: "held", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_TODAY_TEXT),
-        notSaw: [PROXY_RETRY_LINE, wordsPattern("This computer is set to use a proxy")], lastSaw: ["Git said: fatal: unable to access '<address>': Failed to connect to <address> port", ...UPLOAD_STOP_WORDS],
+        notSaw: [PROXY_RETRY_LINE, wordsPattern("This computer is set to use a proxy")], lastSaw: ["Git said: fatal: unable to access '<address>': Failed to connect to <address> (?:port|over proxy <address>)", ...UPLOAD_STOP_WORDS],
         noPrivateText: true, pushProxied: ["direct"], connects: 0, noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
       },
     ],

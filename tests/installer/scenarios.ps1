@@ -1827,8 +1827,9 @@ foreach ($k in $NpmStops.Keys) { $Scenarios[$k] = $NpmStops[$k] }
 # PushProxied reads each push's proxy variables from Git's event trace. Each was recorded red on today's code first; proxy-upload-none
 # was green there (it holds today's path: Git's own proxy setting, GitProxy held, which setup never reads, and no proxy variable).
 $UploadProxyStop = Get-WordsPattern "Couldn't upload your copy to Microsoft. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Git's upload to Microsoft. Show them the line below. Running setup again asks no question it already asked: it builds the app again, then uploads. Git said:"
-$UploadTodayStop = Get-WordsPattern "Couldn't upload your copy to Microsoft. This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft. Running setup again asks no question it already asked: it builds the app again, then uploads. Git said: fatal: unable to access '<address>': Failed to connect to <address> port"
-$PushFailedHeld = 'Failed to connect to 127\.0\.0\.1 port \d+'
+$UploadTodayStop = (Get-WordsPattern "Couldn't upload your copy to Microsoft. This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft. Running setup again asks no question it already asked: it builds the app again, then uploads. Git said: fatal: unable to access '<address>': Failed to connect to <address>") + '\s+(?:port|over\s+proxy\s+<address>)'
+# Git's line for the held port: an older curl names the proxy and its port, a newer one (GitHub's hosted machines) the host and the proxy.
+$PushFailedHeld = 'Failed to connect to (?:127\.0\.0\.1 port \d+|\S+ over proxy 127\.0\.0\.1\b)'
 $ProxyUpload = @{}
 # The first push to the held port fails at once; the retry goes through the stand-in proxy, which answers $Answer ($Code), once.
 function New-UploadThroughProxy([string]$Answer, [string]$Code) {

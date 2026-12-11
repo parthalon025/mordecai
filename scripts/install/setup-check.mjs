@@ -980,7 +980,8 @@ const PROXY_REFUSED = /CONNECT tunnel failed, response|from proxy after CONNECT|
 /**
  * The one cleaning of a line a stop quotes (#381): a web address that carries a user name or password (scheme://user:pass@...), all
  * of it; every GUID-shaped id, email address and path under a user folder; and a host:port or IP:port after "connect", "proxy",
- * "tunnel", ECONNREFUSED, ETIMEDOUT or ENOTFOUND (a proxy's address). Each is written <address>, <id>, <email> or <user folder>, so no
+ * "tunnel", ECONNREFUSED, ETIMEDOUT or ENOTFOUND (a proxy's address), and the host after a newer curl's "over proxy", which has no port
+ * ("Failed to connect to <host>:443 over proxy 10.0.0.5 after 0 ms"). Each is written <address>, <id>, <email> or <user folder>, so no
  * stop dialog holds a proxy's address, a user name or a password. Any other web address stays: Git's line has cleanGitLine hide those.
  */
 export function hidePrivate(line) {
@@ -990,6 +991,7 @@ export function hidePrivate(line) {
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<email>")
     .replace(/(['"])(?:[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]|\/(?:Users|home)\/)[^'"]*\1/gi, "$1<user folder>$1")
     .replace(/(?:[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]|(?<![\w.])\/(?:Users|home)\/)\S*/gi, "<user folder>")
+    .replace(/\bover proxy (?!<)[^\s'"<>]+/gi, "over proxy <address>")
     .replace(
       /\b(connect|proxy|tunnel|ECONNREFUSED|ETIMEDOUT|ENOTFOUND)\b((?:[^:\n]|:(?=\s))*?\s)(?:[a-z][a-z0-9+.-]*:\/\/)?(?:\[[0-9a-f:.]+\]|[A-Za-z0-9.-]+):\d+\b\/?/gi,
       "$1$2<address>",

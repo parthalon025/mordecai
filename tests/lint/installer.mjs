@@ -3132,6 +3132,9 @@ function lint() {
     // The run's proxy is a closed port (Git 2.51 against the harness's held port): still couldn't reach Microsoft.
     ["couldn't connect to the run's proxy", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': Failed to connect to 127.0.0.1 port 1 after 2012 ms: Could not connect to server\n",
       { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> port 1 after 2012 ms: Could not connect to server", retry: "" }],
+    // The same with a newer curl (GitHub's hosted machines): it names the host and the proxy, the proxy without a port. Both are hidden.
+    ["couldn't connect through the run's proxy, a newer curl", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': Failed to connect to git.fake-ms.invalid:443 over proxy 127.0.0.1 after 0 ms: Could not connect to server\n",
+      { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> over proxy <address> after 0 ms: Could not connect to server", retry: "" }],
     // A proxy answered and refused, or asked for a sign-in (#377, #382): Git 2.51's lines against the stand-in Git host's proxy in
     // sign-in (407) and refuse (403), and the older curl's and the aborted tunnel's wording.
     ["a proxy asked for a sign-in", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 407\n",
