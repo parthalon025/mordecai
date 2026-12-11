@@ -3,6 +3,7 @@ import { lookupFile } from "@/lib/drive";
 import { themeFrom, ALL_THEMES } from "@/lib/boss-engine";
 import { FORM_QUESTIONS, OLD_FORM_QUESTIONS } from "@/lib/boss-content";
 import { optionalAnswers } from "@/lib/boss-forms";
+import { connectorErrorMessage, isMissingAction } from "@/lib/connector-error";
 import type { ApproachId, RawResponse, TotalsRow } from "@/lib/boss-types";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { midWord, productName } from "@/lib/skin";
@@ -19,6 +20,16 @@ export class SourceError extends Error {
     readonly connection: "Excel Online (Business)" | "SharePoint" | "OneDrive for Business",
   ) {
     super(message);
+  }
+}
+
+/** A connector call of this Module: a method the organization's data policy left out of the connector code is thrown as a SourceError that says so; every other failure passes through. */
+async function guarded<T>(connection: SourceError["connection"], call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    if (isMissingAction(e)) throw new SourceError(connectorErrorMessage(e, connection), connection);
+    throw e;
   }
 }
 
@@ -62,7 +73,7 @@ export async function findWorkbook(path: string, driveOverride = ""): Promise<{ 
 }
 
 export async function firstTable(drive: string, file: string): Promise<string> {
-  const t = await ExcelOnline_Business_Service.GetTables("me", drive, file);
+  const t = await guarded("Excel Online (Business)", () => ExcelOnline_Business_Service.GetTables("me", drive, file));
   if (!t.success) throw new SourceError("Excel couldn't open the workbook. Check that you can edit it, then reconnect Excel Online (Business).", "Excel Online (Business)");
   const list = rowsOf(t.data);
   const names = list.map((x) => String(x.Name ?? x.name ?? x.Id ?? x.id ?? "")).filter(Boolean);
@@ -92,7 +103,7 @@ export function missingExcelColumns(row: Record<string, unknown>): string[] {
 }
 
 export async function checkWorkbook(src: { drive: string; file: string; table: string }): Promise<{ rows: number; missing: string[] }> {
-  const r = await ExcelOnline_Business_Service.GetItems("me", src.drive, src.file, src.table, undefined, undefined, 1, 0, undefined, undefined, "ISO 8601");
+  const r = await guarded("Excel Online (Business)", () => ExcelOnline_Business_Service.GetItems("me", src.drive, src.file, src.table, undefined, undefined, 1, 0, undefined, undefined, "ISO 8601"));
   if (!r.success) throw new SourceError("Excel didn't return the form's rows. Reconnect Excel Online (Business), or check the workbook.", "Excel Online (Business)");
   const rows = rowsOf(r.data);
   return { rows: rows.length, missing: rows.length ? missingExcelColumns(rows[0]) : [] };
@@ -100,7 +111,7 @@ export async function checkWorkbook(src: { drive: string; file: string; table: s
 
 /** Up to 500 workbook rows after the first `skip`, in table order (the vote source's connector call). */
 export async function excelRows(book: { drive: string; file: string; table: string }, skip: number): Promise<Record<string, unknown>[]> {
-  const r = await ExcelOnline_Business_Service.GetItems("me", book.drive, book.file, book.table, undefined, undefined, 500, skip, undefined, undefined, "ISO 8601");
+  const r = await guarded("Excel Online (Business)", () => ExcelOnline_Business_Service.GetItems("me", book.drive, book.file, book.table, undefined, undefined, 500, skip, undefined, undefined, "ISO 8601"));
   if (!r.success) throw new SourceError("Excel didn't return the form's rows. Reconnect Excel Online (Business), or check the workbook.", "Excel Online (Business)");
   return rowsOf(r.data);
 }
@@ -148,7 +159,7 @@ export function normalizeListItem(item: Record<string, unknown>): RawResponse {
 
 /** Check the list's columns from one item (the app can't read list settings or permissions). */
 export async function checkList(site: string, list: string): Promise<{ missing: string[]; empty: boolean }> {
-  const r = await SharePointService.GetItems(site, list, undefined, undefined, 1);
+  const r = await guarded("SharePoint", () => SharePointService.GetItems(site, list, undefined, undefined, 1));
   if (!r.success) throw new SourceError("SharePoint couldn't open that list. Check the site link and the list name, and that you own the list.", "SharePoint");
   const rows = rowsOf(r.data);
   if (!rows.length) return { missing: [], empty: true };
@@ -157,7 +168,7 @@ export async function checkList(site: string, list: string): Promise<{ missing: 
 
 /** Up to 500 list items created at or after `since`, oldest first (the vote source's connector call). */
 export async function listItemsSince(site: string, list: string, since: string): Promise<Record<string, unknown>[]> {
-  const r = await SharePointService.GetItems(site, list, `Created ge '${since}'`, "ID asc", 500);
+  const r = await guarded("SharePoint", () => SharePointService.GetItems(site, list, `Created ge '${since}'`, "ID asc", 500));
   if (!r.success) throw new SourceError("SharePoint didn't return the votes. Reconnect SharePoint, or check the list.", "SharePoint");
   return rowsOf(r.data);
 }
@@ -167,7 +178,7 @@ export async function deleteListItems(site: string, list: string, refs: string[]
   for (const ref of refs) {
     const id = Number(ref);
     if (!Number.isInteger(id)) continue;
-    const r = await SharePointService.DeleteItem(site, list, id);
+    const r = await guarded("SharePoint", () => SharePointService.DeleteItem(site, list, id));
     if (r.success) n++;
   }
   return n;
@@ -230,7 +241,7 @@ export function fromSharedItem(item: Record<string, unknown>): SharedRow | null 
 }
 
 export async function readShared(site: string, list: string): Promise<SharedRow[]> {
-  const r = await SharePointService.GetItems(site, list, undefined, "ID asc", 5000);
+  const r = await guarded("SharePoint", () => SharePointService.GetItems(site, list, undefined, "ID asc", 5000));
   if (!r.success) throw new SourceError(`SharePoint couldn't read the shared ${midWord("bestiary")} list.`, "SharePoint");
   return rowsOf(r.data)
     .map(fromSharedItem)
@@ -240,7 +251,7 @@ export async function readShared(site: string, list: string): Promise<SharedRow[
 export async function addShared(site: string, list: string, rows: TotalsRow[], party: string): Promise<number[]> {
   const ids: number[] = [];
   for (const row of rows) {
-    const r = await SharePointService.PostItem(site, list, sharedItem(row, party));
+    const r = await guarded("SharePoint", () => SharePointService.PostItem(site, list, sharedItem(row, party)));
     if (!r.success) throw new SourceError("SharePoint didn't accept the totals row. Check you can add items to the shared list.", "SharePoint");
     const id = Number(o(r.data).ID ?? o(r.data).Id);
     if (id) ids.push(id);
