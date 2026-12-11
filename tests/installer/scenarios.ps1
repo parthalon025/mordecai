@@ -1093,6 +1093,28 @@ Add-ShareScenario $Share 'share-later' 'A first install that chose "Just me" say
   @{ Entry = 'package'; Before = $WriteShareLater; Dialogs = $SharePeopleDialogs; Console = $SharePeopleConsole; Saw = @($AskedWhoElse); MsCallCounts = @{ $SharePeopleCall = 1 }; LastSaw = @($ClosingUpdatePeople); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
   @{ Entry = 'package'; NotSaw = @($AskedWhoElse); NoMsCalls = $NothingShared; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
   @{ Entry = 'uninstall'; Before = $WriteShareLater; 'Console-node' = $UninstallNodeConsole; Check = 'uninstalled' })
+# The stop for a refused share with named people (spec #295, shareStop kind people): the addresses setup sent, Microsoft's line, and, on the
+# PowerShell route alone, where the details are. No bare setup-tool command, and no advice to type one. The dialog rule clicks OK, so a
+# failure shows as the asserted words and not as "unexpected dialog".
+$StopPeople = "Sharing with ana@example\.com,ben@example\.com didn't work, so these people were not added\."
+$SaidShare = 'Microsoft said: The fake ms CLI was told to fail \(FAKE_MS_FAIL=share\)\.'
+$BlackWindowDetails = 'The black window shows the details\.'
+$NoShareAdvice = @('you can share later with', 'ms app ')
+$PeopleStopDialog = @{ Match = '^Sharing with ana@example\.com,ben@example\.com didn''t work'; Click = 'OK' }
+$ClosingFailed = @('Its link is copied\. Only you can open it for now, because sharing didn''t work:', 'Setup asks about sharing again the next time you update Mordecai\.')
+$ClosingUpdateFailed = @($ClosingUpdate, 'Sharing didn''t work this time\. Setup asks about sharing again the next time you update Mordecai\.')
+# "Specific people" with nothing typed: an update's answer that adds nobody and refuses nothing.
+$ShareNobodyDialogs = @(@{ Match = '^Mordecai is published\. Who else'; Choose = "Specific people (I'll type their work emails)"; Click = 'OK' }, @{ Match = '^Type their work emails'; Fill = ''; Click = 'OK' })
+$ShareNobodyConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "2`r`n" }, @{ Prompt = 'Type their work emails, separated by commas: '; Send = "`r`n" })
+Add-ShareScenario $Share 'share-people-fail' 'Sharing with two people is refused (FAKE_MS_FAIL=share): the stop names the addresses setup sent and repeats Microsoft''s line (on the PowerShell route it says where the details are), gives no command to type, and the closing words say only the Manager can open the link because sharing didn''t work, with the setting left on. An update with no fault asks the sharing question again: "Specific people" with nothing typed makes no share call, ends with the update words, and the setting is gone. An update where the share is refused again ends with the update-failed words, never "Only you", and the setting stays.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'share' }; Dialogs = $SharePeopleDialogs + @($PeopleStopDialog); Console = $SharePeopleConsole; MsCalls = @($SharePeopleCall)
+    Saw = @($StopPeople, $SaidShare); NotSaw = $NoShareAdvice; 'Saw-ps' = @($BlackWindowDetails); 'NotSaw-node' = @($BlackWindowDetails)
+    LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' },
+  @{ Entry = 'package'; Dialogs = $ShareNobodyDialogs; Console = $ShareNobodyConsole; Saw = @($AskedWhoElse); NoMsCalls = @('app share', 'app share link create'); NotSaw = $NoShareAdvice
+    LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
+  @{ Entry = 'package'; Before = $WriteShareLater; Env = @{ FAKE_MS_FAIL = 'share' }; Dialogs = $SharePeopleDialogs + @($PeopleStopDialog); Console = $SharePeopleConsole; MsCalls = @($SharePeopleCall)
+    Saw = @($StopPeople, $SaidShare); NotSaw = $NoShareAdvice; LastSaw = $ClosingUpdateFailed; LastNotSaw = @('Only you'); ShareLater = 'yes'; Check = 'update' })
+
 foreach ($k in $Share.Keys) { $Scenarios[$k] = $Share[$k] }
 
 # ---- The app folder (#307, spec #304): names the build or the hand-over can't read, a network share, a user folder with an & ----

@@ -56,7 +56,7 @@ const SHARE = {
 // A warning: one button, in the caution tone.
 const SHARE_FAILED = {
   id: "share-failed",
-  text: "Sharing didn't work. Check the emails; you can share later with: ms app share their@email",
+  text: "Sharing with ana@example.com,ben@example.com didn't work, so these people were not added.\n\nThe black window shows the details.",
   buttons: ["OK"],
   caution: true,
 };
@@ -331,7 +331,7 @@ const HARNESS_QUESTIONS = [
   },
   {
     dialog: { id: "share-emails", text: "Type their work emails, separated by commas", buttons: ["OK", "Cancel"], field: {} },
-    answers: { "ana@example.com, ben@example.com\r\n": { button: "OK", text: "ana@example.com, ben@example.com" } },
+    answers: { "ana@example.com, ben@example.com\r\n": { button: "OK", text: "ana@example.com, ben@example.com" }, "\r\n": { button: "OK", text: "" } },
   },
   { dialog: OPEN_NOW, answers: { "\r\n": { button: null } } },
 ];
