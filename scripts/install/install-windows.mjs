@@ -362,7 +362,9 @@ function npmCall(kind, args) {
     const errors = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
     const folder = kind === "tool" ? tools : appDir;
     return npmStopText("node", npmStop("node", kind, { spec: cliPackage, folder, errors, ask, env }));
-  } catch {
+  } catch (error) {
+    // The stop's words are all the person needs; the fault in making them shows in the window, so it isn't lost.
+    console.log(`(setup couldn't read npm's error: ${error.message})`);
     const what = kind === "tool" ? `Microsoft's setup tool (${cliPackage})` : "the parts the app is built from";
     return `Couldn't install ${what}. The lines starting with "npm error" in this window say what went wrong.`;
   }

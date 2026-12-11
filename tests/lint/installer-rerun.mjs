@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NPM_ERRORS, newestWords, npmStop, RERUN_TABLE, rerunWords } from "../../scripts/install/setup-check.mjs";
+import { NPM_ERRORS, newestWords, npmStop, npmStopText, RERUN_TABLE, rerunWords } from "../../scripts/install/setup-check.mjs";
 import { NPM_SAMPLES, npmErrorText } from "../installer/npm-samples.mjs";
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -270,14 +270,14 @@ export function rerunFailures() {
   same("rerun-words: another platform is usage", run(["rerun-words", "linux", "", ""]).status, 2);
   same("rerun-words: a missing folder is usage", run(["rerun-words", "mac", "update-icon"]).status, 2);
 
-  // npm-stop as a process, with an entry (last), prints what npmStop gives, a blank line between paragraphs.
+  // npm-stop as a process, with an entry (last), prints what npmStop gives, joined as the route joins it (npmStopText).
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-rerun-"));
   try {
     fs.writeFileSync(path.join(folder, NPM_ERRORS), npmErrorText(NPM_SAMPLES.E404));
     const env = { npm_config_registry: "https://npm.fabrikam.example/feed/" };
     const stopOf = (route, entry) => {
       const paragraphs = npmStop(route, "tool", { spec: "x@1.0.0", folder, errors: npmErrorText(NPM_SAMPLES.E404), ask: () => env.npm_config_registry, entry, reading: () => ({ kind: "none", address: "", leaveOut: [] }) });
-      return `${paragraphs.join("\n\n")}\n`;
+      return `${npmStopText(route, paragraphs)}\n`;
     };
     for (const [route, entry] of [["ps", "get-mordecai"], ["node", "get-mordecai-update"], ["mac", "terminal-line"], ["mac", "update-icon"], ["mac", "bogus"], ["ps", ""]]) {
       const result = run(["npm-stop", route, "tool", folder, "x@1.0.0", "", entry], env);

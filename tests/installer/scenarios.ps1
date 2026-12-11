@@ -1071,8 +1071,7 @@ function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, 
 }
 
 # One upload scenario on both routes (mac-scenarios.mjs has each one's Mac twin, under the same name).
-# $Expect and $ExpectSymptom as a scenario's (default green), so a scenario can be written red first (#331).
-function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '') { Add-RouteScenario $To $Name $Description $Phases $Expect $ExpectSymptom }
+function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
 
 $Upload = @{}
 Add-UploadScenario $Upload 'upload-told-first' 'A first install: before the upload, setup says Git may ask for a sign-in in a window named Git Credential Manager (which button, which account, not to close it), in the black window before the window opens.' @(
@@ -1625,34 +1624,34 @@ $BlockedFirst = Get-WordsPattern "Couldn't install $AppParts. Your organization'
 $BlockedSecond = Get-WordsPattern "This is for your IT admin: ask them to allow programs to run from"
 $NpmStops = @{}
 # Held back by a company source: today's two sentences with each route's own join, then npm's code.
-Add-UploadScenario $NpmStops 'npm-held-back' 'The company package source has no such version yet (install:E404, a made-up company source), at the app''s step: today''s held-back words word for word, each route''s own join (a blank line in the dialog, the next line in the black window), then "npm said: E404", the rerun line first, npm''s own line in the window, no npm-error.txt left.' @(
+Add-RouteScenario $NpmStops 'npm-held-back' 'The company package source has no such version yet (install:E404, a made-up company source), at the app''s step: today''s held-back words word for word, each route''s own join (a blank line in the dialog, the next line in the black window), then "npm said: E404", the rerun line first, npm''s own line in the window, no npm-error.txt left.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:E404'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
     LastSaw = @($HeldBackFirst, 'npm said: E404'); 'LastSaw-ps' = @('about\s+a\s+week\.\r?\n\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+the\s+black\s+window\.\r?\n\r?\nnpm said: E404')
     'LastSaw-node' = @('about\s+a\s+week\.\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+this\s+window\.\r?\n\r?\nnpm said: E404')
     LastNotSaw = $NoInternetWords; SawInWindow = @($NpmRerunLine, 'npm error code E404'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
 # A connection that dropped on the public source: today's words, then npm's own line, cleaned.
-Add-UploadScenario $NpmStops 'npm-network' 'The connection drops while npm gets the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET, the public source): today''s connection words word for word, each route''s window, then "npm said: read ECONNRESET (ECONNRESET)".' @(
+Add-RouteScenario $NpmStops 'npm-network' 'The connection drops while npm gets the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET, the public source): today''s connection words word for word, each route''s window, then "npm said: read ECONNRESET (ECONNRESET)".' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
     LastSaw = @($NetworkFirst, 'say\s+what\s+went\s+wrong\.\r?\n\r?\nnpm said: read ECONNRESET \(ECONNRESET\)'); LastNotSaw = $NoWeek
     SawInWindow = @($NpmRerunLine, 'npm error code ECONNRESET'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
 # A sign-in the company source refused, at the setup tool's own step (the lock's npm ci).
-Add-UploadScenario $NpmStops 'npm-sign-in-tool' 'The company package source refuses the sign-in at the setup tool''s npm ci (tool:E401, a made-up company source): the sign-in sentence (waiting won''t help, the IT admin refreshes it) and "npm said: Unable to authenticate, ... (E401)", never "Check your internet" or "a week".' @(
+Add-RouteScenario $NpmStops 'npm-sign-in-tool' 'The company package source refuses the sign-in at the setup tool''s npm ci (tool:E401, a made-up company source): the sign-in sentence (waiting won''t help, the IT admin refreshes it) and "npm said: Unable to authenticate, ... (E401)", never "Check your internet" or "a week".' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'tool:E401'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download Microsoft's setup tool"
     LastSaw = @($SignInFirst, $SignInSecond, 'npm said: Unable to authenticate, your authentication token seems to be invalid\. \(E401\)'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce
     SawInWindow = @($NpmRerunLine, 'npm error code E401'); NpmInstalls = @('plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $EveryMsVerb })
 # A file another program holds: the folder is named; with the fault gone the second run of setup finishes with one registration.
-Add-UploadScenario $NpmStops 'npm-files' 'Antivirus holds a file while npm installs the app''s parts (install:EBUSY, the public source): the stop says a program is holding a file, names the app folder and what to do, then npm''s own line; run again with the fault gone, setup finishes and registers once.' @(
+Add-RouteScenario $NpmStops 'npm-files' 'Antivirus holds a file while npm installs the app''s parts (install:EBUSY, the public source): the stop says a program is holding a file, names the app folder and what to do, then npm''s own line; run again with the fault gone, setup finishes and registers once.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't install $AppParts`:"
     LastSaw = @($FilesFirst, "$FilesSecond\s+[A-Za-z]:\\[^\r\n]+?\s+$FilesThird", 'npm said: EBUSY: resource busy or locked, rename ''<path>'' -> ''<path>'' \(EBUSY\)'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce + @('(?i)run setup again')
     SawInWindow = @($NpmRerunLine, 'npm error code EBUSY'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload },
   $ResumeAfterUploadStop)
 # A program application control stopped: esbuild.exe is named, and the app folder, and it is IT's move.
-Add-UploadScenario $NpmStops 'npm-app-control' 'Application control stops the build''s program (install:ESBUILD_UNKNOWN: a nested spawn of esbuild.exe that failed with UNKNOWN, the public source): the stop names esbuild.exe and the app folder and says it is the IT admin''s move, then npm''s own line.' @(
+Add-RouteScenario $NpmStops 'npm-app-control' 'Application control stops the build''s program (install:ESBUILD_UNKNOWN: a nested spawn of esbuild.exe that failed with UNKNOWN, the public source): the stop names esbuild.exe and the app folder (the Mordecai folder, never the setup folder) and says it is the IT admin''s move, then npm''s own line.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:ESBUILD_UNKNOWN' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't install $AppParts\."
-    LastSaw = @($BlockedFirst, "$BlockedSecond\s+[A-Za-z]:\\[^\r\n]+?\.", 'npm said: spawnSync <path> UNKNOWN'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce
+    LastSaw = @($BlockedFirst, "$BlockedSecond\s+[A-Za-z]:\\[^\r\n]+?\\Mordecai-\d[\d.]*\.", 'npm said: spawnSync <path> UNKNOWN'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce + @('MordecaiSetup')
     SawInWindow = @($NpmRerunLine, 'npm error code 1'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
 # A lock that clears: the first run fails, the second passes, setup finishes, no stop.
-Add-UploadScenario $NpmStops 'npm-transient' 'The first install of the app''s parts fails and the second run passes (install:EBUSY:once): the window shows the rerun line, setup finishes, no stop, and no npm-error.txt is left.' @(
+Add-RouteScenario $NpmStops 'npm-transient' 'The first install of the app''s parts fails and the second run passes (install:EBUSY:once): the window shows the rerun line, setup finishes, no stop, and no npm-error.txt is left.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY:once' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code EBUSY'); NotSaw = @("Setup stopped"); NpmInstalls = @('plain', 'plain', 'plain')
     SetupLacks = @('npm-error.txt'); Check = 'fresh' })
 foreach ($k in $NpmStops.Keys) { $Scenarios[$k] = $NpmStops[$k] }
