@@ -158,7 +158,11 @@ import {
   clearTool,
   errorLine,
   foreignSdkImports,
+  gcmHelper,
+  gcmReading,
   gcmSaid,
+  gcmState,
+  gcmStateAnswer,
   gcmStop,
   GIT_FLOOR,
   gestaltNamed,
@@ -622,6 +626,67 @@ export function gcmLiteralProblems(rel, text) {
   return codeLines(rel, text)
     .filter(({ line }) => GCM_WORDS.some((re) => re.test(line)))
     .map(({ n }) => `${rel}:${n}: holds a Git Credential Manager stop's words. Take them from the Module (setup-check.mjs gcm-stop or gcm-said; install-windows.mjs imports gcmStop and gcmSaid), so every route says the same.`);
+}
+
+// The Git Credential Manager check's place (spec #369 decision 10, #374): on every route it comes after the Node.js check, at its place
+// in one order (the folder check, Windows only, #308; this check; the earlier-publish question, #347), and before the setup-tool step
+// and the sign-in. Each route's markers, as regexes on code lines: where the Node.js check is (the route without PowerShell has it in
+// install-windows.cmd, which starts install-windows.mjs only after it, so its file starts there), the check's calls, the neighbours
+// (a ticket that builds one adds its marker here; null until then), the setup-tool step and the sign-in step.
+export const GCM_ORDER = {
+  "scripts/install/install-windows.ps1": {
+    node: /^\s*Write-Step 'Checking for Node\.js'/,
+    check: /^\s*\$\w+\s*=\s*Read-GcmState\b/,
+    before: [["the folder check (#308)", /\bfolder-stop\b/]],
+    after: [],
+    tool: /^\s*Write-Step "Getting Microsoft's setup tool"/,
+    signIn: /^\s*Write-Step 'Signing in to Microsoft 365'/,
+  },
+  "scripts/install/install-windows.mjs": {
+    node: null,
+    check: /\bgcmStateAnswer\(/,
+    before: [],
+    after: [],
+    tool: /^\s*step\("Getting Microsoft's setup tool"\)/,
+    signIn: /^\s*step\("Signing in to Microsoft 365"\)/,
+  },
+  "scripts/install/install-mac.sh": {
+    node: /^\s*step "Checking for Node\.js"/,
+    check: /^\s*gcm_state\s*$/,
+    before: [],
+    after: [],
+    tool: /^\s*step "Getting Microsoft's setup tool"/,
+    signIn: /^\s*step "Signing in to Microsoft 365"/,
+  },
+};
+/** Where each route's Git Credential Manager check stands (`texts`: an installer's path to its text), as one problem each. */
+export function gcmOrderProblems(texts, order = GCM_ORDER) {
+  const problems = [];
+  for (const [rel, m] of Object.entries(order)) {
+    const code = codeLines(rel, texts[rel] ?? "");
+    const first = (re) => code.find(({ line }) => re.test(line))?.n ?? 0;
+    const checks = code.filter(({ line }) => m.check.test(line)).map(({ n }) => n);
+    if (!checks.length) {
+      problems.push(`${rel}: runs no Git Credential Manager check (setup-check.mjs gcm-state) before the setup-tool step.`);
+      continue;
+    }
+    const [early, late] = [Math.min(...checks), Math.max(...checks)];
+    const node = m.node ? first(m.node) : 0;
+    if (m.node && (!node || node > early)) problems.push(`${rel}:${early}: the Git Credential Manager check comes before the Node.js check${node ? ` (line ${node})` : ""}; it comes after it.`);
+    for (const [what, re] of [["the setup-tool step", m.tool], ["the sign-in", m.signIn]]) {
+      const at = first(re);
+      if (!at || at < late) problems.push(`${rel}:${late}: the Git Credential Manager check comes after ${what}${at ? ` (line ${at})` : " (not found)"}; it comes before it.`);
+    }
+    for (const [what, re] of m.before) {
+      const at = first(re);
+      if (at && at > early) problems.push(`${rel}:${at}: ${what} comes after the Git Credential Manager check (line ${early}); it comes before it.`);
+    }
+    for (const [what, re] of m.after) {
+      const at = first(re);
+      if (at && at < late) problems.push(`${rel}:${at}: ${what} comes before the Git Credential Manager check (line ${late}); it comes after it.`);
+    }
+  }
+  return problems;
 }
 
 /** The frozen files that `listing(folder)` (the names in a folder, "." for the top) doesn't list, by exact name: a case-only rename counts. */
@@ -1276,6 +1341,137 @@ export function guideSmartAppControlProblems(guide) {
     for (const sentence of block.text.replace(/\s*\n\s*/g, " ").split(/(?<=[.!?])\s+/)) {
       if (sentence.includes(SAC) && SAC_OFF.test(sentence)) problems.push(`${GUIDE_REL}:${block.line}: a sentence about ${SAC} advises turning it off or disabling it; the guide says "Leave ${SAC} as it is".`);
     }
+  }
+  return problems;
+}
+
+// The AppLocker start-places rule (spec #275): on a PC that enforces AppLocker script and executable rules, a standard user's double-click on
+// a .cmd file in a user folder stops before any Mordecai line runs, so the guide is the only help, and IT needs the exact places to allow in
+// the form AppLocker reads. The rule keeps that list true. START_PLACES is the table of the user-writable places the Windows installers
+// use, each a root plus the subfolder as the installers write it, marked a start place (a script or program is written there or started from
+// there: the guide's IT paragraph must hold its words, and an installer must still use it) or data only (files read or written, never
+// started: no guide words, exempt from the stale check). It reads the Windows installer files (.cmd, .ps1 and .mjs in the installers' folders;
+// the Mac's files name no AppLocker place) and the guide, and fails when: the guide has no paragraph that starts with the heading, or the
+// paragraph lacks a start place's words; an installer line names a user-writable root (TEMP, TMP, LOCALAPPDATA, APPDATA, USERPROFILE,
+// PROGRAMDATA, OneDrive, the Desktop and Programs folder lookups, in their cmd, PowerShell and Node spellings) in a form no entry covers
+// (matching is on the root with its subfolder, so a new subfolder under a listed root also fails); a start-place entry is used by no installer;
+// the troubleshooting table has no row that opens with the symptom and names the heading; or the paragraph or the row says "team".
+export const APPLOCKER_HEAD = "For your IT admin: where AppLocker blocks scripts and programs";
+export const APPLOCKER_ROW = 'The black window flashes and closes the moment you double-click, or says "This program is blocked by group policy"';
+const ROOT_SPELLINGS = {
+  TEMP: String.raw`%TEMP%|%TMP%|\$env:TEMP\b|\$env:TMP\b|\benv\.(?:TEMP|TMP)\b|\bos\.tmpdir\(|\bGetTempPath\b`,
+  LOCALAPPDATA: String.raw`%LOCALAPPDATA%|\$env:LOCALAPPDATA\b|\benv\.LOCALAPPDATA\b|GetFolderPath\(\s*['"]LocalApplicationData['"]`,
+  APPDATA: String.raw`%APPDATA%|\$env:APPDATA\b|\benv\.APPDATA\b|GetFolderPath\(\s*['"]ApplicationData['"]`,
+  USERPROFILE: String.raw`%USERPROFILE%|%HOMEDRIVE%|%HOMEPATH%|\$env:(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\benv\.(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\bos\.homedir\(|\$HOME\b|GetFolderPath\(\s*['"]UserProfile['"]`,
+  PROGRAMDATA: String.raw`%PROGRAMDATA%|\$env:ProgramData\b|\benv\.PROGRAMDATA\b|GetFolderPath\(\s*['"]CommonApplicationData['"]`,
+  ONEDRIVE: String.raw`%OneDrive\w*%|\$env:OneDrive\w*|\benv\.OneDrive\w*`,
+  DESKTOP: String.raw`GetFolderPath\(\s*['"]Desktop(?:Directory)?['"]|User Shell Folders|"/v",\s*"Desktop"`,
+  PROGRAMS: String.raw`GetFolderPath\(\s*['"](?:Programs|StartMenu)['"]`,
+};
+export const ROOT_MENTION = new RegExp(Object.values(ROOT_SPELLINGS).map((s) => `(?:${s})`).join("|"), "gi");
+// What can sit between a root and the next folder name: a backslash (doubled inside a JavaScript string), a slash, a comma between two
+// quoted names (path.join, Join-Path), or a space and a quote (Join-Path $env:X 'Name'); after the root, a fallback such as `|| ""`.
+const PLACE_SEP = String.raw`(?:\\\\|\\|/|["']?\s*,\s*["']?|\s+["'])`;
+const PLACE_FALLBACK = String.raw`(?:\s*\|\|\s*(?:""|''|[\w.$]+))?`;
+const under = (root, ...folders) => new RegExp(`^(?:${ROOT_SPELLINGS[root]})${PLACE_FALLBACK}${folders.map((f) => PLACE_SEP + f).join("")}`, "i");
+const lookup = (root) => new RegExp(`^(?:${ROOT_SPELLINGS[root]})`, "i");
+const IT = (place) => `${String.raw`%OSDRIVE%\Users\*`}\\${place}`;
+// forms: tests of what follows a root mention. lines: [file, line test] pairs that cover every mention on the matching line. uses: [file, test]
+// pairs that show an installer uses a place named by no root. guide: the words the IT paragraph holds for a start place.
+export const START_PLACES = [
+  {
+    id: "downloaded-getter", kind: "start", what: "the folder the one-file way's getter was saved to (Downloads), which it starts from",
+    uses: [["Get-Mordecai.cmd", /%~f0/]], guide: [IT("Downloads\\Get-Mordecai*.cmd")],
+  },
+  {
+    id: "app-folder", kind: "start", what: "the app folder, %USERPROFILE%\\Mordecai (or the folder the ZIP was unzipped into)",
+    forms: [under("USERPROFILE", "Mordecai\\b")], guide: [IT("Mordecai\\*")],
+  },
+  {
+    id: "setup-folder", kind: "start", what: "the setup folder, %LOCALAPPDATA%\\MordecaiSetup",
+    forms: [under("LOCALAPPDATA", "MordecaiSetup\\b")], guide: [IT("AppData\\Local\\MordecaiSetup\\*")],
+  },
+  {
+    id: "temporary-copies", kind: "start", what: "the temporary folder's mordecai-get-, mordecai-update- and mordecai-uninstall- copies",
+    forms: [under("TEMP", "mordecai-(?:get|update|uninstall)-")], guide: [IT("AppData\\Local\\Temp\\mordecai-*.cmd")],
+  },
+  {
+    id: "desktop-icons", kind: "start", what: "the Desktop (also under OneDrive), where the route without PowerShell writes the icon files",
+    forms: [under("USERPROFILE", "Desktop\\b"), under("ONEDRIVE", "Desktop\\b"), lookup("DESKTOP")],
+    guide: [IT("Desktop\\* Mordecai.cmd"), IT("OneDrive*\\Desktop\\* Mordecai.cmd")],
+  },
+  {
+    id: "start-menu-icons", kind: "start", what: "the Start menu's Programs folder, where the icon files are written",
+    forms: [under("APPDATA", "Microsoft", "Windows", "Start Menu", "Programs\\b"), lookup("PROGRAMS")],
+    guide: [IT("AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\* Mordecai.cmd")],
+  },
+  {
+    id: "per-user-git", kind: "start", what: "the per-user Git folder, %LOCALAPPDATA%\\Programs\\Git\\cmd",
+    forms: [under("LOCALAPPDATA", "Programs", "Git", "cmd\\b")], guide: [IT("AppData\\Local\\Programs\\Git\\cmd\\*")],
+  },
+  {
+    id: "temporary-work-folder", kind: "data", what: "the getter's work folder in the temporary folder (the download and its unpack; nothing is started from it)",
+    // cmd: %TEMP%\mordecai-%RANDOM%...; PowerShell: Join-Path ([IO.Path]::GetTempPath()) ('mordecai-' + a GUID).
+    forms: [under("TEMP", "mordecai-%RANDOM%"), /^GetTempPath\(\)\)\s*\(\s*'mordecai-'/i],
+  },
+  {
+    id: "temporary-folder-cd", kind: "data", what: "the uninstaller's cd into the temporary folder",
+    lines: [["Uninstall-Mordecai.cmd", /^\s*cd \/d "%TEMP%"/i]],
+  },
+  {
+    id: "folders-never-removed", kind: "data", what: "the uninstaller's list of folders it refuses to remove",
+    lines: [["Uninstall-Mordecai.cmd", /^\s*for %%h in \(/i]],
+  },
+];
+export const WINDOWS_INSTALLER_FILE = /\.(cmd|ps1|mjs)$/i;
+export const NOT_CODE_LINE = /^\s*(rem\b|::|#|\/\/|\/?\*)/i;
+const squash = (s) => s.replace(/\s+/g, " ");
+// The rule on `files` ({ path: text }, the installers) and `guide` (readGuide), against `places` (START_PLACES unless a fixture brings its own).
+export function appLockerPlaceProblems({ files, guide, places = START_PLACES }) {
+  const problems = [];
+  const used = new Set();
+  for (const [rel, text] of Object.entries(files)) {
+    if (!WINDOWS_INSTALLER_FILE.test(rel)) continue;
+    text.split(/\r?\n/).forEach((line, at) => {
+      if (NOT_CODE_LINE.test(line)) return;
+      for (const place of places) {
+        if ((place.uses ?? []).some(([file, re]) => file === rel && re.test(line))) used.add(place.id);
+      }
+      const whole = places.filter((place) => (place.lines ?? []).some(([file, re]) => file === rel && re.test(line)));
+      for (const place of whole) used.add(place.id);
+      for (const mention of line.matchAll(ROOT_MENTION)) {
+        const tail = line.slice(mention.index);
+        const covering = places.filter((place) => (place.forms ?? []).some((re) => re.test(tail)));
+        for (const place of covering) used.add(place.id);
+        if (covering.length === 0 && whole.length === 0) {
+          problems.push(`${rel}:${at + 1}: names ${mention[0]} in a form the table of user-writable places (START_PLACES in tests/lint/installer.mjs) doesn't cover: ${tail.slice(0, 60).trim()}. Add an entry for the place (a start place needs words in the guide's "${APPLOCKER_HEAD}" paragraph; a place nothing is started from is data only), or use a place the table lists.`);
+        }
+      }
+    });
+  }
+  for (const place of places) {
+    if (place.kind === "start" && !used.has(place.id)) {
+      problems.push(`START_PLACES: the start place "${place.id}" (${place.what}) is used by no installer any more. Remove its entry and its words from the guide's "${APPLOCKER_HEAD}" paragraph, or restore the use.`);
+    }
+  }
+  const paragraphs = findGuideRow(guide, { paragraphStart: APPLOCKER_HEAD });
+  if (paragraphs.length !== 1) {
+    problems.push(`${GUIDE_REL}: ${paragraphs.length} paragraphs start with "${APPLOCKER_HEAD}", expected one: the IT admin's list of the places AppLocker must allow is kept in one place, in "The easy way".`);
+  } else {
+    const paragraph = squash(paragraphs[0].text);
+    for (const place of places.filter((p) => p.kind === "start")) {
+      for (const word of place.guide ?? []) {
+        if (!paragraph.includes(word)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${APPLOCKER_HEAD}" doesn't hold ${word}, the words for ${place.what}.`);
+      }
+    }
+    if (/\bteam\b/i.test(paragraph)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${APPLOCKER_HEAD}" says "team": the guide says "Manager".`);
+  }
+  const rows = guide.rows.filter((row) => row.first.replace(/^[\s"'`*_>(]+/, "").startsWith(APPLOCKER_ROW));
+  if (rows.length !== 1) {
+    problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows that start with ${JSON.stringify(APPLOCKER_ROW)}, expected one.`);
+  } else {
+    if (!rows[0].whole.includes(APPLOCKER_HEAD)) problems.push(`${GUIDE_REL}:${rows[0].line}: the AppLocker row doesn't name the paragraph "${APPLOCKER_HEAD}".`);
+    if (/\bteam\b/i.test(rows[0].whole)) problems.push(`${GUIDE_REL}:${rows[0].line}: the AppLocker row says "team": the guide says "Manager".`);
   }
   return problems;
 }
@@ -2398,6 +2594,218 @@ function lint() {
     literal("a comment that names the sentence", "scripts/install/install-mac.sh", `# the stop says "${STOPS.mac.missing}"\n`, 0);
     literal("the Module itself", "scripts/install/setup-check.mjs", `const S = "${STOPS.windows.missing}";\n`, 0);
     for (const rel of files) failures.push(...gcmLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+  }
+  // The check before the sign-in (setup-check.mjs gcmState, gcm-state; spec #369 decision 1, #374): it mirrors the pinned tool's own
+  // check, rule for rule, with an injected program runner. A computer here is what each start answers (by name, or a full path),
+  // what `git --exec-path` and `git config --get-all credential.helper` answer, and which PATH folders hold an executable.
+  {
+    const startError = (outcome) => {
+      if (outcome === "exit") return Object.assign(new Error("Command failed: --version"), { status: 1 });
+      return Object.assign(new Error(`spawn ${outcome}`), { code: outcome, ...(outcome === "EBADARCH" ? { errno: -86 } : {}) });
+    };
+    // computer: { platform, byName: { name: outcome }, files: { full path: outcome }, execPath (string, or null when it fails),
+    // helpers (the lines, or null when git config fails), PATH (folders), executables (full paths) }. An outcome is "ok", "ENOENT",
+    // "EACCES", "EBADARCH" or "exit" (a non-zero --version). Every start is recorded, so a fixture can say what was never tried.
+    const runnerFor = (computer) => {
+      const started = [];
+      const platform = computer.platform ?? "darwin";
+      const sep = platform === "win32" ? ";" : ":";
+      return {
+        started,
+        options: {
+          platform,
+          env: { PATH: (computer.PATH ?? []).join(sep) },
+          start: (file) => {
+            started.push(file);
+            const outcome = /[\\/]/.test(file) ? (computer.files?.[file] ?? "ENOENT") : (computer.byName?.[file] ?? "ENOENT");
+            return outcome === "ok" ? { success: true } : { success: false, error: startError(outcome) };
+          },
+          git: (args) => {
+            if (args[0] === "--exec-path") return computer.execPath ? { success: true, stdout: `${computer.execPath}\n` } : { success: false, stdout: "" };
+            if (computer.helpers === null) return { success: false, stdout: "" };
+            const lines = computer.helpers ?? [];
+            return lines.length ? { success: true, stdout: `${lines.join("\n")}\n` } : { success: false, stdout: "" };
+          },
+          isExecutable: (file) => (computer.executables ?? []).includes(file),
+        },
+      };
+    };
+    const GCM = "git-credential-manager";
+    const MAC_DIR = "/usr/local/share/gcm-core";
+    const MAC_GCM = `${MAC_DIR}/${GCM}`;
+    const MAC_EXEC = "/Library/Developer/CommandLineTools/usr/libexec/git-core";
+    const WIN_EXEC = "C:\\Program Files\\Git\\mingw64\\libexec\\git-core";
+    const WIN_BIN_GCM = "C:\\Program Files\\Git\\mingw64\\bin\\git-credential-manager.exe";
+    const onPath = { byName: { [GCM]: "ok" }, PATH: ["/usr/bin", MAC_DIR], executables: [MAC_GCM], execPath: MAC_EXEC };
+    const SECRET = "!f() { echo password=fixture-not-a-secret; }; f";
+    const STATE_TESTS = [
+      // Lookup and order.
+      ["found on PATH, set up", { ...onPath, helpers: ["manager"] }, "ready"],
+      ["found on PATH, not set up: the first PATH folder that holds an executable of that name", { ...onPath, PATH: ["/usr/bin", "/opt/empty", MAC_DIR, "/opt/later"], executables: [MAC_GCM, `/opt/later/${GCM}`], helpers: [] }, `not-set-up !'${MAC_GCM}'`],
+      ["found on PATH, a folder ahead holds one that isn't executable", { ...onPath, PATH: ["/opt/plain", MAC_DIR], executables: [MAC_GCM], helpers: [] }, `not-set-up !'${MAC_GCM}'`],
+      ["only in the exec-path", { execPath: MAC_EXEC, files: { [`${MAC_EXEC}/${GCM}`]: "ok" }, helpers: [] }, `not-set-up !'${MAC_EXEC}/${GCM}'`],
+      ["only in the Windows bin folder", { platform: "win32", execPath: WIN_EXEC, files: { [WIN_BIN_GCM]: "ok" }, helpers: [] }, `not-set-up !'${WIN_BIN_GCM}'`],
+      ["only in the Windows bin folder, set up", { platform: "win32", execPath: WIN_EXEC, files: { [WIN_BIN_GCM]: "ok" }, helpers: ["manager"] }, "ready"],
+      ["only the -core name", { byName: { [`${GCM}-core`]: "ok" }, PATH: [MAC_DIR], executables: [`${MAC_GCM}-core`], execPath: MAC_EXEC, helpers: [] }, `not-set-up !'${MAC_GCM}-core'`],
+      ["the first name won't start and -core starts", { byName: { [GCM]: "EACCES", [`${GCM}-core`]: "ok" }, PATH: [MAC_DIR], executables: [`${MAC_GCM}-core`], execPath: MAC_EXEC, helpers: ["manager-core"] }, "ready"],
+      ["both names not found", { execPath: MAC_EXEC, helpers: ["manager"] }, "missing"],
+      ["both names not found, on Windows", { platform: "win32", execPath: WIN_EXEC, helpers: ["manager"] }, "missing"],
+      ["the first name missing and -core won't start", { byName: { [`${GCM}-core`]: "exit" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["a permission refusal", { byName: { [GCM]: "EACCES" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["a wrong-chip refusal", { byName: { [GCM]: "EBADARCH" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["a non-zero --version", { byName: { [GCM]: "exit" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["one in the exec-path that won't start", { files: { [`${MAC_EXEC}/${GCM}`]: "EACCES" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["git --exec-path failing: a PATH-only lookup", { files: { [`${MAC_EXEC}/${GCM}`]: "ok" }, execPath: null, helpers: ["manager"] }, "missing"],
+      // The helper values.
+      ["manager", { ...onPath, helpers: ["manager"] }, "ready"],
+      ["manager-core", { ...onPath, helpers: ["  manager-core  "] }, "ready"],
+      ["a Mac path", { ...onPath, helpers: [MAC_GCM] }, "ready"],
+      ["a quoted Windows path with .exe", { platform: "win32", execPath: WIN_EXEC, files: { [WIN_BIN_GCM]: "ok" }, helpers: ['"C:/Program Files/Git/mingw64/bin/git-credential-manager.exe"'] }, "ready"],
+      ["the !'<path>' form, after an empty entry", { ...onPath, helpers: ["", "!'/Users/someone/gcm launcher/git-credential-manager'"] }, "ready"],
+      ["osxkeychain", { ...onPath, helpers: ["osxkeychain"] }, `not-set-up !'${MAC_GCM}'`],
+      ["a name that only starts the same", { ...onPath, helpers: ["/opt/git-credential-manager-helper"] }, `not-set-up !'${MAC_GCM}'`],
+      ["an empty value", { ...onPath, helpers: [""] }, `not-set-up !'${MAC_GCM}'`],
+      ["none at all", { ...onPath, helpers: [] }, `not-set-up !'${MAC_GCM}'`],
+      ["git config failing", { ...onPath, helpers: null }, `not-set-up !'${MAC_GCM}'`],
+      ["a made-up inline secret helper", { ...onPath, helpers: [SECRET] }, `not-set-up !'${MAC_GCM}'`],
+    ];
+    for (const [what, computer, want] of STATE_TESTS) {
+      const { options } = runnerFor(computer);
+      let got;
+      try {
+        got = gcmState(options);
+      } catch (error) {
+        got = `threw ${error instanceof Error ? error.message : String(error)}`;
+      }
+      if (got !== want) failures.push(`self-test: gcmState (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    // -core is tried only when the first name fails, and git --exec-path failing means no exec-path file is ever started.
+    {
+      const { started, options } = runnerFor({ ...onPath, helpers: ["manager"] });
+      gcmState(options);
+      if (started.some((f) => f.includes("-core"))) failures.push(`self-test: gcmState tried the -core name though the first name started (${started.join(", ")})`);
+      const noExec = runnerFor({ files: { [`${MAC_EXEC}/${GCM}`]: "ok" }, execPath: null, helpers: [] });
+      gcmState(noExec.options);
+      if (noExec.started.some((f) => /[\\/]/.test(f))) failures.push(`self-test: gcmState started a file by path though git --exec-path failed (${noExec.started.join(", ")})`);
+    }
+    // The answer never holds a helper value it read: the secret helper's text is in no answer and no stop.
+    {
+      const { options } = runnerFor({ ...onPath, helpers: [SECRET] });
+      const answer = gcmStateAnswer(options);
+      const said = [answer.text, ...["windows", "mac"].flatMap((p) => ["missing", "not-set-up", "wont-start"].map((k) => gcmStop(p, k)))].join("\n");
+      if (said.includes("fixture-not-a-secret") || said.includes("echo password")) failures.push("self-test: a gcm-state answer or a Git Credential Manager stop holds the helper value it read");
+      if (answer.status !== 0) failures.push(`self-test: gcmStateAnswer on a found, unset program gave exit ${answer.status}`);
+    }
+    // Any error is no word and a non-zero exit: a runner that throws, and a program found by name that no PATH folder holds.
+    for (const [what, options] of [
+      ["a runner that throws", { ...runnerFor(onPath).options, start: () => { throw new Error("the runner broke"); } }],
+      ["a Git runner that throws", { ...runnerFor(onPath).options, git: () => { throw new Error("the runner broke"); } }],
+      ["found by name, but no PATH folder holds it", runnerFor({ ...onPath, PATH: ["/usr/bin"], helpers: [] }).options],
+    ]) {
+      const answer = gcmStateAnswer(options);
+      if (answer.status === 0 || answer.text !== "") failures.push(`self-test: gcmStateAnswer (${what}) gave exit ${answer.status} and ${JSON.stringify(answer.text)}, expected no word and a non-zero exit`);
+    }
+    // The reader every route uses: only exit 0 with a known word is acted on; anything else is "go on" (null).
+    const READ_TESTS = [
+      [0, "ready", { kind: "ready", helper: "" }],
+      [0, "missing\n", { kind: "missing", helper: "" }],
+      [0, "wont-start", { kind: "wont-start", helper: "" }],
+      [0, `not-set-up !'${MAC_GCM}'`, { kind: "not-set-up", helper: `!'${MAC_GCM}'` }],
+      [1, "ready", null],
+      [2, "", null],
+      [0, "", null],
+      [0, "maybe", null],
+      [0, "not-set-up", null],
+      [0, "not-set-up osxkeychain", null],
+      [0, "Usage: node setup-check.mjs", null],
+    ];
+    for (const [status, text, want] of READ_TESTS) {
+      const got = gcmReading(status, text);
+      if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: gcmReading(${status}, ${JSON.stringify(text)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    // The command on this computer answers with a known word and exit 0, or nothing and a non-zero exit: never anything else.
+    const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-state"], { encoding: "utf8" });
+    if (!(run.status === 0 && gcmReading(0, run.stdout)) && !(run.status !== 0 && run.stdout === "")) failures.push(`self-test: setup-check.mjs gcm-state gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    // gcm-helper: "!", the path in single quotes, each ' written as '\''; each matches the tool's helper pattern.
+    const TOOL_HELPER = /(?:^|[\\/])git-credential-manager(?:-core)?(?:\.exe)?(?:["']|\s|$)/i;
+    for (const [file, want] of [
+      ["/Users/someone/.mordecai-setup/gcm/git-credential-manager", "!'/Users/someone/.mordecai-setup/gcm/git-credential-manager'"],
+      ["/Users/some one/gcm launcher/git-credential-manager", "!'/Users/some one/gcm launcher/git-credential-manager'"],
+      ["/Users/o'brien/.mordecai-setup/gcm/git-credential-manager", "!'/Users/o'\\''brien/.mordecai-setup/gcm/git-credential-manager'"],
+    ]) {
+      const got = gcmHelper(file);
+      if (got !== want || !got.startsWith("!") || !TOOL_HELPER.test(got)) failures.push(`self-test: gcmHelper(${JSON.stringify(file)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      const cli = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-helper", file], { encoding: "utf8" });
+      if (cli.status !== 0 || cli.stdout !== `${want}\n`) failures.push(`self-test: setup-check.mjs gcm-helper (${JSON.stringify(file)}) gave exit ${cli.status} and ${JSON.stringify(cli.stdout)}`);
+    }
+    const none = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-helper"], { encoding: "utf8" });
+    if (none.status === 0) failures.push("self-test: setup-check.mjs gcm-helper with no path gave exit 0");
+    // The check's place: red on each route out of order, green on the real files.
+    const real = Object.fromEntries(Object.keys(GCM_ORDER).map((rel) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]));
+    const orderCase = (what, texts, count, order) => {
+      const got = gcmOrderProblems(texts, order);
+      if (got.length !== count) failures.push(`self-test: the Git Credential Manager check's place, ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+    };
+    const PS = "scripts/install/install-windows.ps1";
+    const MJS = "scripts/install/install-windows.mjs";
+    const MAC = "scripts/install/install-mac.sh";
+    const psFixture = (...steps) => ({ ...real, [PS]: steps.join("\r\n") });
+    const NODE_PS = "Write-Step 'Checking for Node.js'";
+    const CHECK_PS = "$gcmKind = Read-GcmState";
+    const TOOL_PS = "Write-Step \"Getting Microsoft's setup tool\"";
+    const SIGN_PS = "Write-Step 'Signing in to Microsoft 365'";
+    const FOLDER_PS = "$folder = & node $SetupCheck folder-stop $wordsFile $AppDir $Tools $HOME $env:SystemDrive";
+    orderCase("the real installers", real, 0);
+    orderCase("the PowerShell route in order", psFixture(NODE_PS, CHECK_PS, TOOL_PS, SIGN_PS), 0);
+    orderCase("the PowerShell route with no check", psFixture(NODE_PS, TOOL_PS, SIGN_PS), 1);
+    orderCase("the PowerShell route's check before the Node.js check", psFixture(CHECK_PS, NODE_PS, TOOL_PS, SIGN_PS), 1);
+    orderCase("the PowerShell route's check after the setup-tool step", psFixture(NODE_PS, TOOL_PS, CHECK_PS, SIGN_PS), 1);
+    orderCase("the PowerShell route's check after the sign-in", psFixture(NODE_PS, TOOL_PS, SIGN_PS, CHECK_PS), 2);
+    orderCase("a comment that names the check doesn't count", psFixture(NODE_PS, `# ${CHECK_PS}`, TOOL_PS, SIGN_PS), 1);
+    orderCase("the folder check before this check", psFixture(NODE_PS, FOLDER_PS, CHECK_PS, TOOL_PS, SIGN_PS), 0);
+    orderCase("the folder check after this check", psFixture(NODE_PS, CHECK_PS, FOLDER_PS, TOOL_PS, SIGN_PS), 1);
+    const later = { ...GCM_ORDER, [PS]: { ...GCM_ORDER[PS], after: [["the earlier-publish question (#347)", /\bearlier-publish\b/]] } };
+    orderCase("a neighbour that comes after this check, in order", psFixture(NODE_PS, CHECK_PS, "$x = Read-SetupCheck earlier-publish", TOOL_PS, SIGN_PS), 0, later);
+    orderCase("a neighbour that comes after this check, before it", psFixture(NODE_PS, "$x = Read-SetupCheck earlier-publish", CHECK_PS, TOOL_PS, SIGN_PS), 1, later);
+    orderCase("the route without PowerShell's check after the setup-tool step", { ...real, [MJS]: 'step("Getting Microsoft\'s setup tool");\nconst x = gcmStateAnswer();\nstep("Signing in to Microsoft 365");\n' }, 1);
+    orderCase("the Mac's second check after the setup-tool step", { ...real, [MAC]: 'step "Checking for Node.js"\ngcm_state\nstep "Getting Microsoft\'s setup tool"\ngcm_state\nstep "Signing in to Microsoft 365"\n' }, 1);
+    orderCase("the Mac's check before the Node.js check", { ...real, [MAC]: 'gcm_state\nstep "Checking for Node.js"\nstep "Getting Microsoft\'s setup tool"\nstep "Signing in to Microsoft 365"\n' }, 1);
+    // The PowerShell route's reader of gcm-state (Read-GcmState), run in Windows PowerShell with Read-SetupCheck standing in for the
+    // command: only exit 0 with a known word is acted on. (The route without PowerShell reads with gcmReading itself; the Mac's reader
+    // is proven by tests/installer/mac-selftest.mjs.)
+    if (process.platform === "win32") {
+      const psText = fs.readFileSync(path.join(APP, PS), "utf8");
+      const fn = psText.match(/^function Read-GcmState \{[\s\S]*?^\}/m)?.[0] ?? "function Read-GcmState { return 'broken' }";
+      const cases = [
+        ["ready", 0, "ready"],
+        ["wont-start", 0, "wont-start"],
+        ["missing", 0, "missing"],
+        ["not-set-up !'C:\\Program Files\\Git\\mingw64\\bin\\git-credential-manager.exe'", 0, "not-set-up"],
+        ["ready", 1, ""],
+        ["", 2, ""],
+        ["", 0, ""],
+        ["maybe", 0, ""],
+        ["not-set-up", 0, ""],
+        ["not-set-up manager", 0, ""],
+        ["READY", 0, ""],
+      ];
+      const script = [
+        "function Read-SetupCheck { $global:LASTEXITCODE = [int]$env:STUB_CODE; return [string]$env:STUB_ANSWER }",
+        fn,
+        "$k = Read-GcmState",
+        "[Console]::Out.Write('[' + $k + ']')",
+      ].join("\r\n");
+      const file = path.join(os.tmpdir(), `mordecai-gcm-reader-${process.pid}.ps1`);
+      fs.writeFileSync(file, script);
+      try {
+        for (const [answer, code, want] of cases) {
+          const r = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], { encoding: "utf8", env: { ...process.env, STUB_ANSWER: answer, STUB_CODE: String(code) } });
+          if (r.stdout !== `[${want}]`) failures.push(`self-test: install-windows.ps1's Read-GcmState read exit ${code} with ${JSON.stringify(answer)} as ${JSON.stringify(r.stdout)}, expected [${want}]`);
+        }
+      } finally {
+        fs.rmSync(file, { force: true });
+      }
+    }
   }
   // The relay the Windows installers run every setup tool call through: the program's error stream on this window as it comes
   // and whole in the file, its exit code ours; a program that can't start gives exit 1 and the file its error.
@@ -3583,6 +3991,62 @@ function lint() {
     expectProblems("a sentence advising to disable Smart App Control, wrapped over two lines", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " You can disable\nSmart App Control." })), 1);
     expectProblems("a sentence that says to leave Smart App Control as it is", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " Leave Smart App Control as it is." })), 0);
     failures.push(...guideSmartAppControlProblems(readGuide()));
+  }
+
+  // ---- The AppLocker start-places rule: the guide's IT paragraph names every place the installers start something from ----
+  {
+    const get = '@echo off\nset "COPY=%TEMP%\\mordecai-get-%RANDOM%.cmd"\ncopy /y "%~f0" "%COPY%"\nset "TOOLS=%LOCALAPPDATA%\\MordecaiSetup"\nset "DEST=%USERPROFILE%\\Mordecai"\nset "WORK=%TEMP%\\mordecai-%RANDOM%%RANDOM%"\n';
+    const win = 'set "PATH=%PATH%;%LOCALAPPDATA%\\Programs\\Git\\cmd"\nrem %PROGRAMDATA% in a comment names nothing\n';
+    const icons = 'const desktop = path.join(env.USERPROFILE || "", "Desktop");\nconst oneDrive = "%OneDrive%\\\\Desktop";\nconst programs = path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");\n';
+    const uninstall = '@echo off\ncd /d "%TEMP%"\nfor %%h in ("%USERPROFILE%" "%LOCALAPPDATA%" "%APPDATA%" "%TEMP%") do echo %%h\n';
+    const installers = (over = {}) => ({
+      "Get-Mordecai.cmd": get, "scripts/install/install-windows.cmd": win, "scripts/install/install-windows.mjs": icons, "Uninstall-Mordecai.cmd": uninstall, ...over,
+    });
+    const paragraph = (without = []) => {
+      const words = START_PLACES.filter((p) => p.kind === "start").flatMap((p) => p.guide).filter((w) => !without.includes(w));
+      return `**${APPLOCKER_HEAD}.** With AppLocker script rules enforced, a Manager's double-click stops.\n1. ${words.join("\n2. ")}`;
+    };
+    const row = `| ${APPLOCKER_ROW} | Your IT admin's. Give them the list under "${APPLOCKER_HEAD}" in The easy way. |`;
+    const guideOf = (over = {}) => readGuide(["# Guide", "", "## The easy way", "", over.paragraph ?? paragraph(), "", "## If something goes wrong", "", "| What you see | What to do |", "|---|---|", over.row ?? row, ""].join("\n"));
+    const problemsOf = ({ files = installers(), guide = guideOf(), places } = {}) => appLockerPlaceProblems({ files, guide, places });
+    const wordsOf = (id) => START_PLACES.find((p) => p.id === id).guide;
+    expectProblems("a guide with the paragraph and the row, and installers that use the table's places", problemsOf(), 0);
+    expectProblems("a guide with no paragraph under the heading", problemsOf({ guide: guideOf({ paragraph: "Nothing about AppLocker." }) }), 1);
+    expectProblems("an IT paragraph missing the temporary-folder pattern", problemsOf({ guide: guideOf({ paragraph: paragraph(wordsOf("temporary-copies")) }) }), 1);
+    expectProblems("an IT paragraph missing the setup folder", problemsOf({ guide: guideOf({ paragraph: paragraph(wordsOf("setup-folder")) }) }), 1);
+    expectProblems("an IT paragraph missing the Desktop icon places", problemsOf({ guide: guideOf({ paragraph: paragraph(wordsOf("desktop-icons")) }) }), 2);
+    expectProblems("an IT paragraph missing the Start menu icon place", problemsOf({ guide: guideOf({ paragraph: paragraph(wordsOf("start-menu-icons")) }) }), 1);
+    expectProblems("an IT paragraph missing the per-user Git folder", problemsOf({ guide: guideOf({ paragraph: paragraph(wordsOf("per-user-git")) }) }), 1);
+    expectProblems("an IT paragraph missing the app folder", problemsOf({ guide: guideOf({ paragraph: paragraph(wordsOf("app-folder")) }) }), 1);
+    expectProblems("an IT paragraph missing the downloaded getter", problemsOf({ guide: guideOf({ paragraph: paragraph(wordsOf("downloaded-getter")) }) }), 1);
+    expectProblems("an IT paragraph that wraps a place over two lines", problemsOf({ guide: guideOf({ paragraph: paragraph().replace("* Mordecai.cmd", "*\n   Mordecai.cmd") }) }), 0);
+    expectProblems("an IT paragraph that says team", problemsOf({ guide: guideOf({ paragraph: paragraph() + "\nYour team can allow them." }) }), 1);
+    expectProblems("the heading in two paragraphs", problemsOf({ guide: guideOf({ paragraph: paragraph() + "\n\n" + paragraph() }) }), 1);
+    expectProblems("a guide with no AppLocker row", problemsOf({ guide: guideOf({ row: "| Something else | Yours. |" }) }), 1);
+    expectProblems("a row that opens with other words", problemsOf({ guide: guideOf({ row: row.replace("The black window flashes", "The window flashes") }) }), 1);
+    expectProblems("a row that doesn't name the paragraph", problemsOf({ guide: guideOf({ row: row.replace(APPLOCKER_HEAD, "the IT list") }) }), 1);
+    expectProblems("a row that says team", problemsOf({ guide: guideOf({ row: row.replace("Your IT admin's.", "Your team's IT admin's.") }) }), 1);
+    const named = (problems, ...words) => problems.length === 1 && words.every((w) => problems[0].includes(w));
+    const fromProgramData = problemsOf({ files: installers({ "scripts/install/install-windows.cmd": win + 'call "%PROGRAMDATA%\\Mordecai\\run.cmd"\n' }) });
+    if (!named(fromProgramData, "scripts/install/install-windows.cmd:3", "%PROGRAMDATA%")) failures.push(`self-test: an installer starting a script from %PROGRAMDATA% must fail naming the file and the root (got ${JSON.stringify(fromProgramData)})`);
+    const newIcon = problemsOf({ files: installers({ "scripts/install/install-windows.mjs": icons + 'fs.writeFileSync(path.join(env.USERPROFILE, "Documents", "Update Mordecai.cmd"), text);\n' }) });
+    if (!named(newIcon, "scripts/install/install-windows.mjs:4", "env.USERPROFILE")) failures.push(`self-test: an installer writing an icon .cmd to a folder no entry covers must fail naming the file and the root (got ${JSON.stringify(newIcon)})`);
+    expectProblems("a new subfolder under a listed root", problemsOf({ files: installers({ "scripts/install/install-windows.cmd": win + 'set "X=%LOCALAPPDATA%\\Programs\\Other"\n' }) }), 1);
+    expectProblems("a PowerShell spelling of the temporary folder in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "Copy-Item $a (Join-Path $env:TEMP 'run.ps1')\n" }) }), 1);
+    expectProblems("a Node spelling of the user profile in a new place", problemsOf({ files: installers({ "scripts/install/x.mjs": "const r = path.join(os.homedir(), 'run');\n" }) }), 1);
+    expectProblems("the temporary folder's mordecai-update copy in PowerShell", problemsOf({ files: installers({ "scripts/install/x.ps1": "'set \"RUN=%TEMP%\\mordecai-update-%RANDOM%.cmd\"'\n" }) }), 0);
+    expectProblems("APPDATA used only for the listed Start menu folder", problemsOf({ files: installers({ "scripts/install/x.cmd": 'copy a "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Update Mordecai.cmd"\n' }) }), 0);
+    expectProblems("APPDATA used for a folder that isn't the Start menu's", problemsOf({ files: installers({ "scripts/install/x.cmd": 'copy a "%APPDATA%\\Mordecai\\Update Mordecai.cmd"\n' }) }), 1);
+    expectProblems("a root named only in a comment or a file the rule doesn't read", problemsOf({ files: installers({ "scripts/install/x.cmd": "rem %PROGRAMDATA%\\x\n", "scripts/install/y.sh": 'run "$HOME/x"\n' }) }), 0);
+    const dataOnly = [...START_PLACES, { id: "clone-folder", kind: "data", what: "a data folder no installer names", forms: [under("PROGRAMDATA", "MordecaiClone")] }];
+    expectProblems("a data-only entry no installer names", problemsOf({ places: dataOnly }), 0);
+    const startOnly = [...START_PLACES, { id: "old-place", kind: "start", what: "a place no installer uses", forms: [under("PROGRAMDATA", "Old")], guide: ["the old place"] }];
+    const stale = problemsOf({ places: startOnly, guide: guideOf({ paragraph: paragraph() + "\nthe old place" }) });
+    if (!named(stale, "old-place", "used by no installer")) failures.push(`self-test: a start-place entry no installer uses must fail naming it (got ${JSON.stringify(stale)})`);
+    expectProblems("the table holds each entry once", [...new Set(START_PLACES.map((p) => p.id))].length === START_PLACES.length ? [] : ["duplicate id"], 0);
+    // The real installers and the real guide.
+    const real = Object.fromEntries(files.filter((rel) => WINDOWS_INSTALLER_FILE.test(rel)).map((rel) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]));
+    failures.push(...appLockerPlaceProblems({ files: real, guide: readGuide() }));
   }
 
   // ---- Seventeenth rule: the downloads list, and the Node.js floor each Windows shell names once ----

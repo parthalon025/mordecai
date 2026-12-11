@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
-  gitHistory, invokeEntry, keepEvidence, lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
+  gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
   downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, npmTrustProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
@@ -251,6 +251,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...stopDialogProblems(ph.stopDialog, records),
           // Git reached no credential helper but the stand-in (Git's trace), in any run: a real one would sign in for real.
           ...credentialHelperProblems(sandbox),
+          // gcmLauncher: Git signed in through the stand-in launcher in that folder of the harness folder (Git's trace).
+          ...(ph.gcmLauncher ? launcherRanProblems(read(sandbox.gitTrace), `${sandbox.harness}/${ph.gcmLauncher}`) : []),
           // gcmWindows: how many times the stand-in Git Credential Manager opened its sign-in window in this run.
           ...(ph.gcmWindows !== undefined && windows !== ph.gcmWindows ? [`Git Credential Manager opened its sign-in window ${windows} time(s) in this run, not ${ph.gcmWindows}`] : []),
           // noPrivateText: the last message holds no address of the Git host, no id and no home folder.
