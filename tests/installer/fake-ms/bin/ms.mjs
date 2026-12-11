@@ -34,11 +34,14 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, deploy, play, share, link. A failure is printed the way the real tool prints
+//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
 //                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
 //                       init-gcm-start fail "app init --repo native" with the tool's Git Credential Manager sentence for not
 //                       found and for could not be started, whatever the computer holds.
+//                       data-source-late:<connector> fails the add for that connector as data-source does, but only after it changed
+//                       files: a half-written service file (its first half) and a second connection reference in the registration, so a
+//                       rollback is shown against real damage. The log entry records the file (halfWritten).
 //   Git Credential Manager: "app init --repo native" runs the pinned tool's own check before it writes anything
 //                       (gcm-check.mjs, a copy of the tool's rules that never imports the installers' code), and refuses as the
 //                       tool does: its sentence in red, a "Session ID" line, exit 1. The log records the refusal (gcm).
@@ -443,6 +446,19 @@ if (verb === "app add data-source") {
   if (!name) fail("--connector is required.");
   if (fails.has("data-source") || fails.has(`data-source:${name}`)) {
     fail(`The API '${api}' is blocked by your organization's data loss prevention (DLP) policy (fake, FAKE_MS_FAIL=data-source).`);
+  }
+  // data-source-late:<connector>: the call fails after it has changed files, so a rollback is shown against real damage.
+  if (fails.has(`data-source-late:${name}`)) {
+    config.connectionReferences ??= {};
+    config.connectionReferences[crypto.randomUUID()] = { dataSets: {}, dataSources: [name], displayName: `${name} (half written)`, id: `/providers/Microsoft.PowerApps/apis/${api}` };
+    writeConfig(config);
+    const file = serviceFileOf(name);
+    if (file) {
+      const lines = fs.readFileSync(file, "utf8").split("\n");
+      fs.writeFileSync(file, `${lines.slice(0, Math.ceil(lines.length / 2)).join("\n")}\n`);
+      extra.halfWritten = file;
+    }
+    fail(`The API '${api}' is blocked by your organization's data loss prevention (DLP) policy (fake, FAKE_MS_FAIL=data-source-late).`);
   }
   const entries = skipEntries();
   const refusal = refuseSkip(entries, name);

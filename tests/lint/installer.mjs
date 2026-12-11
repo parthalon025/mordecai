@@ -506,6 +506,41 @@ export function codeLines(rel, text) {
   return code;
 }
 
+// The twenty-first rule's second part (spec #317, ticket #334): an update connects a connector once more when the connector code still lacks an
+// action Mordecai calls. Each shell makes that call in one place, inside the test for an update that holds connectors (the update flag and
+// the held list read before the add loop), once, in no loop that could repeat it, and holds none of the sentences about it (the Module's
+// words, setup-check.mjs actionsAgain and actionsAgainFailed). Its call is also one the ninth rule reads against the contract snapshot.
+export const SECOND_CONNECTION = {
+  "scripts/install/install-windows.ps1": { open: /^\s*if \(\$Update -and \$held\.Count -gt 0\) \{\s*$/, call: /\bInvoke-Ms app add data-source\b/, braces: true },
+  "scripts/install/install-windows.mjs": { open: /^\s*if \(isUpdate && held\.length > 0\) \{\s*$/, call: /\bms\("app", "add", "data-source"/, braces: true },
+  "scripts/install/install-mac.sh": { open: /^\s*if \[ "\$UPDATE" = yes \] && \[ "\$\{#HELD\[@\]\}" -gt 0 \]; then\s*$/, call: /\bms_call app add data-source\b/, braces: false },
+};
+const SECOND_CONNECTION_WORDS = /in case your IT admin has allowed|so that part stays as it was/;
+const RETRY_LOOP = /\bwhile \(\$?true\)|\bfor \(;;\)|\buntil\b|\bwhile (:|true)\b|\bdo \{|\bgoto\b/;
+/** The problems of one shell's second connection (none for a file that makes none). */
+export function secondConnectionProblems(rel, text) {
+  const spec = SECOND_CONNECTION[rel];
+  if (!spec) return [];
+  const code = codeLines(rel, text);
+  const problems = code.filter(({ line }) => SECOND_CONNECTION_WORDS.test(line)).map(({ n }) => `${rel}:${n}: holds a sentence of the second connection; they are setup-check.mjs's words.`);
+  const opens = code.filter(({ line }) => spec.open.test(line));
+  if (opens.length !== 1) return [...problems, `${rel}: has ${opens.length} tests for an update that holds connectors; the second connection needs exactly one.`];
+  // The block: from the opener to its close (braces; for the Mac script, if to fi), by the code lines.
+  let depth = 0;
+  const inBlock = [];
+  for (const { line, n } of code.filter((l) => l.n >= opens[0].n)) {
+    inBlock.push({ line, n });
+    depth += spec.braces ? (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length : /^\s*if\b/.test(line) ? 1 : /^\s*fi\b/.test(line) ? -1 : 0;
+    if (depth <= 0) break;
+  }
+  const inside = inBlock.filter(({ line }) => spec.call.test(line));
+  const all = code.filter(({ line }) => spec.call.test(line));
+  if (inside.length !== 1) problems.push(`${rel}: the update-and-held test holds the connector call ${inside.length} times; it needs exactly one.`);
+  if (all.length !== 2) problems.push(`${rel}: calls the connector add ${all.length} times in code; it needs the loop's one and the second connection's one, so the second sits only inside the update-and-held test.`);
+  for (const { line, n } of inBlock.filter(({ line }) => RETRY_LOOP.test(line))) problems.push(`${rel}:${n}: a loop that could repeat the second connection (${line.trim()}); it is tried once per connector per run.`);
+  return problems;
+}
+
 // The eighteenth rule: the places Update Mordecai is are the Module's words, not the installers' (spec #280). A fixed "on your desktop or in
 // the Start menu" or "on your desktop" in an installer says an icon exists whether or not it was made, which is what the last step's
 // words (setup-check.mjs updatesWords) now decide from what each part made. Comments are exempt, and so is the Module itself. The rule
@@ -3128,6 +3163,34 @@ function lint() {
       ask("(actions-again-failed)", ["actions-again-failed", "office365"], 0, ["Setup couldn't connect office365 again, so that part stays as it was."]);
       const noConnector = run(["actions-again"]);
       if (noConnector.status !== 2) failures.push(`self-test: setup-check.mjs actions-again with no connector gave exit ${noConnector.status}, not 2 (usage)`);
+      // The shells' second connection (ticket #334), proven on made-up changes to each real shell, then on the shells themselves.
+      const REPEATS = {
+        "scripts/install/install-windows.ps1": { call: 'Invoke-Ms app add data-source --connector "shared_$again" --as action', test: "if ($Update -and $held.Count -gt 0) {", sentence: 'Write-Host "Setup connects x again, in case your IT admin has allowed the blocked action since."', loop: "  while ($true) { break }" },
+        "scripts/install/install-windows.mjs": { call: 'ms("app", "add", "data-source", "--connector", `shared_${again}`, "--as", "action")', test: "if (isUpdate && held.length > 0) {", sentence: 'console.log("Setup could not connect x again, so that part stays as it was.");', loop: "  for (;;) { break; }" },
+        "scripts/install/install-mac.sh": { call: 'ms_call app add data-source --connector "shared_$again" --as action', test: 'if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then', sentence: 'printf "in case your IT admin has allowed it\\n"', loop: "  until true; do break; done" },
+      };
+      for (const [rel, r] of Object.entries(REPEATS)) {
+        const real = fs.readFileSync(path.join(APP, rel), "utf8");
+        const eol = /\r\n/.test(real) ? "\r\n" : "\n";
+        const count = (text, needle) => text.split(needle).length - 1;
+        if (count(real, r.call) !== 1 || count(real, r.test) !== 1) {
+          failures.push(`self-test: ${rel} no longer holds the second connection's call and test as the lint fixtures expect (${count(real, r.call)} calls, ${count(real, r.test)} tests)`);
+          continue;
+        }
+        const cases = [
+          ["the shell as it is", real, 0],
+          ["one of the sentences added", `${real}${eol}${r.sentence}${eol}`, 1],
+          ["a second call inside the test", real.replace(r.call, `${r.call}${eol}      ${r.call}`), 2],
+          ["a call outside the test", `${real}${eol}${r.call}${eol}`, 1],
+          ["a loop that could repeat it", real.replace(r.test, `${r.test}${eol}${r.loop}`), 1],
+          ["a test that is not for held connectors", real.replace(r.test, r.test.replace(/held/i, "other")), 1],
+        ];
+        for (const [what, text, want] of cases) {
+          const got = secondConnectionProblems(rel, text).length;
+          if (got !== want) failures.push(`self-test: expected ${want} second connection problem(s) in ${rel} with ${what}, got ${got}: ${secondConnectionProblems(rel, text).join(" | ")}`);
+        }
+        failures.push(...secondConnectionProblems(rel, real));
+      }
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }

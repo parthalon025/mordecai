@@ -346,6 +346,12 @@ fi
 
 # ---- 5. Connectors ----
 
+# The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
+# of them once more when an action Mordecai calls is still left out of it (below).
+HELD=()
+for c in "${CONNECTORS[@]}" "$GESTALT_CONNECTOR"; do
+  ! grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null || HELD+=("$c")
+done
 MISSING=()
 for c in "${CONNECTORS[@]}"; do
   grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null || MISSING+=("$c")
@@ -379,6 +385,25 @@ For each one, the Terminal window asks which connection to use. Use the arrow ke
 fi
 # Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
 mkdir -p "$TOOLS" && printf '%s\n' "$WANT_GESTALT" > "$TOOLS/gestalt"
+# An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
+# in case IT has allowed it since (setup-check.mjs actions-connectors names the connectors, actions-again and actions-again-failed say the
+# words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never get
+# here (UPDATE is no: the policy has not changed). A failed call puts the registration and the connector code back as the run began (the
+# "Mordecai as downloaded" commit) and goes on. Exit 1 with nothing printed is nothing to say; exit 2 starts nothing.
+if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then
+  HOLES="$(node "$SETUP_CHECK" actions-connectors "$APP_DIR" "${HELD[@]}")"
+  if [ "$?" -eq 1 ]; then
+    while IFS= read -r again; do
+      [ -n "$again" ] || continue
+      step "Connecting $again again"
+      node "$SETUP_CHECK" actions-again "$again"
+      if ! ms_call app add data-source --connector "shared_$again" --as action; then
+        git checkout -q HEAD -- ms.config.json generated
+        node "$SETUP_CHECK" actions-again-failed "$again"
+      fi
+    done <<< "$HOLES"
+  fi
+fi
 
 # ---- 6. Build and publish ----
 

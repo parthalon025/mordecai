@@ -534,6 +534,9 @@ if (-not (Test-Path 'ms.config.json')) {
 # ---- 5. Connectors ----
 
 $config = if (Test-Path 'ms.config.json') { Get-Content 'ms.config.json' -Raw } else { '' }
+# The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
+# of them once more when an action Mordecai calls is still left out of it (below).
+$held = @(foreach ($c in ($Connectors + $GestaltConnector)) { if ($config -match ('"(shared_)?' + $c + '"')) { $c } })
 $toConnect = [Collections.Generic.List[string]]::new()
 foreach ($c in $Connectors) { if ($config -notmatch ('"(shared_)?' + $c + '"')) { $toConnect.Add($c) } }
 # Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
@@ -561,6 +564,27 @@ if ($toConnect.Count -gt 0) {
 # Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
 New-Item -ItemType Directory -Force -Path $Tools | Out-Null
 Write-Setting 'gestalt' $(if ($WantGestalt) { 'yes' } else { 'no' })
+# An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
+# in case IT has allowed it since (setup-check.mjs actions-connectors names the connectors, actions-again and actions-again-failed say
+# the words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never
+# get here ($Update is false: the policy has not changed). A failed call puts the registration and the connector code back as the run
+# began (the "Mordecai as downloaded" commit) and goes on.
+if ($Update -and $held.Count -gt 0) {
+  $holes = @(& node $SetupCheck actions-connectors $AppDir @held)
+  if ($LASTEXITCODE -eq 1) {
+    foreach ($again in $holes) {
+      $again = "$again".Trim()
+      if (-not $again -or $held -notcontains $again) { continue }
+      Write-Step "Connecting $again again"
+      Write-Host (& node $SetupCheck actions-again $again)
+      Invoke-Ms app add data-source --connector "shared_$again" --as action
+      if ($LASTEXITCODE -ne 0) {
+        & git checkout -q HEAD -- ms.config.json generated
+        Write-Host (& node $SetupCheck actions-again-failed $again)
+      }
+    }
+  }
+}
 
 # ---- 6. Build and publish ----
 
