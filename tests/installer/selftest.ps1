@@ -293,7 +293,7 @@ try {
       'echo Setup can download Node.js %PIN_VERSION% from nodejs.org into the setup folder and use it for Mordecai only. That',
       'echo needs no administrator and changes nothing else on this computer.', 'choice /c YN /n /m "Download it now? Press Y to download or N to cancel: "')) {
     Expect "install-windows.cmd still prints: $line" ($cmdText.Contains($line))
-    $words = ($line -replace '^echo ', '' -replace '^choice /c YN /n /m "|"$', '') -replace '%PIN_VERSION%', '24.24.0'
+    $words = ($line -replace '^echo ', '' -replace '^choice /c YN /n /m "|"$', '') -replace '%PIN_VERSION%', (Get-NodePin).Version
     Expect "Get-InstallPrompts holds the line install-windows.cmd prints: $words" (@($prompts | Where-Object { $_.Contains($words) }).Count -eq 1)
   }
   Expect 'Get-InstallPrompts: Node.js''s question ends with the admin note, then "Install it now?"' (@($prompts | Where-Object { $_ -match 'Mordecai needs Node\.js[\s\S]*another way\.\r\nInstall it now\?' }).Count -eq 1)

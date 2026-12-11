@@ -696,12 +696,24 @@ $script:InstallQuestion = 'Install it now? Press Y to install or N to cancel: '
 # install-windows.cmd asks whether to download it into the setup folder (the version comes from the downloads list).
 $script:AdminNote = "If Windows asks for an administrator's name and password and you don't have them, click No: setup then offers`r`nanother way."
 $script:DownloadQuestion = 'Download it now? Press Y to download or N to cancel: '
+# The Node.js floor and pinned version, read where the installers read them: NODE_FLOOR in install-windows.cmd and the win-x64 node
+# line of the downloads list (docs/adr/0021: one data file every shell reads). The harness's words and the self-test take both from
+# here, so a bump of either never leaves them testing a prompt the installer no longer prints.
+function Get-NodePin {
+  $cmd = Get-Content -Raw -LiteralPath (Join-Path $script:RepoRoot 'scripts\install\install-windows.cmd')
+  $line = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'scripts\install\downloads.txt') | Where-Object { $_ -match '^node \S+ win-x64 ' } | Select-Object -First 1
+  $pin = @{ Floor = [int]("0" + [regex]::Match($cmd, 'set "NODE_FLOOR=(\d+)"').Groups[1].Value); Version = "$(($line -split ' ')[1])" }
+  if (-not $pin.Floor -or -not $pin.Version) { throw "Get-NodePin: no NODE_FLOOR in install-windows.cmd, or no win-x64 node line in downloads.txt." }
+  return $pin
+}
+
 function Get-InstallPrompts {
+  $pin = Get-NodePin
   $install = @(
     @{ Step = 'Git'; Name = 'Git'; Note = '' },
-    @{ Step = 'Node.js'; Name = 'Node.js (version 24 or newer)'; Note = "$script:AdminNote`r`n" }
+    @{ Step = 'Node.js'; Name = "Node.js (version $($pin.Floor) or newer)"; Note = "$script:AdminNote`r`n" }
   ) | ForEach-Object { "`r`n==== Checking for $($_.Step)`r`n`r`nMordecai needs $($_.Name). Windows may ask for permission; click Yes.`r`n$($_.Note)$script:InstallQuestion" }
-  $download = "`r`nWindows couldn't install Node.js (winget ended with code 0x8A15010C).`r`nSetup can download Node.js 24.24.0 from nodejs.org into the setup folder and use it for Mordecai only. That`r`nneeds no administrator and changes nothing else on this computer.`r`n$script:DownloadQuestion"
+  $download = "`r`nWindows couldn't install Node.js (winget ended with code 0x8A15010C).`r`nSetup can download Node.js $($pin.Version) from nodejs.org into the setup folder and use it for Mordecai only. That`r`nneeds no administrator and changes nothing else on this computer.`r`n$script:DownloadQuestion"
   return @($install) + @($download)
 }
 

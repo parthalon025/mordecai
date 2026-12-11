@@ -188,7 +188,7 @@ import {
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
-import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures } from "./installer-network.mjs";
+import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 // The CI split of the Windows harness (the twenty-sixth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
 
@@ -684,7 +684,7 @@ export function routeChecksDiffer(texts) {
 // ---- The twentieth rule: winget's result (#321) ----
 
 // The two Windows shells that ask winget for Git and Node.js before Node.js exists (docs/adr/0016).
-export const WINGET_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
+export const WINGET_SHELLS = WINDOWS_SHELLS;
 // The start of each message the winget step can show, the same sentences on both routes. Later steps add theirs here: the 32-bit
 // stop before the Git step (#325). Node.js's winget failure is a cause line of the Node.js fallback now (NODE_FALLBACK_SENTENCES).
 export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Mordecai can't be set up on this computer"];
@@ -746,40 +746,25 @@ export function psMessages(text) {
     .flatMap((line) => [...line.matchAll(/"((?:[^"`]|`.|"")*)"/g)].map((m) => m[1].replace(/(`r|`n)+/g, " ").replace(/""/g, '"').replace(/\s+/g, " ").trim()));
 }
 
-/** The winget step's sentences differ between the two shells (`texts`: { cmd, ps }), compared as printed words with the re-run
- * phrase and the shown values each one placeholder; or a sentence is missing from a shell, or there twice. */
-export function wingetSentenceProblems(texts, anchors = WINGET_STEP_SENTENCES) {
-  const problems = [];
-  const found = { cmd: cmdMessages(texts.cmd), ps: psMessages(texts.ps) };
-  for (const anchor of anchors) {
-    const each = {};
-    for (const shell of ["cmd", "ps"]) {
-      const hits = found[shell].filter((m) => m.includes(anchor));
-      if (hits.length !== 1) problems.push(`${WINGET_SHELLS[shell]}: has ${hits.length} messages with "${anchor}"; it needs exactly one, the same sentence as ${WINGET_SHELLS[shell === "cmd" ? "ps" : "cmd"]}.`);
-      else each[shell] = hits[0];
-    }
-    if (each.cmd !== undefined && each.ps !== undefined && sentenceShape(each.cmd) !== sentenceShape(each.ps)) {
-      problems.push(`The message with "${anchor}" differs between the Windows routes, as printed words: ${JSON.stringify(sentenceShape(each.cmd))} (install-windows.cmd) against ${JSON.stringify(sentenceShape(each.ps))} (install-windows.ps1). A Manager on either route reads the same sentence.`);
-    }
-  }
-  return problems;
-}
+// The one sentence-parity rule (spec #320 decision 8): the winget step's sentences and the Node.js fallback's, in both Windows shells.
+export const WINDOWS_SENTENCES = [...WINGET_STEP_SENTENCES, ...NODE_FALLBACK_SENTENCES];
 
-/** The Node.js fallback's messages (NODE_FALLBACK_SENTENCES) in each fallback shell (`texts`: shell -> text, for the shells in
- * `shells`): each exactly once, and the same printed words in every shell, the re-run phrase and the shown values each one placeholder. */
-export function fallbackSentenceProblems(texts, shells = Object.keys(FALLBACK_SHELLS), anchors = NODE_FALLBACK_SENTENCES) {
+/** The messages that start with `anchors` in each Windows shell (`texts`: shell -> text, for the shells in `shells`): each exactly
+ * once, and the same printed words in every shell, the re-run phrase and the shown values each one placeholder. The one parity rule
+ * for the winget step's sentences and the Node.js fallback's (a Mac shell joins it as a third reader). */
+export function fallbackSentenceProblems(texts, shells = Object.keys(WINDOWS_SHELLS), anchors = WINDOWS_SENTENCES) {
   const problems = [];
   const read = { cmd: cmdMessages, ps: psMessages };
   for (const anchor of anchors) {
     const each = {};
     for (const shell of shells) {
       const hits = read[shell](texts[shell] ?? "").filter((m) => m.includes(anchor));
-      if (hits.length !== 1) problems.push(`${WINGET_SHELLS[shell]}: has ${hits.length} messages with "${anchor}"; the Node.js fallback says it exactly once.`);
+      if (hits.length !== 1) problems.push(`${WINDOWS_SHELLS[shell]}: has ${hits.length} messages with "${anchor}"; it needs exactly one, the same sentence as the other Windows route.`);
       else each[shell] = sentenceShape(hits[0]);
     }
     const shapes = [...new Set(Object.values(each))];
     if (Object.keys(each).length > 1 && shapes.length > 1) {
-      problems.push(`The message with "${anchor}" differs between the Windows routes, as printed words: ${Object.entries(each).map(([shell, shape]) => `${JSON.stringify(shape)} (${WINGET_SHELLS[shell]})`).join(" against ")}. A Manager on either route reads the same sentence.`);
+      problems.push(`The message with "${anchor}" differs between the Windows routes, as printed words: ${Object.entries(each).map(([shell, shape]) => `${JSON.stringify(shape)} (${WINDOWS_SHELLS[shell]})`).join(" against ")}. A Manager on either route reads the same sentence.`);
     }
   }
   return problems;
@@ -1373,8 +1358,8 @@ export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
 
 // The Windows shells that check for Node.js before it exists, and how each names the Node.js floor (one constant definition).
 export const NODE_FLOOR_SHELLS = {
-  "scripts/install/install-windows.cmd": /^\s*set\s+"?NODE_FLOOR=([^"]*)"?\s*$/i,
-  "scripts/install/install-windows.ps1": /^\s*\$NodeFloor\s*=\s*(.*?)\s*$/,
+  [WINDOWS_SHELLS.cmd]: /^\s*set\s+"?NODE_FLOOR=([^"]*)"?\s*$/i,
+  [WINDOWS_SHELLS.ps]: /^\s*\$NodeFloor\s*=\s*(.*?)\s*$/,
 };
 // The setup Module: its sentences name the floor too.
 const SETUP_MODULE = "scripts/install/setup-check.mjs";
@@ -3191,13 +3176,15 @@ function lint() {
     expectProblems("went-in lists that differ", wentInListProblems({ ...texts, ps: texts.ps.replace("0x8A150109, ", "") }), 1);
     expectProblems("went-in lists in another order", wentInListProblems({ ...texts, cmd: cmd.replace("0x8A15002B 0x8A150061", "0x8A150061 0x8A15002B") }), 1);
     expectProblems("a shell with no went-in list", wentInListProblems({ ...texts, cmd: cmd.replace(cmdList, "") }), 1);
-    expectProblems("the same winget-step sentences, the cmd one wrapped over two echo lines", wingetSentenceProblems(texts), 0);
-    expectProblems("a Git stop sentence differing by one character between the shells", wingetSentenceProblems({ ...texts, cmd: cmd.replace("ask your IT admin to install it", "ask your IT admin to install it.") }), 1);
-    expectProblems("a cmd sentence with an escape caret reads as printed", wingetSentenceProblems({ ...texts, cmd: cmd.replace("(an LTS version)", "^(an LTS version^)") }), 0);
-    expectProblems("a re-run phrase from a phrase variable reads as the phrase", wingetSentenceProblems({ ...texts, ps: texts.ps.replace("then double-click Install-Mordecai again.\" }\r\n  if", "then $(Get-RerunPhrase).\" }\r\n  if") }), 0);
-    expectProblems("a sentence missing from a shell", wingetSentenceProblems({ ...texts, ps: texts.ps.replace(gitPs, "") }), 1);
-    expectProblems("the 32-bit stop differing by one word between the shells", wingetSentenceProblems({ ...texts, cmd: cmd.replace("or a Mac.", "or a Mac computer.") }), 1);
-    expectProblems("the 32-bit stop with the floor written out as 24 in one shell, not built from it", wingetSentenceProblems({ ...texts, cmd: cmd.replace("Node.js %NODE_FLOOR%, which", "Node.js 24, which") }), 1);
+    // The winget step's sentences through the one parity rule (fallbackSentenceProblems), with only those anchors.
+    const wingetSentences = (t) => fallbackSentenceProblems(t, ["cmd", "ps"], WINGET_STEP_SENTENCES);
+    expectProblems("the same winget-step sentences, the cmd one wrapped over two echo lines", wingetSentences(texts), 0);
+    expectProblems("a Git stop sentence differing by one character between the shells", wingetSentences({ ...texts, cmd: cmd.replace("ask your IT admin to install it", "ask your IT admin to install it.") }), 1);
+    expectProblems("a cmd sentence with an escape caret reads as printed", wingetSentences({ ...texts, cmd: cmd.replace("(an LTS version)", "^(an LTS version^)") }), 0);
+    expectProblems("a re-run phrase from a phrase variable reads as the phrase", wingetSentences({ ...texts, ps: texts.ps.replace("then double-click Install-Mordecai again.\" }\r\n  if", "then $(Get-RerunPhrase).\" }\r\n  if") }), 0);
+    expectProblems("a sentence missing from a shell", wingetSentences({ ...texts, ps: texts.ps.replace(gitPs, "") }), 1);
+    expectProblems("the 32-bit stop differing by one word between the shells", wingetSentences({ ...texts, cmd: cmd.replace("or a Mac.", "or a Mac computer.") }), 1);
+    expectProblems("the 32-bit stop with the floor written out as 24 in one shell, not built from it", wingetSentences({ ...texts, cmd: cmd.replace("Node.js %NODE_FLOOR%, which", "Node.js 24, which") }), 1);
     // The 32-bit check before the Git step: today's installers have none (the PowerShell route's red, #325).
     expectProblems("the 32-bit check before the Git step in both shells, the chip read once", chipCheckProblems(texts), 0);
     expectProblems("install-windows.ps1 with no 32-bit check, as today", chipCheckProblems({ ...texts, ps: ps(fixedInstall, [], [gitStepPs]) }), 1);
@@ -3207,7 +3194,7 @@ function lint() {
     expectProblems("a check that reads the chip without PROCESSOR_ARCHITEW6432", chipCheckProblems({ ...texts, ps: ps(fixedInstall, [], [checkPs, gitStepPs]) }), 1);
     expectProblems("a shell with no Git step", chipCheckProblems({ ...texts, cmd: cmd.replace(`${gitStepCmd[0]}\r\n`, "") }), 1);
     const real = { cmd: readApp(WINGET_SHELLS.cmd), ps: readApp(WINGET_SHELLS.ps) };
-    failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...wingetSentenceProblems(real), ...chipCheckProblems(real));
+    failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...chipCheckProblems(real));
 
     // The Node.js fallback's sentences (#326, #327): once each in every fallback shell, and the same words in both. The fixtures
     // build the second shell's text from the cmd fixture's own messages; the last ones change one sentence in one real shell.
@@ -3235,6 +3222,7 @@ function lint() {
     const realFallback = Object.fromEntries(Object.entries(FALLBACK_SHELLS).map(([shell, rel]) => [shell, readApp(rel)]));
     fallbackCase("the real shells with one sentence changed in the PowerShell route", { ...realFallback, ps: realFallback.ps.replace("Setup uses it for Mordecai only.", "Setup runs it for Mordecai only.") }, both, 1);
     fallbackCase("the real shells with one stop's floor written out in the PowerShell route", { ...realFallback, ps: realFallback.ps.replace("install Node.js $NodeFloor or newer (an LTS version), then", "install Node.js 24 or newer (an LTS version), then") }, both, 1);
+    // The real shells: the winget step's sentences and the fallback's, through the one rule.
     failures.push(...fallbackSentenceProblems(realFallback));
   }
 
