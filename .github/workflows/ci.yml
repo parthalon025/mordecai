@@ -350,6 +350,70 @@ jobs:
           done
           exit $status
 
+      # The pin-time check of the downloads list's Git Credential Manager lines (docs/adr/0021, "Git Credential Manager on the Mac"),
+      # on a pull request that changes them: each pinned archive is compared with the digest GitHub's release record lists, downloaded
+      # from the publisher's release and its SHA-256 recomputed, unpacked into a scratch folder, and the program and every library are
+      # checked for a valid signature by the publisher's Developer ID Application certificate and team identifier. It runs nothing it
+      # unpacked and is not a harness scenario. On any other pull request it says the pins are unchanged.
+      - name: The pinned Git Credential Manager is the publisher's, signed (pull requests that change its pins)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        timeout-minutes: 10
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          list=scripts/install/downloads.txt
+          repo=git-ecosystem/git-credential-manager
+          authority='Developer ID Application: Microsoft Corporation (UBF8T346G9)'
+          team=UBF8T346G9
+          pins() { grep '^git-credential-manager ' || true; }
+          git fetch -q --no-tags --depth=1 origin "$BASE_SHA" || { echo "::error::Couldn't fetch the base commit to compare the pins."; exit 1; }
+          old=$( (git show "$BASE_SHA:$list" 2>/dev/null || true) | pins)
+          new=$(pins < "$list")
+          if [ "$old" = "$new" ]; then
+            echo "This pull request doesn't change the Git Credential Manager pins; nothing to check."
+            exit 0
+          fi
+          scratch="$RUNNER_TEMP/gcm-pin-check"
+          rm -rf "$scratch"
+          shopt -s nullglob
+          fail() { echo "::error::$1"; return 1; }
+          check_pin() {
+            local version=$1 chip=$2 hash=$3 file=$4 dir="$scratch/$2" digest got bin name info
+            mkdir -p "$dir/unpacked"
+            digest=$(gh api "repos/$repo/releases/tags/v$version" --jq ".assets[] | select(.name == \"$file\") | .digest") || return 1
+            echo "GitHub's listed digest:       $digest"
+            [ "$digest" = "sha256:$hash" ] || { fail "$file: GitHub's release lists ${digest:-no digest}; the downloads list has $hash."; return 1; }
+            /usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q --fail --silent --show-error \
+              --location --proto '=https' --proto-redir '=https' --max-redirs 1 --connect-timeout 30 \
+              -o "$dir/$file" "https://github.com/$repo/releases/download/v$version/$file" || { fail "$file: the download failed."; return 1; }
+            got=$(/usr/bin/shasum -a 256 "$dir/$file" | /usr/bin/awk '{print $1}')
+            echo "Recomputed from the download: sha256:$got"
+            [ "$got" = "$hash" ] || { fail "$file: the download's SHA-256 is $got; the downloads list has $hash."; return 1; }
+            /usr/bin/tar -xzf "$dir/$file" -C "$dir/unpacked" || { fail "$file: didn't unpack."; return 1; }
+            [ -f "$dir/unpacked/git-credential-manager" ] || { fail "$file: holds no git-credential-manager."; return 1; }
+            local status=0
+            for bin in "$dir/unpacked/git-credential-manager" "$dir/unpacked/"*.dylib; do
+              name=${bin##*/}
+              if ! /usr/bin/codesign --verify --strict "$bin"; then fail "$chip $name: codesign --verify --strict failed."; status=1; continue; fi
+              info=$(/usr/bin/codesign -dv "$bin" 2>&1)
+              printf '%s\n' "$info" | grep -Fxq "Authority=$authority" || { fail "$chip $name: not signed by $authority."; status=1; continue; }
+              printf '%s\n' "$info" | grep -Fxq "TeamIdentifier=$team" || { fail "$chip $name: team identifier isn't $team."; status=1; continue; }
+              echo "$chip $name: valid (codesign --verify --strict); Authority=$authority; TeamIdentifier=$team"
+            done
+            return $status
+          }
+          status=0
+          while read -r program version chip hash file; do
+            [ -n "$program" ] || continue
+            echo "::group::$program $version $chip $file"
+            check_pin "$version" "$chip" "$hash" "$file" || status=1
+            echo "::endgroup::"
+          done <<< "$new"
+          [ "$status" = 0 ] && echo "Every pinned Git Credential Manager archive matches GitHub's digest and its recomputed hash, and carries the publisher's signature."
+          exit $status
+
       - name: Upload the logs
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v7

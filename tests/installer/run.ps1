@@ -286,6 +286,8 @@ try {
     # MsCalls: regexes for calls this run must have made (the arguments, joined by spaces), such as an environment ID.
     $seen = @($seen) + @($ph.MsCalls | Where-Object { $_ } | Where-Object { $re = $_; -not @($calls | Where-Object { ($_.argv -join ' ') -match $re }).Count } |
       ForEach-Object { "ms was never asked: $_ (it was asked: $(($calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" })
+    # MsCallCounts: the exact number of calls of each kind (a second update publishes twice: '^app deploy$' = 1).
+    $seen = @($seen) + @(Test-MsCallCounts $calls $ph.MsCallCounts)
     # LastSaw / LastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show, apart from
     # what the setup tool itself printed in the black window above it.
     $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +
