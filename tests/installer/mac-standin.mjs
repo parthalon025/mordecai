@@ -8,7 +8,11 @@
 //   launchctl   records what it was asked to register, registers and removes nothing; a "print" of the weekly check's job
 //               answers "not loaded", as a Mac with no such job does
 //   curl        answers the one address a phase names (routes in rules.json) from a file of the working tree, or as that route's mode says
-//               (CURL_MODES: unreachable, a 200 block page, a partial download), and refuses every other address: nothing here reaches the network
+//               (CURL_MODES: unreachable, a 200 block page, a partial download), and refuses every other address: nothing here reaches the network.
+//               Network proxy-only (rules.json curlMode, CURL_NETWORKS, #383): a network that only works through the Mac's proxy, so a
+//               routed call fails the way curl does when it can't connect (exit 7, curl's "Failed to connect" line) unless it carries -x
+//               equal to the settings fixture's proxy (rules.json curlProxy), or https_proxy equal to it. Each call records the -x it
+//               carried (proxy) and its https_proxy, each without a user name or password (#381)
 //   xcode-select  records each call (xcode-select.jsonl); `--install` answers as the phase's xcodeSelect mode says (rules.json), and
 //               nothing is ever installed (spec #361)
 //   uname, sysctl  answer the chip reads (`uname -m`, `sysctl -n hw.optional.arm64`) as the phase's chip says (arm64, x64, unknown)
@@ -129,17 +133,42 @@ export const BLOCK_PAGE = "<html><head><title>Access blocked</title></head><body
 export const PARTIAL_BYTES = 200;
 
 /**
- * The curl stand-in's answer to one call: { url, out, serve: file | null, mode: one of CURL_MODES | "unknown" | null }. Only a request a
- * route names is answered; mode null is an address no route names, which stays a problem.
+ * The curl stand-in's answer to one call: { url, out, proxy, serve: file | null, mode: one of CURL_MODES | "unknown" | null }. Only a
+ * request a route names is answered; mode null is an address no route names, which stays a problem. The address after -x or --proxy
+ * (proxy) is the proxy's, not the request's.
  */
 export function routeCurl(args, routes) {
-  const url = args.find((a) => /^https?:\/\//.test(a)) ?? "";
+  const at = args.findIndex((a) => a === "-x" || a === "--proxy");
+  const proxy = at >= 0 ? (args[at + 1] ?? "") : (args.find((a) => a.startsWith("--proxy="))?.slice("--proxy=".length) ?? "");
+  const url = args.find((a, i) => /^https?:\/\//.test(a) && !(at >= 0 && i === at + 1)) ?? "";
   const out = args.includes("-o") ? args[args.indexOf("-o") + 1] : null;
-  if (!Object.prototype.hasOwnProperty.call(routes, url)) return { url, out, serve: null, mode: null };
+  if (!Object.prototype.hasOwnProperty.call(routes, url)) return { url, out, proxy, serve: null, mode: null };
   const route = routes[url];
-  if (typeof route === "string") return { url, out, serve: route, mode: "serve" };
+  if (typeof route === "string") return { url, out, proxy, serve: route, mode: "serve" };
   const mode = CURL_MODES.includes(route?.mode) ? route.mode : "unknown";
-  return { url, out, serve: route?.file ?? null, mode };
+  return { url, out, proxy, serve: route?.file ?? null, mode };
+}
+
+/** A proxy address with any user name and password written <credentials> (#381): no harness log ever holds one. */
+export const withoutCredentials = (value) => String(value ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@");
+
+/** A curl call's arguments as the stand-in records them: the address after -x or --proxy, or in --proxy=, without credentials. */
+export const curlArgsLogged = (args) =>
+  args.map((a, i) => (args[i - 1] === "-x" || args[i - 1] === "--proxy" ? withoutCredentials(a) : a.startsWith("--proxy=") ? `--proxy=${withoutCredentials(a.slice(8))}` : a));
+
+/** The networks the curl stand-in stands for (rules.json curlMode, #383): open (the default) lets every call through; proxy-only only a call through the proxy. */
+export const CURL_NETWORKS = ["open", "proxy-only"];
+/** curl's own line when it can't connect, as the stand-in prints it for a proxy-only call that went direct (exit 7). */
+export const CURL_CONNECT_LINE = "curl: (7) Failed to connect to raw.githubusercontent.com port 443 after 0 ms: Couldn't connect to server";
+
+/**
+ * Whether a curl call gets through on network `network` (CURL_NETWORKS): proxy-only lets a call through only when it carries -x equal
+ * to `want` (the settings fixture's proxy), or `httpsProxy` (the call's https_proxy) equal to it; never with no proxy to compare. An
+ * open network lets every call through.
+ */
+export function curlGetsThrough(network, { proxy = "", httpsProxy = "", want = "" } = {}) {
+  if (network !== "proxy-only") return true;
+  return Boolean(want) && (proxy === want || httpsProxy === want);
 }
 
 // ---- xcode-select: Apple's request to install the command line tools (spec #361) ----
@@ -238,12 +267,19 @@ function main() {
       break;
     }
     case "curl": {
-      const { url, out, serve, mode } = routeCurl(args, rules.curl ?? {});
-      append("curl.jsonl", { argv: args, url, served: mode === "serve", mode });
+      const { url, out, proxy, serve, mode } = routeCurl(args, rules.curl ?? {});
+      const httpsProxy = process.env.https_proxy ?? "";
+      const through = curlGetsThrough(rules.curlMode, { proxy, httpsProxy, want: rules.curlProxy ?? "" });
+      append("curl.jsonl", { argv: curlArgsLogged(args), url, proxy: withoutCredentials(proxy), httpsProxy: withoutCredentials(httpsProxy), served: mode === "serve" && through, mode });
       if (mode === null) {
         append("problems.jsonl", { kind: "curl", text: `curl asked for ${url || args.join(" ")}, which nothing here serves (the run must not reach the network)` });
         process.stderr.write(`curl: (22) The requested URL returned error: 404 (stand-in refused ${url})\n`);
         process.exit(22);
+      }
+      // A network that only works through the Mac's proxy (#383): a routed call that went direct fails as curl does when it can't connect.
+      if (!through) {
+        process.stderr.write(`${CURL_CONNECT_LINE}\n`);
+        process.exit(7);
       }
       // A modeled answer (#315) is a Manager's network misbehaving, not the harness's problem: recorded above, never in problems.jsonl.
       const send = (body) => (out ? fs.writeFileSync(out, body) : process.stdout.write(body));

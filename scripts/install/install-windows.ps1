@@ -225,7 +225,7 @@ $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
 # What retry-env printed ($Retry), for the rest of this run: each NAME=value line sets that variable in this process, and every
-# other line is shown on the black window. The one reader of retry-env's output (Invoke-Ms and Invoke-Npm call it). Not named
+# other line is shown on the black window. The one reader of retry-env's output (Invoke-Ms, Invoke-Npm and Use-UploadProxy call it). Not named
 # for a retry: to the installer lint, a PowerShell function whose name holds retry is a curl retry.
 function Set-RunVariables([string]$Retry) {
   foreach ($line in ($Retry -split "`r?`n")) {
@@ -531,8 +531,8 @@ function Invoke-Upload([string]$Remote) {
 }
 
 # What setup-check.mjs prints for what Git said in git-error.txt, given its command and words: git-retry and the kinds of retry
-# already made (whether to upload once more), or upload-stop and the account (the stop's words). Through files, so the text keeps
-# every character (PowerShell 5.1 pipes text to a program in ASCII).
+# already made (whether to upload once more), retry-env git (the network retry), or upload-stop and the account (the stop's words).
+# Through files, so the text keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
 function Read-GitSaid([string[]]$Words) {
   $outFile = [IO.Path]::GetTempFileName()
   $quoted = @($Words | Where-Object { $_ } | ForEach-Object { '"' + ($_ -replace '"', '') + '"' }) -join ' '
@@ -542,6 +542,18 @@ function Read-GitSaid([string[]]$Words) {
   Remove-Item Env:MORDECAI_GIT_SAID -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
   return $said
+}
+
+# The upload's network step (#377, #382), asked after a failed push until it applied once: when Git couldn't connect or a proxy refused, retry-env git
+# says whether the upload can go a different way (the proxy this computer is set to use, the addresses it leaves out, with the trust
+# option) and prints what to set for the rest of this run and the lines to show (Set-RunVariables). $true when it did, so the loop
+# uploads once more; $false when nothing applies (any other cause, or nothing left to change). Not named for a retry: to the installer
+# lint, a PowerShell function whose name holds retry is a curl retry.
+function Use-UploadProxy {
+  $answer = Read-GitSaid @('retry-env', 'git')
+  if (-not $answer) { return $false }
+  Set-RunVariables $answer
+  return $true
 }
 
 function Get-NodeMajor {
@@ -1075,12 +1087,18 @@ if (-not $remote) { Stop-Setup "Microsoft didn't link a place to keep this app's
 $uploadWords = @(& node $SetupCheck upload-words $(if ($Update) { 'update' } else { 'first' }) 'the black window' "$Account")
 Write-Host ($uploadWords -join ' ')
 if (-not $Update) { Show-Info ($uploadWords -join "`r`n`r`n") }
-# One more upload when what Git said calls for it (setup-check.mjs git-retry, given the kinds already made: each once a run, never
-# after the sign-in window was closed). It prints the kind, the seconds to wait first and the line to show.
+# One more upload when what Git said calls for it: first the network step (Use-UploadProxy: Git couldn't connect or a proxy refused,
+# and the computer's proxy is a way the push didn't go; once it applied, never again), else setup-check.mjs git-retry, given the kinds
+# already made (each once a run, never after the sign-in window was closed), which prints the kind, the seconds to wait first and the line to show.
 $retried = @()
+$throughProxy = $false
 while ($true) {
   Invoke-Upload $remote
   if ($LASTEXITCODE -eq 0) { break }
+  if (-not $throughProxy -and (Use-UploadProxy)) {
+    $throughProxy = $true
+    continue
+  }
   $retry = Read-GitSaid (@('git-retry') + $retried)
   if ($retry) {
     $kind, $wait, $says = $retry -split ' ', 3

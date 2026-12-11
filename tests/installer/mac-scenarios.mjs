@@ -44,6 +44,8 @@
 //               stale-own-node: the setup folder holds a Node.js that reports v22. own-gcm-broken | own-gcm-outdated: the setup folder holds
 //               setup's own Git Credential Manager (gcm/git-credential-manager, and the gcm-version mark) that won't start (no execute
 //               permission), or that reports another version than the downloads list pins
+//               old-module: the app folder's setup Module is an older one that knows retry-env (#379) but has no "curl-stop", as an
+//               app folder from before #383 holds; were the Update icon to ask it anyway, its answer would show "OLD MODULE ANSWERED"
 //   check       fresh | update | update-connect | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
 //               update-connect is an update that may connect a connector once more (testInstall's addsAllowed);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
@@ -97,14 +99,27 @@
 //               (the environment is built); a phase whose env names a proxy variable, NODE_USE_ENV_PROXY or the lever, or whose fixture
 //               or proxy names anything but 127.0.0.1, is refused (mac-harness.mjs proxyPhase, envProxyProblems)
 //   runProxy    fixture: the run's own HTTPS_PROXY, HTTP_PROXY, https_proxy and http_proxy are the fixture's proxy (needs manual);
-//               own (#381): they are 127.0.0.1 at the stand-in Git host's port whatever the fixture; credential: the same behind a made-up
-//               user name and password
+//               own (#381): they are 127.0.0.1 at the stand-in Git host's port whatever the fixture (its inspecting proxy, #382);
+//               credential: the same behind a made-up user name and password; held (#382): 127.0.0.1 port 1, where nothing
+//               listens (Git fails at once with "Failed to connect")
 //   msProxied   { <regex>: "direct"/"proxy" for each ms call of that kind, in order }, matched as msCallCounts (#381; proxy as npmProxied)
 //   notLogged   text no harness log of the run holds, in any letter case: the stand-ins' logs, Git's trace, the run's log (#381)
+//   gitProxy    held (#382): Git's own http.proxy is 127.0.0.1 port 1 for this run only (GIT_CONFIG_COUNT), a setting setup never reads
+//   proxyAnswer refuse | sign-in (#382): how the stand-in Git host's inspecting proxy answers each CONNECT (403, or 407 asking for a
+//               sign-in); without it, it refuses
+//   pushProxied how each git push of the run went, in order, from Git's event trace (GIT_TRACE2_EVENT with the proxy variables,
+//               fake-git.mjs pushRoute): "direct" (no HTTPS_PROXY), "held", "stand-in" (the stand-in Git host's) or "stand-in+loopback" (loopback in NO_PROXY)
+//   connects    how many CONNECT requests the stand-in Git host's inspecting proxy answered in this run
+//   connectTo   the host:port every CONNECT request of this run asked for
 //   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (proxy: every spelling of HTTPS_PROXY and
 //               HTTP_PROXY the fixture's proxy, NO_PROXY and no_proxy holding loopback, NODE_USE_ENV_PROXY=1)
 //   proxyStays  true: every npm and ms call from the first one through the proxy on goes through it too
 //   noCanary    true: no file named CANARY exists anywhere in the sandbox after the run
+//   curlMode    open (default) | proxy-only: the network the curl stand-in stands for (mac-standin.mjs CURL_NETWORKS). proxy-only:
+//               every routed call fails as curl does when it can't connect (exit 7, "Failed to connect") unless it carries -x equal to the
+//               settings fixture's proxy, or https_proxy equal to it (#383). The line entry's per-address answer is another key, `curl`
+//   curlProxied "direct"/"proxy" for each of the Update icon's curl calls, in order (proxy: -x and https_proxy the fixture's proxy;
+//               mac-harness.mjs curlProxiedProblems); the icon's one address is fetched that many times. Needs entry update-icon
 //   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
 //               `git init -b`; no-tools, licence, licence-admin and licence-home = Apple's Git that won't run (`git --version` fails with
 //               Apple's no-developer-tools note, or its Xcode licence text, one of them with a line that holds the sandbox's home
@@ -183,14 +198,14 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated", "old-module"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
-  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged",
+  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
 ];
 /** The keys of a phase that this runner does not know. */
@@ -1335,11 +1350,131 @@ export const PROXY_SCENARIOS = {
     ],
   },
 };
+
+// ---- The Mac Update icon on a network that needs a proxy (#383) ----
+// The curl stand-in in proxy-only fails the icon's fetch of the getter as curl does when it can't connect, unless the fetch goes through
+// the settings fixture's proxy (127.0.0.1 at the stand-in Git host's port). After a failed fetch the icon asks the app folder's setup Module
+// (retry-env curl <code> update-icon), applies its answer with read, case and export, fetches once more with -x, and runs the getter, which
+// hands the variables on to the installer, npm, the setup tool and Git. Otherwise the Module's stop for the fetch, or today's words.
+const ICON_TODAY = "Couldn't download the Mordecai updater. Check your internet connection and try again.";
+const ICON_RETRY_LINE = wordsPattern("The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.");
+const ICON_PROXY_TEXT =
+  "Couldn't download the Mordecai updater. This Mac is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.";
+const ICON_SCRIPT_TEXT =
+  "Couldn't download the Mordecai updater. This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.";
+// A line of the Terminal exactly as the icon printed it (the pseudo-terminal ends each line with CR LF).
+const iconLine = (text) => `(^|\\n)${escapeWords(text)}\\r?\\n`;
+// The icon stopped after its fetch: no dialog, no publish; it printed its message and closed (mac-harness.mjs stopSymptom's words).
+const ICON_STOPPED = "the installer ended without finishing";
+// curl's own line when it can't connect (mac-standin.mjs CURL_CONNECT_LINE), shown in the Terminal above the stop.
+const CURL_FAILED_LINE = "curl: \\(7\\) Failed to connect";
+const iconStops = (more) => ({ entry: "update-icon", curlMode: "proxy-only", expectStop: ICON_STOPPED, noMsCalls: EVERY_MS_VERB, globalUnchanged: true, ...more });
+// Before #383 update-icon-proxy was red: the icon's one fetch failed and it showed today's words, and no update ran; update-icon-proxy-script
+// showed today's words in place of the script paragraph. update-icon-proxy-none and update-icon-old-folder held today's path.
+export const ICON_PROXY_SCENARIOS = {
+  "update-icon-proxy": {
+    description: "fresh with the fake build, then the Update Mordecai icon on a network that only works through the proxy this Mac is set to use (curl proxy-only, a manual proxy in its settings): the icon's fetch fails, it shows the Mac Update icon retry line, fetches once more with -x through that proxy, and the update runs with every npm and ms call through it (both letter cases, loopback left out, NODE_USE_ENV_PROXY=1); one publish, the registered app kept, nothing outside the run changed.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "update-icon", proxySettings: "manual", curlMode: "proxy-only", curlProxied: ["direct", "proxy"],
+        sawInWindow: [`${CURL_FAILED_LINE}[\\s\\S]*${ICON_RETRY_LINE}`, ICON_CLOSES], saw: UPDATE_WORDS,
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, wordsPattern(ICON_TODAY)],
+        proxyStays: true, globalUnchanged: true,
+        keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"], noMsCalls: ["app init", "app add data-source"], msCallCounts: { "^app deploy$": 1 },
+        check: "update",
+      },
+    ],
+  },
+  "update-icon-proxy-script": {
+    description: "fresh, then the Update Mordecai icon where this Mac finds its proxy through a proxy script (curl proxy-only): one fetch, no retry line, and the script paragraph after today's first sentence; no update runs.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      iconStops({ proxySettings: "script", curlProxied: ["direct"], sawInWindow: [iconLine(ICON_SCRIPT_TEXT)], notSaw: [ICON_RETRY_LINE, wordsPattern(ICON_TODAY)] }),
+    ],
+  },
+  "update-icon-proxy-none": {
+    description: "fresh, then the Update Mordecai icon with no proxy setting at all (curl proxy-only): one fetch, no retry, today's message byte for byte; no update runs. It holds today's path.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      iconStops({ curlProxied: ["direct"], sawInWindow: [iconLine(ICON_TODAY)], notSaw: [ICON_RETRY_LINE, wordsPattern(ICON_PROXY_TEXT), wordsPattern(ICON_SCRIPT_TEXT)] }),
+    ],
+  },
+  "update-icon-old-folder": {
+    description: "fresh, then the Update Mordecai icon over an app folder whose setup Module predates the icon's calls (old-module, no curl-stop), on a network that only works through this Mac's proxy: the icon asks it nothing, one fetch, today's message byte for byte. It holds today's path.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      iconStops({ before: "old-module", proxySettings: "manual", curlProxied: ["direct"], sawInWindow: [iconLine(ICON_TODAY)], notSaw: [ICON_RETRY_LINE, "OLD MODULE ANSWERED", wordsPattern(ICON_PROXY_TEXT)] }),
+    ],
+  },
+};
+Object.assign(PROXY_SCENARIOS, ICON_PROXY_SCENARIOS);
 Object.assign(SCENARIOS, PROXY_SCENARIOS);
+
+// ---- A network that needs a proxy: setup's upload on the Mac (#377, #382) ----
+// The Windows harness's proxy-upload scenarios (scenarios.ps1, $ProxyUpload), on the Mac. The stand-in setup tool links the copy to an
+// https:// address on a .invalid host (FAKE_MS_FAIL=init-remote-proxy), so the push goes to the run's proxy and nowhere else: port 1 on
+// loopback (runProxy held: "Failed to connect", at once), or the stand-in Git host's inspecting proxy (runProxy own, and the manual
+// fixture names it), which refuses (403) or asks for a sign-in (407) and logs each CONNECT (proxyAnswer). Setup asks the network retry first (retry-env git),
+// tries once more through the Mac's proxy, and stops with the upload's proxy sentence. pushProxied reads each push's proxy variables
+// from Git's event trace. proxy-upload-none holds today's path: Git's own proxy setting (gitProxy held), which setup never reads.
+const UPLOAD_PROXY_TEXT =
+  "Couldn't upload your copy to Microsoft. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Git's upload to Microsoft. Show them the line below.";
+const UPLOAD_TODAY_TEXT =
+  "Couldn't upload your copy to Microsoft. This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft.";
+// Git's line for a proxy that refused the tunnel, in today's curl words or an older curl's.
+const proxySaid = (code) => `Git said: fatal: unable to access '<address>': (CONNECT tunnel failed, response ${code}|Received HTTP code ${code} from proxy after CONNECT)`;
+const PUSH_FAILED_HELD = "Failed to connect to 127\\.0\\.0\\.1 port 1\\b";
+const uploadThroughProxy = (answer, code) => ({
+  entry: "package", proxySettings: "manual", proxyAnswer: answer, runProxy: "held", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_PROXY_TEXT),
+  sawInWindow: [`${PUSH_FAILED_HELD}[\\s\\S]*${PROXY_RETRIED}`], lastSaw: [proxySaid(code), ...UPLOAD_STOP_WORDS], lastNotSaw: ["127\\.0\\.0\\.1", "fake-ms\\.invalid"],
+  noPrivateText: true, pushProxied: ["held", "stand-in+loopback"], connects: 1, connectTo: "git.fake-ms.invalid:443", noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
+});
+
+export const PROXY_UPLOAD_SCENARIOS = {
+  "proxy-upload-sign-in": {
+    description: "The run's own HTTPS_PROXY is port 1 on loopback and the Mac is set to use the stand-in proxy, which asks for a sign-in (407): the first push fails with \"Failed to connect\", setup says it tries once more through the Mac's proxy, the second push goes through it with loopback left out (one CONNECT to the .invalid host), and the stop is the upload's proxy sentence with \"Git said:\" and no address. Nothing is published.",
+    expect: "green",
+    phases: [uploadThroughProxy("sign-in", "407")],
+  },
+  "proxy-upload-refuse": {
+    description: "As proxy-upload-sign-in, where the stand-in proxy refuses (403): one retry through the Mac's proxy, then the upload's proxy sentence.",
+    expect: "green",
+    phases: [uploadThroughProxy("refuse", "403")],
+  },
+  "proxy-upload-direct": {
+    description: "The run's own HTTPS_PROXY is the stand-in proxy, which asks for a sign-in (407), and the Mac is set to use the same one: one push, no retry, and the upload's proxy sentence (before #382 it said the cause was unknown).",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", proxyAnswer: "sign-in", runProxy: "own", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_PROXY_TEXT),
+        notSaw: [PROXY_RETRY_LINE], lastSaw: [proxySaid("407"), ...UPLOAD_STOP_WORDS], lastNotSaw: ["127\\.0\\.0\\.1"], noPrivateText: true,
+        pushProxied: ["stand-in"], connects: 1, connectTo: "git.fake-ms.invalid:443", noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-upload-none": {
+    description: "No proxy setting (the default fixture) and no proxy variable; Git's own proxy setting is port 1 on loopback, so the push can't connect: one push, no retry, today's unreachable words byte for byte. It holds today's path.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", gitProxy: "held", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_TODAY_TEXT),
+        notSaw: [PROXY_RETRY_LINE, wordsPattern("This computer is set to use a proxy")], lastSaw: ["Git said: fatal: unable to access '<address>': Failed to connect to <address> port", ...UPLOAD_STOP_WORDS],
+        noPrivateText: true, pushProxied: ["direct"], connects: 0, noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, PROXY_UPLOAD_SCENARIOS);
 
 // ---- Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate stops change no other ----
 // The Windows harness's fault-signin and fault-register, on the Mac: the stop's words with Copilot Managed Runtime, "Microsoft said:" with
 // the tool's line (never its session ID, which the Terminal shows), and nothing after the stop.
+const SAID_NO_ENVIRONMENT = "Microsoft said: Failed to resolve a developer environment\\. Could not provision a Developer environment for your tenant \\(status 403\\): Routing is off \\(fake, FAKE_MS_FAIL=init-no-environment\\)\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
 export const FAULT_SCENARIOS = {
   "fault-signin": {
     description: "Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.",
@@ -1361,6 +1496,21 @@ export const FAULT_SCENARIOS = {
         stopDialog: ["^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\nMicrosoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.\\n\\nThe Terminal window shows the details\\."],
         expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
       },
+    ],
+  },
+  // Microsoft's tool gives the Manager no developer environment (#284): with no ID typed, its two red prints; the stop's lead is still today's, and the
+  // line after "Microsoft said:" holds the status, the service's words and the way past it, never the session ID. Run again with the fault gone: one registration.
+  "fault-register-no-environment": {
+    description: "Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with today's lead sentence, the line after \"Microsoft said:\" holds the status, the service's words and the way past it (never the session ID), and nothing is connected. Run again with the fault gone: one registration.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "init-no-environment" },
+        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\n${SAID_NO_ENVIRONMENT}\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastNotSaw: ["Session ID", "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"], sawInWindow: ["Session ID: [0-9a-f-]{36}"],
+        msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
+      },
+      { entry: "package", check: "fresh" },
     ],
   },
 };
@@ -1724,4 +1874,5 @@ export const CI_GROUPS = [
   { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: ["share-link"] } },
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
+  { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
 ];

@@ -152,8 +152,8 @@ ms_call() {
   return "$status"
 }
 
-# use_retry_env: what retry-env printed ($1), for the rest of this run. The one reader of retry-env's output (ms_with_retry and npm_call
-# call it). Each line is read with IFS='=' read -r, and only a name on the fixed list (setup-check.mjs RETRY_NAMES_MAC: the proxy
+# use_retry_env: what retry-env printed ($1), for the rest of this run. The one reader of retry-env's output (ms_with_retry, npm_call
+# and upload_through_proxy call it). Each line is read with IFS='=' read -r, and only a name on the fixed list (setup-check.mjs RETRY_NAMES_MAC: the proxy
 # variables in both letter cases, NODE_USE_ENV_PROXY, NODE_OPTIONS) is exported, as it is: nothing it prints ever runs as shell code
 # (no eval, no source; #379). Every other line is shown on the Terminal window. Call it in this shell, never in a subshell (no $(...)
 # and no pipe), so what it exports lasts. Nothing is saved outside the run.
@@ -211,6 +211,17 @@ git_call() {
   return "$status"
 }
 
+# upload_through_proxy: the upload's network step (#377, #382), after a failed push: when Git couldn't connect or a proxy refused,
+# retry-env git (it reads git-error.txt) says whether the upload can go a different way (the proxy this Mac is set to use, the addresses
+# it leaves out, with the trust option) and what to export for the rest of this run (use_retry_env). Exit 0 when it did, so the loop
+# uploads once more; 1 when nothing applies. It runs in this shell (never in a subshell), so what it exports lasts.
+upload_through_proxy() {
+  local answer
+  answer="$(node "$SETUP_CHECK" retry-env git < "$GIT_ERRORS" 2>/dev/null)" || return 1
+  [ -n "$answer" ] || return 1
+  use_retry_env "$answer"
+}
+
 # upload_remote: the remote setup uploads to: the one this copy's branch tracks, else origin (the name Microsoft's setup tool gives
 # the remote it links), else nothing. Never the first in Git's list, which Git sorts by name: a remote the person added could come first.
 upload_remote() {
@@ -264,11 +275,12 @@ gcm_state() {
   esac
 }
 
-# gcm_stop <kind>: the Git Credential Manager stop for this Mac (setup-check.mjs gcm-stop: missing, wont-start, or a kind fetch_pinned
-# left in FETCH_STOP), or, when the Module prints nothing, a stop that names no program and asks for an issue (the maintainer's move).
+# gcm_stop <kind> [<curl exit code>]: the Git Credential Manager stop for this Mac (setup-check.mjs gcm-stop: missing, wont-start, or
+# a kind fetch_pinned left in FETCH_STOP; a failed download hands on curl's exit code too, FETCH_CODE, so the stop names this Mac's proxy
+# when it was the way), or, when the Module prints nothing, a stop that names no program and asks for an issue (the maintainer's move).
 gcm_stop() {
   local words
-  words="$(node "$SETUP_CHECK" gcm-stop mac "$1" 2>/dev/null)" || words=""
+  words="$(node "$SETUP_CHECK" gcm-stop mac "$1" ${2:+"$2"} 2>/dev/null)" || words=""
   [ -n "$words" ] || words="Setup couldn't finish getting ready to sign in. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
   stop "$words"
 }
@@ -332,11 +344,16 @@ read_pin() {
 # and the low-speed limit, redirects HTTPS only, at most the most, ending at the redirect host. No certificate check is weakened.
 # curl, shasum and tar work in the setup folder on bare file names, and what shasum and tar print is never shown. The result is 0
 # (finished), or 1 with FETCH_STOP the kind of stop (download, unchecked, mismatch, unpack, wont-run); every stop removes the
-# download and the unpack folder and keeps the mark.
+# download and the unpack folder and keeps the mark. FETCH_CODE keeps curl's exit code when the download itself failed ("" otherwise),
+# so the download stop can name a proxy (setup-check.mjs gcm-stop mac download <code>).
+# Git Credential Manager's download that couldn't connect gets one more try (#383): retry-env curl <code> says whether this Mac's proxy
+# would go a different way, and what to export for the rest of this run (use_retry_env); the same call then runs once more with -x and
+# that proxy. The Node.js download never does (spec #377: it runs before setup's Node.js is known to work).
 FETCH_STOP=""
+FETCH_CODE=""
 fetch_pinned() {
   local program="$1" unpack="$2" switch="$3" what="$4" mark="$5" folder="$6" download="$7" host="$8" most="$9"
-  local url source checksum got said final exe="$program" strip="" shown="$PIN_VERSION"
+  local url source checksum got said final retry exe="$program" strip="" shown="$PIN_VERSION"
   case "$program" in
     git-credential-manager) url="$GCM_RELEASES/v$PIN_VERSION/$PIN_FILE" source=GitHub checksum="the checksum GitHub lists for it" ;;
     # nodejs.org's tarball holds one top folder (the program is bin/node in it), and its version switch prints v<version>.
@@ -344,13 +361,21 @@ fetch_pinned() {
     *) FETCH_STOP=unchecked; return 1 ;;
   esac
   FETCH_STOP=""
+  FETCH_CODE=""
   mkdir -p "$TOOLS" 2>/dev/null && printf '%s\n' "$PIN_VERSION" > "$TOOLS/$mark" || { FETCH_STOP=unpack; return 1; }
   rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"
   step "Downloading $what $PIN_VERSION from $source"
   if [ -n "${MORDECAI_DOWNLOAD_DIR:-}" ]; then
     cp "$MORDECAI_DOWNLOAD_DIR/$PIN_FILE" "$TOOLS/$download" 2>/dev/null || { rm -f "${TOOLS:?}/${download:?}"; FETCH_STOP=download; return 1; }
   else
-    final="$(cd "$TOOLS" && /usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q --proto =https --fail --show-error --progress-bar --connect-timeout "$DOWNLOAD_CONNECT_WAIT" --speed-limit "$DOWNLOAD_LOW_SPEED" --speed-time "$DOWNLOAD_LOW_SPEED_TIME" -L --proto-redir =https --max-redirs "$most" -w '%{url_effective}' -o "$download" "$url")" || final=""
+    final="$(cd "$TOOLS" && /usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q --proto =https --fail --show-error --progress-bar --connect-timeout "$DOWNLOAD_CONNECT_WAIT" --speed-limit "$DOWNLOAD_LOW_SPEED" --speed-time "$DOWNLOAD_LOW_SPEED_TIME" -L --proto-redir =https --max-redirs "$most" -w '%{url_effective}' -o "$download" "$url")" || { FETCH_CODE=$?; final=""; }
+    if [ -n "$FETCH_CODE" ] && [ "$program" = git-credential-manager ] && retry="$(node "$SETUP_CHECK" retry-env curl "$FETCH_CODE" 2>/dev/null)"; then
+      use_retry_env "$retry"
+      if [ -n "${HTTPS_PROXY:-}" ]; then
+        FETCH_CODE=""
+        final="$(cd "$TOOLS" && /usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q -x "$HTTPS_PROXY" --proto =https --fail --show-error --progress-bar --connect-timeout "$DOWNLOAD_CONNECT_WAIT" --speed-limit "$DOWNLOAD_LOW_SPEED" --speed-time "$DOWNLOAD_LOW_SPEED_TIME" -L --proto-redir =https --max-redirs "$most" -w '%{url_effective}' -o "$download" "$url")" || { FETCH_CODE=$?; final=""; }
+      fi
+    fi
     case "$final" in
       "$url" | "https://$host/"*) ;;
       *) rm -f "${TOOLS:?}/${download:?}"; FETCH_STOP=download; return 1 ;;
@@ -407,7 +432,7 @@ gcm_own() {
     confirm "$ask
 
 Setup can download Git Credential Manager $PIN_VERSION from its makers' release page on GitHub into the setup folder and use it for Mordecai setup only. That needs no administrator password and changes none of your Git settings." "Download" || gcm_stop missing
-    fetch_pinned git-credential-manager gcm-unpack --version "Git Credential Manager" gcm-version gcm gcm-download.tar.gz "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS" || gcm_stop "$FETCH_STOP"
+    fetch_pinned git-credential-manager gcm-unpack --version "Git Credential Manager" gcm-version gcm gcm-download.tar.gz "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS" || gcm_stop "$FETCH_STOP" "$FETCH_CODE"
     printf '\n%s\n' "Git Credential Manager $PIN_VERSION is ready in the setup folder. Setup uses it for Mordecai setup only."
   else
     printf '\n%s\n' "Using Git Credential Manager $PIN_VERSION from the setup folder, where setup put it earlier."
@@ -813,10 +838,16 @@ NL='
 '
 printf '%s\n' "${UPLOAD_WORDS//$NL/ }"
 [ "$UPDATE" = yes ] || info "${UPLOAD_WORDS//$NL/$NL$NL}"
-# One more upload when what Git said calls for it (setup-check.mjs git-retry, given the kinds already made: each once a run, never
-# after the sign-in window was closed). It prints the kind, the seconds to wait first and the line to show.
+# One more upload when what Git said calls for it: first the network step (upload_through_proxy: Git couldn't connect or a proxy refused,
+# and the Mac's proxy is a way the push didn't go; once it applied, never again), else setup-check.mjs git-retry, given the kinds already
+# made (each once a run, never after the sign-in window was closed), which prints the kind, the seconds to wait first and the line to show.
 RETRIED=""
+THROUGH_PROXY=""
 until git_call push -u "$REMOTE" HEAD; do
+  if [ -z "$THROUGH_PROXY" ] && upload_through_proxy; then
+    THROUGH_PROXY=yes
+    continue
+  fi
   RETRY="$(node "$SETUP_CHECK" git-retry "$RETRIED" < "$GIT_ERRORS" 2>/dev/null)" || RETRY=""
   if [ -z "$RETRY" ]; then
     UPLOAD_STOP="$(node "$SETUP_CHECK" upload-stop "$ACCOUNT" < "$GIT_ERRORS" 2>/dev/null)" || UPLOAD_STOP=""
@@ -878,8 +909,9 @@ clear_download_mark() {
 # running script at its old byte count: each Update icon is written to a hidden file beside it, made runnable and moved over it, so a
 # running icon keeps the file it opened and finishes its own text (the installer lint's nineteenth rule). No MORDECAI_BRANCH in it: set,
 # it would make every update download the branch instead of the newest release. The downloader reads the branch from the setup folder
-# when it needs one. The Uninstall copy is the app's own uninstaller, so it still works after the app folder is gone; it runs from a
-# temporary copy of itself, so it can remove the folder it's in.
+# when it needs one. Its first fetch is today's line (the installer lint holds it); only a failed fetch runs the lines after it, which
+# try once more through this Mac's proxy (#383). The Uninstall copy is the app's own uninstaller, so it still works after the app
+# folder is gone; it runs from a temporary copy of itself, so it can remove the folder it's in.
 write_setup_files() {
   mkdir -p "$TOOLS" || return 1
   # The version in this folder's versions.ts: exactly what was downloaded (a release's tag names the
@@ -894,7 +926,56 @@ write_setup_files() {
     printf '#!/bin/bash\n# Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.\n'
     printf 'export MORDECAI_DIR=%q MORDECAI_SETUP_DIR=%q MORDECAI_REPO=%q\n' "$APP_DIR" "$TOOLS" "$REPO"
     printf 'if script="$(curl -fsSL %q)"; then\n  /bin/bash -c "$script"\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh"
-    printf 'else\n  echo "Couldn'"'"'t download the Mordecai updater. Check your internet connection and try again."\nfi\n'
+    printf 'else\n  code=$?\n  url=%q floor=%q\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh" "$NODE_FLOOR"
+    # After a failed fetch only (#383): the app folder's setup Module, run with the setup folder's own Node.js when it runs and meets
+    # the floor, else node on PATH, says whether this Mac's proxy would go a different way (retry-env curl <code> update-icon). Its
+    # answer is applied as use_retry_env applies it (read, a case on the fixed names, export; never eval or source), the getter is
+    # fetched once more with -x and that proxy, and it runs with the variables, which the installer, npm, the setup tool and Git
+    # inherit. Otherwise the Module's stop for the fetch (curl-stop update-icon <code>), or today's words when there is no Node.js, no
+    # Module, or a Module without the Update icon's stop call (curl-stop: an app folder from before #383, which may know retry-env
+    # from #379 but not this; it would print its usage text).
+    cat <<'ICON'
+  node=""
+  module="$MORDECAI_DIR/scripts/install/setup-check.mjs"
+  own="$MORDECAI_SETUP_DIR/node/bin/node"
+  if [ -x "$own" ]; then
+    major="$("$own" --version 2>/dev/null)"
+    major="${major#v}"
+    major="${major%%.*}"
+    case "$major" in
+      '' | *[!0-9]*) ;;
+      *) [ "$major" -lt "$floor" ] || node="$own" ;;
+    esac
+  fi
+  [ -n "$node" ] || node="$(command -v node 2>/dev/null)"
+  fetched=no
+  said=""
+  if [ -n "$node" ] && [ -f "$module" ] && grep -q 'curl-stop' "$module" 2>/dev/null; then
+    if answer="$("$node" "$module" retry-env curl "$code" update-icon 2>/dev/null)"; then
+      while IFS='=' read -r name value; do
+        case "$name" in
+          HTTPS_PROXY | https_proxy | HTTP_PROXY | http_proxy | NO_PROXY | no_proxy | NODE_USE_ENV_PROXY | NODE_OPTIONS) export "$name=$value" ;;
+          '') ;;
+          *) printf '%s%s\n' "$name" "${value:+=$value}" ;;
+        esac
+      done <<< "$answer"
+      if [ -n "${HTTPS_PROXY:-}" ] && script="$(curl -fsSL -x "$HTTPS_PROXY" "$url")"; then
+        fetched=yes
+      else
+        code=$?
+      fi
+    fi
+    [ "$fetched" = yes ] || said="$("$node" "$module" curl-stop update-icon "$code" 2>/dev/null)" || said=""
+  fi
+  if [ "$fetched" = yes ]; then
+    /bin/bash -c "$script"
+  elif [ -n "$said" ]; then
+    echo "$said"
+  else
+    echo "Couldn't download the Mordecai updater. Check your internet connection and try again."
+  fi
+ICON
+    printf 'fi\n'
     printf 'echo\nread -r -p "Press Return to close this window. " _\n'
   } > "$next" && chmod +x "$next" && mv -f "$next" "$updater" || { rm -f "$next"; return 1; }
   local uninstaller="$TOOLS/Uninstall Mordecai.command"

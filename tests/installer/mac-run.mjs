@@ -20,13 +20,14 @@ import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
-  canaryProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, withoutCredentials,
+  canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
   LINE_ROUTES, LINE_SHELLS, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
 } from "./mac-harness.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { XCODE_SELECT_DEFAULT } from "./mac-standin.mjs";
+import { hideTraceCredentials } from "./fake-git.mjs";
 import { readGuide } from "../lint/installer.mjs";
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
@@ -189,7 +190,12 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       // The download stand-in: the folder MORDECAI_DOWNLOAD_DIR names and the list MORDECAI_DOWNLOADS names, laid for every phase. The
       // osascript stand-in answers Download only while the installer's MORDECAI_DOWNLOAD_DIR names that folder (downloadDir).
       const downloads = prepareDownloads(sandbox, ph.gcmDownload ?? "good", { node: ph.nodeDownload ?? "good", chip: phaseChip(ph.chip), npm: path.join(bin, "npm") });
-      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT, downloadDir: sandbox.downloads, chip: ph.chip }));
+      // The computer's proxy as every installer of this phase reads it (#377, #379): a settings fixture (proxySettings, none by default)
+      // whose proxy is the stand-in Git host's port, and that proxy for the stand-in npm and curl; runProxy the run's own (mac-harness.mjs proxyPhase).
+      const proxied = proxyPhase({ dir: sandbox.harness, phase: ph, index: i, port: new URL(sandbox.gitHost).port });
+      if (proxied.problem) throw new Error(proxied.problem);
+      // curlMode proxy-only (#383): the curl stand-in lets a call through only with the fixture's proxy (curlProxy).
+      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, curlMode: ph.curlMode ?? "open", curlProxy: proxied.proxy, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT, downloadDir: sandbox.downloads, chip: ph.chip }));
 
       // What the phase must leave as it was, read now.
       const kept = {};
@@ -209,13 +215,10 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         more.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");
         fs.mkdirSync(more.npm_config_logs_dir, { recursive: true });
       }
-      // The computer's proxy as every installer of this phase reads it (#377, #379): a settings fixture (proxySettings, none by default)
-      // whose proxy is the stand-in Git host's port, and that proxy for the stand-in npm; runProxy the run's own (mac-harness.mjs proxyPhase).
-      const proxied = proxyPhase({ dir: sandbox.harness, phase: ph, index: i, port: new URL(sandbox.gitHost).port });
-      if (proxied.problem) throw new Error(proxied.problem);
       Object.assign(more, proxied.extra);
       const extra = phaseExtra({ sandbox, phase: ph, zip, more });
-      setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
+      // proxyAnswer: how the stand-in Git host's inspecting proxy answers each CONNECT of this run (#382).
+      setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "", ph.proxyAnswer ?? "");
       // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
       const gcm = ph.gcm ?? "set-up";
       const env = buildEnvironment({ sandbox, extra, pathFirst: [bin, ...prepareGcm(sandbox, gcm)], toolContract, noNode: ph.noNode === true });
@@ -237,6 +240,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const npmBefore = countLines(sandbox.npmLog);
       const offsets = recordOffsets(sandbox);
       const settingsBefore = globalSettings(sandbox);
+      const pushesBefore = pushRoutes(sandbox, proxied.standIn).length;
 
       const r = await invokeEntry({
         argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
@@ -248,9 +252,14 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const calls = readJsonLines(sandbox.msLog, msBefore);
       const npmCalls = readJsonLines(sandbox.npmLog, npmBefore);
       const records = readRecords(sandbox, offsets);
+      // Git's event trace holds the run's own proxy variables; a user name and password in them is written <credentials> (#381, #382).
+      hideTraceCredentials(sandbox.gitTrace2);
+      const pushes = pushRoutes(sandbox, proxied.standIn, pushesBefore);
+      const hostCalls = readJsonLines(sandbox.gitHostLog).filter((c) => c.run === i + 1);
       log(`\n### What happened (${r.seconds} s, exit code ${r.exitCode})`);
       r.events.forEach(log);
       log(`\n### Terminal\n${r.transcript}`);
+      if (ph.pushProxied) log(`\n### Git pushes (Git's event trace)\n${pushes.join("\n")}`);
       log("\n### ms calls");
       calls.forEach((c) => log(JSON.stringify(c)));
       log("\n### npm calls");
@@ -341,7 +350,11 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...trustRetryProblems({ npmCalls, msCalls: calls, phase: ph }),
           // npmProxied, proxyStays: the proxy retry, from the same logs (#379); noCanary: no value setup handed on ran as a command.
           ...npmProxyProblems({ npmCalls, msCalls: calls, phase: ph, proxy: proxied.proxy }),
+          // pushProxied, connects, connectTo: the upload through a proxy (#382), from Git's event trace and the stand-in host's log.
+          ...pushProxyProblems({ pushes, hostCalls, phase: ph }),
           ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),
+          // curlProxied: each of the Update icon's fetches went direct or through the fixture's proxy (#383).
+          ...curlProxiedProblems(ph.curlProxied, records.curl, proxied.proxy),
           // notLogged (#381): text no harness log of the run holds (the stand-ins' logs, Git's trace, this run's log so far).
           ...(ph.notLogged ? notLoggedProblems({ harness: sandbox.harness, log: sandbox.log, texts: ph.notLogged }) : []),
           // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
@@ -364,7 +377,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
         if (ph.entry === "update-icon") {
           const urls = records.curl.map((c) => c.url);
-          const want = Object.keys(routes);
+          // The icon's one address, once for each fetch curlProxied names (#383: a retry fetches it again), else once.
+          const want = ph.curlProxied ? ph.curlProxied.map(() => Object.keys(routes)[0]) : Object.keys(routes);
           if (urls.length !== want.length || urls.some((u, n) => u !== want[n])) failures.push(`the Update Mordecai icon asked for ${urls.length ? urls.join(", ") : "nothing"}, not just ${want.join(", ")}`);
         } else if (ph.entry === "line") {
           // Exempt from "curl was asked for ..., though this entry needs no download": the line is the download. It must have asked for

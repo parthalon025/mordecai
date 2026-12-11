@@ -11,6 +11,8 @@
 //   - the stand-in osascript reads the dialogs the installers really make (their functions, run in bash with osascript recorded)
 //   - the verdict and exit codes of a scenario that must come out red
 //   - Git runs cut off from the Mac's own Git settings, and a run where Git asked any credential helper but the stand-in is red
+//   - every Git run's proxy variables in Git's event trace (GIT_TRACE2_EVENT, GIT_TRACE2_ENV_VARS: a real traced push reads back as
+//     held, stand-in or direct, and one traced without the list is red), and the upload's proxies, pushProxied, connects and connectTo (#382)
 //   - an upload stop that shows the stand-in host's address, an id or the home folder is red
 //   - the one Mac listing (CI_GROUPS): every scenario in exactly one group, every Mac CI step exactly its group's run_one lines, every
 //     group tied to its Windows twins
@@ -42,6 +44,8 @@
 //     a phase names them, a call after the retry off the proxy, and a CANARY file are each red
 //   - the stand-in Git host's test certificate loads whatever its random serial (DER's minimal form), so no host start ends as a
 //     harness error
+//   - the curl stand-in's proxy-only mode (#383) lets a call through only with -x or https_proxy the fixture's proxy, fails the rest
+//     with curl's exit 7 and its line, and records each call's proxy; curlProxied reads them; old-module leaves an older setup Module
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -52,15 +56,15 @@ import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
-  PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, withoutCredentials,
+  HELD_PROXY, PROXY_ENV_NAMES, callRoute, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
-import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
+import { CHIPS, CURL_NETWORKS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, curlArgsLogged, curlGetsThrough, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { linePhaseProblem } from "./mac-run.mjs";
 import { readGuide } from "../lint/installer.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, FAULT_SCENARIOS, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
-import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
+import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, hideTraceCredentials, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
 import { parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
@@ -305,6 +309,52 @@ expect("curl refuses any other address, exit 22", no.status === 22);
 expect("a refused request is recorded as a problem naming the address", problems.some((p) => p.kind === "curl" && p.text.includes("https://github.com/x/y/releases/latest")));
 expect("the run is red with that address as the reason", stopSymptom({ symptom: null, transcript: "Downloading the latest Mordecai...\n" }, { dialogs: [], problems: problems.map((p) => ({ ...p })) }).includes("https://github.com/x/y/releases/latest"));
 expect("routeCurl finds the address among the flags", routeCurl(["-fsSL", "-o", "z", "https://a.example/b"], { "https://a.example/b": "f" }).serve === "f");
+// proxy-only (#383): a call gets through only with -x the fixture's proxy, or https_proxy the same; the proxy's address is never the request's.
+const ICON_URL = "https://raw.githubusercontent.com/x/y/main/scripts/install/get-mordecai.sh";
+const FIXTURE_PROXY = "http://127.0.0.1:8080";
+const viaX = routeCurl(["-fsSL", "-x", FIXTURE_PROXY, ICON_URL], { [ICON_URL]: "f" });
+expect("routeCurl takes the address after -x as the proxy, not the request", viaX.url === ICON_URL && viaX.proxy === FIXTURE_PROXY && viaX.serve === "f");
+expect("routeCurl reads --proxy= too", routeCurl([`--proxy=${FIXTURE_PROXY}`, ICON_URL], {}).proxy === FIXTURE_PROXY);
+expect("the curl stand-in's networks", CURL_NETWORKS.join() === "open,proxy-only");
+expect("proxy-only: direct is refused", !curlGetsThrough("proxy-only", { want: FIXTURE_PROXY }));
+expect("proxy-only: -x the fixture's proxy gets through", curlGetsThrough("proxy-only", { proxy: FIXTURE_PROXY, want: FIXTURE_PROXY }));
+expect("proxy-only: https_proxy the fixture's proxy gets through", curlGetsThrough("proxy-only", { httpsProxy: FIXTURE_PROXY, want: FIXTURE_PROXY }));
+expect("proxy-only: another proxy is refused", !curlGetsThrough("proxy-only", { proxy: "http://127.0.0.1:9", httpsProxy: "http://127.0.0.1:9", want: FIXTURE_PROXY }));
+expect("proxy-only: with no fixture proxy, nothing gets through", !curlGetsThrough("proxy-only", { proxy: "", httpsProxy: "", want: "" }));
+expect("open: every call gets through", curlGetsThrough("open", {}) && curlGetsThrough(undefined, {}));
+const proxyOnlyRules = { dialogs: [], curl: { [ICON_URL]: served }, curlMode: "proxy-only", curlProxy: FIXTURE_PROXY };
+const runCurl = (args, httpsProxy) => {
+  fs.writeFileSync(path.join(standinHome, "rules.json"), JSON.stringify(proxyOnlyRules));
+  const env = { ...process.env, MAC_HARNESS_DIR: standinHome };
+  for (const name of Object.keys(env)) if (/^https?_proxy$|^all_proxy$/i.test(name)) delete env[name];
+  if (httpsProxy) env.https_proxy = httpsProxy;
+  return spawnSync(process.execPath, [STANDIN, "curl", ...args], { env, encoding: "utf8" });
+};
+const curlBefore = readJsonLines(path.join(standinHome, "curl.jsonl")).length;
+const problemsBefore = readJsonLines(path.join(standinHome, "problems.jsonl")).length;
+const direct = runCurl(["-fsSL", ICON_URL]);
+expect("proxy-only, run as a program: a direct call fails with curl's exit 7 and its Failed to connect line", direct.status === 7 && direct.stdout === "" && /^curl: \(7\) Failed to connect/.test(direct.stderr));
+const throughX = runCurl(["-fsSL", "-x", FIXTURE_PROXY, ICON_URL]);
+expect("proxy-only, run as a program: -x the fixture's proxy is served", throughX.status === 0 && throughX.stdout === "echo getter\n");
+const throughEnv = runCurl(["-fsSL", ICON_URL], FIXTURE_PROXY);
+expect("proxy-only, run as a program: https_proxy the fixture's proxy is served", throughEnv.status === 0 && throughEnv.stdout === "echo getter\n");
+const curlRecords = readJsonLines(path.join(standinHome, "curl.jsonl")).slice(curlBefore);
+expect("each call records the -x it carried and its https_proxy", curlRecords.map((c) => `${c.proxy}|${c.httpsProxy}|${c.served}`).join() === `||false,${FIXTURE_PROXY}||true,|${FIXTURE_PROXY}|true`);
+expect("a refused proxy-only call is no harness problem (the network refused it, not the plan)", readJsonLines(path.join(standinHome, "problems.jsonl")).length === problemsBefore);
+const credentialed = runCurl(["-fsSL", "-x", "http://user:secret@127.0.0.1:9", ICON_URL], "http://user:secret@127.0.0.1:9");
+const credentialRecord = readJsonLines(path.join(standinHome, "curl.jsonl")).at(-1);
+expect("the curl stand-in records a proxy's user name and password as <credentials>, never the words (#381)", credentialed.status === 7 && !JSON.stringify(credentialRecord).includes("secret") && credentialRecord.proxy === "http://<credentials>@127.0.0.1:9" && credentialRecord.argv.includes("http://<credentials>@127.0.0.1:9"));
+expect("curlArgsLogged hides --proxy= too", curlArgsLogged([`--proxy=http://u:p@127.0.0.1:9`, ICON_URL]).join(" ") === `--proxy=http://<credentials>@127.0.0.1:9 ${ICON_URL}`);
+// curlProxied: each of the Update icon's calls, direct or through the fixture's proxy (-x and https_proxy).
+const iconCalls = [{ proxy: "", httpsProxy: "" }, { proxy: FIXTURE_PROXY, httpsProxy: FIXTURE_PROXY }];
+expect("curlProxied: direct then through the proxy passes", curlProxiedProblems(["direct", "proxy"], iconCalls, FIXTURE_PROXY).length === 0);
+expect("curlProxied: one fetch where two were named is red", curlProxiedProblems(["direct", "proxy"], iconCalls.slice(0, 1), FIXTURE_PROXY).length === 1);
+expect("curlProxied: a retry with -x but no https_proxy is red", curlProxiedProblems(["direct", "proxy"], [iconCalls[0], { proxy: FIXTURE_PROXY, httpsProxy: "" }], FIXTURE_PROXY).length === 1);
+expect("curlProxied: a retry through another proxy is red", curlProxiedProblems(["direct", "proxy"], [iconCalls[0], { proxy: "http://127.0.0.1:9", httpsProxy: "http://127.0.0.1:9" }], FIXTURE_PROXY).length === 1);
+expect("curlProxied: none named, nothing checked", curlProxiedProblems(undefined, iconCalls, FIXTURE_PROXY).length === 0);
+expect("an unknown curl mode is refused", /Unknown stand-in curl network/.test(phaseModeProblem({ entry: "update-icon", curlMode: "offline" }) ?? ""));
+expect("curlProxied needs the Update icon", /needs entry update-icon/.test(phaseModeProblem({ entry: "package", curlProxied: ["direct"] }) ?? ""));
+expect("the icon proxy scenarios name known curl networks", Object.values(SCENARIOS).every((sc) => sc.phases.every((p) => phaseModeProblem(p) === null)));
 // The curl stand-in's modeled answers (#315): serve, unreachable, a 200 block page, partial. A modeled answer is recorded with `served`
 // and the mode, never as a problem (which turns a run red); an address nothing routes stays a problem.
 {
@@ -452,6 +502,11 @@ const gitEnv = buildEnvironment({
   pathFirst: [],
   base: { PATH: "/usr/bin", GIT_CONFIG_GLOBAL: "/Users/runner/.gitconfig", GIT_ASKPASS: "/x", GCM_CREDENTIAL_STORE: "keychain" },
 });
+// Git's event trace (#382): every Git run records its proxy variables, by fake-git.mjs's list, to the sandbox's trace file.
+expect(`every run's GIT_TRACE2_ENV_VARS is fake-git.mjs's list, with the proxy variables (got: ${env.GIT_TRACE2_ENV_VARS})`, env.GIT_TRACE2_ENV_VARS === GIT_TRACE2_ENV_VARS && /(^|,)HTTPS_PROXY(,|$)/.test(env.GIT_TRACE2_ENV_VARS) && /(^|,)https_proxy(,|$)/.test(env.GIT_TRACE2_ENV_VARS) && /(^|,)NO_PROXY(,|$)/.test(env.GIT_TRACE2_ENV_VARS));
+expect("a sandbox with no event trace file sets no GIT_TRACE2_EVENT", !("GIT_TRACE2_EVENT" in env));
+const trace2Env = buildEnvironment({ sandbox: { home: "/sb/home", tmp: "/sb/tmp", harness: "/sb/harness", gitTrace2: "/sb/harness/git-trace2.jsonl" }, pathFirst: [], base: { PATH: "/usr/bin", GIT_TRACE2_EVENT: "/Users/runner/t.json", GIT_TRACE2_ENV_VARS: "HOME" } });
+expect("GIT_TRACE2_EVENT is the sandbox's event trace file, and the runner's GIT_TRACE2_* stay out", trace2Env.GIT_TRACE2_EVENT === "/sb/harness/git-trace2.jsonl" && trace2Env.GIT_TRACE2_ENV_VARS === GIT_TRACE2_ENV_VARS);
 expect("the trace file and the stand-in host's address are the sandbox's, and the runner's GIT_* and GCM_* settings stay out", gitEnv.GIT_TRACE === "/sb/harness/git-trace.txt" && gitEnv.FAKE_GIT_HOST === "http://127.0.0.1:5" && !("GIT_CONFIG_GLOBAL" in gitEnv) && !("GIT_ASKPASS" in gitEnv) && !("GCM_CREDENTIAL_STORE" in gitEnv));
 
 // ---- Git asked no credential helper but the stand-in ----
@@ -508,6 +563,16 @@ try {
   noRemark = error.message;
 }
 expect("older-update-icon refuses an icon whose second line isn't a remark", /isn't a remark/.test(noRemark));
+// old-module (#383): the app folder's setup Module becomes one that knows retry-env but not curl-stop, the word the Update icon looks
+// for; run anyway, it would answer a proxy and a line.
+const oldApp = fresh("old-module-app");
+fs.mkdirSync(path.join(oldApp, path.dirname(OLD_MODULE_FILE)), { recursive: true });
+fs.writeFileSync(path.join(oldApp, OLD_MODULE_FILE), "export const retryEnv = 1; // retry-env\n");
+prepareBefore("old-module", iconSandbox, oldApp);
+const oldModule = fs.readFileSync(path.join(oldApp, OLD_MODULE_FILE), "utf8");
+expect("old-module leaves a setup Module that knows retry-env but has no \"curl-stop\"", oldModule === OLD_MODULE_TEXT && oldModule.includes("retry-env") && !oldModule.includes("curl-stop"));
+const oldRun = spawnSync(process.execPath, [path.join(oldApp, OLD_MODULE_FILE), "retry-env", "curl", "7", "update-icon"], { encoding: "utf8" });
+expect("old-module's Module, were it asked anyway, answers a proxy and a line the scenario looks for", oldRun.status === 0 && oldRun.stdout === "HTTPS_PROXY=http://127.0.0.1:9\nOLD MODULE ANSWERED\n");
 // desktop-unwritable: the Desktop is read-only, its mode is recorded, and the sandbox's removal gives the write permission back first.
 const deskDir = fresh("desktop-unwritable");
 const deskSandbox = { dir: path.join(deskDir, "sb"), harness: path.join(deskDir, "sb", "harness"), home: path.join(deskDir, "sb", "home") };
@@ -745,6 +810,33 @@ expect("a scenario left off its CI step is reported, naming it", ciGroupProblems
 expect("a CI step that loops over names instead of run_one lines is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^(\\s*)run_one ${dropped} \\d+$`, "m"), `$1for s in ${dropped}; do node tests/installer/mac-run.mjs --scenario "$s"; done`), windowsScenarios).some((p) => /other than through its one run_one/.test(p)));
 expect("a scenario in no group is reported", ciGroupProblems(CI_GROUPS, { ...SCENARIOS, "left-out": { expect: "green" } }, ciText, windowsScenarios).some((p) => /left-out is in 0 groups/.test(p)));
 expect("a Windows twin with no Mac one is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, `${windowsScenarios}\nAdd-UploadScenario $Upload 'upload-new-one' 'x' @()\n`).some((p) => /upload-new-one/.test(p)));
+// Every Windows register and sign-in fault scenario has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
+// gives the Mac its twin lands. A Windows name is the scenario's key or the name a route helper is given, its route suffix (-ps, -node) dropped.
+const FAULT_WAITING = [
+  "fault-register-env-id", // #293 (the Mac's msCalls option and the typed-ID twin) clears this
+];
+function faultTwinProblems(macFaults, windowsText, waiting) {
+  const problems = [];
+  const names = new Set(
+    [...windowsText.matchAll(/^\s*(?:'([^']+)' = @\{|Add-\w+ \$\w+ '([^']+)')/gm)]
+      .map((m) => (m[1] ?? m[2]).replace(/-(?:ps|node)$/, ""))
+      .filter((n) => /^fault-(?:register|signin)/.test(n)),
+  );
+  for (const n of names) if (!(n in macFaults) && !waiting.includes(n)) problems.push(`Windows scenario ${n} has no Mac twin in FAULT_SCENARIOS and is not on the waiting list`);
+  for (const w of waiting) {
+    if (!names.has(w)) problems.push(`waiting-list name ${w} is no Windows fault-register or fault-signin scenario`);
+    if (w in macFaults) problems.push(`waiting-list name ${w} has a Mac twin: take it off the list`);
+  }
+  for (const n of Object.keys(macFaults)) if (!names.has(n)) problems.push(`Mac scenario ${n} has no Windows twin`);
+  if (!names.size) problems.push("the scan finds no Windows fault-register or fault-signin scenario");
+  return problems;
+}
+const faultProblems = faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, FAULT_WAITING);
+expect(`every Windows fault-register and fault-signin scenario has a Mac twin in FAULT_SCENARIOS or is on the waiting list${faultProblems.length ? `: ${faultProblems.join("; ")}` : ""}`, faultProblems.length === 0);
+expect("a Windows fault-register scenario with no Mac twin and no waiting-list entry is reported", faultTwinProblems(FAULT_SCENARIOS, `${windowsScenarios}\nAdd-RouteScenario $Register 'fault-register-new-one' 'x' @()\n`, FAULT_WAITING).some((p) => /fault-register-new-one/.test(p)));
+expect("a Windows fault-signin scenario with no Mac twin is reported", faultTwinProblems(FAULT_SCENARIOS, `${windowsScenarios}\n  'fault-signin-new-one' = @{\n`, FAULT_WAITING).some((p) => /fault-signin-new-one/.test(p)));
+expect("a waiting-list name that has a Mac twin is reported", faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, [...FAULT_WAITING, "fault-register"]).some((p) => /fault-register has a Mac twin/.test(p)));
+expect("a waiting-list name that is no Windows scenario is reported", faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, [...FAULT_WAITING, "fault-register-gone"]).some((p) => /fault-register-gone is no Windows/.test(p)));
 // The words come from setup-check.mjs upload-words (uploadWords), which the installer shows in a dialog as paragraphs.
 const uploadDialog = uploadWords("first", "the Terminal window").join("\n\n");
 const macInstaller = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
@@ -1424,6 +1516,68 @@ function echoedStop(line) {
   }
   expect("an unknown fixture is refused", /Unknown proxySettings 'pac'/.test(proxyPhaseProblem({ proxySettings: "pac" }) ?? ""));
   expect("runProxy without the manual fixture is refused", /needs proxySettings manual/.test(proxyPhaseProblem({ runProxy: "fixture" }) ?? ""));
+  // The upload's proxies (#382): held is port 1 on loopback, own the stand-in Git host's proxy, each in both letter cases and with no
+  // fixture needed; gitProxy held is Git's own http.proxy for this run only; proxyAnswer says how the stand-in host answers a CONNECT.
+  const held = proxyPhase({ dir, phase: { entry: "package", runProxy: "held" }, index: 4, port });
+  expect("runProxy held sets the run's proxy in both letter cases to port 1 on loopback", HELD_PROXY === "http://127.0.0.1:1" && ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => held.extra?.[n] === HELD_PROXY));
+  const standIn = proxyPhase({ dir, phase: { entry: "package", proxySettings: "manual", runProxy: "own" }, index: 5, port });
+  expect("runProxy own sets the run's proxy to the stand-in Git host's, the manual fixture's proxy", standIn.standIn === proxy && ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => standIn.extra?.[n] === proxy));
+  const gitHeld = proxyPhase({ dir, phase: { entry: "package", gitProxy: "held" }, index: 6, port });
+  expect("gitProxy held is Git's own http.proxy for this run, and no proxy variable", gitHeld.extra?.GIT_CONFIG_COUNT === "1" && gitHeld.extra.GIT_CONFIG_KEY_0 === "http.proxy" && gitHeld.extra.GIT_CONFIG_VALUE_0 === HELD_PROXY && !("HTTPS_PROXY" in gitHeld.extra) && envProxyProblems(gitHeld.extra).length === 0);
+  expect("an unknown runProxy is refused", /Unknown runProxy 'corporate'/.test(proxyPhaseProblem({ runProxy: "corporate" }) ?? ""));
+  expect("an unknown gitProxy is refused", /Unknown gitProxy 'fixture'/.test(proxyPhaseProblem({ gitProxy: "fixture" }) ?? ""));
+  expect("an unknown proxyAnswer is refused", /Unknown proxyAnswer 'cert'/.test(proxyPhaseProblem({ proxyAnswer: "cert" }) ?? ""));
+  const hostDir = fs.mkdtempSync(path.join(scratch, "host-"));
+  setFakeGitHostRun({ harness: hostDir }, 2, "init-remote-proxy", "sign-in");
+  expect("the stand-in Git host's run file holds the run, its FAKE_MS_FAIL words and the proxy answer, a line each", fs.readFileSync(path.join(hostDir, "fake-git-host.txt"), "utf8") === "2\ninit-remote-proxy\nsign-in\n");
+  // pushProxied, connects, connectTo: what Git's event trace and the stand-in host's log show, against a phase's keys.
+  const upload = { pushProxied: ["held", "stand-in+loopback"], connects: 1, connectTo: "git.fake-ms.invalid:443" };
+  const connect = (where) => ({ run: 1, method: "CONNECT", path: where, status: 407 });
+  expect("pushes and a CONNECT as the phase names them pass", pushProxyProblems({ pushes: ["held", "stand-in+loopback"], hostCalls: [connect("git.fake-ms.invalid:443")], phase: upload }).length === 0);
+  expect("pushes that went another way are red, naming both", /\[direct\], not \[held, stand-in\+loopback\]/.test(pushProxyProblems({ pushes: ["direct"], hostCalls: [connect("git.fake-ms.invalid:443")], phase: upload }).join()));
+  expect("a second CONNECT is red", /answered 2 CONNECT/.test(pushProxyProblems({ pushes: upload.pushProxied, hostCalls: [connect("git.fake-ms.invalid:443"), connect("git.fake-ms.invalid:443")], phase: upload }).join()));
+  expect("a CONNECT to another host is red, naming it", /asked for github\.com:443/.test(pushProxyProblems({ pushes: upload.pushProxied, hostCalls: [connect("github.com:443")], phase: upload }).join()));
+  expect("connects 0 holds no CONNECT", pushProxyProblems({ pushes: ["direct"], hostCalls: [{ run: 1, method: "GET", path: "/x.git/info/refs" }], phase: { pushProxied: ["direct"], connects: 0 } }).length === 0);
+  // A traced Git run records its proxy variables (#382): three pushes to a folder on this machine, run with the harness's
+  // GIT_TRACE2_EVENT and GIT_TRACE2_ENV_VARS, read back as held, stand-in with loopback left out, and direct. The red fixture: the same
+  // push with HTTPS_PROXY set but no GIT_TRACE2_ENV_VARS reads as direct, so a harness that lost the list fails pushProxied.
+  const gitDir = fs.mkdtempSync(path.join(scratch, "trace2-"));
+  const emptyConfig = path.join(gitDir, "gitconfig");
+  fs.writeFileSync(emptyConfig, "");
+  const quiet = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(GIT_|GCM_)/i.test(k) && !PROXY_ENV_NAMES.includes(k.toUpperCase())));
+  const gitRun = (args, more = {}) => spawnSync("git", args, { env: { ...quiet, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: emptyConfig, GIT_TERMINAL_PROMPT: "0", ...more }, encoding: "utf8" });
+  const bare = path.join(gitDir, "remote.git");
+  const work = path.join(gitDir, "work");
+  gitRun(["init", "-q", "--bare", bare]);
+  gitRun(["init", "-q", work]);
+  gitRun(["-C", work, "-c", "user.name=selftest", "-c", "user.email=selftest@example.invalid", "commit", "-q", "--allow-empty", "-m", "one"]);
+  const sandbox = { gitTrace2: path.join(gitDir, "git-trace2.jsonl") };
+  const push = (branch, more) => gitRun(["-C", work, "push", "-q", bare, `HEAD:refs/heads/${branch}`], { GIT_TRACE2_EVENT: sandbox.gitTrace2, GIT_TRACE2_ENV_VARS, ...more });
+  push("a", { HTTPS_PROXY: HELD_PROXY, https_proxy: HELD_PROXY });
+  push("b", { HTTPS_PROXY: proxy, https_proxy: proxy, NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1" });
+  push("c", {});
+  const routes = pushRoutes(sandbox, proxy);
+  expect(`a traced Git run records its proxy variables: want held, stand-in+loopback, direct; got ${routes.join(", ")}`, routes.join(",") === "held,stand-in+loopback,direct");
+  expect("reading the trace skips the pushes of earlier phases", pushRoutes(sandbox, proxy, 2).join(",") === "direct");
+  const unlisted = { gitTrace2: path.join(gitDir, "git-trace2-unlisted.jsonl") };
+  gitRun(["-C", work, "push", "-q", bare, "HEAD:refs/heads/d"], { GIT_TRACE2_EVENT: unlisted.gitTrace2, HTTPS_PROXY: HELD_PROXY, https_proxy: HELD_PROXY });
+  expect(`a Git run traced without GIT_TRACE2_ENV_VARS records no proxy variable (red fixture): want direct, got ${pushRoutes(unlisted, proxy).join(", ")}`, pushRoutes(unlisted, proxy).join(",") === "direct");
+  expect("no trace file reads as no pushes", pushRoutes({ gitTrace2: path.join(gitDir, "none.jsonl") }, proxy).length === 0);
+  // The trace records the run's own proxy variables (a Git before 2.42 or so as they are; a newer one with the password <REDACTED>, the
+  // user name kept), so a made-up user:secret@ (runProxy credential, #381) is written <credentials> before any check reads the harness's
+  // logs (notLogged). A real push, then a line as an older Git writes it; a command line that carried it keeps it, where notLogged sees it.
+  const withCredentials = { gitTrace2: path.join(gitDir, "git-trace2-credentials.jsonl") };
+  const credentialProxy = "http://user:secret@127.0.0.1:1";
+  gitRun(["-C", work, "push", "-q", bare, "HEAD:refs/heads/e"], { GIT_TRACE2_EVENT: withCredentials.gitTrace2, GIT_TRACE2_ENV_VARS, HTTPS_PROXY: credentialProxy, https_proxy: credentialProxy });
+  fs.appendFileSync(withCredentials.gitTrace2, `${JSON.stringify({ event: "def_param", sid: "older", param: "HTTPS_PROXY", value: credentialProxy })}\n`);
+  hideTraceCredentials(withCredentials.gitTrace2);
+  const hidden = fs.readFileSync(withCredentials.gitTrace2, "utf8");
+  expect("hiding writes the proxy variables' user name and password as <credentials>, and the trace still reads", !/secret|user:/.test(hidden) && /http:\/\/<credentials>@127\.0\.0\.1:1/.test(hidden) && pushRoutes(withCredentials, proxy).join(",") === "other http://<credentials>@127.0.0.1:1");
+  expect("notLogged finds nothing in a trace that was hidden", notLoggedProblems({ harness: gitDir, texts: ["secret"] }).every((p) => !p.includes("git-trace2-credentials")));
+  const onCommandLine = path.join(gitDir, "git-trace2-argv.jsonl");
+  fs.writeFileSync(onCommandLine, `${JSON.stringify({ event: "start", sid: "1", argv: ["git", "-c", `http.proxy=${credentialProxy}`, "push"] })}\n`);
+  hideTraceCredentials(onCommandLine);
+  expect("a credential on Git's command line stays in the trace, where notLogged finds it", /secret/.test(fs.readFileSync(onCommandLine, "utf8")));
   // A fixture or a phase proxy off 127.0.0.1 is refused.
   for (const [what, text] of [
     ["a made-up proxy host", HARNESS_MAC_PROXY_SETTINGS.manual.replaceAll("127.0.0.1", "proxy.fabrikam.example")],

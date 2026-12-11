@@ -62,7 +62,8 @@
 //     0  the Mac's pasted Terminal line of that kind for that repository is printed (macLine): the one text every published copy
 //        (the guide, the README, the Mac scripts' headers, each release's notes) must equal; 2  usage (nothing but the usage is printed)
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs upload-stop [<account>]
-//     0  the stop's words are printed: why the upload stopped, whose move it is, and "Git said:" with the line (uploadStop)
+//     0  the stop's words are printed: why the upload stopped, whose move it is, and "Git said:" with the line (uploadStop); the
+//        proxy or script sentence by the stop choice, from this run's proxy variables and, only when it needs them, the computer's
 //   node scripts/install/setup-check.mjs upload-words <first|update> <window> [<account>]
 //     0  the words before the upload are printed, one paragraph a line (uploadWords): <window> as the advice names it ("the
 //        black window", "the Terminal window"), <account> the one setup signed in with
@@ -97,7 +98,8 @@
 //     1  it isn't, or the text names no version: nothing is printed, and the stop keeps its own words
 //   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run>
 //     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is. The last
-//        five are the Mac's own download's (#376)
+//        five are the Mac's own download's (#376). mac download with curl's exit code follows the stop choice (gcmDownloadStop, #383):
+//        the proxy or script sentence when the download couldn't connect through a proxy or with a proxy script, else the stop as it was
 //     1  a platform or kind it doesn't know: nothing is printed
 //   node scripts/install/setup-check.mjs gcm-macos <what sw_vers -productVersion printed>
 //     Asked on a Mac without Git Credential Manager, after setup's own copy is found missing or unusable and before the download
@@ -140,13 +142,19 @@
 //     through a script (the stop choice, stopChoice); else today's words, also when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
 //     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog; mac: the Terminal window's). Exit 0; 2 for
 //     other arguments.
-//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in]
-//     After a call failed with that cause (certificate when none is named). It reads this computer's proxy (readProxy) only when
-//     the rule needs it.
+//   node scripts/install/setup-check.mjs retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon]
+//   <what git push printed on its error stream> | node scripts/install/setup-check.mjs retry-env git
+//     After a call failed with that cause (certificate when none is named; for git, the cause Git's lines name, gitNetworkCause:
+//     network or proxy-refused, and any other cause gives no retry). It reads this computer's proxy (readProxy) only when the rule
+//     needs it. curl may name its exit code instead (#383; curlCause): a connection code is network, any other no retry.
+//     update-icon: the Mac Update icon asks, so the retry line is the icon's own (UPDATE_ICON_WORDS.retry).
 //     0  setup's one retry applies to the program (retryEnv): NAME=value lines, only names of RETRY_NAMES (RETRY_NAMES_MAC on a Mac, the proxy variables in both letter cases; the environment to set
 //        for the rest of the run), then the lines the window shows. sign-in: the tool's call is auth login, and the sign-in line
 //        (SIGN_IN_AGAIN_LINE) comes last
 //     1  it doesn't: nothing is printed
+//   node scripts/install/setup-check.mjs curl-stop update-icon <curl exit code>
+//     The Mac Update icon's message after its fetch of the getter failed (updateIconStop, #383): "Couldn't download the Mordecai
+//     updater." then the proxy or script paragraph by the stop choice, else today's words byte for byte. Exit 0.
 //   node scripts/install/setup-check.mjs proxy-settings
 //     For the harness's self-test: prints the proxy reader's answer for the settings file MORDECAI_PROXY_SETTINGS names (proxyLine;
 //     what reg.exe prints on Windows, what /usr/sbin/scutil --proxy prints on a Mac).
@@ -656,9 +664,9 @@ const COLOUR = new RegExp(`${ESC}\\[([0-9;]*)m`, "g");
 /** Text without colour codes or other terminal sequences, its lines as they were. */
 export const withoutColour = (text) => String(text ?? "").replace(SEQUENCE, "");
 
-// Terminal sequences and control characters out; one line of single spaces, at most 300 characters (or max).
-function plainLine(text, max = ERROR_LINE_MAX) {
-  const line = [...withoutColour(text)]
+// Terminal sequences and control characters out; one line of single spaces.
+const tidyLine = (text) =>
+  [...withoutColour(text)]
     .map((ch) => {
       const code = ch.codePointAt(0);
       return code < 32 || (code >= 127 && code < 160) ? " " : ch;
@@ -666,16 +674,24 @@ function plainLine(text, max = ERROR_LINE_MAX) {
     .join("")
     .replace(/\s+/g, " ")
     .trim();
+
+// The line tidied, at most 300 characters (or max).
+function plainLine(text, max = ERROR_LINE_MAX) {
+  const line = tidyLine(text);
   return line.length > max ? `${line.slice(0, max - 3)}...` : line;
 }
 
 // cmd.exe's own refusal when it can't find the tool to run: Windows' words, not the tool's, so never "Microsoft said".
 const CMD_REFUSAL = /is not recognized as an internal or external command|^operable program or batch file\.?$|^The system cannot find the (?:path|file) specified\.?$/i;
 
+// A line of a Node.js stack trace: "at <name> (<file>:<line>:<column>)" or "at <file>:<line>:<column>" (a sentence that begins "at least" is not one).
+const STACK_FRAME = /^at\s+(?!least\b)(?:.+\s\(.+:\d+:\d+\)|\S.*:\d+:\d+)$/;
+
+// The text's non-blank lines, tidied and not cut: a stop cuts the one line it quotes, once cleaned.
 const linesOf = (text) =>
   String(text)
     .split(/\r\n|\r|\n/)
-    .map((line) => plainLine(line))
+    .map(tidyLine)
     .filter(Boolean);
 
 /**
@@ -712,9 +728,10 @@ function colouredPrints(text) {
   return prints;
 }
 
-// errorLine's first rule: the message of the last run of red prints ("" when that run holds only session lines), or null when the
-// text has no red print at all.
-function redMessage(all) {
+// errorLine's first rule: the reason of the last run of red prints, whole (not yet cleaned or cut): the first print that isn't a session
+// line, with the next print added when it starts "Details:", their non-blank lines joined in order with single spaces and stack frames
+// dropped. "" when that run holds only session lines, or null when the text has no red print at all.
+function redReason(all) {
   const runs = [];
   let run = null;
   for (const p of colouredPrints(all)) {
@@ -724,34 +741,57 @@ function redMessage(all) {
     } else if (p.text.trim()) run = null;
   }
   if (!runs.length) return null;
-  const prints = runs[runs.length - 1].map(linesOf).filter((lines) => lines.length);
+  const prints = runs[runs.length - 1].map((text) => linesOf(text).filter((line) => !STACK_FRAME.test(line))).filter((lines) => lines.length);
   const at = prints.findIndex((lines) => !SESSION_LINE.test(lines[0]));
   if (at < 0) return "";
   const details = prints[at + 1];
-  const said = details && /^Details:/i.test(details[0]) ? `${prints[at][0]} ${details.join(" ")}` : prints[at][0];
-  return plainLine(said);
+  const said = details && /^Details:/i.test(details[0]) ? [...prints[at], ...details] : prints[at];
+  return said.filter((line) => !SESSION_LINE.test(line)).join(" ");
+}
+
+// A line cut at max characters ("..." at its end). An AADSTS code the cut would drop or split stays whole: the text is cut shorter, then
+// "... " and the code, so the IT admin can look it up.
+function cutLine(line, max = ERROR_LINE_MAX) {
+  if (line.length <= max) return line;
+  const code = /AADSTS\d+/.exec(line);
+  if (code && code.index + code[0].length > max - 3) {
+    const tail = `... ${code[0]}`;
+    return `${line.slice(0, max - tail.length).trimEnd()}${tail}`;
+  }
+  return `${line.slice(0, max - 3)}...`;
+}
+
+// Private details out of a line a stop quotes after "Microsoft said:" or "Git said:": trace and correlation ids dropped; in a sentence
+// with a Microsoft error code every value in single quotes (account, identity provider, organization, application; not an apostrophe
+// inside a word) hidden; then every web address, and what hidePrivate hides. The Microsoft error code and its wording stay.
+function cleanSaid(line) {
+  let text = line.replace(/\s*\b(?:Trace|Correlation) ID: \S+/g, "");
+  if (MICROSOFT_CODE.test(text)) text = text.replace(/(?<!\w)'[^']*'(?!\w)/g, "'<name>'");
+  return hidePrivate(text.replace(/\b(?:https?|ssh|git):\/\/[^\s'"<>\])]+/gi, "<address>"));
 }
 
 /**
  * The one line a stop adds after "Microsoft said:", out of what Microsoft's setup tool printed on its error stream (the
  * installers run it with FORCE_COLOR=1, so its errors stay red when the stream is a file or a pipe). "" when it said
  * nothing a person can use.
- *  - The message is the first line of the first red print in the last run of red prints (prints with only blank text
- *    between them). When the next red print starts with "Details:", its text is added. Tails and session lines (Session
- *    ID, Operation ID) are never the message: a run of only session lines gives no line.
+ *  - The reason is the last run of red prints' first print that isn't a session line (prints with only blank text between
+ *    them are one run), its non-blank lines joined in order with single spaces and its stack frames dropped. When the next red
+ *    print starts with "Details:", its lines are added. Tails and session lines (Session ID, Operation ID) are never the reason:
+ *    a run of only session lines gives no line.
  *  - With no red: the first line that starts with "error:" or names an error ("TypeError: ..."), else the last line that
  *    isn't blank or a session line. cmd.exe's "... is not recognized as an internal or external command, operable program
  *    or batch file." or "The system cannot find the path specified." (the tool isn't there to start) is Windows' own text and gives no line.
- *  - A line for a service the tool couldn't reach (toolCause "unreachable") goes through hidePrivate, so it names no proxy address,
- *    user name or password (#381).
+ *  - Private details are hidden on every line (cleanSaid: ids, quoted names beside a Microsoft error code, web addresses, email
+ *    addresses, user-folder paths), then the line is cut at 300 characters, keeping an AADSTS code whole (cutLine). A line for a
+ *    service the tool couldn't reach (toolCause "unreachable") goes through hidePrivate alone, so it names no proxy address,
+ *    user name or password and keeps the service's address, which is what IT looks up (#381).
  */
 export function errorLine(text) {
   const all = String(text ?? "");
-  const red = redMessage(all);
+  const red = redReason(all);
   const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
-  const line = red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
-  // The tool's line for a service it couldn't reach can name a proxy's address and a user name: cleaned before any stop shows it (#381).
-  return toolCause(line) === "unreachable" ? hidePrivate(line) : line;
+  const reason = red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
+  return cutLine(toolCause(reason) === "unreachable" ? hidePrivate(reason) : cleanSaid(reason));
 }
 
 /**
@@ -816,6 +856,8 @@ const CUT_OFF = /RPC failed|unexpected disconnect|remote end hung up|early EOF|C
 const PUSH_REFUSED = /^! \[(?:rejected|remote rejected|remote failure)\] .*\(.+\)$/;
 const CLOSING = /failed to push some refs|^To \S+$/;
 const UNREACHABLE = /Could not resolve (?:host|proxy)|Failed to connect to|Could(?:n't| not) connect to server|Connection refused/i;
+// A proxy answered and refused the tunnel, or asked for a sign-in (#377): curl's words through Git, today's and an older curl's.
+const PROXY_REFUSED = /CONNECT tunnel failed, response|from proxy after CONNECT|Proxy CONNECT aborted/i;
 
 /**
  * The one cleaning of a line a stop quotes (#381): a web address that carries a user name or password (scheme://user:pass@...), all
@@ -836,17 +878,9 @@ export function hidePrivate(line) {
     );
 }
 
-// Private details out of one line of what Git said: trace and correlation ids dropped; in a Microsoft error sentence every
-// value in single quotes (account, identity provider, organization, application) hidden; then every web address, and what
-// hidePrivate hides. The Microsoft error code and its wording stay.
+// Private details out of one line of what Git said: cleanSaid, and the address Git couldn't resolve or connect to.
 function cleanGitLine(line) {
-  let text = line.replace(/\s*\b(?:Trace|Correlation) ID: \S+/g, "");
-  if (MICROSOFT_CODE.test(text)) text = text.replace(/'[^']*'/g, "'<name>'");
-  text = hidePrivate(text.replace(/\b(?:https?|ssh|git):\/\/[^\s'"<>\])]+/gi, "<address>")).replace(
-    /(Could not resolve (?:host|proxy):|Failed to connect to) (?!<)\S+/gi,
-    "$1 <address>",
-  );
-  return plainLine(text);
+  return plainLine(cleanSaid(line).replace(/(Could not resolve (?:host|proxy):|Failed to connect to) (?!<)\S+/gi, "$1 <address>"));
 }
 
 /**
@@ -854,7 +888,8 @@ function cleanGitLine(line) {
  * (private details hidden; "" when no line names the cause), whether a check that rejected the upload timed out, and whether
  * setup uploads once more ("sign-in" when Git says "Authentication failed for" and no sign-in window was closed before it: a
  * stored sign-in that expired, or a fresh one refused on first use; "check-timeout" when a check on Microsoft's side timed out).
- * Causes: window-closed, blocked, browser-refused, refused, rejected, behind, cut-off, unreachable, unknown. A Microsoft error
+ * Causes: window-closed, blocked, browser-refused, refused, rejected, behind, proxy-refused (a proxy refused the tunnel or asked for a
+ * sign-in, #377), cut-off, unreachable, unknown. A Microsoft error
  * code is "blocked" (the IT admin's move) unless it is one of REFUSED_CODE (the Manager's: another account, an expired grant).
  */
 export function gitSaid(text) {
@@ -881,6 +916,7 @@ export function gitSaid(text) {
   }
   if (find(BEHIND)) return said("behind", find(BEHIND));
   if (find(REFUSED)) return said("refused", find(SIGN_IN_REFUSED) ?? find(REFUSED), { retry: retrySignIn });
+  if (find(PROXY_REFUSED)) return said("proxy-refused", find(PROXY_REFUSED));
   if (find(CUT_OFF)) return said("cut-off", find(/RPC failed/) ?? find(CUT_OFF));
   if (find(UNREACHABLE)) return said("unreachable", find(UNREACHABLE));
   if (find(PUSH_REFUSED)) return said("unknown", find(PUSH_REFUSED));
@@ -906,25 +942,44 @@ const UPLOAD_CAUSE = {
     "Microsoft's copy of this app already has changes this computer doesn't have, and setup never replaces them. Ask whoever supports Mordecai to bring those changes into this copy first.",
   "cut-off": () => "The upload started but couldn't finish sending: the network cut it off. If it happens again, give your IT admin the line below.",
   unreachable: () => "This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft.",
+  "proxy-refused": () => "",
   unknown: () => "",
 };
 
 /**
+ * The cause setup's network retry reads in what Git said (#377, #382): "network" when Git couldn't connect (gitSaid's unreachable),
+ * "proxy-refused" when a proxy refused the tunnel or asked for a sign-in, "" for any other cause (today's git-retry reads those).
+ */
+export function gitNetworkCause(text) {
+  return { unreachable: "network", "proxy-refused": "proxy-refused" }[gitSaid(text).cause] ?? "";
+}
+
+/**
  * The stop a failed upload ends in, for the black window and the dialog alike: "Couldn't upload your copy to Microsoft.",
  * whose move it is, that running setup again asks nothing it already asked and builds the app before it uploads, then
- * "Git said:" and the line (left out when Git named no cause).
+ * "Git said:" and the line (left out when Git named no cause). The stop choice (stopChoice, #382) comes first: a proxy that refused,
+ * or a connection that failed while Git used a proxy (`env`: the run's variables after any retry; Git uses HTTPS_PROXY, else
+ * ALL_PROXY), says the proxy sentence; one that failed with no proxy where the computer finds its proxy through a script (`reading`:
+ * readProxy's answer, or a function that reads it, called only then) the script sentence; each in place of the cause's own words.
  */
-export function uploadStop(text, account = "") {
+export function uploadStop(text, account = "", { env = {}, reading = NO_PROXY_SETTING } = {}) {
   const { cause, line, timedOut } = gitSaid(text);
+  const network = gitNetworkCause(text);
+  const choice = network ? stopChoice(network, { used: usedProxy("git", env), reading }) : "";
+  const sentence = { proxy: () => proxySentence(UPLOAD_SITE, UPLOAD_DETAIL), script: () => scriptSentence(UPLOAD_DETAIL) }[choice];
   return [
     "Couldn't upload your copy to Microsoft.",
-    UPLOAD_CAUSE[cause](accountName(account), timedOut),
+    sentence ? sentence() : UPLOAD_CAUSE[cause](accountName(account), timedOut),
     "Running setup again asks no question it already asked: it builds the app again, then uploads.",
     line ? `Git said: ${line}` : "",
   ]
     .filter(Boolean)
     .join(" ");
 }
+
+// The upload's row of the stop choice's sentences (#377): the site a proxy may block and what to show IT.
+const UPLOAD_SITE = "Git's upload to Microsoft";
+const UPLOAD_DETAIL = "the line below";
 
 /** How long setup waits before it uploads once more after a check on Microsoft's side timed out, in seconds. */
 export const UPLOAD_RETRY_WAIT_SECONDS = 10;
@@ -1071,7 +1126,7 @@ const GCM_SAID = [
  * (errorLine) still follows the stop.
  */
 export function gcmSaid(text, platform) {
-  const message = redMessage(String(text ?? ""));
+  const message = redReason(String(text ?? ""));
   const hit = message ? GCM_SAID.find(([sentence]) => sentence.test(message)) : undefined;
   return hit ? gcmStop(platform, hit[1]) : "";
 }
@@ -1099,7 +1154,7 @@ export function setupFolderShown(env = process.env) {
  */
 export function blockedToolStop(text, folderShown) {
   const all = String(text ?? "");
-  if (redMessage(all) !== null) return "";
+  if (redReason(all) !== null) return "";
   const line = linesOf(all).find((one) => WINDOWS_BLOCKED.test(one));
   if (!line) return "";
   return `Microsoft's setup tool didn't start: Windows blocked it. Your organization's rules don't let programs run from the setup folder (${folderShown}). This is for your IT admin: ask them to allow the places listed in INSTALL.md under "${IT_ADMIN_HEAD}".\n\nWindows said: ${line}`;
@@ -1476,8 +1531,10 @@ const readingOf = (reading) => {
  * proxy without a user name, and NODE_OPTIONS with the trust option. Each only where it changes something; every value is checked.
  * `signIn`: the tool's call is `auth login`, so a browser opens again, and the window says so last (SIGN_IN_AGAIN_LINE).
  * `platform`: on a Mac ("darwin") the proxy variables are set in both letter cases (RETRY_NAMES_MAC), each spelling compared as it is.
+ * `updateIcon`: the Mac Update icon asks for its curl fetch of the getter (#383), so a retry through the computer's proxy says the
+ * icon's own line (UPDATE_ICON_WORDS.retry) in place of the installer's.
  */
-export function retryEnv(program, env = process.env, { signIn = false, cause = "certificate", reading = () => readProxy({ env }), platform = process.platform } = {}) {
+export function retryEnv(program, env = process.env, { signIn = false, cause = "certificate", reading = () => readProxy({ env }), platform = process.platform, updateIcon = false } = {}) {
   if (!["npm", "tool", "git", "curl"].includes(program)) return null;
   const read = readingOf(reading);
   const nodeOptions = env.NODE_OPTIONS ?? "";
@@ -1496,7 +1553,7 @@ export function retryEnv(program, env = process.env, { signIn = false, cause = "
     const noProxy = envValue(env, "NO_PROXY").split(",").map((e) => e.trim().toLowerCase());
     if (computer.kind === "proxy" && computer.address !== used.address) {
       computerOn = true;
-      says.push(INSTALLER_RETRY_LINE);
+      says.push(updateIcon && program === "curl" ? UPDATE_ICON_WORDS.retry : INSTALLER_RETRY_LINE);
     } else if (computer.kind === "proxy" && computer.leaveOut.some((e) => !noProxy.includes(e))) says.push(LEAVE_OUT_LINE);
     else if (program === "tool" && own.address && !own.credentials && envValue(env, "NODE_USE_ENV_PROXY") !== "1") says.push(TOOL_PROXY_LINE);
     else return null;
@@ -1733,6 +1790,46 @@ export function readProxy({ env = process.env, exec = execText, platform = proce
  * runs before Node.js exists, holds a copy of it, and the installer lint holds the copy equal to this.
  */
 export const CURL_NETWORK_CODES = Object.freeze(["5", "6", "7", "28", "56"]);
+
+/** The cause of a curl call that ended with exit code `code`: "network" for a connection code (CURL_NETWORK_CODES), else "". */
+export const curlCause = (code) => (CURL_NETWORK_CODES.includes(String(code ?? "").trim()) ? "network" : "");
+
+/**
+ * The Mac Update icon's words (#383): the line it shows before it fetches the getter once more through the Mac's proxy, and its stop,
+ * "Couldn't download the Mordecai updater." then the proxy or script paragraph in place of today's advice (connection). Plain ASCII.
+ */
+export const UPDATE_ICON_WORDS = Object.freeze({
+  retry: "The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.",
+  first: "Couldn't download the Mordecai updater.",
+  connection: "Check your internet connection and try again.",
+  proxy: "This Mac is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.",
+  script: "This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.",
+});
+
+/**
+ * The Mac Update icon's message after its fetch of the getter failed with curl exit code `code`, by the stop choice (stopChoice): the
+ * proxy paragraph when the fetch went through a proxy (the run's own, or the retry's), the script paragraph when there was none and the
+ * Mac finds its proxy through a script, else today's words byte for byte. `env`: the icon's environment; `reading`: readProxy's answer,
+ * or a function that reads it (called only for a connection code with no proxy).
+ */
+export function updateIconStop(code, { env = process.env, reading = () => readProxy({ env }) } = {}) {
+  const choice = stopChoice(curlCause(code), { used: usedProxy("curl", env), reading });
+  const paragraph = { proxy: UPDATE_ICON_WORDS.proxy, script: UPDATE_ICON_WORDS.script }[choice];
+  return `${UPDATE_ICON_WORDS.first} ${paragraph ?? UPDATE_ICON_WORDS.connection}`;
+}
+
+/**
+ * The Mac's stop after setup's own Git Credential Manager download failed with curl exit code `code` (#383), by the stop choice: its
+ * first sentence, then the proxy or script sentence with GitHub and the curl line in the Terminal window; else the download stop as it
+ * was (gcmStop mac download). `env` and `reading` as updateIconStop's.
+ */
+export function gcmDownloadStop(code, { env = process.env, reading = () => readProxy({ env }) } = {}) {
+  const choice = stopChoice(curlCause(code), { used: usedProxy("curl", env), reading });
+  const detail = "the curl line in the Terminal window";
+  if (choice === "proxy") return `Couldn't download Git Credential Manager from GitHub. ${proxySentence("GitHub", detail)}`;
+  if (choice === "script") return `Couldn't download Git Credential Manager from GitHub. ${scriptSentence(detail)}`;
+  return gcmStop("mac", "download");
+}
 
 /**
  * The Windows getter's words on a network that needs a proxy (#377, #380): its retry line and its three stops, each "Setup stopped:
@@ -2317,7 +2414,8 @@ function main([command, ...args]) {
     }
   }
   if (command === "gcm-stop") {
-    const stop = gcmStop(args[0], args[1]);
+    // The Mac's download stop with curl's exit code (#383) follows the stop choice; every other stop is as it was.
+    const stop = args[0] === "mac" && args[1] === "download" && args[2] !== undefined ? gcmDownloadStop(args[2], { env: process.env }) : gcmStop(args[0], args[1]);
     if (stop) console.log(stop);
     return stop ? 0 : 1;
   }
@@ -2367,7 +2465,7 @@ function main([command, ...args]) {
   }
   if (command === "upload-stop") {
     const [account = ""] = args;
-    console.log(uploadStop(readStdin(), account));
+    console.log(uploadStop(readStdin(), account, { env: process.env, reading: () => readProxy() }));
     return 0;
   }
   if (command === "upload-words" && ["first", "update"].includes(args[0]) && args[1]) {
@@ -2430,17 +2528,26 @@ function main([command, ...args]) {
     console.log(proxyLine(readProxy()));
     return 0;
   }
+  if (command === "curl-stop" && args[0] === "update-icon") {
+    console.log(updateIconStop(args[1] ?? "", { env: process.env }));
+    return 0;
+  }
   if (command === "retry-env" && args[0]) {
-    // The cause and the sign-in flag in either order after the program; a call with no cause asks about a certificate (#339's).
-    const cause = args.slice(1).find((word) => ["certificate", "network", "proxy-refused"].includes(word)) ?? "certificate";
-    const retry = retryEnv(args[0], process.env, { signIn: args.slice(1).includes("sign-in"), cause });
+    // The cause and the sign-in flag in either order after the program; a call with no cause asks about a certificate (#339's). curl
+    // may name its exit code instead (#383): a connection code is network, any other code no retry. For git (#382) the cause is
+    // Git's, from what it printed on its error stream on standard input (gitNetworkCause).
+    const words = args.slice(1);
+    const code = args[0] === "curl" ? words.find((word) => /^\d+$/.test(word)) : undefined;
+    const cause =
+      args[0] === "git" ? gitNetworkCause(readStdin()) : code !== undefined ? curlCause(code) || "none" : (words.find((word) => ["certificate", "network", "proxy-refused"].includes(word)) ?? "certificate");
+    const retry = retryEnv(args[0], process.env, { signIn: words.includes("sign-in"), cause, updateIcon: words.includes("update-icon") });
     if (!retry) return 1;
     for (const [name, value] of Object.entries(retry.vars)) console.log(`${name}=${value}`);
     for (const line of retry.says) console.log(line);
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in] | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

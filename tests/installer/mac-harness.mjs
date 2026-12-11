@@ -10,8 +10,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
-import { FAKE_GIT, PATH_GIT_MODES, otherHelpers } from "./fake-git.mjs";
-import { CHIPS, CURL_MODES, XCODE_SELECT_MODES } from "./mac-standin.mjs";
+import { FAKE_GIT, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, otherHelpers, pushRoute, tracedPushes } from "./fake-git.mjs";
+import { CHIPS, CURL_MODES, CURL_NETWORKS, XCODE_SELECT_MODES } from "./mac-standin.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 
@@ -127,6 +127,8 @@ export function newSandbox(scenario, root = harnessRoot()) {
     gcmLog: path.join(harness, "fake-gcm.jsonl"),
     gitHostLog: path.join(harness, "fake-git-host.jsonl"),
     gitTrace: path.join(harness, "git-trace.txt"),
+    // Git's event trace (GIT_TRACE2_EVENT): which proxy variables each push ran with (#382, pushProxyProblems).
+    gitTrace2: path.join(harness, "git-trace2.jsonl"),
     gitHost: null,
     // The download stand-in (prepareDownloads): the folder MORDECAI_DOWNLOAD_DIR names, and the list MORDECAI_DOWNLOADS names.
     downloads: path.join(dir, "downloads"),
@@ -309,7 +311,8 @@ function findGitDir(base = process.env) {
  * GIT_*, GCM_*. Git runs cut off from this Mac's own Git settings, as on Windows (harness.psm1 New-ChildEnvironment): no system
  * settings (Apple's Git keeps its keychain helper there; the user's are the sandbox's, through HOME), Git Credential Manager's prompts
  * off as a backstop, and every program Git starts traced, so a run that reached any credential helper but the stand-in is red
- * (credentialHelperProblems). The stand-in setup tool links the copy to the stand-in Git host and writes the stand-in helper into the
+ * (credentialHelperProblems); Git's event trace records every Git run's proxy variables (GIT_TRACE2_EVENT, GIT_TRACE2_ENV_VARS: #382,
+ * pushProxyProblems). The stand-in setup tool links the copy to the stand-in Git host and writes the stand-in helper into the
  * copy's own settings (fake-git.mjs). A null value in `extra` removes the variable. `noNode` (a Mac with no Node.js, spec #361): neither
  * the runner's Node.js folder nor the folder of the runner's Git (which may sit beside a Node.js) is on PATH; the phase's Git comes
  * from the stand-in Git wrapper in `pathFirst`, which runs the runner's own by its full path.
@@ -339,6 +342,8 @@ export function buildEnvironment({ sandbox, extra = {}, pathFirst, toolContract,
     FAKE_GIT,
   };
   if (sandbox.gitTrace) env.GIT_TRACE = sandbox.gitTrace;
+  if (sandbox.gitTrace2) env.GIT_TRACE2_EVENT = sandbox.gitTrace2;
+  env.GIT_TRACE2_ENV_VARS = GIT_TRACE2_ENV_VARS;
   if (sandbox.gitHost) env.FAKE_GIT_HOST = sandbox.gitHost;
   for (const [k, v] of Object.entries(extra)) {
     if (v === null || v === undefined) delete env[k];
@@ -371,9 +376,12 @@ export function stopFakeGitHost(child) {
   if (child && child.exitCode === null && !child.killed) child.kill();
 }
 
-/** What the stand-in Git host does in this run of the scenario: the run's number and its FAKE_MS_FAIL words (upload-401, upload-check, ...). */
-export function setFakeGitHostRun(sandbox, run, fail = "") {
-  fs.writeFileSync(path.join(sandbox.harness, "fake-git-host.txt"), `${run}\n${fail}\n`);
+/**
+ * What the stand-in Git host does in this run of the scenario: the run's number, its FAKE_MS_FAIL words (upload-401, upload-check, ...),
+ * and how its inspecting proxy answers each CONNECT (the phase's proxyAnswer: refuse or sign-in; "" refuses, as it always did).
+ */
+export function setFakeGitHostRun(sandbox, run, fail = "", proxy = "") {
+  fs.writeFileSync(path.join(sandbox.harness, "fake-git-host.txt"), `${run}\n${fail}\n${proxy}\n`);
 }
 
 /**
@@ -856,6 +864,10 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       fs.writeFileSync(path.join(sandbox.setup, "gcm-version"), `${GCM_STANDIN_VERSION.split("+")[0]}\n`);
       return;
     }
+    case "old-module":
+      // An app folder from before the Update icon's calls (#383): its setup-check.mjs knows retry-env (#379) but not curl-stop, so the
+      // Update icon asks it nothing. Were it asked anyway, its answer would show in the window ("OLD MODULE ANSWERED") and set a proxy.
+      return fs.writeFileSync(path.join(appDir, OLD_MODULE_FILE), OLD_MODULE_TEXT);
     case "second-remote":
       expired();
       changed();
@@ -865,6 +877,10 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       throw new Error(`Unknown set-up step '${before}'.`);
   }
 }
+
+/** The app folder's setup Module, and what old-module puts in its place: an older Module that knows retry-env but has no "curl-stop". */
+export const OLD_MODULE_FILE = "scripts/install/setup-check.mjs";
+export const OLD_MODULE_TEXT = '// An older setup Module: it knows retry-env (#379), not the Update icon stop call (tests/installer, old-module).\nconsole.log("HTTPS_PROXY=http://127.0.0.1:9\\nOLD MODULE ANSWERED");\n';
 
 /** The stand-in node's modes (a phase's `node`): the version it reports. */
 export const NODE_MODES = { v22: "v22.14.0" };
@@ -1352,6 +1368,8 @@ export function phaseModeProblem(phase) {
   if (phase.nodeDownload !== undefined && !DOWNLOAD_VARIANTS.includes(phase.nodeDownload)) return `Unknown nodeDownload variant '${phase.nodeDownload}' (${DOWNLOAD_VARIANTS.join(", ")}).`;
   if (phase.node !== undefined && !(phase.node in NODE_MODES)) return `Unknown stand-in node '${phase.node}' (${Object.keys(NODE_MODES).join(", ")}).`;
   if (phase.chip !== undefined && !CHIPS.includes(phase.chip)) return `Unknown chip '${phase.chip}' (${CHIPS.join(", ")}).`;
+  if (phase.curlMode !== undefined && !CURL_NETWORKS.includes(phase.curlMode)) return `Unknown stand-in curl network '${phase.curlMode}' (${CURL_NETWORKS.join(", ")}).`;
+  if (phase.curlProxied !== undefined && phase.entry !== "update-icon") return "curlProxied reads the Update icon's fetches: it needs entry update-icon.";
   if (phase.noNode && phase.node !== undefined) return "A phase with no Node.js on PATH (noNode) can't also name a stand-in node.";
   return null;
 }
@@ -1421,11 +1439,18 @@ export function trustRetryProblems({ npmCalls = [], msCalls = [], phase = {} }) 
 /** The settings fixtures a phase may name (proxySettings): none (every phase's default), manual, script (proxy-samples.mjs). */
 export const PROXY_SETTINGS = Object.keys(HARNESS_MAC_PROXY_SETTINGS);
 /**
- * The run proxies a phase may name (runProxy): fixture, the settings fixture's own proxy as the run's HTTPS_PROXY and HTTP_PROXY; own
- * (#381), the stand-in Git host's port as the run's own proxy whatever the fixture; credential (#381), the same behind a made-up
- * user name and password, which setup must never send, show or write.
+ * The run proxies a phase may name (runProxy), each the run's own HTTPS_PROXY, HTTP_PROXY and their lower-case spellings: fixture,
+ * the settings fixture's own proxy; own (#381), the stand-in Git host's port whatever the fixture (its inspecting proxy, which
+ * proxyAnswer says how to answer, #382); credential (#381), the same behind a made-up user name and password, which setup must never
+ * send, show or write; held (#382), HELD_PROXY, a port nothing listens on, so Git fails at once with "Failed to connect".
  */
-export const RUN_PROXIES = ["fixture", "own", "credential"];
+export const RUN_PROXIES = ["fixture", "own", "credential", "held"];
+/** The closed port a phase's held proxy names: port 1 on loopback, where nothing listens on a Mac or in the Docker job. */
+export const HELD_PROXY = "http://127.0.0.1:1";
+/** Git's own proxy setting a phase may name (gitProxy): held, http.proxy = HELD_PROXY for this run's Git only (GIT_CONFIG_COUNT). */
+export const GIT_PROXIES = ["held"];
+/** How the stand-in Git host's inspecting proxy answers each CONNECT (proxyAnswer, #382): refuse (403) or sign-in (407). */
+export const PROXY_ANSWERS = ["refuse", "sign-in"];
 /** The variables no phase sets through env, in any letter case: a phase proxy is a named option, and the lever is the harness's. */
 export const PROXY_ENV_NAMES = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "MORDECAI_PROXY_SETTINGS"];
 // The variables that name a proxy, in any letter case.
@@ -1448,6 +1473,8 @@ export function proxyPhaseProblem(phase) {
   if (phase.proxySettings !== undefined && !PROXY_SETTINGS.includes(phase.proxySettings)) return `Unknown proxySettings '${phase.proxySettings}' (${PROXY_SETTINGS.join(", ")}).`;
   if (phase.runProxy !== undefined && !RUN_PROXIES.includes(phase.runProxy)) return `Unknown runProxy '${phase.runProxy}' (${RUN_PROXIES.join(", ")}).`;
   if (phase.runProxy === "fixture" && phase.proxySettings !== "manual") return "runProxy fixture names the settings fixture's proxy: it needs proxySettings manual.";
+  if (phase.gitProxy !== undefined && !GIT_PROXIES.includes(phase.gitProxy)) return `Unknown gitProxy '${phase.gitProxy}' (${GIT_PROXIES.join(", ")}).`;
+  if (phase.proxyAnswer !== undefined && !PROXY_ANSWERS.includes(phase.proxyAnswer)) return `Unknown proxyAnswer '${phase.proxyAnswer}' (${PROXY_ANSWERS.join(", ")}).`;
   return null;
 }
 
@@ -1455,7 +1482,10 @@ export function proxyPhaseProblem(phase) {
  * A phase's proxy environment (#379 owns the Mac harness's): { extra, proxy } or { problem }. Every phase gets MORDECAI_PROXY_SETTINGS,
  * the settings fixture it names (proxySettings, none by default) written to the harness folder with `port` (the stand-in Git host's, so
  * nothing that goes through the proxy reaches the network), and FAKE_NPM_PROXY, the fixture's proxy ("" for none and script), which the
- * stand-in npm's offline modes wait for. runProxy fixture sets the run's HTTPS_PROXY, HTTP_PROXY and their lower-case spellings to it.
+ * stand-in npm's offline modes wait for. runProxy sets the run's HTTPS_PROXY, HTTP_PROXY and their lower-case spellings: fixture to it,
+ * own to the stand-in Git host's proxy (the manual fixture's, as the port is the host's), credential to that behind a made-up user name,
+ * held to HELD_PROXY. gitProxy held sets Git's own http.proxy to HELD_PROXY for this run (GIT_CONFIG_COUNT, which setup adds to, never
+ * reads). `standIn` is the stand-in host's proxy.
  * Refused: proxyPhaseProblem's, and a fixture that names any host but 127.0.0.1 (`settings` is the fixtures, for the self-test).
  */
 export function proxyPhase({ dir, phase, index = 0, port, settings = HARNESS_MAC_PROXY_SETTINGS }) {
@@ -1468,11 +1498,14 @@ export function proxyPhase({ dir, phase, index = 0, port, settings = HARNESS_MAC
   const file = path.join(dir, `proxy-settings-${index + 1}.txt`);
   fs.writeFileSync(file, text);
   const fixture = kind === "manual" ? `http://127.0.0.1:${port}` : "";
+  const standIn = `http://127.0.0.1:${port}`;
   const extra = { MORDECAI_PROXY_SETTINGS: file, FAKE_NPM_PROXY: fixture };
-  // The proxy a call through it names: the fixture's, or the run's own (runProxy own and credential, its address without the user name).
-  const own = { fixture, own: `http://127.0.0.1:${port}`, credential: `http://user:secret@127.0.0.1:${port}` }[phase.runProxy] ?? "";
+  // The run's own proxy: the fixture's, the stand-in host's (own; credential with a made-up user name), or the held port.
+  const own = { fixture, own: standIn, credential: `http://user:secret@127.0.0.1:${port}`, held: HELD_PROXY }[phase.runProxy] ?? "";
   for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]) if (own) extra[name] = own;
-  return { extra, proxy: phase.runProxy ? `http://127.0.0.1:${port}` : fixture };
+  if (phase.gitProxy === "held") Object.assign(extra, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.proxy", GIT_CONFIG_VALUE_0: HELD_PROXY });
+  // The proxy a call through it names (npmProxied, msProxied): the stand-in host's for own and credential (without the user name).
+  return { extra, proxy: ["own", "credential"].includes(phase.runProxy) ? standIn : fixture, standIn };
 }
 
 /** The installer environment's proxy variables that name a host other than 127.0.0.1, in any letter case: the harness refuses the phase. */
@@ -1530,6 +1563,43 @@ export function npmProxyProblems({ npmCalls = [], msCalls = [], phase = {}, prox
     }
   }
   return problems;
+}
+
+/**
+ * How each git push of a run went, in order, from Git's event trace (fake-git.mjs tracedPushes, pushRoute): "direct" (no HTTPS_PROXY),
+ * "held" (HELD_PROXY), "stand-in" (the stand-in Git host's proxy, `standIn`) or "stand-in+loopback" (that, with loopback in NO_PROXY).
+ * `skip`: the pushes of earlier phases.
+ */
+export function pushRoutes(sandbox, standIn, skip = 0) {
+  const trace = read(sandbox.gitTrace2);
+  return trace === null ? [] : tracedPushes(trace).slice(skip).map((p) => pushRoute(p, { held: HELD_PROXY, standIn }));
+}
+
+/**
+ * The upload through a proxy (#382) against a phase's keys (the Windows harness's PushProxied, Connects, ConnectTo):
+ *   pushProxied  how each git push of the run went, in order (pushRoutes)
+ *   connects     how many CONNECT requests the stand-in host's inspecting proxy answered in this run (`hostCalls`, its log's lines)
+ *   connectTo    the host:port every CONNECT request of this run asked for
+ */
+export function pushProxyProblems({ pushes = [], hostCalls = [], phase = {} }) {
+  const problems = [];
+  if (phase.pushProxied && pushes.join(",") !== phase.pushProxied.join(",")) problems.push(`the pushes went [${pushes.join(", ")}], not [${phase.pushProxied.join(", ")}]`);
+  const connects = hostCalls.filter((c) => c.method === "CONNECT");
+  if (phase.connects !== undefined && connects.length !== phase.connects) problems.push(`the stand-in proxy answered ${connects.length} CONNECT request(s) in this run, not ${phase.connects}`);
+  if (phase.connectTo) for (const c of connects.filter((c) => c.path !== phase.connectTo)) problems.push(`a CONNECT request asked for ${c.path}, not ${phase.connectTo}`);
+  return problems;
+}
+
+/**
+ * How each of the curl stand-in's calls reached the network (#383), against a phase's curlProxied ("direct"/"proxy" for each call, in
+ * order): "proxy" through `proxy` (the settings fixture's) with -x, and https_proxy that proxy too; "direct" with no -x and no
+ * https_proxy; "other" for anything between. Returns the problems; none when the phase names no curlProxied.
+ */
+export function curlProxiedProblems(want, curlCalls = [], proxy = "") {
+  if (want === undefined) return [];
+  const route = (c) => (!c.proxy && !c.httpsProxy ? "direct" : proxy && c.proxy === proxy && c.httpsProxy === proxy ? "proxy" : "other");
+  const got = curlCalls.map(route).join(",");
+  return got === want.join(",") ? [] : [`the Update icon's curl calls went [${got}], not [${want.join(",")}] ('proxy': -x ${proxy || "the fixture's proxy"} and https_proxy the same)`];
 }
 
 /**

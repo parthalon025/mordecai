@@ -274,6 +274,27 @@ jobs:
           grep -q 'info: user cancelled the credential request' "$t/window-errors.txt" || { echo "::error::Git's error line didn't reach the window"; ok=no; }
           [ "$ok" = yes ]
 
+      # The Update icon's text is written by install-mac.sh (write_setup_files), not kept as a file, so bash -n above never reads it.
+      # Taken out by name and run under bash 3.2, the function writes the icon into a scratch setup folder; the icon must parse under
+      # bash 3.2 (#383: a failed fetch now runs lines of its own), and its first fetch must still be today's line.
+      - name: The Update icon's text parses under bash 3.2
+        run: |
+          t="$RUNNER_TEMP/update-icon"
+          mkdir -p "$t/app/scripts/install"
+          sed -n '/^write_setup_files() {$/,/^}$/p' scripts/install/install-mac.sh > "$t/write_setup_files.sh"
+          grep -q '^write_setup_files() {$' "$t/write_setup_files.sh" || { echo "::error::scripts/install/install-mac.sh has no write_setup_files() function"; exit 1; }
+          cp scripts/install/uninstall-mac.sh "$t/app/scripts/install/"
+          cat > "$t/run.sh" <<'RUN'
+          set -u
+          cd /t/app || exit 1
+          TOOLS=/t/setup APP_VERSION=1.2.3 APP_DIR=/t/app REPO=owner/repo BRANCH=main NODE_FLOOR=24
+          clear_download_mark() { :; }
+          . /t/write_setup_files.sh
+          write_setup_files || exit 1
+          bash -n "/t/setup/Update Mordecai.command"
+          RUN
+          docker run --rm -v "$t:/t" bash:3.2 bash /t/run.sh || { echo "::error::the Update icon's text doesn't parse under bash 3.2"; exit 1; }
+          grep -qxF 'if script="$(curl -fsSL https://raw.githubusercontent.com/owner/repo/main/scripts/install/get-mordecai.sh)"; then' "$t/setup/Update Mordecai.command" || { echo "::error::the Update icon's first fetch isn't today's line"; exit 1; }
       # The Mac installer hands what a Manager typed to the setup Module in share_words (install-mac.sh): the typed addresses go in on standard
       # input as plain lines, and only fixed words and digits are arguments. Taken out by name and run on its own under bash 3.2 against a
       # stand-in Node.js with a hostile address, the stand-in must get exactly the fixed words and the address untouched, and when it
@@ -553,6 +574,7 @@ jobs:
           }
           run_one fault-signin 0
           run_one fault-register 0
+          run_one fault-register-no-environment 0
           exit $status
 
       # Who can open the link, and the sharing question an update asks only when sharing is open (spec #295, #301): the Mac twins of the Windows
@@ -586,9 +608,10 @@ jobs:
 
       # A network that needs a proxy (spec #377, #379): every phase reads the Mac's proxy from a settings fixture (what /usr/sbin/scutil
       # --proxy prints, every host 127.0.0.1); npm tries once more through the Mac's proxy, and its stop names the proxy or the script.
+      # The Update icon (#383) fetches the getter once more through the Mac's proxy, and its stop names the proxy or the script.
       - name: The proxy scenarios (#379)
         if: ${{ !cancelled() }}
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
@@ -612,6 +635,10 @@ jobs:
           run_one proxy-tool-env 0
           run_one proxy-tool-env-credential 0
           run_one proxy-init-fails 0
+          run_one update-icon-proxy 0
+          run_one update-icon-proxy-script 0
+          run_one update-icon-proxy-none 0
+          run_one update-icon-old-folder 0
           exit $status
 
       # The Mac's pasted Terminal lines when their download fails (spec #305, ticket #315): the documented lines of INSTALL.md run in an
@@ -651,6 +678,32 @@ jobs:
           run_one line-second-address-after-partial 0
           run_one line-first-address-only 0
           run_one line-second-address-uninstall 0
+          exit $status
+
+      # Setup's upload on a network that needs a proxy (spec #377, #382): the copy's remote is on a .invalid host, so the push goes only
+      # to the run's proxy (port 1 on loopback, or the stand-in Git host's inspecting proxy, which refuses or asks for a sign-in); setup
+      # tries once more through the Mac's proxy, and its stop names the proxy. proxy-upload-none holds today's words.
+      - name: The proxy upload scenarios (#382)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one proxy-upload-sign-in 0
+          run_one proxy-upload-refuse 0
+          run_one proxy-upload-direct 0
+          run_one proxy-upload-none 0
           exit $status
 
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are

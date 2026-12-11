@@ -185,6 +185,7 @@ import {
   gitFloorStop,
   gitSaid,
   GETTER_PROXY_WORDS,
+  UPDATE_ICON_WORDS,
   iconWhere,
   IT_ADMIN_HEAD,
   joinSentences,
@@ -1773,6 +1774,10 @@ export const PROXY_GUIDE_ROWS = [leadOf(proxySentence("", "")), leadOf(scriptSen
 // the row for its certificate stop opens. They share the script sentence's lead, so the rows above leave them out.
 export const GETTER_GUIDE_STOP = `"${GETTER_PROXY_WORDS.stopped}" then "`;
 export const GETTER_GUIDE_ROWS = [GETTER_PROXY_WORDS.proxy, GETTER_PROXY_WORDS.script, GETTER_PROXY_WORDS.connection].map((s) => `${GETTER_GUIDE_STOP}${s.slice(0, s.indexOf("."))}"`);
+// The Mac Update icon's rows (#383): "On a Mac:", its stop's first sentence, then the first sentence of its proxy or script paragraph
+// (UPDATE_ICON_WORDS). Its connection stop is today's words and keeps no row of its own.
+export const MAC_ICON_GUIDE_STOP = `On a Mac: "${UPDATE_ICON_WORDS.first}" then "`;
+export const MAC_ICON_GUIDE_ROWS = [UPDATE_ICON_WORDS.proxy, UPDATE_ICON_WORDS.script].map((s) => `${MAC_ICON_GUIDE_STOP}${s.slice(0, s.indexOf("."))}"`);
 export const PROXY_GUIDE_CLAUSES = [
   "connects the way it always has first",
   "after a connection fails",
@@ -2014,6 +2019,14 @@ export function proxyGuideProblems(guide) {
     if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell opens ${lead}, expected one (the getter's stops, #380).`);
     for (const row of rows) {
       if (!/\b(Your IT admin's|Yours first)\b/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} doesn't say whose move it is ("Your IT admin's" or "Yours first").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} says "team": the guide says "Manager".`);
+    }
+  }
+  for (const lead of MAC_ICON_GUIDE_ROWS) {
+    const rows = guide.rows.filter((row) => row.first.startsWith(lead));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell opens ${lead}, expected one (the Mac Update icon's stops, #383).`);
+    for (const row of rows) {
+      if (!row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} doesn't say whose move it is ("Your IT admin's").`);
       if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} says "team": the guide says "Manager".`);
     }
   }
@@ -2760,6 +2773,39 @@ function lint() {
   const red = (text) => `\x1b[31m${text}\x1b[39m\n`;
   const yellow = (text) => `\x1b[33m${text}\x1b[39m\n`;
   const SESSION = red("Session ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b");
+  // The "Microsoft said:" line keeps the reason of a multi-line print and hides private details (#284): the print's non-blank lines joined
+  // in order with single spaces, stack frames dropped, hidePrivate's and the Git cleaner's rules applied, then cut at 300 (an AADSTS code the
+  // cut would drop or split kept whole). The first is the tool's real two-print shape for "no developer environment" (made-up words).
+  const NO_ENVIRONMENT =
+    red("Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): Routing is off (fake).\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.") +
+    red("Command failed: app init.") + SESSION;
+  const NO_ENVIRONMENT_SAID =
+    "Failed to resolve a developer environment. Could not provision a Developer environment for your tenant (status 403): Routing is off (fake). To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.";
+  const LONG_SERVICE_MESSAGE = "The service said no, and it said so at some length so that the line is long (fake). ".repeat(2).slice(0, 150);
+  const LONG_PRINT = red(`Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): ${LONG_SERVICE_MESSAGE}\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.`) + SESSION;
+  const AADSTS_LATE = `${"A long first part of Microsoft's sentence. ".repeat(7).trim()} Details follow here: AADSTS50076 asks for more. ${"More words follow it. ".repeat(4).trim()}`;
+  const MULTI_LINE_TESTS = [
+    // the tool's real shape: the whole first print, the second print and the session line left out
+    [NO_ENVIRONMENT, NO_ENVIRONMENT_SAID],
+    // the same with a 150-character service message: at most 300, the first words first
+    [LONG_PRINT, `${`Failed to resolve a developer environment. Could not provision a Developer environment for your tenant (status 403): ${LONG_SERVICE_MESSAGE} To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.`.slice(0, 297)}...`],
+    // a stack frame in a print is dropped, a sentence that begins "at least" is kept
+    [red("Couldn't run the step (fake).\n    at Object.run (C:\\fake\\cli.js:10:5)\n    at C:\\fake\\cli.js:11:7\nat least one connector was refused (fake).") + SESSION, "Couldn't run the step (fake). at least one connector was refused (fake)."],
+    // one line holding an email and a web address
+    [red("Couldn't sign megan@contoso.example in at https://login.fake-ms.invalid/authorize (fake).") + SESSION, "Couldn't sign <email> in at <address> (fake)."],
+    // one AADSTS sentence with a made-up address and quoted account, provider and organization names: the names hidden, the code kept
+    [red("AADSTS50020: User account 'megan@contoso.example' from identity provider 'https://sts.fake-ms.invalid/abc' does not exist in tenant 'Contoso' and cannot access the application 'Mordecai' (fake).") + SESSION,
+      "AADSTS50020: User account '<name>' from identity provider '<name>' does not exist in tenant '<name>' and cannot access the application '<name>' (fake)."],
+    // an apostrophe inside a word is no quote: only the quoted name is hidden
+    [red("AADSTS700016: Microsoft's sign-in can't find the application 'Mordecai' in the directory (fake).") + SESSION, "AADSTS700016: Microsoft's sign-in can't find the application '<name>' in the directory (fake)."],
+    // an AADSTS code after character 300 of a 400-character print is kept whole
+    [red(AADSTS_LATE) + SESSION, `${AADSTS_LATE.slice(0, 300 - "... AADSTS50076".length).trimEnd()}... AADSTS50076`],
+    // a made-up two-line Copilot Studio refusal (the closing message Ask Gestalt off shows)
+    [red("The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention (DLP) policy (fake).\n  Ask your admin to allow it (fake).") + SESSION,
+      "The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention (DLP) policy (fake). Ask your admin to allow it (fake)."],
+    // no red print: the one line setup picks, cleaned
+    ["Error: Cannot reach https://api.fake-ms.invalid/apps as megan@contoso.example (fake).\n", "Error: Cannot reach <address> as <email> (fake)."],
+  ];
   const ERROR_LINE_TESTS = [
     // a warning before the message
     [yellow("A newer version of the CLI is available (fake).") + red("Couldn't reach the environment (fake).") + SESSION, "Couldn't reach the environment (fake)."],
@@ -2790,6 +2836,7 @@ function lint() {
     // colour codes, control characters and a spinner's carriage returns out; at most 300 characters on one line
     [red("\x1b[1mBold\x1b[22m and \x07plain (fake)."), "Bold and plain (fake)."],
     [red("x".repeat(400)), `${"x".repeat(297)}...`],
+    ...MULTI_LINE_TESTS,
   ];
   for (const [text, want] of ERROR_LINE_TESTS) {
     const got = errorLine(text);
@@ -2872,6 +2919,19 @@ function lint() {
       { cause: "unreachable", line: "fatal: unable to access '<address>': Could not resolve host: <address>", retry: "" }],
     ["couldn't connect", `fatal: unable to access '${REPO_URL}/': Failed to connect to contoso-dev.crm.dynamics.com port 443 after 21045 ms: Could not connect to server\n`,
       { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> port 443 after 21045 ms: Could not connect to server", retry: "" }],
+    // The run's proxy is a closed port (Git 2.51 against the harness's held port): still couldn't reach Microsoft.
+    ["couldn't connect to the run's proxy", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': Failed to connect to 127.0.0.1 port 1 after 2012 ms: Could not connect to server\n",
+      { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> port 1 after 2012 ms: Could not connect to server", retry: "" }],
+    // A proxy answered and refused, or asked for a sign-in (#377, #382): Git 2.51's lines against the stand-in Git host's proxy in
+    // sign-in (407) and refuse (403), and the older curl's and the aborted tunnel's wording.
+    ["a proxy asked for a sign-in", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 407\n",
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': CONNECT tunnel failed, response 407", retry: "" }],
+    ["a proxy refused", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 403\n",
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': CONNECT tunnel failed, response 403", retry: "" }],
+    ["a proxy asked for a sign-in (an older curl)", `fatal: unable to access '${REPO_URL}/': Received HTTP code 407 from proxy after CONNECT\n`,
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': Received HTTP code 407 from proxy after CONNECT", retry: "" }],
+    ["a proxy aborted the tunnel", `fatal: unable to access '${REPO_URL}/': Proxy CONNECT aborted\n`,
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': Proxy CONNECT aborted", retry: "" }],
     // Anything else: the line Git named the cause on, never the closing "failed to push" line; paths under a user folder and
     // email addresses hidden.
     ["unknown", `error: src refspec main does not match any\nerror: failed to push some refs to '${REPO_URL}'\n`, { cause: "unknown", line: "error: src refspec main does not match any", retry: "" }],
@@ -2911,6 +2971,9 @@ function lint() {
     ["Microsoft's copy has changes", "", /Microsoft's copy of this app already has changes this computer doesn't have[\s\S]*Git said: ! \[rejected\] HEAD -> main \(fetch first\)$/],
     ["cut off", "", /couldn't finish sending[\s\S]*IT admin[\s\S]*Git said: error: RPC failed/],
     ["couldn't reach Microsoft", "", /couldn't reach Microsoft[\s\S]*IT admin/],
+    // A proxy that refused or asked for a sign-in: the proxy sentence (IT's move), whatever the run's proxy variables (#382).
+    ["a proxy asked for a sign-in", "", /^Couldn't upload your copy to Microsoft\. This computer is set to use a proxy, and the connection through it failed\.[\s\S]*block Git's upload to Microsoft\. Show them the line below\. Running setup again[\s\S]*Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 407$/],
+    ["a proxy refused", "", /^Couldn't upload your copy to Microsoft\. This computer is set to use a proxy[\s\S]*Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 403$/],
     ["unknown", "", /^Couldn't upload your copy to Microsoft\.[\s\S]*Git said: error: src refspec main does not match any$/],
     ["unknown, the remote failed to report", "", /Git said: ! \[remote failure\] HEAD -> main \(remote failed to report status\)$/, /failed to push/],
     ["only the helper's quit line", "", /sign-in window was closed(?![\s\S]*Git said)/],
@@ -4957,6 +5020,8 @@ function lint() {
     expectProblems("no row for the getter's connection stop", proxyGuideProblems(readGuide(real.replace(GETTER_GUIDE_ROWS[2], `${GETTER_GUIDE_STOP}Check your network"`))), 1);
     expectProblems("two rows for the getter's proxy stop", proxyGuideProblems(readGuide(real.replace(`| ${GETTER_GUIDE_ROWS[0]}`, `| ${GETTER_GUIDE_ROWS[0]} | Your IT admin's. |\n| ${GETTER_GUIDE_ROWS[0]}`))), 1);
     expectProblems("a getter row that says no one's move", proxyGuideProblems(readGuide(real.replace("Your IT admin's. Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and", "Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and"))), 1);
+    expectProblems("no row for the Mac Update icon's script stop", proxyGuideProblems(readGuide(real.replace(MAC_ICON_GUIDE_ROWS[1], `${MAC_ICON_GUIDE_STOP}A proxy script"`))), 1);
+    expectProblems("a Mac Update icon row that says no one's move", proxyGuideProblems(readGuide(real.replace(`${MAC_ICON_GUIDE_ROWS[0]} | Your IT admin's.`, `${MAC_ICON_GUIDE_ROWS[0]} | Ask someone.`))), 1);
     failures.push(...proxyGuideProblems(readGuide()));
     // The Mac's Terminal-line row (#379).
     const row = real.split("\n").find((line) => line.includes(TERMINAL_LINE_ROW)) ?? "";
