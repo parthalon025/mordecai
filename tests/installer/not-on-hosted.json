@@ -1,1 +1,5 @@
-[]
+[
+  { "scenario": "bracket-ps", "reason": "Hosted Windows machines run elevated, and the harness refuses Windows-folder scenarios when elevated because the stand-ins would write into the real Windows folder (#307)." },
+  { "scenario": "unc-ps", "reason": "Hosted Windows machines run elevated, and the harness refuses network scenarios when elevated because the stand-ins would write into the real Windows folder (#307)." },
+  { "scenario": "unc-node", "reason": "Hosted Windows machines run elevated, and the harness refuses network scenarios when elevated because the stand-ins would write into the real Windows folder (#307)." }
+]
