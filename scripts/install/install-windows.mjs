@@ -10,6 +10,9 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
+  actionsAgain,
+  actionsAgainFailed,
+  actionsConnectors,
   activeAccount,
   errorLine,
   gcmSaid,
@@ -406,6 +409,9 @@ if (!fs.existsSync("ms.config.json")) {
 // ---- 5. Connectors ----
 
 const config = readConfig();
+// The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
+// of them once more when an action Mordecai calls is still left out of it (below).
+const held = [...connectors, gestaltConnector].filter((c) => new RegExp(`"(shared_)?${c}"`).test(config));
 const toConnect = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
 // Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
 if (wantGestalt && !new RegExp(`"(shared_)?${gestaltConnector}"`).test(config)) toConnect.push(gestaltConnector);
@@ -438,6 +444,24 @@ if (toConnect.length > 0) {
 // Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
 fs.mkdirSync(tools, { recursive: true });
 fs.writeFileSync(path.join(tools, "gestalt"), wantGestalt ? "yes" : "no");
+// An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
+// in case IT has allowed it since (setup-check.mjs actionsConnectors names the connectors, actionsAgain and actionsAgainFailed say the
+// words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never get
+// here (isUpdate is false: the policy has not changed). A failed call puts the registration and the connector code back as the run began
+// (the "Mordecai as downloaded" commit) and goes on.
+if (isUpdate && held.length > 0) {
+  const { ids, status } = actionsConnectors(appDir, held);
+  if (status === 1) {
+    for (const again of ids) {
+      step(`Connecting ${again} again`);
+      console.log(actionsAgain(again));
+      if (!ms("app", "add", "data-source", "--connector", `shared_${again}`, "--as", "action").ok) {
+        git(["checkout", "-q", "HEAD", "--", "ms.config.json", "generated"], "quiet");
+        console.log(actionsAgainFailed(again));
+      }
+    }
+  }
+}
 
 // ---- 6. Build and publish ----
 
