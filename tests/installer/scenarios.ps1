@@ -1122,29 +1122,50 @@ $Scenarios['odd-name-node'] = @{
 
 # A refused icon folder (spec #280): the Desktop, the Start menu (Programs) or both are denied the right to create files, as Defender's
 # Controlled folder access or an offline redirected Desktop does. The folders are the sandbox's own (MORDECAI_SHORTCUT_DIR); the rule is reset
-# when the sandbox is removed. The install check expects no icons in a refused folder and both icons in the other. Red today: one refused
-# write loses everything after it, and the closing words still name a place that was not made.
+# when the sandbox is removed. The install check expects no icons in a refused folder and both icons in the other. Each part of the last
+# step runs on its own: the other folder's icons are made, the weekly question is asked (PowerShell route), and the warning, the question's
+# last sentence and the closing words name only the places that were made. The warning is answered OK, as its own phase rule says: it is not
+# a symptom here, as it is anywhere else.
 $DenyDesktop = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop') }
 $DenyPrograms = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Programs') }
 $DenyBoth = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop', 'Programs') }
-$IconsRefusedPs = "red: Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
-$IconsRefusedNode = "red: check failed (the Update or Uninstall Mordecai icon couldn't be set up, and the closing lines never came)"
-# What the last message must hold once the fix is in: the update line still comes, and no place that was not made is named.
 $ClosingUpdateLine = 'To update later, double-click Update Mordecai'
 $WeeklyQuestion = 'Check for new versions of Mordecai each week'
+$IconsWarningDialogs = @(@{ Match = "^Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons"; Click = 'OK' })
+# The words as setup-check.mjs updates-words says them (spec #280), any run of spaces between words (a window may wrap them).
+function Get-IconWords([string]$Text) { return ([regex]::Escape($Text)) -replace '\\ ', '\s+' }
+$IconsLead = "Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons"
+$DesktopRefused = { param($Program) "Windows refused to change your desktop folder. If your company turned on Controlled folder access, ask your IT admin to allow $Program to change it, then run setup again." }
+$ProgramsRefused = { param($Program) "Windows refused to change your Start menu folder. Ask your IT admin to allow $Program to change it, then run setup again." }
 foreach ($case in @(
-    @{ Name = 'icons-desktop-denied'; What = 'the Desktop'; Before = $DenyDesktop; NoIcons = @('Desktop'); Never = @('on your desktop') },
-    @{ Name = 'icons-programs-denied'; What = 'the Start menu (Programs)'; Before = $DenyPrograms; NoIcons = @('Programs'); Never = @('in the Start menu') },
-    @{ Name = 'icons-both-denied'; What = 'the Desktop and the Start menu (Programs)'; Before = $DenyBoth; NoIcons = @('Desktop', 'Programs'); Never = @('on your desktop', 'in the Start menu') })) {
-  $Scenarios["$($case.Name)-ps"] = @{
-    Description = "fresh-ps where Windows refuses new files in $($case.What). Red today (spec #280): the dialog 'Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up', no weekly question, a closing dialog that names a place that was not made."
-    Expect = $IconsRefusedPs
-    Phases = @(@{ Entry = 'package'; Before = $case.Before; NoIcons = $case.NoIcons; Saw = @($WeeklyQuestion); LastSaw = @($ClosingUpdateLine); LastNotSaw = $case.Never; Check = 'fresh' })
-  }
-  $Scenarios["$($case.Name)-node"] = @{
-    Description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs). Red today (spec #280): the warning 'Mordecai is published, but the Update or Uninstall Mordecai icon couldn't be set up.', no closing lines, and no Start menu copies when the Desktop is refused."
-    Expect = $IconsRefusedNode
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $case.Before; NoIcons = $case.NoIcons; LastSaw = @($ClosingUpdateLine); LastNotSaw = $case.Never; Check = 'fresh' })
+    @{ Name = 'icons-desktop-denied'; What = 'the Desktop'; Before = $DenyDesktop; NoIcons = @('Desktop')
+       Lead = "$IconsLead on your desktop."; Reasons = @($DesktopRefused); Update = 'You can update any time with the Update Mordecai icon in the Start menu.'
+       Where = 'in the Start menu'; Never = @('on your desktop'); NeverWhere = 'Update Mordecai (icon )?on your desktop' },
+    @{ Name = 'icons-programs-denied'; What = 'the Start menu (Programs)'; Before = $DenyPrograms; NoIcons = @('Programs')
+       Lead = "$IconsLead in the Start menu."; Reasons = @($ProgramsRefused); Update = 'You can update any time with the Update Mordecai icon on your desktop.'
+       Where = 'on your desktop'; Never = @('in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop or )?in the Start menu' },
+    @{ Name = 'icons-both-denied'; What = 'the Desktop and the Start menu (Programs)'; Before = $DenyBoth; NoIcons = @('Desktop', 'Programs')
+       Lead = "$IconsLead on your desktop or in the Start menu."; Reasons = @($DesktopRefused, $ProgramsRefused); Update = 'You can update any time with Update Mordecai in this folder:'
+       Where = 'in this folder:'; Never = @('on your desktop', 'in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop|in the Start menu)' })) {
+  foreach ($route in 'ps', 'node') {
+    $program = if ($route -eq 'ps') { 'powershell.exe' } else { 'node.exe' }
+    $warning = Get-IconWords ((@($case.Lead) + @($case.Reasons | ForEach-Object { & $_ $program }) + @($case.Update)) -join ' ')
+    $phase = @{ Entry = 'package'; Before = $case.Before; NoIcons = $case.NoIcons; Saw = @($warning); NotSaw = @($case.NeverWhere); Check = 'fresh' }
+    if ($route -eq 'ps') {
+      # The question is asked whatever happened to the icons (answered Cancel, as every run does), with the Module's last sentence;
+      # the closing dialog names only a place that was made, and the warning dialog is the Module's.
+      $phase.Dialogs = $IconsWarningDialogs
+      $phase.Saw += @($WeeklyQuestion, (Get-IconWords "You can also update any time with $(if ($case.Where -eq 'in this folder:') { 'Update Mordecai ' } else { 'the Update Mordecai icon ' })$($case.Where)"))
+      $phase.LastSaw = @((Get-IconWords "$ClosingUpdateLine $($case.Where)"))
+      $phase.LastNotSaw = $case.Never
+      $description = "fresh-ps where Windows refuses new files in $($case.What): the other icons are still made, the weekly question is still asked, and the warning, the question and the closing dialog name only what was made (spec #280, #285)."
+    } else {
+      # The route without PowerShell prints its closing lines in the "Setting up updates" step, above the last message's "==== Done".
+      $phase.PowerShell = 'blocked'
+      $phase.SawInWindow = @("$(Get-IconWords $ClosingUpdateLine)\s+$(Get-IconWords $case.Where)[\s\S]*Uninstall\s+Mordecai,\s+next\s+to\s+it,\s+removes\s+Mordecai\s+from\s+this\s+computer\.")
+      $description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs): the black window's warning is the Module's, naming node.exe, and its closing lines name only what was made (spec #280, #285)."
+    }
+    $Scenarios["$($case.Name)-$route"] = @{ Description = $description; Expect = 'green'; Phases = @($phase) }
   }
 }
 
