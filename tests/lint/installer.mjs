@@ -755,12 +755,6 @@ export function updateCopyEnd(text) {
  */
 export function olderGetterProblems(text, resumes, rel = "Get-Mordecai.cmd") {
   const lines = crlf(text).split("\r\n");
-  const starts = [];
-  let at = 0;
-  for (const line of lines) {
-    starts.push(at);
-    at += line.length + 2;
-  }
   const problems = [];
   const relaunch = lines.findIndex((line) => RELAUNCH.test(line));
   const firstCopy = lines.findIndex((line) => /^robocopy\b/i.test(line));
@@ -771,6 +765,33 @@ export function olderGetterProblems(text, resumes, rel = "Get-Mordecai.cmd") {
   if (copy < 0 || lines[copy + 1] !== ":copied_by_older_getter") {
     problems.push(`${rel}: the label :copied_by_older_getter must be the line right after the update copy (the robocopy line with /XD), where an older getter's own copy step ended.`);
   }
+  const landing = colonLandingProblems(lines, resumes, rel, {
+    lands: "released getters",
+    table: "RELEASED_GETTER_RESUMES",
+    older: "an older getter",
+    reads: (releases, byte) => `release ${releases}'s getter, double-clicked in the app folder, reads on at byte ${byte} of this file once its copy step has put this file over it`,
+  });
+  problems.push(...landing.problems);
+  if (landing.after && landing.after[0] !== "goto copied_by_older_getter") {
+    problems.push(`${rel}: the first command after the colons must be "goto copied_by_older_getter", which carries an older getter on from its own copy step.`);
+  }
+  return problems;
+}
+
+/**
+ * What the fifteenth and twenty-second rules both ask of a batch text that released copies of itself read on in once it is written
+ * over them (`lines`, its CRLF lines; `resumes`, as RELEASED_GETTER_RESUMES): exactly one block of colon-only lines, a plain goto on
+ * the line before it, and every resume byte inside it. `lands` and `table` name who lands there and the table that lists them,
+ * `older` the one a goto keeps out, and `reads(releases, byte)` says how one reads on. Returns the problems and the commands after
+ * the block (the lines that are not blank or a batch comment), or after: null when there is not exactly one block.
+ */
+function colonLandingProblems(lines, resumes, rel, { lands, table, older, reads }) {
+  const starts = [];
+  let at = 0;
+  for (const line of lines) {
+    starts.push(at);
+    at += line.length + 2;
+  }
   const blocks = [];
   lines.forEach((line, i) => {
     if (!/^:+$/.test(line)) return;
@@ -778,25 +799,23 @@ export function olderGetterProblems(text, resumes, rel = "Get-Mordecai.cmd") {
     else blocks.push([i, i]);
   });
   if (blocks.length !== 1) {
-    problems.push(`${rel}: has ${blocks.length} blocks of lines made only of colons; it needs exactly one, where the released getters land (RELEASED_GETTER_RESUMES in tests/lint/installer.mjs).`);
-    return problems;
+    return { problems: [`${rel}: has ${blocks.length} blocks of lines made only of colons; it needs exactly one, where the ${lands} land (${table} in tests/lint/installer.mjs).`], after: null };
   }
+  const problems = [];
   const [first, last] = blocks[0];
   const from = starts[first];
   const to = starts[last + 1];
   if (!/^goto \w+$/i.test(lines[first - 1] ?? "")) {
-    problems.push(`${rel}:${first}: the line before the colons must be a plain goto, so that only an older getter that lands in them runs what follows them.`);
-  }
-  if (lines.slice(last + 1).find((line) => line.trim() !== "" && !isCommentLine(rel, line)) !== "goto copied_by_older_getter") {
-    problems.push(`${rel}: the first command after the colons must be "goto copied_by_older_getter", which carries an older getter on from its own copy step.`);
+    problems.push(`${rel}:${first}: the line before the colons must be a plain goto, so that only ${older} that lands in them runs what follows them.`);
   }
   for (const { releases, at: byte } of resumes) {
     if (byte >= from && byte < to) continue;
     const n = starts.findLastIndex((start) => start <= byte) + 1;
     const fix = byte < from ? `The lines above the colons grew: shorten them by at least ${from - byte} byte(s).` : `Add at least ${byte - to + 1} colon(s) to them.`;
-    problems.push(`${rel}:${n}: release ${releases}'s getter, double-clicked in the app folder, reads on at byte ${byte} of this file once its copy step has put this file over it, which is not in the lines of colons (bytes ${from} to ${to - 1}). ${fix}`);
+    problems.push(`${rel}:${n}: ${reads(releases, byte)}, which is not in the lines of colons (bytes ${from} to ${to - 1}). ${fix}`);
   }
-  return problems;
+  const after = lines.slice(last + 1).filter((line) => line.trim() !== "" && !isCommentLine(".cmd", line));
+  return { problems, after };
 }
 
 /** A repository file (`rel`) as each release tag (v*) has it, as { tag, text } (latin1, so every byte stays one character); none without tags. */
@@ -901,12 +920,6 @@ export function updateIconText(source, route) {
   throw new Error(`Unknown route '${route}' (ps or node).`);
 }
 
-/** The Update icon text release tag (or any git revision) `rev`'s installer for `route` wrote; null where git has no such file. */
-export function releasedUpdateIconText(rev, route) {
-  const source = gitShow(rev, UPDATE_ICON_WRITERS[route]);
-  return source === null ? null : updateIconText(source, route);
-}
-
 /**
  * Writes the icon text `source` (a Windows installer's text) writes for `route` to `out`, CRLF, byte for byte. Refuses a text
  * that starts PowerShell (1.8.0 to 1.13.0's pop-up icon downloads a script and runs it, which Microsoft Defender flags), and a
@@ -961,43 +974,21 @@ export function iconHandOff(text) {
  */
 export function updateIconProblems(text, resumes, rel = "the Update icon") {
   const lines = crlf(text).split("\r\n");
-  const starts = [];
-  let at = 0;
-  for (const line of lines) {
-    starts.push(at);
-    at += line.length + 2;
-  }
   const problems = [];
   lines.forEach((line, i) => {
     if (STARTS_POWERSHELL.test(line)) problems.push(`${rel}:${i + 1}: names PowerShell; the Update icon runs the getter copy, which picks the route itself, so the icon works where PowerShell is blocked.`);
-    if (/^\s*rem\b/i.test(line) || !RUNS_BATCH.test(line) || HANDS_OFF_WHOLE.test(line.trim())) return;
+    if (isCommentLine(".cmd", line) || !RUNS_BATCH.test(line) || HANDS_OFF_WHOLE.test(line.trim())) return;
     problems.push(`${rel}:${i + 1}: runs another batch file on a line of its own (${line.trim()}). The update writes this icon again while it runs, and cmd reads on in it at its old byte count: write it as one parenthesised line that ends the run, such as (call "%RUN%" & del "%RUN%" 2>nul & exit /b).`);
   });
-  const blocks = [];
-  lines.forEach((line, i) => {
-    if (!/^:+$/.test(line)) return;
-    if (blocks.length && blocks.at(-1)[1] === i - 1) blocks.at(-1)[1] = i;
-    else blocks.push([i, i]);
+  const landing = colonLandingProblems(lines, resumes, rel, {
+    lands: "released Update icons",
+    table: "RELEASED_ICON_RESUMES",
+    older: "an older icon",
+    reads: (releases, byte) => `the Update icon from release ${releases} reads on at byte ${byte} of this text once its update has written this text over it`,
   });
-  if (blocks.length !== 1) {
-    problems.push(`${rel}: has ${blocks.length} blocks of lines made only of colons; it needs exactly one, where the released Update icons land (RELEASED_ICON_RESUMES in tests/lint/installer.mjs).`);
-    return problems;
-  }
-  const [first, last] = blocks[0];
-  const from = starts[first];
-  const to = starts[last + 1];
-  if (!/^goto \w+$/i.test(lines[first - 1] ?? "")) {
-    problems.push(`${rel}:${first}: the line before the colons must be a plain goto, so that only an older icon that lands in them runs what follows them.`);
-  }
-  const after = lines.slice(last + 1).filter((line) => line.trim() !== "" && !/^\s*rem\b/i.test(line)).slice(0, ICON_LANDING.length);
-  if (after.join("\n") !== ICON_LANDING.join("\n")) {
+  problems.push(...landing.problems);
+  if (landing.after && landing.after.slice(0, ICON_LANDING.length).join("\n") !== ICON_LANDING.join("\n")) {
     problems.push(`${rel}: the lines after the colons must be ${ICON_LANDING.map((l) => JSON.stringify(l)).join(", ")}, which end an older icon the way its own text ended.`);
-  }
-  for (const { releases, at: byte } of resumes) {
-    if (byte >= from && byte < to) continue;
-    const n = starts.findLastIndex((start) => start <= byte) + 1;
-    const fix = byte < from ? `The lines above the colons grew: cut at least ${from - byte} byte(s) from them.` : `Add at least ${byte - to + 1} colon(s) to them.`;
-    problems.push(`${rel}:${n}: the Update icon from release ${releases} reads on at byte ${byte} of this text once its update has written this text over it, which is not in the lines of colons (bytes ${from} to ${to - 1}). ${fix}`);
   }
   return problems;
 }
@@ -1272,6 +1263,38 @@ export function floorLiteralProblems(rel, text, floor) {
       .filter((v) => v !== floor)
       .map((v) => `${rel}:${n}: names Node.js ${v} or newer, but the Windows shells' floor is ${floor}. Build the number from the floor's name, or write the floor.`),
   );
+}
+
+// ---- The harness's slot rule (#390): how many installer runs go at once ----
+
+/**
+ * What keeps tests/installer/run.ps1's slot count from drifting from the guide (tests/README.md, the installer harness): the script
+ * reads MORDECAI_HARNESS_SLOTS once, with a default of 2; it checks the value is a whole number from 1 to 8 and stops with the
+ * harness-error code (2) before any scenario runs, so a typo never means "no limit"; the semaphore's count is that number; the
+ * waiting line names it. Reads the script's text without its comments, so the help block's words count for nothing.
+ */
+export function harnessSlotsProblems(rel, text) {
+  const code = text
+    .replace(/<#[\s\S]*?#>/g, "")
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n");
+  const problems = [];
+  const read = code.search(/\$env:MORDECAI_HARNESS_SLOTS\b/);
+  const make = code.search(/\[(?:System\.)?Threading\.Semaphore\]::new\(/);
+  if (read < 0) problems.push(`${rel}: never reads $env:MORDECAI_HARNESS_SLOTS, so a computer with more cores can't run more than the default at once.`);
+  if (!/\$slots\s*=\s*2\b/.test(code)) problems.push(`${rel}: has no default of 2 runs at once ($slots = 2), which a computer busy with other work needs when the variable isn't set.`);
+  const between = read >= 0 && make > read ? code.slice(read, make) : "";
+  if (!/-lt\s+1\b/.test(between) || !/-gt\s+8\b/.test(between)) {
+    problems.push(`${rel}: doesn't check the number is from 1 to 8 (-lt 1, -gt 8), so a typo could mean no limit.`);
+  }
+  if (read >= 0 && make > read && !/\bexit 2\b/.test(between)) {
+    problems.push(`${rel}: a value outside 1 to 8 must stop with exit 2 (the harness-error code) before the semaphore is made, naming what is allowed.`);
+  }
+  if (make < 0 || !/Semaphore\]::new\(\$slots,\s*\$slots,/.test(code)) problems.push(`${rel}: the semaphore's count must be $slots (Semaphore]::new($slots, $slots, $name)), not a number written out.`);
+  else if (read > make) problems.push(`${rel}: reads MORDECAI_HARNESS_SLOTS after it makes the semaphore; the number must be read first.`);
+  if (!/Waiting for a free slot[^\n]*\$slots/.test(code)) problems.push(`${rel}: the waiting line must name the number of runs at once ($slots), so a waiter knows why it waits.`);
+  return problems;
 }
 
 // ---- The nineteenth rule: the Mac Update icon is written by a move ----
@@ -2898,7 +2921,7 @@ function lint() {
     }
     // Where the release tags are present: 1.13.1's icon, the same from both installers, 625 bytes.
     if (gitShow("v1.13.1", UPDATE_ICON_WRITERS.ps) !== null) {
-      const texts = ["ps", "node"].map((route) => releasedUpdateIconText("v1.13.1", route));
+      const texts = ["ps", "node"].map((route) => updateIconText(gitShow("v1.13.1", UPDATE_ICON_WRITERS[route]) ?? "", route));
       if (texts.some((t) => t?.length !== 625) || texts[0] !== texts[1]) failures.push(`self-test: release v1.13.1's Update icon must be 625 bytes and the same from both installers (got ${texts.map((t) => t?.length).join(" and ")})`);
     }
   }
@@ -3026,7 +3049,9 @@ function lint() {
     const short = updateIconProblems(icon.replace(`${colons}\r\n`, ""), RELEASED_ICON_RESUMES);
     if (!named(short, "1.13.2 and later", "byte 603", "Add at least")) failures.push(`self-test: an Update icon with one colon line less must fail naming release 1.13.2 and later, byte 603 and the colons to add (got ${JSON.stringify(short)})`);
     const grown = updateIconProblems(icon.replace("goto run", `rem ${"x".repeat(340)}\r\ngoto run`), RELEASED_ICON_RESUMES);
-    if (!named(grown, "1.8.0 to 1.13.0", "byte 404", "cut at least")) failures.push(`self-test: an Update icon whose lines above the colons grew past byte 404 must fail naming release 1.8.0 to 1.13.0 and the bytes to cut (got ${JSON.stringify(grown)})`);
+    if (!named(grown, "1.8.0 to 1.13.0", "byte 404", "shorten them by at least")) failures.push(`self-test: an Update icon whose lines above the colons grew past byte 404 must fail naming release 1.8.0 to 1.13.0 and the bytes to cut (got ${JSON.stringify(grown)})`);
+    // A batch comment of either kind (rem, ::) after the colons is not a command, as the fifteenth rule reads them.
+    expectProblems("an icon with a :: comment after the colons", updateIconProblems(icon.replace(`${ICON_LANDING[0]}\r\n`, `:: an older icon lands here\r\n${ICON_LANDING[0]}\r\n`), RELEASED_ICON_RESUMES), 0);
     expectProblems("a hand-off outside a block (call on a line of its own)", updateIconProblems(icon.replace('(call "%RUN%" & del "%RUN%" 2>nul & exit /b)', 'call "%RUN%"\r\ndel "%RUN%" 2>nul\r\nexit /b'), RELEASED_ICON_RESUMES), 1);
     expectProblems("a hand-off in a block that doesn't end the run", updateIconProblems(icon.replace(" & exit /b)", ")\r\nexit /b"), RELEASED_ICON_RESUMES), 1);
     expectProblems("a cmd /c hand-off on a line of its own", updateIconProblems(icon.replace("if errorlevel 1 goto missing", 'cmd /c "%RUN%"'), RELEASED_ICON_RESUMES), 1);
@@ -3239,6 +3264,34 @@ function lint() {
     for (const rel of macFiles) failures.push(...macIconWriteProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), { moves: rel === "scripts/install/install-mac.sh" }));
   }
 
+  // ---- The harness's slot rule (#390): MORDECAI_HARNESS_SLOTS, default 2, 1 to 8, the semaphore's count ----
+  {
+    const slotsOk = [
+      "<# Help: at most MORDECAI_HARNESS_SLOTS runs (2 by default) $env:MORDECAI_HARNESS_SLOTS #>",
+      "$slots = 2",
+      "$want = $env:MORDECAI_HARNESS_SLOTS",
+      "if ($want) {",
+      "  if ($want -notmatch '^\\d{1,3}$' -or [int]$want -lt 1 -or [int]$want -gt 8) { Write-Host 'VERDICT: error: MORDECAI_HARNESS_SLOTS must be a whole number from 1 to 8'; exit 2 }",
+      "  $slots = [int]$want",
+      "}",
+      "$slot = [Threading.Semaphore]::new($slots, $slots, $name)",
+      "Write-Host \"Waiting for a free slot ($slots installer runs at a time)...\"",
+      "",
+    ].join("\n");
+    const without = (re, to = "") => slotsOk.replace(re, to);
+    expectProblems("a run.ps1 with the whole slot rule", harnessSlotsProblems("x.ps1", slotsOk), 0);
+    expectProblems("a run.ps1 that never reads the variable", harnessSlotsProblems("x.ps1", without(/\$env:MORDECAI_HARNESS_SLOTS\n/, "$env:SLOTS\n")), 2);
+    expectProblems("a run.ps1 that only names the variable in its help", harnessSlotsProblems("x.ps1", slotsOk.replace(/\n\$want = [^\n]*/, "\n$want = $null")), 2);
+    expectProblems("a run.ps1 with another default", harnessSlotsProblems("x.ps1", without(/\$slots = 2\b/, "$slots = 3")), 1);
+    expectProblems("a run.ps1 without the range check", harnessSlotsProblems("x.ps1", without(/ -or \[int\]\$want -lt 1 -or \[int\]\$want -gt 8/)), 1);
+    expectProblems("a run.ps1 that checks only the top of the range", harnessSlotsProblems("x.ps1", without(/ -or \[int\]\$want -lt 1/)), 1);
+    expectProblems("a run.ps1 whose bad value doesn't stop with 2", harnessSlotsProblems("x.ps1", without(/; exit 2/, "; exit 1")), 1);
+    expectProblems("a run.ps1 whose semaphore count is a number written out", harnessSlotsProblems("x.ps1", without(/new\(\$slots, \$slots,/, "new(2, 2,")), 1);
+    expectProblems("a run.ps1 that makes the semaphore before it reads the variable", harnessSlotsProblems("x.ps1", slotsOk.split("\n").filter((l) => /Semaphore/.test(l)).concat(slotsOk.split("\n").filter((l) => !/Semaphore/.test(l))).join("\n")), 2);
+    expectProblems("a run.ps1 whose waiting line names no number", harnessSlotsProblems("x.ps1", without(/\(\$slots installer runs at a time\)/, "(two installer runs at a time)")), 1);
+    failures.push(...harnessSlotsProblems("tests/installer/run.ps1", readApp("tests/installer/run.ps1") ?? ""));
+    if (!/MORDECAI_HARNESS_SLOTS/.test(readApp("tests/README.md") ?? "")) failures.push("tests/README.md: the installer harness section must name MORDECAI_HARNESS_SLOTS, its default and the rule about the first run.");
+  }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
 
   for (const h of foreignSdkImports(APP)) {
