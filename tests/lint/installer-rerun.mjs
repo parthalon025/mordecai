@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NPM_ERRORS, newestWords, npmStop, RERUN_TABLE, rerunWords } from "../../scripts/install/setup-check.mjs";
+import { NPM_ERRORS, newestWords, npmStop, npmStopText, RERUN_TABLE, rerunWords } from "../../scripts/install/setup-check.mjs";
 import { NPM_SAMPLES, npmErrorText } from "../installer/npm-samples.mjs";
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -270,14 +270,14 @@ export function rerunFailures() {
   same("rerun-words: another platform is usage", run(["rerun-words", "linux", "", ""]).status, 2);
   same("rerun-words: a missing folder is usage", run(["rerun-words", "mac", "update-icon"]).status, 2);
 
-  // npm-stop as a process, with an entry (last), prints what npmStop gives, a blank line between paragraphs.
+  // npm-stop as a process, with an entry (last), prints what npmStop gives, joined as the route joins it (npmStopText).
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-rerun-"));
   try {
     fs.writeFileSync(path.join(folder, NPM_ERRORS), npmErrorText(NPM_SAMPLES.E404));
     const env = { npm_config_registry: "https://npm.fabrikam.example/feed/" };
     const stopOf = (route, entry) => {
       const paragraphs = npmStop(route, "tool", { spec: "x@1.0.0", folder, errors: npmErrorText(NPM_SAMPLES.E404), ask: () => env.npm_config_registry, entry, reading: () => ({ kind: "none", address: "", leaveOut: [] }) });
-      return `${paragraphs.join("\n\n")}\n`;
+      return `${npmStopText(route, paragraphs)}\n`;
     };
     for (const [route, entry] of [["ps", "get-mordecai"], ["node", "get-mordecai-update"], ["mac", "terminal-line"], ["mac", "update-icon"], ["mac", "bogus"], ["ps", ""]]) {
       const result = run(["npm-stop", route, "tool", folder, "x@1.0.0", "", entry], env);
@@ -365,8 +365,10 @@ export function rerunFailures() {
 // ---- The shells' half of the re-run rule: the black-window route (spec #305, ticket #312) ----
 // Get-Mordecai.cmd sets MORDECAI_ENTRY; the batch file install-windows.cmd and the Node.js script install-windows.mjs read it. No code
 // line of these three files says how to run setup again outside the table (the Module's, RERUN_TABLE) and the batch file's copy of it.
-// The PowerShell route (#313) and the Mac (#314) add their shells to the scan when they take their words from the table.
+// The PowerShell route's file (#313) is scanned the same way; the Mac (#314) holds its own.
 export const BLACK_WINDOW_SHELLS = ["Get-Mordecai.cmd", "scripts/install/install-windows.cmd", "scripts/install/install-windows.mjs"];
+export const POWERSHELL_SHELLS = ["scripts/install/install-windows.ps1"];
+const PS_SCRIPT = "scripts/install/install-windows.ps1";
 const BATCH = "scripts/install/install-windows.cmd";
 const NODE_SCRIPT = "scripts/install/install-windows.mjs";
 const GETTER = "Get-Mordecai.cmd";
@@ -376,11 +378,12 @@ const RUN_AGAIN = /run (setup|it) again/i;
 export const ALLOWED_SHELL_WAY_IN = [
   [
     "run setup again\\.$",
-    "the Module's Git-floor stop (setup-check.mjs gitFloorStop) ends 'then run setup again.': the Node.js script swaps the entry's phrase for those words, and keeps them when no entry named a way in",
+    "the Module's Git-floor stop (setup-check.mjs gitFloorStop) ends 'then run setup again.': the Node.js script and the PowerShell script swap the entry's phrase for those words, and keep them when no entry named a way in",
   ],
 ];
-const COPY_BEGIN = /^rem rerun-words-begin\b/i;
-const COPY_END = /^rem rerun-words-end\b/i;
+// The batch file's copy is marked with rem lines, the PowerShell script's function with comment lines.
+const COPY_BEGIN = /^\s*(rem|#)\s+rerun-words-begin\b/i;
+const COPY_END = /^\s*(rem|#)\s+rerun-words-end\b/i;
 
 /** The lines (1-based numbers) of the batch file's copy of the phrases, markers included, or null when a marker is missing. */
 function copyRegion(lines) {
@@ -396,7 +399,7 @@ function copyRegion(lines) {
  */
 export function shellWayInProblems(rel, text, codeLines, allowed = ALLOWED_SHELL_WAY_IN) {
   const lines = text.split(/\r?\n/);
-  const region = /\.cmd$/i.test(rel) ? copyRegion(lines) : null;
+  const region = /\.(cmd|ps1)$/i.test(rel) ? copyRegion(lines) : null;
   const code = codeLines(rel, text);
   const found = [];
   code.forEach(({ line, n }, at) => {
@@ -436,6 +439,79 @@ export function batchPhraseProblems(text, table = RERUN_TABLE.windows, rel = BAT
   }
   for (const m of entries) if (!(m[1] in table.entries)) problems.push(`${rel}: the copy holds a phrase for ${m[1]}, which the table has no row for`);
   if (!inside.includes("set AGAIN_CAPITAL=D%AGAIN:~1%")) problems.push(`${rel}: the copy must end with set AGAIN_CAPITAL=D%AGAIN:~1% (the phrase with a capital first letter)`);
+  return problems;
+}
+
+/**
+ * The problems of the PowerShell script's copy of the phrases, Get-AgainWords: between `# rerun-words-begin` and `# rerun-words-end` it
+ * sets `$words` to the default phrase (and `$script:AgainNamed` to false), then once for each Windows entry of the table
+ * (`if ($entry -eq '<entry>') { $words = "<phrase>"; $script:AgainNamed = $true }`). Each phrase equals the table's (the folder, written
+ * `""$AppDir""` inside a double-quoted string, is the table's {folder}). The function asks the Module (rerun-words windows) once Node.js
+ * is known to work ($NodeReady), and `$NodeReady = $true` is set once, after the Node.js check and before the folder stop.
+ */
+export function psPhraseProblems(text, table = RERUN_TABLE.windows, rel = PS_SCRIPT) {
+  const lines = text.split(/\r?\n/);
+  const region = copyRegion(lines);
+  if (!region) return [`${rel}: the markers of the copy of the re-run phrases (# rerun-words-begin, # rerun-words-end) are missing or out of order`];
+  const inside = lines.slice(region[0], region[1] - 1);
+  const phraseOf = (words) => words.replace(/""\$AppDir""/g, '"{folder}"');
+  const problems = [];
+  const defaults = inside.map((line) => /^\s*\$words = '([^']*)'; \$script:AgainNamed = \$false\s*$/.exec(line)).filter(Boolean);
+  if (defaults.length !== 1) problems.push(`${rel}: the copy sets the default phrase ${defaults.length} times; it needs exactly one ($words = '...'; $script:AgainNamed = $false)`);
+  else if (defaults[0][1] !== table.default.rerun) problems.push(`${rel}: the script's default phrase ${JSON.stringify(defaults[0][1])} differs from the table's ${JSON.stringify(table.default.rerun)}`);
+  const entries = inside.map((line) => /^\s*if \(\$entry -eq '([^']*)'\) \{ \$words = "(.*)"; \$script:AgainNamed = \$true \}\s*$/.exec(line)).filter(Boolean);
+  for (const [name, row] of Object.entries(table.entries)) {
+    const hits = entries.filter((m) => m[1] === name);
+    if (hits.length !== 1) problems.push(`${rel}: the copy holds ${hits.length} phrases for the entry ${name}; it needs exactly one`);
+    else if (phraseOf(hits[0][2]) !== row.rerun) problems.push(`${rel}: the script's phrase for ${name} ${JSON.stringify(phraseOf(hits[0][2]))} differs from the table's ${JSON.stringify(row.rerun)}`);
+  }
+  for (const m of entries) if (!(m[1] in table.entries)) problems.push(`${rel}: the copy holds a phrase for ${m[1]}, which the table has no row for`);
+  const after = lines.slice(region[1]).join("\n");
+  if (!/\$NodeReady\b[^\n]*\n[^\n]*Read-SetupCheck rerun-words windows\b/.test(after)) problems.push(`${rel}: Get-AgainWords must ask the Module (Read-SetupCheck rerun-words windows) once $NodeReady`);
+  const ready = lines.map((line, i) => [line, i]).filter(([line]) => /^\$NodeReady = \$true\s*$/.test(line));
+  const nodeCheck = lines.findIndex((line) => /^Write-Step 'Checking for Node\.js'/.test(line));
+  const folderStop = lines.findIndex((line) => /^\$FolderStop = ''/.test(line));
+  if (ready.length !== 1 || nodeCheck < 0 || ready[0][1] < nodeCheck || (folderStop >= 0 && ready[0][1] > folderStop)) problems.push(`${rel}: $NodeReady = $true must be set once, after the Node.js check and before the folder stop`);
+  return problems;
+}
+
+/**
+ * The stops of the PowerShell script that take the entry's phrase from Get-AgainWords: the dialog's tail (Stop-Setup), the two stops that
+ * end "then PHRASE." after Node.js works (setup tool in use, connector code in use), and the stops before Node.js is known to work (the
+ * download page, Git, Node.js and its download), each found by a part of its sentence. A listed sentence without the call, or gone from
+ * the file, is a problem. The npm stop is given the entry, so {newest} comes from the entry's row.
+ */
+export const PS_PHRASE_STOPS = [
+  "You can fix the problem and ",
+  "Close any other window that uses it, then ",
+  "Close any program that has files in the Mordecai folder open, then ",
+  "install it with the normal installer, then ",
+  "Install Git for Windows yourself from git-scm.com",
+  "Git was installed, but this window cannot find it yet",
+  "was not found. Close this window and ",
+  "Check your internet connection and ",
+  " to download it once more.",
+  "kept nothing and ran nothing",
+  "Couldn't unpack Node.js into the setup folder",
+  "has no built-in curl and tar",
+  "Windows wouldn't run it from your user folder",
+];
+export function psStopProblems(text, rel = PS_SCRIPT) {
+  const problems = [];
+  for (const part of PS_PHRASE_STOPS) {
+    const at = text.indexOf(part);
+    if (at < 0) {
+      problems.push(`${rel}: the stop that holds "${part.slice(0, 60)}" is gone: take it out of the list in tests/lint/installer-rerun.mjs (PS_PHRASE_STOPS) or restore it`);
+      continue;
+    }
+    // The sentence's own line.
+    const lineStart = text.lastIndexOf("\n", at) + 1;
+    const lineEnd = text.indexOf("\n", at);
+    const line = text.slice(lineStart, lineEnd < 0 ? undefined : lineEnd);
+    if (!/\$\(Get-AgainWords\b/.test(line)) problems.push(`${rel}: the stop that holds "${part.slice(0, 60)}" doesn't carry the entry's phrase ($(Get-AgainWords))`);
+  }
+  if (!/\bnpm-stop ps\b[^\n]*\$env:MORDECAI_ENTRY/.test(text)) problems.push(`${rel}: its npm stop must be given the entry (npm-stop ps ... "$($env:MORDECAI_ENTRY)"), so {newest} comes from the entry's row`);
+  if (!/\$AgainNamed\b[^\n]*run setup again\\\.\$/.test(text)) problems.push(`${rel}: the Git floor's stop must take the entry's phrase where the entry named one ($AgainNamed)`);
   return problems;
 }
 
@@ -500,6 +576,7 @@ export function rerunShellFailures({ codeLines, read }) {
   const getter = lf(GETTER);
   const batch = lf(BATCH);
   const node = lf(NODE_SCRIPT);
+  const ps = lf(PS_SCRIPT);
   const edit = (text, from, to) => {
     if (!text.includes(from)) {
       failures.push(`self-test: a re-run fixture edits text that is no longer there: ${from.slice(0, 80)}`);
@@ -514,6 +591,10 @@ export function rerunShellFailures({ codeLines, read }) {
   count("the batch file's by-hand stop carries the phrase", byHandProblems(batch), 0);
   count("the Node.js script reads the entry", nodeScriptProblems(node), 0);
   count("Get-Mordecai sets the entry", getterEntryProblems(getter), 0);
+  // The PowerShell route (#313): the same rules on its file.
+  for (const rel of POWERSHELL_SHELLS) count(`the way-in ban on ${rel}`, shellWayInProblems(rel, lf(rel), codeLines), 0);
+  count("the PowerShell script's phrases equal the table's", psPhraseProblems(ps), 0);
+  count("the PowerShell script's stops carry the phrase", psStopProblems(ps), 0);
 
   // The ban: today's sentences, and the shapes the spec names, are each one problem in a shell's code; a comment is not.
   const BAN = [
@@ -531,6 +612,34 @@ export function rerunShellFailures({ codeLines, read }) {
   count("the ban: the phrase variable is the sentence", shellWayInProblems(BATCH, `${batch}\necho Then %AGAIN%.\n`, codeLines), 0);
   count("the ban: a start-over sentence names no way in", shellWayInProblems(NODE_SCRIPT, `${node}\nconsole.log("Download the newest Get-Mordecai.cmd and double-click it.");\n`, codeLines), 0);
   count("the ban: an allowed sentence", shellWayInProblems(NODE_SCRIPT, `${node}\nconst a = "x".replace(/run setup again\\.$/, "y");\n`, codeLines), 0);
+
+  // The PowerShell script: the ban on today's sentences (the stops are held one by one below), a comment may name one.
+  for (const [what, line] of BAN) count(`the ban: ${what}, in the PowerShell script`, shellWayInProblems(PS_SCRIPT, `${ps}\nStop-Setup "${line.replace(/^echo /, "")}"\n`, codeLines), 1);
+  count("the ban: a comment may name the sentence, in the PowerShell script", shellWayInProblems(PS_SCRIPT, `${ps}\n# it used to say double-click Install-Mordecai again\n`, codeLines), 0);
+  count("the ban: the phrase function is the sentence, in the PowerShell script", shellWayInProblems(PS_SCRIPT, `${ps}\nStop-Setup "Then $(Get-AgainWords)."\n`, codeLines), 0);
+
+  // The PowerShell script's copy of the phrases: each phrase held to the table's.
+  count("the PS copy: a missing marker", psPhraseProblems(edit(ps, "# rerun-words-end", "# done")), 1);
+  count("the PS copy: the default phrase changed", psPhraseProblems(edit(ps, "$words = 'double-click Install-Mordecai again'", "$words = 'double-click Install-Mordecai once more'")), 1);
+  count("the PS copy: the first-install phrase changed", psPhraseProblems(edit(ps, '$words = "double-click Get-Mordecai again, or', '$words = "double-click Get-Mordecai, or')), 1);
+  count("the PS copy: the update phrase lost its icon", psPhraseProblems(edit(ps, "double-click Get-Mordecai (or Update Mordecai) again", "double-click Get-Mordecai again")), 1);
+  count("the PS copy: the folder is not shown", psPhraseProblems(edit(ps, 'Mordecai folder (""$AppDir"")"; $script:AgainNamed = $true }\n  if ($entry -eq \'get-mordecai-update\')', 'Mordecai folder"; $script:AgainNamed = $true }\n  if ($entry -eq \'get-mordecai-update\')')), 1);
+  count("the PS copy: an entry is missing", psPhraseProblems(ps.split("\n").filter((line) => !line.includes("-eq 'get-mordecai-update'")).join("\n")), 1);
+  count("the PS copy: the Module is never asked", psPhraseProblems(edit(ps, "Read-SetupCheck rerun-words windows", "Read-SetupCheck rerun-words mac")), 1);
+  count("the PS copy: Node.js never known to work", psPhraseProblems(edit(ps, "\n$NodeReady = $true\n", "\n")), 1);
+  count("the PS copy: Node.js known to work too early", psPhraseProblems(edit(edit(ps, "\n$NodeReady = $true\n", "\n"), "Write-Step 'Checking for Git'", "$NodeReady = $true\nWrite-Step 'Checking for Git'")), 1);
+
+  // Each stop of the PowerShell script that names the way in: today's sentence in its place is red, one at a time.
+  for (const part of PS_PHRASE_STOPS) {
+    const at = ps.indexOf(part);
+    const start = ps.lastIndexOf("\n", at) + 1;
+    const end = ps.indexOf("\n", at);
+    const line = ps.slice(start, end);
+    const today = line.replace(/\$\(Get-AgainWords( -Capital)?\)/, (m, capital) => (capital ? "Double-click Install-Mordecai again" : "double-click Install-Mordecai again"));
+    count(`the PS stop holding "${part.slice(0, 40)}": today's sentence`, psStopProblems(ps.slice(0, start) + today + ps.slice(end)), today === line ? 99 : 1);
+  }
+  count("the PS stops: the npm stop is not given the entry", psStopProblems(edit(ps, '$folder "$($env:MORDECAI_ENTRY)"', "$folder")), 1);
+  count("the PS stops: the Git floor's stop takes no entry", psStopProblems(edit(ps, "if ($AgainNamed) {", "if ($false) {")), 1);
 
   // The batch file's copy of the phrases: each phrase held to the table's.
   count("the copy: a missing marker", batchPhraseProblems(edit(batch, "rem rerun-words-end", "rem done")), 1);

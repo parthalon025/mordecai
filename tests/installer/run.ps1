@@ -390,11 +390,14 @@ try {
     if ($ph.Entry -eq 'uninstall' -and $before.Task -and (Get-Content -LiteralPath $file -Raw) -notmatch 'MORDECAI_TASK_NAME') {
       throw "This computer has the real scheduled task 'Mordecai update check' and $file doesn't take its task name from MORDECAI_TASK_NAME: running it would delete the real task."
     }
+    # ChildrenEnded (#355): what the stand-in recorded before this phase; the check runs inside Invoke-Installer, before its clean-up.
+    $hangsBefore = @(Read-JsonLines (Join-Path $sandbox.Harness 'fake-ms-hang.jsonl')).Count
+    $beforeCleanUp = if ($ph.ChildrenEnded) { { param($since) Test-ChildrenEnded $sandbox $hangsBefore $since } } else { $null }
     $turn = Enter-ClipboardTurn
     try {
       $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir -ProxyAddress $sandbox.GitHost -HeldAddress $heldAddress `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
-        -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64')
+        -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64') -BeforeCleanUp $beforeCleanUp
     } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
@@ -457,6 +460,8 @@ try {
       ForEach-Object { "ms was never asked: $_ (it was asked: $(($calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" })
     # MsCallCounts: the exact number of calls of each kind (a second update publishes twice: '^app deploy$' = 1).
     $seen = @($seen) + @(Test-MsCallCounts $calls $ph.MsCallCounts)
+    # MsOrder: calls this run made in that order (the sign-out before the new sign-in, #356).
+    $seen = @($seen) + @(Test-MsOrder $calls @($ph.MsOrder | Where-Object { $_ }))
     # The guard by the phase's last app install (#386): one npm run build after a good one; no upload (git push, from Git's event
     # trace, read only for a phase that stopped) and no publish after a failed one that ended in a stop.
     $pushCount = if ($stopped) { @(Get-PushRoutes $sandbox.GitTrace2 $fixtureProxy $sandbox.GitHost -Skip $pushesBefore).Count } else { 0 }
@@ -523,6 +528,8 @@ try {
     $seen = @($seen) + @(Test-TrustRetry -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
     # NpmProxied, MsProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
     $seen = @($seen) + @(Test-NpmProxy -NpmCalls $npmCalls -MsCalls $calls -Phase $ph -Proxy $fixtureProxy)
+    # ChildrenEnded (#355): right after the stop, before the harness stopped anything of the run, no process the stand-in recorded still ran.
+    if ($ph.ChildrenEnded) { $seen = @($seen) + @($r.BeforeCleanUp) }
     # NotLogged (#381): text no harness log of this run holds (the stand-ins' logs, Git's trace, this run's log so far).
     if ($ph.NotLogged) { $seen = @($seen) + @(Test-NotLogged $sandbox @($ph.NotLogged)) }
     # Connects: how many CONNECT requests the stand-in host's inspecting proxy answered in this run (each curl call through it is one).

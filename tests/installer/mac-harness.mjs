@@ -1034,12 +1034,18 @@ function openInput(mode) {
  * printed since the last answer. A run with no output and no dialog for `idleSeconds`, or running past `timeoutSeconds`, is killed
  * and ends red, naming where it stood.
  */
-export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSeconds = 120, timeoutSeconds = 600, pty = macPty, stdin = "ignore", harnessDir, say = () => {}, quietMs = 400, unansweredSeconds = 15 }) {
+export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSeconds = 120, timeoutSeconds = 600, pty = macPty, stdin = "ignore", harnessDir, say = () => {}, quietMs = 400, unansweredSeconds = 15, beforeCleanUp = null }) {
   const [cmd, args] = pty(argv);
   const start = Date.now();
   const input = openInput(stdin);
   const child = spawn(cmd, args, { cwd, env, stdio: [input.stdio, "pipe", "pipe"], detached: true });
-  const result = { done: false, symptom: null, events: [], transcript: "", exitCode: null, seconds: 0, killed: false };
+  const result = { done: false, symptom: null, events: [], transcript: "", exitCode: null, seconds: 0, killed: false, beforeCleanUp: null };
+  // beforeCleanUp (childrenEnded, #355): read once, right after the run ended or before the harness kills what is left of it.
+  let read = false;
+  const readBeforeCleanUp = () => {
+    if (beforeCleanUp && !read) result.beforeCleanUp = beforeCleanUp();
+    read = true;
+  };
   const stamp = () => {
     const s = Math.floor((Date.now() - start) / 1000);
     return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -1113,6 +1119,7 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
           if (!result.symptom) result.symptom = `unanswered question in the Terminal: ${lastLine}`;
           note(`console (no rule): ${lastLine}`);
           result.killed = true;
+          readBeforeCleanUp();
           killTree(child.pid);
           return;
         }
@@ -1124,6 +1131,7 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
         if (!result.symptom) result.symptom = `stuck: nothing happened for ${Math.round(idle)} s after '${last}'${lastLine ? `; the Terminal's last line: ${lastLine}` : ""}`;
         note("timeout; killing the run");
         result.killed = true;
+        readBeforeCleanUp();
         killTree(child.pid);
         return;
       }
@@ -1132,10 +1140,29 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
   };
   await poll();
   result.exitCode = await closed;
+  readBeforeCleanUp();
   flush();
   result.transcript = clean();
   result.seconds = Math.round((Date.now() - start) / 1000);
   return result;
+}
+
+/**
+ * childrenEnded (#355): the processes the stand-in setup tool recorded in this phase (its login-hang mode: itself and the child it started,
+ * a line of fake-ms-hang.jsonl in the harness folder each; `skip` lines were there before the phase) that still run. The problems: none
+ * recorded at all, or each one still running. Read before the harness kills anything of the run (invokeEntry's beforeCleanUp).
+ */
+export function childrenEndedProblems(harnessDir, skip = 0, alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}) {
+  const hangs = readJsonLines(path.join(harnessDir, "fake-ms-hang.jsonl"), skip);
+  if (!hangs.length) return ["the stand-in setup tool recorded no process in this run (childrenEnded needs its login-hang mode)"];
+  return hangs.flatMap((h) => h.pids).filter((pid) => alive(pid)).map((pid) => `a program the setup tool started for the sign-in still runs after the stop: process ${pid}`);
 }
 
 // ---- What a phase recorded ----

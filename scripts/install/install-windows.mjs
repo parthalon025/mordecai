@@ -14,6 +14,8 @@ import {
   actionsAgainFailed,
   actionsCheck,
   actionsConnectors,
+  accountState,
+  accountWords,
   activeAccount,
   blockedToolStop,
   earlierPublish,
@@ -38,6 +40,7 @@ import {
   prepareSdk,
   prepareTool,
   regExe,
+  REGISTER_FALLBACK,
   RETRY_NAMES,
   rerunWords,
   retryEnv,
@@ -48,6 +51,7 @@ import {
   shareLink,
   shareState,
   shareStop,
+  SIGN_IN_FALLBACK,
   signedOut,
   toolCause,
   toolStop,
@@ -212,25 +216,22 @@ const toolRun = () => ({ env });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
-// The registration stop after a failed app init, with an environment ID or without one (spec #281): msStop reads what the failed call
-// printed on its error stream and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop
-// and the certificate and connection leads are its first readings). The shell holds only the fallback clause, used when the check throws.
-function registerStop(init, withId) {
+// The stop after a failed register or sign-in call (spec #281): msStop reads what the failed call printed on its error stream and gives the
+// whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop and the certificate and connection leads
+// are its first readings). The shell holds only the fallback clause, used when the check throws.
+function moduleStop(step, failed, options) {
   try {
-    return msStopText(msStop("register", init.errors, { withId, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
+    return msStopText(msStop(step, failed.errors, { platform: "windows", ...options, ...toolRun() }));
   } catch {
     return "";
   }
 }
 
-// The sign-in stop (spec #281, ticket #294): the same Module, the step sign-in. The shell holds only the fallback clause, used when the check throws.
-function signInStop(login) {
-  try {
-    return msStopText(msStop("sign-in", login.errors, { platform: "windows", fallback: "Sign-in didn't finish.", ...toolRun() }));
-  } catch {
-    return "";
-  }
-}
+// The registration stop after a failed app init, with an environment ID or without one.
+const registerStop = (init, withId) => moduleStop("register", init, { withId });
+
+// The sign-in stop (spec #281, ticket #294): the step has no path.
+const signInStop = (login) => moduleStop("sign-in", login);
 
 const git = (args, mode) => run("git", args, mode);
 const npm = (args, mode) => run("npm", args, mode);
@@ -338,6 +339,12 @@ function stopSetup(text, { freshStart = false, said = "" } = {}) {
   process.exit(1);
 }
 
+// A question answered with a cancel: setup ends with nothing more changed, in the words the other routes' Cancel uses.
+function cancelSetup() {
+  console.log("\nSetup cancelled. Nothing more was changed.");
+  process.exit(0);
+}
+
 const firstUrl = (text) => /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null;
 
 /**
@@ -375,7 +382,9 @@ function npmCall(kind, args) {
     const errors = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
     const folder = kind === "tool" ? tools : appDir;
     return npmStopText("node", npmStop("node", kind, { spec: cliPackage, folder, errors, entry: env.MORDECAI_ENTRY, ask, env }));
-  } catch {
+  } catch (error) {
+    // The stop's words are all the person needs; the fault in making them shows in the window, so it isn't lost.
+    console.log(`(setup couldn't read npm's error: ${error.message})`);
     const what = kind === "tool" ? `Microsoft's setup tool (${cliPackage})` : "the parts the app is built from";
     return `Couldn't install ${what}. The lines starting with "npm error" in this window say what went wrong.`;
   }
@@ -493,16 +502,44 @@ if ((env.MORDECAI_GESTALT ?? "").trim()) {
 step("Signing in to Microsoft 365");
 // Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
 // in its --json text (signedOut reads it). A tool that exits 1 when signed out still counts as signed out.
-let authStatus = ms.read("auth", "status", "--json");
-if (!authStatus.ok || signedOut(authStatus.out)) {
-  pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
+// The sign-in: the words before the browser opens, then the tool's own sign-in. A failed one stops with the sign-in stop.
+function signIn() {
+  pressEnter('Next, a browser opens. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says "You can close this window now". Then come back here.');
   const login = ms("auth", "login");
   if (!login.ok) {
     const stop = signInStop(login);
     if (stop) stopSetup(stop);
-    stopSetup("Sign-in didn't finish.", { said: login.said });
+    stopSetup(SIGN_IN_FALLBACK, { said: login.said });
   }
+}
+let authStatus = ms.read("auth", "status", "--json");
+if (!authStatus.ok || signedOut(authStatus.out)) {
+  signIn();
   authStatus = ms.read("auth", "status", "--json");
+} else if (!fs.existsSync("ms.config.json") || readConfig().includes(originalAppId)) {
+  // The tool already holds an account this run didn't sign in, and this copy isn't registered as the Manager's own yet (the test
+  // registering uses below): setup shows the account before registering with it (spec #354, ticket #356), in the Module's words
+  // (accountState, accountWords). An update and a rerun after registering never ask. Only the answer 2 signs out: an empty answer, the
+  // end of input or anything else goes on with the account. Several accounts with none chosen: only Y or yes signs them out, and
+  // anything else cancels, as Cancel does on the other routes.
+  const held = accountState(authStatus.out);
+  const kind = ["named", "several"].includes(held.state) ? held.state : "unnamed";
+  const { question, options } = accountWords(kind, held.account);
+  let useOther;
+  if (kind === "several") {
+    useOther = confirm(question.join("\n"));
+    if (!useOther) cancelSetup();
+  } else {
+    useOther = ask([...question, ...options.map((option, i) => `  ${i + 1}  ${option}`), "Type 1 or 2"].join("\n"), "1") === "2";
+  }
+  if (useOther) {
+    // The tool signs out every account it holds (it takes no account): then the new sign-in is the one it uses. A sign-out that failed
+    // says so in this window and goes on, because the tool makes a new sign-in the active account.
+    step("Signing every account out of Microsoft's setup tool");
+    if (!ms("auth", "logout").ok) console.log(accountWords("logout-failed").question.join("\n"));
+    signIn();
+    authStatus = ms.read("auth", "status", "--json");
+  }
 }
 // The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
 // (read once more after a sign-in). Empty when it names none, and the words say which account to use.
@@ -560,14 +597,14 @@ if (!fs.existsSync("ms.config.json")) {
     if (!init.ok) {
       const stop = registerStop(init, true);
       if (stop) stopSetup(stop);
-      stopSetup("Microsoft didn't register the app.", { said: init.said });
+      stopSetup(REGISTER_FALLBACK, { said: init.said });
     }
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
       const stop = registerStop(init, false);
       if (stop) stopSetup(stop);
-      stopSetup("Microsoft didn't register the app.", { said: init.said });
+      stopSetup(REGISTER_FALLBACK, { said: init.said });
     }
   }
 }

@@ -283,24 +283,22 @@ ms_stop() {
   stop "$words$(ms_said)"
 }
 
-# register_stop with-id|no-id: the stop after a failed app init, with an environment ID or without one (spec #281): setup-check.mjs ms-stop
-# reads ms-error.txt and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop and the
+# module_stop "fallback clause" <ms-stop words...>: the stop after a failed register or sign-in call (spec #281): setup-check.mjs ms-stop reads
+# ms-error.txt and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop and the
 # certificate and connection leads are its first readings). The shell holds only the fallback clause, used when the Module cannot run
 # (the "Microsoft said:" line follows it, as for any stop).
-register_stop() {
-  local words
-  if words="$(node "$SETUP_CHECK" ms-stop register "$1" mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
-  stop "Microsoft didn't register the app.$(ms_said)"
+module_stop() {
+  local fallback="$1" words
+  shift
+  if words="$(node "$SETUP_CHECK" ms-stop "$@" mac "$fallback" 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "$fallback$(ms_said)"
 }
 
-# sign_in_stop: the stop after a failed sign-in (spec #281, ticket #294): setup-check.mjs ms-stop reads ms-error.txt and gives the whole stop, the
-# sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module cannot run (the "Microsoft said:"
-# line follows it, as for any stop).
-sign_in_stop() {
-  local words
-  if words="$(node "$SETUP_CHECK" ms-stop sign-in mac "Sign-in didn't finish." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
-  stop "Sign-in didn't finish.$(ms_said)"
-}
+# register_stop with-id|no-id: the stop after a failed app init, with an environment ID or without one.
+register_stop() { module_stop "Microsoft didn't register the app." register "$1"; }
+
+# sign_in_stop: the stop after a failed sign-in (spec #281, ticket #294); the step has no path word.
+sign_in_stop() { module_stop "Sign-in didn't finish." sign-in; }
 
 # gcm_state: what setup-check.mjs gcm-state says, read the way every route reads it (gcmReading). GCM_KIND is ready, missing, wont-start or
 # not-set-up (GCM_HELPER then holds the helper value for the program it found), only on exit 0 with a known word; else GCM_KIND is
