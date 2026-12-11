@@ -154,6 +154,7 @@ import { gzipSync } from "node:zlib";
 import {
   actionsCheck,
   activeAccount,
+  blockedToolStop,
   CODEGEN_PARTNER,
   clearTool,
   errorLine,
@@ -173,6 +174,7 @@ import {
   gitFloorStop,
   gitSaid,
   iconWhere,
+  IT_ADMIN_HEAD,
   joinSentences,
   microsoftImports,
   parseSpec,
@@ -182,6 +184,7 @@ import {
   renameImports,
   samePath,
   SDK_RENAMES,
+  setupFolderShown,
   signedOut,
   toolState,
   treeDrift,
@@ -1439,7 +1442,8 @@ export function guideSmartAppControlProblems(guide) {
 // PROGRAMDATA, OneDrive, the Desktop and Programs folder lookups, in their cmd, PowerShell and Node spellings) in a form no entry covers
 // (matching is on the root with its subfolder, so a new subfolder under a listed root also fails); a start-place entry is used by no installer;
 // the troubleshooting table has no row that opens with the symptom and names the heading; or the paragraph or the row says "team".
-export const APPLOCKER_HEAD = "For your IT admin: where AppLocker blocks scripts and programs";
+// The heading is the Module's one constant (setup-check.mjs IT_ADMIN_HEAD), which the stop for a blocked setup tool names (ticket #278): the guide is held to it.
+export const APPLOCKER_HEAD = IT_ADMIN_HEAD;
 export const APPLOCKER_ROW = 'The black window flashes and closes the moment you double-click, or says "This program is blocked by group policy"';
 const ROOT_SPELLINGS = {
   TEMP: String.raw`%TEMP%|%TMP%|\$env:TEMP\b|\$env:TMP\b|\benv\.(?:TEMP|TMP)\b|\bos\.tmpdir\(|\bGetTempPath\b`,
@@ -2684,6 +2688,46 @@ function lint() {
     literal("a comment that names the sentence", "scripts/install/install-mac.sh", `# the stop says "${STOPS.mac.missing}"\n`, 0);
     literal("the Module itself", "scripts/install/setup-check.mjs", `const S = "${STOPS.windows.missing}";\n`, 0);
     for (const rel of files) failures.push(...gcmLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+  }
+  // The stop for a blocked setup tool (setup-check.mjs blockedToolStop, setupFolderShown, the command blocked-tool; spec #275, ticket #278):
+  // Windows' refusal "This program is blocked by group policy" on the tool's error stream gives the stop that says Windows blocked it and
+  // that it is for the IT admin, and nothing for any other text, so every other stop keeps its words. The stop is written out here in full,
+  // as the spec has it: a change to the words is a change to these fixtures too.
+  {
+    const REFUSAL = "This program is blocked by group policy. For more information, contact your system administrator.";
+    const DEFAULT_FOLDER = "%LOCALAPPDATA%\\MordecaiSetup";
+    const stop = (folder, line = REFUSAL) =>
+      `Microsoft's setup tool didn't start: Windows blocked it. Your organization's rules don't let programs run from the setup folder (${folder}). This is for your IT admin: ask them to allow the places listed in INSTALL.md under "For your IT admin: where AppLocker blocks scripts and programs".\n\nWindows said: ${line}`;
+    const BLOCKED_TESTS = [
+      ["the refusal alone", `${REFUSAL}\n`, stop(DEFAULT_FOLDER)],
+      ["the refusal alone with Windows' line breaks", `${REFUSAL}\r\n`, stop(DEFAULT_FOLDER)],
+      ["the refusal after other lines (errorLine reads the last line)", `The system is starting.\n${REFUSAL}\nPress any key to continue . . .\n`, stop(DEFAULT_FOLDER)],
+      ["the refusal with leading spaces", `  ${REFUSAL}\n`, stop(DEFAULT_FOLDER)],
+      ["a red error print from the tool wins", red("Deployment failed: the service returned 500.") + `${REFUSAL}\n` + SESSION, ""],
+      ["a red print that is only a session line still wins", `${REFUSAL}\n` + SESSION, ""],
+      ["the data loss prevention block", red("The API 'shared_office365' is blocked by your organization's data loss prevention (DLP) policy."), ""],
+      ["the same line with no red", "The API 'shared_office365' is blocked by your organization's data loss prevention (DLP) policy.\n", ""],
+      ["a sign-in refusal", red("AADSTS50020: User account from identity provider does not exist in tenant.") + SESSION, ""],
+      ["cmd's 'is not recognized' line", "'ms' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", ""],
+      ["the refusal's words in the middle of a line", `Error: ${REFUSAL}\n`, ""],
+      ["nothing", "", ""],
+    ];
+    for (const [what, text, want] of BLOCKED_TESTS) {
+      const got = blockedToolStop(text, DEFAULT_FOLDER);
+      if (got !== want) failures.push(`self-test: blockedToolStop (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "blocked-tool", DEFAULT_FOLDER], { input: text, encoding: "utf8" });
+      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs blocked-tool (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
+    // The setup folder as the stop shows it: the default by its variable (no user-folder name), one set by the environment as it was set.
+    const shown = (env) => setupFolderShown(env);
+    if (shown({ LOCALAPPDATA: "C:\\Users\\someone\\AppData\\Local" }) !== DEFAULT_FOLDER) failures.push(`self-test: setupFolderShown with the default folder gave ${JSON.stringify(shown({ LOCALAPPDATA: "C:\\Users\\someone\\AppData\\Local" }))}, expected ${JSON.stringify(DEFAULT_FOLDER)}`);
+    if (shown({}) !== DEFAULT_FOLDER) failures.push(`self-test: setupFolderShown with nothing set gave ${JSON.stringify(shown({}))}`);
+    if (shown({ MORDECAI_SETUP_DIR: "D:\\Tools\\Setup" }) !== "D:\\Tools\\Setup") failures.push(`self-test: setupFolderShown with MORDECAI_SETUP_DIR set gave ${JSON.stringify(shown({ MORDECAI_SETUP_DIR: "D:\\Tools\\Setup" }))}`);
+    if (shown({ MORDECAI_SETUP_DIR: "" }) !== DEFAULT_FOLDER) failures.push("self-test: setupFolderShown with MORDECAI_SETUP_DIR empty didn't give the default");
+    if (blockedToolStop(`${REFUSAL}\n`, "D:\\Tools\\Setup") !== stop("D:\\Tools\\Setup")) failures.push("self-test: blockedToolStop with a folder set by the environment didn't show it as set");
+    // The heading the stop and the guide share is the Module's one constant.
+    if (IT_ADMIN_HEAD !== "For your IT admin: where AppLocker blocks scripts and programs") failures.push(`self-test: IT_ADMIN_HEAD is ${JSON.stringify(IT_ADMIN_HEAD)}`);
   }
   // The check before the sign-in (setup-check.mjs gcmState, gcm-state; spec #369 decision 1, #374): it mirrors the pinned tool's own
   // check, rule for rule, with an injected program runner. A computer here is what each start answers (by name, or a full path),
@@ -4111,6 +4155,8 @@ function lint() {
     expectProblems("an IT paragraph missing the downloaded getter", problemsOf({ guide: guideOf({ paragraph: paragraph(wordsOf("downloaded-getter")) }) }), 1);
     expectProblems("an IT paragraph that wraps a place over two lines", problemsOf({ guide: guideOf({ paragraph: paragraph().replace("* Mordecai.cmd", "*\n   Mordecai.cmd") }) }), 0);
     expectProblems("an IT paragraph that says team", problemsOf({ guide: guideOf({ paragraph: paragraph() + "\nYour team can allow them." }) }), 1);
+    // The stop for a blocked setup tool names the Module's heading (ticket #278): a guide whose paragraph starts with other words fails.
+    expectProblems("a paragraph whose heading is not the Module's constant", problemsOf({ guide: guideOf({ paragraph: paragraph().replace(APPLOCKER_HEAD, "For IT: where AppLocker blocks things") }) }), 1);
     expectProblems("the heading in two paragraphs", problemsOf({ guide: guideOf({ paragraph: paragraph() + "\n\n" + paragraph() }) }), 1);
     expectProblems("a guide with no AppLocker row", problemsOf({ guide: guideOf({ row: "| Something else | Yours. |" }) }), 1);
     expectProblems("a row that opens with other words", problemsOf({ guide: guideOf({ row: row.replace("The black window flashes", "The window flashes") }) }), 1);
