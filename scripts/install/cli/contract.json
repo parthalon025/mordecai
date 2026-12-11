@@ -132,6 +132,54 @@
       ],
       "positional": false
     },
+    "app clone": {
+      "help": "(Written by hand for ticket #349, not by the maker: replace it with the CI contract job artifact.)\n\nUsage: ms app clone [options] <directory>\n\nClone an app repository into a new directory.\n\nOptions:\n  --non-interactive                 Run in non-interactive mode\n  --json                            Format output as JSON\n  --no-color                        Disable colored output\n  --cloud <cloud>                   [optional] Cloud environment to target\n  --app <app>                       The app to clone\n  --environment-id <environmentId>  [optional] The environment the app is in\n  -h, --help                        display help for command\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--app <app>",
+          "long": "app",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--environment-id <environmentId>",
+          "long": "environment-id",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": true
+    },
     "app deploy": {
       "help": "ms v1.1.0\n\n\nUsage: ms app deploy [options]\n\nBuild and deploy an app to live. Behavior depends on the app's repoType in\nms.config.json: git-backed apps (native/github) deploy a commit (default HEAD;\noverride with --commit). External-artifact apps (repoType: 'none') pack and\nupload locally, or upload a pre-built .zip when --artifact is supplied. By\ndefault the CLI waits until deployment completes. When deployment tracking is\nenabled, it instead returns a deployment ID when human approval is required,\nand --no-wait returns immediately after submission.\n\nOptions:\n  --non-interactive      Run in non-interactive mode (no prompts, all\n                         parameters must be provided via flags or environment\n                         variables)\n  --json                 Format output as JSON\n  --no-color             Disable colored output\n  --cloud <cloud>        [optional] Cloud environment to target. Valid values\n                         include: public, usgov, usgovhigh, usgovdod, china.\n                         Defaults to public.\n  --app <app>            [optional] The app name to deploy. Defaults to the\n                         current app in ms.config.json.\n  -c, --commit <commit>  [optional] The commit ID to deploy (git-backed apps\n                         only). Abbreviated hexadecimal Git commit IDs are\n                         expanded locally. Defaults to the commit at HEAD.\n  --artifact <artifact>  [optional] Path to a local .zip build artifact to\n                         upload and deploy. Only valid for apps created with\n                         repoType: 'none'; rejected on git-backed apps.\n                         Mutually exclusive with --commit.\n  --open-browser         Launch the browser to complete the GitHub device code\n                         flow during inline GitHub authentication. Default: do\n                         not launch. Has no effect when `--json` is set (JSON\n                         mode never launches a browser). Only relevant for apps\n                         bound to an external GitHub repository.\n  --force                Deploy even when the working tree has uncommitted\n                         changes or local main is ahead of origin/main. Skips\n                         the confirmation prompt in interactive mode and the\n                         validation error in non-interactive mode.\n  --no-wait              When deployment tracking is enabled, return\n                         immediately after deployment submission and print the\n                         deployment ID without polling for completion or\n                         approval.\n  --force-reauth         Bypass the stored GitHub authentication mapping and\n                         force re-authentication via device code flow, as if\n                         the mapping had expired. Has no effect on apps not\n                         bound to an external GitHub repository.\n  -h, --help             display help for command\n\nExamples:\n  $ ms app deploy\n  $ ms app deploy --app my-app --commit abc1234\n  $ ms app deploy --force\n  $ ms app deploy --no-wait\n  $ ms app deploy --artifact ./build.zip\n  $ ms app deploy --app my-app --commit abc1234 --json\n",
       "options": [
@@ -302,6 +350,54 @@
           "long": "force-reauth",
           "alias": "",
           "value": false
+        },
+        {
+          "flags": "-h, --help",
+          "long": "help",
+          "alias": "h",
+          "value": false
+        }
+      ],
+      "positional": false
+    },
+    "app list": {
+      "help": "(Written by hand for ticket #349, not by the maker: replace it with the CI contract job artifact.)\n\nUsage: ms app list [options]\n\nList apps.\n\nOptions:\n  --non-interactive                 Run in non-interactive mode\n  --json                            Format output as JSON\n  --no-color                        Disable colored output\n  --cloud <cloud>                   [optional] Cloud environment to target\n  --environment-id <environmentId>  [optional] The environment to list\n  --permission <permission>         [optional] Only apps with this permission\n  -h, --help                        display help for command\n",
+      "options": [
+        {
+          "flags": "--non-interactive",
+          "long": "non-interactive",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--json",
+          "long": "json",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--no-color",
+          "long": "no-color",
+          "alias": "",
+          "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--environment-id <environmentId>",
+          "long": "environment-id",
+          "alias": "",
+          "value": true
+        },
+        {
+          "flags": "--permission <permission>",
+          "long": "permission",
+          "alias": "",
+          "value": true
         },
         {
           "flags": "-h, --help",

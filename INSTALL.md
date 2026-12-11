@@ -559,6 +559,24 @@ copy it installed before. If you installed from the ZIP and have no icon, downlo
 copy everything into your app folder **except** `ms.config.json`, the `generated` folder and, if your
 organization filled it in, `gestalt.config.json`, and double-click the installer in your app folder again.
 
+## Moving to a new computer
+
+On Windows, you can keep updating the Mordecai you already published from a new computer, with the
+same link:
+
+1. On the new computer, run setup the usual way ([The quickest way](#the-quickest-way) or
+   [the installer](#the-easy-way-double-click-the-installer)), and sign in with the same work account.
+2. If your IT admin gave you an environment ID, paste the same one when setup asks for it.
+3. Setup lists the apps your account can update. Choose your Mordecai. Setup downloads it from
+   Microsoft (Git may ask you to sign in once more, in a small window named Git Credential Manager),
+   puts this version over it and publishes it as an update: its link stays the same, and everyone who
+   uses it gets this version.
+
+Choose **Make a new app, with a new link** instead to publish a separate copy. If setup can't list
+your apps, it says so and publishes a new copy.
+
+On a Mac, setup doesn't offer this yet: installing on a new Mac publishes a new copy with a new link.
+
 ## Uninstalling Mordecai
 
 This removes Mordecai from your computer: the weekly check, the **Update Mordecai** and
@@ -584,8 +602,10 @@ What stays:
 
 - **Your data.** The *Team Strengths Tracker* folder in your OneDrive isn't touched.
 - **The published app.** Mordecai stays published in Microsoft 365, and the people you shared it
-  with can still open it. This computer can't update it any more: installing Mordecai again later
-  publishes a new copy of the app instead of updating this one.
+  with can still open it. On Windows, if you install Mordecai again later, setup offers to update
+  it (see [Moving to a new computer](#moving-to-a-new-computer)), or publishes a new copy instead.
+  On a Mac, installing Mordecai again later publishes a new copy of the app instead of updating
+  this one.
 - **Anything that isn't Mordecai's.** It removes only folders it can tell are Mordecai's, and never
   your user folder, Desktop, Documents or OneDrive. If the setup folder also holds files Mordecai
   didn't put there, it keeps those files and says so.

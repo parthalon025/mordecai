@@ -51,7 +51,7 @@
 // setup tool prints on its error stream (one of them the refusal the contract snapshot recorded from the real tool), and so
 // are the command's exit codes.
 // Ninth rule: the installers' contract with Microsoft's setup tool. Each installer calls the tool only through its helper
-// (Invoke-Ms, ms(...) and ms.read(...), and on the Mac ms_with_retry and ms_read, around ms_call, which no other line calls),
+// (Invoke-Ms, ms(...), ms.read(...) and ms.list(...), and on the Mac ms_with_retry and ms_read, around ms_call, which no other line calls),
 // every argument written out at the call: a literal word, or a value in one piece (a variable in double quotes in PowerShell and
 // bash, a string variable or a template in JavaScript), never a splat, spread, array or unquoted expansion. The literal words
 // before the first flag or value are the call's command path. scripts/install/cli/contract.json, made from the pinned tool by
@@ -286,10 +286,10 @@ export const MS_INSTALLERS = [
   {
     rel: "scripts/install/install-windows.mjs",
     lang: "js",
-    call: /(?<![\w$.])ms(?:\.read)?\(/g,
+    call: /(?<![\w$.])ms(?:\.read|\.list)?\(/g,
     bodies: [/^function msCall\(/, /^function msRun\(/],
     tool: /\bmsPath\b|\bmsCall\(/,
-    toolDefined: /^const msPath = |^const ms = \(\.\.\.args\) => msCall\(false, args\);$|^ms\.read = \(\.\.\.args\) => msCall\(true, args\);$/,
+    toolDefined: /^const msPath = |^const ms = \(\.\.\.args\) => msCall\(false, args\);$|^ms\.read = \(\.\.\.args\) => msCall\(true, args\);$|^ms\.list = \(\.\.\.args\) => msCall\("list", args\);$/,
     direct: /\b(spawnSync|spawn|execSync|exec|execFileSync|execFile|run)\(\s*["'`]ms(\.cmd)?\b/,
   },
   {
@@ -443,10 +443,12 @@ export function msCallsIn(installer, text) {
     if (tool.test(line) || direct.test(line)) problems.push(`${at}: runs Microsoft's setup tool without its helper: ${line.trim()}`);
     for (const m of line.matchAll(call)) {
       let rest = line.slice(m.index + m[0].length);
-      let read = /\.read\($/.test(m[0]);
-      if (lang === "ps" && /^\s+-Read\b/.test(rest)) {
+      // A read: its standard output is taken (ms.read, -Read, ms_read), or handed to setup-check.mjs app-list (ms.list, -List: the
+      // list read, spec #344, ticket #349).
+      let read = /\.(?:read|list)\($/.test(m[0]);
+      if (lang === "ps" && /^\s+-(?:Read|List)\b/.test(rest)) {
         read = true;
-        rest = rest.replace(/^\s+-Read\b/, "");
+        rest = rest.replace(/^\s+-(?:Read|List)\b/, "");
       }
       if (lang === "sh") read = m[0] === "ms_read";
       const { args, problem } = lang === "ps" ? psArgs(rest) : lang === "js" ? jsArgs(rest, text) : shArgs(rest);
@@ -925,7 +927,7 @@ export const FOLDER_ORDER = {
     check: /\bfolderStopWords\(/,
     gcm: /\bgcmStateAnswer\(/,
     tool: /^\s*step\("Getting Microsoft's setup tool"\)/,
-    calls: /^\s*(?:(?:const|let)\s+\w+\s*=\s*)?(?:ms|ms\.read|npmCall)\(/,
+    calls: /^\s*(?:(?:const|let)\s+\w+\s*=\s*)?(?:ms|ms\.read|ms\.list|npmCall)\(/,
   },
 };
 /** Where each Windows route's folder check stands (`texts`: an installer's path to its text), as one problem each. */
@@ -2416,6 +2418,11 @@ export const START_PLACES = [
     id: "temporary-work-folder", kind: "data", what: "the getter's work folder in the temporary folder (the download and its unpack; nothing is started from it)",
     // cmd: %TEMP%\mordecai-%RANDOM%...; PowerShell: Join-Path ([IO.Path]::GetTempPath()) ('mordecai-' + a GUID).
     forms: [under("TEMP", "mordecai-%RANDOM%"), /^GetTempPath\(\)\)\s*\(\s*'mordecai-'/i],
+  },
+  {
+    id: "new-computer-download", kind: "data", what: "the new computer's download folder in the temporary folder (app clone writes the app's code there and adopt copies it into the app folder; nothing is started from it; #349)",
+    // PowerShell: Join-Path ([IO.Path]::GetTempPath()) ('mordecai-download-' + a GUID); Node: fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-download-")).
+    forms: [/^GetTempPath\(\)\)\s*\(\s*'mordecai-download-'/i, /^os\.tmpdir\(\),\s*"mordecai-download-"/i],
   },
   {
     id: "temporary-folder-cd", kind: "data", what: "the uninstaller's cd into the temporary folder",
@@ -4929,9 +4936,12 @@ function lint() {
     [PS, `${PS_HELPER}Invoke-Ms --version\n& $Ms app deploy`, [""], 1], // the tool run without the helper
     [PS, `${PS_HELPER}Invoke-Ms auth logout\nif ($LASTEXITCODE -ne 0) { Write-Host 'x' }\nInvoke-Ms auth login`, ["auth login", "auth logout"], 0], // the sign-out before a new sign-in (#356)
     [PS, `${PS_HELPER}Invoke-Ms --version\n& ms.cmd app deploy`, [""], 1],
+    // The list read (#349): -List hands the call to setup-check.mjs app-list, and its words are still the call's.
+    [PS, `${PS_HELPER}$l = Invoke-Ms -List app list --json --permission edit --environment-id "$envId"\nInvoke-Ms app clone --app "$appId" "$folder"`, ["app clone", "app list"], 0],
     [PS, `${PS_HELPER}Invoke-Ms app share @people`, [], 2], // a splat (and so no call found)
     [PS, `${PS_HELPER}Invoke-Ms app share $emails`, [], 2], // an unquoted variable, which may hold an array
     [JS, `${JS_HELPER}ms("--version");\nconst a = ms.read("auth", "status", "--json");\nms("app", "init", "--display-name", name, "--repo", "native");\n// ms("app", "deploy") in a comment\nms("app", "add", "data-source", "--connector", \`shared_\${c}\`, "--as", "action");`, ["", "app add data-source", "app init", "auth status"], 0],
+    [JS, `${JS_HELPER}ms.list = (...args) => msCall("list", args);\nconst l = ms.list("app", "list", "--json", "--permission", "edit");\nms("app", "clone", "--app", name, name);`, ["app clone", "app list"], 0], // the list read (#349)
     [JS, `${JS_HELPER}ms("--version");\nms("app", ...rest);`, [""], 1], // a spread
     [JS, `${JS_HELPER}if (!ms("auth", "logout").ok) console.log("x");\nms("auth", "login");`, ["auth login", "auth logout"], 0], // the sign-out before a new sign-in (#356)
     [JS, `${JS_HELPER}ms("--version");\nconst people = ["a@example.com", "b@example.com"];\nms("app", "share", people);`, [""], 1], // an array variable

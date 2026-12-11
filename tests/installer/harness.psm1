@@ -1416,9 +1416,10 @@ function Invoke-DialogRule($Dialog, $Rule, $Guard = @{}) {
     if (-not $Dialog.Edits.Count) { throw "No text box to fill in: $($Dialog.Text)" }
     $Dialog.Edits[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue([string]$Rule.Fill)
   }
-  if ($Rule.Choose) {
-    $radio = $Dialog.Radios | Where-Object { $_.Current.Name -eq $Rule.Choose } | Select-Object -First 1
-    if (-not $radio) { throw "No choice '$($Rule.Choose)' in: $($Dialog.Text)" }
+  # ChooseMatch: the first choice whose text the regex matches (#349: an app's label carries the day it was last published).
+  if ($Rule.Choose -or $Rule.ChooseMatch) {
+    $radio = $Dialog.Radios | Where-Object { if ($Rule.ChooseMatch) { $_.Current.Name -match $Rule.ChooseMatch } else { $_.Current.Name -eq $Rule.Choose } } | Select-Object -First 1
+    if (-not $radio) { throw "No choice '$($Rule.Choose)$($Rule.ChooseMatch)' in: $($Dialog.Text)" }
     Invoke-Control $radio ([Windows.Automation.SelectionItemPattern])
   }
   $button = $Dialog.Buttons | Where-Object { $_.Current.Name -eq $click } | Select-Object -First 1
@@ -1433,7 +1434,7 @@ function Invoke-DialogRule($Dialog, $Rule, $Guard = @{}) {
 
 # Starts the file the way a double-click does (cmd /c, in its own folder), answers every dialog of its process tree with
 # the first matching dialog rule and every console question with the first matching console rule, and returns what the
-# person would have seen. Rules: Dialogs @{ Match; Click; Fill; Choose; Done; Symptom }, Console @{ Prompt; Send; Close;
+# person would have seen. Rules: Dialogs @{ Match; Click; Fill; Choose (or ChooseMatch, a regex); Done; Symptom }, Console @{ Prompt; Send; Close;
 # Done; Symptom }. A rule with Symptom = $true marks the run red with what the dialog or line says; Done marks the end.
 # $WindowChecks: a folder (FAKE_MS_WINDOW) where each "(fake ms: window check <id>)" line the black window shows is answered
 # with a file named <id>, while the fake ms that printed it waits (Test-MsConsole). LastDialog is the text of the last dialog.
@@ -1570,7 +1571,7 @@ function Invoke-Installer {
         Start-Sleep -Milliseconds 150   # let the dialog finish showing before it is answered
         $what = @()
         if ($rule.ContainsKey('Fill')) { $what += "fill '$($rule.Fill)'" }
-        if ($rule.Choose) { $what += "choose '$($rule.Choose)'" }
+        if ($rule.Choose -or $rule.ChooseMatch) { $what += "choose '$($rule.Choose)$($rule.ChooseMatch)'" }
         $what += "click $($rule.Click)"
         & $note "dialog: $flat"
         & $note "  -> $($what -join ', ')"
@@ -1735,12 +1736,35 @@ function Get-StopSymptom($Result, [switch]$Node) {
 # whose standard output an installer took away is a prompt the person would never see. Returns the failures.
 function Test-MsConsole([object[]]$Calls) {
   $f = [Collections.Generic.List[string]]::new()
-  foreach ($c in @($Calls | Where-Object { (Get-MsVerb $_) -in 'auth login', 'app init', 'app add data-source' })) {
+  foreach ($c in @($Calls | Where-Object { (Get-MsVerb $_) -in 'auth login', 'app init', 'app add data-source', 'app clone' })) {
     $where = "$($c.stdout)"
     if ($where -eq 'redirected') { $f.Add("'ms $($c.argv -join ' ')' ran with its standard output taken away from the black window, so its prompts would never show") }
     elseif ($where -notin 'window', 'console') { $f.Add("'ms $(Get-MsVerb $c)' left no record of where its standard output went (the fake ms ran without FAKE_MS_WINDOW)") }
   }
   return , $f
+}
+
+# FirstApp (scenarios.ps1, #349): a new computer's run updates the app the scenario's first registration made. -Earlier: the ms calls of
+# the phases before this one; -Calls and -HostCalls: this phase's ms calls and the stand-in Git host's log. Every deploy of this phase that
+# worked is of that app's id, the app folder's ms.config.json carries it, the last one's commit has the commit that app first published in
+# its history (the bare repository the stand-in host serves), and an upload of this phase reached the host for that app. Returns the failures.
+function Test-FirstApp($Sandbox, [string]$AppDir, [object[]]$Earlier, [object[]]$Calls, [object[]]$HostCalls) {
+  $init = @($Earlier | Where-Object { (Get-MsVerb $_) -eq 'app init' -and $_.exit -eq 0 }) | Select-Object -First 1
+  if (-not $init) { return 'FirstApp: no earlier phase registered an app' }
+  $published = @($Earlier | Where-Object { (Get-MsVerb $_) -eq 'app deploy' -and $_.exit -eq 0 -and $_.appId -eq $init.appId }) | Select-Object -First 1
+  if (-not $published) { return "FirstApp: the first app ($($init.appId)) was never published" }
+  $deploys = @($Calls | Where-Object { (Get-MsVerb $_) -eq 'app deploy' -and $_.exit -eq 0 })
+  if (-not $deploys.Count) { return 'FirstApp: this run published nothing' }
+  foreach ($d in $deploys) { if ($d.appId -ne $init.appId) { "this run published the app $($d.appId), not the first app $($init.appId)" } }
+  $config = Join-Path $AppDir 'ms.config.json'
+  if (-not (Test-Path -LiteralPath $config) -or -not ([IO.File]::ReadAllText($config)).Contains($init.appId)) { "the app folder's ms.config.json doesn't carry the first app's id ($($init.appId))" }
+  $bare = Join-Path $Sandbox.Harness "remotes\$($init.appId).git"
+  & git --git-dir $bare merge-base --is-ancestor $published.head $deploys[-1].head 2>$null
+  if ($LASTEXITCODE -ne 0) { "the commit published ($($deploys[-1].head)) isn't on top of the first app's history (its first publish, $($published.head))" }
+  # The upload reached the host: it signed in and the host answered for the first app's repository. On the same version there is no new
+  # commit, so Git ends at "Everything up-to-date" without sending one (no 'accepted' outcome); a newer one is sent and accepted.
+  $upload = @($HostCalls | Where-Object { $_.service -eq 'git-receive-pack' -and $_.status -eq 200 -and "$($_.path)" -like "/$($init.appId).git/*" })
+  if (-not $upload.Count) { "this run's upload never reached the stand-in Git host for the first app ($($init.appId))" }
 }
 
 # MsCallCounts (scenarios.ps1): for each regex, matched against a call's arguments joined by spaces, the exact number of ms calls

@@ -241,6 +241,9 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
 # printed on its error stream, colour codes and all, for the registration and sign-in stops and the blocked-tool stop (Get-RegisterStop,
 # Get-SignInStop, Get-BlockedStop).
+# -List is the new computer's list read (spec #344, #349): the call goes to setup-check.mjs app-list, which runs it under the list's time
+# limit (LIST_WAIT_SECONDS) with its standard output captured and its error stream kept in ms-error.txt, and returns what app-list printed
+# (the question, or the list-failed line with "Microsoft said:"); $LASTEXITCODE is app-list's (0 a question, 1 no app, 3 the read failed).
 # A call (not -Read) that failed on a certificate Node.js doesn't trust, or couldn't reach the service (setup-check.mjs tool-cause reads
 # $MsSaid: certificate or unreachable, asked as the cause network), gets one more try, as Invoke-Npm's does: retry-env tool <cause> says
 # what to set for the rest of this run (NODE_OPTIONS with the trust option; the proxy this computer is set to use, or the run's own
@@ -262,12 +265,13 @@ function Set-RunVariables([string]$Retry) {
   }
 }
 function Invoke-Ms {
-  param([switch]$Read)
+  param([switch]$Read, [switch]$List)
   $callArgs = @($args)
   $words = @($Ms) + $callArgs | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }
   for ($try = 1; ; $try++) {
     # Handed to cmd in a variable, so PowerShell's own quoting never touches the arguments; cmd expands % only once.
-    if ($Read) { $env:MORDECAI_MS_CALL = ($words -join ' ') + ' 2>"' + $MsErrors + '"' }
+    if ($List) { $listFile = [IO.Path]::GetTempFileName(); $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" app-list ps "' + $MsErrors + '" ' + ($words -join ' ') + ' >"' + $listFile + '"' }
+    elseif ($Read) { $env:MORDECAI_MS_CALL = ($words -join ' ') + ' 2>"' + $MsErrors + '"' }
     else { $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" tee-errors "' + $MsErrors + '" ' + ($words -join ' ') }
     $color = $env:FORCE_COLOR
     $env:FORCE_COLOR = '1'
@@ -288,7 +292,10 @@ function Invoke-Ms {
     $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
     $script:MsErrorText = if ($code -ne 0) { $errors } else { '' }
     if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
-    if ($code -ne 0 -and $errors.Trim()) {
+    if ($List) {
+      $out = [IO.File]::ReadAllText($listFile)
+      Remove-Item -LiteralPath $listFile -Force -ErrorAction SilentlyContinue
+    } elseif ($code -ne 0 -and $errors.Trim()) {
       # Through files, so the line keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
       $saidFile = [IO.Path]::GetTempFileName()
       $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
@@ -298,7 +305,7 @@ function Invoke-Ms {
     }
     Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $MsErrors -Force -ErrorAction SilentlyContinue
-    if ($code -eq 0 -or $Read -or $try -gt 1 -or -not $script:MsSaid) { break }
+    if ($code -eq 0 -or $Read -or $List -or $try -gt 1 -or -not $script:MsSaid) { break }
     $verb = "$($callArgs[0]) $($callArgs[1])"
     if ($verb -eq 'app init' -and (Test-Path 'ms.config.json')) { break }
     $cause = switch (Read-ToolLine tool-cause $script:MsSaid) { 'certificate' { 'certificate' } 'unreachable' { 'network' } default { '' } }
@@ -308,6 +315,7 @@ function Invoke-Ms {
     Set-RunVariables $retry
   }
   $global:LASTEXITCODE = $code
+  if ($List) { return $out.TrimEnd("`r", "`n") }
   if ($Read) { return (Remove-Ansi $out) }
 }
 
@@ -936,12 +944,15 @@ if ($gcmKind -and $gcmKind -ne 'ready') {
 # folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
 # The Module gives the answers (a line each), a blank line, then the text; this dialog acts on the chosen answer's position: only the
 # one that goes on (the second) goes on, and Cancel or a closed dialog stops. No question, or a check that couldn't run, goes on as today.
+# $SecondApp: the Manager chose to make a second app, so the new computer's list below is never read (#349).
+$SecondApp = $false
 $earlier = Read-SetupCheck earlier-publish $Tools $AppDir $OriginalAppId ps
 if ($LASTEXITCODE -eq 0 -and $earlier) {
   $earlierParts = $earlier -split '\r?\n\r?\n', 2
   $earlierAnswers = @($earlierParts[0] -split '\r?\n')
   $chosen = Read-Choice ($earlierParts[1] -replace '\r?\n', "`r`n") $earlierAnswers
   if ($null -eq $chosen -or [array]::IndexOf($earlierAnswers, $chosen) -ne 1) { Stop-Cancelled }
+  $SecondApp = $true
 }
 
 Write-Step "Getting Microsoft's setup tool"
@@ -1082,20 +1093,76 @@ if (-not (Test-Path 'ms.config.json')) {
   if ($null -eq $envId) { Stop-Cancelled }
   $envId = $envId -replace '\s', ''
 
-  Write-Step "Registering $name in your Microsoft 365"
-  if ($envId) {
-    Invoke-Ms app init --display-name "$name" --repo native --environment-id "$envId"
-    if ($LASTEXITCODE -ne 0) {
-      $registerStop = Get-RegisterStop 'with-id' "Microsoft didn't register the app."
-      if ($registerStop) { Stop-Setup $registerStop }
-      Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
+  # A new computer, or a second publisher (spec #344, #349): with no earlier publish recorded (and not after Make a second app), setup
+  # asks Microsoft which apps this account can update in that environment, before it registers. The Module reads the list and words
+  # everything (setup-check.mjs app-list, download-words, download-stop, adopt); this shell shows it and acts on the chosen answer's
+  # position. A failed or slow list is one line and registering goes on; no app asks nothing; the first answer registers as today.
+  # On a pick: the words before the download, the download into an empty folder in the temporary folder, then adopt, which lays this
+  # release over the download and writes its ms.config.json last. The rest of the run is then an update ($Update) of that app.
+  if (-not $SecondApp) {
+    $listed = if ($envId) { Invoke-Ms -List app list --json --permission edit --environment-id "$envId" } else { Invoke-Ms -List app list --json --permission edit }
+    $listCode = $LASTEXITCODE
+    $listParts = @("$listed" -split '\r?\n\r?\n', 3)
+    if ($listCode -eq 3 -and "$listed".Trim()) { Write-Host ''; Write-Host "$listed".Trim() -ForegroundColor Yellow }
+    elseif ($listCode -eq 0 -and $listParts.Count -eq 3) {
+      $listAnswers = @($listParts[0] -split '\r?\n')
+      $listApps = @($listParts[1] -split '\r?\n')
+      if ($listAnswers.Count -eq $listApps.Count + 1) {
+        $chosen = Read-Choice ($listParts[2] -replace '\r?\n', "`r`n") $listAnswers
+        if ($null -eq $chosen) { Stop-Cancelled }
+        $at = [array]::IndexOf($listAnswers, $chosen)
+        if ($at -gt 0) {
+          $pickedId, $pickedName = $listApps[$at - 1] -split ' ', 2
+          $wordsBefore = Read-SetupCheck download-words ps $pickedName $Account
+          if ($LASTEXITCODE -eq 0 -and $wordsBefore) { Write-Host ''; Write-Host $wordsBefore; Show-Info $wordsBefore }
+          Write-Step "Downloading $pickedName from Microsoft"
+          $Download = Join-Path ([IO.Path]::GetTempPath()) ('mordecai-download-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Force -Path $Download | Out-Null
+          if ($envId) { Invoke-Ms app clone --app "$pickedId" --environment-id "$envId" "$Download" } else { Invoke-Ms app clone --app "$pickedId" "$Download" }
+          if ($LASTEXITCODE -ne 0) {
+            # The Module's stop, with "Microsoft said:" and the tool's line; it removes the download folder. Through a file, as Get-ModuleStop's.
+            $saidFile = [IO.Path]::GetTempFileName()
+            [IO.File]::WriteAllText($saidFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+            $downloadStop = Read-SetupCheck -InFile $saidFile download-stop ps $pickedName $Download
+            $stopCode = $LASTEXITCODE
+            Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $Download -Recurse -Force -ErrorAction SilentlyContinue
+            if ($stopCode -eq 0 -and $downloadStop) { Stop-Setup -FreshStart ($downloadStop -replace '\r?\n', "`r`n") }
+            Stop-Setup "Couldn't download $pickedName from Microsoft." -Said $MsSaid
+          }
+          # Exit 0: adopted. Exit 3: the Module's stop (not a copy of Mordecai, or a file it couldn't write). The download folder goes either way.
+          $adoptStop = Read-SetupCheck adopt ps $Download $AppDir $pickedName
+          $adoptCode = $LASTEXITCODE
+          Remove-Item -LiteralPath $Download -Recurse -Force -ErrorAction SilentlyContinue
+          if ($adoptCode -eq 3 -and $adoptStop) { Stop-Setup -FreshStart ($adoptStop -replace '\r?\n', "`r`n") }
+          if ($adoptCode -ne 0) { Stop-Setup "Setup couldn't put $pickedName's files into this folder. Please open an issue on Mordecai's GitHub page with the text in the black window." }
+          # The download's Git history came with it, without this folder's own Git settings: setup's commits still need a name.
+          if (-not (& git config user.email)) {
+            & git config user.name 'Mordecai setup'
+            & git config user.email 'mordecai-setup@users.noreply.localhost'
+          }
+          $Update = $true
+        }
+      }
     }
-  } else {
-    Invoke-Ms app init --display-name "$name" --repo native
-    if ($LASTEXITCODE -ne 0) {
-      $registerStop = Get-RegisterStop 'no-id' "Microsoft didn't register the app."
-      if ($registerStop) { Stop-Setup $registerStop }
-      Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
+  }
+
+  if (-not $Update) {
+    Write-Step "Registering $name in your Microsoft 365"
+    if ($envId) {
+      Invoke-Ms app init --display-name "$name" --repo native --environment-id "$envId"
+      if ($LASTEXITCODE -ne 0) {
+        $registerStop = Get-RegisterStop 'with-id' "Microsoft didn't register the app."
+        if ($registerStop) { Stop-Setup $registerStop }
+        Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
+      }
+    } else {
+      Invoke-Ms app init --display-name "$name" --repo native
+      if ($LASTEXITCODE -ne 0) {
+        $registerStop = Get-RegisterStop 'no-id' "Microsoft didn't register the app."
+        if ($registerStop) { Stop-Setup $registerStop }
+        Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
+      }
     }
   }
 }

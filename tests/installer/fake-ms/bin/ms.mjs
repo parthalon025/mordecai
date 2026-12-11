@@ -102,6 +102,15 @@
 //   Git Credential Manager: "app init --repo native" runs the pinned tool's own check before it writes anything
 //                       (gcm-check.mjs, a copy of the tool's rules that never imports the installers' code), and refuses as the
 //                       tool does: its sentence in red, a "Session ID" line, exit 1. The log records the refusal (gcm).
+//   A new computer (spec #344, ticket #349): "app list" lists the apps "app init" registered earlier in the sandbox (from FAKE_MS_LOG; the
+//                       last successful "app deploy" is the publish time, empty when never published), then the made-up ones FAKE_MS_APPS
+//                       names (JSON: [{ "name", "published", "environmentId", "edit" }]); none by default. With --environment-id, only that
+//                       environment's; with --permission edit, only those it can update. "app clone --app <id> [--environment-id <id>] <folder>"
+//                       prints "Checking Git Credential Manager...", runs the tool's Git Credential Manager check, refuses a folder that isn't
+//                       empty as the real tool does, clones the app's repository from the stand-in Git host with the stand-in credential helper
+//                       (a made-up app's is one file, ANOTHER-APP.md, not a copy of Mordecai), then writes that helper into the clone's own Git settings
+//                       after an empty entry, exactly as "app init" does. FAKE_MS_FAIL words: list fails the list; list-hang logs the call and
+//                       waits 90 seconds, past setup's limit (LIST_WAIT_SECONDS), then lists a made-up app; clone fails the download.
 //   FAKE_MS_SKIP        a comma list of <connector id>:<method> (office365:SendEmailV2): what a data policy does. An "app add data-source" for
 //                       a listed connector leaves each listed method (its comment and its body) out of that connector's client file in
 //                       generated/services, prints "Skipped <n> of <m> actions due to your organization's connector policy." (m is the
@@ -517,7 +526,8 @@ function applyPolicy(connector, entries) {
   return `Skipped ${mine.length} of ${before} actions due to your organization's connector policy.`;
 }
 
-const verb = words.join(" ");
+// The command, without the words after it ("app clone <folder>" is "app clone"; the folder stays in words).
+const verb = checked.path ?? words.join(" ");
 
 if (flags.version === true || verb === "version") {
   // Windows' refusal when AppLocker blocks the tool's start (#278): cmd.exe's own words as plain text on the error stream, no colour and no
@@ -528,7 +538,7 @@ if (flags.version === true || verb === "version") {
 }
 
 if (flags.help === true || words.length === 0) {
-  finish(0, "ms (mordecai-fake-ms): a stand-in for Microsoft's CLI, used by tests/installer. Commands: auth status|login|logout, app init|add data-source|deploy|play|share.");
+  finish(0, "ms (mordecai-fake-ms): a stand-in for Microsoft's CLI, used by tests/installer. Commands: auth status|login|logout, app init|add data-source|deploy|play|share|list|clone.");
 }
 
 // A sign-in whose browser never comes back (#355): the real tool's line, with its em dash (it prints it only on a console; this prints it
@@ -639,6 +649,8 @@ if (verb === "app init") {
   fs.mkdirSync(remotesDir, { recursive: true });
   const bare = path.join(remotesDir, `${appId}.git`);
   git(["init", "--bare", "-q", bare], remotesDir);
+  // The service's repository names main its default branch (setup pushes main), so a later "app clone" checks it out (#349).
+  git(["--git-dir", bare, "symbolic-ref", "HEAD", "refs/heads/main"]);
   if (!fs.existsSync(".git")) git(["init", "-q"]);
   const host = (env.FAKE_GIT_HOST || "").replace(/\/+$/, "");
   const remote = fails.has("init-remote-proxy") ? `${PROXY_ONLY_HOST}/${appId}.git` : host ? `${host}/${appId}.git` : bare;
@@ -652,6 +664,131 @@ if (verb === "app init") {
   }
   Object.assign(extra, { appId, remote, environmentId, packageJson: recordSelf() });
   finish(0, "A new platform-managed git repo will be provisioned and linked to the app.", "Configured the platform-managed git remote and credentials.", `Created ${CONFIG} for ${flags["display-name"]}.`);
+}
+
+// ---- A new computer (spec #344, ticket #349): the apps this account can update, and the download of one ----
+
+// The apps the stand-in knows: every app "app init" registered earlier in the sandbox (read from FAKE_MS_LOG, with its last
+// successful "app deploy" as its publish time, "" when never published), then the made-up ones FAKE_MS_APPS names.
+function knownApps() {
+  const lines = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8").split(/\r?\n/).filter(Boolean) : [];
+  const entries = lines.flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+  const apps = [];
+  for (const e of entries) {
+    if (e.exit !== 0 || !e.appId || !Array.isArray(e.argv)) continue;
+    const call = e.argv.filter((a) => !a.startsWith("-")).slice(0, 2).join(" ");
+    if (call === "app init") {
+      const at = e.argv.indexOf("--display-name");
+      apps.push({ appId: e.appId, displayName: at >= 0 ? e.argv[at + 1] : "Untitled", environmentId: e.environmentId, lastDeployedTime: "", hasEditAccess: true });
+    } else if (call === "app deploy") {
+      const app = apps.find((a) => a.appId === e.appId);
+      if (app) app.lastDeployedTime = e.at;
+    }
+  }
+  return [...apps, ...madeUpApps()];
+}
+
+/**
+ * FAKE_MS_APPS: JSON, a list of made-up apps another person shared with this account: { "name", "published" (an ISO time, or "" for
+ * never published), "environmentId" (optional), "edit" (default true) }. Each gets an app id made from its name, and a repository
+ * that isn't a copy of Mordecai (one file, ANOTHER-APP.md), made in FAKE_MS_REMOTES when "app clone" first asks for it.
+ */
+function madeUpApps() {
+  let listed = [];
+  try {
+    listed = JSON.parse(env.FAKE_MS_APPS || "[]");
+  } catch {
+    process.stderr.write("mordecai-fake-ms: FAKE_MS_APPS must be JSON: a list of { name, published, environmentId, edit }.\n");
+    process.exit(2);
+  }
+  return listed.map((app) => {
+    const hex = crypto.createHash("sha256").update(String(app.name)).digest("hex");
+    const appId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+    return { appId, displayName: String(app.name), environmentId: app.environmentId ?? "00000000-0000-0000-0000-00000fa4e0e1", lastDeployedTime: app.published ?? "", hasEditAccess: app.edit !== false, madeUp: true };
+  });
+}
+
+// What a wait past the list's time limit is (setup-check.mjs LIST_WAIT_SECONDS is 60): long enough that only setup's limit ends it.
+const LIST_HANG_SECONDS = 90;
+
+if (verb === "app list") {
+  needToken();
+  if (fails.has("list")) fail("Failed to list apps: the service returned 503 Service Unavailable (fake, FAKE_MS_FAIL=list).");
+  const environment = typeof flags["environment-id"] === "string" ? flags["environment-id"] : "";
+  const apps = knownApps().filter((a) => (!environment || a.environmentId === environment) && (flags.permission !== "edit" || a.hasEditAccess));
+  Object.assign(extra, { listed: apps.map((a) => a.appId), environmentId: environment });
+  const items = apps.map((a) => ({
+    appId: a.appId,
+    displayName: a.displayName,
+    lastDeployedTime: a.lastDeployedTime,
+    playUrl: `${URL_BASE}/play/${a.appId}`,
+    hasEditAccess: a.hasEditAccess,
+    cloneUrl: `${(env.FAKE_GIT_HOST || "").replace(/\/+$/, "")}/${a.appId}.git`,
+  }));
+  if (fails.has("list-hang")) {
+    // A list that never comes back in time: the call is logged now, then it waits past the limit. Should nothing end it, it prints an
+    // app made up for the purpose, so a question that lists it shows the limit didn't hold.
+    extra.hang = true;
+    logCall(null);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LIST_HANG_SECONDS * 1000);
+    process.stdout.write(`${JSON.stringify({ success: true, items: [{ appId: crypto.randomUUID(), displayName: "Listed after the time limit (fake)", lastDeployedTime: new Date().toISOString(), hasEditAccess: true }] })}\n`);
+    process.exit(0);
+  }
+  finish(0, JSON.stringify({ success: true, items }));
+}
+
+if (verb === "app clone") {
+  extra.stdout = stdoutIs();
+  process.stdout.write("Checking Git Credential Manager...\n");
+  const refused = gcmCheck();
+  if (refused) {
+    extra.gcm = refused;
+    fail(refused);
+  }
+  needToken();
+  const appId = typeof flags.app === "string" ? flags.app : "";
+  const environment = typeof flags["environment-id"] === "string" ? flags["environment-id"] : "";
+  const target = path.resolve(words[2] ?? appId);
+  Object.assign(extra, { appId, environmentId: environment, target });
+  if (fails.has("clone")) fail("Failed to clone the app's repository: the service returned 404 Not Found (fake, FAKE_MS_FAIL=clone).");
+  // The real tool refuses a folder that isn't empty before it downloads anything.
+  if (fs.existsSync(target) && fs.readdirSync(target).length) fail(`Target directory '${target}' already exists and is not empty.`);
+  const app = knownApps().find((a) => a.appId === appId && (!environment || a.environmentId === environment));
+  if (!app) fail(`App '${appId}' was not found${environment ? ` in environment '${environment}'` : ""}, or you don't have access to it.`);
+  fs.mkdirSync(remotesDir, { recursive: true });
+  const bare = path.join(remotesDir, `${appId}.git`);
+  if (app.madeUp && !fs.existsSync(bare)) {
+    // Another app's repository: one file, ANOTHER-APP.md, nothing of Mordecai.
+    const seed = fs.mkdtempSync(path.join(os.tmpdir(), "fake-ms-seed-"));
+    fs.writeFileSync(path.join(seed, "ANOTHER-APP.md"), `# ${app.displayName}\n\nAnother app (fake, FAKE_MS_APPS).\n`);
+    git(["init", "-q", "-b", "main"], seed);
+    git(["add", "-A"], seed);
+    git(["-c", "user.name=Fake", "-c", "user.email=fake@contoso.example", "commit", "-q", "-m", "Another app"], seed);
+    git(["init", "--bare", "-q", bare], remotesDir);
+    git(["push", "-q", bare, "HEAD:refs/heads/main"], seed);
+    git(["--git-dir", bare, "symbolic-ref", "HEAD", "refs/heads/main"]);
+    fs.rmSync(seed, { recursive: true, force: true });
+  }
+  const host = (env.FAKE_GIT_HOST || "").replace(/\/+$/, "");
+  const remote = host ? `${host}/${appId}.git` : bare;
+  const slash = (p) => p.split(path.sep).join("/");
+  const helper = host && env.FAKE_GIT ? ["-c", "credential.helper=", "-c", `credential.helper=!"${slash(process.execPath)}" "${slash(env.FAKE_GIT)}" credential`] : [];
+  const cloned = spawnSync("git", [...helper, "clone", "-q", remote, target], { stdio: ["ignore", "inherit", "pipe"], encoding: "utf8" });
+  if (cloned.status !== 0) fail(`Failed to clone the app's repository: ${(cloned.stderr || "").trim().split(/\r?\n/).pop() || `git exited ${cloned.status}`}`);
+  // The helper goes into the clone's own Git settings, after an empty entry, exactly as "app init" writes it: the upload signs in the same way.
+  if (helper.length) {
+    git(["config", "--unset-all", "credential.helper"], target);
+    git(["config", "--add", "credential.helper", ""], target);
+    git(["config", "--add", "credential.helper", `!"${slash(process.execPath)}" "${slash(env.FAKE_GIT)}" credential`], target);
+  }
+  extra.remote = remote;
+  finish(0, `Cloned ${app.displayName} into ${target}.`);
 }
 
 if (verb === "app add data-source") {

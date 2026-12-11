@@ -6,6 +6,7 @@
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,10 @@ import {
   accountState,
   accountWords,
   activeAccount,
+  adopt,
   blockedToolStop,
+  downloadStop,
+  downloadWords,
   EARLIER_PUBLISH_GO_ON,
   earlierPublish,
   errorLine,
@@ -100,8 +104,9 @@ const appVersion = versionMatch ? versionMatch[1] : "";
 const readConfig = () => (fs.existsSync("ms.config.json") ? fs.readFileSync("ms.config.json", "utf8") : "");
 // Already registered as this person's own app and published once (installed-version is written after the
 // first publish): this run is an update. A first install that stopped after registering runs again as a
-// first install: registering is still skipped, and the sharing question still comes.
-const isUpdate =
+// first install: registering is still skipped, and the sharing question still comes. A first install that adopts an app this account
+// already publishes (the new computer, #349) becomes an update there.
+let isUpdate =
   fs.existsSync("ms.config.json") && !readConfig().includes(originalAppId) && fs.existsSync(path.join(tools, "installed-version"));
 
 // Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
@@ -151,6 +156,9 @@ function run(program, args, mode = "show") {
  * (NODE_OPTIONS with the trust option; the proxy this computer is set to use, or the run's own HTTPS_PROXY for the tool, with NO_PROXY and
  * NODE_USE_ENV_PROXY) and the lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while
  * this copy has no ms.config.json. No retry applies to any other line, or when retryEnv finds nothing the run doesn't have yet.
+ * ms.list(...) is the new computer's list read (spec #344, #349): the call goes to setup-check.mjs app-list, which runs it under the list's
+ * time limit (LIST_WAIT_SECONDS) with its error stream kept in ms-error.txt; out is what app-list printed (the question, or the list-failed
+ * line with "Microsoft said:") and code its exit code (0 a question, 1 no app, 3 the read failed). It is never tried again.
  */
 function msCall(read, args) {
   for (let tried = false; ; tried = true) {
@@ -178,6 +186,15 @@ function msRun(read, args) {
   // "ci" and "CI" are two keys, and Windows would hand either to the tool as CI.
   const toolEnv = { ...env, FORCE_COLOR: "1" };
   for (const name of Object.keys(toolEnv)) if (name.toUpperCase() === "CI") delete toolEnv[name];
+  if (read === "list") {
+    const listed = spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "app-list", "node", errorsFile, msPath, ...args], {
+      stdio: ["ignore", "pipe", "inherit"],
+      encoding: "utf8",
+      env: toolEnv,
+    });
+    fs.rmSync(errorsFile, { force: true });
+    return { ok: listed.status === 0, code: listed.status, out: (listed.stdout ?? "").trimEnd(), said: "", errors: "" };
+  }
   const result = read
     ? spawnSync([quote(msPath), ...args.map(quote)].join(" "), {
         shell: true,
@@ -212,6 +229,7 @@ function blockedStop(errors) {
 const toolRun = () => ({ env });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
+ms.list = (...args) => msCall("list", args);
 
 // The stop after a failed register or sign-in call (spec #281): msStop reads what the failed call printed on its error stream and gives the
 // whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop and the certificate and connection leads
@@ -429,7 +447,9 @@ function npmCall(kind, args) {
 // This computer already published Mordecai (setup-check.mjs earlierPublish; spec #344, #347): a run about to register, where the setup
 // folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
 // The answers are numbered and Enter takes 1 (Stop here); only the answer that goes on (EARLIER_PUBLISH_GO_ON) goes on, and anything
-// else stops as a cancel does. A check that throws goes on as today.
+// else stops as a cancel does. A check that throws goes on as today. secondApp: the Manager chose to make a second app, so the new
+// computer's list below is never read (#349).
+let secondApp = false;
 {
   let question = null;
   try {
@@ -441,6 +461,7 @@ function npmCall(kind, args) {
     console.log("\nSetup cancelled. Nothing more was changed.");
     process.exit(0);
   }
+  secondApp = Boolean(question);
 }
 
 step("Getting Microsoft's setup tool");
@@ -581,20 +602,74 @@ if (!fs.existsSync("ms.config.json")) {
       "If not, just press Enter: Mordecai goes in your own developer environment",
   ).replace(/[^A-Za-z0-9-]/g, "");
 
-  step(`Registering ${name} in your Microsoft 365`);
-  if (envId) {
-    const init = ms("app", "init", "--display-name", name, "--repo", "native", "--environment-id", envId);
-    if (!init.ok) {
-      const stop = registerStop(init, true);
-      if (stop) stopSetup(stop);
-      stopSetup(REGISTER_FALLBACK, { said: init.said });
+  // A new computer, or a second publisher (spec #344, #349): with no earlier publish recorded (and not after Make a second app), setup
+  // asks Microsoft which apps this account can update in that environment, before it registers. The Module reads the list and words
+  // everything (app-list, downloadWords, downloadStop, adopt); this shell prints it and acts on the chosen answer's number. A failed or
+  // slow list is one line and registering goes on; no app asks nothing; 1 (Enter) registers as today, and an answer that is no number
+  // listed cancels. On a pick: the words before the download, the download into an empty folder in the temporary folder, then adopt,
+  // which lays this release over the download and writes its ms.config.json last. The rest of the run is then an update of that app.
+  if (!secondApp) {
+    const listed = envId
+      ? ms.list("app", "list", "--json", "--permission", "edit", "--environment-id", envId)
+      : ms.list("app", "list", "--json", "--permission", "edit");
+    const [answersText = "", appsText = "", ...textParts] = listed.out.split(/\r?\n\r?\n/);
+    const answers = answersText.split(/\r?\n/);
+    const apps = appsText.split(/\r?\n/);
+    if (listed.code === 3 && listed.out.trim()) console.log(`\n${listed.out.trim()}`);
+    else if (listed.code === 0 && textParts.length && answers.length === apps.length + 1) {
+      const picked = Number(ask(numberedQuestion({ text: textParts.join("\n\n"), answers }), "1"));
+      if (!Number.isInteger(picked) || picked < 1 || picked > answers.length) cancelSetup();
+      if (picked > 1) {
+        const line = apps[picked - 2];
+        const space = line.indexOf(" ");
+        const pickedId = line.slice(0, space);
+        const pickedName = line.slice(space + 1);
+        console.log(`\n${downloadWords(pickedName, "node", account)}`);
+        step(`Downloading ${pickedName} from Microsoft`);
+        const download = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-download-"));
+        const clone = envId
+          ? ms("app", "clone", "--app", pickedId, "--environment-id", envId, download)
+          : ms("app", "clone", "--app", pickedId, download);
+        if (!clone.ok) {
+          let stop = "";
+          try {
+            stop = downloadStop(pickedName, "node", clone.said);
+          } catch {
+            stop = "";
+          }
+          fs.rmSync(download, { recursive: true, force: true });
+          if (stop) stopSetup(stop, { freshStart: true });
+          stopSetup(`Couldn't download ${pickedName} from Microsoft.`, { said: clone.said });
+        }
+        // adopt removes the download folder on every outcome; a stop is the not-a-copy stop or the couldn't-write stop.
+        const adopted = adopt({ download, appFolder: appDir, name: pickedName, route: "node" });
+        if (adopted.stop) stopSetup(adopted.stop, { freshStart: true });
+        // The download's Git history came with it, without this folder's own Git settings: setup's commits still need a name.
+        if (!git(["config", "user.email"], "capture").out.trim()) {
+          git(["config", "user.name", "Mordecai setup"]);
+          git(["config", "user.email", "mordecai-setup@users.noreply.localhost"]);
+        }
+        isUpdate = true;
+      }
     }
-  } else {
-    const init = ms("app", "init", "--display-name", name, "--repo", "native");
-    if (!init.ok) {
-      const stop = registerStop(init, false);
-      if (stop) stopSetup(stop);
-      stopSetup(REGISTER_FALLBACK, { said: init.said });
+  }
+
+  if (!isUpdate) {
+    step(`Registering ${name} in your Microsoft 365`);
+    if (envId) {
+      const init = ms("app", "init", "--display-name", name, "--repo", "native", "--environment-id", envId);
+      if (!init.ok) {
+        const stop = registerStop(init, true);
+        if (stop) stopSetup(stop);
+        stopSetup(REGISTER_FALLBACK, { said: init.said });
+      }
+    } else {
+      const init = ms("app", "init", "--display-name", name, "--repo", "native");
+      if (!init.ok) {
+        const stop = registerStop(init, false);
+        if (stop) stopSetup(stop);
+        stopSetup(REGISTER_FALLBACK, { said: init.said });
+      }
     }
   }
 }

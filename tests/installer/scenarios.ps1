@@ -105,6 +105,13 @@
 #               stop ended the phase (harness.psm1 Test-AppBuild)
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase (Set-FakeMsAccounts $Sandbox
 #               <accounts> <active> seeds the accounts the stand-in setup tool holds, #356)
+#   FirstApp    $true: a new computer's run (#349) updates the app the scenario's first registration made: each deploy is of that app, the
+#               app folder's ms.config.json carries its id, the deploy's commit is on top of its first publish, and the upload reached the
+#               stand-in Git host for it (harness.psm1 Test-FirstApp)
+#   TempLacks   names (wildcards) the sandbox's temporary folder must not hold afterwards ('mordecai-download-*': the download, #349)
+#   A dialog rule's ChooseMatch is a regex for the choice to pick ('^Mordecai \(last published ...': an app's label carries a date, #349).
+#   The stand-in ms's new-computer modes (#349): FAKE_MS_APPS adds made-up apps to 'app list' (JSON [{ name, published, environmentId }]),
+#   and FAKE_MS_FAIL=list | list-hang | clone fails the list, answers it past its time limit, or fails the download.
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
 #               or earlier lacks: the update brings in the release's empty one)
@@ -182,6 +189,9 @@ $SetupDialogs = @(
   @{ Match = "^More than one account is signed in to Microsoft's setup tool"; Click = 'Sign in again' }
   @{ Match = '^What should the app be called'; Fill = 'Mordecai'; Click = 'OK' }
   @{ Match = '^Did your IT admin give you an environment ID'; Fill = ''; Click = 'OK' }
+  # The new computer's question (#349): the default, as a Manager whose list holds only other apps answers it; a phase picks an app itself.
+  @{ Match = '^Your account can already update these apps'; Choose = 'Make a new app, with a new link'; Click = 'OK' }
+  @{ Match = '^Next, setup downloads '; Click = 'OK' }
   @{ Match = '^Next, Mordecai connects to'; Click = 'OK' }
   @{ Match = '^Next, setup uploads your copy to Microsoft'; Click = 'OK' }
   @{ Match = '^Mordecai is published, but'; Click = 'OK'; Symptom = $true }
@@ -486,7 +496,7 @@ $UpdateIconRewritten = {
   [IO.File]::WriteAllText($p, ($lines -join "`r`n"), [Text.ASCIIEncoding]::new())
 }
 # Every ms verb an installer can reach: a run that must start nothing reaches none.
-$EveryMsVerb = @('--version', 'auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
+$EveryMsVerb = @('--version', 'auth status', 'auth login', 'app list', 'app clone', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
 
 # winget's result (#321): the stand-in winget's answers (Winget = @{ <package id> = ... }), each the code real winget ends with
 # and the line it prints, and the stops both Windows routes show when the code means the install didn't happen.
@@ -2315,7 +2325,7 @@ $Scenarios['zip-second-copy-on-purpose'] = @{
   Description = 'zip-second-copy where the Manager answers Make a second app, with a new link: setup goes on exactly as today, registers exactly one more app and finishes as a first install in the second folder.'
   Expect = 'green'
   Phases = @(@{ Entry = 'package'; Check = 'fresh' },
-    @{ Entry = 'package'; Folder = $SecondCopyFolder; Dialogs = @($SecondCopyOnPurpose); Saw = @("dialog: $SecondCopyQuestion") + $FirstInstallWordsPs; MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' })
+    @{ Entry = 'package'; Folder = $SecondCopyFolder; Dialogs = @($SecondCopyOnPurpose); Saw = @("dialog: $SecondCopyQuestion") + $FirstInstallWordsPs; MsCallCounts = @{ '^app init' = 1; '^app list' = 0 }; Check = 'fresh' })
 }
 $Scenarios['zip-second-copy-on-purpose-resume'] = @{
   Description = 'zip-second-copy-on-purpose where the publish fails (FAKE_MS_FAIL=deploy), then Install-Mordecai in the second folder again: the folder has its own ms.config.json, so the rerun is not about to register: no question and no second app init.'
@@ -2323,6 +2333,93 @@ $Scenarios['zip-second-copy-on-purpose-resume'] = @{
   Phases = @(@{ Entry = 'package'; Check = 'fresh' },
     @{ Entry = 'package'; Folder = $SecondCopyFolder; Dialogs = @($SecondCopyOnPurpose); Env = @{ FAKE_MS_FAIL = 'deploy' }; Saw = @("dialog: $SecondCopyQuestion"); MsCallCounts = @{ '^app init' = 1 }; ExpectStop = 'Setup stopped' },
     @{ Entry = 'package'; Folder = $SecondCopyFolder; NotSaw = @('This computer already published Mordecai'); MsCallCounts = @{ '^app init' = 0; '^app deploy$' = 1 }; Check = 'resume' })
+}
+
+# ---- A new computer, or a second publisher (#349, spec #344): setup finds the app this account already publishes and updates it ----
+# Phase 1 publishes from the zip. Then everything that says "this is my app" goes, as a new computer has none of it: the setup folder,
+# the app folder, the setup tool's sign-in and Git Credential Manager's, and the icons. Phase 2 runs Get-Mordecai, which makes a fresh
+# copy in the user folder: after the name and environment questions setup lists the apps this account can update (app list), the
+# rule picks the first app, the words before the download come before the download (app clone, whose stand-in prints "Checking Git
+# Credential Manager..."), and the run goes on as an update of that app: no app init in the whole run but phase 1's, the deploy is of
+# the first app on top of its Git history, and the upload reaches the stand-in host (FirstApp). The wiped setup folder makes one npm ci
+# of the tool from the lock (ToolReplaced). Today's red: a second app init.
+$NewComputer = {
+  param($Sandbox, $AppDir)
+  Remove-Item -LiteralPath $Sandbox.Setup -Recurse -Force
+  Get-ChildItem -LiteralPath (Join-Path $Sandbox.Home 'Documents') -Directory -Filter 'Mordecai-*' | Remove-Item -Recurse -Force
+  foreach ($n in 'fake-ms-accounts.json', 'fake-ms-signed-in', 'fake-gcm.json') { Remove-Item -LiteralPath (Join-Path $Sandbox.Harness $n) -Force -ErrorAction SilentlyContinue }
+  foreach ($d in 'Desktop', 'Programs') { Get-ChildItem -LiteralPath (Join-Path $Sandbox.Icons $d) -Force | Remove-Item -Force }
+}
+$NewComputerQuestion = 'Your account can already update these apps\. Is one of them the Mordecai you published before, on another computer or with someone else\?'
+$FirstAppLabel = '^Mordecai \(last published \d{4}-\d{2}-\d{2}\)$'
+$PickFirstApp = @{ Match = '^Your account can already update these apps'; ChooseMatch = $FirstAppLabel; Click = 'OK' }
+$PickFirstAppConsole = @{ Prompt = "$NewComputerQuestion[\s\S]*  1  Make a new app, with a new link\r?\n  2  Mordecai \(last published \d{4}-\d{2}-\d{2}\)\r?\nType 1 or 2 \[1\]: "; Send = "2`r`n" }
+# The words before the download, then the step line, then the download itself (the stand-in's first line), in that order.
+$DownloadWordsFirst = 'Next, setup downloads Mordecai from Microsoft into this folder\. Git may ask you to sign in once more, in a small window named Git Credential Manager\.[\s\S]*==== Downloading Mordecai from Microsoft[\s\S]*Checking Git Credential Manager\.\.\.'
+$SecondComputer = @{ Entry = 'get-mordecai'; Before = $NewComputer; Dialogs = @($PickFirstApp); SawInWindow = @($DownloadWordsFirst); NotSaw = @('Who else should be able to open it')
+  MsCallCounts = @{ '^app init' = 0; '^app list' = 1; '^app clone' = 1 }; FirstApp = $true; ToolReplaced = $true; Check = 'update' }
+$Scenarios['second-computer'] = @{
+  Description = 'A new computer: publish from the zip, then wipe the setup folder, the app folder and the sign-ins, and run Get-Mordecai. Setup lists the apps this account can update, the Manager picks the first app, setup downloads it (the words before the download first) and goes on as an update of that app: no second app init, the deploy is of the first app on top of its history, through the stand-in Git host, and no sharing question.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+    (Join-Phase $SecondComputer @{ Saw = @('dialog: This sets up your own copy of Mordecai', "dialog: $NewComputerQuestion", 'dialog: Next, setup downloads Mordecai from Microsoft') }))
+}
+$Scenarios['second-computer-node'] = @{
+  Description = 'second-computer where PowerShell is blocked: the question numbered in the black window, 2 picks the first app, and the run goes on as an update of it.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+    (Join-Phase $SecondComputer @{ PowerShell = 'blocked'; Console = @($PickFirstAppConsole); Saw = @('Start now\? Press Y to start', $NewComputerQuestion) }))
+}
+$Scenarios['second-computer-env-id'] = @{
+  Description = 'second-computer with a made-up environment ID typed on both runs: the registration, the list and the download all carry it.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Dialogs = $EnvIdDialogs; MsCalls = @($EnvIdCall); Check = 'fresh' },
+    (Join-Phase $SecondComputer @{ Dialogs = @($PickFirstApp) + $EnvIdDialogs; Saw = @("dialog: $NewComputerQuestion")
+      MsCalls = @("^app list --json --permission edit --environment-id $MadeUpEnvId`$", "^app clone --app [0-9a-f-]{36} --environment-id $MadeUpEnvId \S") }))
+}
+$Scenarios['second-computer-new-app'] = @{
+  Description = 'second-computer where the Manager keeps the default answer, Make a new app, with a new link: setup registers a new app exactly as today and downloads nothing.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+    @{ Entry = 'get-mordecai'; Before = $NewComputer; Saw = @("dialog: $NewComputerQuestion") + $FirstInstallWordsPs; NotSaw = @('Next, setup downloads', '==== Downloading')
+      MsCallCounts = @{ '^app init' = 1; '^app list' = 1; '^app clone' = 0 }; Check = 'fresh' })
+}
+# A rerun after an adopt that stopped is a resume (spec #344): the folder's ms.config.json is the Manager's own and nothing records a
+# publish, so the rerun shows the first-install welcome, lists nothing, downloads and registers nothing, and asks the sharing question.
+foreach ($route in 'ps', 'node') {
+  $blocked = if ($route -eq 'node') { @{ PowerShell = 'blocked'; Console = @($PickFirstAppConsole) } } else { @{} }
+  $Scenarios["second-computer-resume$(if ($route -eq 'node') { '-node' })"] = @{
+    Description = "second-computer$(if ($route -eq 'node') { '-node' }) where the publish fails after the download (FAKE_MS_FAIL=deploy), then Get-Mordecai again: no app list, no app clone and no app init, and the sharing question comes."
+    Expect = 'green'
+    Phases = @((Join-Phase @{ Entry = 'package'; Check = 'fresh' } $(if ($route -eq 'node') { @{ PowerShell = 'blocked' } } else { @{} })),
+      (Join-Phase @{ Entry = 'get-mordecai'; Before = $NewComputer; Dialogs = @($PickFirstApp); Env = @{ FAKE_MS_FAIL = 'deploy' }; ExpectStop = "Publishing didn't finish\."
+        MsCallCounts = @{ '^app init' = 0; '^app list' = 1; '^app clone' = 1 } } $blocked),
+      (Join-Phase @{ Entry = 'get-mordecai'; Saw = @('Who else should be able to open it'); MsCallCounts = @{ '^app init' = 0; '^app list' = 0; '^app clone' = 0; '^app deploy$' = 1 }; Check = 'resume' } $(if ($route -eq 'node') { @{ PowerShell = 'blocked' } } else { @{} })))
+  }
+}
+# The stops after a pick (#349): nothing is published, the app folder is as it was before the pick (no ms.config.json, nothing of the
+# other app) and the download folder is gone. An app another person shared (FAKE_MS_APPS), on a computer that published nothing.
+$OtherApp = '[{"name":"Expense tracker","published":"2026-11-02T10:00:00Z"}]'
+$PickOtherApp = @{ Match = '^Your account can already update these apps'; Choose = 'Expense tracker (last published 2026-11-02)'; Click = 'OK' }
+$PickOtherAppConsole = @{ Prompt = "$NewComputerQuestion[\s\S]*  2  Expense tracker \(last published 2026-11-02\)\r?\nType 1 or 2 \[1\]: "; Send = "2`r`n" }
+$AfterAPickStop = @{ Entry = 'package'; Dialogs = @($PickOtherApp); 'Console-node' = @($PickOtherAppConsole); NoMsCalls = @('app init', 'app add data-source', 'app deploy')
+  MsCallCounts = @{ '^app clone' = 1 }; AppLacks = @('ms.config.json', 'ANOTHER-APP.md'); TempLacks = @('mordecai-download-*') }
+Add-RouteScenario $Scenarios 'second-computer-not-mordecai' 'A first install where the Manager picks an app another person shared that isn''t a copy of Mordecai (FAKE_MS_APPS): the not-a-copy stop, nothing registered or published, the app folder as it was before the pick and the download folder gone.' @(
+  (Join-Phase $AfterAPickStop @{ Env = @{ FAKE_MS_APPS = $OtherApp }; ExpectStop = "Expense tracker isn't a copy of Mordecai, so setup left it as it is and published nothing\. Run setup again and choose the Mordecai you published, or Make a new app, with a new link\." })) -BarePs
+Add-RouteScenario $Scenarios 'fault-clone' 'A first install where the download of the app the Manager picked fails (FAKE_MS_FAIL=clone): the download stop with "Microsoft said:" and the tool''s line, never its session ID; nothing registered or published, the app folder as it was and the download folder gone.' @(
+  (Join-Phase $AfterAPickStop @{ Env = @{ FAKE_MS_APPS = $OtherApp; FAKE_MS_FAIL = 'clone' }
+    ExpectStop = "Couldn't download Expense tracker from Microsoft\. Run setup again to try once more, or choose Make a new app, with a new link there\."
+    LastSaw = @("Microsoft said: Failed to clone the app's repository: the service returned 404 Not Found \(fake, FAKE_MS_FAIL=clone\)\."); LastNotSaw = $NoSessionId })) -BarePs
+# A list that fails, or runs past LIST_WAIT_SECONDS, never stops a first install: one line, then registering as today (#349).
+$ListFailedLine = "Setup couldn't list the apps your account can update, so it registers a new app\."
+Add-RouteScenario $Scenarios 'fault-list' 'fresh-ps where the list of apps fails (FAKE_MS_FAIL=list): one line with "Microsoft said:", then one registration, and the run finishes as a first install.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'list' }; SawInWindow = @("$ListFailedLine\s+Microsoft said: Failed to list apps: the service returned 503[\s\S]*==== Registering Mordecai"); NotSaw = @('Session ID: [0-9a-f-]{36}\s*\r?\n\s*==== Registering', $NewComputerQuestion)
+    MsCallCounts = @{ '^app list' = 1; '^app init' = 1 }; Check = 'fresh' }) -BarePs
+$Scenarios['fault-list-hang'] = @{
+  Description = 'fresh-ps where the list of apps never comes back (FAKE_MS_FAIL=list-hang): after LIST_WAIT_SECONDS setup says the one line (no "Microsoft said:"), registers once and finishes as a first install. About a minute longer.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'list-hang' }; SawInWindow = @("$ListFailedLine\s*\r?\n[\s\S]*==== Registering Mordecai"); NotSaw = @('Listed after the time limit', $NewComputerQuestion, "$ListFailedLine\s+Microsoft said:")
+    MsCallCounts = @{ '^app list' = 1; '^app init' = 1 }; Check = 'fresh' })
 }
 
 # The Node.js download on a network that needs a proxy (#377, #384), with no download folder: its first try goes to a closed port the
