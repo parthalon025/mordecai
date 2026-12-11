@@ -29,6 +29,10 @@ $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
 # it fails and would stop a default install at its last connector.
 $Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')
 $GestaltConnector = 'microsoftcopilotstudio'
+# winget's codes that mean the program is there: no applicable update, a version is already installed, restart to finish, another
+# version is already installed. Exit 0 and these run today's path; any other code means the install didn't happen.
+# install-windows.cmd lists the same codes (WINGET_WENT_IN); the installer lint holds the two lists equal.
+$WingetWentIn = @(0x8A15002B, 0x8A150061, 0x8A150109, 0x8A15010D)
 $Title = 'Mordecai setup'
 # The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and install-windows.cmd
 # names the same floor (the gate's installer lint holds them equal).
@@ -154,8 +158,8 @@ function Write-Setting([string]$name, [string]$value) {
   [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
 }
 
-# -FreshStart: running again would stop at the same place (the text says to start over), so the dialog doesn't say it
-# picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
+# -FreshStart: the text itself says what to do next (start over, or a fix and then running again), so the dialog doesn't add
+# that running again picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
 # after the plain words. Nothing is added when it said nothing a person can use.
 function Stop-Setup([string]$text, [switch]$FreshStart, [string]$Said = '') {
   if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
@@ -319,13 +323,17 @@ function Get-NodeMajor {
   return 0
 }
 
-# Installs a program with winget, or sends the person to its download page when winget isn't there.
+# Installs a program with winget, or sends the person to its download page when winget isn't there. $WingetHex is winget's code
+# as 8 hex digits when the install didn't happen, else empty. The code is read on the line right after winget, and PATH is rebuilt
+# from the computer's saved PATH only after a code that went in (the installer lint holds that shape).
 function Install-Program([string]$name, [string]$wingetId, [string]$page) {
+  $script:WingetHex = ''
   if (Test-Command 'winget') {
     if (-not (Confirm-Step "Mordecai needs $name. Install it now?`r`n`r`nWindows may ask for permission; click Yes." 'Install')) { Stop-Cancelled }
     Write-Step "Installing $name"
     & winget install --id $wingetId -e --silent --accept-package-agreements --accept-source-agreements
-    Update-Path
+    $code = $LASTEXITCODE
+    if ($code -eq 0 -or $WingetWentIn -contains $code) { Update-Path } else { $script:WingetHex = '{0:X8}' -f $code }
   } else {
     if (Confirm-Step "Mordecai needs $name.`r`n`r`nClick Open download page, install it with the normal installer, then double-click Install-Mordecai again." 'Open download page') {
       Start-Process $page
@@ -355,12 +363,14 @@ if ($Update) {
 Write-Step 'Checking for Git'
 if (-not (Test-Command 'git')) {
   Install-Program 'Git' 'Git.Git' 'https://git-scm.com/download/win'
+  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Git (winget ended with code 0x$WingetHex). Install Git for Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again." }
   if (-not (Test-Command 'git')) { Stop-Setup 'Git was installed, but this window cannot find it yet. Close this window and double-click Install-Mordecai again.' }
 }
 
 Write-Step 'Checking for Node.js'
 if ((Get-NodeMajor) -lt $NodeFloor) {
   Install-Program "Node.js (version $NodeFloor or newer)" 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download'
+  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Node.js (winget ended with code 0x$WingetHex). Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
   if ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org." }
 }
 
@@ -425,7 +435,13 @@ if ((Test-Path 'ms.config.json') -and (Select-String -Path 'ms.config.json' -Sim
 if (-not (Test-Path '.git')) {
   Write-Step 'Preparing this folder'
   & git init -q -b main
-  if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't prepare this folder with Git." }
+  if ($LASTEXITCODE -ne 0) {
+    # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
+    # Anything else, a failure of that check included, keeps the plain words.
+    $tooOld = "$(& git --version 2>$null | & node $SetupCheck git-floor)".Trim()
+    if ($LASTEXITCODE -eq 0 -and $tooOld) { Stop-Setup $tooOld }
+    Stop-Setup "Couldn't prepare this folder with Git."
+  }
 }
 if (-not (& git config user.email)) {
   & git config user.name 'Mordecai setup'
@@ -556,7 +572,7 @@ function Set-Updates {
     # byte. It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder. The update it starts
     # writes this file again while it runs, and cmd reads on in a running batch file at its old byte count:
     # older icons land in the colons and end the way their own text ended, and this one hands off in one
-    # parenthesised line, which cmd reads whole before it runs (the installer lint's twentieth rule).
+    # parenthesised line, which cmd reads whole before it runs (the installer lint's twenty-first rule).
     $updater = Join-Path $Tools 'Update Mordecai.cmd'
     $lines = @(
       '@echo off',

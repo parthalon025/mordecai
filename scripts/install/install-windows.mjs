@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { activeAccount, errorLine, gestaltNamed, prepareSdk, prepareTool, signedOut, uploadRetry, uploadStop, uploadWords, withoutColour } from "./setup-check.mjs";
+import { activeAccount, errorLine, gestaltNamed, gitFloorStop, prepareSdk, prepareTool, signedOut, uploadRetry, uploadStop, uploadWords, withoutColour } from "./setup-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, "..", "..");
@@ -294,7 +294,10 @@ if (readConfig().includes(originalAppId)) fs.rmSync("ms.config.json"); // regist
 
 if (!fs.existsSync(".git")) {
   step("Preparing this folder");
-  if (!git(["init", "-q", "-b", "main"]).ok) stopSetup("Couldn't prepare this folder with Git.");
+  if (!git(["init", "-q", "-b", "main"]).ok) {
+    // A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (gitFloorStop).
+    stopSetup(gitFloorStop(git(["--version"], "capture").out) || "Couldn't prepare this folder with Git.");
+  }
 }
 if (!git(["config", "user.email"], "capture").out.trim()) {
   git(["config", "user.name", "Mordecai setup"]);
@@ -444,7 +447,7 @@ let url = firstUrl(ms.read("app", "play", "--no-browser").out);
 // install-windows.ps1 writes, byte for byte. The update it starts writes this file again while it
 // runs, and cmd reads on in a running batch file at its old byte count: older icons land in the
 // colons and end the way their own text ended, and this one hands off in one parenthesised line,
-// which cmd reads whole before it runs (the installer lint's twentieth rule).
+// which cmd reads whole before it runs (the installer lint's twenty-first rule).
 const updater = [
   "@echo off",
   "rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.",
