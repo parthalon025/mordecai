@@ -308,6 +308,16 @@ expect("a sign-in whose standard output was taken away is a failure", testMsCons
 expect("a connector call that left no record of where its output went is a failure", testMsConsole([{ argv: ["app", "add", "data-source", "--connector", "shared_office365"] }]).length === 1);
 expect("registering on a terminal passes", testMsConsole([{ argv: ["app", "init", "--display-name", "Mordecai", "--repo", "native"], stdout: "console" }]).length === 0);
 expect("a read call needs no terminal", testMsConsole([{ argv: ["auth", "status", "--json"] }]).length === 0);
+// That is the Mac's window check. The Windows harness pipes the tool's output and answers a "(fake ms: window check <id>)" line the stand-in
+// prints (FAKE_MS_WINDOW); here the tool runs on a pseudo-terminal and no run sets FAKE_MS_WINDOW, so the line never prints, and a Mac
+// scenario that waits for it can never be green.
+const windowCheckLine = (re) => re.replaceAll("\\s+", " ").replaceAll("\\", "").includes("fake ms: window check");
+const waitsForWindowCheck = Object.entries(SCENARIOS).filter(([, def]) =>
+  def.phases.some((ph) => [...(ph.saw ?? []), ...(ph.sawInWindow ?? []), ...(ph.lastSaw ?? []), ...(ph.stopDialog ?? []), ph.expectStop ?? ""].some(windowCheckLine)),
+);
+expect(`no Mac scenario waits for the Windows harness's window check line (${waitsForWindowCheck.map(([n]) => n).join(", ")})`, waitsForWindowCheck.length === 0);
+expect("a pattern that waits for the window check line is noticed, in words form too", windowCheckLine("Setup[\\s\\S]*\\(fake ms: window check") && windowCheckLine("\\(fake\\s+ms:\\s+window\\s+check"));
+expect("no other pattern is", !windowCheckLine("A\\s+browser\\s+opens\\s+again:\\s+sign\\s+in\\s+the\\s+same\\s+way\\.[\\s\\S]*Signed\\s+in\\s+as"));
 expect("the verbs read as the Windows harness reads them", msVerb({ argv: ["app", "add", "data-source", "--connector", "x"] }) === "app add data-source" && msVerb({ argv: ["app", "share", "link", "create"] }) === "app share link create");
 
 // ---- The real computer: what a run added, changed or removed ----

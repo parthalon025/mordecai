@@ -886,6 +886,10 @@ const TOOL_CERT_LEAD =
 const TOOL_OFFLINE_LEAD =
   "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below.";
 const SIGN_IN_AGAIN = wordsPattern("A browser opens again: sign in the same way.");
+// The stand-in tool's line when a sign-in works (fake-ms/bin/ms.mjs, auth login). The Mac runs the tool on the Terminal itself (testMsConsole
+// holds every sign-in to it) and prints no "(fake ms: window check" line, so this line after the two above is the Mac's form of the Windows
+// twin's window check: the retried sign-in ran where the Manager sees it.
+const SIGNED_IN = wordsPattern("Signed in as harness@contoso.example");
 const SAID_TLS_TRUST = "Microsoft said: TLS certificate trust failed\\. Configure your operating system";
 const SAID_TLS_PRESENTED = "Microsoft said: The service presented a TLS certificate that could not be validated\\. Try again later\\.";
 const SAID_OFFLINE = "Microsoft said: Network request failed for POST https://api\\.fake-ms\\.invalid/apps\\. DNS lookup failed - unable to resolve hostname\\.";
@@ -958,7 +962,7 @@ export const CERT_SCENARIOS = {
     expect: "green",
     phases: [
       {
-        entry: "package", env: { FAKE_MS_FAIL: "cert-login" }, sawInWindow: [`${CERT_RETRY_LINE}[\\s\\S]*${SIGN_IN_AGAIN}[\\s\\S]*\\(fake ms: window check`], notSaw: ["Sign-in didn't finish"],
+        entry: "package", env: { FAKE_MS_FAIL: "cert-login" }, sawInWindow: [`${CERT_RETRY_LINE}[\\s\\S]*${SIGN_IN_AGAIN}[\\s\\S]*${SIGNED_IN}`], notSaw: ["Sign-in didn't finish"],
         msTrust: { "^auth login$": ["plain", "trust"] }, msCallCounts: { "^auth login$": 2 }, trustStays: true, globalUnchanged: true, check: "fresh",
       },
     ],
