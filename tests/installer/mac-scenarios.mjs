@@ -75,6 +75,16 @@
 //               trust option): { "^auth login$": ["plain", "trust"] } signs in once without the option and once with it
 //   globalUnchanged  true: the run changed none of the sandbox home's .npmrc, .gitconfig and shell profiles (mac-harness.mjs
 //               GLOBAL_SETTING_FILES)
+//   proxySettings  none (default) | manual | script: the settings fixture every installer of the phase reads as this Mac's proxy
+//               (MORDECAI_PROXY_SETTINGS, what /usr/sbin/scutil --proxy prints; tests/installer/proxy-samples.mjs), its proxy
+//               127.0.0.1 at the stand-in Git host's port. Every phase starts with no proxy variable of the runner's, in any letter case
+//               (the environment is built); a phase whose env names a proxy variable, NODE_USE_ENV_PROXY or the lever, or whose fixture
+//               or proxy names anything but 127.0.0.1, is refused (mac-harness.mjs proxyPhase, envProxyProblems)
+//   runProxy    fixture: the run's own HTTPS_PROXY, HTTP_PROXY, https_proxy and http_proxy are the fixture's proxy (needs manual)
+//   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (proxy: every spelling of HTTPS_PROXY and
+//               HTTP_PROXY the fixture's proxy, NO_PROXY and no_proxy holding loopback, NODE_USE_ENV_PROXY=1)
+//   proxyStays  true: every npm and ms call from the first one through the proxy on goes through it too
+//   noCanary    true: no file named CANARY exists anywhere in the sandbox after the run
 //   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
 //               `git init -b`; no-tools, licence, licence-admin and licence-home = Apple's Git that won't run (`git --version` fails with
 //               Apple's no-developer-tools note, or its Xcode licence text, one of them with a line that holds the sandbox's home
@@ -155,6 +165,7 @@ export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
+  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -1151,6 +1162,83 @@ export const CERT_SCENARIOS = {
 };
 Object.assign(SCENARIOS, CERT_SCENARIOS);
 
+// ---- A network that needs a proxy: npm on the Mac (#377, #379) ----
+// The Windows harness's proxy scenarios (scenarios.ps1, $ProxyNet), on the Mac: every phase reads the Mac's proxy from a settings
+// fixture (proxySettings: none by default, manual or script), whose proxy is 127.0.0.1 at the stand-in Git host's port. The stand-in npm
+// fails every install the way npm does when it can't connect (FAKE_NPM_FAIL=offline) until the call goes through that proxy with
+// loopback left out of it, or always (offline-always). Setup tries once more through the Mac's proxy, exports it in both letter cases for
+// the rest of the run, and changes nothing outside the run. npmProxied and proxyStays read the stand-ins' logs.
+const PROXY_RETRY_LINE = wordsPattern("Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.");
+const PROXY_TRUST_ADD_ON = wordsPattern("For the rest of this run it also trusts the certificates this computer already trusts, as your browser does.");
+const PROXY_RETRIED = `${PROXY_RETRY_LINE}\\s*${PROXY_TRUST_ADD_ON}`;
+const TOOL_COULDNT_TEXT = "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0).";
+const NPM_PROXY_TEXT =
+  "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block npm's package source. Show them the lines starting with \"npm error\" in the Terminal window.";
+const NPM_SCRIPT_TEXT =
+  "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the lines starting with \"npm error\" in the Terminal window.";
+const NPM_TODAY_TEXT = "Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong.";
+// The whole stop dialog after the setup tool's install: its words, then the dialog's own closing paragraph.
+const npmToolStop = (text) => ({
+  expectStop: wordsPattern(`${TOOL_COULDNT_TEXT} ${text}`),
+  stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(`${TOOL_COULDNT_TEXT} ${text}`)}\\n\\nThe Terminal window shows the details\\.`],
+});
+// A Manager's own NODE_OPTIONS that a shell would run if it ever expanded the retry's answer: Node.js takes it as the process title.
+const CANARY_OPTIONS = '--title="$(touch CANARY)"';
+// A first install on a network that only works through the Mac's proxy: one failed npm call, the retry line and the trust add-on,
+// every later npm and ms call through the proxy in both letter cases with loopback left out, the upload to the loopback stand-in host
+// works, one registration and one publish.
+const proxyRecovers = (more = {}) => ({
+  entry: "package", proxySettings: "manual", env: { FAKE_NPM_FAIL: "offline", ...(more.env ?? {}) }, npmLogs: "sandbox", npmInstalls: ["plain", "trust", "trust"],
+  npmProxied: ["direct", "proxy", "proxy"], proxyStays: true, trustStays: true, globalUnchanged: true, sawInWindow: [PROXY_RETRIED], msCallCounts: { "^app init": 1, "^app deploy$": 1 },
+  check: "fresh", ...Object.fromEntries(Object.entries(more).filter(([k]) => k !== "env")),
+});
+// Before #379 the four that the failure reaches were red, each stopping at the setup tool's install with today's words ("Couldn't
+// download Microsoft's setup tool (...). Check your internet connection"); proxy-npm-none held today's path.
+
+export const PROXY_SCENARIOS = {
+  "proxy-npm": {
+    description: "A network that only works through the proxy this Mac is set to use (FAKE_NPM_FAIL=offline, a manual proxy in its settings): the setup tool's npm ci fails once, setup says it tries once more through that proxy and trusts the computer's certificates, and every later npm and ms call goes through it (HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy, NO_PROXY and no_proxy with loopback, NODE_USE_ENV_PROXY=1); the upload to the loopback Git host works; one registration, one publish; nothing outside the run changed.",
+    expect: "green",
+    phases: [proxyRecovers()],
+  },
+  "proxy-npm-fails": {
+    description: "The proxy this Mac is set to use doesn't get through either (offline-always): one retry through it, then \"Couldn't download Microsoft's setup tool (...).\" and the proxy sentence with npm's package source and the Terminal window; exactly two npm calls and nothing after.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_PROXY_TEXT), sawInWindow: [PROXY_RETRIED],
+        npmInstalls: ["plain", "trust"], npmProxied: ["direct", "proxy"], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-npm-script": {
+    description: "This Mac finds its proxy through a proxy script (ProxyAutoConfigEnable), and npm can't connect directly: no retry line, and the script sentence with the Terminal window; one npm call.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "script", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_SCRIPT_TEXT), notSaw: [PROXY_RETRY_LINE],
+        npmInstalls: ["plain"], npmProxied: ["direct"], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-npm-none": {
+    description: "No proxy setting at all (the default fixture), and npm can't connect (offline-always): no retry, today's words byte for byte, one npm call. It holds today's path.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_TODAY_TEXT), notSaw: [PROXY_RETRY_LINE, wordsPattern(NPM_PROXY_TEXT), wordsPattern(NPM_SCRIPT_TEXT)],
+        npmInstalls: ["plain"], npmProxied: ["direct"], noTrust: true, noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-npm-canary": {
+    description: `As proxy-npm, where the Manager's own NODE_OPTIONS holds ${CANARY_OPTIONS}: the retry keeps it word for word beside the trust option, applies its answer with read, case and export only (never eval or source), and no CANARY file exists afterwards.`,
+    expect: "green",
+    phases: [proxyRecovers({ env: { NODE_OPTIONS: CANARY_OPTIONS }, nodeOptionsKept: CANARY_OPTIONS, noCanary: true })],
+  },
+};
+Object.assign(SCENARIOS, PROXY_SCENARIOS);
+
 // ---- Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate stops change no other ----
 // The Windows harness's fault-signin and fault-register, on the Mac: the stop's words with Copilot Managed Runtime, "Microsoft said:" with
 // the tool's line (never its session ID, which the Terminal shows), and nothing after the stop.
@@ -1197,4 +1285,5 @@ export const CI_GROUPS = [
   { step: "The Node.js scenarios (#364)", scenarios: ciCodes(Object.keys(NODE_SCENARIOS)), windows: null },
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
+  { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
 ];

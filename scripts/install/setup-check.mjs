@@ -140,12 +140,13 @@
 //   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in]
 //     After a call failed with that cause (certificate when none is named). It reads this computer's proxy (readProxy) only when
 //     the rule needs it.
-//     0  setup's one retry applies to the program (retryEnv): NAME=value lines, only names of RETRY_NAMES (the environment to set
+//     0  setup's one retry applies to the program (retryEnv): NAME=value lines, only names of RETRY_NAMES (RETRY_NAMES_MAC on a Mac, the proxy variables in both letter cases; the environment to set
 //        for the rest of the run), then the lines the window shows. sign-in: the tool's call is auth login, and the sign-in line
 //        (SIGN_IN_AGAIN_LINE) comes last
 //     1  it doesn't: nothing is printed
 //   node scripts/install/setup-check.mjs proxy-settings
-//     For the harness's self-test: prints the proxy reader's answer for the settings file MORDECAI_PROXY_SETTINGS names (proxyLine).
+//     For the harness's self-test: prints the proxy reader's answer for the settings file MORDECAI_PROXY_SETTINGS names (proxyLine;
+//     what reg.exe prints on Windows, what /usr/sbin/scutil --proxy prints on a Mac).
 //     Without MORDECAI_PROXY_SETTINGS it prints nothing and exits 1, so it never shows this computer's own proxy.
 //   <the line error-line printed> | node scripts/install/setup-check.mjs tool-cause
 //     After a setup tool call failed (each route's tool helper, which tries a certificate cause once more through retry-env tool).
@@ -1395,6 +1396,11 @@ export const PROXY_ADD_ON = "It also goes through the proxy this computer is set
 
 /** The only variables a retry sets, in the order retry-env prints them; each shell applies only these names. */
 export const RETRY_NAMES = Object.freeze(["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
+/**
+ * On a Mac (#379) a retry sets the lower-case spellings of the proxy variables too: npm, curl and Git read either, and a Mac keeps
+ * them apart (curl reads only http_proxy for an http address). The Mac's npm helper applies only these names (install-mac.sh).
+ */
+export const RETRY_NAMES_MAC = Object.freeze(["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
 /** The loopback addresses that always stay direct once a run uses a proxy (sign-in and the upload talk to this computer). */
 export const LOOPBACK = Object.freeze(["localhost", "127.0.0.1", "::1"]);
 // An entry of NO_PROXY setup keeps or writes.
@@ -1447,8 +1453,9 @@ const readingOf = (reading) => {
  * HTTP_PROXY), NO_PROXY with loopback, the computer's list and the run's own entries, NODE_USE_ENV_PROXY=1 whenever the run then has a
  * proxy without a user name, and NODE_OPTIONS with the trust option. Each only where it changes something; every value is checked.
  * `signIn`: the tool's call is `auth login`, so a browser opens again, and the window says so last (SIGN_IN_AGAIN_LINE).
+ * `platform`: on a Mac ("darwin") the proxy variables are set in both letter cases (RETRY_NAMES_MAC), each spelling compared as it is.
  */
-export function retryEnv(program, env = process.env, { signIn = false, cause = "certificate", reading = () => readProxy({ env }) } = {}) {
+export function retryEnv(program, env = process.env, { signIn = false, cause = "certificate", reading = () => readProxy({ env }), platform = process.platform } = {}) {
   if (!["npm", "tool", "git", "curl"].includes(program)) return null;
   const read = readingOf(reading);
   const nodeOptions = env.NODE_OPTIONS ?? "";
@@ -1475,9 +1482,12 @@ export function retryEnv(program, env = process.env, { signIn = false, cause = "
   } else return null;
 
   const computer = read();
+  const mac = platform === "darwin";
   const vars = {};
+  // A Mac's lower-case spelling is its own variable, compared as it is; Windows keeps one variable per name in any letter case.
   const set = (name, value) => {
-    if (envValue(env, name) !== value) vars[name] = value;
+    if (mac ? String(env[name] ?? "") !== value : envValue(env, name) !== value) vars[name] = value;
+    if (mac && name.endsWith("_PROXY") && String(env[name.toLowerCase()] ?? "") !== value) vars[name.toLowerCase()] = value;
   };
   if (computerOn) {
     set("HTTPS_PROXY", computer.address);
@@ -1486,8 +1496,9 @@ export function retryEnv(program, env = process.env, { signIn = false, cause = "
   const proxy = computerOn ? { address: computer.address, credentials: false } : runProxy(envValue(env, "HTTPS_PROXY"));
   if (proxy.address) {
     const leaveOut = computer.kind === "proxy" && computer.address === proxy.address ? computer.leaveOut : [];
+    const own = [...envValue(env, "NO_PROXY").split(","), ...(mac ? String(env.no_proxy ?? "").split(",") : [])];
     const entries = [];
-    for (const entry of [...LOOPBACK, ...leaveOut, ...envValue(env, "NO_PROXY").split(",")].map((e) => e.trim())) {
+    for (const entry of [...LOOPBACK, ...leaveOut, ...own].map((e) => e.trim())) {
       if (entry && SAFE_NO_PROXY.test(entry) && !entries.some((e) => e.toLowerCase() === entry.toLowerCase())) entries.push(entry);
     }
     set("NO_PROXY", entries.join(","));
@@ -1496,8 +1507,8 @@ export function retryEnv(program, env = process.env, { signIn = false, cause = "
   if (!trusting) set("NODE_OPTIONS", withTrustOption(nodeOptions));
   if (Object.values(vars).some((value) => /[\r\n]/.test(value))) return null;
   if (program === "tool" && signIn) says.push(SIGN_IN_AGAIN_LINE);
-  // In RETRY_NAMES' order, so every shell prints and applies them the same way.
-  return { vars: Object.fromEntries(RETRY_NAMES.filter((name) => name in vars).map((name) => [name, vars[name]])), says };
+  // In RETRY_NAMES' order (RETRY_NAMES_MAC's on a Mac), so every shell prints and applies them the same way.
+  return { vars: Object.fromEntries((mac ? RETRY_NAMES_MAC : RETRY_NAMES).filter((name) => name in vars).map((name) => [name, vars[name]])), says };
 }
 
 // ---- Microsoft's setup tool on such a network (#339) ----
@@ -1599,14 +1610,53 @@ export function parseWindowsProxy(text) {
 }
 
 // ProxyOverride's addresses to leave out of the proxy: plain hosts, IP addresses and .domain (*.domain written .domain); <local>,
-// any other wildcard and anything the safety rule refuses are dropped.
+// any other wildcard and anything the safety rule refuses are dropped. The Mac's ExceptionsList is read the same way (an array).
 function proxyOverride(value) {
   const kept = [];
-  for (const entry of String(value ?? "").split(";").map((e) => e.trim())) {
+  for (const entry of (Array.isArray(value) ? value : String(value ?? "").split(";")).map((e) => String(e).trim())) {
     const name = entry.startsWith("*.") ? entry.slice(1) : entry;
     if (name && !name.includes("*") && SAFE_HOST.test(name) && !kept.includes(name.toLowerCase())) kept.push(name.toLowerCase());
   }
   return kept;
+}
+
+/** The one program and argument the Mac's reader starts, by its full path (tests/lint/installer-network.mjs allows no other scutil). */
+export const SCUTIL_PROXY = "/usr/sbin/scutil --proxy";
+
+/**
+ * The Mac's proxy from what /usr/sbin/scutil --proxy prints (a dictionary of "<key> : <value>" lines, ExceptionsList an <array>), as
+ * parseWindowsProxy answers. kind "proxy": HTTPSEnable 1 with HTTPSProxy and HTTPSPort, else the same for HTTP (HTTPEnable,
+ * HTTPProxy, HTTPPort), the address as http://<host>:<port>, and ExceptionsList's addresses to leave out (as ProxyOverride's: *.domain
+ * written .domain, other wildcards and ranges dropped). kind "script": ProxyAutoConfigEnable 1 or ProxyAutoDiscoveryEnable 1 and no
+ * enabled HTTPS or HTTP proxy (setup can't read a proxy script or automatic discovery). kind "none": anything else, and any host or port
+ * the safety rule refuses (an underscore, an IPv6 address, a user name).
+ */
+export function parseMacProxy(text) {
+  const values = {};
+  let list = null;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const array = /^\s*(\w+) : <array> \{\s*$/.exec(line);
+    if (array) {
+      list = values[array[1]] = [];
+      continue;
+    }
+    if (list && /^\s*\}\s*$/.test(line)) {
+      list = null;
+      continue;
+    }
+    const m = /^\s*(\w+) : (.*?)\s*$/.exec(line);
+    if (!m) continue;
+    if (list) list.push(m[2]);
+    else if (!(m[1] in values)) values[m[1]] = m[2];
+  }
+  const on = (name) => values[name] === "1";
+  for (const scheme of ["HTTPS", "HTTP"]) {
+    if (on(`${scheme}Enable`) && values[`${scheme}Proxy`] && values[`${scheme}Port`]) {
+      const address = safeAddress(values[`${scheme}Proxy`], values[`${scheme}Port`]);
+      return address ? { kind: "proxy", address, leaveOut: proxyOverride(values.ExceptionsList ?? []) } : NO_PROXY_SETTING;
+    }
+  }
+  return on("ProxyAutoConfigEnable") || on("ProxyAutoDiscoveryEnable") ? { kind: "script", address: "", leaveOut: [] } : NO_PROXY_SETTING;
 }
 
 // Runs a program by its full path and returns what it printed; "" when it couldn't run or failed.
@@ -1616,14 +1666,19 @@ function execText(file, args) {
 }
 
 /**
- * The proxy this computer is set to use, as { kind, address, leaveOut } (parseWindowsProxy). It never throws: anything it can't
- * read is "none". With MORDECAI_PROXY_SETTINGS set (the harness's lever, never a Manager's), it reads that file, which holds what
- * reg.exe prints, and asks the computer nothing. Without it, on Windows, it starts reg.exe by its full path in the system folder
- * (`exec(file, args)` returns what the program printed). The Mac's reader comes with the Mac's retry (#379): until then a Mac reads none.
+ * The proxy this computer is set to use, as { kind, address, leaveOut } (parseWindowsProxy, parseMacProxy). It never throws: anything
+ * it can't read is "none". With MORDECAI_PROXY_SETTINGS set (the harness's lever, never a Manager's), it reads that file, which holds
+ * what reg.exe (Windows) or scutil (a Mac) prints, and asks the computer nothing. Without it, it starts reg.exe by its full path in the
+ * system folder on Windows, or /usr/sbin/scutil --proxy on a Mac (`exec(file, args)` returns what the program printed). Any other
+ * system reads none.
  */
 export function readProxy({ env = process.env, exec = execText, platform = process.platform } = {}) {
   try {
     const lever = env.MORDECAI_PROXY_SETTINGS;
+    if (platform === "darwin") {
+      const [program, ...args] = SCUTIL_PROXY.split(" ");
+      return parseMacProxy(lever ? fs.readFileSync(lever, "utf8") : exec(program, args));
+    }
     if (platform !== "win32") return NO_PROXY_SETTING;
     if (lever) return parseWindowsProxy(fs.readFileSync(lever, "utf8"));
     const reg = path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "reg.exe");
