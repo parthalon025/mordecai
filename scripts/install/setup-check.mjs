@@ -135,13 +135,19 @@
 //     npm-error.txt in the setup folder (the error text npm-stop reads when the call ran once), and prints the cause (NPM_CAUSES):
 //     certificate (a certificate trust code), network (couldn't connect), proxy-refused (E407) or unknown (any other code, or no
 //     log). Exit 0.
-//   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>]
+//   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>]
 //     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
-//     setup folder (the relay's from the call's last run, or npm-log's): a certificate stop; the proxy sentence when a proxy refused
-//     or the run used one and couldn't connect; the script sentence when it couldn't connect and the computer finds its proxy
-//     through a script (the stop choice, stopChoice); else today's words, also when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
-//     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog; mac: the Terminal window's). Exit 0; 2 for
-//     other arguments.
+//     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs a blank line apart (a shell makes its own
+//     line breaks of that), the last "npm said: <line>" (npm's own code and one cleaned line, left out when there is none). The stop
+//     choice (stopChoice) first: a certificate stop; the proxy sentence when a proxy refused or the run used one and couldn't
+//     connect; the script sentence when it couldn't connect and the computer finds its proxy through a script; else the cause's own
+//     words (NPM_CAUSES: held back, sign-in refused, refused, files held, app control, disk, source error, integrity, unknown), and
+//     today's words when no text was kept or npm named no code. The package source's host comes from `npm config get registry` (one
+//     it can't read is npm's own). tool names Microsoft's setup tool with <spec>; app the parts the app is built from. <folder> is the
+//     folder the call works in, where the words need one (the app folder for app; the setup folder when left out). The route decides
+//     the words' window and its own words. Exit 0; 2 for other arguments.
+//   node scripts/install/setup-check.mjs npm-rerun-line
+//     Prints the line the window shows before the one more run that reads what npm says (NPM_RERUN_LINE). Exit 0.
 //   node scripts/install/setup-check.mjs retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon]
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs retry-env git
 //     After a call failed with that cause (certificate when none is named; for git, the cause Git's lines name, gitNetworkCause:
@@ -1386,8 +1392,12 @@ export const CERTIFICATE_CODES = Object.freeze([
 /**
  * Why an npm call failed, by npm's error code: each cause and its codes. Every other code, and a call with no log, is "unknown".
  * Every reader of npm's words maps codes only through this table (npmCause). "network" (#377): npm couldn't connect, including EPERM
- * or EACCES whose syscall is connect or getaddrinfo (written "<code> <syscall>"). "proxy-refused": only a proxy sends 407; E403 stays
- * unknown here, because a package source sends it too.
+ * or EACCES whose syscall is connect or getaddrinfo (written "<code> <syscall>"). "proxy-refused": only a proxy sends 407; E403 is
+ * "refused" here, because a package source sends it for a rule or a sign-in. The rows after it are #331's: "held-back" (the package
+ * or version isn't there yet), "sign-in" (E401), "refused" (E403), "files" (a file npm needs to change is held: EPERM, EBUSY, EACCES,
+ * ENOTEMPTY, after "network" took the connect and getaddrinfo ones), "blocked" (no code: application control refused a program the
+ * install started, found by evidence in the text, npmBlocked), "disk" (ENOSPC), "source-error" (E429, E5xx: "E5xx" stands for every
+ * E5 and two digits) and "integrity" (EINTEGRITY). The order is the order a code is looked up in.
  */
 export const NPM_CAUSES = Object.freeze({
   certificate: CERTIFICATE_CODES,
@@ -1409,11 +1419,21 @@ export const NPM_CAUSES = Object.freeze({
     "EACCES getaddrinfo",
   ]),
   "proxy-refused": Object.freeze(["E407"]),
+  "held-back": Object.freeze(["E404", "ETARGET"]),
+  "sign-in": Object.freeze(["E401"]),
+  refused: Object.freeze(["E403"]),
+  files: Object.freeze(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"]),
+  blocked: Object.freeze([]),
+  disk: Object.freeze(["ENOSPC"]),
+  "source-error": Object.freeze(["E429", "E5xx"]),
+  integrity: Object.freeze(["EINTEGRITY"]),
 });
 
 /** The cause (NPM_CAUSES) of an npm error code and its syscall: "unknown" for any code the table doesn't list, and for none. */
 export function npmCause(code, syscall = "") {
-  for (const [cause, codes] of Object.entries(NPM_CAUSES)) if (code && (codes.includes(code) || codes.includes(`${code} ${syscall}`))) return cause;
+  for (const [cause, codes] of Object.entries(NPM_CAUSES)) {
+    if (code && (codes.includes(code) || codes.includes(`${code} ${syscall}`) || (codes.includes("E5xx") && /^E5\d\d$/.test(code)))) return cause;
+  }
   return "unknown";
 }
 
@@ -1955,21 +1975,81 @@ const npmErrorLines = (text) =>
     .filter(Boolean)
     .map((m) => (m[1] ?? "").trim());
 
+// The lines npm prints as keys of a failure, never the line that says what happened, and its pointer to its own log file.
+const NPM_KEY_LINE = /^(?:errno|syscall|path|dest|command)\b/;
+const NPM_LOG_FILE_LINE = /^A complete log of this run can be found in/i;
+// A program application control refused to start (Windows only): a spawn of a .exe that failed with UNKNOWN (Node.js has no name for
+// Windows error 1260, "access disabled by policy"), EPERM or EACCES; or Windows' or AppLocker's own words. The failure also arrives
+// nested in an install script's own ("Command failed: node ...\bin\esbuild --version"), so it is looked for anywhere in the text.
+const SPAWN_REFUSED = /\bspawn(?:Sync)?[ \t]+(.+?\.exe)[ \t]+(?:UNKNOWN|EPERM|EACCES)\b/i;
+const POLICY_WORDS = /blocked by group policy|blocked by your system administrator|This program is blocked|Application Control|AppLocker|Code Integrity|\berror 1260\b/i;
+const CACHE_NOTE = /root-owned files/i;
+
 /**
- * What npm said when a call failed, from its debug log or its error text: { cause, code, line }. The cause is the "error code"
- * line's code through NPM_CAUSES ("unknown" with no code). The line, for the stop's "npm said:", is the first error line's text
- * after "failed, reason: " up to the first ";" (which drops Node.js's own hint), then " (<CODE>)"; the code alone when there is
- * no such text or it holds an address, a user name or the trust option. "" with no code.
+ * The evidence in npm's error lines that application control stopped a program the install started: { line, program } (the line that
+ * holds it, the program's file name, "" when none is named), or null. Windows evidence only; the caller decides whether it applies.
  */
-export function npmLogSaid(text) {
+export function npmBlocked(lines) {
+  for (const line of lines) {
+    const spawn = SPAWN_REFUSED.exec(line);
+    if (spawn) return { line, program: spawn[1].split(/[\\/]/).pop() };
+  }
+  for (const line of lines) {
+    if (POLICY_WORDS.test(line)) return { line, program: /([\w.-]+\.exe)\b/i.exec(line)?.[1] ?? "" };
+  }
+  return null;
+}
+
+// A bare address: IPv4 (with a port) or IPv6 (compressed or in full, with brackets and a port).
+const BARE_IPV4 = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?![\w.])/g;
+const BARE_IPV6 =
+  /(?<![\w:])\[?(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)\]?(?::\d+)?(?![\w:])/gi;
+
+/**
+ * The one cleaning of the line "npm said:" quotes (#331, on #381's hidePrivate, which runs first: web addresses with a sign-in, ids,
+ * emails, a user folder as <user folder>, a host:port after connect and the like): the target after "connect <CODE>" and
+ * "getaddrinfo <CODE>" (a host name, which hidePrivate leaves) as <address>, every bare IPv4 and IPv6 address, with or without a port,
+ * as <address>, and every other absolute path (a drive path, a share path) as <path>. A callable function of its own, so the skip
+ * decision and the stops use it without the stop-maker.
+ */
+export function cleanNpmText(text) {
+  return hidePrivate(String(text ?? ""))
+    .replace(/\b(connect|getaddrinfo) ([A-Z][A-Z0-9_]+) (?!<)\S+/g, "$1 $2 <address>")
+    .replace(BARE_IPV4, "<address>")
+    .replace(BARE_IPV6, "<address>")
+    .replace(/(?<![\w<])[A-Za-z]:[\\/][^\s'"<>|*?]*/g, "<path>")
+    .replace(/\\\\[\w.$-]+\\[^\s'"<>|*?]*/g, "<path>");
+}
+
+/**
+ * What npm said when a call failed, from its debug log or its error text: { cause, code, line, program, cacheOwner }. The cause is
+ * the "error code" line's code through NPM_CAUSES ("unknown" with no code), but a program application control refused to start
+ * (npmBlocked, Windows evidence: `windows` false on a Mac, where it never matches) is "blocked", whatever the code; `program` is its
+ * file name. `cacheOwner`: npm printed its root-owned cache note. The line, for the stop's "npm said:", is the first line after the
+ * code line that is no key line (errno, syscall, path, dest, command) and not npm's log-file line (for a blocked program, the evidence
+ * line), cleaned (cleanNpmText), cut to ERROR_LINE_MAX, then " (<CODE>)"; the code alone when the text is missing or holds an
+ * address, a user name or the trust option, checked before it is cleaned. For a "failed, reason:" line the text is what follows
+ * "reason: " up to the first ";" (which drops Node.js's own hint). A code that is only a number (a package script's exit code) is not
+ * shown; "" with no code and no evidence.
+ */
+export function npmLogSaid(text, { windows = true } = {}) {
   const lines = npmErrorLines(text);
   const code = lines.map((line) => /^code (\S+)$/.exec(line)?.[1]).find(Boolean) ?? "";
-  if (!code) return { cause: "unknown", code: "", line: "" };
+  const cacheOwner = CACHE_NOTE.test(lines.join("\n"));
+  const blocked = windows ? npmBlocked(lines) : null;
+  if (!code && !blocked) return { cause: "unknown", code: "", line: "", program: "", cacheOwner };
   const syscall = lines.map((line) => /^syscall (\S+)$/.exec(line)?.[1]).find(Boolean) ?? "";
-  const failed = lines.find((line) => line.includes("failed, reason: "));
-  let reason = failed ? failed.slice(failed.indexOf("failed, reason: ") + "failed, reason: ".length).split(";")[0].trim() : "";
-  if (reason.includes("://") || reason.includes("@") || reason.includes(TRUST_OPTION)) reason = "";
-  return { cause: npmCause(code, syscall), code, line: plainLine(reason ? `${reason} (${code})` : code) };
+  const cause = blocked ? "blocked" : npmCause(code, syscall);
+  const codeAt = lines.findIndex((line) => /^code \S+$/.test(line));
+  const said = blocked
+    ? blocked.line
+    : (lines.slice(codeAt + 1).find((line) => line && !NPM_KEY_LINE.test(line) && !NPM_LOG_FILE_LINE.test(line)) ?? "");
+  const failed = said.indexOf("failed, reason: ");
+  let raw = failed >= 0 ? said.slice(failed + "failed, reason: ".length).split(";")[0].trim() : said.trim();
+  if (raw.includes("://") || raw.includes("@") || raw.includes(TRUST_OPTION)) raw = "";
+  const shown = code && !/^\d+$/.test(code) ? ` (${code})` : "";
+  const clean = raw ? plainLine(cleanNpmText(raw), ERROR_LINE_MAX - shown.length) : "";
+  return { cause, code, line: clean ? `${clean}${shown}` : shown ? code : "", program: blocked?.program ?? "", cacheOwner };
 }
 
 /**
@@ -2015,61 +2095,154 @@ export function stopChoice(cause, { used = runProxy(""), reading = NO_PROXY_SETT
 
 // What each kind of npm install downloads, as its stop names it.
 const NPM_WHAT = { tool: (spec) => `Microsoft's setup tool (${spec})`, app: () => "the parts the app is built from" };
-// Each route's own text: the break between paragraphs of a certificate stop, and today's words for every other cause (byte for
-// byte as the routes said them: the PowerShell route's dialog, the Node.js route's window, the Mac's Terminal window).
-const NPM_ROUTES = {
-  ps: {
-    paragraph: "\r\n\r\n",
-    source: (url) => url.hostname,
-    feed: (what, source) =>
-      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. Such sources often hold new versions back for about a week.\r\n\r\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in the black window.`,
-    other: (what) =>
-      `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.`,
-  },
-  node: {
-    paragraph: "\n\n",
-    source: (url) => url.host,
-    feed: (what, source) =>
-      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`,
-    other: (what) =>
-      `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.`,
-  },
-  mac: {
-    paragraph: "\n\n",
-    source: (url) => url.hostname,
-    feed: (what, source) =>
-      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.`,
-    other: (what) =>
-      `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`,
-  },
-};
-export const NPM_STOP_ROUTES = Object.keys(NPM_ROUTES);
+
+/** What a route says it runs again with, and where the Manager looks (ROUTE_WORDS holds its window). Until #311 moves {newest} into its entry table, one phrase a route. */
+export const ROUTE_NEWEST = Object.freeze({
+  ps: "Download the newest Get-Mordecai.cmd and run it again",
+  node: "Download the newest Get-Mordecai.cmd and run it again",
+  mac: "Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai",
+});
+/** Where a full disk's room is made, by route ({trash}). */
+export const ROUTE_TRASH = Object.freeze({ ps: "Recycle Bin", node: "Recycle Bin", mac: "Trash" });
+export const NPM_STOP_ROUTES = Object.keys(ROUTE_WORDS);
+
+/** The line the window shows before the one more run that reads what npm says (npm-rerun-line). */
+export const NPM_RERUN_LINE = "npm stopped. Setup is running it once more to read what it says.";
 
 /**
- * The whole stop of a failed npm install, never empty. `route`: ps, node or mac; `kind`: tool (with `spec`, the tool's package spec) or
- * app; `errors`: the error text kept from the call's last run ("" when none was kept); `env`: the run's variables after any retry;
- * `reading`: the computer's proxy (readProxy's answer, or a function that reads it). The stop choice (stopChoice) first: a certificate
- * cause gives "Couldn't download <what>. ", the npm certificate words, the route's paragraph break and "npm said: <line>"; the proxy or
- * script sentence comes after "Couldn't download <what>. ", with npm's package source and the route's window (ROUTE_WORDS), whatever
- * npm's registry. Anything else keeps today's words: the company package source's when `ask("registry")` names a registry other
- * than npm's own.
+ * For each cause of NPM_CAUSES (and "unknown"), the one phrase of its stop's first paragraph that tells it apart from the others.
+ * INSTALL.md keys a troubleshooting row on each; the gate fails a cause with no row that holds its phrase. "files" is the Windows
+ * stop's (the Mac's own words are another ticket's); "network" is the company package source's (the public source keeps today's
+ * words, which have their row); "held-back" is the company source's.
  */
-export function npmStop(route, kind, { spec = "", errors = "", ask = () => "", env = {}, reading = NO_PROXY_SETTING } = {}) {
-  const words = NPM_ROUTES[route];
+export const NPM_PHRASES = Object.freeze({
+  certificate: "doesn't trust the certificate the network showed",
+  network: "couldn't reach your organization's package source",
+  "proxy-refused": "This computer is set to use a proxy, and the connection through it failed",
+  "held-back": "didn't have a part this version needs",
+  "sign-in": "refused this computer's sign-in",
+  refused: "refused a part this version needs",
+  files: "holding a file npm needs to change",
+  blocked: "stopped a program the build needs from starting",
+  disk: "disk is full",
+  "source-error": "answered with an error",
+  integrity: "a file arrived changed",
+  unknown: "npm reported an error that setup can't explain",
+});
+
+const PUBLIC_SOURCE = "registry.npmjs.org";
+// The sentence of a stop with no code, or a code that is a connection failure on npm's public source: today's words.
+const publicWords = (lead, window) => `${lead} Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in ${window} say what went wrong.`;
+
+/**
+ * The whole stop of a failed npm install as an array of paragraphs, never empty (#331). `route`: ps, node or mac; `kind`: tool (with
+ * `spec`, the tool's package spec) or app; `folder`: the folder the call works in (the setup folder for tool, the app folder for app);
+ * `errors`: the error text kept from the call's last run ("" when none was kept); `env`: the run's variables after any retry;
+ * `reading`: the computer's proxy (readProxy's answer, or a function that reads it); `ask("registry")`: the registry npm uses, a
+ * company's package source when its host isn't npm's own (a registry that can't be read counts as npm's own). The stop choice
+ * (stopChoice) first: a certificate cause gives the certificate words, a proxy that refused or a connection that failed through a
+ * proxy the proxy sentence, a connection that failed with a proxy script the script sentence; else the cause's own words
+ * (npmLogSaid reads it), and with no code today's words. The last paragraph is "npm said: <line>", left out when there is none.
+ * The words are the Module's only: the routes join the paragraphs (npmStopText) and add their closing line.
+ */
+export function npmStop(route, kind, { spec = "", folder = "", errors = "", ask = () => "", env = {}, reading = NO_PROXY_SETTING } = {}) {
   const what = NPM_WHAT[kind](spec);
-  const said = npmLogSaid(errors);
-  const choice = stopChoice(said.cause, { used: usedProxy("npm", env), reading });
-  if (choice === "certificate") return `Couldn't download ${what}. ${NPM_CERTIFICATE_WORDS}${words.paragraph}npm said: ${said.line}`;
-  const detail = `the lines starting with "npm error" in ${ROUTE_WORDS[route]}`;
-  if (choice === "proxy") return `Couldn't download ${what}. ${proxySentence("npm's package source", detail)}`;
-  if (choice === "script") return `Couldn't download ${what}. ${scriptSentence(detail)}`;
-  let source = "";
+  const lead = `Couldn't download ${what}.`;
+  const said = npmLogSaid(errors, { windows: route !== "mac" });
+  const window = ROUTE_WORDS[route];
+  const detail = `the lines starting with "npm error" in ${window}`;
+  const where = folder || "the Mordecai folder";
+  let source = PUBLIC_SOURCE;
   try {
-    source = words.source(new URL(String(ask("registry") ?? "").trim()));
+    source = new URL(String(ask("registry") ?? "").trim()).hostname || PUBLIC_SOURCE;
   } catch {
-    // no registry named: npm's own
+    // no registry named, or one that can't be read: npm's own
   }
-  return source && source !== "registry.npmjs.org" ? words.feed(what, source) : words.other(what);
+  const company = source !== PUBLIC_SOURCE;
+  const choice = stopChoice(said.cause, { used: usedProxy("npm", env), reading });
+  const feed = (them) => `Your organization's package source (${source}) ${them}`;
+  const sourceName = company ? `Your organization's package source (${source})` : `npm's package source (${source})`;
+  const unknown = [`${lead} ${NPM_PHRASES.unknown} on its own.`, `Show your IT admin ${detail}.`];
+  const feedHeldBack = [
+    `${lead} ${feed("didn't have a part this version needs. Such sources often hold new versions back for about a week.")}`,
+    `${ROUTE_NEWEST[route]}, or show your IT admin ${detail}.`,
+  ];
+  const words = (() => {
+    if (choice === "certificate") return [`${lead} ${NPM_CERTIFICATE_WORDS}`];
+    if (choice === "proxy") return [`${lead} ${proxySentence("npm's package source", detail)}`];
+    if (choice === "script") return [`${lead} ${scriptSentence(detail)}`];
+    switch (said.cause) {
+      case "held-back":
+        return company ? feedHeldBack : unknown;
+      case "sign-in":
+      case "refused":
+        if (!company) {
+          return [`${lead} npm's package source (${source}) refused this computer's request.`, `A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach ${source}.`];
+        }
+        return said.cause === "sign-in"
+          ? [
+              `${lead} ${feed("refused this computer's sign-in, so waiting won't help.")}`,
+              `This is for your IT admin: ask them to refresh your npm sign-in for ${source}. They can read ${detail}.`,
+            ]
+          : [
+              `${lead} ${feed("refused a part this version needs. Its rules may hold new versions back, or may not accept this computer's sign-in.")}`,
+              "This is for your IT admin: show them the line below.",
+            ];
+      case "network":
+        return company
+          ? [
+              `${lead} This computer couldn't reach your organization's package source (${source}).`,
+              `Check your internet connection or VPN, or ask your IT admin whether a proxy is in the way. ${detail[0].toUpperCase()}${detail.slice(1)} say what went wrong.`,
+            ]
+          : [publicWords(lead, window)];
+      case "files":
+        if (route === "mac" && said.cacheOwner) {
+          return [
+            `Couldn't install ${what}: npm's cache folder on this Mac belongs to another account, so npm can't change it.`,
+            `This is for your IT admin: show them ${detail}; npm names the folder and the command that fixes it.`,
+          ];
+        }
+        return route === "mac"
+          ? [
+              `Couldn't install ${what}: this Mac wouldn't let npm change a file it needs. A folder your account doesn't own, or security software, is the usual cause.`,
+              `Close any program that has files in ${where} open. If it stops here again, show your IT admin ${detail}.`,
+            ]
+          : [
+              `Couldn't install ${what}: a program on this computer is ${NPM_PHRASES.files}. Antivirus or other security software is the usual cause.`,
+              `Wait a minute and close any program that has files in ${where} open. If it stops here again, ask your IT admin to let your antivirus skip that folder.`,
+            ];
+      case "blocked":
+        return [
+          `Couldn't install ${what}. Your organization's app control, or its security software, ${NPM_PHRASES.blocked}${said.program ? ` (${said.program})` : ""}.`,
+          `This is for your IT admin: ask them to allow programs to run from ${where}.`,
+        ];
+      case "disk":
+        return [`Couldn't install ${what}: this computer's ${NPM_PHRASES.disk}.`, `Free some space: emptying the ${ROUTE_TRASH[route]} and clearing Downloads are the usual ways.`];
+      case "source-error":
+        return [`${lead} ${sourceName} ${NPM_PHRASES["source-error"]}, which is usually temporary.`, `Wait a few minutes. If it stops here again, show your IT admin ${detail}.`];
+      case "integrity":
+        return [
+          `Couldn't download ${what}: ${NPM_PHRASES.integrity}, so npm refused it.`,
+          `Security software or a proxy that rewrites downloads, or a damaged copy in npm's cache, can cause this. If it stops here again, show your IT admin ${detail}.`,
+        ];
+      default:
+        // No code, or a failure with no "npm error" lines: today's words. A code setup doesn't know: its own sentence.
+        if (said.code) return unknown;
+        return company ? feedHeldBack : [publicWords(lead, window)];
+    }
+  })();
+  return said.line ? [...words, `npm said: ${said.line}`] : words;
+}
+
+/**
+ * A stop's paragraphs as the route's window or dialog shows them: the PowerShell route's dialog and the Mac's Terminal window break
+ * a paragraph with an empty line (CRLF CRLF for the dialog); the Node.js route's window keeps the paragraphs of the stop's own words on
+ * the next line, as it always did, and sets "npm said:" apart by an empty line, as the certificate stop always did.
+ */
+export function npmStopText(route, paragraphs) {
+  if (route === "ps") return paragraphs.join("\r\n\r\n");
+  if (route === "mac") return paragraphs.join("\n\n");
+  return paragraphs.map((paragraph, at) => (at === 0 ? paragraph : `${paragraph.startsWith("npm said:") ? "\n\n" : "\n"}${paragraph}`)).join("");
 }
 
 // `npm config get <key>`, asked of the npm on PATH in this folder.
@@ -2485,11 +2658,16 @@ function main([command, ...args]) {
     return 0;
   }
   if (command === "npm-stop" && NPM_STOP_ROUTES.includes(args[0]) && ["tool", "app"].includes(args[1]) && args[2]) {
-    const [route, kind, setupFolder, spec = ""] = args;
+    const [route, kind, setupFolder, spec = "", folder = ""] = args;
     const kept = path.join(setupFolder, NPM_ERRORS);
     const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
-    // Written as bytes, so the PowerShell route's paragraph break (CRLF CRLF) reaches its dialog as it is.
-    process.stdout.write(`${npmStop(route, kind, { spec, errors, ask: askNpm, env: process.env, reading: () => readProxy() })}\n`);
+    // The paragraphs a blank line apart, whatever the route: the PowerShell and Mac shells use this (the Node.js route calls npmStop in process).
+    const paragraphs = npmStop(route, kind, { spec, folder: folder || setupFolder, errors, ask: askNpm, env: process.env, reading: () => readProxy() });
+    process.stdout.write(`${paragraphs.join("\n\n")}\n`);
+    return 0;
+  }
+  if (command === "npm-rerun-line") {
+    console.log(NPM_RERUN_LINE);
     return 0;
   }
   if (command === "tool-cause" || command === "tool-lead") {
@@ -2523,7 +2701,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] | npm-rerun-line | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

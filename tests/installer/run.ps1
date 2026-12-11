@@ -279,6 +279,8 @@ try {
       $extra['npm_config_logs_dir'] = Join-Path $sandbox.Dir 'npm-logs'
       New-Item -ItemType Directory -Force -Path $extra['npm_config_logs_dir'] | Out-Null
     }
+    # FAKE_NPM_STATE: a folder of the phase's own (not made until used) for the stand-in npm's :once markers (FAKE_NPM_FAIL=install:EBUSY:once).
+    $extra['FAKE_NPM_STATE'] = Join-Path $sandbox.Dir "npm-state-$($i + 1)"
     # Pristine (the scenario's field): the working tree's generated folder, which the stand-in setup tool puts back into a connector file it
     # trimmed for a data policy (FAKE_MS_SKIP) when a later add comes without the policy.
     if ($def.Pristine) { $extra['FAKE_MS_PRISTINE'] = Join-Path $RepoRoot 'generated' }

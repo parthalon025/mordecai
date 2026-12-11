@@ -86,7 +86,8 @@ import {
   NODE_DOWNLOAD_PROXY_WORDS,
   nodeDownloadProxyStop,
   nodeDownloadStop,
-  npmStop,
+  npmStop as npmStopParagraphs,
+  npmStopText,
   parseMacProxy,
   parseWindowsProxy,
   PROXY_ADD_ON,
@@ -453,6 +454,65 @@ export function npmStopProblems(rel, text) {
     .filter(({ line }) => /^\s*Invoke-Npm\s/.test(line))
     .filter(({ n }) => code.find((c) => c.n > n)?.line.trim() !== NPM_STOP_LINE)
     .map(({ n }) => `${rel}:${n}: runs Invoke-Npm without the next line stopping on npm's exit code (${NPM_STOP_LINE}). A failed install stops on the failure itself, never on whether the stop's words came (the twenty-fifth rule).`);
+}
+
+/**
+ * The Windows installers' npm helper (#331, the twenty-fifth rule's extension): it runs npm at most twice, the first run as today's
+ * call, the second through the relay (tee-errors), which keeps npm's error text; it never deletes that text on a failure (the one
+ * failure exit does, after the stop is made); and the app's install is one helper call. The Mac's helper joins in the Mac ticket.
+ */
+export const WINDOWS_NPM_FILES = /^scripts\/install\/install-windows\.(ps1|mjs)$/;
+const NPM_FIRST_RUN = /(^|[\s&;(|])npm(\.cmd)?\s+@|\bnpm\(\s*args\b/;
+const NPM_RELAY_RUN = /\btee-errors\b/;
+const ERRORS_DELETE = /(Remove-Item[^\n]*\$NpmErrors|rmSync\(\s*errorsFile|unlinkSync\(\s*errorsFile)/;
+export function npmRunProblems(rel, text, helper) {
+  if (!WINDOWS_NPM_FILES.test(rel)) return [];
+  const inside = insideFunctions(text, [helper]);
+  const code = codeLinesOf(rel, text).filter(({ n }) => inside.has(n));
+  const problems = [];
+  const first = code.filter(({ line }) => NPM_FIRST_RUN.test(line) && !NPM_RELAY_RUN.test(line));
+  const relay = code.filter(({ line }) => NPM_RELAY_RUN.test(line));
+  if (first.length !== 1) problems.push(`${rel}: ${helper} runs npm itself ${first.length} times; it runs it once, as the call always did (the twenty-fifth rule, #331).`);
+  if (relay.length !== 1) problems.push(`${rel}: ${helper} runs npm through the relay ${relay.length} times; it runs it once more, through the relay, never a third time (the twenty-fifth rule, #331).`);
+  // A delete of npm's error text is allowed before the first run (a clean start) or in the branch where the call finished.
+  code.forEach(({ line, n }, at) => {
+    if (!ERRORS_DELETE.test(line)) return;
+    const before = first.length ? first[0].n : Infinity;
+    if (n < before) return;
+    const guard = code.slice(0, at).reverse().find(({ line: other }) => /^\s*(if|else|\}\s*else)\b|^\s*\}\s*else\b/.test(other));
+    if (!guard || !/(\$code\s+-eq\s+0|\bif\s*\(\s*ok\s*\))/.test(guard.line)) problems.push(`${rel}:${n}: ${helper} deletes npm's error text where the call may have failed; only the stop's exit does that, after the stop is made (the twenty-fifth rule, #331).`);
+  });
+  const calls = codeLinesOf(rel, text).filter(({ line, n }) => !inside.has(n) && /\b(Invoke-Npm\s+app|npmCall\(\s*["']app["'])/.test(line));
+  if (calls.length !== 1) problems.push(`${rel}: runs the app's npm install through ${helper} ${calls.length} times; it is one call, with one failure exit (the twenty-fifth rule, #331).`);
+  return problems;
+}
+
+/** The relay (setup-check.mjs tee-errors) keeps npm's error text: it never deletes the file it writes. */
+export function relayKeepsTextProblems(rel, text) {
+  if (!/setup-check\.mjs$/.test(rel)) return [];
+  const lines = String(text).split(/\r?\n/);
+  const start = lines.findIndex((line) => /^function teeErrors\b/.test(line));
+  if (start < 0) return [`${rel}: has no teeErrors, the relay that keeps npm's error text (#331).`];
+  const end = lines.findIndex((line, i) => i > start && /^}/.test(line));
+  return lines
+    .slice(start, end < 0 ? lines.length : end)
+    .map((line, i) => ({ line, n: start + i + 1 }))
+    .filter(({ line }) => /\b(rmSync|unlinkSync|rm)\(/.test(line) && !/^\s*\/\//.test(line))
+    .map(({ n }) => `${rel}:${n}: the relay deletes a file; npm's error text stays until the stop's exit removes it (#331).`);
+}
+
+/** The words the Windows installers used to hold for npm's stops: the Module makes them now, so neither installer carries them. */
+export const OLD_NPM_WORDS = [
+  /Check your internet connection, or ask your IT admin whether a proxy is in the way/,
+  /Such sources often hold new versions back/,
+  /Couldn't download (Microsoft's setup tool|the parts the app is built from)/,
+  /Get-Mordecai\.cmd and run it again/,
+];
+export function oldNpmWordsProblems(rel, text) {
+  if (!WINDOWS_NPM_FILES.test(rel)) return [];
+  return codeLinesOf(rel, text)
+    .filter(({ line }) => OLD_NPM_WORDS.some((words) => words.test(line)))
+    .map(({ n }) => `${rel}:${n}: holds npm stop wording; the setup Module's npmStop makes the stop's words, and the installer's own fallback names no cause (#331).`);
 }
 
 // ---- Twenty-sixth rule: the pinned download (#326, docs/adr/0021) ----
@@ -1522,11 +1582,11 @@ function proxyFailures(app, same) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
-  // The causes: npm's network codes (and EPERM or EACCES on connect or getaddrinfo) are network, E407 proxy-refused, E403 unknown.
+  // The causes: npm's network codes (and EPERM or EACCES on connect or getaddrinfo) are network, E407 proxy-refused, E403 refused (#331 gave the other codes their causes).
   for (const code of ["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "ERR_SOCKET_TIMEOUT", "EAI_FAIL", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ECONNABORTED", "FETCH_ERROR"]) {
     same(`npmCause(${code})`, npmCause(code), "network");
   }
-  for (const [code, syscall, cause] of [["EPERM", "connect", "network"], ["EACCES", "getaddrinfo", "network"], ["EPERM", "open", "unknown"], ["EACCES", "", "unknown"], ["E407", "", "proxy-refused"], ["E403", "", "unknown"]]) {
+  for (const [code, syscall, cause] of [["EPERM", "connect", "network"], ["EACCES", "getaddrinfo", "network"], ["EPERM", "open", "files"], ["EACCES", "", "files"], ["E407", "", "proxy-refused"], ["E403", "", "refused"]]) {
     same(`npmCause(${code}, ${syscall || "no syscall"})`, npmCause(code, syscall), cause);
   }
   const ci = ["ci", "--prefix", "C:\\Users\\ana\\AppData\\Local\\MordecaiSetup", "--no-fund", "--no-audit", "--ignore-scripts"];
@@ -1534,7 +1594,7 @@ function proxyFailures(app, same) {
     same(`npm 11 log for ${name}`, npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES[name])).cause, cause);
     same(`npm's error text for ${name}`, npmLogSaid(npmErrorText(NPM_SAMPLES[name])).cause, cause);
   }
-  same("NPM_CAUSES' rows", Object.keys(NPM_CAUSES), ["certificate", "network", "proxy-refused"]);
+  same("NPM_CAUSES' rows", Object.keys(NPM_CAUSES), ["certificate", "network", "proxy-refused", "held-back", "sign-in", "refused", "files", "blocked", "disk", "source-error", "integrity"]);
 
   // The run's own proxy: only the host and port; a user name and password are dropped when the value is parsed.
   for (const [value, want] of [
@@ -1722,17 +1782,17 @@ function proxyFailures(app, same) {
   const npmDetail = (route) => `the lines starting with "npm error" in ${ROUTE_WORDS[route]}`;
   const offline = npmErrorText(NPM_SAMPLES.ENOTFOUND);
   same("npm-stop ps, network through the run's proxy", npmStop("ps", "tool", { spec: "@microsoft/cmr-cli@1.1.0", errors: offline, env: { HTTPS_PROXY: PROXY }, reading: R }),
-    `Couldn't download ${toolWhat}. ${proxySentence("npm's package source", npmDetail("ps"))}`);
+    `Couldn't download ${toolWhat}. ${proxySentence("npm's package source", npmDetail("ps"))}\r\n\r\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
   same("npm-stop node, a proxy that asks for a sign-in", npmStop("node", "app", { errors: npmErrorText(NPM_SAMPLES.E407), env: {}, reading: NO_PROXY_READING }),
-    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("node"))}`);
+    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("node"))}\n\nnpm said: E407`);
   same("npm-stop mac, network through the run's proxy", npmStop("mac", "app", { errors: offline, env: { https_proxy: PROXY }, reading: NO_PROXY_READING }),
-    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("mac"))}`);
+    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("mac"))}\n\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
   same("npm-stop ps, network, a proxy script", npmStop("ps", "app", { errors: offline, env: {}, reading: SCRIPT }),
-    `Couldn't download the parts the app is built from. ${scriptSentence(npmDetail("ps"))}`);
+    `Couldn't download the parts the app is built from. ${scriptSentence(npmDetail("ps"))}\r\n\r\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
   same("npm-stop ps, network, no proxy setting: today's words", npmStop("ps", "app", { errors: offline, env: {}, reading: NO_PROXY_READING }),
-    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.`);
-  same("npm-stop node, a company source, network, no proxy: today's words", npmStop("node", "tool", { spec: "x@1.0.0", errors: offline, env: {}, reading: NO_PROXY_READING, ask: () => "https://npm.fabrikam.example/feed/" }),
-    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`);
+    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.\r\n\r\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
+  same("npm-stop node, a company source, network, no proxy: the source named", npmStop("node", "tool", { spec: "x@1.0.0", errors: offline, env: {}, reading: NO_PROXY_READING, ask: () => "https://npm.fabrikam.example/feed/" }),
+    `Couldn't download Microsoft's setup tool (x@1.0.0). This computer couldn't reach your organization's package source (npm.fabrikam.example).\nCheck your internet connection or VPN, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.\n\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
   same("npm-stop ps, certificate through a proxy stays the certificate stop", npmStop("ps", "app", { errors: npmErrorText(NPM_SAMPLES.SELF_SIGNED_CERT_IN_CHAIN), env: { HTTPS_PROXY: PROXY }, reading: R }).includes("NODE_EXTRA_CA_CERTS"), true);
   // No stop holds the proxy's address, a user name or a password.
   const withUser = npmStop("ps", "app", { errors: offline, env: { HTTPS_PROXY: CREDENTIALS }, reading: NO_PROXY_READING });
@@ -1814,6 +1874,9 @@ function proxyFailures(app, same) {
 
 // ---- The rules, and the setup Module's npm pieces, proven every run ----
 
+// npm's stop as a route's window or dialog shows it: the Module returns the paragraphs, npmStopText joins them for the route.
+const npmStop = (route, kind, options) => npmStopText(route, npmStopParagraphs(route, kind, options));
+
 /** The failures of the network rules on this repository (`files`: the installer files; `harness`: the harness files), and of their fixtures. */
 export function networkFailures(app, files, harness) {
   const failures = [];
@@ -1830,21 +1893,21 @@ export function networkFailures(app, files, harness) {
   // The cause table: the six trust codes are its certificate row, every other code is unknown.
   same("the certificate trust codes", [...CERTIFICATE_CODES], ["SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "CERT_UNTRUSTED"]);
   same("NPM_CAUSES' certificate row is the trust codes", NPM_CAUSES.certificate, CERTIFICATE_CODES);
-  for (const code of ["E404", "ETARGET", "CERT_HAS_EXPIRED", "E403", "EPERM", ""]) same(`npmCause(${code || "no code"})`, npmCause(code), "unknown");
+  for (const code of ["CERT_HAS_EXPIRED", "ERR_TLS_CERT_ALTNAME_INVALID", ""]) same(`npmCause(${code || "no code"})`, npmCause(code), "unknown");
 
   // Reading npm's log: npm 11's lines for each trust code, with Node.js's hint and without it, give the same line; other codes and
   // a log with no code give unknown. The error text (the relay's) reads the same.
   const ci = ["ci", "--prefix", "C:\\Users\\ana\\AppData\\Local\\MordecaiSetup", "--no-fund", "--no-audit", "--ignore-scripts"];
   for (const code of CERTIFICATE_CODES) {
     const sample = NPM_SAMPLES[code];
-    const want = { cause: "certificate", code, line: `${sample.reason} (${code})` };
+    const want = { cause: "certificate", code, line: `${sample.reason} (${code})`, program: "", cacheOwner: false };
     same(`npm 11 log for ${code}, with Node.js's hint`, npmLogSaid(npmDebugLogText(ci, sample)), want);
     same(`npm 11 log for ${code}, without the hint`, npmLogSaid(npmDebugLogText(ci, sample, { hint: false })), want);
     same(`npm's error text for ${code}`, npmLogSaid(npmErrorText(sample)), want);
   }
   same("the stop's line for SELF_SIGNED_CERT_IN_CHAIN", npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES.SELF_SIGNED_CERT_IN_CHAIN)).line, "self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)");
-  for (const name of ["E404", "ETARGET", "none"]) same(`npm 11 log for ${name}`, npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES[name])).cause, "unknown");
-  same("a log with no failure", npmLogSaid(npmDebugLogText(ci)), { cause: "unknown", code: "", line: "" });
+  for (const [name, cause] of [["E404", "held-back"], ["ETARGET", "held-back"], ["none", "unknown"]]) same(`npm 11 log for ${name}`, npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES[name])).cause, cause);
+  same("a log with no failure", npmLogSaid(npmDebugLogText(ci)), { cause: "unknown", code: "", line: "", program: "", cacheOwner: false });
 
   // A log that names a made-up company registry with a user, a token-like query and a proxy address: the line holds none of them.
   const company = [
@@ -1943,11 +2006,11 @@ export function networkFailures(app, files, harness) {
   same("npm-stop node, certificate", npmStop("node", "app", { errors: certText }),
     `Couldn't download the parts the app is built from. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
   same("npm-stop ps, a dropped connection", npmStop("ps", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET) }),
-    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.`);
-  same("npm-stop node, no kept text, company source with a port", npmStop("node", "tool", { spec: "x@1.0.0", ask: () => "https://npm.fabrikam.example:8443/feed/" }),
-    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example:8443) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`);
+    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.\r\n\r\nnpm said: read ECONNRESET (ECONNRESET)`);
+  same("npm-stop node, no kept text, company source with a port: the host without the port", npmStop("node", "tool", { spec: "x@1.0.0", ask: () => "https://npm.fabrikam.example:8443/feed/" }),
+    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`);
   same("npm-stop ps, E404 from a company source", npmStop("ps", "tool", { spec: "x@1.0.0", errors: npmErrorText(NPM_SAMPLES.E404), ask: () => "https://npm.fabrikam.example:8443/feed/" }),
-    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\r\n\r\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in the black window.`);
+    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\r\n\r\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in the black window.\r\n\r\nnpm said: E404`);
   same("npm-stop node, npm's own registry", npmStop("node", "app", { ask: () => "https://registry.npmjs.org/" }),
     `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.`);
   // The Mac route (install-mac.sh npm_call): the Terminal window's words, byte for byte as the Mac said them before; its feed names
@@ -1955,15 +2018,15 @@ export function networkFailures(app, files, harness) {
   same("npm-stop mac, certificate, company source", npmStop("mac", "tool", { spec: "@microsoft/cmr-cli@1.1.0", errors: certText, ask: feed }),
     `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
   same("npm-stop mac, a dropped connection", npmStop("mac", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET), ask: () => "https://registry.npmjs.org/" }),
-    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`);
+    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.\n\nnpm said: read ECONNRESET (ECONNRESET)`);
   same("npm-stop mac, E404 from a company source", npmStop("mac", "tool", { spec: "x@1.0.0", errors: npmErrorText(NPM_SAMPLES.E404), ask: () => "https://npm.fabrikam.example:8443/feed/" }),
-    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.`);
-  // The command: the kept text from the setup folder, the PowerShell route's paragraph break as it is.
+    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.\n\nnpm said: E404`);
+  // The command: the kept text from the setup folder, the paragraphs joined by an empty line (the PowerShell route's installer makes it the dialog's break).
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-npm-stop-"));
   try {
     fs.writeFileSync(path.join(folder, NPM_ERRORS), certText);
     const stop = command(["npm-stop", "ps", "tool", folder, "@microsoft/cmr-cli@1.1.0"]);
-    same("setup-check.mjs npm-stop ps tool", [stop.status, stop.stdout], [0, `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\r\n\r\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)\n`]);
+    same("setup-check.mjs npm-stop ps tool", [stop.status, stop.stdout], [0, `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)\n`]);
     const mac = command(["npm-stop", "mac", "tool", folder, "@microsoft/cmr-cli@1.1.0"]);
     same("setup-check.mjs npm-stop mac tool", [mac.status, mac.stdout], [0, `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)\n`]);
   } finally {
@@ -2283,6 +2346,29 @@ export function networkFailures(app, files, harness) {
   expect("Invoke-Npm, then the stop on npm's exit code", npmStopProblems("x.ps1", `Invoke-Npm app install --no-fund\r\n${NPM_STOP_LINE}\r\n`), 0);
   expect("Invoke-Npm, then a stop keyed on the stop's words", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nif ($NpmStop) { Stop-Setup $NpmStop }\r\n"), 1);
   expect("Invoke-Npm with no stop after it", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nWrite-Host 'done'\r\n"), 1);
+  // #331: the helper runs npm once and once more through the relay, keeps the error text on a failure, and the app's install is one call.
+  const goodPs = ["function Invoke-Npm([string]$Kind) {", "  & npm @npmArgs", "  if ($code -ne 0) {", "    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs", "  }", "  if ($code -eq 0) {", "    Remove-Item -LiteralPath $NpmErrors -Force", "  }", "}", "Invoke-Npm app install --no-fund", ""].join("\n");
+  const WIN = "scripts/install/install-windows.ps1";
+  expect("the helper: one run, one relay run, the delete on success", npmRunProblems(WIN, goodPs, "Invoke-Npm"), 0);
+  expect("the helper: a third run", npmRunProblems(WIN, goodPs.replace("  }\n  if ($code -eq 0)", "  }\n  & npm @npmArgs\n  if ($code -eq 0)"), "Invoke-Npm"), 1);
+  expect("the helper: a second relay run", npmRunProblems(WIN, goodPs.replace("  }\n  if ($code -eq 0)", "    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs\n  }\n  if ($code -eq 0)"), "Invoke-Npm"), 1);
+  expect("the helper: no relay run", npmRunProblems(WIN, goodPs.replace("    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs\n", ""), "Invoke-Npm"), 1);
+  const deletedOnFailure = ["function Invoke-Npm([string]$Kind) {", "  & npm @npmArgs", "  if ($code -ne 0) {", "    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs", "    Remove-Item -LiteralPath $NpmErrors -Force", "  }", "}", "Invoke-Npm app install --no-fund", ""].join("\n");
+  expect("the helper: the error text deleted where the call failed", npmRunProblems(WIN, deletedOnFailure, "Invoke-Npm"), 1);
+  expect("the helper: the app's install twice", npmRunProblems(WIN, `${goodPs}Invoke-Npm app install --no-fund\n`, "Invoke-Npm"), 1);
+  const goodMjs = ["function npmCall(kind, args) {", "  const relay = () => spawnSync(node, [file, \"tee-errors\", errorsFile, \"npm\", ...args]).status === 0;", "  let ok = npm(args).ok;", "  if (!ok) ok = relay();", "  if (ok) {", "    fs.rmSync(errorsFile, { force: true });", "  }", "}", "const appStop = npmCall(\"app\", [\"install\"]);", ""].join("\n");
+  const WINMJS = "scripts/install/install-windows.mjs";
+  expect("the Node.js helper: one run, one relay run, the delete on success", npmRunProblems(WINMJS, goodMjs, "npmCall"), 0);
+  expect("the Node.js helper: the error text deleted after any call", npmRunProblems(WINMJS, goodMjs.replace("  if (ok) {\n    fs.rmSync(errorsFile, { force: true });\n  }", "  fs.rmSync(errorsFile, { force: true });"), "npmCall"), 1);
+  expect("the Node.js helper: a third run", npmRunProblems(WINMJS, goodMjs.replace("  if (ok) {", "  ok = npm(args).ok;\n  if (ok) {"), "npmCall"), 1);
+  expect("the Mac's helper is read in the Mac ticket", npmRunProblems("scripts/install/install-mac.sh", "npm_call() {\n  npm \"$@\"\n}\n", "npm_call"), 0);
+  const relayText = "function teeErrors([file]) {\n  const out = fs.openSync(file, \"w\");\n  process.exit(0);\n}\n";
+  expect("the relay keeps the file", relayKeepsTextProblems("scripts/install/setup-check.mjs", relayText), 0);
+  expect("the relay deletes the file", relayKeepsTextProblems("scripts/install/setup-check.mjs", relayText.replace("  process.exit(0);", "  fs.rmSync(file, { force: true });\n  process.exit(0);")), 1);
+  expect("old npm wording in the PowerShell installer", oldNpmWordsProblems(WIN, 'Stop-Setup "Couldn\'t download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way."\n'), 1);
+  expect("old npm wording in the Node.js installer", oldNpmWordsProblems(WINMJS, 'return "Such sources often hold new versions back for about a week.";\n'), 1);
+  expect("the Node.js download's own words are not npm wording", oldNpmWordsProblems(WIN, 'Stop-Setup "Couldn\'t download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again."\n'), 0);
+  expect("old npm wording read only in the Windows installers", oldNpmWordsProblems("scripts/install/install-mac.sh", "echo \"Such sources often hold new versions back\"\n"), 0);
   expect("a bare npm install outside npm_call", npmHelperProblems("x.sh", `${helperSh}npm install --no-fund --no-audit || stop "x"\n`, "npm_call"), 1);
   expect("a bare npm ci outside npm_call", npmHelperProblems("x.sh", `${helperSh}  3) npm ci --prefix "$TOOLS" --no-fund ;;\n`, "npm_call"), 1);
 
@@ -2844,9 +2930,10 @@ export function networkFailures(app, files, harness) {
   for (const key of Object.keys(NODE_DOWNLOAD_PROXY)) failures.push(...nodeDownloadProxyProblems(key, read(NODE_DOWNLOAD_PROXY[key].rel)));
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
-    failures.push(...npmHelperProblems(rel, text, helper), ...npmStopProblems(rel, text));
+    failures.push(...npmHelperProblems(rel, text, helper), ...npmStopProblems(rel, text), ...npmRunProblems(rel, text, helper), ...oldNpmWordsProblems(rel, text));
     if (!insideFunctions(text, [helper]).size) failures.push(`${rel}: has no ${helper}, the npm helper every npm install goes through (the twenty-fifth rule).`);
   }
+  failures.push(...relayKeepsTextProblems("scripts/install/setup-check.mjs", read("scripts/install/setup-check.mjs")));
   if (!read(TRUST_CONSTANT.rel).split(/\r?\n/).some((line) => line.trim() === TRUST_CONSTANT.line)) failures.push(`${TRUST_CONSTANT.rel}: the trust option's constant must read ${TRUST_CONSTANT.line}`);
   networkFailures.fixtures = fixtures;
   return failures;
