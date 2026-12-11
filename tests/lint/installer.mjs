@@ -496,7 +496,7 @@ export function codeLines(rel, text) {
 // words (setup-check.mjs updatesWords) now decide from what each part made. Comments are exempt, and so is the Module itself. The rule
 // is switched on per installer by the ticket that moves it to the Module (ICON_PLACE_ON); until then the installer is an expected hit.
 export const ICON_PLACE_INSTALLERS = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
-export const ICON_PLACE_ON = [];
+export const ICON_PLACE_ON = ["scripts/install/install-mac.sh"];
 const FIXED_ICON_PLACE = /on your desktop/;
 /** The code lines of an installer's text that hold a fixed icon place, as one problem each. */
 export function fixedIconPlaceProblems(rel, text) {

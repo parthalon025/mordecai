@@ -348,9 +348,9 @@ expect("an open of another folder is red", desktopRefusedProblems({ sandbox: ref
 expect("two opens are red", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens([refusedSandbox.setup], [refusedSandbox.setup]) }).length === 1);
 fs.writeFileSync(path.join(refusedSandbox.desktop, "Update Mordecai.command"), "x");
 expect("an icon on the Desktop is red, though its write was refused", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens([refusedSandbox.setup]) }).some((p) => /Update Mordecai\.command' is on the Desktop/.test(p)));
-expect("the desktop-unwritable scenario is expected red, runs the set-up step and holds the phase to desktopRefused", SCENARIOS["desktop-unwritable"]?.expect === "red" && SCENARIOS["desktop-unwritable"].phases.every((p) => p.before === "desktop-unwritable" && p.desktopRefused === true));
+expect("the desktop-unwritable scenario is expected green, runs the set-up step, holds the phase to desktopRefused and answers the warning with OK as no symptom", SCENARIOS["desktop-unwritable"]?.expect === "green" && SCENARIOS["desktop-unwritable"].phases.every((p) => p.before === "desktop-unwritable" && p.desktopRefused === true && (p.dialogs ?? []).some((d) => d.click === "OK" && !d.symptom && new RegExp(d.match).test("Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop. macOS refused"))));
 
-// The macOS CI job runs the six scenarios with the exit code each one's expectation gives (0 green, 1 red as it must be).
+// The macOS CI job runs the scenarios with the exit code each one's expectation gives (0 green, 1 red as it must be).
 const ciRuns = [...fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").matchAll(/^\s+run_one (\S+) (\d)$/gm)].map((m) => [m[1], Number(m[2])]);
 expect("the macOS CI job runs every scenario named in it with its expected exit code", ciRuns.length >= 6 && ciRuns.every(([n, code]) => SCENARIOS[n] && code === (SCENARIOS[n].expect === "red" ? 1 : 0)));
 expect("the macOS CI job runs desktop-unwritable", ciRuns.some(([n]) => n === "desktop-unwritable"));

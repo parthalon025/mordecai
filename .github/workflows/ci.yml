@@ -279,7 +279,7 @@ jobs:
   # (osascript, pbcopy, open, launchctl, curl) swapped for stand-ins and Microsoft's setup tool swapped for tests/installer/fake-ms, so nothing
   # signs in, opens a browser, shows a dialog or schedules anything. Seven scenarios, one after another (a red one never hides the rest): fresh
   # (with the real darwin npm install and build), update, update-icon-older (an older Update icon that setup rewrites while it runs, #338),
-  # gestalt-added, uninstall, and fault-build, which must come out red with "The app didn't build" (exit 1; any other verdict exits 3), and desktop-unwritable (a Mac whose Desktop cannot be written, spec #280), red by design until the Mac installer checks each Desktop copy (#287 flips it to green and its expected exit to 0). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
+  # gestalt-added, uninstall, and fault-build, which must come out red with "The app didn't build" (exit 1; any other verdict exits 3), and desktop-unwritable (a Mac whose Desktop cannot be written, spec #280: setup warns, opens the setup folder and names it in both dialogs; green, exit 0). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
   # Git host and Git Credential Manager (tests/installer/fake-git.mjs, on 127.0.0.1) fail the upload the ways the platform does, and each must
   # come out green. Then the Git scenarios (spec #320): a stand-in git first on PATH (fake-git.mjs path-git) plays a Git the Mac may have,
   # and each must come out green. tests/installer/mac-selftest.mjs first shows the runner's own guards red on fixtures.
@@ -327,7 +327,7 @@ jobs:
           run_one gestalt-added 0
           run_one uninstall 0
           run_one fault-build 1
-          run_one desktop-unwritable 1
+          run_one desktop-unwritable 0
           exit $status
 
       # A step of its own, so a red among the six never hides these (and theirs never hides the five).
