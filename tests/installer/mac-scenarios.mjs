@@ -25,6 +25,9 @@
 //               sandbox copy of the Mac uninstaller inside the unzipped release (entry package), read back first (a mark the file will
 //               not give back stops the run), and on any Uninstall Mordecai icon already on the Desktop. macOS only: the Docker bash 3.2
 //               job has no extended attributes
+//               stale-own-node: the setup folder holds a Node.js that reports v22. own-gcm-broken | own-gcm-outdated: the setup folder holds
+//               setup's own Git Credential Manager (gcm/git-credential-manager, and the gcm-version mark) that won't start (no execute
+//               permission), or that reports another version than the downloads list pins
 //   check       fresh | update | update-connect | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
 //               update-connect is an update that may connect a connector once more (testInstall's addsAllowed);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
@@ -50,6 +53,11 @@
 //               as harness-failed, exit 2, naming it)
 //   gcmLauncher a folder of the sandbox's harness folder ("gcm launcher"): Git's trace must show Git ran the stand-in launcher there for a
 //               sign-in (get), so the per-process helper setup handed Git reached the program the check found
+//   gcmOwn      true: Git's trace must show Git ran setup's own Git Credential Manager (the setup folder's gcm/git-credential-manager)
+//               for a sign-in (get), so the upload went through the copy setup downloaded
+//   gcmStep     true: the Terminal's Git Credential Manager part (from "==== Checking for Node.js" up to the setup-tool step) and every
+//               dialog that names Git Credential Manager show neither the sandbox's home folder nor a helper value (a "!'" form)
+//   setupGcm    listed: the setup folder's gcm/git-credential-manager reports the version the downloads list pins (up to any "+")
 //   gcmDownload the download stand-in for Git Credential Manager in this phase (mac-harness.mjs prepareDownloads, DOWNLOAD_VARIANTS):
 //               good (default), file-missing, wrong-hash, no-chip-line, short-hash, bad-archive, not-a-program, other-version. Every
 //               phase gets MORDECAI_DOWNLOADS (the sandbox's list) and MORDECAI_DOWNLOAD_DIR (its download folder); env may set both
@@ -140,13 +148,13 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "uninstall-line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
-  "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep",
+  "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -462,13 +470,13 @@ const gcmStop = (description, stop, phase, said = []) => ({
   phases: [{ entry: "package", expectStop: stop, lastSaw: said, lastNotSaw: ["Copilot Managed Runtime"], noMsCalls: NOTHING_AFTER_REGISTER, ...phase }],
 });
 
-// The check before the sign-in (#374): a Mac where it won't start, or where it is missing (until #375 brings the download), stops before
-// any setup-tool call, with no question and nothing downloaded; one found but not set up is used for this run only, with one line, and
-// the first install finishes through it. Each keeps the sandbox's own Git settings file as it was and shows no home folder.
+// The check before the sign-in (#374): a Mac where it won't start stops before any setup-tool call, with no question and nothing
+// downloaded; one found but not set up is used for this run only, with one line, and the first install finishes through it. Each keeps
+// the sandbox's own Git settings file as it was and shows no home folder.
 // Every setup-tool verb: a run that stops before the setup tool reaches none of them.
 const EVERY_MS_VERB = ["--version", "auth status", "auth login", "app init", "app add data-source", "app deploy", "app play", "app share", "app share link create"];
 const GCM_NOT_SET_UP_LINE = words("Git Credential Manager is on this Mac, but Git isn't set to use it, so setup has Git use it for Mordecai setup only.");
-const gcmCheckStop = (description, stop, gcm) => ({
+const gcmCheckStop = (description, stop, gcm, more = {}) => ({
   description,
   expect: "green",
   phases: [
@@ -481,12 +489,116 @@ const gcmCheckStop = (description, stop, gcm) => ({
       noMsCalls: EVERY_MS_VERB,
       globalUnchanged: true,
       noPrivateText: true,
+      ...more,
     },
   ],
 });
 
+// Setup's own copy (#375): on a Mac without Git Credential Manager (gcm none) setup reads this chip's pin from the downloads list (the
+// sandbox's, named by MORDECAI_DOWNLOADS, so the announced line comes first), asks, and on Download writes the mark, copies the listed file
+// from MORDECAI_DOWNLOAD_DIR (curl never runs), checks it against the pinned hash, unpacks it into gcm-unpack, runs it, and makes it gcm;
+// later runs use it with no question while it reports the pinned version. Each was recorded red on #374's code, where the missing stop
+// came before any question. Until #376 every failure here gives the Mac missing stop.
+const GCM_ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.");
+const GCM_VERSION = "\\d+\\.\\d+\\.\\d+";
+const GCM_ASK_MISSING = words(`${GCM_NEEDS} this Mac doesn't have it.`);
+const GCM_ASK_REPLACE = words(`${GCM_NEEDS} the copy in the setup folder is out of date or won't start.`);
+const GCM_QUESTION = `${words("Setup can download Git Credential Manager")}\\s+${GCM_VERSION}\\s+${words("from its makers' release page on GitHub into the setup folder and use it for Mordecai setup only. That needs no administrator password and changes none of your Git settings.")}`;
+const GCM_DOWNLOADING = `==== Downloading Git Credential Manager ${GCM_VERSION} from GitHub`;
+const GCM_CHECKING = words("==== Checking the download against the checksum GitHub lists for it");
+const GCM_UNPACKING = words("==== Unpacking Git Credential Manager into the setup folder");
+const GCM_READY = `Git Credential Manager ${GCM_VERSION} ${words("is ready in the setup folder. Setup uses it for Mordecai setup only.")}`;
+const GCM_USING = `Using Git Credential Manager ${GCM_VERSION} ${words("from the setup folder, where setup put it earlier.")}`;
+// The names setup keeps in its folder for its own copy: the mark (written before the download), the program's folder, the unpack folder, the file.
+const GCM_SETUP_NAMES = ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"];
+const GCM_FINISHED = { setupHas: ["gcm/git-credential-manager", "gcm-version"], setupLacks: ["gcm-unpack", "gcm-download.tar.gz"], setupGcm: "listed" };
+// What the code before #375 showed: the missing stop, before any question.
+// A phase on a Mac with no Git Credential Manager: the sandbox's Git settings file stays absent, and nothing shows the home folder or a helper value.
+const gcmNonePhase = (more) => ({ entry: "package", gcm: "none", globalUnchanged: true, gcmStep: true, ...more });
+const GCM_DOWNLOADED = gcmNonePhase({
+  saw: [GCM_ASK_MISSING, GCM_QUESTION],
+  sawInWindow: [`${GCM_ANNOUNCED}[\\s\\S]*${GCM_DOWNLOADING}[\\s\\S]*${GCM_CHECKING}[\\s\\S]*${GCM_UNPACKING}[\\s\\S]*${GCM_READY}`],
+  notSaw: [GCM_ASK_REPLACE, GCM_USING],
+  lastNotSaw: ["Copilot Managed Runtime"],
+  msCallCounts: { "^app init": 1 },
+  gcmOwn: true,
+  ...GCM_FINISHED,
+  check: "fresh",
+});
+// A download that fails after the question: the stop, only the mark left, nothing unpacked, no setup-tool call.
+const gcmFails = (variant, what) => ({
+  description: `${what} (gcmDownload ${variant}): after the question and Download, setup stops (the Mac missing stop until #376); nothing is unpacked, and nothing this run fetched stays in the setup folder but the mark.`,
+  expect: "green",
+  phases: [gcmNonePhase({
+    gcmDownload: variant,
+    saw: [GCM_ASK_MISSING, GCM_QUESTION],
+    sawInWindow: [GCM_DOWNLOADING],
+    expectStop: GCM_STOP_MISSING,
+    setupHas: ["gcm-version"],
+    setupLacks: ["gcm", "gcm-unpack", "gcm-download.tar.gz"],
+    noMsCalls: EVERY_MS_VERB,
+    noPrivateText: true,
+  })],
+});
+// A pin setup can't use: the stop before any question, nothing in the setup folder.
+const gcmBadPin = (variant, what) => ({
+  description: `${what} (gcmDownload ${variant}): the reader reads the list MORDECAI_DOWNLOADS names (the announced line), finds no usable line and stops before any question (the Mac missing stop until #376); nothing is fetched or written in the setup folder.`,
+  expect: "green",
+  phases: [gcmNonePhase({
+    gcmDownload: variant,
+    sawInWindow: [GCM_ANNOUNCED],
+    notSaw: [GCM_QUESTION, "==== Downloading Git Credential Manager"],
+    expectStop: GCM_STOP_MISSING,
+    setupLacks: GCM_SETUP_NAMES,
+    noMsCalls: EVERY_MS_VERB,
+    noPrivateText: true,
+  })],
+});
+// Setup's own copy that won't start, or reports another version: the replace cause line, Download, a fresh copy, a finished install.
+const gcmReplace = (before, what) => ({
+  description: `${what} (${before}): the question with the replace cause line, Download, a fresh copy that reports the pinned version, and a first install that finishes through it.`,
+  expect: "green",
+  phases: [{ ...GCM_DOWNLOADED, before, saw: [GCM_ASK_REPLACE, GCM_QUESTION], notSaw: [GCM_ASK_MISSING, GCM_USING] }],
+});
+
 export const GCM_SCENARIOS = {
-  "gcm-none": gcmCheckStop("A Mac with Apple's Git only, no Git Credential Manager (gcm none): setup stops before the setup tool with the missing stop, which says where to get it.", GCM_STOP_MISSING, "none"),
+  "gcm-none": {
+    description: "A Mac with Apple's Git only, no Git Credential Manager (gcm none): the question, Download, and a first install that finishes through setup's own copy in the setup folder (the upload signed in through it; app init once; curl never ran; the Mac's Git settings file still absent). Then the Update Mordecai icon: the Using line, no question, no download, an update. Then uninstall: the setup folder is gone.",
+    expect: "green",
+    phases: [
+      GCM_DOWNLOADED,
+      gcmNonePhase({
+        entry: "update-icon",
+        sawInWindow: [GCM_USING],
+        saw: UPDATE_WORDS,
+        notSaw: [...NO_FIRST_INSTALL_WORDS, "Microsoft's setup tool needs Git Credential Manager", "==== Downloading Git Credential Manager"],
+        msCallCounts: { "^app deploy$": 1 },
+        check: "update",
+      }),
+      { entry: "uninstall", gcm: "none", check: "uninstalled" },
+    ],
+  },
+  "gcm-none-tool-fails": {
+    description: "gcm none: Download, setup's own copy is ready, then the setup tool's install fails (FAKE_NPM_FAIL=tool) and setup stops; then INSTALL.md's no-icon Mac line (no Uninstall icon exists after a stop): the setup folder, with setup's own copy and its mark, is gone.",
+    expect: "green",
+    phases: [
+      gcmNonePhase({
+        env: { FAKE_NPM_FAIL: "tool" },
+        saw: [GCM_ASK_MISSING, GCM_QUESTION],
+        sawInWindow: [GCM_READY],
+        expectStop: words("Couldn't download Microsoft's setup tool"),
+        setupHas: ["gcm/git-credential-manager", "gcm-version"],
+        noMsCalls: ["auth login", "app init", "app deploy"],
+      }),
+      { entry: "uninstall-line", gcm: "none", check: "uninstalled" },
+    ],
+  },
+  "gcm-declined": gcmCheckStop(
+    "gcm none, and the Manager answers the download question with Cancel: the Mac missing stop, nothing downloaded or written in the setup folder, no setup-tool call.",
+    GCM_STOP_MISSING,
+    "none",
+    { dialogs: [{ match: "^Microsoft's setup tool needs Git Credential Manager", click: "Cancel" }], saw: [GCM_QUESTION], setupLacks: GCM_SETUP_NAMES, gcmStep: true },
+  ),
   "gcm-not-set-up": {
     description: "Git Credential Manager on PATH, in a folder whose name has a space, but Git isn't set to use it (gcm not-set-up): one line, no question, and the first install finishes, signing in through the found launcher, with the Mac's Git settings as they were.",
     expect: "green",
@@ -496,18 +608,33 @@ export const GCM_SCENARIOS = {
         gcm: "not-set-up",
         check: "fresh",
         sawInWindow: [GCM_NOT_SET_UP_LINE],
-        notSaw: ["Copilot Managed Runtime"],
+        lastNotSaw: ["Copilot Managed Runtime"],
         msCallCounts: { "^app init": 1 },
         gcmLauncher: "gcm launcher",
         globalUnchanged: true,
-        noPrivateText: true,
       },
     ],
   },
-  "gcm-wont-run": gcmCheckStop("A Git Credential Manager on PATH without execute permission (gcm wont-run): setup stops before the setup tool with the won't-start stop, which sends the Manager to IT, and downloads nothing.", GCM_STOP_WONT_START, "wont-run"),
+  "gcm-wont-run": gcmCheckStop(
+    "A Git Credential Manager on PATH without execute permission (gcm wont-run): setup stops before the setup tool with the won't-start stop, which sends the Manager to IT, and asks and downloads nothing.",
+    GCM_STOP_WONT_START,
+    "wont-run",
+    { notSaw: ["==== Getting Microsoft's setup tool", GCM_NOT_SET_UP_LINE, GCM_QUESTION, "==== Downloading Git Credential Manager"], setupLacks: GCM_SETUP_NAMES },
+  ),
   "gcm-said-missing": gcmStop("The default Mac, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_MISSING, { env: { FAKE_MS_FAIL: "init-gcm-missing" } }, [SAID_GCM_MISSING]),
   "gcm-said-start": gcmStop("The default Mac, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_WONT_START, { env: { FAKE_MS_FAIL: "init-gcm-start" } }, [SAID_GCM_START]),
+  "gcm-fetch-missing": gcmFails("file-missing", "The listed archive isn't in the download folder"),
+  "gcm-fetch-mismatch": gcmFails("wrong-hash", "The archive's hash isn't the listed one"),
+  "gcm-fetch-no-chip-line": gcmBadPin("no-chip-line", "A downloads list with no Git Credential Manager line for this chip"),
+  "gcm-fetch-short-hash": gcmBadPin("short-hash", "A downloads list whose Git Credential Manager hash has 63 characters"),
+  "gcm-fetch-bad-archive": gcmFails("bad-archive", "A file that isn't a .tar.gz, listed with its real hash: it passes the hash check and fails at the unpack"),
+  "gcm-fetch-not-a-program": gcmFails("not-a-program", "An archive whose program isn't a program"),
+  "gcm-fetch-other-version": gcmFails("other-version", "An archive whose program reports another version"),
+  "gcm-own-broken": gcmReplace("own-gcm-broken", "Setup's own copy in the setup folder won't start"),
+  "gcm-own-outdated": gcmReplace("own-gcm-outdated", "Setup's own copy in the setup folder reports another version than the pin"),
 };
+// Recorded red first (#375, CI run on the red commit): gcm-none, gcm-none-tool-fails and gcm-own-* with the missing stop, gcm-declined and
+// the after-question fetch failures never showing the question, no-chip-line and short-hash never showing the announced line. Green since.
 Object.assign(SCENARIOS, GCM_SCENARIOS);
 
 // ---- A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped" ----
@@ -1033,7 +1160,7 @@ export const CI_GROUPS = [
   { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
   { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => !(n in TOOLS_SCENARIOS) && SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
   { step: "The Git and Apple tool scenarios (#362)", scenarios: ciCodes(Object.keys(TOOLS_SCENARIOS)), windows: null },
-  { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
+  { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none", "gcm-none-tool-fails", "gcm-declined", "gcm-fetch-missing", "gcm-fetch-mismatch", "gcm-fetch-no-chip-line", "gcm-fetch-short-hash", "gcm-fetch-bad-archive", "gcm-fetch-not-a-program", "gcm-fetch-other-version", "gcm-own-broken", "gcm-own-outdated"] } },
   { step: "The connector action scenarios (#318)", scenarios: ciCodes(Object.keys(CONNECTOR_ACTION_SCENARIOS)), windows: { helper: "Add-ConnectorActionScenario", list: "$ConnectorAction", macOnly: [] } },
   { step: "The Node.js scenarios (#364)", scenarios: ciCodes(Object.keys(NODE_SCENARIOS)), windows: null },
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },

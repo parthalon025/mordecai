@@ -282,7 +282,7 @@ jobs:
   # gestalt-added, uninstall, and fault-build, which must come out red with "The app didn't build" (exit 1; any other verdict exits 3), and desktop-unwritable (a Mac whose Desktop cannot be written, spec #280: setup warns, opens the setup folder and names it in both dialogs; green, exit 0). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
   # Git host and Git Credential Manager (tests/installer/fake-git.mjs, on 127.0.0.1) fail the upload the ways the platform does, and each must
   # come out green. Then the Git scenarios (spec #320): a stand-in git first on PATH (fake-git.mjs path-git) plays a Git the Mac may have,
-  # and each must come out green. Then the Apple Git and command line tools scenarios (spec #361), recorded red until their fix ticket lands, in a step of their own. Then the Git Credential Manager scenarios (spec #369), recorded red until their fix tickets land. Then the
+  # and each must come out green. Then the Apple Git and command line tools scenarios (spec #361), recorded red until their fix ticket lands, in a step of their own. Then the Git Credential Manager scenarios (spec #369), each green. Then the
   # certificate scenarios (spec #339), the Windows ones' twins, each green. Which
   # step runs which scenario, with which exit code, is tests/installer/mac-scenarios.mjs CI_GROUPS; tests/installer/mac-selftest.mjs first
   # shows the runner's own guards red on fixtures, and holds every step here to its group.
@@ -416,11 +416,12 @@ jobs:
           exit $status
 
       # Git Credential Manager (spec #369): the stand-in setup tool refuses registration without it, as the real one does. Each was recorded
-      # red (exit 1) on #370's code; since #372 each stops at registration with the Git Credential Manager stop (exit 0). A later ticket
-      # that changes one changes its line here and in mac-scenarios.mjs.
+      # red (exit 1) on #370's code; since #372 each stops at registration with the Git Credential Manager stop (exit 0). Setup's own copy
+      # (#375): its scenarios were recorded red (exit 1) on #374's code, where the missing stop came before any question, and are green
+      # (exit 0) since. A later ticket that changes one changes its line here and in mac-scenarios.mjs.
       - name: The Git Credential Manager scenarios (#369)
         if: ${{ !cancelled() }}
-        timeout-minutes: 20
+        timeout-minutes: 40
         env:
           MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
@@ -436,10 +437,21 @@ jobs:
             fi
           }
           run_one gcm-none 0
+          run_one gcm-none-tool-fails 0
+          run_one gcm-declined 0
           run_one gcm-not-set-up 0
           run_one gcm-wont-run 0
           run_one gcm-said-missing 0
           run_one gcm-said-start 0
+          run_one gcm-fetch-missing 0
+          run_one gcm-fetch-mismatch 0
+          run_one gcm-fetch-no-chip-line 0
+          run_one gcm-fetch-short-hash 0
+          run_one gcm-fetch-bad-archive 0
+          run_one gcm-fetch-not-a-program 0
+          run_one gcm-fetch-other-version 0
+          run_one gcm-own-broken 0
+          run_one gcm-own-outdated 0
           exit $status
 
       # A network that checks secure connections (spec #339): the stand-in npm fails installs with npm's certificate failure until

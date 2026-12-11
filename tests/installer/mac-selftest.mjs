@@ -42,12 +42,12 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
+  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
 import { uploadWords } from "../../scripts/install/setup-check.mjs";
@@ -800,6 +800,70 @@ for (const [answer, code, want] of [
   expect(`the Mac's gcm-state reader: exit ${code} with ${JSON.stringify(answer)} reads as ${JSON.stringify(want)}`, gcmReader(answer, code) === want);
 }
 
+// ---- The Mac installer's chip and downloads-list reader (mac_chip, read_pin; #375), run from the installer's own text ----
+
+const macFn = (name) => {
+  const text = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
+  return text.match(new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, "m"))?.[0] ?? `${name}() { return 7; }`;
+};
+const pinDir = fresh("read-pin");
+// Runs mac_chip, then read_pin <program> `reads` times, with sysctl and uname answering as given; prints chip|version|hash|file|results.
+const pinRun = ({ sysctl = "", uname = "arm64", list = null, announced = false, reads = 1, program = "git-credential-manager" }) => {
+  const file = list === null ? path.join(REPO_ROOT, "scripts/install/downloads.txt") : path.join(pinDir, `list-${Math.random().toString(36).slice(2)}.txt`);
+  if (list !== null) fs.writeFileSync(file, list);
+  const script = [
+    `sysctl() { [ "$1 $2" = "-n hw.optional.arm64" ] && [ -n "$STUB_SYSCTL" ] && printf '%s\\n' "$STUB_SYSCTL"; }`,
+    `uname() { [ "$1" = -m ] && printf '%s\\n' "$STUB_UNAME"; }`,
+    'DOWNLOADS="$LIST"; DOWNLOADS_ANNOUNCED=""',
+    macFn("mac_chip"),
+    macFn("read_pin"),
+    'chip="$(mac_chip)"; results=""',
+    `for i in ${Array.from({ length: reads }, (_, i) => i + 1).join(" ")}; do read_pin "$PROGRAM"; results="$results$?"; done`,
+    'printf "%s|%s|%s|%s|%s" "$chip" "$PIN_VERSION" "$PIN_HASH" "$PIN_FILE" "$results"',
+  ].join("\n");
+  const env = { ...process.env, STUB_SYSCTL: sysctl, STUB_UNAME: uname, LIST: file.replaceAll("\\", "/"), PROGRAM: program };
+  if (announced) env.MORDECAI_DOWNLOADS = env.LIST;
+  else delete env.MORDECAI_DOWNLOADS;
+  const r = spawnSync("bash", ["-c", script], { encoding: "utf8", env });
+  const [chip, version, hash, name, results] = (r.stdout.split("\n").at(-1) ?? "").split("|");
+  return { chip, version, hash, name, results, said: r.stdout };
+};
+const HASH = "a".repeat(64);
+const gcmLine = (chip, v = "3.0.2", h = HASH, f = `gcm-osx-${chip.replace("darwin-", "")}-${v}.tar.gz`) => `git-credential-manager ${v} ${chip} ${h} ${f}`;
+for (const [sysctl, uname, want, what] of [
+  ["1", "x86_64", "darwin-arm64", "Apple silicon under Rosetta (sysctl 1, uname x86_64)"],
+  ["", "arm64", "darwin-arm64", "Apple silicon without the sysctl answer"],
+  ["0", "x86_64", "darwin-x64", "an Intel Mac"],
+  ["", "i386", "", "a chip it can't tell"],
+]) expect(`mac_chip reads ${what} as ${JSON.stringify(want)}`, pinRun({ sysctl, uname, list: "" }).chip === want);
+{
+  const real = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/downloads.txt"), "utf8").split("\n").map((l) => l.trim().split(/\s+/)).find((f) => f[0] === "git-credential-manager" && f[2] === "darwin-arm64");
+  const r = pinRun({ list: null });
+  expect("read_pin reads this copy's downloads.txt line for git-credential-manager darwin-arm64, with no announcement", !!real && r.results === "0" && r.version === real[1] && r.hash === real[3] && r.name === real[4] && !/MORDECAI_DOWNLOADS/.test(r.said));
+}
+{
+  const r = pinRun({ sysctl: "1", uname: "x86_64", list: `# a comment\n${gcmLine("darwin-x64")}\n${gcmLine("darwin-arm64", "3.0.2", "b".repeat(64))}\n` });
+  expect("read_pin under Rosetta takes the darwin-arm64 line", r.results === "0" && r.hash === "b".repeat(64) && r.name === "gcm-osx-arm64-3.0.2.tar.gz");
+}
+{
+  const r = pinRun({ list: `${gcmLine("darwin-arm64")}\n`, announced: true, reads: 2 });
+  expect("a list MORDECAI_DOWNLOADS names is announced once across two reads", r.results === "00" && (r.said.match(/Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\./g) ?? []).length === 1);
+}
+for (const [list, what, more = {}] of [
+  [`${gcmLine("darwin-x64")}\n`, "no line for this chip"],
+  [`${gcmLine("darwin-arm64")}\n${gcmLine("darwin-arm64")}\n`, "two lines for this chip"],
+  [`${gcmLine("darwin-arm64", "3.0.2", "a".repeat(63))}\n`, "a 63-character hash"],
+  [`${gcmLine("darwin-arm64", "3.0.2", "A".repeat(64))}\n`, "an upper-case hash"],
+  [`${gcmLine("darwin-arm64", "3.0")}\n`, "a version of two numbers"],
+  [`${gcmLine("darwin-arm64", "3.0.2", HASH, "gcm-osx-x64-3.0.2.tar.gz")}\n`, "another chip's file name"],
+  [`${gcmLine("darwin-arm64")} extra\n`, "a sixth field"],
+  [`${gcmLine("darwin-arm64")}\n`, "a chip it can't tell", { uname: "i386" }],
+  [`node 22.12.0 darwin-arm64 ${HASH} node-v22.12.0-darwin-arm64.tar.gz\n`, "a program it has no file name for", { program: "node" }],
+]) {
+  const r = pinRun({ list, ...more });
+  expect(`read_pin refuses ${what}, and sets no pin`, r.results === "1" && r.version === "" && r.hash === "" && r.name === "");
+}
+
 // ---- A gcm none phase refuses to run where a Git Credential Manager is reachable ----
 
 const reachDir = fresh("gcm-reachable");
@@ -983,6 +1047,23 @@ for (const [what, entry] of [["a connector with no client file", "nosuchconnecto
   const refused = msAdd(bad, "office365", { FAKE_MS_SKIP: entry });
   expect(`an entry naming ${what} is refused, loudly, and nothing is changed`, refused.status !== 0 && refused.stderr.includes(entry) && outlookNow(bad) === committedOutlook && registered(bad) === 0);
 }
+
+// The link call's two silent-failure modes (spec #295, ticket #297): the call that exits 0 and prints no address, and the call that prints
+// its share address and still exits 1. The usual call, FAKE_MS_FAIL=link and the same call with no variable are held beside them.
+const msLink = (name, more = {}) => {
+  const c = msCopy(name);
+  const env = { PATH: process.env.PATH ?? "", FAKE_MS_CONTRACT: path.join(REPO_ROOT, "scripts", "install", "cli", "contract.json"), FAKE_MS_LOG: c.log, FAKE_MS_STATE: c.state, FAKE_MS_SIGNED_IN: "1", ...more };
+  return spawnSync(process.execPath, [MS, "app", "share", "link", "create"], { cwd: c.copy, env, encoding: "utf8" });
+};
+const linkOk = msLink("ms-link");
+expect("the link call prints its share address on standard output and exits 0", linkOk.status === 0 && /https:\/\/\S+\/share\/a\b/.test(linkOk.stdout) && linkOk.stderr === "");
+const linkNone = msLink("ms-link-no-url", { FAKE_MS_FAIL: "link-no-url" });
+expect("link-no-url: the link call exits 0 and prints one line with no web address", linkNone.status === 0 && linkNone.stdout.trim().split("\n").length === 1 && !/https?:\/\//.test(linkNone.stdout) && linkNone.stderr === "");
+const linkUrlFail = msLink("ms-link-url-fail", { FAKE_MS_FAIL: "link-url-fail", FORCE_COLOR: "1" });
+expect("link-url-fail: the link call prints its usual share address on standard output and exits 1", linkUrlFail.status === 1 && /https:\/\/\S+\/share\/a\b/.test(linkUrlFail.stdout));
+expect("link-url-fail: one red line on the error stream says it was told to fail", linkUrlFail.stderr.trim().split("\n").length === 1 && /told to fail \(FAKE_MS_FAIL=link-url-fail\)/.test(linkUrlFail.stderr) && linkUrlFail.stderr.includes(`${String.fromCharCode(27)}[31m`));
+const linkFail = msLink("ms-link-fail", { FAKE_MS_FAIL: "link" });
+expect("FAKE_MS_FAIL=link still prints no address and exits 1", linkFail.status === 1 && linkFail.stdout === "" && /told to fail \(FAKE_MS_FAIL=link\)/.test(linkFail.stderr));
 
 // ---- A run that waits for ever ends red, naming what it waited on ----
 
@@ -1191,6 +1272,33 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("each stop scenario holds its exact sentence in the Terminal, the stop dialog and the stop", ["node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version"].every((n) => { const p = SCENARIOS[n].phases[0]; return p.expectStop && p.lastSaw.length === 1 && p.stopDialog.length === 1 && p.setupHas.join() === "node-version" && p.setupLacks.includes("node-unpack") && p.noPrivateText === true && p.noHomePathInNodeStep === true; }));
   expect("a stop's dialog drops the generic tail: its pattern ends at the Terminal line", /The Terminal window shows the details\\\.\$$/.test(SCENARIOS["node-stop-mismatch"].phases[0].stopDialog[0]));
   expect("no Node.js scenario's phase counts as a release: none adds a versions.ts entry (the lander writes one entry for all of #274)", true);
+}
+
+// Setup's own Git Credential Manager (#375): the harness's guards for its scenarios.
+{
+  const home = "/Users/sandbox/home";
+  const step = (text) => `==== Checking for Node.js\n${text}\n==== Getting Microsoft's setup tool\n${home}/later is fine`;
+  expect("gcmStep: a Git Credential Manager part with neither the home folder nor a helper value passes", gcmStepProblems({ transcript: step("Git Credential Manager 3.0.2 is ready in the setup folder."), dialogs: [{ text: "Microsoft's setup tool needs Git Credential Manager" }], home }).length === 0);
+  expect("gcmStep: the home folder in that part of the Terminal is red", gcmStepProblems({ transcript: step(`Using ${home}/.mordecai-setup/gcm`), dialogs: [], home }).length === 1);
+  expect("gcmStep: a helper value in that part of the Terminal is red", gcmStepProblems({ transcript: step("helper !'/x/git-credential-manager'"), dialogs: [], home }).length === 1);
+  expect("gcmStep: a Git Credential Manager dialog with the home folder is red, another dialog is not held", gcmStepProblems({ transcript: "", dialogs: [{ text: `Git Credential Manager in ${home}` }, { text: `Publish ${home}` }], home }).length === 1);
+  const own = fresh("own-gcm");
+  const ownSetup = path.join(own, ".mordecai-setup");
+  for (const before of ["own-gcm-broken", "own-gcm-outdated"]) {
+    expect(`${before} is a set-up step the runner knows`, BEFORES.includes(before));
+    fs.rmSync(ownSetup, { recursive: true, force: true });
+    prepareBefore(before, { setup: ownSetup }, own);
+    const file = path.join(ownSetup, "gcm", "git-credential-manager");
+    const runs = process.platform === "win32" || (fs.statSync(file).mode & 0o111) !== 0;
+    expect(`${before} leaves setup's own copy and its mark in the setup folder`, fs.existsSync(file) && fs.existsSync(path.join(ownSetup, "gcm-version")));
+    expect(`${before}: ${before === "own-gcm-broken" ? "no execute permission" : "a program"}`, process.platform === "win32" || runs === (before !== "own-gcm-broken"));
+    if (process.platform !== "win32") expect(`setupGcm listed is red on ${before}`, setupGcmProblems("listed", ownSetup).length === 1);
+  }
+  expect("setupGcm: no phase naming it is not held", setupGcmProblems(undefined, ownSetup).length === 0);
+  const names = Object.keys(GCM_SCENARIOS);
+  expect("every Git Credential Manager phase names only modes, keys and entries this runner knows", names.every((n) => GCM_SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
+  expect("every scenario of setup's own copy runs on a Mac with no Git Credential Manager", names.filter((n) => /^gcm-(none|declined|fetch-|own-)/.test(n)).every((n) => GCM_SCENARIOS[n].phases.every((p) => p.gcm === "none")));
+  expect("every download failure keeps only the mark, or nothing for a pin setup can't use", names.filter((n) => n.startsWith("gcm-fetch-")).every((n) => { const p = GCM_SCENARIOS[n].phases[0]; return p.setupLacks.includes("gcm-unpack") && p.setupLacks.includes("gcm-download.tar.gz") && p.setupLacks.includes("gcm"); }));
 }
 
 fs.rmSync(scratch, { recursive: true, force: true });
