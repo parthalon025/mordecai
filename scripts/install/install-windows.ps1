@@ -200,8 +200,7 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # "Microsoft said:" (setup-check.mjs error-line), or '' when the tool said nothing a person can use. FORCE_COLOR=1 keeps
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
 # colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
-# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid). $MsBlocked is the stop for a tool Windows
-# refused to start (setup-check.mjs blocked-tool, read before the saved error text is deleted), or '' (its line breaks are the Module's).
+# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid).
 # A call (not -Read) that failed on a certificate Node.js doesn't trust (setup-check.mjs tool-cause reads $MsSaid) gets one more
 # try, as Invoke-Npm's does: retry-env tool says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the
 # lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while this copy has no
@@ -209,7 +208,6 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
-$MsBlocked = ''
 function Invoke-Ms {
   param([switch]$Read)
   $callArgs = @($args)
@@ -234,7 +232,6 @@ function Invoke-Ms {
       if ($null -ne $ci) { [Environment]::SetEnvironmentVariable('CI', $ci) }
     }
     $script:MsSaid = ''
-    $script:MsBlocked = ''
     $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
     $script:MsErrorText = if ($code -ne 0) { $errors } else { '' }
     if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
@@ -244,11 +241,6 @@ function Invoke-Ms {
       $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
       & cmd.exe /d /c '%MORDECAI_MS_CALL%'
       if ($LASTEXITCODE -eq 0) { $script:MsSaid = ([IO.File]::ReadAllText($saidFile)).Trim() }
-      # Windows refusing to start the tool (an AppLocker rule on the setup folder): the stop's words, before the saved error text goes.
-      # blocked-tool reads MORDECAI_SETUP_DIR from this run's environment for the setup folder it shows (else the default, as $Tools is).
-      $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" blocked-tool <"' + $MsErrors + '" >"' + $saidFile + '"'
-      & cmd.exe /d /c '%MORDECAI_MS_CALL%'
-      if ($LASTEXITCODE -eq 0) { $script:MsBlocked = ([IO.File]::ReadAllText($saidFile)).Trim() }
       Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
     }
     Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
@@ -309,6 +301,22 @@ function Get-RegisterStop([string]$First, [string]$Advice) {
   Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
   if ($stop) { return $stop }
   return $today
+}
+
+# The stop for a tool Windows refused to start (an AppLocker rule on the setup folder): setup-check.mjs blocked-tool on the failed call's
+# error text, or '' when the tool's error isn't that refusal. Through files, as Get-RegisterStop's. blocked-tool reads MORDECAI_SETUP_DIR
+# from this run's environment for the setup folder it shows (else the default, as $Tools is). Its line breaks are the Module's.
+function Get-BlockedStop {
+  if (-not $MsErrorText.Trim()) { return '' }
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" blocked-tool <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $stop
 }
 
 # What setup-check.mjs gcm-state says, read the way every route reads it (gcmReading): ready, missing, wont-start or not-set-up, only on
@@ -722,7 +730,8 @@ if ($toolCheck -eq 1) {
 Invoke-Ms --version
 if ($LASTEXITCODE -ne 0) {
   # Windows' own refusal is for the IT admin and isn't "Microsoft said:": the Module's stop, with this dialog's line breaks.
-  if ($MsBlocked) { Stop-Setup ($MsBlocked -replace "`r?`n", "`r`n") }
+  $blocked = Get-BlockedStop
+  if ($blocked) { Stop-Setup ($blocked -replace "`r?`n", "`r`n") }
   Stop-Setup (Get-MsStop "Microsoft's setup tool didn't start." '') -Said $MsSaid
 }
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
