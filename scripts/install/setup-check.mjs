@@ -1957,7 +1957,7 @@ function programsUnder(pid, pgrep = (id) => spawnSync(PGREP, ["-P", String(id)],
 }
 
 /** Whether a process id still runs (signal 0 asks without signalling; EPERM: it runs, as someone else). */
-function stillRuns(pid) {
+export function stillRuns(pid) {
   try {
     process.kill(pid, 0);
     return true;
@@ -1968,13 +1968,22 @@ function stillRuns(pid) {
 
 /**
  * Ends a call and every program it started, and resolves when that is done: on Windows %SystemRoot%\System32\taskkill.exe /T /F /PID <pid>
- * (it collects the tree, then ends it); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and
+ * (it collects the tree, then ends it; when taskkill can't run or fails, the call itself is ended); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and
  * the call get a polite signal and, when any still runs after KILL_GRACE_SECONDS, a forced one, through Node.js's own process.kill, never a
  * kill command. It resolves once all are gone or the forced signal went, so a program that ignores the polite one never outlives setup (#357).
  */
 function endTree(pid, { platform = process.platform, env = process.env } = {}) {
   if (platform === "win32") {
-    spawnSync(taskkillExe(env), ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
+    const ended = spawnSync(taskkillExe(env), ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
+    // taskkill that couldn't run (an application control policy, a SystemRoot that names another folder) or didn't end the call: end at
+    // least the call the runner waits on, so its exit comes and setup never hangs (#355).
+    if (ended.error || ended.status !== 0) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
     return Promise.resolve();
   }
   const all = [...programsUnder(pid), pid];
@@ -2004,7 +2013,7 @@ function endTree(pid, { platform = process.platform, env = process.env } = {}) {
 
 /**
  * A time-limited call (spec #354): spawns `file` with `args` and spawn's `options` (the caller's standard streams; `capture` pipes standard
- * output and returns it as `stdout`), and when `seconds` pass before the call ends, ends it and every program it started (endTree), calls
+ * output and returns it as `stdout`), and when `seconds` pass before the call ends, ends it and every program it started (endTree), then calls
  * `marker(SIGN_IN_MARKER + "\n")` when the caller gave one (tee-errors writes it to the errors file; a caller with none gets no marker line),
  * and answers code SIGN_IN_TIMED_OUT. It ends nothing when the call has already exited. The call stays in this process's group, so Ctrl+C and
  * closing the window end it as they end setup. `started(child)` sees the call as it starts (tee-errors reads its error stream there).
@@ -2026,8 +2035,8 @@ export function runWithLimit(file, args, { seconds = signInSeconds(), options = 
     const timer = setTimeout(() => {
       if (exited || child.exitCode !== null || child.signalCode !== null) return;
       timedOut = true;
-      ended = endTree(child.pid, { platform, env });
-      if (marker) marker(`${SIGN_IN_MARKER}\n`);
+      // The marker once the tree is ended, so it is the errors file's last line on every system (a tool may say something as it ends).
+      ended = endTree(child.pid, { platform, env }).then(() => marker?.(`${SIGN_IN_MARKER}\n`));
     }, seconds * 1000);
     child.on("error", (error) => {
       clearTimeout(timer);

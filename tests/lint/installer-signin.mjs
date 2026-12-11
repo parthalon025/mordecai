@@ -4,7 +4,8 @@
 // when the time is up, and the time-limit stop. These fixtures hold the setting, the duration words, the stop, the marker's place (never in
 // a "Microsoft said:" line, never a retry cause) and, on Windows, the runner itself on a stand-in that starts a child and waits. The
 // full-path rule is here too: the Module starts taskkill and pgrep only by their full system paths, so a program planted in the app
-// folder never runs.
+// folder never runs. It also holds the account sentences the register, sign-in and connector stops end with (accountTailFailures,
+// ticket #359).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -23,6 +24,7 @@ import {
   SIGN_IN_TABLE,
   SIGN_IN_TIMED_OUT,
   signInSeconds,
+  stillRuns,
   toolCause,
 } from "../../scripts/install/setup-check.mjs";
 
@@ -64,15 +66,6 @@ const CERTIFICATE = red("TLS certificate trust failed. Configure your operating 
 const hangSentence = (within) =>
   `Sign-in didn't finish: the browser didn't come back to setup within ${within}. If you closed the browser tab, it is your move: run setup again and leave the tab open until it says "You can close this window now". If the browser showed a Microsoft page such as "You can't get there from here", your organization lets you sign in only from a browser or computer it trusts: make Microsoft Edge, signed in to your work account, your default browser, then run setup again. If that page comes back, this is for your IT admin: show them the page. If no browser opened at all, this is for your IT admin: show them this message.`;
 
-/** Whether a process id still runs (signal 0 asks without signalling). */
-function running(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-}
 
 export function signInFailures() {
   const failures = [];
@@ -163,7 +156,7 @@ export function signInFailures() {
       const took = (Date.now() - startedAt) / 1000;
       const kept = fs.existsSync(errors) ? fs.readFileSync(errors, "utf8") : "";
       const ids = fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").trim().split(" ").map(Number) : [];
-      const left = ids.filter((pid) => running(pid));
+      const left = ids.filter((pid) => stillRuns(pid));
       for (const pid of left) process.kill(pid);
       if (run.status !== SIGN_IN_TIMED_OUT || took > 2 + KILL_GRACE_SECONDS || ids.length !== 2 || left.length || !kept.trimEnd().endsWith(SIGN_IN_MARKER)) {
         failures.push(`self-test: tee-errors on "<stand-in.cmd> auth login" with the limit at 2 seconds gave exit ${run.status} after ${took.toFixed(1)} s (expected ${SIGN_IN_TIMED_OUT} within ${2 + KILL_GRACE_SECONDS} s), left ${left.length} of ${ids.length} programs running, errors file ${JSON.stringify(kept)}`);
@@ -173,7 +166,29 @@ export function signInFailures() {
       const other = spawnSync(process.execPath, [CHECK, "tee-errors", errors, cmd, "app", "list"], { encoding: "utf8", env, timeout: 30_000 });
       const otherKept = fs.existsSync(errors) ? fs.readFileSync(errors, "utf8") : "";
       if (other.status !== 0 || otherKept.includes(SIGN_IN_MARKER)) failures.push(`self-test: tee-errors on "<stand-in.cmd> app list" with the limit at 2 seconds gave exit ${other.status} and errors file ${JSON.stringify(otherKept)}: only auth login has the limit`);
-      for (const pid of fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").trim().split(" ").map(Number) : []) if (running(pid)) process.kill(pid);
+      for (const pid of fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").trim().split(" ").map(Number) : []) if (stillRuns(pid)) process.kill(pid);
+      // When taskkill can't run (SystemRoot names a folder with no taskkill.exe in it, as an application control policy or a moved Windows
+      // folder can make it), the runner still ends the call it waits on and exits 124 within the limit and the grace: setup never hangs.
+      // The programs under the call are left running then; the check ends them below.
+      fs.rmSync(pids, { force: true });
+      const noTaskkill = path.join(dir, "no-windows");
+      fs.mkdirSync(noTaskkill);
+      const blockedAt = Date.now();
+      // Windows names these variables in any case (SYSTEMROOT, SystemRoot): drop every spelling, or the old one wins in the child.
+      const noTaskkillEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(systemroot|windir)$/i.test(name)));
+      const blocked = spawnSync(process.execPath, [CHECK, "tee-errors", errors, cmd, "auth", "login"], {
+        encoding: "utf8",
+        env: { ...noTaskkillEnv, SystemRoot: noTaskkill, windir: noTaskkill },
+        // The stand-in the call started outlives it here (only taskkill ends a tree), so it must not hold a pipe this check waits on.
+        stdio: ["ignore", "ignore", "pipe"],
+        timeout: 30_000,
+      });
+      const blockedTook = (Date.now() - blockedAt) / 1000;
+      const blockedKept = fs.existsSync(errors) ? fs.readFileSync(errors, "utf8") : "";
+      for (const pid of fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").trim().split(" ").map(Number) : []) if (stillRuns(pid)) process.kill(pid);
+      if (blocked.status !== SIGN_IN_TIMED_OUT || blockedTook > 2 + KILL_GRACE_SECONDS || !blockedKept.trimEnd().endsWith(SIGN_IN_MARKER)) {
+        failures.push(`self-test: tee-errors on "<stand-in.cmd> auth login" with no taskkill.exe to start gave exit ${blocked.status} after ${blockedTook.toFixed(1)} s (expected ${SIGN_IN_TIMED_OUT} within ${2 + KILL_GRACE_SECONDS} s), errors file ${JSON.stringify(blockedKept)}`);
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -187,7 +202,8 @@ export function signInFailures() {
  * The runner's direct path on a system that isn't Windows (#357; the gate in CI runs it): tee-errors starts the tool itself, with no shell,
  * as the Mac's ms_call does for the sign-in. The stand-in is an executable script that starts Node.js on a script that starts a child and
  * waits. As `<that script> auth login` with the limit at 2 seconds it must end within the limit and the grace, with its child (one that
- * ignores the polite signal too: the forced one ends it), write the marker to the errors file only, and exit 124. With other words it is not
+ * ignores the polite signal too: the forced one ends it), write the marker to the errors file only, as its last line (after what the
+ * stand-in says as the polite signal ends it), and exit 124. With other words it is not
  * ended, and a word holding a quote and $(...) reaches it unchanged.
  */
 function directRunnerFailures() {
@@ -195,7 +211,7 @@ function directRunnerFailures() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-sign-in-limit-"));
   const idsIn = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split(" ").filter(Boolean).map(Number) : []);
   const endLeft = (file) => {
-    for (const pid of idsIn(file)) if (running(pid)) process.kill(pid, "SIGKILL");
+    for (const pid of idsIn(file)) if (stillRuns(pid)) process.kill(pid, "SIGKILL");
   };
   try {
     const pids = path.join(dir, "pids.txt");
@@ -213,7 +229,8 @@ function directRunnerFailures() {
         `fs.writeFileSync(${JSON.stringify(pids)}, \`\${process.pid} \${child.pid}\`);`,
         'process.stderr.write("stand-in started\\n");',
         'if (argv.join(" ") !== "auth login") setTimeout(() => { child.kill("SIGKILL"); process.exit(0); }, 3000);',
-        "else setInterval(() => {}, 1 << 30);",
+        // It says something as the polite signal ends it, as a tool may: the marker still comes after, the errors file's last line.
+        'else { process.on("SIGTERM", () => { process.stderr.write("stand-in stopping\\n", () => process.exit(143)); }); setInterval(() => {}, 1 << 30); }',
         "",
       ].join("\n"),
     );
@@ -226,9 +243,9 @@ function directRunnerFailures() {
     const took = (Date.now() - startedAt) / 1000;
     const kept = fs.existsSync(errors) ? fs.readFileSync(errors, "utf8") : "";
     const ids = idsIn(pids);
-    const left = ids.filter((pid) => running(pid));
+    const left = ids.filter((pid) => stillRuns(pid));
     endLeft(pids);
-    if (run.status !== SIGN_IN_TIMED_OUT || took > 2 + KILL_GRACE_SECONDS + 2 || ids.length !== 2 || left.length || !kept.trimEnd().endsWith(SIGN_IN_MARKER) || !kept.includes("stand-in started")) {
+    if (run.status !== SIGN_IN_TIMED_OUT || took > 2 + KILL_GRACE_SECONDS + 2 || ids.length !== 2 || left.length || !kept.trimEnd().endsWith(SIGN_IN_MARKER) || !kept.includes("stand-in started") || !kept.includes("stand-in stopping")) {
       failures.push(`self-test: tee-errors (direct) on "<stand-in> auth login" with the limit at 2 seconds gave exit ${run.status} after ${took.toFixed(1)} s (expected ${SIGN_IN_TIMED_OUT} within ${2 + KILL_GRACE_SECONDS} s and the grace), left ${left.length} of ${ids.length} programs running, errors file ${JSON.stringify(kept)}, error stream ${JSON.stringify(run.stderr)}`);
     }
     if (run.stderr.includes(SIGN_IN_MARKER)) failures.push("self-test: tee-errors (direct) showed the marker in the window: it goes to the errors file only");
