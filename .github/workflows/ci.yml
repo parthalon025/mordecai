@@ -634,6 +634,7 @@ jobs:
           run_one proxy-tool-env-credential 0
           run_one proxy-init-fails 0
           run_one update-icon-proxy 0
+          run_one node-update-icon-proxy 0
           run_one update-icon-proxy-script 0
           run_one update-icon-proxy-none 0
           run_one update-icon-old-folder 0
