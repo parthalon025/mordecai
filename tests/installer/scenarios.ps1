@@ -1264,10 +1264,16 @@ function New-NodeStopPhase([string]$Variant, [string]$Stop, [string[]]$NotSaw = 
 }
 # The uninstaller where PowerShell is blocked, after a fallback install: the setup folder goes, Node.js with it.
 $UninstallNodePhase = @{ Entry = 'uninstall'; PowerShell = 'blocked'; Console = @(@{ Prompt = 'Press Y to uninstall or N to cancel: '; Send = 'Y' }, @{ Prompt = 'Press any key to continue \. \. \. '; Close = $true; Done = $true }); Saw = @('Mordecai is uninstalled'); Check = 'uninstalled' }
-# A setup tool that isn't the lock's in the setup folder, so the next update replaces it (and only it) once.
+# A setup tool that isn't the lock's in the setup folder, so the next update replaces it (and only it) once: the installed tool
+# says it is an earlier version (setup-check.mjs toolState reads the tool's own package.json in node_modules, not the setup folder's).
 $SeedOtherTool = {
   param($Sandbox, $AppDir)
-  foreach ($f in 'package.json', 'package-lock.json') { [IO.File]::WriteAllText((Join-Path $Sandbox.Setup $f), '{ "name": "MordecaiSetup", "dependencies": { "@microsoft/cmr-cli": "0.0.1" } }') }
+  $installed = Join-Path $Sandbox.Setup 'node_modules\@microsoft\cmr-cli\package.json'
+  if (-not (Test-Path -LiteralPath $installed)) { throw "No setup tool to make earlier: $installed" }
+  $text = [IO.File]::ReadAllText($installed)
+  $earlier = ([regex]'("version"\s*:\s*)"[^"]*"').Replace($text, '${1}"0.0.1"', 1)
+  if ($earlier -eq $text) { throw "The setup tool's package.json has no version to change: $installed" }
+  [IO.File]::WriteAllText($installed, $earlier)
 }
 $Scenarios['node-fallback-node'] = @{
   Description = 'A computer with Git but no Node.js, PowerShell blocked: the Manager clicks No in the administrator box (0x8A15010C), then says yes to the download. The downloads-list line, the cause line, the three step lines and the ready line, in order; a fresh install finishes on setup''s own Node.js. The setup folder holds node and node-version, the zip and node-unpack are gone, Program Files is unchanged, winget was asked once, the saved PATH is untouched, and no line shows the local app-data path.'

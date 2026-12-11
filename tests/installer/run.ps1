@@ -108,6 +108,8 @@ try {
   $oldReleases = @{}
   # A phase with LeaveOut installs from this working tree's release without those files (a release cut before they existed).
   $releasesWithout = @{}
+  # The app folder the last phase ran in, for an uninstall after a stop that came before the icons (below).
+  $lastAppDir = $null
 
   $phases = @($def.Phases)
   for ($i = 0; $i -lt $phases.Count; $i++) {
@@ -176,11 +178,15 @@ try {
       'app-getter' { $appDir = $recorded; $file = if ($recorded) { Join-Path $recorded 'Get-Mordecai.cmd' } else { '' } }
       'uninstall' {
         $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Uninstall Mordecai.cmd'
+        # Setup stopped before it left the icon and recorded the app folder (node-fallback-stopped-node): the Manager double-clicks
+        # Uninstall-Mordecai.cmd in the folder they unzipped, the one the last phase ran in.
+        if (-not $recorded -and -not (Test-Path -LiteralPath $file) -and $lastAppDir) { $appDir = $lastAppDir; $file = Join-Path $lastAppDir 'Uninstall-Mordecai.cmd' }
         $titles = @('Uninstall Mordecai'); $dialogs = $UninstallDialogs
       }
       default { throw "Unknown entry '$($ph.Entry)'." }
     }
     if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
+    $lastAppDir = $appDir
     # Network: the installer starts from the folder's network form, \\<this computer>\<drive>$\..., and MORDECAI_DIR is it too. A computer
     # that can't open that share, or an elevated run, is a harness failure (exit code 2), never a verdict.
     if ($ph.WindowsFolder) { $problem = Get-ElevatedRunProblem -Why 'the installer is expected to lose its working folder and stay in a Windows folder'; if ($problem) { throw "Windows: $problem" } }
