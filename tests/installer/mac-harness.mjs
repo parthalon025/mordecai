@@ -1375,6 +1375,49 @@ export function msCallCountProblems(counts, calls) {
   });
 }
 
+// The app's own install (npm install, i or ci in the app folder, never the setup tool's with --prefix) and its build.
+const isAppInstall = (call) => ["install", "i", "ci"].includes(call.argv?.[0]) && !call.argv.includes("--prefix");
+const isBuild = (call) => call.argv?.[0] === "run" && call.argv?.[1] === "build";
+
+/**
+ * The guard by a phase's last app install (#386; the Windows harness's Test-AppBuild), which the stand-in setup tool's local-build refusal
+ * was until a Git-backed deploy stopped needing a build folder: if that install exited 0, exactly one `npm run build` followed it; if
+ * it failed and a stop ended the phase (`stopped`), no git push (`pushes`, this phase's count from Git's event trace) and no
+ * `ms app deploy` ran after it. A phase with no app install has nothing to hold. The skip's half (a failed install, the skip words, no
+ * build) arrives with the installer tickets.
+ */
+export function appBuildProblems({ npmCalls = [], msCalls = [], pushes = 0, stopped = false }) {
+  const at = npmCalls.findLastIndex(isAppInstall);
+  if (at < 0) return [];
+  const last = npmCalls[at];
+  if (last.exit === 0) {
+    const builds = npmCalls.slice(at + 1).filter(isBuild).length;
+    return builds === 1 ? [] : [`the app's install worked, but ${builds} npm run build followed it, not one`];
+  }
+  if (!stopped) return [];
+  const since = Date.parse(last.at);
+  const deploys = msCalls.filter((c) => msVerb(c) === "app deploy" && !(Date.parse(c.at) < since));
+  return [
+    ...(pushes ? [`the app's install failed and setup stopped, but it uploaded the copy anyway (${pushes} git push)`] : []),
+    ...(deploys.length ? ["the app's install failed and setup stopped, but 'ms app deploy' ran after it"] : []),
+  ];
+}
+
+/**
+ * lockKept (#386; the Windows harness's LockKept): the uploaded commit (the last `ms app deploy` that found its commit pushed) carries the
+ * release's package-lock.json (`release`, its text), line endings aside. Read from the app folder's Git, which holds the same commit.
+ */
+export function lockKeptProblems({ appDir, msCalls = [], release }) {
+  const uploaded = msCalls.filter((c) => msVerb(c) === "app deploy" && c.pushed && c.head).at(-1);
+  if (!uploaded) return ["lockKept: no commit was uploaded and deployed, so there is no uploaded package-lock.json to compare"];
+  // None of the run's GIT_ variables: GIT_DIR would point Git at another repository than the app folder's (#400).
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const shown = spawnSync("git", ["-C", appDir, "show", `${uploaded.head}:package-lock.json`], { encoding: "utf8", env });
+  if (shown.status !== 0) return [`the uploaded commit ${uploaded.head.slice(0, 7)} holds no package-lock.json`];
+  const lf = (text) => String(text).replace(/\r\n/g, "\n");
+  return lf(shown.stdout) === lf(release) ? [] : [`the uploaded commit's package-lock.json is not the release's (commit ${uploaded.head.slice(0, 7)})`];
+}
+
 /**
  * msCalls (#293): regexes, each matched against the arguments of the setup-tool calls the run recorded, joined by spaces (the Windows
  * harness's MsCalls). Each must match at least one call; a pattern no call matched is reported, naming it. Presence only: how many is

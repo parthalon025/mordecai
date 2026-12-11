@@ -1737,6 +1737,45 @@ function Test-MsCallCounts([object[]]$Calls, [hashtable]$Counts) {
   }
 }
 
+# The guard by a phase's last app install (#386; the Mac harness's appBuildProblems), which the stand-in setup tool's local-build refusal
+# was until a Git-backed deploy stopped needing a build folder: if that install (npm install, i or ci without --prefix) exited 0,
+# exactly one npm run build followed it; if it failed and a stop ended the phase (-Stopped), no git push (-Pushes, this phase's count
+# from Git's event trace) and no 'ms app deploy' ran after it. A phase with no app install has nothing to hold. The skip's half (a
+# failed install, the skip words, no build) arrives with the installer tickets. Returns the problems.
+function Test-AppBuild([object[]]$NpmCalls, [object[]]$MsCalls, [int]$Pushes, [switch]$Stopped) {
+  $calls = @($NpmCalls | Where-Object { $_ })
+  $at = -1
+  for ($i = 0; $i -lt $calls.Count; $i++) {
+    if ($calls[$i].argv -and $calls[$i].argv[0] -in 'install', 'i', 'ci' -and $calls[$i].argv -notcontains '--prefix') { $at = $i }
+  }
+  if ($at -lt 0) { return }
+  $last = $calls[$at]
+  if ($last.exit -eq 0) {
+    $builds = @($calls | Select-Object -Skip ($at + 1) | Where-Object { $_.argv -and $_.argv[0] -eq 'run' -and $_.argv[1] -eq 'build' }).Count
+    if ($builds -ne 1) { "the app's install worked, but $builds npm run build followed it, not one" }
+    return
+  }
+  if (-not $Stopped) { return }
+  $since = [datetimeoffset]$last.at
+  if ($Pushes) { "the app's install failed and setup stopped, but it uploaded the copy anyway ($Pushes git push)" }
+  if (@($MsCalls | Where-Object { $_ -and (Get-MsVerb $_) -eq 'app deploy' -and [datetimeoffset]$_.at -ge $since }).Count) {
+    "the app's install failed and setup stopped, but 'ms app deploy' ran after it"
+  }
+}
+
+# LockKept (#386; the Mac harness's lockKept): the uploaded commit (the last 'ms app deploy' that found its commit pushed) carries the
+# release's package-lock.json (-Release, its text), line endings aside. Read from the app folder's Git, which holds the same commit.
+# Returns the problems.
+function Test-LockKept([string]$AppDir, [object[]]$MsCalls, [string]$Release) {
+  $uploaded = @($MsCalls | Where-Object { $_ -and (Get-MsVerb $_) -eq 'app deploy' -and $_.pushed -and $_.head }) | Select-Object -Last 1
+  if (-not $uploaded) { return "LockKept: no commit was uploaded and deployed, so there is no uploaded package-lock.json to compare" }
+  $shown = & git -C $AppDir show "$($uploaded.head):package-lock.json" 2>$null
+  if ($LASTEXITCODE -ne 0) { return "the uploaded commit $($uploaded.head.Substring(0, 7)) holds no package-lock.json" }
+  # git's lines come back one an item, without their line ends: joined with LF, as the release's text is once its CRLF are LF.
+  $lf = { param($t) ($t -replace "`r`n", "`n").TrimEnd("`n") }
+  if ((& $lf (@($shown) -join "`n")) -cne (& $lf $Release)) { return "the uploaded commit's package-lock.json is not the release's (commit $($uploaded.head.Substring(0, 7)))" }
+}
+
 # The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls. Returns the
 # failures. -Route: the route the phase declares (ps or node), which decides the icons and the weekly check setting the run
 # must have left. -ToolReplaced: an update from a release whose setup folder doesn't match this one's lock (1.13.2 installed

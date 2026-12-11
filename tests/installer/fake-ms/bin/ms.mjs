@@ -13,6 +13,12 @@
 // else with the real tool's wording and a non-zero exit before it does anything (checkCall below). The installer lint asks it
 // about every call the installers make, in its check-only mode.
 //
+// Microsoft builds the uploaded commit (#386): "app init" records the repo type it was given in ms.config.json (repoType: native,
+// none or github, as the real tool writes it), and "app deploy" of a Git-backed app (native or github) prints "Build queued; waiting for
+// completion..." and needs no build folder, as cmr-cli 1.1.0 asks Microsoft to build the pushed commit; its log entry still records
+// whether a build folder was there (built). An app registered with repo type none, or with no repo type recorded, keeps the refusal
+// without a build folder ("Build output 'dist' not found. Run your build first.").
+//
 // Environment (the harness sets these):
 //   FAKE_MS_CONTRACT    the contract snapshot (required). The harness packs a copy into this package and names it; the
 //                       installer lint names the repository's.
@@ -36,7 +42,7 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link, link-no-url, link-url-fail. version-blocked is Windows' own refusal to
+//                       data-source:<connector>, data-source-late:<connector>, deploy, deploy-build, play, share, link, link-no-url, link-url-fail. version-blocked is Windows' own refusal to
 //                       start the tool (#278): "This program is blocked by group policy. ..." as plain text, no session line, exit 1. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
 //                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
@@ -57,6 +63,9 @@
 //                       only when no --environment-id is passed (with one, "app init" registers as usual): a first red print of three parts
 //                       (the message, the service's reason on an indented line, the retry sentence), a second red print, and the session line.
 //                       The kind follows the call, hyphenated; a colon marks a target only.
+//                       deploy-build (#386) plays Microsoft's build of the pushed commit failing, for a Git-backed app only: after the
+//                       "Build queued" line, a made-up build output on standard output, then (fail() below) "Build failed: <reason> (fake,
+//                       FAKE_MS_FAIL=deploy-build). Commit SHA: <the commit>." in red on the error stream, a "Session ID" line, exit 1.
 //                       init-timeout (#291) fails "app init" the same way when the Developer environment took too long ("Timed out waiting for a
 //                       Developer environment to provision. Try again."), only with no --environment-id. init-aadsts fails "app init" with a made-up
 //                       AADSTS53003 Conditional Access sentence (made-up trace and correlation ids and a timestamp), one red print and the session
@@ -168,6 +177,14 @@ function fail(message, details = "", exit = 1) {
   red(`Session ID: ${crypto.randomUUID()}`);
   finish(exit);
 }
+
+// Microsoft's build of the pushed commit failing (FAKE_MS_FAIL=deploy-build): the build output the tool shows before its failure. Made up.
+const DEPLOY_BUILD_LOG = [
+  "[build] Fake build log (FAKE_MS_FAIL=deploy-build): installing the app's parts from package-lock.json",
+  "[build] > mordecai@0.0.0 build",
+  "[build] > vite build",
+  "[build] error during build: [vite]: Rollup failed to resolve import (fake)",
+];
 
 // What "app init" prints with no environment ID when the service gives the Manager no developer environment (#284): the tool's own
 // wrapper text (the message, the reason after the status on an indented line, the retry sentence), then its top-level print. The service's
@@ -499,6 +516,13 @@ if (verb === "auth login") {
   finish(0, "Signed in as harness@contoso.example");
 }
 
+// The repo type "app init" writes into ms.config.json, as the real tool does: native (a platform-managed repository; also when --repo is
+// left out, as this stand-in always provisions one), none (the build-your-own flow) or github (--repo <repository address>).
+function repoTypeOf(repo) {
+  if (repo === "none") return "none";
+  return typeof repo === "string" && repo !== "native" ? "github" : "native";
+}
+
 if (verb === "app init") {
   extra.stdout = stdoutIs();
   // A platform-managed repository needs Git Credential Manager: the tool checks for it before it writes anything.
@@ -535,6 +559,7 @@ if (verb === "app init") {
     buildPath: "dist",
     connectionReferences: {},
     environmentId,
+    repoType: repoTypeOf(flags.repo),
     repositoryId: crypto.randomUUID(),
     version: "0.0",
   });
@@ -619,7 +644,15 @@ if (verb === "app deploy") {
   if (fails.has("deploy")) {
     fail("Deployment failed: the service returned 500 Internal Server Error (fake, FAKE_MS_FAIL=deploy).", "The app package was refused by the service (fake).");
   }
-  if (!built) fail(`Build output '${config.buildPath || "dist"}' not found. Run your build first.`);
+  // A Git-backed app (native or github): Microsoft builds the pushed commit, so no build folder is needed (cmr-cli 1.1.0). An app
+  // registered with repo type none, or with none recorded (a registration from an earlier tool), packs a local build: it needs one.
+  if (["native", "github"].includes(config.repoType)) {
+    process.stdout.write("Build queued; waiting for completion...\n");
+    if (fails.has("deploy-build")) {
+      process.stdout.write(`${DEPLOY_BUILD_LOG.join("\n")}\n`);
+      fail(`Build failed: npm run build exited with code 1 (fake, FAKE_MS_FAIL=deploy-build). Commit SHA: ${head}.`);
+    }
+  } else if (!built) fail(`Build output '${config.buildPath || "dist"}' not found. Run your build first.`);
   finish(0, `Deployed ${config.appDisplayName}.`, `Play URL: ${URL_BASE}/play/${config.appId}`);
 }
 

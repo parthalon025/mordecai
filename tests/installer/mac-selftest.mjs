@@ -57,7 +57,7 @@ import {
   MOVED_FOLDER, NODE_MODES, prepareDownloads, resolveAppFolder, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   HELD_PROXY, PROXY_ENV_NAMES, callRoute, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
-  phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
+  appBuildProblems, lockKeptProblems, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, CURL_NETWORKS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, curlArgsLogged, curlGetsThrough, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { linePhaseProblem } from "./mac-run.mjs";
@@ -68,6 +68,8 @@ import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, GIT_TRACE2_ENV_VARS
 import { parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
+import { npmAnswer } from "./fake-npm.mjs";
+import { NPM_SAMPLES, npmErrorText } from "./npm-samples.mjs";
 
 const failures = [];
 const expect = (what, ok) => {
@@ -1295,6 +1297,120 @@ expect("link-url-fail: the link call prints its usual share address on standard 
 expect("link-url-fail: one red line on the error stream says it was told to fail", linkUrlFail.stderr.trim().split("\n").length === 1 && /told to fail \(FAKE_MS_FAIL=link-url-fail\)/.test(linkUrlFail.stderr) && linkUrlFail.stderr.includes(`${String.fromCharCode(27)}[31m`));
 const linkFail = msLink("ms-link-fail", { FAKE_MS_FAIL: "link" });
 expect("FAKE_MS_FAIL=link still prints no address and exits 1", linkFail.status === 1 && linkFail.stdout === "" && /told to fail \(FAKE_MS_FAIL=link\)/.test(linkFail.stderr));
+
+// ---- Microsoft builds the uploaded commit (spec #385, ticket #386): the stand-in setup tool's deploy, run in full mode ----
+// cmr-cli 1.1.0 deploys a Git-backed app (repoType native or github) by asking Microsoft to build the pushed commit; it packs no local
+// build. Run here as the harness runs it: a Git copy with a bare origin and no build folder, the snapshot named, CI left out of the
+// environment (the stand-in refuses every call as a service-principal sign-in when CI=true).
+{
+  const releaseLock = fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8");
+  const deployCopy = (name, repoType) => {
+    const dir = fresh(name);
+    const copy = path.join(dir, "copy");
+    const origin = path.join(dir, "origin.git");
+    const state = path.join(dir, "state");
+    fs.mkdirSync(copy, { recursive: true });
+    fs.mkdirSync(state, { recursive: true });
+    // Git with none of the run's GIT_ variables: a gate run from the hook names the real repository in GIT_DIR (#400).
+    const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+    const git = (args, cwd = copy) => execFileSync("git", ["-c", "user.name=Harness", "-c", "user.email=harness@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "pipe", env: gitEnv });
+    git(["init", "-q", "--bare", origin], dir);
+    git(["init", "-q", "-b", "main"]);
+    fs.writeFileSync(path.join(copy, "package-lock.json"), releaseLock);
+    const config = { appDisplayName: "Mordecai", appId: "a", buildEntryPoint: "index.html", buildPath: "dist", connectionReferences: {}, ...(repoType ? { repoType } : {}) };
+    fs.writeFileSync(path.join(copy, "ms.config.json"), `${JSON.stringify(config, null, 2)}\n`);
+    git(["add", "-A"]);
+    git(["commit", "-q", "-m", "Set up Mordecai"]);
+    git(["remote", "add", "origin", origin]);
+    git(["push", "-q", "origin", "main"]);
+    return { dir, copy, state, log: path.join(state, "ms.jsonl"), head: git(["rev-parse", "HEAD"]).toString().trim() };
+  };
+  const msRun = (c, args, more = {}) => {
+    const env = { PATH: process.env.PATH ?? "", FAKE_MS_CONTRACT: path.join(REPO_ROOT, "scripts", "install", "cli", "contract.json"), FAKE_MS_LOG: c.log, FAKE_MS_STATE: c.state, FAKE_MS_SIGNED_IN: "1", ...more };
+    return spawnSync(process.execPath, [MS, ...args], { cwd: c.copy, env, encoding: "utf8" });
+  };
+  const RED_PRINT = `${String.fromCharCode(27)}[31m`;
+  const native = deployCopy("ms-deploy-native", "native");
+  const nativeRun = msRun(native, ["app", "deploy"]);
+  const nativeLog = readJsonLines(native.log).at(-1) ?? {};
+  expect(`a native app deploys with no build folder, as Microsoft builds the pushed commit (exit ${nativeRun.status}: ${nativeRun.stderr.trim()})`, nativeRun.status === 0 && nativeRun.stdout.includes("Build queued; waiting for completion..."));
+  expect("a native deploy still logs whether a build folder was there, and the pushed commit", nativeLog.built === false && nativeLog.pushed === true && nativeLog.head === native.head);
+  const github = deployCopy("ms-deploy-github", "github");
+  expect("a github-backed app deploys with no build folder too", msRun(github, ["app", "deploy"]).status === 0);
+  const noType = deployCopy("ms-deploy-unset", "");
+  const noneDir = fresh("ms-init-none");
+  const noneCopy = { dir: noneDir, copy: path.join(noneDir, "copy"), state: path.join(noneDir, "state"), log: path.join(noneDir, "state", "ms.jsonl") };
+  fs.mkdirSync(noneCopy.copy, { recursive: true });
+  const noneInit = msRun(noneCopy, ["app", "init", "--display-name", "Mordecai", "--repo", "none"], { FAKE_MS_REMOTES: path.join(noneDir, "remotes") });
+  const noneConfig = fs.existsSync(path.join(noneCopy.copy, "ms.config.json")) ? JSON.parse(fs.readFileSync(path.join(noneCopy.copy, "ms.config.json"), "utf8")) : {};
+  expect(`app init records the repo type it was given (repoType ${noneConfig.repoType}, exit ${noneInit.status})`, noneInit.status === 0 && noneConfig.repoType === "none");
+  const noneDeploy = msRun(noneCopy, ["app", "deploy"]);
+  expect("an app registered with repo type none still needs a build folder", noneDeploy.status === 1 && noneDeploy.stderr.includes("Build output 'dist' not found. Run your build first."));
+  expect("an app whose registration names no repo type keeps the refusal too", msRun(noType, ["app", "deploy"]).stderr.includes("Build output 'dist' not found. Run your build first."));
+  const failedBuild = deployCopy("ms-deploy-build", "native");
+  const failedRun = msRun(failedBuild, ["app", "deploy"], { FAKE_MS_FAIL: "deploy-build", FORCE_COLOR: "1" });
+  const failedPrints = failedRun.stderr.trim().split("\n");
+  expect("deploy-build: Microsoft's build output on standard output after the queued line", failedRun.stdout.includes("Build queued; waiting for completion...") && /fake build log/i.test(failedRun.stdout));
+  expect(
+    `deploy-build: exit 1, the Build failed line in red with the commit, then a Session ID line (${JSON.stringify(failedRun.stderr)})`,
+    failedRun.status === 1 &&
+      failedPrints.length === 2 &&
+      failedPrints[0].startsWith(RED_PRINT) &&
+      failedPrints[0].includes(`Build failed: `) &&
+      failedPrints[0].includes(`(fake, FAKE_MS_FAIL=deploy-build). Commit SHA: ${failedBuild.head}.`) &&
+      /Session ID: /.test(failedPrints[1]),
+  );
+
+  // ---- The stand-in npm's lock modes (#386): install-lock and rewrite-lock; plain install and build answer as they always did ----
+  const npmDir = (name) => {
+    const dir = fresh(name);
+    fs.writeFileSync(path.join(dir, "package-lock.json"), releaseLock);
+    fs.writeFileSync(path.join(dir, "package.json"), '{ "name": "x", "dependencies": {} }\n');
+    return dir;
+  };
+  const resolvedIn = (dir) => (fs.readFileSync(path.join(dir, "package-lock.json"), "utf8").match(/"resolved"/g) ?? []).length;
+  const appInstall = ["install", "--no-fund", "--no-audit"];
+  const lockFailed = npmDir("npm-install-lock");
+  const lockFailedAnswer = npmAnswer(appInstall, { cwd: lockFailed, fails: new Set(["install-lock"]) });
+  expect("install-lock: the lock is left with no resolved field", resolvedIn(lockFailed) === 0 && JSON.parse(fs.readFileSync(path.join(lockFailed, "package-lock.json"), "utf8")).lockfileVersion === 3);
+  expect("install-lock: exit 1 with the reset's npm lines", lockFailedAnswer?.exit === 1 && lockFailedAnswer.stderr === npmErrorText(NPM_SAMPLES.ECONNRESET));
+  const lockRewritten = npmDir("npm-rewrite-lock");
+  const rewriteAnswer = npmAnswer(appInstall, { cwd: lockRewritten, fails: new Set(["rewrite-lock"]) });
+  expect("rewrite-lock: the same lock, then exit 0", rewriteAnswer?.exit === 0 && resolvedIn(lockRewritten) === 0 && fs.readFileSync(path.join(lockRewritten, "package-lock.json"), "utf8") === fs.readFileSync(path.join(lockFailed, "package-lock.json"), "utf8"));
+  const plainNpm = npmDir("npm-plain-install");
+  expect(
+    "a plain install answers as it always did and leaves the lock alone",
+    JSON.stringify(npmAnswer(appInstall, { cwd: plainNpm })) === JSON.stringify({ exit: 0, stdout: "added 0 packages (fake npm install)\n", stderr: "", faked: true }) && resolvedIn(plainNpm) === resolvedIn(REPO_ROOT),
+  );
+  expect(
+    "install fails with the reset as it always did, and leaves the lock alone",
+    JSON.stringify(npmAnswer(appInstall, { cwd: plainNpm, fails: new Set(["install"]) })) === JSON.stringify({ exit: 1, stdout: "", stderr: npmErrorText(NPM_SAMPLES.ECONNRESET), faked: true, sample: NPM_SAMPLES.ECONNRESET }) && resolvedIn(plainNpm) === resolvedIn(REPO_ROOT),
+  );
+  expect("a plain build answers as it always did", JSON.stringify(npmAnswer(["run", "build"], { cwd: plainNpm })) === JSON.stringify({ exit: 0, stdout: "vite: built in 0.01s (fake npm run build)\n", stderr: "", faked: true }));
+  expect("build fails as it always did", JSON.stringify(npmAnswer(["run", "build"], { cwd: plainNpm, fails: new Set(["build"]) })) === JSON.stringify({ exit: 1, stdout: "", stderr: "error during build:\n[vite]: Rollup failed to resolve import (fake, FAKE_NPM_FAIL=build)\n", faked: true }));
+  expect("the lock words leave the setup tool's install alone", npmAnswer(["ci", "--prefix", fresh("npm-lock-tool"), "--no-fund"], { cwd: plainNpm, fails: new Set(["install-lock", "rewrite-lock"]) }) === null);
+
+  // ---- The guard by each phase's last app install (#386), and lockKept ----
+  const npmCall = (argv, exit, at) => ({ argv, exit, at: `2026-12-11T10:00:${String(at).padStart(2, "0")}.000Z` });
+  const deployCall = (exit, at) => ({ argv: ["app", "deploy"], exit, at: `2026-12-11T10:00:${String(at).padStart(2, "0")}.000Z` });
+  const tool = npmCall(["ci", "--prefix", "/sb/setup", "--no-fund"], 0, 1);
+  const installOk = npmCall(appInstall, 0, 2);
+  const installFailed = npmCall(appInstall, 1, 2);
+  const build = (at) => npmCall(["run", "build"], 0, at);
+  expect("guard: a good install, then one build, passes", appBuildProblems({ npmCalls: [tool, installOk, build(3)], msCalls: [deployCall(0, 9)], pushes: 1, stopped: false }).length === 0);
+  expect("guard: a good install with no build after it is red", /no npm run build followed|0 npm run build/.test(appBuildProblems({ npmCalls: [tool, installOk], msCalls: [deployCall(0, 9)], pushes: 1, stopped: false }).join()));
+  expect("guard: a good install with two builds after it is red", /2 npm run build/.test(appBuildProblems({ npmCalls: [tool, installOk, build(3), build(4)], msCalls: [], pushes: 0, stopped: false }).join()));
+  expect("guard: the one extra run that passed is the last install", appBuildProblems({ npmCalls: [installFailed, npmCall(appInstall, 0, 3), build(4)], msCalls: [], pushes: 0, stopped: true }).length === 0);
+  expect("guard: a failed install that ended in a stop with no push or deploy passes", appBuildProblems({ npmCalls: [tool, installFailed], msCalls: [], pushes: 0, stopped: true }).length === 0);
+  expect("guard: a failed install that ended in a stop, then a push, is red", /upload/.test(appBuildProblems({ npmCalls: [installFailed], msCalls: [], pushes: 1, stopped: true }).join()));
+  expect("guard: a failed install that ended in a stop, then a deploy, is red", /app deploy/.test(appBuildProblems({ npmCalls: [installFailed], msCalls: [deployCall(1, 5)], pushes: 0, stopped: true }).join()));
+  expect("guard: a phase with no app install has nothing to hold", appBuildProblems({ npmCalls: [tool], msCalls: [], pushes: 0, stopped: true }).length === 0);
+  const deployed = readJsonLines(native.log);
+  expect("lockKept: the uploaded commit's lock is the release's", lockKeptProblems({ appDir: native.copy, msCalls: deployed, release: releaseLock }).length === 0);
+  expect("lockKept: a lock that differs from the release's is red", /package-lock\.json/.test(lockKeptProblems({ appDir: native.copy, msCalls: deployed, release: `${releaseLock} ` }).join()));
+  expect("lockKept: no uploaded commit is red", /no commit/.test(lockKeptProblems({ appDir: native.copy, msCalls: [], release: releaseLock }).join()));
+  expect("lockKept is a phase key the runner knows", PHASE_KEYS.includes("lockKept"));
+}
 
 // ---- A run that waits for ever ends red, naming what it waited on ----
 
