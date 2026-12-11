@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   actionsAgain,
   actionsAgainFailed,
+  actionsCheck,
   actionsConnectors,
   activeAccount,
   errorLine,
@@ -489,6 +490,16 @@ if (isUpdate && held.length > 0) {
   }
 }
 
+// Does the connector code still hold every action Mordecai calls? A data policy can leave single actions out of it while the tool exits 0
+// (setup-check.mjs actionsCheck says the words; this shell holds none of them). They show here and again in the closing message. Exit 2
+// is one line for this window only; a missing action never stops setup.
+const actionsSaid = [];
+const actionsStatus = actionsCheck(appDir, (line) => {
+  console.log(line);
+  actionsSaid.push(line);
+});
+if (actionsStatus !== 1) actionsSaid.length = 0;
+
 // ---- 6. Build and publish ----
 
 step("Building the app (a few minutes)");
@@ -697,6 +708,7 @@ if (gestaltOff) {
 } else if (wantGestalt && !agentNamed) {
   console.log(`\nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in ${appDir}, then update Mordecai.`);
 }
+if (actionsSaid.length > 0) console.log(`\n${actionsSaid.join("\n")}`);
 console.log(
   "\nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
     "\nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon.",

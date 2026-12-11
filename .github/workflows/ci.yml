@@ -517,7 +517,7 @@ jobs:
               status=1
             fi
           }
-          run_one connector-action-skipped 1
+          run_one connector-action-skipped 0
           run_one connector-action-unused-skipped 0
           run_one connector-action-allowed-again 0
           run_one connector-action-still-blocked 0

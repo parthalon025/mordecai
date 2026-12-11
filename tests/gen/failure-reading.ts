@@ -6,8 +6,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { agentErrorMessage, GestaltNotSetUpError, AgentUnreachableError } from "@/lib/agent";
-import { connectorErrorMessage, connectorForbiddenMessage, routeFailure } from "@/lib/connector-error";
+import { connectorErrorMessage, connectorForbiddenMessage, isConnectorPolicyBlock, routeFailure } from "@/lib/connector-error";
 import { formDetails, readResponse } from "@/lib/boss-forms";
+import { addShared, checkList, checkWorkbook, deleteListItems, excelRows, firstTable, listItemsSince, readShared } from "@/lib/boss-sources";
+import type { TotalsRow } from "@/lib/boss-types";
 import { connectors } from "./lib/connectors";
 import { bySkin, leakedWord } from "./lib/skin";
 
@@ -130,14 +132,14 @@ const quiet = () => { const e = console.error, w = console.warn; console.error =
 const FORM = "f".repeat(24);
 /** What a call to the Forms connector gives back when it fails: the generated client's result with the thrown error in it. */
 const failing = (error: unknown) => ({ success: false, error });
-async function thrown(run: () => Promise<unknown>): Promise<{ message: string; kind: string } | null> {
+async function thrown(run: () => Promise<unknown>): Promise<{ message: string; kind: string; name: string; connection?: string } | null> {
   const restore = quiet();
   try {
     await run();
     return null;
   } catch (e) {
-    const err = e as { message: string; kind?: string };
-    return { message: err.message, kind: String(err.kind) };
+    const err = e as { message: string; kind?: string; name: string; connection?: string };
+    return { message: err.message, kind: String(err.kind), name: err.name, connection: err.connection };
   } finally {
     restore();
   }
@@ -237,6 +239,100 @@ async function thrown(run: () => Promise<unknown>): Promise<{ message: string; k
   eq(connectorErrorMessage({ message: "x", cause: graph(404) }, "OneDrive for Business"), byClass.get("missing")!, "a Graph error's class is read from a cause too");
   // A policy block keeps its own sentence, ahead of any class.
   ok(/blocked by your organization's data policy/.test(connectorErrorMessage(graph(442), "SharePoint")), "a 442 is still a policy block");
+}
+
+/* ---------- A method the data policy left out of the connector code (#337, spec #317) ---------- */
+
+{
+  const BLOCK = (action: string, connector: string, feature: string) => `Your organization's data policy blocks ${action} on ${connector}, so ${feature} won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
+  const ANACTION = (c: string) => `Your organization's data policy blocks an action on ${c}, so this won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
+  const SEND = BLOCK("Send an email (V2)", "Office 365 Outlook", "sending email");
+  const GENERIC = (c: string) => `Couldn't load data from ${c}. Try again.`;
+  const BLOCKED_442 = (c: string) => `${c} is blocked by your organization's data policy for this environment. Ask an administrator to allow the ${c} connector, then reload the app.`;
+  const V8 = new TypeError("e.SendEmailV2 is not a function");
+  const SAFARI = new TypeError("e.SendEmailV2 is not a function. (In 'e.SendEmailV2(...)', 'e.SendEmailV2' is undefined)");
+
+  eq(connectorErrorMessage(V8, "Outlook"), SEND, "a left-out method (V8, Firefox) names the action, the connector and the feature");
+  eq(connectorErrorMessage(SAFARI, "Outlook"), SEND, "the same in Safari's words");
+  eq(connectorErrorMessage(new TypeError("t.default.SendEmailV2 is not a function"), "Outlook"), SEND, "whatever the minified owner is called");
+  eq(connectorErrorMessage(new Error("Couldn't send", { cause: V8 }), "Outlook"), SEND, "also when it is the cause of another error");
+  eq(connectorErrorMessage({ message: "wrapped", cause: { cause: SAFARI } }, "Outlook"), SEND, "two causes down, in a plain object");
+  eq(connectorErrorMessage(V8, "Something else"), SEND, "a method only one connector has needs no matching name");
+  ok(isConnectorPolicyBlock(V8) && isConnectorPolicyBlock(SAFARI) && isConnectorPolicyBlock(new Error("x", { cause: V8 })), "it is a policy block, so the retry button is hidden");
+  ok(!isConnectorPolicyBlock(new TypeError("x is not a function")), "a TypeError naming no method is no block");
+  eq(connectorErrorMessage(new TypeError("x is not a function"), "Outlook"), GENERIC("Outlook"), "and reads as before");
+  eq(connectorErrorMessage(new TypeError("e.NoSuchThing is not a function"), "Outlook"), GENERIC("Outlook"), "a method that is not listed reads as before");
+  eq(connectorErrorMessage(new Error("e.SendEmailV2 is not a function"), "Outlook"), GENERIC("Outlook"), "only a TypeError counts");
+  eq(connectorErrorMessage(new TypeError("Cannot read properties of undefined (reading 'SendEmailV2')"), "Outlook"), GENERIC("Outlook"), "reading a property of nothing is no left-out method");
+  eq(connectorErrorMessage({ status: 442 }, "SharePoint"), BLOCKED_442("SharePoint"), "the status 442 block reads as before");
+  eq(connectorErrorMessage({ message: "Blocked by Data Loss Prevention (DLP) or advanced connector policies" }, "Outlook"), BLOCKED_442("Outlook"), "the marker text reads as before");
+
+  // The same words in every Skin, no retry advice, no word of another Skin (the icon's name is the one name every Skin shows).
+  const shown = SEND.replace("the Update Mordecai icon", "the Update icon");
+  ok(!/\bteams?\b/i.test(SEND) && !leakedWord(shown), `the sentence shows no word of another Skin: ${leakedWord(shown)}`);
+  ok(!/try again|retry|reload/i.test(SEND), "it gives no retry advice");
+
+  // A method two connectors share is settled by the caller's connector name.
+  const UPDATE = new TypeError("e.UpdateFile is not a function");
+  const ONEDRIVE = BLOCK("Update file", "OneDrive for Business", "saving changes to your files in OneDrive");
+  eq(connectorErrorMessage(UPDATE, "OneDrive for Business"), ONEDRIVE, "a shared method: the full display name");
+  eq(connectorErrorMessage(UPDATE, "OneDrive"), ONEDRIVE, "a shared method: OneDrive is a word of OneDrive for Business");
+  eq(connectorErrorMessage(UPDATE, "onedrive"), ONEDRIVE, "a shared method: case is ignored");
+  eq(connectorErrorMessage(UPDATE, "SharePoint"), BLOCK("Update file", "SharePoint", "saving your company file in SharePoint"), "a shared method: SharePoint");
+  eq(connectorErrorMessage(UPDATE, "Outlook"), ANACTION("Outlook"), "a shared method with no matching connector names an action on the caller's connector");
+  eq(connectorErrorMessage(UPDATE, "Drive"), ANACTION("Drive"), "a part of a word does not match");
+  ok(isConnectorPolicyBlock(UPDATE), "a shared method is a block whatever the connector");
+  const ITEMS = new TypeError("e.GetItems is not a function");
+  eq(connectorErrorMessage(ITEMS, "SharePoint"), BLOCK("Get items", "SharePoint", "reading votes and shared totals in SharePoint"), "Get items on SharePoint");
+  const EXCEL_ITEMS = BLOCK("List rows present in a table", "Excel Online (Business)", "reading votes from an Excel workbook");
+  eq(connectorErrorMessage(ITEMS, "Excel"), EXCEL_ITEMS, "a shared method: Excel is a word of Excel Online (Business)");
+  eq(connectorErrorMessage(ITEMS, "Excel Online (Business)"), EXCEL_ITEMS, "Get items on Excel Online (Business)");
+  eq(connectorErrorMessage(new TypeError("e.ExecuteCopilotAsyncV2 is not a function"), "Copilot Studio"), BLOCK("Execute Agent and wait", "Microsoft Copilot Studio", "Ask Gestalt"), "an action of the agent's connector");
+}
+
+/* ---------- The vote Modules say it too (#337) ---------- */
+
+{
+  const BLOCK = (action: string, connector: string, feature: string) => `Your organization's data policy blocks ${action} on ${connector}, so ${feature} won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
+  const missing = (op: string) => () => { throw new TypeError(`e.${op} is not a function`); };
+  const FORMS = "MicrosoftFormsService", EXCEL = "ExcelOnline_Business_Service", SP = "SharePointService";
+  const BOOK = { drive: "b!" + "d".repeat(24), file: "file-1", table: "Table1" };
+  const SITE = "https://example.sharepoint.com/sites/night-shift";
+  const TOTALS: TotalsRow = {
+    key: "tk-1", roomKey: "escalation-1", title: "Escalation: the night shift", category: "customer-escalation", role: "customer-success", date: "2026-03-02", voters: 4, move: "action",
+    points: { Empathy: 3 }, split: { "Strategic Thinking": 0, Executing: 0, "Relationship Building": 3, Influencing: 0 }, agreement: null, shift: null, contested: false, referenceType: "none",
+  };
+  const FORMS_READ = BLOCK("Get form details", "Microsoft Forms", "reading votes from Microsoft Forms");
+  const EXCEL_ROWS = BLOCK("List rows present in a table", "Excel Online (Business)", "reading votes from an Excel workbook");
+  const SP_ITEMS = BLOCK("Get items", "SharePoint", "reading votes and shared totals in SharePoint");
+  const cases: [connector: string, op: string, run: () => Promise<unknown>, want: string, own: string][] = [
+    [FORMS, "GetFormDetailsById", () => formDetails(FORM), FORMS_READ, "FormsError"],
+    [FORMS, "GetFormResponseById", () => readResponse(FORM, 3), BLOCK("Get response details", "Microsoft Forms", "reading votes from Microsoft Forms"), "FormsError"],
+    [EXCEL, "GetTables", () => firstTable(BOOK.drive, BOOK.file), BLOCK("Get tables", "Excel Online (Business)", "reading votes from an Excel workbook"), "Excel Online (Business)"],
+    [EXCEL, "GetItems", () => checkWorkbook(BOOK), EXCEL_ROWS, "Excel Online (Business)"],
+    [EXCEL, "GetItems", () => excelRows(BOOK, 0), EXCEL_ROWS, "Excel Online (Business)"],
+    [SP, "GetItems", () => checkList(SITE, "Loadouts"), SP_ITEMS, "SharePoint"],
+    [SP, "GetItems", () => listItemsSince(SITE, "Loadouts", "2026-10-01"), SP_ITEMS, "SharePoint"],
+    [SP, "GetItems", () => readShared(SITE, "Shared totals"), SP_ITEMS, "SharePoint"],
+    [SP, "DeleteItem", () => deleteListItems(SITE, "Loadouts", ["4"]), BLOCK("Delete item", "SharePoint", "clearing votes from a SharePoint list"), "SharePoint"],
+    [SP, "PostItem", () => addShared(SITE, "Shared totals", [TOTALS], "Night Shift"), BLOCK("Create item", "SharePoint", "sharing totals in a SharePoint list"), "SharePoint"],
+  ];
+  for (const [connector, op, run, want, own] of cases) {
+    connectors.reset();
+    connectors.answer(connector, op, missing(op));
+    const got = await thrown(run);
+    eq(got?.message ?? "(nothing thrown)", want, `${connector}.${op} left out: the Module's own error says so`);
+    ok(got !== null && got.name !== "TypeError" && (own === "FormsError" ? got.kind === "other" : got.connection === own), `${connector}.${op} left out: thrown as the Module's own error for ${own} (${JSON.stringify(got)})`);
+    // Another TypeError of the same call passes through unchanged.
+    connectors.answer(connector, op, () => { throw new TypeError("Failed to fetch"); });
+    const other = await thrown(run);
+    ok(other?.message === "Failed to fetch" && other.name === "TypeError", `${connector}.${op}: another TypeError passes through unchanged (${JSON.stringify(other)})`);
+  }
+  // A 404 result through the same functions reads as before.
+  connectors.reset();
+  eq((await thrown(() => formDetails(FORM)))?.message ?? "", "Microsoft Forms couldn't find that form. Check the link, and that you own the form.", "a 404 through formDetails reads as before");
+  eq((await thrown(() => firstTable(BOOK.drive, BOOK.file)))?.message ?? "", "Excel couldn't open the workbook. Check that you can edit it, then reconnect Excel Online (Business).", "a 404 through firstTable reads as before");
+  eq((await thrown(() => checkList(SITE, "Loadouts")))?.message ?? "", "SharePoint couldn't open that list. Check the site link and the list name, and that you own the list.", "a 404 through checkList reads as before");
 }
 
 /* ---------- The glossary names the Microsoft 365 route ---------- */

@@ -802,6 +802,18 @@ if ($Update -and $held.Count -gt 0) {
   }
 }
 
+# Does the connector code still hold every action Mordecai calls? A data policy can leave single actions out of it while the tool exits 0
+# (setup-check.mjs actions says the words; this shell holds none of them). They show here in yellow and again in the closing message. Exit 1
+# with nothing printed (a crash of Node.js) has nothing to say; exit 2 is one line for this window only; a missing action never stops setup.
+$ActionsSaid = ''
+$said = @(& node $SetupCheck actions $AppDir)
+$actionsExit = $LASTEXITCODE
+$saidLines = @(foreach ($line in $said) { if ("$line".Trim()) { "$line".Trim() } })
+if ($saidLines.Count -gt 0 -and ($actionsExit -eq 1 -or $actionsExit -eq 2)) {
+  foreach ($line in $saidLines) { Write-Host $line -ForegroundColor Yellow }
+  if ($actionsExit -eq 1) { $ActionsSaid = $saidLines -join "`r`n" }
+}
+
 # ---- 6. Build and publish ----
 
 Write-Step 'Building the app (a few minutes)'
@@ -1103,6 +1115,7 @@ if ($GestaltOff) {
 } elseif ($WantGestalt -and -not $GestaltNamed) {
   $done += "`r`n`r`nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $AppDir, then update Mordecai."
 }
+if ($ActionsSaid) { $done += "`r`n`r`n$ActionsSaid" }
 if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
 # Where Update Mordecai is comes from what was made. Without the Module, only words that are true without it.
 $closing = Read-UpdatesWords 'closing'
