@@ -5,8 +5,8 @@
 
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; check $LASTEXITCODE instead
 
-$AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-Set-Location $AppDir
+$AppDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+Set-Location -LiteralPath $AppDir
 
 $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }
 # Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
