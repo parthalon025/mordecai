@@ -239,7 +239,8 @@ if exist node-download-error.txt type node-download-error.txt
 if "%NODE_RETRY_CODE%"=="0" del /f /q node-download-error.txt >nul 2>&1
 if "%NODE_RETRY_CODE%"=="0" goto node_downloaded
 rem The certificate stop: the retry ended with 60; or with 35 and curl's line names a certificate; or curl is older than 7.70
-rem and refused the option (2) after a first try that ended with 60. Anything else is the download stop above.
+rem and refused the option (2) after a first try that ended with 60. Anything else is the download stop above. The installer
+rem lint holds these codes and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs).
 set "NODE_CERTIFICATE_STOP="
 if "%NODE_RETRY_CODE%"=="60" set "NODE_CERTIFICATE_STOP=1"
 if "%NODE_RETRY_CODE%"=="2" if "%NODE_CERTIFICATE_RETRY%"=="60" set "NODE_CERTIFICATE_STOP=1"
