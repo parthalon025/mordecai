@@ -15,6 +15,7 @@ import {
   actionsCheck,
   actionsConnectors,
   activeAccount,
+  blockedToolStop,
   errorLine,
   gcmSaid,
   gestaltNamed,
@@ -25,6 +26,7 @@ import {
   prepareSdk,
   prepareTool,
   retryEnv,
+  setupFolderShown,
   signedOut,
   toolCause,
   toolStop,
@@ -104,7 +106,8 @@ function run(program, args, mode = "show") {
  * the call failed, said is the line a stop adds after "Microsoft said:" (errorLine in setup-check.mjs), or "" when the tool
  * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
  * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
- * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop reads it).
+ * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop reads it); blocked is the stop for a tool Windows
+ * refused to start (blockedToolStop), or "".
  * A call (not ms.read) that failed on a certificate Node.js doesn't trust (toolCause of said) gets one more try, as npmCall's does:
  * retryEnv says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line
  * too before a repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any
@@ -148,7 +151,16 @@ function msRun(read, args) {
     fs.rmSync(errorsFile, { force: true });
   }
   const ok = result.status === 0;
-  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors };
+  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors, blocked: ok ? "" : blockedStop(errors) };
+}
+// The stop for a setup tool Windows refused to start (blockedToolStop), from what a failed call printed on its error stream: "" when it
+// wasn't that refusal, and when the check throws (the stop keeps its own words then).
+function blockedStop(errors) {
+  try {
+    return blockedToolStop(errors, setupFolderShown(env));
+  } catch {
+    return "";
+  }
 }
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
@@ -319,7 +331,11 @@ if (toolReady === "install") {
   if (stop) stopSetup(stop);
 }
 const toolStarts = ms("--version");
-if (!toolStarts.ok) stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said), { said: toolStarts.said });
+// Windows refusing to start the tool (an AppLocker rule on the setup folder) is Windows' words, for the IT admin: blockedToolStop's stop, no "Microsoft said:".
+if (!toolStarts.ok) {
+  if (toolStarts.blocked) stopSetup(toolStarts.blocked);
+  stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said), { said: toolStarts.said });
+}
 // An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 // a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
 if ((env.MORDECAI_GESTALT ?? "").trim()) {

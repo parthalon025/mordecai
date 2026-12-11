@@ -1220,6 +1220,20 @@ Add-GcmScenario $Gcm 'gcm-said-start' 'The default computer, where the tool stil
   (New-GcmStopPhase $GcmStopWontStart @{ Env = @{ FAKE_MS_FAIL = 'init-gcm-start' } } @(Get-WordsPattern 'Microsoft said: Git Credential Manager was found but could not be started.')))
 foreach ($k in $Gcm.Keys) { $Scenarios[$k] = $Gcm[$k] }
 
+# ---- Windows blocks Microsoft's setup tool (#278) ----
+# AppLocker refuses to start the tool: Windows' own "This program is blocked by group policy" as plain text on the error stream, exit 1
+# (FAKE_MS_FAIL=version-blocked). Both routes stop with the same words (setup-check.mjs blockedToolStop): Windows blocked it, the rules
+# don't allow programs from the setup folder, this is for the IT admin and which paragraph of the guide to give them, then "Windows said:"
+# and the refusal line, never "Microsoft said:". Each shell's own closing sentence stays as it was. The setup folder the stop shows is the
+# sandbox's (MORDECAI_SETUP_DIR is set, so it is shown as set). The words as the spec has them (Get-WordsPattern, above).
+$BlockedStop = (Get-WordsPattern "Microsoft's setup tool didn't start: Windows blocked it. Your organization's rules don't let programs run from the setup folder (") + '[^)]+' + (Get-WordsPattern "). This is for your IT admin: ask them to allow the places listed in INSTALL.md under ""For your IT admin: where AppLocker blocks scripts and programs"".")
+$BlockedSaid = Get-WordsPattern 'Windows said: This program is blocked by group policy. For more information, contact your system administrator.'
+$NothingAfterTheStartCheck = @('auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
+$Blocked = @{}
+Add-RouteScenario $Blocked 'fault-tool-blocked' 'fresh-ps where Windows refuses to start the setup tool (FAKE_MS_FAIL=version-blocked, "This program is blocked by group policy"): setup stops saying Windows blocked it, that it is for the IT admin and which paragraph of the guide to give them, quotes Windows as "Windows said:", never "Microsoft said:", and registers, builds and publishes nothing.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'version-blocked' }; ExpectStop = $BlockedStop; LastSaw = @($BlockedSaid) + $PicksUpWhereItStopped; LastNotSaw = @('Microsoft said:') + $NoSessionId; NoMsCalls = $NothingAfterTheStartCheck })
+foreach ($k in $Blocked.Keys) { $Scenarios[$k] = $Blocked[$k] }
+
 # ---- A network that checks secure connections (#339) ----
 # The stand-in npm fails every install with npm 11's certificate failure (FAKE_NPM_FAIL=cert) until Node.js trusts the computer's
 # certificates (the trust option in NODE_OPTIONS), or even then (cert-always). Setup tries once more with that option, keeps it
