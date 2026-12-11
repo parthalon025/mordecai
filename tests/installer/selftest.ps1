@@ -505,6 +505,25 @@ foreach ($leak in @("fatal: Authentication failed for 'http://127.0.0.1:61234/a.
   Expect "a stop showing '$leak' is red" (@(Test-NoPrivateText "$cleanStop $leak" $privateSandbox).Count -eq 1)
 }
 
+# ShareLater: the setup folder's 'share-later' setting must read as the scenario says, read as setup reads it (first line, trimmed, any case).
+$shareScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-sharelater-$PID"
+New-Item -ItemType Directory -Force -Path $shareScratch | Out-Null
+try {
+  $shareBox = [pscustomobject]@{ Setup = $shareScratch }
+  $shareFile = Join-Path $shareScratch 'share-later'
+  Expect 'no share-later file is absent, as a scenario saying absent wants' (@(Test-ShareLater $shareBox 'absent').Count -eq 0)
+  Expect 'no share-later file is red when the scenario says yes' (@(Test-ShareLater $shareBox 'yes').Count -eq 1)
+  foreach ($text in @("yes`r`n", "yes`n", ' YES ', "Yes`r`nand a second line")) {
+    [IO.File]::WriteAllText($shareFile, $text)
+    Expect "share-later written as '$($text -replace '\r', '\r' -replace '\n', '\n')' reads yes" (@(Test-ShareLater $shareBox 'yes').Count -eq 0)
+    Expect "share-later written as '$($text -replace '\r', '\r' -replace '\n', '\n')' is red when the scenario says absent" (@(Test-ShareLater $shareBox 'absent').Count -eq 1)
+  }
+  foreach ($text in @('no', "`r`nyes", 'yes please')) {
+    [IO.File]::WriteAllText($shareFile, $text)
+    Expect "share-later written as '$($text -replace '\r', '\r' -replace '\n', '\n')' is not yes: red when the scenario says yes" (@(Test-ShareLater $shareBox 'yes').Count -eq 1)
+  }
+} finally { Remove-Item -LiteralPath $shareScratch -Recurse -Force -ErrorAction SilentlyContinue }
+
 # ---- Where the app folder goes (Folder), and the checks beside it: the network form, the Windows folder, npm ----
 
 $folderScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-folder-$PID"
@@ -805,6 +824,40 @@ try {
     Expect "the reader reads the injection sample $name as none, and runs nothing (got: $text)" ($text -ceq 'none' -and $text -notmatch 'CANARY')
   }
 } finally { Remove-Item -LiteralPath $samplesDir -Recurse -Force -ErrorAction SilentlyContinue }
+
+# The getter's own proxy reader (Get-Mordecai.cmd :proxy_reader, #380), which runs before Node.js exists, on every Windows sample: it
+# answers what the setup Module's reader answers (kind and address; the samples hold the Module's answer, and the gate holds the Module
+# to them), sets PROXY_KIND and PROXY_ADDRESS and leaves no other variable, and prints nothing on either stream: no CANARY, no fragment.
+$getterText = [IO.File]::ReadAllText((Join-Path $repo 'Get-Mordecai.cmd'))
+$readerAt = $getterText.IndexOf("`r`n:proxy_reader`r`n")
+$readerEnd = $getterText.IndexOf("rem ---- The proxy reader ends ----")
+Expect 'Get-Mordecai.cmd has its proxy reader (:proxy_reader ... "The proxy reader ends")' ($readerAt -ge 0 -and $readerEnd -gt $readerAt)
+if ($readerAt -ge 0 -and $readerEnd -gt $readerAt) {
+  $readerDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-reader-$PID"
+  New-Item -ItemType Directory -Force -Path $readerDir | Out-Null
+  try {
+    & node (Join-Path $PSScriptRoot 'proxy-samples.mjs') write $readerDir | Out-Null
+    $driver = Join-Path $readerDir 'reader.cmd'
+    $driverText = "@echo off`r`nsetlocal`r`nset `"MORDECAI_PROXY_SETTINGS=%~1`"`r`nset >`"%~2.before`"`r`ncall :proxy_reader`r`nset >`"%~2.after`"`r`necho ANSWER %PROXY_KIND% %PROXY_ADDRESS%`r`nexit /b`r`n" + $getterText.Substring($readerAt + 2, $readerEnd - $readerAt - 2)
+    [IO.File]::WriteAllText($driver, $driverText, [Text.Encoding]::ASCII)
+    $samples = & node --input-type=module -e "import { WINDOWS_PROXY_SAMPLES } from 'file:///$(($PSScriptRoot -replace '\\', '/'))/proxy-samples.mjs'; console.log(JSON.stringify(Object.entries(WINDOWS_PROXY_SAMPLES).map(([name, s]) => ({ name, kind: s.want.kind, address: s.want.address }))));" | ConvertFrom-Json
+    Expect "the samples are there for the getter's reader (got $(@($samples).Count))" (@($samples).Count -ge 20)
+    foreach ($s in $samples) {
+      $file = Join-Path $readerDir "$($s.name).txt"
+      $state = Join-Path $readerDir $s.name
+      $errFile = "$state.err"
+      $out = @(& cmd.exe /d /c "`"$driver`" `"$file`" `"$state`" 2>`"$errFile`"")
+      $err = if (Test-Path -LiteralPath $errFile) { [IO.File]::ReadAllText($errFile) } else { '' }
+      $want = if ($s.kind -eq 'proxy') { "ANSWER proxy $($s.address -replace '^http://', '')" } else { "ANSWER $($s.kind) " }
+      $got = ($out -join "`n")
+      Expect "the getter's reader answers the sample $($s.name) as the Module does ('$want'; got '$got')" ($got.ToLowerInvariant() -ceq $want.ToLowerInvariant())
+      Expect "the getter's reader prints nothing else on the sample $($s.name) (error stream: '$err')" ($err -eq '' -and $got -notmatch 'CANARY')
+      $before = @(Get-Content -LiteralPath "$state.before" | Where-Object { $_ -notmatch '^(PROXY_KIND|PROXY_ADDRESS)=' })
+      $after = @(Get-Content -LiteralPath "$state.after" | Where-Object { $_ -notmatch '^(PROXY_KIND|PROXY_ADDRESS)=' })
+      Expect "the getter's reader leaves no variable but PROXY_KIND and PROXY_ADDRESS on the sample $($s.name)" ((Compare-Object $before $after | Measure-Object).Count -eq 0)
+    }
+  } finally { Remove-Item -LiteralPath $readerDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'

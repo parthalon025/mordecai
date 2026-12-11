@@ -54,7 +54,7 @@ if defined MORDECAI_SHORTCUT_DIR set "PROGRAMS=%MORDECAI_SHORTCUT_DIR%\Programs"
 set ICON_NAMES="Update Mordecai.lnk" "Update Mordecai.cmd" "Uninstall Mordecai.lnk" "Uninstall Mordecai.cmd"
 
 rem What the installers put in the setup folder. Only these are removed from it.
-set SETUP_FILES="app-dir" "installed-version" "repo" "branch" "gestalt" "check-updates" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "package.json" "package-lock.json" "ms-error.txt" "npm-error.txt" "git-error.txt" "node-version" "node-download.zip"
+set SETUP_FILES="app-dir" "installed-version" "repo" "branch" "gestalt" "check-updates" "share-later" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "package.json" "package-lock.json" "ms-error.txt" "npm-error.txt" "git-error.txt" "node-version" "node-download.zip"
 set SETUP_FOLDERS="node_modules" "node" "node-unpack"
 set SETUP_MARKS="app-dir" "installed-version" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "node_modules\@microsoft\cmr-cli" "node_modules\@microsoft\managed-apps-cli" "node-version" "node\node.exe"
 
