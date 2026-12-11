@@ -32,6 +32,9 @@
 //     written before the download (curl, or the MORDECAI_DOWNLOAD_DIR copy), no Git Credential Manager version literal, and the three
 //     download constants named once with the Windows values. The macOS floor (#376, macGcmFloorProblems): the installer asks
 //     setup-check.mjs gcm-macos before the download question (gcm-ask) and before the fetch_pinned call for git-credential-manager.
+//     Its source (macGcmSourceProblems, spec #369 decision 10): GCM_RELEASES, GCM_REDIRECT_HOST and GCM_MOST_REDIRECTS named once with
+//     GCM_SOURCE's values (the publisher's release, its redirect host, at most one redirect), the git-credential-manager branch's
+//     url built from them, every curl call in the routine fetching "$url" alone with --max-redirs "$most", and the call handing both on.
 //   Thirty-first rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
 //     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
 //     retryVariableProblems; the getter's hand-on and the Node.js download's are cmd labels); each Windows helper
@@ -1234,6 +1237,65 @@ export function macGcmFetchProblems(rel, text) {
   return problems;
 }
 
+/**
+ * Where the Mac's Git Credential Manager comes from (spec #369 decision 10, story 39): the publisher's GitHub release only, its
+ * redirect host and a most of one redirect. Each is a constant the Mac installer names exactly once, with this value (the most a
+ * whole number no greater than this).
+ */
+export const GCM_SOURCE = {
+  GCM_RELEASES: "https://github.com/git-ecosystem/git-credential-manager/releases/download",
+  GCM_REDIRECT_HOST: "release-assets.githubusercontent.com",
+  GCM_MOST_REDIRECTS: 1,
+};
+// fetch_pinned's git-credential-manager branch: the address it builds, from the constant and the pin alone.
+const GCM_URL_LINE = /^\s*git-credential-manager\)\s*url="\$GCM_RELEASES\/v\$PIN_VERSION\/\$PIN_FILE"(?:\s|;|$)/;
+
+/**
+ * The Mac's Git Credential Manager source (`rel`, `text`; #375's part of the twenty-seventh rule): GCM_RELEASES, GCM_REDIRECT_HOST and
+ * GCM_MOST_REDIRECTS named once each with GCM_SOURCE's values; fetch_pinned's git-credential-manager branch builds
+ * url="$GCM_RELEASES/v$PIN_VERSION/$PIN_FILE"; every curl call in the routine fetches "$url" alone (no address of its own) with
+ * --max-redirs "$most"; and every fetch_pinned call for git-credential-manager hands it "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS".
+ * macFetchProblems reads only literal addresses on the curl line, so without this rule the real address is never checked.
+ */
+export function macGcmSourceProblems(rel, text) {
+  const problems = [];
+  const lines = bashLines(rel, text);
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the twenty-seventh rule, spec #369 decision 10).`);
+  for (const [name, want] of Object.entries(GCM_SOURCE)) {
+    const defs = lines.flatMap(({ line, n }) => {
+      const m = new RegExp(String.raw`^\s*(?:readonly\s+)?${name}=(.*)$`).exec(line);
+      return m ? [{ n, value: plain(m[1].trim()) }] : [];
+    });
+    if (defs.length !== 1) {
+      say(defs[0]?.n ?? 0, `names ${name} ${defs.length} times; it names it exactly once`);
+      continue;
+    }
+    const { n, value } = defs[0];
+    if (typeof want === "number") {
+      if (!/^\d+$/.test(value) || Number(value) > want) say(n, `${name} is ${value}; it is a whole number no greater than ${want}`);
+    } else if (value !== want) say(n, `${name} is ${value}; it is ${want}, the publisher's own`);
+  }
+  const routines = fetchRoutines(lines);
+  if (routines.length && !routines.some((r) => r.lines.some(({ line }) => GCM_URL_LINE.test(line)))) say(0, 'fetch_pinned\'s git-credential-manager branch doesn\'t build url="$GCM_RELEASES/v$PIN_VERSION/$PIN_FILE"');
+  for (const routine of routines) {
+    for (const { line, n } of routine.lines) {
+      const curl = CURL_COMMAND.exec(line);
+      if (!curl || SAYS_ONLY.test(line)) continue;
+      const args = words(line.slice(curl.index + curl[0].length));
+      const addresses = args.filter((a) => /^https?:\/\//i.test(plain(a)) || a === '"$url"' || a === "$url" || a === '"${url}"');
+      if (addresses.length !== 1 || plain(addresses[0]).replace(/[{}]/g, "") !== "$url") say(n, `curl fetches ${addresses.join(", ") || "no address"}; it fetches "$url" alone, the address the branch built`);
+      const k = args.findIndex((a) => a === "--max-redirs");
+      if (k < 0 || plain(args[k + 1] ?? "").replace(/[{}]/g, "") !== "$most") say(n, 'curl\'s --max-redirs isn\'t "$most", the most the call was handed');
+    }
+  }
+  const calls = lines.filter(({ line }) => FETCH_CALL.test(line) && !SAYS_ONLY.test(line) && /(?<![\w-])git-credential-manager(?![\w-])/.test(line));
+  for (const { line, n } of calls) {
+    const args = words(line.slice(FETCH_CALL.exec(line).index)).slice(1).map((a) => plain(a).replace(/[{}]/g, ""));
+    if (args[7] !== "$GCM_REDIRECT_HOST" || args[8] !== "$GCM_MOST_REDIRECTS") say(n, 'the Git Credential Manager fetch doesn\'t hand on "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS" as its redirect host and most');
+  }
+  return problems;
+}
+
 // A call of setup-check.mjs gcm-macos (the macOS floor) and of gcm-ask (the download question), as words on a code line.
 const FLOOR_CALL = /(?<![\w-])gcm-macos(?![\w-])/;
 const ASK_CALL = /(?<![\w-])gcm-ask(?![\w-])/;
@@ -2315,6 +2377,30 @@ export function networkFailures(app, files, harness) {
     gcmCase("a gcm version in a line", gcmInstaller(gcmRoutine(), `${gcmCall}\n[ "$v" = "3.0.2" ] || rm -rf gcm`), 1);
     gcmCase("Git's own version is not one", gcmInstaller(gcmRoutine(), `${gcmCall}\necho "Git 2.28.0 is the oldest"`), 0);
     gcmCase("a 64-hex literal is the fetch rule's, not this one's", gcmInstaller(gcmRoutine(), `${gcmCall}\nWANT="${"ab12".repeat(16)}"`), 0);
+    // Where it comes from (spec #369 decision 10): the publisher's release, its redirect host, a most of one, built into "$url".
+    const sourceConstants = ['GCM_RELEASES="https://github.com/git-ecosystem/git-credential-manager/releases/download"', 'GCM_REDIRECT_HOST="release-assets.githubusercontent.com"', "GCM_MOST_REDIRECTS=1"];
+    const urlBranch = '    git-credential-manager) url="$GCM_RELEASES/v$PIN_VERSION/$PIN_FILE" source=GitHub ;;';
+    const sourceCurl = `  final="$(${envCurl} -q ${flags} -L --proto-redir =https --max-redirs "$most" -o "$download" "$url")" || final=""`;
+    const sourceText = ({ consts = sourceConstants, branch = urlBranch, curl = sourceCurl, call = gcmCall } = {}) =>
+      [...consts, "fetch_pinned() {", '  local host="$8" most="$9" url', '  case "$1" in', branch, "    *) return 1 ;;", "  esac", markLine, curl, shaLine, hexCheck, compare, tarLine, "}", call, ""].join("\n");
+    const sourceCase = (what, change, count) => expect(`Mac Git Credential Manager source: ${what}`, macGcmSourceProblems(MAC, sourceText(change)), count);
+    const constant = (i, value) => ({ consts: sourceConstants.map((c, k) => (k === i ? value : c)) });
+    sourceCase("the publisher's release, its redirect host and one redirect", {}, 0);
+    sourceCase("a most of none", constant(2, "GCM_MOST_REDIRECTS=0"), 0);
+    sourceCase("the release on another host", constant(0, 'GCM_RELEASES="https://evil.example/gcm"'), 1);
+    sourceCase("the release over http", constant(0, 'GCM_RELEASES="http://github.com/git-ecosystem/git-credential-manager/releases/download"'), 1);
+    sourceCase("another GitHub repository's release", constant(0, 'GCM_RELEASES="https://github.com/someone/git-credential-manager/releases/download"'), 1);
+    sourceCase("another redirect host", constant(1, 'GCM_REDIRECT_HOST="evil.example"'), 1);
+    sourceCase("a most of 2", constant(2, "GCM_MOST_REDIRECTS=2"), 1);
+    sourceCase("a most that is not a number", constant(2, 'GCM_MOST_REDIRECTS="$MOST"'), 1);
+    sourceCase("a constant named twice", { consts: [...sourceConstants, 'GCM_RELEASES="https://evil.example/gcm"'] }, 1);
+    sourceCase("a constant never named", { consts: sourceConstants.slice(1) }, 1);
+    sourceCase("a branch that builds another address", { branch: urlBranch.replace("$GCM_RELEASES/", "https://evil.example/") }, 1);
+    sourceCase("a curl line that names its own literal address", { curl: sourceCurl.replace('"$url"', '"https://github.com/git-ecosystem/git-credential-manager/releases/download/v$PIN_VERSION/$PIN_FILE"') }, 1);
+    sourceCase("a curl line with an address beside $url", { curl: sourceCurl.replace('"$url"', '"$url" "https://evil.example/x"') }, 1);
+    sourceCase("a curl line with a most of its own", { curl: sourceCurl.replace('--max-redirs "$most"', "--max-redirs 5") }, 1);
+    sourceCase("a call that hands on another most", { call: gcmCall.replace('"$GCM_MOST_REDIRECTS"', "5") }, 1);
+    sourceCase("a call that hands on another host", { call: gcmCall.replace('"$GCM_REDIRECT_HOST"', "evil.example") }, 1);
     // The macOS floor (#376): the Mac installer asks gcm-macos before the download question (gcm-ask) and before any download.
     const floorLine = '  old="$(node "$SETUP_CHECK" gcm-macos "$(sw_vers -productVersion 2>/dev/null)" 2>/dev/null)" && [ -n "$old" ] && stop "$old"';
     const askLine = '  ask="$(node "$SETUP_CHECK" gcm-ask mac "$cause" 2>/dev/null)" || ask=""';
@@ -2450,6 +2536,7 @@ export function networkFailures(app, files, harness) {
   failures.push(...macFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER), MAC_FETCH_PRESENCE), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, MAC_FETCH_PRESENCE));
   // The Git Credential Manager download (#375) is on: the routine, the list, its call and its constants must be there.
   failures.push(...macGcmFloorProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
+  failures.push(...macGcmSourceProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   failures.push(...macGcmFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, true, MAC_DOWNLOAD_CONSTANTS));
   // The Node.js download (#367) is on: its call names the setup folder's four names.
   failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
