@@ -49,7 +49,11 @@ its path must have no `&`, `^` or `;`.
 uploads the app's code to Microsoft, through Git Credential Manager. That second sign-in is to the
 Microsoft application **Power Platform CLI - pac**, and Conditional Access applies to it too: a policy
 that blocks it stops setup at the upload with an `AADSTS` code (such as `AADSTS53003`), which the
-sign-in logs show under that application.
+sign-in logs show under that application. A Conditional Access policy that needs a compliant or joined
+device covers the first sign-in too, which happens in the computer's default browser: Microsoft Edge
+signed in to the work profile passes it, and so does Chrome with the Microsoft Single Sign On
+extension. A browser that doesn't pass it shows a Microsoft page such as "You can't get there from
+here"; when a sign-in hasn't come back to setup after 10 minutes, setup ends it and says what to do.
 
 **For your IT admin: networks that check secure connections.** npm and Microsoft's setup tool run on
 Node.js, which by default trusts only its own list of certificates, not the computer's. If an npm
@@ -286,7 +290,8 @@ of the day instead; if it stops with `E404` on a work computer, try again in a f
 ms auth login
 ```
 
-A browser window opens. Sign in with your work or school account. The setup tool remembers this
+A browser window opens. Sign in with your work or school account, and leave the browser tab open
+until it says "You can close this window now". The setup tool remembers this
 sign-in on this computer. Git asks for a sign-in of its own the first time you upload (Step 6), and
 again whenever the sign-in it saved has expired.
 
@@ -608,6 +613,9 @@ What stays:
   it (see [Moving to a new computer](#moving-to-a-new-computer)), or publishes a new copy instead.
   On a Mac, installing Mordecai again later publishes a new copy of the app instead of updating
   this one.
+- **The setup tool's own sign-in.** Microsoft's setup tool keeps its sign-in on this computer, outside
+  the folders this removes. Installing Mordecai again shows that account and offers "Use a different
+  account", so you can sign in with another one.
 - **Anything that isn't Mordecai's.** It removes only folders it can tell are Mordecai's, and never
   your user folder, Desktop, Documents or OneDrive. If the setup folder also holds files Mordecai
   didn't put there, it keeps those files and says so.

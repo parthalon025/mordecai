@@ -375,7 +375,8 @@ export function npmFailures() {
   // The skip's words: the first paragraph word for word, then what npm said (fix 9's reader's cleaned line) or the "npm error" sentence.
   same("skip words: the reset", skip("ECONNRESET").words, [SKIP_FIRST, "npm said: read ECONNRESET (ECONNRESET)"]);
   for (const sample of ["ECONNRESET", "EBUSY", "E404"]) same(`skip words: npm said is fix 9's cleaned line (${sample})`, skip(sample).words[1], `npm said: ${npmLogSaid(npmErrorText(NPM_SAMPLES[sample])).line}`);
-  same("skip words: app control names the program on Windows", skip("ESBUILD_UNKNOWN", { window: "node" }).words[1], "npm said: spawnSync <path> UNKNOWN");
+  same("skip words: app control names the program on Windows", skip("ESBUILD_UNKNOWN", { window: "node" }).words[1], "npm said: spawnSync <path> UNKNOWN (esbuild.exe)");
+  same("skip words: on the Mac no program is named", skip("ESBUILD_UNKNOWN", { window: "mac" }).words[1].includes("esbuild.exe"), false);
   for (const route of NPM_STOP_ROUTES) {
     same(`skip words: empty text points at the npm error lines (${route})`, skip("", { window: route }).words, [SKIP_FIRST, `The lines starting with "npm error" in ${ROUTE_WORDS[route]} say why the download failed.`]);
     for (const sample of ["ECONNRESET", "EBUSY", "ESBUILD_UNKNOWN", "E404", ""]) {
@@ -438,7 +439,8 @@ export function npmFailures() {
     fs.writeFileSync(path.join(skipDir, "package-lock.json"), planted);
     const changed = run(["app-skip", "mac", errorsFile]);
     same("app-skip with a changed lock: exit 2 and the lock stop", [changed.status, changed.stdout], [2, lines(lockWords("mac"))]);
-    same("app-skip with an unknown route: exit 1, nothing printed", [run(["app-skip", "window", errorsFile]).status, run(["app-skip", "window", errorsFile]).stdout], [1, ""]);
+    const unknown = run(["app-skip", "window", errorsFile]);
+    same("app-skip with an unknown route: exit 1, nothing printed", [unknown.status, unknown.stdout], [1, ""]);
     const report = run(["build-report", "skipped"]);
     same("build-report skipped: the line, exit 0", [report.status, report.stdout], [0, `${buildReport(true)}\n`]);
     const checked = run(["build-report", "checked"]);
