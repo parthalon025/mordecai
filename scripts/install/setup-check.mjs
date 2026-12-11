@@ -97,7 +97,8 @@
 //     1  it isn't, or the text names no version: nothing is printed, and the stop keeps its own words
 //   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run>
 //     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is. The last
-//        five are the Mac's own download's (#376)
+//        five are the Mac's own download's (#376). mac download with curl's exit code follows the stop choice (gcmDownloadStop, #383):
+//        the proxy or script sentence when the download couldn't connect through a proxy or with a proxy script, else the stop as it was
 //     1  a platform or kind it doesn't know: nothing is printed
 //   node scripts/install/setup-check.mjs gcm-macos <what sw_vers -productVersion printed>
 //     Asked on a Mac without Git Credential Manager, after setup's own copy is found missing or unusable and before the download
@@ -140,13 +141,17 @@
 //     through a script (the stop choice, stopChoice); else today's words, also when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
 //     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog; mac: the Terminal window's). Exit 0; 2 for
 //     other arguments.
-//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in]
+//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon]
 //     After a call failed with that cause (certificate when none is named). It reads this computer's proxy (readProxy) only when
-//     the rule needs it.
+//     the rule needs it. curl may name its exit code instead (#383; curlCause): a connection code is network, any other no retry.
+//     update-icon: the Mac Update icon asks, so the retry line is the icon's own (UPDATE_ICON_WORDS.retry).
 //     0  setup's one retry applies to the program (retryEnv): NAME=value lines, only names of RETRY_NAMES (RETRY_NAMES_MAC on a Mac, the proxy variables in both letter cases; the environment to set
 //        for the rest of the run), then the lines the window shows. sign-in: the tool's call is auth login, and the sign-in line
 //        (SIGN_IN_AGAIN_LINE) comes last
 //     1  it doesn't: nothing is printed
+//   node scripts/install/setup-check.mjs curl-stop update-icon <curl exit code>
+//     The Mac Update icon's message after its fetch of the getter failed (updateIconStop, #383): "Couldn't download the Mordecai
+//     updater." then the proxy or script paragraph by the stop choice, else today's words byte for byte. Exit 0.
 //   node scripts/install/setup-check.mjs proxy-settings
 //     For the harness's self-test: prints the proxy reader's answer for the settings file MORDECAI_PROXY_SETTINGS names (proxyLine;
 //     what reg.exe prints on Windows, what /usr/sbin/scutil --proxy prints on a Mac).
@@ -1500,8 +1505,10 @@ const readingOf = (reading) => {
  * proxy without a user name, and NODE_OPTIONS with the trust option. Each only where it changes something; every value is checked.
  * `signIn`: the tool's call is `auth login`, so a browser opens again, and the window says so last (SIGN_IN_AGAIN_LINE).
  * `platform`: on a Mac ("darwin") the proxy variables are set in both letter cases (RETRY_NAMES_MAC), each spelling compared as it is.
+ * `updateIcon`: the Mac Update icon asks for its curl fetch of the getter (#383), so a retry through the computer's proxy says the
+ * icon's own line (UPDATE_ICON_WORDS.retry) in place of the installer's.
  */
-export function retryEnv(program, env = process.env, { signIn = false, cause = "certificate", reading = () => readProxy({ env }), platform = process.platform } = {}) {
+export function retryEnv(program, env = process.env, { signIn = false, cause = "certificate", reading = () => readProxy({ env }), platform = process.platform, updateIcon = false } = {}) {
   if (!["npm", "tool", "git", "curl"].includes(program)) return null;
   const read = readingOf(reading);
   const nodeOptions = env.NODE_OPTIONS ?? "";
@@ -1520,7 +1527,7 @@ export function retryEnv(program, env = process.env, { signIn = false, cause = "
     const noProxy = envValue(env, "NO_PROXY").split(",").map((e) => e.trim().toLowerCase());
     if (computer.kind === "proxy" && computer.address !== used.address) {
       computerOn = true;
-      says.push(INSTALLER_RETRY_LINE);
+      says.push(updateIcon && program === "curl" ? UPDATE_ICON_WORDS.retry : INSTALLER_RETRY_LINE);
     } else if (computer.kind === "proxy" && computer.leaveOut.some((e) => !noProxy.includes(e))) says.push(LEAVE_OUT_LINE);
     else if (program === "tool" && own.address && !own.credentials && envValue(env, "NODE_USE_ENV_PROXY") !== "1") says.push(TOOL_PROXY_LINE);
     else return null;
@@ -1757,6 +1764,46 @@ export function readProxy({ env = process.env, exec = execText, platform = proce
  * runs before Node.js exists, holds a copy of it, and the installer lint holds the copy equal to this.
  */
 export const CURL_NETWORK_CODES = Object.freeze(["5", "6", "7", "28", "56"]);
+
+/** The cause of a curl call that ended with exit code `code`: "network" for a connection code (CURL_NETWORK_CODES), else "". */
+export const curlCause = (code) => (CURL_NETWORK_CODES.includes(String(code ?? "").trim()) ? "network" : "");
+
+/**
+ * The Mac Update icon's words (#383): the line it shows before it fetches the getter once more through the Mac's proxy, and its stop,
+ * "Couldn't download the Mordecai updater." then the proxy or script paragraph in place of today's advice (connection). Plain ASCII.
+ */
+export const UPDATE_ICON_WORDS = Object.freeze({
+  retry: "The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.",
+  first: "Couldn't download the Mordecai updater.",
+  connection: "Check your internet connection and try again.",
+  proxy: "This Mac is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.",
+  script: "This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.",
+});
+
+/**
+ * The Mac Update icon's message after its fetch of the getter failed with curl exit code `code`, by the stop choice (stopChoice): the
+ * proxy paragraph when the fetch went through a proxy (the run's own, or the retry's), the script paragraph when there was none and the
+ * Mac finds its proxy through a script, else today's words byte for byte. `env`: the icon's environment; `reading`: readProxy's answer,
+ * or a function that reads it (called only for a connection code with no proxy).
+ */
+export function updateIconStop(code, { env = process.env, reading = () => readProxy({ env }) } = {}) {
+  const choice = stopChoice(curlCause(code), { used: usedProxy("curl", env), reading });
+  const paragraph = { proxy: UPDATE_ICON_WORDS.proxy, script: UPDATE_ICON_WORDS.script }[choice];
+  return `${UPDATE_ICON_WORDS.first} ${paragraph ?? UPDATE_ICON_WORDS.connection}`;
+}
+
+/**
+ * The Mac's stop after setup's own Git Credential Manager download failed with curl exit code `code` (#383), by the stop choice: its
+ * first sentence, then the proxy or script sentence with GitHub and the curl line in the Terminal window; else the download stop as it
+ * was (gcmStop mac download). `env` and `reading` as updateIconStop's.
+ */
+export function gcmDownloadStop(code, { env = process.env, reading = () => readProxy({ env }) } = {}) {
+  const choice = stopChoice(curlCause(code), { used: usedProxy("curl", env), reading });
+  const detail = "the curl line in the Terminal window";
+  if (choice === "proxy") return `Couldn't download Git Credential Manager from GitHub. ${proxySentence("GitHub", detail)}`;
+  if (choice === "script") return `Couldn't download Git Credential Manager from GitHub. ${scriptSentence(detail)}`;
+  return gcmStop("mac", "download");
+}
 
 /**
  * The Windows getter's words on a network that needs a proxy (#377, #380): its retry line and its three stops, each "Setup stopped:
@@ -2341,7 +2388,8 @@ function main([command, ...args]) {
     }
   }
   if (command === "gcm-stop") {
-    const stop = gcmStop(args[0], args[1]);
+    // The Mac's download stop with curl's exit code (#383) follows the stop choice; every other stop is as it was.
+    const stop = args[0] === "mac" && args[1] === "download" && args[2] !== undefined ? gcmDownloadStop(args[2], { env: process.env }) : gcmStop(args[0], args[1]);
     if (stop) console.log(stop);
     return stop ? 0 : 1;
   }
@@ -2454,17 +2502,24 @@ function main([command, ...args]) {
     console.log(proxyLine(readProxy()));
     return 0;
   }
+  if (command === "curl-stop" && args[0] === "update-icon") {
+    console.log(updateIconStop(args[1] ?? "", { env: process.env }));
+    return 0;
+  }
   if (command === "retry-env" && args[0]) {
-    // The cause and the sign-in flag in either order after the program; a call with no cause asks about a certificate (#339's).
-    const cause = args.slice(1).find((word) => ["certificate", "network", "proxy-refused"].includes(word)) ?? "certificate";
-    const retry = retryEnv(args[0], process.env, { signIn: args.slice(1).includes("sign-in"), cause });
+    // The cause and the sign-in flag in either order after the program; a call with no cause asks about a certificate (#339's). curl
+    // may name its exit code instead (#383): a connection code is network, any other code no retry.
+    const words = args.slice(1);
+    const code = args[0] === "curl" ? words.find((word) => /^\d+$/.test(word)) : undefined;
+    const cause = code !== undefined ? curlCause(code) || "none" : (words.find((word) => ["certificate", "network", "proxy-refused"].includes(word)) ?? "certificate");
+    const retry = retryEnv(args[0], process.env, { signIn: words.includes("sign-in"), cause, updateIcon: words.includes("update-icon") });
     if (!retry) return 1;
     for (const [name, value] of Object.entries(retry.vars)) console.log(`${name}=${value}`);
     for (const line of retry.says) console.log(line);
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in] | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
