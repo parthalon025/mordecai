@@ -27,9 +27,10 @@ LABEL="com.mordecai.update-check"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DESKTOP="$HOME/Desktop"
 ICONS=("Update Mordecai.command" "Uninstall Mordecai.command")
-# What the installer puts in the setup folder. Only these are removed from it.
-SETUP_FILES=(app-dir installed-version repo branch gestalt check-updates "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh package.json package-lock.json ms-error.txt node_modules)
-SETUP_MARKS=(app-dir installed-version "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh node_modules/@microsoft/cmr-cli node_modules/@microsoft/managed-apps-cli)
+# What the installer puts in the setup folder. Only these are removed from it. Setup's own Git Credential Manager counts (gcm, its mark
+# gcm-version, and what a stopped download leaves, gcm-unpack and gcm-download.tar.gz): a folder holding only the mark is still Mordecai's.
+SETUP_FILES=(app-dir installed-version repo branch gestalt check-updates "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh package.json package-lock.json ms-error.txt node_modules gcm-version gcm gcm-unpack gcm-download.tar.gz)
+SETUP_MARKS=(app-dir installed-version "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh node_modules/@microsoft/cmr-cli node_modules/@microsoft/managed-apps-cli gcm-version gcm/git-credential-manager)
 
 # Prints the full path of folder $1, or fails when it may not be removed: empty or not a full path, not
 # a folder, the top of a disk, your home folder or a folder holding it, or one of the folders macOS keeps

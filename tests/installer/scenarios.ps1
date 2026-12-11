@@ -1094,9 +1094,9 @@ $Scenarios['caret-ps'] = @{
   Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Caret; Env = $Shim }))
 }
 $Scenarios['caret-node'] = @{
-  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd hands over to install-windows.cmd with call "<full path>", which reads the path a second time and eats the ^. Stays red until the hand-over ticket.'
-  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
-  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
+  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd enters a folder whose path has a ^ and starts install-windows.cmd by a relative name (call "<full path>" reads the path a second time and eats the ^), so setup reaches the same stop as caret-ps. (Before #310 the hand-over printed "The system cannot find the path specified.")'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Caret; Env = $Shim }))
 }
 $Scenarios['semicolon-ps'] = @{
   Description = 'amp-ps with a ; in the parent: the same stop (before #308 npm put <folder>\node_modules\.bin on the search path and the ; split it, so the build tool was never found).'
@@ -1109,13 +1109,13 @@ $Scenarios['percent-ps'] = @{
   Phases = @(@{ Entry = 'package'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['percent-node'] = @{
-  Description = 'percent-ps where PowerShell is blocked: the hand-over to install-windows.cmd reads the path a second time and eats the %.'
-  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Description = 'percent-ps where PowerShell is blocked: Install-Mordecai.cmd enters a folder whose path has a % and starts install-windows.cmd by a relative name, so the hand-over no longer reads the path a second time and eats the %. (Before #310 it printed "The system cannot find the path specified.")'
+  Expect = 'green'
   Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['percent-get-node'] = @{
-  Description = 'Get-Mordecai.cmd where PowerShell is blocked, copying the app into a folder with a % in its path (MORDECAI_DIR), then handing over to install-windows.cmd.'
-  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Description = 'Get-Mordecai.cmd where PowerShell is blocked, copying the app into a folder with a % in its path (MORDECAI_DIR), then handing over to install-windows.cmd by a relative name from inside that folder (#310).'
+  Expect = 'green'
   Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['bracket-ps'] = @{
@@ -1305,9 +1305,10 @@ Add-RouteScenario $Cert 'cert-keeps-node-options' 'The Manager''s own NODE_OPTIO
 Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn''t trust (cert-always): no retry and no retry line, one install of the setup tool, and the certificate stop with npm''s line (read from npm''s debug log).' @(
   (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; NODE_OPTIONS = '--use-system-ca' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop; NotSaw = @($CertRetryLine)
     NpmInstalls = @('trust'); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
-Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry, no certificate words, no call with the trust option, and today''s stop.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\. $NpmNetworkWords"; NotSaw = @($CertRetryLine, 'NODE_EXTRA_CA_CERTS')
-    NoTrust = $true; NpmInstalls = @('plain', 'plain'); NoMsCalls = @('app deploy') }) -BarePs
+# Only its purpose (the #340 cross-spec check), as the Mac twin: the stop's wording and the npm calls are other tickets' (#331, #378).
+Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\."; NotSaw = @($CertRetryLine, $CertNpmWords, 'NODE_EXTRA_CA_CERTS')
+    NoTrust = $true }) -BarePs
 # Microsoft's setup tool on such a network (#342), with the pinned tool's own sentences (FAKE_MS_FAIL cert-login, cert-init-always,
 # cert-init-presented, offline-init): sign-in recovers with the trust option; registering that still fails names certificates or the
 # network, never Copilot Managed Runtime, and keeps "Microsoft said:". Exact counts of the tool's calls (MsCallCounts) and which ran with

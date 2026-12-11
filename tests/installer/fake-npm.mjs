@@ -21,7 +21,8 @@
 //   FAKE_NPM_LOG   JSON lines, one per call: { at, argv, cwd, faked, exit, trust, nodeOptions, proxy: { https, http, noProxy,
 //                  useEnvProxy, exact }, refused? } (proxy: HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as the call had them;
 //                  exact: each upper- and lower-case spelling of the first three as it was, which a Mac keeps apart)
-//   FAKE_NPM_FAIL  comma list: install (a dropped connection, ECONNRESET), build, cert, cert-always, offline, offline-always,
+//   FAKE_NPM_FAIL  comma list: install (a dropped connection, ECONNRESET), tool (the same, on the setup tool's install from its lock
+//                  only: npm ci or install with --prefix), build, cert, cert-always, offline, offline-always,
 //                  offline-source, proxy-407
 //   FAKE_NPM_PROXY the settings fixture's proxy (http://127.0.0.1:<port>), for offline
 //   FAKE_NPM_BUILD  shim: the app's install lays a stub vite package and the launcher npm itself writes for it (npm's own cmd-shim
@@ -110,7 +111,7 @@ function layStubVite(cwd) {
 /**
  * The stand-in npm's answer to one call, made in `cwd`: { exit, stdout, stderr, faked: true, refused? } for a call it fakes or
  * refuses (the app's install or build is done in `cwd`), or null for one the real npm would get. `fails` holds "install",
- * "build", "cert" and "cert-always" for the calls that fail the way the network or the build does; `trusting`: whether Node.js
+ * "tool", "build", "cert" and "cert-always" for the calls that fail the way the network or the build does; `trusting`: whether Node.js
  * trusts the computer's certificates (the trust option in NODE_OPTIONS); `realBuild` fakes nothing but the refusal and the
  * certificate and network failures. A failure from npm-samples.mjs carries its `sample`, for the debug log. `build` is FAKE_NPM_BUILD:
  * "shim" lays a stub build tool with a real launcher on install and leaves `run build` to the real npm. `proxy` is the call's proxy
@@ -136,6 +137,10 @@ export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBu
   if (installs && fails.has("offline-always")) return failWith(NPM_SAMPLES.ENOTFOUND);
   if (installs && fails.has("offline") && !(sameProxy(proxy.https, wantProxy) && noProxyHas(proxy, ["localhost", "127.0.0.1", "::1"]))) return failWith(NPM_SAMPLES.ENOTFOUND);
   if (installs && fails.has("offline-source") && !noProxyHas(proxy, [HARNESS_SOURCE_HOST])) return failWith(NPM_SAMPLES.ENOTFOUND);
+
+  // FAKE_NPM_FAIL=tool: the setup tool's install from its lock (npm ci --prefix <setup folder>) meets a dropped connection; the
+  // app's own install is untouched.
+  if (installs && argv.includes("--prefix") && fails.has("tool")) return failWith(NPM_SAMPLES.ECONNRESET);
 
   const appInstall = !realBuild && ["install", "i", "ci"].includes(positional[0]) && positional.length === 1 && !argv.includes("--prefix");
   if (appInstall) {

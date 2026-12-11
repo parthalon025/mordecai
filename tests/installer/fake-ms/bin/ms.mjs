@@ -35,7 +35,7 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link. version-blocked is Windows' own refusal to
+//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link, link-no-url, link-url-fail. version-blocked is Windows' own refusal to
 //                       start the tool (#278): "This program is blocked by group policy. ..." as plain text, no session line, exit 1. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
 //                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
@@ -49,6 +49,10 @@
 //                       cert-init-always fails "app init" with the trust sentence even with the option; offline-init fails "app init" as the tool
 //                       does when it can't reach the service ("Network request failed for POST <made-up address>. DNS lookup failed
 //                       - unable to resolve hostname."), with or without the option.
+//                       The link call's two silent failures (#295): link-no-url makes "app share link create" exit 0 and print one line with no web
+//                       address ("Share link created for '<name>'."); link-url-fail makes it print its usual share address on standard output,
+//                       one red line on the error stream ("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail)."), and exit 1. link fails
+//                       the call as the other words do (red, a session line, exit 1, no address).
 //                       data-source-late:<connector> fails the add for that connector as data-source does, but only after it changed
 //                       files: a half-written client file (its first half) and a second connection reference in the registration, so a
 //                       rollback is shown against real damage. The log entry records the file (halfWritten).
@@ -553,6 +557,13 @@ if (verb === "app share link create") {
   needToken();
   const config = needConfig();
   if (fails.has("link")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=link).");
+  // The two ways a link call can lie (#295): it exits 0 and prints no web address, and it prints its share address and still exits 1.
+  if (fails.has("link-no-url")) finish(0, `Share link created for '${config.appDisplayName}'.`);
+  if (fails.has("link-url-fail")) {
+    process.stdout.write(`Share link created for '${config.appDisplayName}'. Share URL:\n${URL_BASE}/share/${config.appId}\n`);
+    red("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail).");
+    finish(1);
+  }
   finish(0, `Share link created for '${config.appDisplayName}'. Share URL:`, `${URL_BASE}/share/${config.appId}`);
 }
 
