@@ -125,6 +125,9 @@ $SetupDialogs = @(
   @{ Match = '^This sets up your own copy of Mordecai'; Click = 'Start' }
   @{ Match = '^Publish Mordecai'; Click = 'Update' }
   @{ Match = '^Mordecai needs '; Click = 'Cancel'; Symptom = $true }
+  # The Node.js download's question (#327): a phase that means to download clicks Download in its own rules (Get-ClickRisk allows it
+  # only with the sandbox's download folder); any other run that reaches it cancels, and that is its symptom.
+  @{ Match = 'Setup can download Node\.js'; Click = 'Cancel'; Symptom = $true }
   @{ Match = '^Next, a browser opens'; Click = 'OK' }
   @{ Match = '^What should the app be called'; Fill = 'Mordecai'; Click = 'OK' }
   @{ Match = '^Did your IT admin give you an environment ID'; Fill = ''; Click = 'OK' }
@@ -365,7 +368,6 @@ $WingetBlocked = @{ Code = '0x8A15003A'; Says = 'Operation is blocked by Group P
 $WingetCancelled = @{ Code = '0x8A15010C'; Says = 'You cancelled the installation' }
 # The black window wraps a sentence over two echo lines: a node-route ExpectStop reads any space as any run of white space.
 $GitStop0x8A15003A = "Windows couldn't install Git \(winget ended with code 0x8A15003A\)\. Install Git for Windows yourself from git-scm\.com, or ask your IT admin to install it, then double-click Install-Mordecai again\."
-$NodeStop0x8A15010C = "Windows couldn't install Node\.js \(winget ended with code 0x8A15010C\)\. Ask your IT admin to install Node\.js 24 or newer \(an LTS version\) on this computer, then double-click Install-Mordecai again\."
 # The codes that mean the program is there, with the line real winget prints for each: today's path, today's restart words.
 $WingetWentInAnswers = [ordered]@{
   '0x8A15002B' = 'No applicable update found.'
@@ -848,14 +850,15 @@ $Scenarios = @{
       })
   }
   'winget-node-refused' = @{
-    Description = 'A computer with Git but no Node.js, on the PowerShell route, every package id answering a code that didn''t go in: the Manager clicks No in the administrator box, so winget ends Node.js''s install with 0x8A15010C, and setup stops with the Node.js stop in the stop dialog (until #327 brings the download; the route without PowerShell asks it, node-fallback-node).'
+    Description = 'A computer with Git but no Node.js, on the PowerShell route, every package id answering a code that didn''t go in: the Manager clicks No in the administrator box, so winget ends Node.js''s install with 0x8A15010C, and setup offers to download Node.js (#327); the Manager clicks Cancel there: "Setup cancelled. Nothing more was changed.", nothing downloaded or marked (node-fallback-cancel-node on the route without PowerShell).'
     Expect = 'green'
     Phases = @(@{
         Entry = 'package'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetCancelled }
-        Dialogs = @(@{ Match = '^Mordecai needs Node\.js[^\n]*Install it now\?'; Click = 'Install' })
-        ExpectStop = ("Setup stopped: $NodeStop0x8A15010C" -replace ' ', '\s+')
-        LastSaw = @($NodeStop0x8A15010C)
-        NotSaw = @('was not found')
+        Dialogs = @(@{ Match = '^Mordecai needs Node\.js[^\n]*Install it now\?'; Click = 'Install' }, @{ Match = 'Setup can download Node\.js'; Click = 'Cancel' })
+        ExpectStop = 'Setup cancelled\. Nothing more was changed\.'
+        Saw = @("Windows couldn't install Node\.js \(winget ended with code 0x8A15010C\)\.[\s\S]*Setup can download Node\.js")
+        NotSaw = @('was not found', 'Setup stopped', '==== Downloading')
+        SetupLacks = @('node', 'node-version', 'node-download.zip', 'node-unpack')
         NoMsCalls = $EveryMsVerb
       })
   }
@@ -1142,23 +1145,25 @@ foreach ($case in @(
        Where = 'on your desktop'; Never = @('in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop or )?in the Start menu' },
     @{ Name = 'icons-both-denied'; What = 'the Desktop and the Start menu (Programs)'; Before = $DenyBoth; NoIcons = @('Desktop', 'Programs')
        Lead = "$IconsLead on your desktop or in the Start menu."; Reasons = @($DesktopRefused, $ProgramsRefused); Update = 'You can update any time with Update Mordecai in this folder:'
-       Where = 'in this folder:'; Never = @('on your desktop', 'in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop|in the Start menu)' })) {
+       Where = 'in this folder:'; Path = '[\s|]+\S*\\MordecaiSetup(?![\w\\])'; Never = @('on your desktop', 'in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop|in the Start menu)' })) {
   foreach ($route in 'ps', 'node') {
     $program = if ($route -eq 'ps') { 'powershell.exe' } else { 'node.exe' }
-    $warning = Get-IconWords ((@($case.Lead) + @($case.Reasons | ForEach-Object { & $_ $program }) + @($case.Update)) -join ' ')
+    # With neither icon the place is the setup folder, so its path must follow the colon (the sandbox's MordecaiSetup), in every sentence.
+    $where = (Get-IconWords $case.Where) + $case.Path
+    $warning = (Get-IconWords ((@($case.Lead) + @($case.Reasons | ForEach-Object { & $_ $program }) + @($case.Update)) -join ' ')) + $case.Path
     $phase = @{ Entry = 'package'; Before = $case.Before; NoIcons = $case.NoIcons; Saw = @($warning); NotSaw = @($case.NeverWhere); Check = 'fresh' }
     if ($route -eq 'ps') {
       # The question is asked whatever happened to the icons (answered Cancel, as every run does), with the Module's last sentence;
       # the closing dialog names only a place that was made, and the warning dialog is the Module's.
       $phase.Dialogs = $IconsWarningDialogs
-      $phase.Saw += @($WeeklyQuestion, (Get-IconWords "You can also update any time with $(if ($case.Where -eq 'in this folder:') { 'Update Mordecai ' } else { 'the Update Mordecai icon ' })$($case.Where)"))
-      $phase.LastSaw = @((Get-IconWords "$ClosingUpdateLine $($case.Where)"))
+      $phase.Saw += @($WeeklyQuestion, ((Get-IconWords "You can also update any time with $(if ($case.Where -eq 'in this folder:') { 'Update Mordecai ' } else { 'the Update Mordecai icon ' })") + $where))
+      $phase.LastSaw = @(((Get-IconWords "$ClosingUpdateLine ") + $where))
       $phase.LastNotSaw = $case.Never
       $description = "fresh-ps where Windows refuses new files in $($case.What): the other icons are still made, the weekly question is still asked, and the warning, the question and the closing dialog name only what was made (spec #280, #285)."
     } else {
       # The route without PowerShell prints its closing lines in the "Setting up updates" step, above the last message's "==== Done".
       $phase.PowerShell = 'blocked'
-      $phase.SawInWindow = @("$(Get-IconWords $ClosingUpdateLine)\s+$(Get-IconWords $case.Where)[\s\S]*Uninstall\s+Mordecai,\s+next\s+to\s+it,\s+removes\s+Mordecai\s+from\s+this\s+computer\.")
+      $phase.SawInWindow = @("$(Get-IconWords $ClosingUpdateLine)\s+$where[\s\S]*Uninstall\s+Mordecai,\s+next\s+to\s+it,\s+removes\s+Mordecai\s+from\s+this\s+computer\.")
       $description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs): the black window's warning is the Module's, naming node.exe, and its closing lines name only what was made (spec #280, #285)."
     }
     $Scenarios["$($case.Name)-$route"] = @{ Description = $description; Expect = 'green'; Phases = @($phase) }
@@ -1477,6 +1482,76 @@ $Scenarios['node-download-wont-run-node'] = @{
   Description = 'node-fallback-node where the zip''s node.exe isn''t a program: the wouldn''t-run stop, and nothing of the download is left.'
   Expect = 'green'
   Phases = @(New-NodeStopPhase 'wont-run' $NodeStops.wontRun)
+}
+
+# Setup's own Node.js on the PowerShell route (#327): the same fallback, the same words, in dialogs. Every package id answers a code
+# that didn't go in (or the computer has no winget), so the run never reaches the PATH rebuild (Get-PathRebuildRisk). The node-*
+# twins above are the route without PowerShell's.
+$NodeInstallClick = @{ Match = '^Mordecai needs Node\.js[^\n]*Install it now\?'; Click = 'Install' }
+$NodeDownloadClick = @{ Match = 'Setup can download Node\.js'; Click = 'Download' }
+$NoWingetAnswers = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetBlocked }
+$NodeFallbackPhasePs = @{
+  Entry = 'package'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+  NodeDownload = 'ok'; Dialogs = @($NodeInstallClick, $NodeDownloadClick); NoLocalPath = $true; GlobalUnchanged = $true
+  Saw = @("If Windows asks for an administrator's name and password and you don't have them, click No: setup then offers\s+another way\.[\s\S]*$NodeLeverLine[\s\S]*$NodeWingetCause[\s\S]*$NodeQuestion[\s\S]*$NodeStepLines")
+  NotSaw = @('cannot find it yet', 'was not found', 'Open download page')
+  SetupHas = @('node\node.exe', 'node-version'); SetupLacks = $NodeLeftovers; Check = 'fresh'
+}
+function New-NodeStopPhasePs([string]$Variant, [string]$Stop, [string[]]$NotSaw = @()) {
+  return Join-Phase $NodeFallbackPhasePs @{ NodeDownload = $Variant; ExpectStop = ("Setup stopped: $Stop" -replace ' ', '\s+'); LastSaw = @($Stop); Saw = @(); NotSaw = $NotSaw
+    SetupHas = @(); SetupLacks = $NodeLeftovers + @('node'); NoMsCalls = $EveryMsVerb; Check = $null }
+}
+$Scenarios['node-fallback'] = @{
+  Description = 'node-fallback-node on the PowerShell route: the Manager clicks No in the administrator box (0x8A15010C), then Download in the download dialog. The downloads-list line, the cause line and the question in that dialog, the three step lines and the ready line in the black window; a fresh install finishes on setup''s own Node.js. The setup folder holds node and node-version, the zip and node-unpack are gone, Program Files is unchanged, the saved PATH is untouched, and nothing shown holds the local app-data path.'
+  Expect = 'green'
+  Phases = @($NodeFallbackPhasePs)
+}
+$Scenarios['node-fallback-no-winget'] = @{
+  Description = 'node-fallback on a computer with no winget at all: the no-winget cause line (not the download page), then Download, and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhasePs @{ Bare = @(); Winget = $null; NoWinget = $true; Dialogs = @($NodeDownloadClick)
+      Saw = @("$NodeLeverLine[\s\S]*Windows can't install Node\.js here: winget, the program Windows installs it with, isn't on this computer\.[\s\S]*$NodeQuestion[\s\S]*$NodeStepLines")
+      NotSaw = @('Mordecai needs Node', 'Open download page', 'cannot find it yet', 'was not found') })
+}
+$Scenarios['node-fallback-older'] = @{
+  Description = 'node-fallback where Node.js 22 is on PATH: the cause lines say "This computer has Node.js 22, and Mordecai needs 24 or newer." and that winget couldn''t install it; setup''s own Node.js is used for Mordecai and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhasePs @{ OldNode = $true
+      Saw = @("This computer has Node\.js 22, and Mordecai needs 24 or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
+}
+$Scenarios['node-fallback-update'] = @{
+  Description = 'node-fallback, then the Update Mordecai icon: no winget request, no download, the "Using Node.js" line and an update; then an update that replaces the setup tool keeps setup''s own Node.js; then the uninstaller leaves no setup folder.'
+  Expect = 'green'
+  Phases = @($NodeFallbackPhasePs,
+    @{ Entry = 'update-icon'; Bare = @(); KeepGit = $true; Winget = $NoWingetAnswers; NodeDownload = 'ok'; NoLocalPath = $true; GlobalUnchanged = $true
+      Saw = @('Using Node\.js \d+\.\d+\.\d+ from the setup folder, where setup put it earlier\.') + $UpdateWordsPs
+      NotSaw = @('==== Downloading', 'Setup can download', 'Mordecai needs Node') + $NoFirstInstallWords + $UpdateIconNotShown
+      SetupHas = @('node\node.exe', 'node-version'); MsCallCounts = $OneDeploy; Check = 'update' },
+    @{ Entry = 'update-icon'; Bare = @(); KeepGit = $true; Winget = $NoWingetAnswers; Before = $SeedOtherTool; ToolReplaced = $true; NoLocalPath = $true
+      Saw = @('Using Node\.js \d+\.\d+\.\d+ from the setup folder') + $UpdateWordsPs; NotSaw = @('==== Downloading') + $NoFirstInstallWords + $UpdateIconNotShown
+      SetupHas = @('node\node.exe', 'node-version'); MsCallCounts = $OneDeploy; Check = 'update' },
+    @{ Entry = 'uninstall'; Check = 'uninstalled' })
+}
+$Scenarios['node-fallback-stale'] = @{
+  Description = 'node-fallback where the setup folder already holds a node folder whose node.exe reports v22 (a stale copy): it isn''t used, and the fallback replaces it and finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhasePs @{ Before = { param($Sandbox, $AppDir) Add-StaleSetupNode $Sandbox }; NotSaw = @('Using Node\.js', 'cannot find it yet', 'was not found') })
+}
+$Scenarios['node-download-mismatch'] = @{
+  Description = 'node-fallback where the zip doesn''t match the pinned checksum: the mismatch stop in the stop dialog, nothing unpacked or left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhasePs 'mismatch' $NodeStops.mismatch @('==== Unpacking'))
+}
+$Scenarios['node-download-unchecked'] = @{
+  Description = 'node-fallback where the downloads list has no line for this chip, then where its hash has 63 characters: the couldn''t-check stop before the download dialog, nothing copied, unpacked or left.'
+  Expect = 'green'
+  Phases = @((New-NodeStopPhasePs 'no-chip' $NodeStops.unchecked @('Setup can download', '==== Downloading', '==== Unpacking')),
+    (New-NodeStopPhasePs 'short-hash' $NodeStops.unchecked @('Setup can download', '==== Downloading', '==== Unpacking')))
+}
+$Scenarios['node-download-wont-run'] = @{
+  Description = 'node-fallback where the zip''s node.exe isn''t a program: the wouldn''t-run stop in the stop dialog, and nothing of the download is left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhasePs 'wont-run' $NodeStops.wontRun)
 }
 
 $Scenarios['git-per-user-node'] = @{

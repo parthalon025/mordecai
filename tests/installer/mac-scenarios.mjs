@@ -6,6 +6,10 @@
 //               update-icon   the Update Mordecai.command the installer left in the setup folder; the curl stand-in serves the getter
 //                             from the working tree for the one address the icon asks for, at the repository and branch the setup folder records
 //               uninstall     the Uninstall Mordecai.command the installer left in the setup folder
+//               uninstall-line  INSTALL.md's Mac no-icon line (/bin/bash -c "$(curl -fsSL <address of uninstall-mac.sh>)"), run as text; the
+//                             curl stand-in serves the working tree's uninstall-mac.sh for that one address, and the app folder is the default
+//                             <home>/Mordecai. After a run that stopped no Uninstall icon exists (the icons are written near the end), so
+//                             this is how a Manager reaches the uninstaller then; package 12's `line` entry (#315) later folds it in
 //   env         more environment for the installer (MORDECAI_GESTALT, FAKE_MS_FAIL, FAKE_NPM_FAIL, ...). FAKE_MS_FAIL also reaches the
 //               stand-in Git host and Git Credential Manager (fake-git.mjs lists their upload-* and gcm-* words)
 //   before      what the sandbox needs before the entry runs (mac-harness.mjs prepareBefore). weekly-check: the runs decline the weekly
@@ -69,6 +73,22 @@
 //               Apple's "install requested" note, exit 0; refuses = "command line tools are already installed", exit 1; refuses-home =
 //               a refusal whose line holds the sandbox's home folder, exit 1
 //   xcodeInstallCalls  how many `xcode-select --install` calls this run must have made (the licence stops make none)
+//   noNode      true: a Mac with no Node.js. PATH is the stand-ins, the system folders and the stand-in git wrapper (git "runner": the runner's
+//               own Git, by its full path); neither the runner's Node.js folder nor the folder of a Git beside it is on it, and a PATH that
+//               still resolves node refuses the phase. Not with `node`
+//   node        v22: a stand-in node first on PATH that reports v22 (everything else runs the runner's own Node.js): an older Node.js on PATH
+//   chip        arm64 | x64 | unknown: what the uname and sysctl stand-ins answer (sysctl -n hw.optional.arm64 prints 1 only for arm64; uname -m
+//               prints x86_64 only for x64); every other call is the Mac's own. The Node.js download stand-in holds that chip's file alone
+//   nodeDownload the download stand-in for Node.js (DOWNLOAD_VARIANTS, as gcmDownload): a .tar.gz in Node.js's layout (a top folder with bin/node
+//               and bin/npm; its node prints the listed version for the version switch, else runs the runner's Node.js; its npm runs the
+//               stand-in npm), listed in the downloads list with its real hash. Every phase has it, with the two levers
+//   setupHas/setupLacks  names in the setup folder that must (not) be there after the phase
+//   setupNode   listed: the setup folder's node/bin/node reports the version the downloads list names
+//   ownNode     true: setup ran a program of its own Node.js (the stand-in in the setup folder records each call but its version switch)
+//   opened      the addresses the open stand-in was asked for, exactly and in order ([] for none)
+//   noHomePathInNodeStep  true: the Terminal's Node.js step ("==== Checking for Node.js" up to the next step) and every dialog that names
+//               Node.js hold no home folder
+//   Every phase is also held to: the sudo stand-in was never called, and no dialog's script says "with administrator privileges".
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
 // A scenario with pristine = true sets FAKE_MS_PRISTINE, for every phase, to the working tree's generated folder: the stand-in setup tool then
 // puts back a connector file it trimmed (FAKE_MS_SKIP) when a later add comes without the policy; a file it never trimmed is never touched.
@@ -85,6 +105,10 @@ export const SETUP_DIALOGS = [
   { match: "^Setup stopped\\.", click: "OK", symptom: true },
   { match: "^This sets up your own copy of Mordecai", click: "Start" },
   { match: "^Publish Mordecai", click: "Update" },
+  // The Node.js question (spec #361): a list; Download Node.js for Mordecai only, which the osascript stand-in answers only while
+  // MORDECAI_DOWNLOAD_DIR names the sandbox's download folder. Before today's dialog, whose rule below is the symptom. The first line is
+  // what the installer says when MORDECAI_DOWNLOADS names another list (every phase here sets it).
+  { match: "^(Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\\.\\s+)?Mordecai needs Node\\.js", choose: "Download Node.js for Mordecai only", click: "OK" },
   { match: "^Mordecai needs ", click: "Cancel", symptom: true },
   // The Git Credential Manager download question (spec #369): Download, which the osascript stand-in answers only while
   // MORDECAI_DOWNLOAD_DIR names the sandbox's download folder; a scenario answers Cancel with a rule of its own (its dialogs come first).
@@ -113,13 +137,14 @@ export const UNINSTALL_DIALOGS = [
 export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. ", send: "\n" }];
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
-export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined"];
+export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "uninstall-line"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload",
+  "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -619,6 +644,164 @@ export const TOOLS_SCENARIOS = {
 };
 Object.assign(SCENARIOS, TOOLS_SCENARIOS);
 
+// ---- The Node.js step on a Mac with no Node.js and no administrator (spec #361, ticket #364) ----
+// Recorded red on today's code, whose Node.js step shows a dialog with one Open download page button and ends with exit code 0: it never
+// offers Node.js for this Mac alone. The fix tickets (#367 and the downloads-list reader of #375) turn each green with the words below,
+// which are the spec's, written out here: the harness never imports the installer. Every phase sets both levers (MORDECAI_DOWNLOADS the
+// sandbox's list, so the announced line leads the question; MORDECAI_DOWNLOAD_DIR its download folder).
+const ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.");
+const NODE_QUESTION = "^(Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\\.\\s+)?Mordecai needs Node\\.js";
+const NODE_CHOICE = "Download Node\\.js for Mordecai only";
+const NODE_VERSION = "\\d+\\.\\d+\\.\\d+";
+const NODE_DOWNLOADING = `==== Downloading Node\\.js ${NODE_VERSION} from nodejs\\.org`;
+const NODE_READY = `Node\\.js ${NODE_VERSION} is ready in the setup folder\\. Setup uses it for Mordecai only\\.`;
+const NODE_USING = `Using Node\\.js ${NODE_VERSION} from the setup folder, where setup put it earlier\\.`;
+const NODE_OLDER = words("This computer has Node.js 22, and Mordecai needs 24 or newer.");
+const IT_NODE = "ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer.";
+const NODE_LINE_UNKNOWN_CHIP = "Setup couldn't tell which Node.js build fits this computer, so it can't offer to download Node.js.";
+const NODE_LINE_BAD_LIST = "Setup couldn't check which Node.js build to download (its list of downloads is missing or damaged), so it can't offer to download Node.js.";
+const NODE_LINE_SHARED = `If the download page's installer asks for an administrator's name and password and you don't have them, ${IT_NODE}`;
+// Today's dialog, word for word (what the fix still shows when the chip or the pin can't be read), as the stand-in flattens it.
+const NODE_TODAY_RULE = "^Mordecai needs Node\\.js, version 24 or newer\\.\\n\\nClick Open download page";
+const NODE_TODAY = "^Mordecai needs Node\\.js, version 24 or newer\\. \\| Click Open download page, download the LTS version for Mac and install it\\. Then double-click Install-Mordecai again\\.$";
+const NODE_STOPS = {};
+NODE_STOPS.download = "Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js 24 or newer (an LTS version) on this computer.";
+NODE_STOPS.mismatch = `The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ${IT_NODE}`;
+NODE_STOPS.unpack = `Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ${IT_NODE}`;
+NODE_STOPS.wontRun = "Node.js was downloaded, but this Mac wouldn't run it from your home folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js 24 or newer (an LTS version), then double-click Install-Mordecai again.";
+// The names setup keeps in its folder for Node.js: the mark (written before anything is fetched), the program, the unpack folder, the file.
+const NODE_NAMES = ["node", "node-version", "node-unpack", "node-download.tar.gz"];
+const NODE_FINISHED = { setupHas: ["node/bin/node", "node-version"], setupLacks: ["node-unpack", "node-download.tar.gz"] };
+const NODE_LEFT_NOTHING = { setupLacks: NODE_NAMES };
+// Today the question has no download choice: the dialog is one button and Open download page, so the choice the rule names isn't there.
+const TODAY_NO_CHOICE = "no choice 'Download Node\\.js for Mordecai only'";
+const nodePhase = (more) => ({ entry: "package", noNode: true, chip: "arm64", noHomePathInNodeStep: true, ...more });
+const nodeScenario = (description, phases, expectSymptom = TODAY_NO_CHOICE) => ({ description: `${description} Recorded red on today's code.`, expect: "red", expectSymptom, phases });
+// A phase that must stop with a Node.js stop: the stop's words (exact, in the Terminal and in the dialog, which has no generic tail), the mark
+// and nothing else of the download left, no home folder and no private text, nothing registered or published.
+const nodeStop = (variant, stop, more = {}) => nodePhase({
+  nodeDownload: variant,
+  expectStop: words(stop),
+  lastSaw: [words(stop)],
+  stopDialog: [`^Setup stopped\\.\\n\\n${reEscape(stop)}\\n\\nThe Terminal window shows the details\\.$`],
+  setupHas: ["node-version"],
+  setupLacks: ["node", "node-unpack", "node-download.tar.gz"],
+  noPrivateText: true,
+  noMsCalls: ["app init", "app add data-source", "app deploy"],
+  ...more,
+});
+// The question is shown, today's dialog stays (the chip or the pin can't be read), and nothing is downloaded or written in the setup folder.
+const nodeToday = (terminalLine, more) => nodePhase({
+  dialogs: [{ match: NODE_TODAY_RULE, click: "Cancel", symptom: true }],
+  expectStop: NODE_TODAY,
+  sawInWindow: [`${words(terminalLine)}[\\s\\S]*${words(NODE_LINE_SHARED)}`],
+  notSaw: [NODE_CHOICE],
+  opened: [],
+  ...NODE_LEFT_NOTHING,
+  ...more,
+});
+const FALLBACK = { saw: [ANNOUNCED, "Mordecai needs Node\\.js, version 24 or newer\\.", NODE_CHOICE, NODE_DOWNLOADING, NODE_READY], ownNode: true, opened: [], globalUnchanged: true, ...NODE_FINISHED, check: "fresh" };
+const UPDATE_PHASE = { saw: UPDATE_WORDS, notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION], msCallCounts: { "^app deploy$": 1 }, check: "update" };
+
+export const NODE_SCENARIOS = {
+  "node-fallback": nodeScenario(
+    "A Mac with no Node.js, Apple silicon, no administrator (sudo and the administrator box refused): the Manager chooses Download Node.js for Mordecai only, MORDECAI_DOWNLOADS is set (the announced line shows), setup's own Node.js reports the listed version and runs the setup tool, nothing is opened, nothing is written to a shell profile.",
+    [nodePhase(FALLBACK)],
+  ),
+  "node-fallback-x64": nodeScenario(
+    "node-fallback on the Intel chip (chip x64): only the x64 file is in the download folder, so fetching it is what finishes the run.",
+    [nodePhase({ ...FALLBACK, chip: "x64" })],
+  ),
+  "node-fallback-older-node": nodeScenario(
+    "node-fallback where a Node.js 22 is on PATH (node v22): the cause line names Node.js 22, and the PATH one is left as it was.",
+    [{ ...nodePhase({ ...FALLBACK, saw: [...FALLBACK.saw, NODE_OLDER] }), noNode: false, node: "v22" }],
+  ),
+  "node-chip-unknown": nodeScenario(
+    "A Mac whose chip can't be told (chip unknown: sysctl and uname answer nothing useful): the Terminal says setup can't tell which build fits and the shared line, then today's dialog word for word; nothing is downloaded and nothing is in the setup folder.",
+    [nodeToday(NODE_LINE_UNKNOWN_CHIP, { chip: "unknown" })],
+    "check failed: the Terminal window never showed",
+  ),
+  "node-pin-missing-line": nodeScenario(
+    "A downloads list with no Node.js line for this chip (nodeDownload no-chip-line): the Terminal says the list is missing or damaged and the shared line, then today's dialog; nothing is downloaded.",
+    [nodeToday(NODE_LINE_BAD_LIST, { nodeDownload: "no-chip-line" })],
+    "check failed: the Terminal window never showed",
+  ),
+  "node-pin-short-hash": nodeScenario(
+    "A downloads list whose Node.js hash has 63 characters (nodeDownload short-hash): the same Terminal line and today's dialog; nothing is downloaded.",
+    [nodeToday(NODE_LINE_BAD_LIST, { nodeDownload: "short-hash" })],
+    "check failed: the Terminal window never showed",
+  ),
+  "node-cancel": nodeScenario(
+    "The Manager cancels the question: today's quiet exit, nothing opened, nothing downloaded or written in the setup folder. The question must offer the download choice (today it can't), so this is red until the fix.",
+    [nodePhase({
+      dialogs: [{ match: NODE_QUESTION, click: "Cancel", symptom: true }],
+      expectStop: NODE_QUESTION,
+      saw: [NODE_CHOICE],
+      opened: [],
+      ...NODE_LEFT_NOTHING,
+    })],
+    "check failed: the Manager was never shown: Download Node",
+  ),
+  "node-open-page": nodeScenario(
+    "The Manager chooses the download page: today's action (the page is opened, nothing else) and exit, nothing downloaded or written in the setup folder. The question must offer the download choice beside it (today it can't), so this is red until the fix.",
+    [nodePhase({
+      dialogs: [{ match: NODE_QUESTION, choose: "Open the download page", click: "OK", symptom: true }],
+      expectStop: NODE_QUESTION,
+      saw: [NODE_CHOICE],
+      opened: ["https://nodejs.org/en/download"],
+      ...NODE_LEFT_NOTHING,
+    })],
+    "check failed: the Manager was never shown: Download Node",
+  ),
+  "node-update-icon": nodeScenario(
+    "node-fallback, then the Update Mordecai icon with no downloads list and no download folder set: no question, no download, the Using Node.js line (setup's own Node.js, found in the setup folder) and the announced line absent, and a finished update.",
+    [
+      nodePhase(FALLBACK),
+      nodePhase({
+        entry: "update-icon",
+        env: { MORDECAI_DOWNLOADS: null, MORDECAI_DOWNLOAD_DIR: null },
+        ...UPDATE_PHASE,
+        saw: [...UPDATE_WORDS, NODE_USING],
+        notSaw: [...UPDATE_PHASE.notSaw, ANNOUNCED, "Mordecai needs Node", "==== Downloading Node"],
+        ownNode: true,
+      }),
+    ],
+  ),
+  "node-stale-own": nodeScenario(
+    "The setup folder already holds a Node.js that reports v22 (stale-own-node): it is not used, the download replaces it, and the setup folder's node then reports the listed version.",
+    [nodePhase({ ...FALLBACK, before: "stale-own-node", setupNode: "listed" })],
+  ),
+  "node-stop-download": nodeScenario(
+    "The download is missing from the folder (nodeDownload file-missing): the download stop in its exact words, only the mark left in the setup folder.",
+    [nodeStop("file-missing", NODE_STOPS.download)],
+  ),
+  "node-stop-mismatch": nodeScenario(
+    "The download's checksum isn't the listed one (nodeDownload wrong-hash): the mismatch stop, the file deleted, nothing unpacked.",
+    [nodeStop("wrong-hash", NODE_STOPS.mismatch)],
+  ),
+  "node-stop-unpack": nodeScenario(
+    "The file matches its checksum but isn't a tarball (nodeDownload bad-archive): the unpack stop, nothing left but the mark.",
+    [nodeStop("bad-archive", NODE_STOPS.unpack)],
+  ),
+  "node-stop-wont-run": nodeScenario(
+    "The unpacked node has no execute right (nodeDownload not-a-program): the won't-run stop, nothing left but the mark.",
+    [nodeStop("not-a-program", NODE_STOPS.wontRun)],
+  ),
+  "node-stop-other-version": nodeScenario(
+    "The unpacked node reports another version (nodeDownload other-version): the same won't-run stop, nothing left but the mark.",
+    [nodeStop("other-version", NODE_STOPS.wontRun)],
+  ),
+  "node-uninstall": nodeScenario(
+    "node-fallback, then the Uninstall Mordecai icon: the setup folder (with its Node.js) and the app folder are gone, and files that are not Mordecai's stay.",
+    [nodePhase(FALLBACK), nodePhase({ entry: "uninstall", before: "weekly-check", check: "uninstalled" })],
+  ),
+  "node-stop-uninstall": nodeScenario(
+    "A checksum-mismatch stop, then INSTALL.md's no-icon Mac line through the uninstall-line entry (no Uninstall icon exists after a stop): the setup folder the mark made is gone. Package 12's line entry (#315) replaces this entry later.",
+    [nodeStop("wrong-hash", NODE_STOPS.mismatch), nodePhase({ entry: "uninstall-line", check: "uninstalled" })],
+  ),
+};
+Object.assign(SCENARIOS, NODE_SCENARIOS);
+
 // ---- A network that checks secure connections (#339) ----
 // The Windows harness's certificate scenarios (scenarios.ps1, Add-RouteScenario $Cert), on the Mac: the same names and phases, with
 // "Terminal window" where the Mac differs. The stand-in npm fails every install with npm 11's certificate failure (FAKE_NPM_FAIL=cert)
@@ -791,13 +974,13 @@ Object.assign(SCENARIOS, FAULT_SCENARIOS);
 // a later ticket adds a group entry here, its step in ci.yml, and writes no check.
 const ciCodes = (names) => Object.fromEntries(names.map((n) => [n, SCENARIOS[n].expect === "red" ? 1 : 0]));
 export const CI_GROUPS = [
-  { step: "The seven scenarios", scenarios: ciCodes(["fresh", "update", "update-icon-older", "gestalt-added", "uninstall", "fault-build", "desktop-unwritable"]), windows: null },
-  { step: "The download mark scenario (#288)", scenarios: ciCodes(["uninstall-icon-quarantine"]), windows: null },
+  { step: "The eight scenarios", scenarios: ciCodes(["fresh", "update", "update-icon-older", "gestalt-added", "uninstall", "fault-build", "desktop-unwritable", "uninstall-icon-quarantine"]), windows: null },
   { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
   { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => !(n in TOOLS_SCENARIOS) && SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
   { step: "The Git and Apple tool scenarios (#362)", scenarios: ciCodes(Object.keys(TOOLS_SCENARIOS)), windows: null },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
   { step: "The connector action scenarios (#318)", scenarios: ciCodes(Object.keys(CONNECTOR_ACTION_SCENARIOS)), windows: { helper: "Add-ConnectorActionScenario", list: "$ConnectorAction", macOnly: [] } },
+  { step: "The Node.js scenarios (#364)", scenarios: ciCodes(Object.keys(NODE_SCENARIOS)), windows: null },
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
 ];

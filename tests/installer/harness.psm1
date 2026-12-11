@@ -853,8 +853,13 @@ function Get-ClickRisk([string]$Button, [string]$Path, [string]$StandInDir, [int
 # Why a PowerShell-route bare phase must not run, or $null. install-windows.ps1 rebuilds PATH from this computer's saved PATH
 # (Update-Path) after a winget code that went in, which the harness can't sandbox: so every id the installer can ask for must
 # answer a code that didn't go in ($Answers: id -> @{ Code; Says } or @{ UserGit }; an id with no answer exits 0), and the
-# installer under test ($InstallerText) must read winget's code before it rebuilds PATH (Get-WingetCodeProblem).
-function Get-PathRebuildRisk([hashtable]$Answers, [string]$InstallerText) {
+# installer under test ($InstallerText) must read winget's code before it rebuilds PATH (Get-WingetCodeProblem). -NoWinget: a
+# bare computer with no winget at all (#327), so there is no winget code and no rebuild after one; it carries no answers.
+function Get-PathRebuildRisk([hashtable]$Answers, [string]$InstallerText, [switch]$NoWinget) {
+  if ($NoWinget) {
+    if ($Answers -and $Answers.Count) { return "a computer with no winget carries winget answers ($(@($Answers.Keys) -join ', ')): it can't have both" }
+    return $null
+  }
   foreach ($id in $script:InstallerWingetIds) {
     $a = if ($Answers) { $Answers[$id] } else { $null }
     $why = if (-not $a) { 'has no answer, so the stand-in exits 0' }

@@ -365,6 +365,9 @@ function Install-Program([string]$name, [string]$wingetId, [string]$page) {
   $todayRisk = Get-PathRebuildRisk $failing $todayInstallProgram
   Expect "the PATH rebuild guard refuses today's Install-Program text (got: $todayRisk)" ($todayRisk -match 'Update-Path')
   Expect 'the PATH rebuild guard refuses an installer with no Install-Program' ($null -ne (Get-PathRebuildRisk $failing 'Write-Host hi'))
+  # A computer with no winget (#327) asks winget nothing, so nothing rebuilds PATH; it carries no answers.
+  Expect 'the PATH rebuild guard allows a computer with no winget' ($null -eq (Get-PathRebuildRisk $null $todayInstallProgram -NoWinget))
+  Expect 'the PATH rebuild guard refuses a computer with no winget that carries answers' ($null -ne (Get-PathRebuildRisk $failing $fixedInstallProgram -NoWinget))
   # The harness's went-in codes are the installers' (the installer lint holds the two shells' lists equal).
   Expect "the harness's went-in codes are install-windows.cmd's" ($cmdText.Contains("set `"WINGET_WENT_IN=$($WingetWentIn -join ' ')`""))
   # A bare computer has no npm shim (npm needs Node.js); the other runs do.
@@ -668,6 +671,28 @@ try {
     foreach ($d in 'Desktop', 'Programs') { $p = Join-Path $iconBox.Icons $d; if (Test-Path -LiteralPath $p) { Reset-IconFolderDenied $p } }
     Remove-Item -LiteralPath $iconScratch -Recurse -Force -ErrorAction SilentlyContinue
   }
+}
+
+# ---- The weekly task's refusal: install-windows.ps1's Test-AccessDeniedNumber (spec #280, review finding) ----
+
+# Register-ScheduledTask fails with a CimException, whose HResult is the generic 0x80131500 and whose NativeErrorCode is the CIM
+# enum (AccessDenied is 2), so only that enum (or the access-denied number in its error data) can mark the task "denied".
+# The installer's own function is read out of the installer (not copied), then run on exceptions built as the real one is.
+$installerAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\..\scripts\install\install-windows.ps1'), [ref]$null, [ref]$null)
+$denyParts = @($installerAst.FindAll({ param($n)
+      ($n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-AccessDeniedNumber') -or
+      ($n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$AccessDeniedHResult') }, $true))
+Expect "the installer holds Test-AccessDeniedNumber and its HResult name (found $($denyParts.Count) parts)" ($denyParts.Count -eq 2)
+foreach ($part in $denyParts) { Invoke-Expression $part.Extent.Text }
+$cimCtor = [Microsoft.Management.Infrastructure.CimException].GetConstructors('NonPublic,Public,Instance') | Where-Object { $_.GetParameters().Count -eq 4 }
+$miResult = $cimCtor.GetParameters()[0].ParameterType
+$cimError = { param($name) $cimCtor.Invoke(@([Enum]::Parse($miResult, $name), 'x', $null, 'x')) }
+if ($denyParts.Count -eq 2) {
+  Expect 'a CimException for ACCESS_DENIED is access denied' (Test-AccessDeniedNumber (& $cimError 'ACCESS_DENIED'))
+  Expect 'a CimException for FAILED is not' (-not (Test-AccessDeniedNumber (& $cimError 'FAILED')))
+  Expect 'an access-denied CimException inside another exception is access denied' (Test-AccessDeniedNumber ([InvalidOperationException]::new('outer', (& $cimError 'ACCESS_DENIED'))))
+  Expect 'an exception whose HResult is 0x80070005 is access denied' (Test-AccessDeniedNumber ([UnauthorizedAccessException]::new('Access is denied.')))
+  Expect 'any other exception is not' (-not (Test-AccessDeniedNumber ([InvalidOperationException]::new('no'))))
 }
 
 # A run starts as Node.js does on a computer nobody set up for a company network: none of Node.js's certificate settings
