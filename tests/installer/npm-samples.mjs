@@ -28,6 +28,24 @@ export const NPM_SAMPLES = {
     reason: "read ECONNRESET",
     lines: () => ["code ECONNRESET", "syscall read", "errno ECONNRESET", request("read ECONNRESET", false), "network This is a problem related to network connectivity."],
   },
+  // A network that only works through a proxy, tried directly (#377): the name of the package source can't be looked up.
+  ENOTFOUND: {
+    code: "ENOTFOUND",
+    reason: "getaddrinfo ENOTFOUND registry.example.invalid",
+    lines: () => [
+      "code ENOTFOUND",
+      "syscall getaddrinfo",
+      "errno ENOTFOUND",
+      request("getaddrinfo ENOTFOUND registry.example.invalid", false),
+      "network This is a problem related to network connectivity.",
+      "network In most cases you are behind a proxy or have bad network settings.",
+    ],
+  },
+  // A connection the computer's firewall refused: EPERM whose syscall is connect.
+  EPERM_CONNECT: { code: "EPERM", reason: "connect EPERM 127.0.0.1:9", lines: () => ["code EPERM", "syscall connect", "errno EPERM", request("connect EPERM 127.0.0.1:9", false)] },
+  // A proxy that asks for a sign-in: copied from npm 11.12.1 run against a loopback proxy answering CONNECT with 407 (Negotiate and
+  // NTLM) on 2026-12-11; only the address is the made-up one.
+  E407: { code: "E407", reason: "", lines: () => ["code E407", `407 Proxy Authentication Required - GET ${SAMPLE_ADDRESS}`] },
   E404: { code: "E404", reason: "", lines: () => ["code E404", `404 Not Found - GET ${SAMPLE_ADDRESS} - Not found`] },
   ETARGET: { code: "ETARGET", reason: "", lines: () => ["code ETARGET", "notarget No matching version found for @microsoft/cmr-cli@9.9.9."] },
   none: { code: "", reason: "", lines: () => ["The stand-in npm failed without a code (fake)."] },

@@ -107,7 +107,17 @@
 #   MsTrust     @{ <regex> = 'plain'/'trust' for each ms call of that kind, in order }, matched as MsCalls (trust: NODE_OPTIONS held
 #               --use-system-ca): '^auth login$' = @('plain', 'trust') signs in once without the option and once with it
 #   GlobalUnchanged  $true: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, read only; the
-#               sandbox home's .npmrc and .gitconfig)
+#               sandbox home's .npmrc and .gitconfig), and (#377) a SHA-256 of each current-user internet settings value and of each
+#               User and Machine proxy variable
+#   ProxySettings  none (default) | manual | manual-source | script: the settings fixture every installer of the phase reads as this
+#               computer's proxy (MORDECAI_PROXY_SETTINGS; tests/installer/proxy-samples.mjs), its proxy a closed port on 127.0.0.1 the
+#               harness holds for the phase. A phase whose fixture or HTTPS_PROXY/HTTP_PROXY names anything but 127.0.0.1 is refused.
+#   RunProxy    fixture: the run's own HTTPS_PROXY and HTTP_PROXY are the fixture's proxy
+#   HandOn      $true: the run starts with the getter's hand-on (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1)
+#   NpmProxied  'direct'/'proxy' for each npm install and npm ci of the run, in order (proxy: through the fixture's proxy, loopback
+#               left out, NODE_USE_ENV_PROXY=1)
+#   ProxyStays  $true: every npm and ms call from the first one through the proxy on goes through it too
+#   NoProxyHas  a host every npm install after the first holds in NO_PROXY
 #   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
 #               launcher (gcm-standin.cs) on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH
 #               and no helper setting; wont-run a git-credential-manager.exe and a -core.exe on PATH, ahead of Git's own folder,
@@ -1109,8 +1119,8 @@ $Scenarios['percent-get-node'] = @{
   Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['bracket-ps'] = @{
-  Description = 'A [ and ] in the parent, PowerShell route: Resolve-Path and Set-Location in the first two lines of install-windows.ps1 read the path as a wildcard pattern.'
-  Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
+  Description = 'A [ and ] in the parent, PowerShell route: the first two lines of install-windows.ps1 read and enter the app folder by literal path (before #309 Resolve-Path and Set-Location read it as a wildcard pattern, found nothing, and Git ran in the Windows PowerShell folder: Setup stopped at "Couldn''t prepare this folder with Git."). The Windows-folder guard stays: a red run would have run Git there.'
+  Expect = 'green'
   Phases = @(@{ Entry = 'package'; Folder = $Bracket; WindowsFolder = $true; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['bracket-node'] = @{
@@ -1333,6 +1343,55 @@ Add-RouteScenario $Cert 'offline-register' 'Microsoft''s setup tool can''t reach
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'offline-init' }; ExpectStop = "Microsoft didn't register the app\. $ToolOfflineLead"; LastSaw = @("$RegisterNot$ToolOfflineLead\r?\n\r?\n$SaidOffline")
     LastNotSaw = $NoCmr; NotSaw = @($CertRetryLine); MsCallCounts = @{ '^app init' = 1; '^app add data-source' = 0 }; NoTrust = $true; NoMsCalls = $NothingAfterRegister }) -BarePs
 foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
+
+# ---- A network that needs a proxy: npm (#377, #378) ----
+# Every phase reads the computer's proxy from a settings fixture (ProxySettings: none by default, manual, manual-source or script),
+# whose proxy is a closed port on 127.0.0.1 the harness holds for the phase. The stand-in npm fails every install the way npm does
+# when it can't connect (FAKE_NPM_FAIL=offline) until the call goes through that proxy with loopback left out of it, or always
+# (offline-always), or until the company source is left out (offline-source), or with a proxy's 407 (proxy-407). Setup tries once
+# more through the computer's proxy, keeps it for the rest of the run, and changes nothing outside the run (GlobalUnchanged also
+# compares this computer's internet settings and proxy variables). NpmProxied, ProxyStays and NoProxyHas read the stand-ins' logs.
+$ProxyRetryLine = Get-WordsPattern "Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run."
+$TrustAddOn = Get-WordsPattern "For the rest of this run it also trusts the certificates this computer already trusts, as your browser does."
+$LeaveOutLine = Get-WordsPattern "Setup tries once more and leaves out of the proxy the addresses this computer leaves out, as your browser does."
+$ProxyAddOn = Get-WordsPattern "It also goes through the proxy this computer is set to use, as your browser does."
+$NpmProxyWords = Get-WordsPattern "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block npm's package source. Show them the lines starting with ""npm error"" in"
+$NpmScriptWords = Get-WordsPattern "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the lines starting with ""npm error"" in"
+$ToolCouldnt = "Couldn't download Microsoft's setup tool \(@microsoft/cmr-cli@1\.1\.0\)\."
+# The route's own window word after the sentence (ROUTE_WORDS).
+$NpmWindowWords = @{ 'LastSaw-ps' = @('in\s+the\s+black\s+window\.'); 'LastSaw-node' = @('in\s+this\s+window\.') }
+$ProxyRetried = "$ProxyRetryLine\s*$TrustAddOn"
+$ProxyRecovers = @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('direct', 'proxy', 'proxy')
+  ProxyStays = $true; TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($ProxyRetried); MsCallCounts = @{ '^app init' = 1; '^app deploy$' = 1 }; Check = 'fresh' }
+$ProxyNet = @{}
+Add-RouteScenario $ProxyNet 'proxy-npm' 'A network that only works through the proxy this computer is set to use (FAKE_NPM_FAIL=offline, a manual proxy in its settings): the setup tool''s npm ci fails once, setup says it tries once more through that proxy and trusts the computer''s certificates, and every later npm and ms call goes through it with loopback left out; the upload to the loopback Git host works; one registration, one publish; nothing outside the run changed.' @(
+  $ProxyRecovers) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-again' 'Nothing is remembered: a first install on such a network retries the setup tool''s install through the proxy; the update after it starts direct again, retries the app''s install through the proxy, and publishes.' @(
+  $ProxyRecovers,
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust'); NpmProxied = @('direct', 'proxy'); ProxyStays = $true; GlobalUnchanged = $true
+    SawInWindow = @($ProxyRetried); Check = 'update' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-fails' 'The proxy this computer is set to use doesn''t get through either (offline-always): one retry through it, then "Couldn''t download Microsoft''s setup tool (...)." and the proxy sentence with npm''s package source and the route''s window; exactly two npm calls and nothing after.' @(
+  (@{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmProxyWords"; SawInWindow = @($ProxyRetried)
+    NpmInstalls = @('plain', 'trust'); NpmProxied = @('direct', 'proxy'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWords)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-407' 'The run already goes through the computer''s proxy (its HTTPS_PROXY is the settings'' proxy), which asks for a sign-in (proxy-407): no retry, and the proxy sentence.' @(
+  (@{ Entry = 'package'; ProxySettings = 'manual'; RunProxy = 'fixture'; Env = @{ FAKE_NPM_FAIL = 'proxy-407' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmProxyWords"
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWords)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-script' 'The computer finds its proxy through a proxy script (ProxySettings script), and npm can''t connect directly: no retry line, and the script sentence; one npm call.' @(
+  (@{ Entry = 'package'; ProxySettings = 'script'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmScriptWords"
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWords)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-none' 'No proxy setting at all (the default fixture), and npm can''t connect (offline-always): no retry, today''s words byte for byte, one npm call. It holds today''s path.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmNetworkWords"
+    NotSaw = @($ProxyRetryLine, $NpmProxyWords, $NpmScriptWords); NpmInstalls = @('plain'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-handoff' 'The run starts with what the getter hands on after its retry through the proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1) on a network that only works through it (offline): no retry line, every call passes the first time through the proxy, and it publishes. It holds the hand-on.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; HandOn = $true; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'plain'); NpmProxied = @('proxy', 'proxy'); ProxyStays = $true
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-handoff-source' 'As proxy-handoff, where the computer leaves a made-up company package source out of the proxy and npm reaches it only direct (offline-source): one failed npm call, the leave-out retry line, and the second call''s NO_PROXY holds the source; it publishes.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual-source'; HandOn = $true; Env = @{ FAKE_NPM_FAIL = 'offline-source' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('proxy', 'proxy', 'proxy')
+    NoProxyHas = 'packages.contoso.invalid'; SawInWindow = @("$LeaveOutLine\s*$TrustAddOn"); NotSaw = @($ProxyRetryLine); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-cert' 'A network that checks secure connections (FAKE_NPM_FAIL=cert) on a computer set to use a proxy (manual): the certificate retry line plus the proxy add-on, and the one retry carries both the trust option and the proxy; it publishes.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('direct', 'proxy', 'proxy'); ProxyStays = $true; TrustStays = $true
+    SawInWindow = @("$CertRetryLine\s*$ProxyAddOn"); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+foreach ($k in $ProxyNet.Keys) { $Scenarios[$k] = $ProxyNet[$k] }
 
 # ---- A data policy that leaves one action out of a connector (spec #317) ----
 # The stand-in setup tool (FAKE_MS_SKIP, tests/installer/fake-ms/bin/ms.mjs) does what a data policy does: an add for office365 leaves the

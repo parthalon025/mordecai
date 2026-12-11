@@ -5,8 +5,8 @@
 
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; check $LASTEXITCODE instead
 
-$AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-Set-Location $AppDir
+$AppDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+Set-Location -LiteralPath $AppDir
 
 $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }
 # Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
@@ -206,6 +206,9 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # try, as Invoke-Npm's does: retry-env tool says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the
 # lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while this copy has no
 # ms.config.json. No retry applies to any other line, or when the run already trusts the computer's certificates.
+# A retry sets only the names in $RetryNames (setup-check.mjs RETRY_NAMES; tests/lint/installer-network.mjs holds the two lists equal),
+# in this process for the rest of the run: the npm and tool calls, Git and Node.js after it inherit them. Nothing is saved.
+$RetryNames = @('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_OPTIONS')
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
@@ -214,7 +217,7 @@ $MsErrorText = ''
 # for a retry: to the installer lint, a PowerShell function whose name holds retry is a curl retry.
 function Set-RunVariables([string]$Retry) {
   foreach ($line in ($Retry -split "`r?`n")) {
-    if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
+    if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }
     elseif ($line) { Write-Host $line }
   }
 }
@@ -370,12 +373,12 @@ function Read-SetupCheck {
 # Every npm install and npm ci goes through Invoke-Npm (tests/lint/installer.mjs holds the installer to it): -Kind tool (Microsoft's
 # setup tool, $CliPackage) or app (the parts the app is built from), then npm's arguments. Call it as a statement of its own, so
 # npm's output stays on the black window. When npm fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause.
-# A certificate Node.js doesn't trust (a company network that checks secure connections) gets one more try: retry-env says what
-# to set for the rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the certificates this computer trusts,
-# as the browser does) and the line to show, and the call runs again through the relay, which keeps npm's error text in
-# npm-error.txt. Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts the
-# computer's certificates. When the call still fails, $NpmStop is the stop's whole words (npm-stop), or plain words of the same
-# kind when npm-stop printed nothing, else ''. $LASTEXITCODE is npm's: callers stop on it, not on $NpmStop.
+# A certificate Node.js doesn't trust (a company network that checks secure connections), a connection that failed, or a proxy that
+# refused gets one more try when retry-env npm <cause> says one applies: it says what to set for the rest of this run (the proxy this
+# computer is set to use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS with the trust option; only names in
+# $RetryNames are set) and the lines to show, and the call runs again through the relay, which keeps npm's error text in
+# npm-error.txt. Nothing is set outside this run. When the call still fails, $NpmStop is the stop's whole words (npm-stop: the
+# certificate stop, the proxy or script sentence, or today's words), else ''.
 $NpmErrors = Join-Path $Tools 'npm-error.txt'
 $NpmStop = ''
 function Invoke-Npm([string]$Kind) {
@@ -384,8 +387,9 @@ function Invoke-Npm([string]$Kind) {
   $since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   & npm @npmArgs
   $code = $LASTEXITCODE
-  if ($code -ne 0 -and (Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools) -eq 'certificate') {
-    $retry = Read-SetupCheck retry-env npm
+  $cause = if ($code -ne 0) { Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools } else { '' }
+  if ($cause -cin 'certificate', 'network', 'proxy-refused') {
+    $retry = Read-SetupCheck retry-env npm $cause
     if ($LASTEXITCODE -eq 0) {
       Set-RunVariables $retry
       & node $SetupCheck tee-errors $NpmErrors npm @npmArgs

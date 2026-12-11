@@ -182,9 +182,11 @@ import {
   parseSpec,
   prepareSdk,
   prepareTool,
+  proxySentence,
   readToolLock,
   renameImports,
   samePath,
+  scriptSentence,
   SDK_RENAMES,
   setupFolderShown,
   signedOut,
@@ -481,6 +483,8 @@ export const FROZEN_ENV = {
   // The Node.js download's levers (#326, docs/adr/0021): another downloads list, and a local folder standing in for nodejs.org.
   MORDECAI_DOWNLOADS: ["scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
   MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
+  // The proxy reader's lever (#377): a file holding what reg.exe prints, read instead of the computer's settings (the harness's only).
+  MORDECAI_PROXY_SETTINGS: ["scripts/install/setup-check.mjs"],
   MORDECAI_DIR: [
     "Get-Mordecai.cmd",
     "Uninstall-Mordecai.cmd",
@@ -759,6 +763,24 @@ export function folderLiteralProblems(rel, text) {
   return codeLines(rel, text)
     .filter(({ line }) => FOLDER_WORDS.some((re) => re.test(line)) || FOLDER_LIST.test(line))
     .map(({ n }) => `${rel}:${n}: holds a folder stop's words or the list of characters that stop setup. Take them from the Module (setup-check.mjs folder-stop; install-windows.mjs imports folderKind and folderStop), so every route says the same.`);
+}
+
+// The twenty-ninth rule (spec #304, ticket #309): the PowerShell route reads and enters the app folder by literal path. Resolve-Path
+// and Set-Location read their path as a wildcard pattern, so a folder named a[b]c left Resolve-Path with nothing and Set-Location
+// failing (the working folder stayed the Windows PowerShell folder, where setup then ran Git), and a[b stopped with "The specified
+// wildcard character pattern is not valid". Every code line of the route that calls Resolve-Path, Set-Location or Push-Location names
+// -LiteralPath, and the route's first two lines (the folder read, the folder entered) are there at all.
+const LITERAL_PATH_CALLS = /\b(?:Resolve-Path|Set-Location|Push-Location)\b/i;
+/** The PowerShell route's calls that read or enter a folder as a pattern, and the first lines it lacks, as one problem each. */
+export function literalPathProblems(rel, text) {
+  const calls = codeLines(rel, text).filter(({ line }) => LITERAL_PATH_CALLS.test(line));
+  const problems = calls
+    .filter(({ line }) => !/-LiteralPath\b/i.test(line))
+    .map(({ line, n }) => `${rel}:${n}: reads a folder as a wildcard pattern, so a [ or ] in the app folder's name breaks it: ${line.trim()} Give it -LiteralPath.`);
+  for (const call of ["Resolve-Path", "Set-Location"]) {
+    if (!calls.some(({ line }) => new RegExp(`\\b${call}\\b`, "i").test(line))) problems.push(`${rel}: has no ${call} line; the route's first lines read and enter the app folder, by literal path.`);
+  }
+  return problems;
 }
 
 /** The PowerShell route's dialogs: every label sets UseMnemonic to false, so an & in a stop shows (it reads as a shortcut mark otherwise). */
@@ -1392,6 +1414,51 @@ export function findGuideRow(guide, predicate) {
     return problems;
   }
   throw new Error("findGuideRow: the predicate must have opens, contains, perCause or paragraphStart");
+}
+
+// ---- The proxy guide check (#377, #378): a row for each of the stops' proxy and script sentences, and the IT paragraph ----
+// The rows open with the sentence's first sentence, as the stops say it (setup-check.mjs proxySentence and scriptSentence), and say
+// whose move it is; the paragraph under "Before you start" holds every clause the spec lists. Later tickets check only their clause.
+export const PROXY_GUIDE_HEAD = "For your IT admin: networks that need a proxy.";
+const leadOf = (sentence) => sentence.slice(0, sentence.indexOf(". "));
+export const PROXY_GUIDE_ROWS = [leadOf(proxySentence("", "")), leadOf(scriptSentence(""))];
+export const PROXY_GUIDE_CLAUSES = [
+  "connects the way it always has first",
+  "after a connection fails",
+  "per-user proxy in Windows' internet settings",
+  "on a Mac, the network settings",
+  "try once more through it",
+  "For the rest of that run",
+  "curl's `-x` option",
+  "`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and `NODE_USE_ENV_PROXY`",
+  "loopback",
+  "list of addresses to leave out of the proxy",
+  "Nothing is saved and no setting changes",
+  "can't read a proxy script or automatic detection",
+  "can't sign in to a proxy",
+  "a proxy that policy sets for the whole computer or the WinHTTP proxy",
+  "set `HTTPS_PROXY` for the Manager's account",
+  "without a sign-in",
+  "Put only the proxy's address in HTTPS_PROXY, never a user name or password.",
+];
+export function proxyGuideProblems(guide) {
+  const problems = [];
+  for (const lead of PROXY_GUIDE_ROWS) {
+    const rows = guide.rows.filter((row) => row.first.includes(lead));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${lead}", expected one.`);
+    for (const row of rows) {
+      if (!row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for "${lead}" doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for "${lead}" says "team": the guide says "Manager".`);
+    }
+  }
+  const paragraphs = findGuideRow(guide, { paragraphStart: PROXY_GUIDE_HEAD });
+  if (paragraphs.length !== 1) return [...problems, `${GUIDE_REL}: ${paragraphs.length} paragraphs start with "${PROXY_GUIDE_HEAD}", expected one, under "Before you start".`];
+  const paragraph = squash(paragraphs[0].text);
+  for (const clause of PROXY_GUIDE_CLAUSES) {
+    if (!paragraph.includes(clause)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${PROXY_GUIDE_HEAD}" doesn't say "${clause}".`);
+  }
+  if (/\bteam\b/i.test(paragraph)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${PROXY_GUIDE_HEAD}" says "team": the guide says "Manager".`);
+  return problems;
 }
 
 // The sixteenth rule's patterns: a sentence that recommends one of these folders as the place to unzip.
@@ -4161,6 +4228,19 @@ function lint() {
     failures.push(...guideSmartAppControlProblems(readGuide()));
   }
 
+  // ---- The proxy guide check (#377, #378) ----
+  {
+    const real = readGuide().text;
+    expectProblems("the guide as it is", proxyGuideProblems(readGuide(real)), 0);
+    expectProblems("a paragraph without one clause", proxyGuideProblems(readGuide(real.replace(PROXY_GUIDE_CLAUSES[0], "connects"))), 1);
+    expectProblems("a paragraph wrapped over lines still holds its clauses", proxyGuideProblems(readGuide(real.replace("Nothing is saved and no setting changes", "Nothing is saved\nand no setting changes"))), 0);
+    expectProblems("no proxy paragraph", proxyGuideProblems(readGuide(real.replace(`**${PROXY_GUIDE_HEAD}**`, "**For IT.**"))), 1);
+    expectProblems("a paragraph that says team", proxyGuideProblems(readGuide(real.replace("the Manager's account", "the team's account"))), 2);
+    expectProblems("no row for the script sentence", proxyGuideProblems(readGuide(real.replace(`"... ${PROXY_GUIDE_ROWS[1]}`, `"... A proxy script`))), 1);
+    expectProblems("two rows for the proxy sentence", proxyGuideProblems(readGuide(real.replace(`| "... ${PROXY_GUIDE_ROWS[0]}`, `| "... ${PROXY_GUIDE_ROWS[0]}" | Your IT admin's. |\n| "... ${PROXY_GUIDE_ROWS[0]}`))), 1);
+    failures.push(...proxyGuideProblems(readGuide()));
+  }
+
   // ---- The AppLocker start-places rule: the guide's IT paragraph names every place the installers start something from ----
   {
     const get = '@echo off\nset "COPY=%TEMP%\\mordecai-get-%RANDOM%.cmd"\ncopy /y "%~f0" "%COPY%"\nset "TOOLS=%LOCALAPPDATA%\\MordecaiSetup"\nset "DEST=%USERPROFILE%\\Mordecai"\nset "WORK=%TEMP%\\mordecai-%RANDOM%%RANDOM%"\n';
@@ -4520,6 +4600,19 @@ function lint() {
     expectProblems("the dialog rule, a second label without it", dialogMnemonicProblems(PS, `${label}  $label.UseMnemonic = $false\r\n${label}`), 1);
     expectProblems("the dialog rule, no label at all", dialogMnemonicProblems(PS, "$x = 1\r\n"), 1);
     failures.push(...dialogMnemonicProblems(PS, real[PS]));
+
+    // The PowerShell route's first lines read and enter the app folder by literal path (the twenty-ninth rule, ticket #309).
+    const OLD_FIRST_LINES = "$AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\\..')).Path\r\nSet-Location $AppDir\r\n";
+    const NEW_FIRST_LINES = "$AppDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\\..')).Path\r\nSet-Location -LiteralPath $AppDir\r\n";
+    expectProblems("the literal path rule, the old two lines", literalPathProblems(PS, OLD_FIRST_LINES), 2);
+    expectProblems("the literal path rule, the two lines by literal path", literalPathProblems(PS, NEW_FIRST_LINES), 0);
+    expectProblems("the literal path rule, the folder read by pattern only", literalPathProblems(PS, NEW_FIRST_LINES.replace("Resolve-Path -LiteralPath", "Resolve-Path")), 1);
+    expectProblems("the literal path rule, the folder entered by pattern only", literalPathProblems(PS, NEW_FIRST_LINES.replace("Set-Location -LiteralPath", "Set-Location")), 1);
+    expectProblems("the literal path rule, a later Push-Location by pattern", literalPathProblems(PS, `${NEW_FIRST_LINES}Push-Location $Tools\r\n`), 1);
+    expectProblems("the literal path rule, a later Push-Location by literal path", literalPathProblems(PS, `${NEW_FIRST_LINES}Push-Location -LiteralPath $Tools\r\n`), 0);
+    expectProblems("the literal path rule, the lines only in comments", literalPathProblems(PS, "# $AppDir = Resolve-Path -LiteralPath x\r\n# Set-Location -LiteralPath $AppDir\r\n"), 2);
+    expectProblems("the literal path rule, no first lines", literalPathProblems(PS, "$x = 1\r\n"), 2);
+    failures.push(...literalPathProblems(PS, real[PS]));
 
     // The guide: a row opens with each stop's first words, held to the Module's list.
     const guideOf = (rows) => readGuide(["# Guide", "", "## If something goes wrong", "", "| What you see | What to do |", "|---|---|", ...rows, ""].join("\n"));

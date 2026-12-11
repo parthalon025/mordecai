@@ -112,8 +112,11 @@ try {
   $lastAppDir = $null
 
   $phases = @($def.Phases)
+  # The closed port the phase holds for its settings fixture (New-HeldPort), let go when the next phase starts or the run ends.
+  $heldPort = $null
   for ($i = 0; $i -lt $phases.Count; $i++) {
     $ph = $phases[$i]
+    if ($heldPort) { $heldPort.Socket.Dispose(); $heldPort = $null }
     # 'blocked': a powershell.exe that records every start and answers nothing; 'blocked-file': one Windows can't start.
     $blocked = $ph.PowerShell -in 'blocked', 'blocked-file'
     $shell = if ($ph.PowerShell -eq 'blocked') { 'recording' } elseif ($blocked) { 'file' } else { '' }
@@ -275,6 +278,23 @@ try {
     # Pristine (the scenario's field): the working tree's generated folder, which the stand-in setup tool puts back into a connector file it
     # trimmed for a data policy (FAKE_MS_SKIP) when a later add comes without the policy.
     if ($def.Pristine) { $extra['FAKE_MS_PRISTINE'] = Join-Path $RepoRoot 'generated' }
+    # ProxySettings = none (default) | manual | manual-source | script (#377): the computer's proxy as every installer of this phase
+    # reads it, a settings fixture (tests/installer/proxy-samples.mjs) naming a closed port on 127.0.0.1 the harness holds for the
+    # phase, through MORDECAI_PROXY_SETTINGS; no run reads this computer's own proxy. RunProxy = fixture: the run's own HTTPS_PROXY and
+    # HTTP_PROXY are that proxy too. HandOn: the run starts with what the getter hands on after its retry through the proxy
+    # (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1). The stand-in npm learns the proxy from FAKE_NPM_PROXY.
+    $proxySettings = if ($ph.ProxySettings) { "$($ph.ProxySettings)" } else { 'none' }
+    if ($proxySettings -notin 'none', 'manual', 'manual-source', 'script') { throw "Unknown proxy settings '$proxySettings' (none, manual, manual-source or script)." }
+    $heldPort = New-HeldPort
+    $fixtureProxy = "http://127.0.0.1:$($heldPort.Port)"
+    $settingsDir = Join-Path $sandbox.Harness "proxy-settings-$($i + 1)"
+    & node (Join-Path $PSScriptRoot 'proxy-samples.mjs') write $settingsDir "$($heldPort.Port)"
+    if ($LASTEXITCODE -ne 0) { throw "proxy-samples.mjs couldn't write the settings fixtures to $settingsDir." }
+    $extra['MORDECAI_PROXY_SETTINGS'] = Join-Path $settingsDir "harness-$proxySettings.txt"
+    $extra['FAKE_NPM_PROXY'] = $fixtureProxy
+    if ($ph.RunProxy -and $ph.RunProxy -ne 'fixture') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture)." }
+    if ($ph.RunProxy -or $ph.HandOn) { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
+    if ($ph.HandOn) { $extra['NO_PROXY'] = 'localhost,127.0.0.1,::1'; $extra['NODE_USE_ENV_PROXY'] = '1' }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
     Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])" "$($ph.Proxy)"
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare) -BareKeep $(if ($ph.KeepGit) { @('git.exe') } else { @() })
@@ -289,6 +309,9 @@ try {
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     # A getter with no MORDECAI_ARCHIVE downloads with curl: only under the same guard.
     $unsafe = Get-GetterArchiveRisk $ph.Entry $childEnv $sandbox.GitHost
+    if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    # Every proxy a phase names is on 127.0.0.1: its settings fixture and its HTTPS_PROXY and HTTP_PROXY (#377).
+    $unsafe = Get-LoopbackProxyRisk $childEnv ([IO.File]::ReadAllText($childEnv['MORDECAI_PROXY_SETTINGS']))
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     if ($ph.NoWinget -and ($found = Resolve-OnPath 'winget' $childEnv['Path'])) { throw "Refusing to run $($ph.Entry) with no winget: the run's PATH still finds $found." }
 
@@ -421,6 +444,8 @@ try {
     }
     # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-TrustRetry).
     $seen = @($seen) + @(Test-TrustRetry -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
+    # NpmProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
+    $seen = @($seen) + @(Test-NpmProxy -NpmCalls $npmCalls -MsCalls $calls -Phase $ph -Proxy $fixtureProxy)
     # Connects: how many CONNECT requests the stand-in host's inspecting proxy answered in this run (each curl call through it is one).
     if ($null -ne $ph.Connects) {
       $connects = @($hostCalls | Where-Object { $_.method -eq 'CONNECT' }).Count
@@ -511,6 +536,7 @@ try {
   $symptom = "harness: $($_.Exception.Message)"
   Log "`n### Harness error`n$($_ | Out-String)"
 } finally {
+  if ($heldPort) { $heldPort.Socket.Dispose() }
   Stop-FakeGitHost $gitHost
   $kept = $true
   if ($sandbox -and -not $Keep) { $kept = -not (Remove-Sandbox $sandbox) }

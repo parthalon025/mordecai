@@ -300,7 +300,8 @@ function Get-ToolTreeDrift([string]$Setup, [string]$LockFile) {
 # settings, so a run starts as Node.js does on a computer nobody has set up for a company network, and the proxy variables and
 # CURL_HOME, so no curl call of a run goes through the computer's proxy or reads its curl settings (a certificate or proxy scenario
 # sets what it needs in its phase's Env or Proxy; tests/installer/selftest.ps1 proves none of them reaches a run). Matched in any case.
-$script:RunEnvSkip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*|NODE_OPTIONS|NODE_USE_SYSTEM_CA|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|CURL_HOME)$'
+# NODE_USE_ENV_PROXY too (#377); MORDECAI_.* covers MORDECAI_PROXY_SETTINGS, which every phase sets to its own settings fixture (run.ps1).
+$script:RunEnvSkip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*|NODE_OPTIONS|NODE_USE_SYSTEM_CA|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|NODE_USE_ENV_PROXY|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|CURL_HOME)$'
 
 # The registry's variables (one scope's, as [Environment]::GetEnvironmentVariables gives them) a run keeps, expanded.
 function Select-RunVariables($Vars) {
@@ -431,6 +432,74 @@ function Get-GetterArchiveRisk([string]$Entry, $Environment, [string]$ProxyAddre
   return $null
 }
 
+# ---- A network that needs a proxy (#377, #378): the settings fixture and the held closed port ----
+
+# A closed port on 127.0.0.1 the harness holds for a whole phase: a socket bound to it that never listens, so a connection to it is
+# refused at once and no other program can take the port meanwhile. Dispose it (.Socket.Dispose()) when the phase ends.
+function New-HeldPort {
+  $socket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+  $socket.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0))
+  return [pscustomobject]@{ Socket = $socket; Port = ([Net.IPEndPoint]$socket.LocalEndPoint).Port }
+}
+
+# Why a phase's proxy settings could reach past this computer, or $null: the run must name a settings fixture (MORDECAI_PROXY_SETTINGS,
+# so no installer reads this computer's own proxy), the fixture's text ($SettingsText) may name no host but 127.0.0.1, and HTTPS_PROXY
+# and HTTP_PROXY (any case) may only be 127.0.0.1 addresses. A pure check the self-test proves; run.ps1 calls it before a run.
+function Get-LoopbackProxyRisk($Environment, [string]$SettingsText) {
+  $has = { param($k) $Environment -and $Environment.ContainsKey($k) -and "$($Environment[$k])" -ne '' }
+  if (-not (& $has 'MORDECAI_PROXY_SETTINGS')) { return 'the run names no proxy settings fixture (MORDECAI_PROXY_SETTINGS), so an installer would read this computer''s own proxy' }
+  foreach ($m in [regex]::Matches("$SettingsText", '(?im)(?:^\s+(?:ProxyServer|ProxyOverride|AutoConfigURL)\s+REG_SZ\s+)(.*)$')) {
+    foreach ($part in ($m.Groups[1].Value -split '[;=\s]+' | Where-Object { $_ -match '[:/]' })) {
+      $hostName = ($part -replace '^[a-z]+://', '') -replace '[:/].*$', ''
+      if ($hostName -ne '127.0.0.1') { return "the proxy settings fixture names $hostName, not 127.0.0.1" }
+    }
+  }
+  foreach ($k in 'HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy') {
+    if (-not (& $has $k)) { continue }
+    $v = "$($Environment[$k])"
+    if ($v -notmatch '^http://127\.0\.0\.1:\d+/?$') { return "$k is '$v', not a 127.0.0.1 address" }
+  }
+  return $null
+}
+
+# The proxy a phase's npm and ms calls ran with, from the stand-ins' logs, against the phase's keys ($Proxy: the settings fixture's
+# proxy, http://127.0.0.1:<port>). Returns the problems.
+#   NpmProxied  'direct'/'proxy' for each npm install and npm ci of the run, in order ('proxy': HTTPS_PROXY and HTTP_PROXY are the
+#               fixture's proxy, NO_PROXY holds localhost, 127.0.0.1 and ::1, and NODE_USE_ENV_PROXY is 1; 'direct': no HTTPS_PROXY)
+#   ProxyStays  every npm and ms call from the first 'proxy' one on runs the same way (the rest of the run)
+#   NoProxyHas  a host every npm install after the first holds in NO_PROXY (the computer's list to leave out)
+function Test-CallProxied($Call, [string]$Proxy) {
+  $p = $Call.proxy
+  if (-not $p) { return $false }
+  $no = @("$($p.noProxy)" -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() })
+  return ("$($p.https)".TrimEnd('/') -eq $Proxy) -and ("$($p.http)".TrimEnd('/') -eq $Proxy) -and ($no -contains 'localhost') -and ($no -contains '127.0.0.1') -and ($no -contains '::1') -and ("$($p.useEnvProxy)" -eq '1')
+}
+function Test-NpmProxy([object[]]$NpmCalls, [object[]]$MsCalls, $Phase, [string]$Proxy) {
+  $f = [Collections.Generic.List[string]]::new()
+  $installs = @($NpmCalls | Where-Object { $_.argv -and $_.argv[0] -in 'install', 'i', 'ci' })
+  $way = { param($c) if (Test-CallProxied $c $Proxy) { 'proxy' } elseif ("$($c.proxy.https)") { "other ($($c.proxy.https))" } else { 'direct' } }
+  if ($null -ne $Phase.NpmProxied) {
+    $got = @($installs | ForEach-Object { & $way $_ }) -join ','
+    $want = @($Phase.NpmProxied) -join ','
+    if ($got -ne $want) { $f.Add("npm installs ran as [$got], not [$want] ('proxy': through $Proxy with loopback left out and NODE_USE_ENV_PROXY=1)") }
+  }
+  if ($Phase.ProxyStays) {
+    $all = @(@($NpmCalls | ForEach-Object { [pscustomobject]@{ At = [datetimeoffset]$_.at; What = "npm $($_.argv -join ' ')"; Call = $_ } }) +
+      @($MsCalls | ForEach-Object { [pscustomobject]@{ At = [datetimeoffset]$_.at; What = "ms $($_.argv -join ' ')"; Call = $_ } }) | Sort-Object At)
+    $first = [array]::FindIndex([object[]]$all, [Predicate[object]] { param($c) Test-CallProxied $c.Call $Proxy })
+    if ($first -lt 0) { $f.Add("no npm or ms call ever ran through the proxy $Proxy") }
+    else {
+      $lost = @($all[$first..($all.Count - 1)] | Where-Object { -not (Test-CallProxied $_.Call $Proxy) })
+      if ($lost.Count) { $f.Add("after the proxy went in, these calls ran without it: $(@($lost | ForEach-Object { $_.What }) -join ' | ')") }
+    }
+  }
+  if ($Phase.NoProxyHas) {
+    $missing = @($installs | Select-Object -Skip 1 | Where-Object { @("$($_.proxy.noProxy)" -split ',' | ForEach-Object { $_.Trim() }) -notcontains $Phase.NoProxyHas })
+    if ($missing.Count) { $f.Add("npm installs after the first ran without $($Phase.NoProxyHas) in NO_PROXY: $(@($missing | ForEach-Object { "npm $($_.argv -join ' ') (NO_PROXY=$($_.proxy.noProxy))" }) -join ' | ')") }
+  }
+  return $f.ToArray()
+}
+
 # The credential helpers Git ran that aren't the stand-in (fake-git.mjs other-helpers reads Git's trace): a run that reached one would
 # have opened a real sign-in window or used the computer's own credential store. A launcher the harness wrote in the sandbox
 # (Set-GcmPhase) is the stand-in.
@@ -490,10 +559,21 @@ function Test-TrustRetry([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
 }
 
 # What a run must never change outside itself (GlobalUnchanged): the user's and the computer's NODE_OPTIONS (read only), and
-# npm's and Git's own settings files in the sandbox's home.
+# npm's and Git's own settings files in the sandbox's home. And (#377) a SHA-256 of each current-user internet settings value and of
+# each User and Machine proxy variable, read only: a difference names the value, never its content.
+function Get-HashOf($Value) {
+  if ($null -eq $Value) { return $null }
+  return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$Value")))
+}
 function Get-GlobalSettings($Sandbox) {
   $read = { param($p) if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null } }
-  return [ordered]@{
+  $proxy = [ordered]@{}
+  $internet = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+  foreach ($name in 'ProxyEnable', 'ProxyServer', 'ProxyOverride', 'AutoConfigURL') { $proxy[$name] = Get-HashOf $(if ($internet) { $internet.$name } else { $null }) }
+  foreach ($scope in 'User', 'Machine') {
+    foreach ($name in 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY') { $proxy["$scope $name"] = Get-HashOf ([Environment]::GetEnvironmentVariable($name, $scope)) }
+  }
+  $all = [ordered]@{
     "the user's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'User')
     "the computer's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'Machine')
     # The saved PATH, read only: setup's own Node.js goes first on PATH for the run only (#326).
@@ -502,6 +582,8 @@ function Get-GlobalSettings($Sandbox) {
     "the home's .npmrc" = & $read (Join-Path $Sandbox.Home '.npmrc')
     "the home's .gitconfig" = & $read (Join-Path $Sandbox.Home '.gitconfig')
   }
+  foreach ($k in $proxy.Keys) { $all[$k] = $proxy[$k] }
+  return $all
 }
 function Compare-GlobalSettings($Before, $After) {
   return @($Before.Keys | Where-Object { $Before[$_] -cne $After[$_] } | ForEach-Object { "the run changed $_ (a setting outside the run)" })

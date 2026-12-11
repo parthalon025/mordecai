@@ -960,7 +960,7 @@ const plain = msCopy("ms-plain");
 const plainAdd = msAdd(plain, "office365", { FAKE_MS_PRISTINE: path.join(plain.dir, "nowhere") });
 const plainLog = readJsonLines(plain.log).at(-1) ?? {};
 expect("an add with neither variable set leaves the file as it was", plainAdd.status === 0 && outlookNow(plain) === committedOutlook && !/Skipped/.test(plainAdd.stdout));
-expect("and its log entry has the fields it always had, none for the policy", Object.keys(plainLog).sort().join() === "argv,at,connector,cwd,exit,nodeOptions,regenerated,stdout" && !fs.existsSync(path.join(plain.state, "fake-ms-trimmed.json")));
+expect("and its log entry has the fields it always had (and its proxy variables, #378), none for the policy", Object.keys(plainLog).sort().join() === "argv,at,connector,cwd,exit,nodeOptions,proxy,regenerated,stdout" && !fs.existsSync(path.join(plain.state, "fake-ms-trimmed.json")));
 const foreign = msCopy("ms-foreign");
 fs.writeFileSync(path.join(foreign.copy, OUTLOOK_FILE), committedOutlook.replace("'@microsoft/cmr-apps/data'", "'@microsoft/managed-apps/data'"));
 msAdd(foreign, "office365", { FAKE_MS_PRISTINE: pristine });
