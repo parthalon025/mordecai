@@ -46,7 +46,7 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, data-source-late:<connector>, deploy, deploy-build, build-status, play, share, link, link-no-url, link-url-fail. version-blocked is Windows' own refusal to
+//                       data-source:<connector>, data-source-late:<connector>, deploy, deploy-build, build-status, play, share, link, link-no-url, link-url-fail, login-hang. version-blocked is Windows' own refusal to
 //                       start the tool (#278): "This program is blocked by group policy. ..." as plain text, no session line, exit 1. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
 //                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
@@ -85,6 +85,9 @@
 //                       init-accounts text. logout fails "auth logout" (the accounts stay as they were).
 //                       login-plain (#294) fails "auth login" with a sentence that has no cause in it ("Sign-in failed (fake, FAKE_MS_FAIL=login-plain)."):
 //                       no Microsoft error code, so the sign-in stop keeps today's sentence. login keeps its AADSTS50020 text.
+//                       login-hang (#355) never fails: "auth login" does its window check, prints the real tool's "Opening your browser to sign
+//                       in \u2014 complete the sign-in there to continue..." (em dash), starts one child program, records both process ids in the
+//                       state folder (fake-ms-hang.jsonl) and waits for ever (hang() below).
 //                       init-creation-off (#293) fails "app init" as the tool is assumed to when app creation with the command line is off
 //                       for the environment, only when an --environment-id is passed (with none the tool goes its own way and registers as
 //                       usual): one red print, "App creation with the command line interface is not allowed in the environment", marked as
@@ -127,7 +130,7 @@
 //                       it does anything else: the service-principal sentence (serviceOnly below) and a "Session ID" line,
 //                       printed as fail() prints a failure, then exit 4. Check-only mode ignores CI: the installer lint runs
 //                       there in GitHub Actions, where CI=true, and only asks whether a call fits the snapshot.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -172,10 +175,14 @@ const self = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.u
 const SDK = self.name === "@microsoft/managed-apps-cli" ? "@microsoft/managed-apps" : "@microsoft/cmr-apps";
 
 const extra = {};
-function finish(code, ...lines) {
-  for (const line of lines) (code === 0 ? process.stdout : process.stderr).write(`${line}\n`);
+// One line of FAKE_MS_LOG for this call (exit null: a call still running, login-hang's).
+function logCall(code) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   fs.appendFileSync(logFile, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), exit: code, nodeOptions: env.NODE_OPTIONS ?? "", proxy: proxyVariables(), ...extra })}\n`);
+}
+function finish(code, ...lines) {
+  for (const line of lines) (code === 0 ? process.stdout : process.stderr).write(`${line}\n`);
+  logCall(code);
   process.exit(code);
 }
 
@@ -536,6 +543,22 @@ if (flags.help === true || words.length === 0) {
   finish(0, "ms (mordecai-fake-ms): a stand-in for Microsoft's CLI, used by tests/installer. Commands: auth status|login|logout, app init|add data-source|deploy|build-status|play|share.");
 }
 
+// A sign-in whose browser never comes back (#355): the real tool's line, with its em dash (it prints it only on a console; this prints it
+// always), one child program standing in for what the real tool starts for the browser, both process ids recorded in the state folder
+// (fake-ms-hang.jsonl, one line a hang: { at, pids: [this, the child] }, read by the harness's ChildrenEnded check), the call logged
+// (exit null: it never ends by itself), then a wait for ever. Only setup's time limit, or the harness's idle limit, ends it.
+function hang() {
+  process.stdout.write("Opening your browser to sign in \u2014 complete the sign-in there to continue...\n");
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { stdio: "ignore" });
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.appendFileSync(path.join(stateDir, "fake-ms-hang.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), pids: [process.pid, child.pid] })}\n`);
+  extra.hang = true;
+  logCall(null);
+  // Blocks here for ever, so nothing after the call (a sign-in, an exit) ever runs.
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) Atomics.wait(pause, 0, 0, 60_000);
+}
+
 if (verb === "auth status") {
   if (fails.has("auth-status")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=auth-status).");
   // In the real tool's shape: every account it holds, the active one marked; activeAccount null when none is active.
@@ -555,6 +578,7 @@ if (verb === "auth status") {
 if (verb === "auth login") {
   extra.stdout = stdoutIs();
   networkFails("login");
+  if (fails.has("login-hang")) hang();
   if (fails.has("login")) fail("AADSTS50020: User account from identity provider does not exist in tenant (fake, FAKE_MS_FAIL=login).");
   // A failure with no cause in it (#294): no AADSTS code, no certificate or network sentence.
   if (fails.has("login-plain")) fail("Sign-in failed (fake, FAKE_MS_FAIL=login-plain).");

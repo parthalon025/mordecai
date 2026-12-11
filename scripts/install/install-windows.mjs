@@ -477,7 +477,7 @@ step("Signing in to Microsoft 365");
 // in its --json text (signedOut reads it). A tool that exits 1 when signed out still counts as signed out.
 // The sign-in: the words before the browser opens, then the tool's own sign-in. A failed one stops with the sign-in stop.
 function signIn() {
-  pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
+  pressEnter('Next, a browser opens. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says "You can close this window now". Then come back here.');
   const login = ms("auth", "login");
   if (!login.ok) {
     const stop = signInStop(login);
