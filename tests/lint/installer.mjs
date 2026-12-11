@@ -240,6 +240,7 @@ import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC
 import { npmFailures } from "./installer-npm.mjs";
 import { rerunFailures, rerunShellFailures } from "./installer-rerun.mjs";
 import { signInFailures } from "./installer-signin.mjs";
+import { newComputerFailures } from "./installer-new-computer.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -6409,6 +6410,9 @@ function lint() {
   failures.push(...rerunFailures());
   // The sign-in's time limit (spec #354, ticket #355): the Module's runner, its words and the full-path rule, in tests/lint/installer-signin.mjs.
   failures.push(...signInFailures());
+  // A new computer (spec #344, ticket #346): the list reader, its time-limited read, the copy check, adopt and their words, and the keep-list
+  // and app-folder-marks rules, in tests/lint/installer-new-computer.mjs.
+  failures.push(...newComputerFailures());
   // The shells' half of the re-run rule on the black-window route (spec #305, ticket #312): Get-Mordecai's marker, the batch file's copy of the phrases, the Node.js script's reading.
   failures.push(...rerunShellFailures({ codeLines, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----

@@ -159,6 +159,20 @@
 //     Prints the phrase that tells a Manager how to run setup again (rerunWords): the entry's, from the one table (RERUN_TABLE), with the
 //     Mordecai folder's path in double quotes where the phrase names it. An empty, unknown or other-platform entry prints the default
 //     phrase, with no folder. Exit 0; 2 for another platform.
+//   node scripts/install/setup-check.mjs app-list <ps|node|mac> <errors file> <program> [<argument> ...]   (spec #344, ticket #346)
+//     The new computer's list read: runs the setup-tool call (`app list --json --permission edit`, with --environment-id when one was
+//     typed) under the list's time limit (listApps: runWithLimit, LIST_WAIT_SECONDS, no marker), its error stream kept in the errors file.
+//     0  the new-computer question: its answers a line each (NEW_APP_ANSWER first), a blank line, "<app id> <name>" a line for each
+//        listed app (by the position of its answer after the first), a blank line, then its text
+//     1  no app to list: nothing is printed       3  the read failed or ran out of time: the list-failed line (and "Microsoft said:")
+//     2  usage. Setup goes on registering on every exit but 0.
+//   node scripts/install/setup-check.mjs download-words <ps|node|mac> <name> [<account>]
+//     Prints the words before the download (downloadWords): Git Credential Manager's sign-in in the upload's words. Exit 0; 2 usage.
+//   <what the download printed on its error stream> | node scripts/install/setup-check.mjs download-stop <ps|node|mac> <name> [<download folder>]
+//     Prints the download stop (downloadStop), with "Microsoft said:" and the tool's line, and removes the download folder. Exit 0; 2 usage.
+//   node scripts/install/setup-check.mjs adopt <ps|node|mac> <download folder> <app folder> <name>
+//     Checks the download is a copy of Mordecai (copyCheck, APP_FOLDER_MARKS) and lays this release over it (adopt, KEPT_ON_UPDATE),
+//     ms.config.json last; the download folder is removed either way. 0 adopted, nothing printed; 3 the stop is printed; 2 usage.
 //   node scripts/install/setup-check.mjs npm-rerun-line
 //     Prints the line the window shows before the one more run that reads what npm says (NPM_RERUN_LINE). Exit 0.
 //   node scripts/install/setup-check.mjs app-skip <ps|node|mac> <npm error file>
@@ -1131,6 +1145,16 @@ export function uploadRetry(text, tried = []) {
 }
 
 /**
+ * How a sentence asks for Git Credential Manager's sign-in: "sign in as <account>" when setup knows the account, else "sign in with the
+ * same work or school account you used at the start". The upload's words and the words before the download (spec #344) both take it,
+ * so the two sign-in sentences can't differ.
+ */
+function signInClause(account) {
+  const name = accountName(account);
+  return name ? `sign in as ${name}` : "sign in with the same work or school account you used at the start";
+}
+
+/**
  * The words setup shows before its upload, where Git Credential Manager may ask for a sign-in of its own, one paragraph an item:
  * on a first install ("first") the lead line and the advice (the window shows them as one line, a dialog as two paragraphs),
  * on an update ("update") one line. `window` names the window setup runs in, as the advice says it ("the black window", "the
@@ -1138,8 +1162,7 @@ export function uploadRetry(text, tried = []) {
  * words say to use the same work or school account as at the start.
  */
 export function uploadWords(kind, window, account = "") {
-  const name = accountName(account);
-  const signInAs = name ? `sign in as ${name}` : "sign in with the same work or school account you used at the start";
+  const signInAs = signInClause(account);
   if (kind === "update") {
     return [`Git may ask you to sign in again, in a small window named Git Credential Manager: choose "Sign in with your browser", ${signInAs}, and leave the small window open until the browser says the sign-in worked.`];
   }
@@ -2741,6 +2764,201 @@ export function numberedQuestion({ text, answers }) {
   return `${text}\n\n${answers.map((answer, i) => `  ${i + 1}  ${answer}`).join("\n")}\nType ${type}`;
 }
 
+// ---- A new computer or a second publisher (spec #344, ticket #346) ----
+// On a first install with no earlier publish recorded, setup asks Microsoft which apps this account can update (app list), and when the
+// Manager picks one, downloads it (app clone), checks the download is a copy of Mordecai and lays this release over it with the update's
+// own copy rule (adopt), so the run goes on as an update of that app. Gate-only groundwork: the shells call these entries in later tickets.
+
+/**
+ * The app's own parts an update keeps (every getter's update copy leaves them out, with node_modules and dist; the installer lint holds
+ * the three getters to this list): the Git history, the generated connector code, which app it is, and the organization's own Gestalt.
+ */
+export const KEPT_ON_UPDATE = Object.freeze([".git", "generated", "ms.config.json", "gestalt.config.json"]);
+/** The files a folder holds when it is a copy of Mordecai, for each platform: the ones each uninstaller recognises an app folder by. */
+export const APP_FOLDER_MARKS = Object.freeze({
+  windows: Object.freeze(["Install-Mordecai.cmd", "scripts/install/install-windows.ps1", "package.json"]),
+  mac: Object.freeze(["Install-Mordecai.command", "scripts/install/install-mac.sh", "package.json"]),
+});
+/** The most apps the new-computer question lists (the newest published). */
+export const MAX_APPS_LISTED = 10;
+/** How long setup waits for the list of apps, in seconds: a list that takes longer counts as a failed read, and setup goes on. */
+export const LIST_WAIT_SECONDS = 60;
+/** The new-computer question's first answer, its default: registering goes on as today. */
+export const NEW_APP_ANSWER = "Make a new app, with a new link";
+const NEW_COMPUTER_TEXT =
+  "Your account can already update these apps. Is one of them the Mordecai you published before, on another computer or with someone else?\n\n" +
+  `Choose it to update that app: its link stays the same, and everyone who uses it gets this version. Or choose ${NEW_APP_ANSWER}.`;
+const LIST_FAILED = "Setup couldn't list the apps your account can update, so it registers a new app.";
+
+/** The route's window words (ROUTE_WORDS); a route that is none of ps, node and mac is an error, never another route's words. */
+function routeWindow(route) {
+  if (!Object.hasOwn(ROUTE_WORDS, route)) throw new Error(`No route ${route}`);
+  return ROUTE_WORDS[route];
+}
+
+/** The tool's JSON answer in `text`, without colour codes and the lines around it (the first block of whole lines that parses), or null. */
+function jsonIn(text) {
+  const lines = withoutColour(text).split(/\r\n|\r|\n/);
+  for (let start = 0; start < lines.length; start += 1) {
+    if (!lines[start].trimStart().startsWith("{")) continue;
+    for (let end = lines.length; end > start; end -= 1) {
+      if (!lines[end - 1].trimEnd().endsWith("}")) continue;
+      try {
+        return JSON.parse(lines.slice(start, end).join("\n"));
+      } catch {
+        /* not this block */
+      }
+    }
+  }
+  return null;
+}
+
+/** A name on one line: line breaks, tabs and other control characters become spaces. */
+const oneLine = (text) => [...String(text ?? "")].map((ch) => (ch < " " || ch === "\u007f" ? " " : ch)).join("").replace(/ {2,}/g, " ").trim();
+
+/**
+ * The new-computer question, out of what `app list --json --permission edit` printed (`text`) and the route key: { kind: "ask", text,
+ * answers, apps } when the account can update any published app (the answers are NEW_APP_ANSWER, then one unique label per app,
+ * "<display name> (last published <yyyy-mm-dd>)", a repeat getting " (2)", " (3)"; `apps` holds each app's id and name by the position of
+ * its answer after the first), { kind: "none" } when it can update none, and { kind: "failed", text } when the text can't be read (the
+ * list-failed line, with "Microsoft said:" and `said`, the tool's line, when it gave one). Only apps with edit access and a readable
+ * publish date count, newest published first, at most MAX_APPS_LISTED.
+ */
+export function appListQuestion(text, route, said = "") {
+  routeWindow(route);
+  const answer = jsonIn(text);
+  if (!answer || answer.success !== true || !Array.isArray(answer.items)) return { kind: "failed", text: msStopText({ sentence: LIST_FAILED, line: said }) };
+  const published = answer.items
+    .map((item) => ({ item, when: Date.parse(item?.lastDeployedTime ?? "") }))
+    .filter(({ item, when }) => item?.hasEditAccess === true && typeof item.appId === "string" && item.appId && Number.isFinite(when))
+    .sort((a, b) => b.when - a.when)
+    .slice(0, MAX_APPS_LISTED);
+  if (!published.length) return { kind: "none" };
+  const answers = [NEW_APP_ANSWER];
+  const apps = [];
+  for (const { item, when } of published) {
+    const name = oneLine(item.displayName) || item.appId;
+    const label = `${name} (last published ${new Date(when).toISOString().slice(0, 10)})`;
+    let unique = label;
+    for (let n = 2; answers.includes(unique); n += 1) unique = `${label} (${n})`;
+    answers.push(unique);
+    apps.push({ id: item.appId, name });
+  }
+  return { kind: "ask", text: NEW_COMPUTER_TEXT, answers, apps };
+}
+
+/**
+ * The list read, time-limited: runs `file` with `args` (the shell's setup-tool call, `app list --json --permission edit` with
+ * --environment-id when the Manager typed one) through runWithLimit with standard output captured and no marker line, for `seconds`
+ * (LIST_WAIT_SECONDS; a fixture passes a shorter one). A call cut off at the limit (exit SIGN_IN_TIMED_OUT, 124), a failed call or text that
+ * can't be read is a failed read. `said()` gives the tool's line when the read failed. Resolves appListQuestion's answer with the call's `code`.
+ */
+export async function listApps(file, args, { route, seconds = LIST_WAIT_SECONDS, options = {}, said = () => "" } = {}) {
+  routeWindow(route);
+  let run;
+  try {
+    run = await runWithLimit(file, args, { seconds, options, capture: true });
+  } catch {
+    return { ...appListQuestion("", route, said()), code: 1 };
+  }
+  const read = run.code === 0 && !run.timedOut ? appListQuestion(run.stdout, route) : { kind: "failed" };
+  return { ...(read.kind === "failed" ? appListQuestion("", route, run.timedOut ? "" : said()) : read), code: run.code };
+}
+
+/** The words before the download: what it downloads, and Git Credential Manager's sign-in in the upload's words (signInClause). */
+export function downloadWords(name, route, account = "") {
+  const window = routeWindow(route);
+  return `Next, setup downloads ${name} from Microsoft into this folder. Git may ask you to sign in once more, in a small window named Git Credential Manager. If it does, choose "Sign in with your browser" and ${signInClause(account)}. Don't close the small window: come back to ${window} when the browser says the sign-in worked.`;
+}
+
+/** The download stop: the download from Microsoft failed; the Manager's move, with "Microsoft said:" and the tool's line when it gave one. */
+export function downloadStop(name, route, said = "") {
+  routeWindow(route);
+  return msStopText({ sentence: `Couldn't download ${name} from Microsoft. Run setup again to try once more, or choose ${NEW_APP_ANSWER} there.`, line: said });
+}
+
+/** Whether a folder is a copy of Mordecai: it holds every file of APP_FOLDER_MARKS for one platform. */
+function isMordecaiCopy(folder) {
+  return Object.values(APP_FOLDER_MARKS).some((marks) => marks.every((rel) => fs.existsSync(path.join(folder, rel))));
+}
+
+/** "" when the download is a copy of Mordecai, else the not-a-copy stop (the Manager's move). */
+export function copyCheck(folder, name, route) {
+  routeWindow(route);
+  if (isMordecaiCopy(folder)) return "";
+  return `${name} isn't a copy of Mordecai, so setup left it as it is and published nothing. Run setup again and choose the Mordecai you published, or ${NEW_APP_ANSWER}.`;
+}
+
+/** Every file under `folder`, as paths relative to it ("/" between parts), outside the parts `leaveOut` names at its top. */
+function filesUnder(folder, leaveOut = []) {
+  const found = [];
+  const walk = (rel) => {
+    for (const entry of fs.readdirSync(path.join(folder, rel), { withFileTypes: true })) {
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (!rel && leaveOut.includes(entry.name)) continue;
+      if (entry.isDirectory()) walk(child);
+      else found.push(child);
+    }
+  };
+  walk("");
+  return found;
+}
+
+/**
+ * Adopt: checks the download is a copy of Mordecai (copyCheck), then lays this release (the app folder) over it with the update's own copy
+ * rule, so the folder holds what an update of the published copy would leave. The download's KEPT_ON_UPDATE parts replace the app folder's
+ * (a part the download lacks is removed, but the release's gestalt.config.json stays when the download has none); every file the download
+ * has and the app folder lacks is copied in; every other file stays as the release has it, so no file the running installer reads is
+ * rewritten. ms.config.json is written last: a stop before it leaves a folder a rerun treats as a first install again. The download folder
+ * is removed on success and on every stop. Returns { stop }: "" when adopted, else the not-a-copy stop or the couldn't-write stop.
+ * `wrote(rel)` sees each part as it is written, in order (the gate's fixtures read the order there).
+ */
+export function adopt({ download, appFolder, name, route, wrote = () => {} }) {
+  routeWindow(route);
+  let current = "";
+  try {
+    const notCopy = copyCheck(download, name, route);
+    if (notCopy) return { stop: notCopy };
+    const from = (rel) => path.join(download, rel);
+    const to = (rel) => path.join(appFolder, rel);
+    const replace = (rel) => {
+      current = rel;
+      if (!fs.existsSync(from(rel))) {
+        if (rel !== "gestalt.config.json") fs.rmSync(to(rel), { recursive: true, force: true });
+        return;
+      }
+      if (fs.statSync(from(rel)).isDirectory()) {
+        fs.rmSync(to(rel), { recursive: true, force: true });
+        fs.cpSync(from(rel), to(rel), { recursive: true });
+      } else fs.copyFileSync(from(rel), to(rel));
+      wrote(rel);
+    };
+    for (const rel of KEPT_ON_UPDATE.filter((part) => part !== "ms.config.json")) replace(rel);
+    for (const rel of filesUnder(download, KEPT_ON_UPDATE)) {
+      if (fs.existsSync(to(rel))) continue;
+      current = rel;
+      fs.mkdirSync(path.dirname(to(rel)), { recursive: true });
+      fs.copyFileSync(from(rel), to(rel), fs.constants.COPYFILE_EXCL);
+      wrote(rel);
+    }
+    replace("ms.config.json");
+    return { stop: "" };
+  } catch (error) {
+    const where = error?.dest ?? error?.path;
+    const inside = where ? path.relative(appFolder, where) : "";
+    const file = inside && !inside.startsWith("..") && !path.isAbsolute(inside) ? inside : current.split("/").join(path.sep);
+    return { stop: `Setup couldn't put ${name}'s files into this folder: ${file} couldn't be changed. Close any program that has it open, then run setup again.` };
+  } finally {
+    fs.rmSync(download, { recursive: true, force: true });
+  }
+}
+
+/** A Windows setup-tool call as cmd.exe runs it: cmd /d /s /c "<line>", each word in double quotes (Node's own quoting would double them). */
+function cmdCall(words) {
+  const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
+  return { file: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", `"${line}"`], options: { windowsVerbatimArguments: true } };
+}
+
 /** The proxy sentence: the run used a proxy and the connection through it failed, or a proxy refused. IT's move. */
 export const proxySentence = (site, detail) =>
   `This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block ${site}. Show them ${detail}.`;
@@ -3071,7 +3289,6 @@ function readStdin() {
  * only, and the exit code is SIGN_IN_TIMED_OUT. Every other call, Git's upload among them, runs as it always did.
  */
 function teeErrors([file, ...words]) {
-  const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
   const out = fs.openSync(file, "w");
   let pending = "";
   const show = (text) => process.stderr.write(withoutColour(text));
@@ -3092,10 +3309,9 @@ function teeErrors([file, ...words]) {
       }
     });
   };
-  // cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word).
-  const shell = process.env.ComSpec || "cmd.exe";
-  const shellArgs = ["/d", "/s", "/c", `"${line}"`];
-  const options = { stdio: ["inherit", "inherit", "pipe"], windowsVerbatimArguments: true };
+  // cmd /s /c "<line>" runs the line as written (cmdCall).
+  const { file: shell, args: shellArgs, options: verbatim } = cmdCall(words);
+  const options = { ...verbatim, stdio: ["inherit", "inherit", "pipe"] };
   if (words[1] === "auth" && words[2] === "login") {
     runWithLimit(shell, shellArgs, { options, started: relay, marker: (text) => fs.writeSync(out, text) }).then(
       ({ code }) => finish(code),
@@ -3500,6 +3716,36 @@ function main([command, ...args]) {
     process.stdout.write(`${npmStopText(route, paragraphs)}\n`);
     return 0;
   }
+  if (command === "download-words" || command === "download-stop") {
+    // download-words <ps|node|mac> <name> [<account>]: the words before the download. download-stop <ps|node|mac> <name> [<download
+    // folder>] (reads what the download printed on its error stream): the download stop, and the download folder removed.
+    const [route, name, extra = ""] = args;
+    if (!Object.hasOwn(ROUTE_WORDS, route) || !name) {
+      console.log("Usage: node setup-check.mjs download-words <ps|node|mac> <name> [<account>] | download-stop <ps|node|mac> <name> [<download folder>]");
+      return 2;
+    }
+    if (command === "download-words") {
+      console.log(downloadWords(name, route, extra));
+      return 0;
+    }
+    const said = errorLine(readStdin());
+    if (extra) fs.rmSync(extra, { recursive: true, force: true });
+    console.log(downloadStop(name, route, said));
+    return 0;
+  }
+  if (command === "adopt") {
+    // adopt <ps|node|mac> <download folder> <app folder> <name>: exit 0 with nothing printed when adopted; exit 3 with the stop (not a
+    // copy of Mordecai, or a file it couldn't write); the download folder is removed either way. Usage is exit 2.
+    const [route, download, appFolder, name] = args;
+    if (args.length !== 4 || !Object.hasOwn(ROUTE_WORDS, route) || !download || !appFolder || !name) {
+      console.log("Usage: node setup-check.mjs adopt <ps|node|mac> <download folder> <app folder> <name>");
+      return 2;
+    }
+    const { stop } = adopt({ download, appFolder: folderPathAsRead(appFolder), name, route });
+    if (!stop) return 0;
+    console.log(stop);
+    return 3;
+  }
   if (command === "earlier-publish") {
     // The earlier-publish question (earlierPublish): exit 0 with its answers, a line each, a blank line, then its text; exit 1 with
     // nothing when there is no question, or when anything goes wrong (the run then goes on as today); usage is exit 2.
@@ -3590,9 +3836,39 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | account-words <named|unnamed|several|logout-failed> [<account>] | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac> | put-back <app folder> <original app id> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | account-words <named|unnamed|several|logout-failed> [<account>] | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac> | put-back <app folder> <original app id> | app-list <ps|node|mac> <errors file> <program> [<argument> ...] | download-words <ps|node|mac> <name> [<account>] | download-stop <ps|node|mac> <name> [<download folder>] (reads what the download printed on its error stream) | adopt <ps|node|mac> <download folder> <app folder> <name> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
+}
+
+/**
+ * app-list <ps|node|mac> <errors file> <program> [<argument> ...]: the list read (listApps), the program run through cmd.exe on Windows
+ * (as tee-errors runs a setup-tool call) and as itself elsewhere, its error stream kept in the errors file. Exit 0: the answers a line each,
+ * a blank line, each listed app's id and name a line each ("<app id> <name>", by the position of its answer after the first), a blank line,
+ * then the question's text. Exit 1 with nothing printed: no app to list. Exit 3: the list-failed line, with "Microsoft said:" and the line
+ * the errors file gives (error-line) when the call failed. Exit 2: usage. Setup goes on as today on every exit but 0.
+ */
+async function appListCommand([route, errors, program, ...words]) {
+  if (!Object.hasOwn(ROUTE_WORDS, route) || !errors || !program) {
+    console.log("Usage: node setup-check.mjs app-list <ps|node|mac> <errors file> <program> [<argument> ...]");
+    return 2;
+  }
+  const out = fs.openSync(errors, "w");
+  const call = process.platform === "win32" ? cmdCall([program, ...words]) : { file: program, args: words, options: {} };
+  const said = () => errorLine(fs.readFileSync(errors, "utf8"));
+  let read;
+  try {
+    read = await listApps(call.file, call.args, { route, options: { ...call.options, stdio: ["ignore", "pipe", out] }, said });
+  } finally {
+    fs.closeSync(out);
+  }
+  if (read.kind === "none") return 1;
+  if (read.kind === "failed") {
+    console.log(read.text);
+    return 3;
+  }
+  console.log(`${read.answers.join("\n")}\n\n${read.apps.map((one) => `${one.id} ${one.name}`).join("\n")}\n\n${read.text}`);
+  return 0;
 }
 
 /**
@@ -3607,5 +3883,6 @@ export function samePath(a, b, platform = process.platform) {
 if (process.argv[1] && samePath(path.resolve(process.argv[1]), fileURLToPath(import.meta.url))) {
   const [command, ...rest] = process.argv.slice(2);
   if (command === "tee-errors" && rest.length >= 2) teeErrors(rest);
+  else if (command === "app-list") appListCommand(rest).then((code) => process.exit(code));
   else process.exit(main(process.argv.slice(2)));
 }
