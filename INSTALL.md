@@ -78,7 +78,9 @@ proxy's address in HTTPS_PROXY, never a user name or password.
 
 - A Microsoft 365 **work or school** account. A personal Microsoft account won't work.
 - A 64-bit Windows computer, or a Mac where you can install programs.
-- On a Mac: Git Credential Manager, the program Git signs in to Microsoft with.
+- On a Mac: Git Credential Manager, the program Git signs in to Microsoft with. If your Mac doesn't
+  have it, setup offers to download it into the setup folder (this needs macOS 14 or newer), or you
+  can install it yourself.
 
 ## The quickest way
 
@@ -132,6 +134,7 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
    |---|---|
    | Install Git or Node.js? (only if they're missing) | Click **Install** (Windows) or follow the download link (Mac), then start the installer again. On Windows, if a box then asks for an administrator's name and password and you don't have them, click **No**: setup then offers another way |
    | Download Node.js now? (Windows, only when Windows couldn't install it) | Click **Download** (in the black window, press **Y**). Setup downloads Node.js from nodejs.org into its own setup folder, checks it against the checksum nodejs.org published, and uses it for Mordecai only. It needs no administrator and changes nothing else on the computer. **Cancel** (**N**) cancels |
+   | Download Git Credential Manager? (Mac, only when the Mac doesn't have it) | Click **Download**. Setup downloads Git Credential Manager from its makers' release page on GitHub into its setup folder, checks it against the checksum the release pins, and uses it for Mordecai setup only. It needs no administrator password and changes none of your Git settings. **Cancel** stops setup and says how to install it yourself |
    | Sign in | Your work or school account, in the browser that opens |
    | What should the app be called? | Keep **Mordecai**, or type another name |
    | Did IT give you an environment ID? | Paste it if they did; otherwise leave it empty |
@@ -174,6 +177,15 @@ nothing is installed for the computer, no saved setting changes, and the Uninsta
 To allow it, let `https://nodejs.org/dist/` through your proxy and let programs run from the setup
 folder (an AppLocker or App Control rule for that path), or install Node.js 24 or newer yourself.
 Git must already be installed ([Step 1](#step-1-install-the-tools)): setup downloads only Node.js.
+
+On a Mac without Git Credential Manager, setup asks, then downloads Git Credential Manager's `.tar.gz`
+from its GitHub release (`https://github.com/git-ecosystem/git-credential-manager/releases/`, which
+redirects once to `release-assets.githubusercontent.com`) with the Mac's own curl, at the version and
+SHA-256 checksum the release pins in `downloads.txt`. It checks the download before it unpacks
+anything, unpacks it into its setup folder (`~/.mordecai-setup/gcm`), and runs it from there for
+setup's own Git calls only: it changes no Git setting and installs nothing for the Mac, and the
+Uninstall icon removes it. To allow it, let both addresses through your proxy, or install Git
+Credential Manager yourself (it needs macOS 14 or newer).
 
 **For your IT admin: where AppLocker blocks scripts and programs.** With AppLocker script rules
 enforced, a Manager's double-click (as a standard user, not an administrator) on a downloaded or unzipped
@@ -560,10 +572,10 @@ What stays:
 | On a Mac, double-clicking **Uninstall Mordecai** says "Apple could not verify ... is free of malware" | An older setup left Apple's download mark on that icon. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Or open **Terminal**, type `bash ` (with a space), drag the icon into the window and press Return. The next update of Mordecai removes the mark, so the icon opens by itself after that. |
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Mordecai isn't unzipped yet" on Windows | You double-clicked `Install-Mordecai.cmd` inside Mordecai.zip, so Windows ran it alone, without the rest of Mordecai. Right-click Mordecai.zip, choose **Extract All**, then double-click `Install-Mordecai.cmd` in the new folder. |
-| Setup stopped while building or saving, and a Manager's Mordecai folder is inside OneDrive | OneDrive syncs a build's tens of thousands of files, and an `&`, `^` or `;` in the OneDrive folder's name stops the build. Move the whole Mordecai folder to your user folder (`C:\Users\<you>` on Windows, the folder with your name under Users on a Mac), then double-click `Install-Mordecai` there: it finishes from where it stopped. |
-| "Mordecai can't be set up in this folder: its path has an &, a ^ or a ; in it (...)" on Windows | Yours. The path of the Mordecai folder holds one of those characters (often an organization's name in a OneDrive folder, such as `OneDrive - Smith & Jones`), and the app can't be built from a path like that. Setup stopped before it installed anything for the app. Move the whole Mordecai folder to the place the stop names (your user folder, `C:\Users\<you>`, or on a computer whose user folder name holds one of the characters, `C:\Mordecai`), renaming it first if its own name has one of them, then double-click `Install-Mordecai` in the moved folder. |
+| Setup stopped while building or saving, and your Mordecai folder is inside OneDrive | OneDrive syncs a build's tens of thousands of files, which is slow and can lock them. Move the whole Mordecai folder to your user folder (`C:\Users\<you>` on Windows, the folder with your name under Users on a Mac), then double-click `Install-Mordecai` there: it finishes from where it stopped. |
+| "Mordecai can't be set up in this folder: its path has an &, a ^ or a ; in it (...)" on Windows | Yours. The path of the Mordecai folder holds one of those characters (often an organization's name in a OneDrive folder, such as `OneDrive - Smith & Jones`), and the app can't be built from a path like that. Setup stopped before it installed anything for the app. Move the whole Mordecai folder to the place the stop names (usually your user folder, `C:\Users\<you>`; where that folder can't be used, the stop names `C:\Mordecai`), renaming it first if its own name has one of them, then double-click `Install-Mordecai` in the moved folder. |
 | "Mordecai can't be set up in this folder: it is on a network share (...)" on Windows | Yours. Windows can't run setup's programs from a network share (a path that starts with two backslashes). Setup stopped before it installed anything for the app. Move the whole Mordecai folder to your own computer, to the place the stop names, then double-click `Install-Mordecai` in the moved folder. |
-| "Mordecai can't be set up on this computer yet: the setup folder (...) has an &, a ^ or a ; in its path ..." on Windows | Your IT admin's. The Windows user folder's name holds one of those characters, so the folder where setup keeps Microsoft's setup tool does too, and the tool can't start from it. Ask your IT admin to set up Mordecai from a Windows account whose user folder name has none of them. |
+| "Mordecai can't be set up on this computer yet: the setup folder (...) has an &, a ^ or a ; in its path ..." on Windows | Your IT admin's. The Windows user folder's name holds one of those characters, so the setup folder under it does too, and the tool can't start from it. Ask your IT admin to set up Mordecai from a Windows account whose user folder name has none of them. |
 | "Mordecai can't be set up on this computer: it runs 32-bit Windows ..." on Windows | Yours. Node.js, which Mordecai needs, comes only for 64-bit Windows, so setup stopped before it installed anything. Set Mordecai up on a 64-bit Windows computer or a Mac. (To see which Windows you have: **Settings** > **System** > **About**, **System type**.) |
 | "Windows couldn't install Git (winget ended with code 0x...)" on Windows | Windows' installer (winget) said Git didn't go in, for example because your organization turned winget off (code 0x8A15003A). Yours or your IT admin's: install Git for Windows yourself from [git-scm.com](https://git-scm.com/download/win) (it needs no administrator), or ask your IT admin to install it, then double-click Install-Mordecai again. Give IT the code. |
 | On a Mac: "Git won't run because Xcode's licence on this computer hasn't been accepted ..." and a line after "Git said:" | Yours if you are an administrator of this Mac, otherwise your IT admin's. Xcode is installed but its licence was never accepted, so Git refuses to run, and Apple's window for the command line tools can't fix that. Accepting the licence needs an administrator: open Xcode once and click Agree, or ask your IT admin to accept it. Then double-click Install-Mordecai again. Give IT the line after "Git said:". |

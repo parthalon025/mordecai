@@ -68,7 +68,9 @@ $started = Get-Date
 function Log([string]$text) { if ($logWriter) { $logWriter.WriteLine($text) } }
 
 try {
-  # A run on a fixture computer (MORDECAI_HARNESS_FIXTURE, the self-test's) ends before any installer starts: it takes no slot.
+  # A run on a fixture computer (MORDECAI_HARNESS_FIXTURE, the self-test's) ends before any installer starts: it takes no slot. That holds
+  # only for a scenario with a Network or WindowsFolder phase, whose check refuses the fixture; any other would run the installer outside the slots.
+  if ($env:MORDECAI_HARNESS_FIXTURE -and -not @($def.Phases | Where-Object { $_.Network -or $_.WindowsFolder }).Count) { throw "MORDECAI_HARNESS_FIXTURE is only for a scenario with a Network or WindowsFolder phase; '$Scenario' has none." }
   if ($env:MORDECAI_HARNESS_FIXTURE) { } elseif (-not $slot.WaitOne(0)) {
     Write-Host "Waiting for a free slot ($slots installer runs at a time)..."
     if (-not $slot.WaitOne([TimeSpan]::FromMinutes(60))) { throw 'No free slot after 60 minutes.' }
@@ -192,7 +194,7 @@ try {
     $lastAppDir = $appDir
     # Network: the installer starts from the folder's network form, \\<this computer>\<drive>$\..., and MORDECAI_DIR is it too. A computer
     # that can't open that share, or an elevated run, is a harness failure (exit code 2), never a verdict.
-    if ($ph.WindowsFolder) { $problem = Get-ElevatedRunProblem -Why 'the installer is expected to lose its working folder and stay in a Windows folder'; if ($problem) { throw "Windows: $problem" } }
+    if ($ph.WindowsFolder) { $problem = Get-ElevatedRunProblem -Why 'the installer is expected to lose its working folder and stay in a Windows folder'; if ($problem) { throw "WindowsFolder: $problem" } }
     if ($ph.Network) {
       if ($ph.Entry -notin 'package', 'get-mordecai') { throw "Network is for the package and get-mordecai entries, not '$($ph.Entry)'." }
       $problem = Get-NetworkRunProblem $file
