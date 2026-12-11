@@ -34,11 +34,22 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, deploy, play, share, link. A failure is printed the way the real tool prints
+//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
 //                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
 //                       init-gcm-start fail "app init --repo native" with the tool's Git Credential Manager sentence for not
 //                       found and for could not be started, whatever the computer holds.
+//                       A network that checks secure connections (#339), in the pinned tool's own sentences: cert-login fails
+//                       "auth login", cert-init fails "app init", with "TLS certificate trust failed. ...", until the call runs with the
+//                       trust option (--use-system-ca as a word of NODE_OPTIONS, as Node.js then trusts the computer's certificates);
+//                       cert-init-presented fails "app init" with "The service presented a TLS certificate that could not be validated.
+//                       ...", with or without the option (an incomplete chain the computer's certificates don't mend either);
+//                       cert-init-always fails "app init" with the trust sentence even with the option; offline-init fails "app init" as the tool
+//                       does when it can't reach the service ("Network request failed for POST <made-up address>. DNS lookup failed
+//                       - unable to resolve hostname."), with or without the option.
+//                       data-source-late:<connector> fails the add for that connector as data-source does, but only after it changed
+//                       files: a half-written service file (its first half) and a second connection reference in the registration, so a
+//                       rollback is shown against real damage. The log entry records the file (halfWritten).
 //   Git Credential Manager: "app init --repo native" runs the pinned tool's own check before it writes anything
 //                       (gcm-check.mjs, a copy of the tool's rules that never imports the installers' code), and refuses as the
 //                       tool does: its sentence in red, a "Session ID" line, exit 1. The log records the refusal (gcm).
@@ -116,6 +127,24 @@ function fail(message, details = "", exit = 1) {
 
 // CI=true makes the real 1.1.0 sign in as a service principal, and without its three credentials every call but --version
 // fails with this sentence, exit 4 (checked on 2026-12-10 with an empty profile). See CI in the environment list above.
+// The pinned tool's sentences (cmr-cli 1.1.0, Cli-*.js) for a certificate Node.js doesn't trust, one the service presented that couldn't
+// be validated, and a service it couldn't reach. The address is made up and reaches nothing.
+const TLS_TRUST_FAILED =
+  "TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again. Contact your network administrator if you do not manage the trust configuration.";
+const TLS_PRESENTED =
+  "The service presented a TLS certificate that could not be validated. Try again later. If the problem continues, contact Microsoft support and include the CLI session ID.";
+const OFFLINE = "Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.";
+// Whether this call runs with Node.js trusting the computer's certificates: the trust option as a word of NODE_OPTIONS.
+const trustsComputer = () => String(env.NODE_OPTIONS ?? "").split(/\s+/).includes("--use-system-ca");
+// A call that fails on the network the way the FAKE_MS_FAIL words for it say (cert-<call> until the trust option, cert-<call>-presented,
+// cert-<call>-always and offline-<call> with or without it), or goes on.
+function networkFails(call) {
+  if (fails.has(`cert-${call}-always`)) fail(TLS_TRUST_FAILED);
+  if (fails.has(`cert-${call}-presented`)) fail(TLS_PRESENTED);
+  if (fails.has(`offline-${call}`)) fail(OFFLINE);
+  if (fails.has(`cert-${call}`) && !trustsComputer()) fail(TLS_TRUST_FAILED);
+}
+
 const serviceOnly =
   "Service principal environment variables MS_CLI_SP_CLIENT_ID, MS_CLI_SP_CLIENT_SECRET, and MS_CLI_SP_TENANT_ID must be set to non-blank values. Provide all three credentials for service-principal authentication, or disable SP/CI authentication to use user authentication. Selected service-principal authentication does not fall back to a cached identity.";
 if (env.CI === "true" && !checkOnly && !(argv.length === 1 && argv[0] === "--version")) {
@@ -383,6 +412,7 @@ if (verb === "auth status") {
 
 if (verb === "auth login") {
   extra.stdout = stdoutIs();
+  networkFails("login");
   if (fails.has("login")) fail("AADSTS50020: User account from identity provider does not exist in tenant (fake, FAKE_MS_FAIL=login).");
   signIn();
   finish(0, "Signed in as harness@contoso.example");
@@ -398,6 +428,7 @@ if (verb === "app init") {
       fail(refused);
     }
   }
+  networkFails("init");
   needToken();
   if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
   if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
@@ -443,6 +474,19 @@ if (verb === "app add data-source") {
   if (!name) fail("--connector is required.");
   if (fails.has("data-source") || fails.has(`data-source:${name}`)) {
     fail(`The API '${api}' is blocked by your organization's data loss prevention (DLP) policy (fake, FAKE_MS_FAIL=data-source).`);
+  }
+  // data-source-late:<connector>: the call fails after it has changed files, so a rollback is shown against real damage.
+  if (fails.has(`data-source-late:${name}`)) {
+    config.connectionReferences ??= {};
+    config.connectionReferences[crypto.randomUUID()] = { dataSets: {}, dataSources: [name], displayName: `${name} (half written)`, id: `/providers/Microsoft.PowerApps/apis/${api}` };
+    writeConfig(config);
+    const file = serviceFileOf(name);
+    if (file) {
+      const lines = fs.readFileSync(file, "utf8").split("\n");
+      fs.writeFileSync(file, `${lines.slice(0, Math.ceil(lines.length / 2)).join("\n")}\n`);
+      extra.halfWritten = file;
+    }
+    fail(`The API '${api}' is blocked by your organization's data loss prevention (DLP) policy (fake, FAKE_MS_FAIL=data-source-late).`);
   }
   const entries = skipEntries();
   const refusal = refuseSkip(entries, name);

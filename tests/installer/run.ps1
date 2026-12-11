@@ -399,7 +399,7 @@ try {
       if (-not $branch) { $seen = @($seen) + @("the copy is on no branch, so it tracks no remote (not '$($ph.Upstream)')") }
       elseif ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch $branch tracks '$tracks', not '$($ph.Upstream)'") }
     }
-    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
+    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
     $seen = @($seen) + @(Test-NpmTrust -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
     # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
     if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }
@@ -432,6 +432,16 @@ try {
       }
       foreach ($k in @($ph.AppFilesPresent | Where-Object { $_ })) {
         if (-not (Test-Path -LiteralPath (Join-Path $appDir $k))) { $failures += "the app folder has no '$k' after the update" }
+      }
+      # AppFileCounts: how many times each regex matches the text of a file in the app folder after the phase.
+      foreach ($k in @($ph.AppFileCounts.Keys | Sort-Object)) {
+        $p = Join-Path $appDir $k
+        $text = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
+        if ($null -eq $text) { $failures += "the app folder has no '$k' to count in"; continue }
+        foreach ($re in @($ph.AppFileCounts[$k].Keys | Sort-Object)) {
+          $n = ([regex]::Matches($text, $re)).Count
+          if ($n -ne $ph.AppFileCounts[$k][$re]) { $failures += "the app folder's '$k' matches $re $n time(s), not $($ph.AppFileCounts[$k][$re])" }
+        }
       }
       Log "`n### Checks ($($ph.Check))"
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_" } } else { Log 'all passed' }

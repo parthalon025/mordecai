@@ -414,6 +414,8 @@ function Test-CallTrusts($Call) { return " $($Call.nodeOptions) " -match '\s--us
 #   TrustStays       every npm and ms call from the first trusting one on trusts too (the rest of the run).
 #   NodeOptionsKept  text every trusting call's NODE_OPTIONS still holds (the Manager's own options).
 #   NoTrust          no call trusts (a failure that isn't a certificate one never retries).
+#   MsTrust          @{ <regex> = 'plain'/'trust' for each ms call of that kind, in order }: '^auth login$' = @('plain', 'trust') is a
+#                    sign-in that failed on a certificate and was tried once more with the trust option.
 function Test-NpmTrust([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
   $f = [Collections.Generic.List[string]]::new()
   $installs = @($NpmCalls | Where-Object { $_.argv -and $_.argv[0] -in 'install', 'i', 'ci' })
@@ -435,6 +437,14 @@ function Test-NpmTrust([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
   if ($Phase.NodeOptionsKept) {
     $dropped = @($all | Where-Object { (Test-CallTrusts $_.Call) -and $_.Call.nodeOptions -notmatch [regex]::Escape($Phase.NodeOptionsKept) })
     if ($dropped.Count) { $f.Add("the retry dropped NODE_OPTIONS' '$($Phase.NodeOptionsKept)' from: $(@($dropped | ForEach-Object { "$($_.What) (NODE_OPTIONS=$($_.Call.nodeOptions))" }) -join ' | ')") }
+  }
+  if ($Phase.MsTrust) {
+    foreach ($re in @($Phase.MsTrust.Keys | Sort-Object)) {
+      $kind = @($MsCalls | Where-Object { ($_.argv -join ' ') -match $re })
+      $got = @($kind | ForEach-Object { if (Test-CallTrusts $_) { 'trust' } else { 'plain' } }) -join ','
+      $want = @($Phase.MsTrust[$re]) -join ','
+      if ($got -ne $want) { $f.Add("ms calls matching $re ran as [$got], not [$want] ('trust': with the computer's certificates)") }
+    }
   }
   if ($Phase.NoTrust) {
     $trusted = @($all | Where-Object { Test-CallTrusts $_.Call })

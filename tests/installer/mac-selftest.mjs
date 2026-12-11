@@ -599,6 +599,9 @@ expect(
 expect("the Manager's own options kept beside the trust option pass", npmTrustProblems({ npmCalls: [npmCall(2, ciTool, "--max-old-space-size=4096 --use-system-ca")], msCalls: [], phase: { nodeOptionsKept: "--max-old-space-size=4096" } }).length === 0);
 expect("any trusting call where none may trust is red", npmTrustProblems({ npmCalls: [npmCall(1, appInstall)], msCalls: [msCall(2, ["app", "deploy"], "--use-system-ca")], phase: { noTrust: true } }).length === 1);
 expect("the trust option as a whole word only (a longer option is not it)", npmTrustProblems({ npmCalls: [npmCall(1, appInstall, "--use-system-ca-not")], msCalls: [], phase: { noTrust: true } }).length === 0);
+const logins = [msCall(4, ["auth", "login"]), msCall(6, ["auth", "login"], "--use-system-ca")];
+expect("a sign-in tried once more with the trust option passes msTrust", npmTrustProblems({ msCalls: logins, phase: { msTrust: { "^auth login$": ["plain", "trust"] } } }).length === 0);
+expect("a second sign-in without the trust option is red, naming the kind", /auth login\$ ran as \[plain,plain\]/.test(npmTrustProblems({ msCalls: [logins[0], msCall(6, ["auth", "login"])], phase: { msTrust: { "^auth login$": ["plain", "trust"] } } }).join()));
 expect("a phase that names none of the keys is held to nothing", npmTrustProblems({ npmCalls: retried.npm, msCalls: retried.ms, phase: {} }).length === 0);
 
 // stopDialog: the stop dialog's own text, line breaks and all (lastSaw reads it flattened).
@@ -928,6 +931,18 @@ const foreign = msCopy("ms-foreign");
 fs.writeFileSync(path.join(foreign.copy, OUTLOOK_FILE), committedOutlook.replace("'@microsoft/cmr-apps/data'", "'@microsoft/managed-apps/data'"));
 msAdd(foreign, "office365", { FAKE_MS_PRISTINE: pristine });
 expect("a file the stand-in never trimmed is never touched by the pristine folder (only its import is rewritten, as before)", outlookNow(foreign) === committedOutlook && !fs.existsSync(path.join(foreign.state, "fake-ms-trimmed.json")));
+
+// data-source-late:<connector>: the add fails after it has changed files, so a rollback is shown against real damage (spec #317, #334).
+const configNow = (c) => fs.readFileSync(path.join(c.copy, "ms.config.json"), "utf8");
+const late = msCopy("ms-late");
+msAdd(late, "office365");
+const lateBefore = { file: outlookNow(late), config: configNow(late) };
+const lateRun = msAdd(late, "office365", { FAKE_MS_FAIL: "data-source-late:office365" });
+expect("data-source-late fails as data-source does: exit 1 and the policy message on the error stream", lateRun.status === 1 && /blocked by your organization's data loss prevention/.test(lateRun.stderr));
+expect("and it leaves a half-changed service file and a changed registration behind", outlookNow(late) !== lateBefore.file && outlookNow(late).length > 0 && configNow(late) !== lateBefore.config);
+const lateOther = msCopy("ms-late-other");
+const lateOtherRun = msAdd(lateOther, "office365", { FAKE_MS_FAIL: "data-source-late:sharepointonline" });
+expect("data-source-late for another connector changes nothing: the add goes through", lateOtherRun.status === 0 && registered(lateOther) === 1 && outlookNow(lateOther) === committedOutlook);
 
 for (const [what, entry] of [["a connector with no service file", "nosuchconnector:SendEmailV2"], ["a method the file does not hold", "office365:NoSuchMethod"]]) {
   const bad = msCopy(`ms-refused-${entry.split(":")[0]}`);

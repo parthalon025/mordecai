@@ -82,6 +82,8 @@
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
 #               or earlier lacks: the update brings in the release's empty one)
+#   AppFileCounts  @{ '<file in the app folder>' = @{ '<regex>' = <count> } }: how many times each regex must match the file's text after the
+#               phase (the connector code holds a method once, or not at all; ms.config.json holds one reference per connector)
 #   NoMsCalls   ms verbs this run must never have reached (['app deploy']: a stop before publishing), as the log names them
 #   SawInWindow regexes the black window itself (not a dialog) must show; [\s\S]* between two parts holds them to that order
 #   GcmWindows  how many times the stand-in Git Credential Manager (fake-git.mjs) opened its sign-in window in this run
@@ -96,6 +98,8 @@
 #   TrustStays  $true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
 #   NodeOptionsKept  text every call with the trust option still has in NODE_OPTIONS (the Manager's own options)
 #   NoTrust     $true: no npm or ms call carries the trust option
+#   MsTrust     @{ <regex> = 'plain'/'trust' for each ms call of that kind, in order }, matched as MsCalls (trust: NODE_OPTIONS held
+#               --use-system-ca): '^auth login$' = @('plain', 'trust') signs in once without the option and once with it
 #   GlobalUnchanged  $true: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, read only; the
 #               sandbox home's .npmrc and .gitconfig)
 #   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
@@ -1238,6 +1242,39 @@ Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS al
 Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry, no certificate words, no call with the trust option, and today''s stop.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\. $NpmNetworkWords"; NotSaw = @($CertRetryLine, 'NODE_EXTRA_CA_CERTS')
     NoTrust = $true; NpmInstalls = @('plain', 'plain'); NoMsCalls = @('app deploy') }) -BarePs
+# Microsoft's setup tool on such a network (#342), with the pinned tool's own sentences (FAKE_MS_FAIL cert-login, cert-init-always,
+# cert-init-presented, offline-init): sign-in recovers with the trust option; registering that still fails names certificates or the
+# network, never Copilot Managed Runtime, and keeps "Microsoft said:". Exact counts of the tool's calls (MsCallCounts) and which ran with
+# the trust option (MsTrust).
+$ToolCertLead = Get-WordsPattern "Microsoft's setup tool doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it."
+$ToolOfflineLead = Get-WordsPattern "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below."
+$SignInAgain = Get-WordsPattern 'A browser opens again: sign in the same way.'
+$RegisterNot = "Setup stopped[.:]\s+Microsoft didn't register the app\. "
+$SaidTlsTrust = 'Microsoft said: TLS certificate trust failed\. Configure your operating system'
+$SaidTlsPresented = 'Microsoft said: The service presented a TLS certificate that could not be validated\. Try again later\.'
+$SaidOffline = 'Microsoft said: Network request failed for POST https://api\.fake-ms\.invalid/apps\. DNS lookup failed - unable to resolve hostname\.'
+# Never the session ID line, which the black window shows; the tool's "presented" sentence names a session ID in words of its own.
+$NoCmr = @('Copilot Managed Runtime', 'Session ID: ', 'Operation ID')
+# One phase that stops at registration with the setup tool's certificate stop: one retry with the trust option, the whole stop (the
+# lead, an empty line, what Microsoft said), two app init calls and nothing after them.
+function New-ToolCertStopPhase([string]$Fail, [string]$Said, [hashtable]$More = @{}) {
+  $phase = @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = $Fail }; ExpectStop = "Microsoft didn't register the app\. $ToolCertLead"; LastSaw = @("$RegisterNot$ToolCertLead\r?\n\r?\n$Said")
+    LastNotSaw = $NoCmr; SawInWindow = @($CertRetryLine); MsCallCounts = @{ '^app init' = 2; '^app add data-source' = 0 }; MsTrust = @{ '^app init' = @('plain', 'trust') }
+    NoMsCalls = $NothingAfterRegister; GlobalUnchanged = $true }
+  foreach ($k in $More.Keys) { $phase[$k] = $More[$k] }
+  return $phase
+}
+Add-RouteScenario $Cert 'cert-signin' 'Microsoft''s setup tool can''t trust the network''s certificate at sign-in (FAKE_MS_FAIL=cert-login, the tool''s "TLS certificate trust failed."): setup says it tries once more with the certificates this computer trusts and that a browser opens again, signs in once more with the trust option, keeps it for every later call, and publishes.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'cert-login' }; SawInWindow = @("$CertRetryLine[\s\S]*$SignInAgain[\s\S]*\(fake ms: window check"); NotSaw = @("Sign-in didn't finish")
+    MsTrust = @{ '^auth login$' = @('plain', 'trust') }; MsCallCounts = @{ '^auth login$' = 2 }; TrustStays = $true; GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Cert 'cert-register-always' 'Registering fails on the certificate even with the computer''s certificates (FAKE_MS_FAIL=cert-init-always): one retry, then the stop names certificates and IT, not Copilot Managed Runtime, and keeps what Microsoft said; nothing is connected. The same with an environment ID typed in.' @(
+  (New-ToolCertStopPhase 'cert-init-always' $SaidTlsTrust),
+  (New-ToolCertStopPhase 'cert-init-always' $SaidTlsTrust @{ Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ $EnvIdCall = 2; '^app add data-source' = 0 } })) -BarePs
+Add-RouteScenario $Cert 'cert-register-presented' 'Registering fails with the tool''s "The service presented a TLS certificate that could not be validated." on both tries (FAKE_MS_FAIL=cert-init-presented): one retry, then the same certificate stop with what Microsoft said.' @(
+  (New-ToolCertStopPhase 'cert-init-presented' $SaidTlsPresented)) -BarePs
+Add-RouteScenario $Cert 'offline-register' 'Microsoft''s setup tool can''t reach the service when registering (FAKE_MS_FAIL=offline-init, "Network request failed for ... DNS lookup failed"): no retry, and the stop says to check the connection, then IT, never Copilot Managed Runtime, and keeps what Microsoft said.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'offline-init' }; ExpectStop = "Microsoft didn't register the app\. $ToolOfflineLead"; LastSaw = @("$RegisterNot$ToolOfflineLead\r?\n\r?\n$SaidOffline")
+    LastNotSaw = $NoCmr; NotSaw = @($CertRetryLine); MsCallCounts = @{ '^app init' = 1; '^app add data-source' = 0 }; NoTrust = $true; NoMsCalls = $NothingAfterRegister }) -BarePs
 foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
 
 # ---- A data policy that leaves one action out of a connector (spec #317) ----
@@ -1261,6 +1298,37 @@ Add-ConnectorActionScenario $ConnectorAction 'connector-action-skipped' 'A first
 Add-ConnectorActionScenario $ConnectorAction 'connector-action-unused-skipped' 'A first install where the data policy leaves out an action Mordecai does not call (FAKE_MS_SKIP=office365:SharedMailboxSendEmailV2): the window shows the tool''s Skipped line and nothing about a data policy; setup finishes as it always did.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SharedMailboxSendEmailV2' }; NotSaw = @('Setup stopped', 'data policy blocks')
     SawInWindow = @($SkippedLine); LastNotSaw = @('data policy blocks'); Check = 'fresh' })
+
+# An update connects a connector once more when a data policy left an action out of it (#334): "ask your IT admin, then update Mordecai" is true.
+# Phase one is a first install with the action dropped (it finishes and publishes: one add for office365, no second connection); phase two is
+# the update (resume-connect: Test-Install -Update -AddsAllowed). The calls are counted per connector (MsCallCounts), and the files are read
+# back (AppFileCounts: the method, one registration reference) or held byte for byte (AppFilesKept).
+$AddOffice365 = '^app add data-source --connector shared_office365 '
+$OutlookFile = 'generated/services/Office365OutlookService.ts'
+$SendEmailMethod = 'public static async SendEmailV2\('
+$Office365Reference = 'apis/shared_office365"'
+$ConnectingAgain = Get-WordsPattern 'Connecting office365 again'
+$ConnectAgainSentence = Get-WordsPattern 'Setup connects office365 again, in case your IT admin has allowed the blocked action since. If it asks which connection to use, choose the one you chose before.'
+$ConnectAgainFailed = Get-WordsPattern "Setup couldn't connect office365 again, so that part stays as it was."
+$FirstSkipped = @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2' }; NotSaw = @('Setup stopped', 'Connecting office365 again'); MsCallCounts = @{ $AddOffice365 = 1 }
+  AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 0 } }; Check = 'fresh' }
+$UpdateAgain = @{ Entry = 'package'; 'Saw-ps' = $UpdateWordsPs; 'Saw-node' = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + @('Setup stopped'); Check = 'resume-connect' }
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-allowed-again' 'A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the window, setup does not stop, the service file holds SendEmailV2 again, and the registration holds one office365 reference.' @(
+  $FirstSkipped,
+  ($UpdateAgain + @{ SawInWindow = @($ConnectingAgain, $ConnectAgainSentence); MsCallCounts = @{ $AddOffice365 = 1 }
+    AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 1 }; 'ms.config.json' = @{ $Office365Reference = 1 } } }))
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-still-blocked' 'The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the service file is still without the method.' @(
+  $FirstSkipped,
+  ($UpdateAgain + @{ Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence); MsCallCounts = @{ $AddOffice365 = 1 }
+    AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 0 }; 'ms.config.json' = @{ $Office365Reference = 1 } } }))
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-resume' 'A first install with the action dropped that stops at the build (FAKE_NPM_FAIL=build), then runs again as a first install: no second connection (no add of office365 at all) and none of the connect-again words, as the policy has not changed since the run before.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2'; FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; MsCallCounts = @{ $AddOffice365 = 1 } },
+  @{ Entry = 'package'; 'Saw-ps' = $FirstInstallWordsPs; 'Saw-node' = $FirstInstallWordsNode; NotSaw = $NoUpdateWords + @('Setup stopped', 'Connecting office365 again', 'connects office365 again', 'connect office365 again')
+    MsCallCounts = @{ $AddOffice365 = 0 }; Check = 'resume' })
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-reconnect-failed' 'An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written service file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the service file and ms.config.json equal their state before the update, byte for byte.' @(
+  $FirstSkipped,
+  ($UpdateAgain + @{ Env = @{ FAKE_MS_FAIL = 'data-source-late:office365' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence, $ConnectAgainFailed); MsCallCounts = @{ $AddOffice365 = 1 }
+    AppFilesKept = @($OutlookFile, 'ms.config.json') }))
 foreach ($k in $ConnectorAction.Keys) { $Scenarios[$k] = $ConnectorAction[$k] }
 
 # Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a

@@ -285,6 +285,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           /* a phase that stops is held to what it showed and called, not to a finished install */
         } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
+        // An update that connects a connector once more (a data policy left an action out, and IT has allowed it since): data sources may be added.
+        else if (ph.check === "update-connect") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, addsAllowed: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         // A first install run again after it stopped: registering and connecting were done, so it does neither again.
         else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
@@ -302,6 +304,19 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
             const now = k === "generated" ? treeHash(p) : fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
             if (now === null) failures.push(`the app folder lost '${k}'`);
             else if (now !== was) failures.push(`the app folder's '${k}' was overwritten by the update`);
+          }
+        }
+        // fileCounts: how many times each regex matches the text of a file in the app folder after the phase.
+        for (const [file, counts] of Object.entries(ph.fileCounts ?? {})) {
+          const p = path.join(appDir, file);
+          if (!fs.existsSync(p)) {
+            failures.push(`the app folder has no '${file}' to count in`);
+            continue;
+          }
+          const text = fs.readFileSync(p, "utf8");
+          for (const [re, want] of Object.entries(counts)) {
+            const n = (text.match(new RegExp(re, "g")) ?? []).length;
+            if (n !== want) failures.push(`the app folder's '${file}' matches ${re} ${n} time(s), not ${want}`);
           }
         }
         log(`\n### Checks (${ph.check ?? "stopped"})`);

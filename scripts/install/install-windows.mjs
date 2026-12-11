@@ -10,6 +10,9 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
+  actionsAgain,
+  actionsAgainFailed,
+  actionsConnectors,
   activeAccount,
   errorLine,
   gcmSaid,
@@ -22,6 +25,8 @@ import {
   prepareTool,
   retryEnv,
   signedOut,
+  toolCause,
+  toolStop,
   uploadRetry,
   uploadStop,
   updatesWords,
@@ -99,8 +104,24 @@ function run(program, args, mode = "show") {
  * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
  * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
  * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop reads it).
+ * A call (not ms.read) that failed on a certificate Node.js doesn't trust (toolCause of said) gets one more try, as npmCall's does:
+ * retryEnv says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line
+ * too before a repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any
+ * other line, or when the run already trusts the computer's certificates.
  */
 function msCall(read, args) {
+  for (let tried = false; ; tried = true) {
+    const call = msRun(read, args);
+    if (call.ok || read || tried || toolCause(call.said) !== "certificate") return call;
+    if (args[0] === "app" && args[1] === "init" && fs.existsSync("ms.config.json")) return call;
+    const retry = retryEnv("tool", env, { signIn: args[0] === "auth" && args[1] === "login" });
+    if (!retry) return call;
+    for (const line of retry.says) console.log(line);
+    Object.assign(env, retry.vars);
+  }
+}
+// One run of the tool, as msCall describes it.
+function msRun(read, args) {
   const errorsFile = path.join(tools, "ms-error.txt");
   // The tool's environment, built from a copy, so the rest of setup (Git, npm, Node.js) keeps CI. CI is left out because the
   // tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a service principal", and then
@@ -131,9 +152,10 @@ function msCall(read, args) {
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
-// The registration stop's first sentence after a failed app init: the Git Credential Manager stop (gcmSaid) when the tool refused with
-// one of its Git Credential Manager sentences, else today, the sentence setup has always said (a check that throws keeps it too).
-function registerStop(init, today) {
+// The registration stop after a failed app init: the Git Credential Manager stop (gcmSaid) when the tool refused with one of its Git
+// Credential Manager sentences, else toolStop's words from first and advice (a check that throws keeps those too).
+function registerStop(init, first, advice) {
+  const today = toolStop(first, advice, init.said);
   try {
     return gcmSaid(init.errors, "windows") || today;
   } catch {
@@ -296,7 +318,7 @@ if (toolReady === "install") {
   if (stop) stopSetup(stop);
 }
 const toolStarts = ms("--version");
-if (!toolStarts.ok) stopSetup("Microsoft's setup tool didn't start.", { said: toolStarts.said });
+if (!toolStarts.ok) stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said), { said: toolStarts.said });
 // An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 // a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
 if ((env.MORDECAI_GESTALT ?? "").trim()) {
@@ -315,7 +337,7 @@ if (!authStatus.ok || signedOut(authStatus.out)) {
   const login = ms("auth", "login");
   if (!login.ok) {
     stopSetup(
-      "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.",
+      toolStop("Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.", login.said),
       { said: login.said },
     );
   }
@@ -372,14 +394,14 @@ if (!fs.existsSync("ms.config.json")) {
     const init = ms("app", "init", "--display-name", name, "--repo", "native", "--environment-id", envId);
     if (!init.ok) {
       stopSetup(
-        registerStop(init, "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."),
+        registerStop(init, "Microsoft didn't register the app.", "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."),
         { said: init.said },
       );
     }
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
-      stopSetup(registerStop(init, "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you."), { said: init.said });
+      stopSetup(registerStop(init, "Microsoft didn't register the app.", "Ask your IT admin whether Copilot Managed Runtime is turned on for you."), { said: init.said });
     }
   }
 }
@@ -387,6 +409,9 @@ if (!fs.existsSync("ms.config.json")) {
 // ---- 5. Connectors ----
 
 const config = readConfig();
+// The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
+// of them once more when an action Mordecai calls is still left out of it (below).
+const held = [...connectors, gestaltConnector].filter((c) => new RegExp(`"(shared_)?${c}"`).test(config));
 const toConnect = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
 // Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
 if (wantGestalt && !new RegExp(`"(shared_)?${gestaltConnector}"`).test(config)) toConnect.push(gestaltConnector);
@@ -413,12 +438,30 @@ if (toConnect.length > 0) {
       );
       continue;
     }
-    stopSetup(`Couldn't connect ${c}. If the message says it's blocked by policy, ask your IT admin to allow that connector.`, { said: added.said });
+    stopSetup(toolStop(`Couldn't connect ${c}.`, "If the message says it's blocked by policy, ask your IT admin to allow that connector.", added.said), { said: added.said });
   }
 }
 // Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
 fs.mkdirSync(tools, { recursive: true });
 fs.writeFileSync(path.join(tools, "gestalt"), wantGestalt ? "yes" : "no");
+// An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
+// in case IT has allowed it since (setup-check.mjs actionsConnectors names the connectors, actionsAgain and actionsAgainFailed say the
+// words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never get
+// here (isUpdate is false: the policy has not changed). A failed call puts the registration and the connector code back as the run began
+// (the "Mordecai as downloaded" commit) and goes on.
+if (isUpdate && held.length > 0) {
+  const { ids, status } = actionsConnectors(appDir, held);
+  if (status === 1) {
+    for (const again of ids) {
+      step(`Connecting ${again} again`);
+      console.log(actionsAgain(again));
+      if (!ms("app", "add", "data-source", "--connector", `shared_${again}`, "--as", "action").ok) {
+        git(["checkout", "-q", "HEAD", "--", "ms.config.json", "generated"], "quiet");
+        console.log(actionsAgainFailed(again));
+      }
+    }
+  }
+}
 
 // ---- 6. Build and publish ----
 
@@ -472,7 +515,7 @@ for (;;) {
 
 step("Publishing");
 const deploy = ms("app", "deploy");
-if (!deploy.ok) stopSetup("Publishing didn't finish.", { said: deploy.said });
+if (!deploy.ok) stopSetup(toolStop("Publishing didn't finish.", "", deploy.said), { said: deploy.said });
 
 let url = firstUrl(ms.read("app", "play", "--no-browser").out);
 

@@ -189,11 +189,11 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/w" -w /w bash:3.2 bash -c 'for f in "$@"; do bash -n "$f" || exit 1; done' _ scripts/install/*.sh Install-Mordecai.command
 
-      # The Mac installer calls Microsoft's setup tool only through ms_call (install-mac.sh). Taken out by name and run on
-      # its own under bash 3.2 against a stand-in tool, it must leave the tool's standard output (its prompts) where it
-      # was, return the tool's exit code, and keep the error stream in the file a stop reads "Microsoft said" from. With
-      # CI=true set, as a deployment pipeline sets it, the tool must not receive CI (it would sign in as a service principal
-      # and refuse every call but --version), and the shell that called ms_call must still have it.
+      # The Mac installer runs Microsoft's setup tool only in ms_call (install-mac.sh; ms_with_retry and ms_read call it).
+      # Taken out by name and run on its own under bash 3.2 against a stand-in tool, it must leave the tool's standard
+      # output (its prompts) where it was, return the tool's exit code, and keep the error stream in the file a stop reads
+      # "Microsoft said" from. With CI=true set, as a deployment pipeline sets it, the tool must not receive CI (it would sign
+      # in as a service principal and refuse every call but --version), and the shell that called ms_call must still have it.
       - name: ms_call runs under bash 3.2
         run: |
           t="$RUNNER_TEMP/ms-call"
@@ -463,10 +463,11 @@ jobs:
       # A network that checks secure connections (spec #339): the stand-in npm fails installs with npm's certificate failure until
       # Node.js trusts the computer's certificates (FAKE_NPM_FAIL=cert, cert-always). Each is the Mac twin of a Windows one and must come
       # out green: one retry with the trust option for the rest of the run, the certificate stop when that fails too, nothing changed
-      # outside the run, and a dropped connection keeps today's words.
+      # outside the run, and a dropped connection keeps today's words. Microsoft's setup tool recovers the same way at sign-in, and its
+      # registering stops name certificates or the network (#342).
       - name: The certificate scenarios (#339)
         if: ${{ !cancelled() }}
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
@@ -486,7 +487,34 @@ jobs:
           run_one cert-always 0
           run_one cert-keeps-node-options 0
           run_one cert-already-trusted 0
+          run_one cert-signin 0
+          run_one cert-register-always 0
+          run_one cert-register-presented 0
+          run_one offline-register 0
           run_one npm-network-unchanged 0
+          exit $status
+
+      # Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate and network stops (in the step
+      # above) change no other stop. Each is the Mac twin of a Windows fault scenario and must come out green.
+      - name: The sign-in and register fault scenarios (#342)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one fault-signin 0
+          run_one fault-register 0
           exit $status
 
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". The first is
@@ -510,6 +538,10 @@ jobs:
           }
           run_one connector-action-skipped 1
           run_one connector-action-unused-skipped 0
+          run_one connector-action-allowed-again 0
+          run_one connector-action-still-blocked 0
+          run_one connector-action-resume 0
+          run_one connector-action-reconnect-failed 0
           exit $status
 
       # The scenarios with a stand-in Git (spec #320; a phase's git in mac-scenarios.mjs).
@@ -633,5 +665,106 @@ jobs:
           path: |
             ${{ runner.temp }}/mordecai-mac-harness/*.log
             ${{ runner.temp }}/mordecai-mac-harness/*.evidence
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The Windows installers, run end to end on GitHub-hosted Windows machines (spec #394). The harness (tests/installer/run.ps1)
+  # runs this working tree's installer files as a double-click does, in a sandbox, with Microsoft's setup tool swapped for
+  # tests/installer/fake-ms, and answers every dialog through UI Automation, which a hosted machine lets it do (#395). Every
+  # scenario run.ps1 -List names runs on exactly one machine: tests/installer/ci-split.mjs shares them out (sorted, in turn,
+  # less tests/installer/not-on-hosted.json) and holds the machine count, MACHINES. The harness's own entry is the only way in
+  # (run.ps1 -Scenario <name>), and its exit code and EXPECTED: line are the only pass rule, so CI and a local run never disagree.
+  # Nothing signs in or calls a Microsoft system; the public npm registry is the only network. release.yml cuts a release only
+  # after this workflow passed, so these jobs also gate releases.
+
+  # A job's matrix can read only the github, needs, vars and inputs contexts, so the machine numbers come from this job's output,
+  # made from MACHINES: changing the count is one edit, there. It also puts the not-on-hosted list in the run's summary.
+  windows-plan:
+    name: Windows installer machines (plan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      machines: ${{ steps.plan.outputs.machines }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # bash with pipefail (GitHub's default run shell has none), so a not-on-hosted list the split refuses fails this job
+      # through the tee, not only the six machines after it.
+      - name: The machine numbers and the not-on-hosted list
+        id: plan
+        shell: bash
+        run: |
+          machines=$(node tests/installer/ci-split.mjs machines)
+          echo "machines=$machines" >> "$GITHUB_OUTPUT"
+          echo "count=$(node -e 'console.log(JSON.parse(process.argv[1]).length)' "$machines")" >> "$GITHUB_OUTPUT"
+          echo "Windows installer machines: $machines"
+          node tests/installer/ci-split.mjs not-on-hosted | tee -a "$GITHUB_STEP_SUMMARY"
+
+  windows-installer:
+    name: Windows installer runs end to end (machine ${{ matrix.machine }} of ${{ needs.windows-plan.outputs.count }})
+    needs: windows-plan
+    runs-on: windows-latest
+    strategy:
+      # A red machine never cancels the others (GitHub's default would, leaving their scenarios unrun).
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(needs.windows-plan.outputs.machines) }}
+    # Measured on hosted machines (#396): 25 s a scenario on average, at most 107 s (the real builds), so a share of 18 or 19 takes
+    # 7 to 9 minutes. The harness ends a stuck installer run itself (3 minutes idle, 15 a run; 15 and 60 with the real build). The
+    # share step's 60 minutes cover a share with three runs stuck until the idle limit of a real build; one that runs out counts as
+    # a failure and the logs are still uploaded, because the job's limit is above the step limits together (self-test 15, share
+    # 60, and the checkout and setup before them; the Mac job's pattern).
+    timeout-minutes: 85
+    steps:
+      # Full history and tags: the scenarios that install an older release (Release = '<tag>') read its tag.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      # The installers stop below Node.js 24, and the image's own Node.js is older.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The harness rebuilds the installers' environment from the registry, as Explorer does for a double-click, so the Node.js
+      # setup-node added to this job's PATH never reaches them. Put it first on the machine's own PATH there, and check that the
+      # first node.exe the registry's PATH finds is 24.
+      - name: Node.js 24 first on the machine's PATH (registry)
+        shell: pwsh
+        run: |
+          $dir = Split-Path -Parent (Get-Command node -CommandType Application | Select-Object -First 1).Source
+          $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          [Environment]::SetEnvironmentVariable('Path', "$dir;$machine", 'Machine')
+          $first = ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'node.exe')) } | Select-Object -First 1)
+          $version = & (Join-Path $first 'node.exe') --version
+          Write-Host "The machine's PATH finds node.exe first in $first ($version). PowerShell $($PSVersionTable.PSVersion)."
+          if ($version -notmatch '^v24\.') { Write-Host "::error::The machine's PATH finds Node.js $version first, not 24: the installers would stop at 'Mordecai needs Node.js'."; exit 1 }
+
+      - name: The harness's own guards hold (self-test; no installer runs)
+        timeout-minutes: 15
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/installer/selftest.ps1
+
+      # ci-split.mjs reads run.ps1 -List, prints this machine's share, and runs each scenario with run.ps1 -Scenario, one at a
+      # time, each in its own group; a red never stops the rest. A scenario passes when it exits 0 (green as expected), or 1 with
+      # a line that starts with EXPECTED: (red as expected); anything else gets a line naming it and its exit code, and the step
+      # fails after the tally. The harness's temporary folder is the runner's, so its logs (mordecai-harness/<scenario>-<n>.log)
+      # land where the upload step reads them.
+      - name: This machine's share of the scenarios
+        timeout-minutes: 60
+        shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: node tests/installer/ci-split.mjs run --machine ${{ matrix.machine }}
+
+      - name: Upload the logs
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-logs-${{ matrix.machine }}
+          path: ${{ runner.temp }}/mordecai-harness/*.log
           if-no-files-found: ignore
           retention-days: 7
