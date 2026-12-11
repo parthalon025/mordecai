@@ -25,7 +25,12 @@
 //                  lines with ConvertFrom-Json, which refuses them.)
 //   FAKE_NPM_FAIL  comma list: install (a dropped connection, ECONNRESET), tool (the same, on the setup tool's install from its lock
 //                  only: npm ci or install with --prefix), build, cert, cert-always, offline, offline-always,
-//                  offline-source, proxy-407
+//                  offline-source, proxy-407; and (#331) install:<sample> (the app's install fails with that npm error, a name in
+//                  npm-samples.mjs: E401, EBUSY, ESBUILD_UNKNOWN ...), tool:<sample> (the setup tool's npm ci --prefix from its lock;
+//                  the by-name install keeps its refusal), each with an optional :once suffix (the first matching call fails, the next
+//                  pass: the marker is a file in FAKE_NPM_STATE, a folder the scenario hands the stand-in). The plain words install,
+//                  tool and build are whole words, never the start of these: the new words are read apart (SAMPLE_MODE).
+//   FAKE_NPM_STATE a folder for :once's markers, one file a mode word
 //   FAKE_NPM_PROXY the settings fixture's proxy (http://127.0.0.1:<port>), for offline
 //   FAKE_NPM_BUILD  shim: the app's install lays a stub vite package and the launcher npm itself writes for it (npm's own cmd-shim
 //                   module, found next to the real npm; nothing is downloaded), and `run build` goes to the real npm, which runs
@@ -116,6 +121,31 @@ function layStubVite(cwd) {
   return done.status === 0 ? null : `harness: cmd-shim failed: ${done.stderr}`;
 }
 
+// The words of FAKE_NPM_FAIL that name a sample (#331): install:<sample> or tool:<sample>, then an optional :once.
+const SAMPLE_MODE = /^(install|tool):([A-Za-z0-9_]+)(:once)?$/;
+
+/**
+ * The failure a sample word of `fails` asks of this kind of call ("install": the app's install; "tool": the setup tool's install
+ * from its lock): { sample } to fail with, { problem } for a word the harness can't carry out (an unknown sample, :once with no state
+ * folder), or null for none. A :once word fails the first call it matches and records that in `state`, a folder.
+ */
+function sampleFailure(fails, kind, state) {
+  for (const word of fails) {
+    const m = SAMPLE_MODE.exec(word);
+    if (!m || m[1] !== kind) continue;
+    const sample = NPM_SAMPLES[m[2]];
+    if (!sample) return { problem: `harness: FAKE_NPM_FAIL=${word} names no sample in tests/installer/npm-samples.mjs` };
+    if (!m[3]) return { sample };
+    if (!state) return { problem: `harness: FAKE_NPM_FAIL=${word} needs FAKE_NPM_STATE, a folder for its marker` };
+    const marker = path.join(state, `once-${word.replace(/[^A-Za-z0-9]/g, "-")}`);
+    if (fs.existsSync(marker)) return null;
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(marker, "failed once (tests/installer/fake-npm.mjs)\n");
+    return { sample };
+  }
+  return null;
+}
+
 /**
  * The stand-in npm's answer to one call, made in `cwd`: { exit, stdout, stderr, faked: true, refused? } for a call it fakes or
  * refuses (the app's install or build is done in `cwd`), or null for one the real npm would get. `fails` holds "install",
@@ -125,7 +155,7 @@ function layStubVite(cwd) {
  * "shim" lays a stub build tool with a real launcher on install and leaves `run build` to the real npm. `proxy` is the call's proxy
  * variables (proxyOf) and `wantProxy` the settings fixture's proxy, for offline, offline-always, offline-source and proxy-407.
  */
-export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false, trusting = false, build = "", proxy = proxyOf({}), wantProxy = "" } = {}) {
+export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false, trusting = false, build = "", proxy = proxyOf({}), wantProxy = "", state = "" } = {}) {
   const positional = argv.filter((a) => !a.startsWith("-"));
   const answer = (exit, { stdout = "", stderr = "", refused, sample } = {}) => ({ exit, stdout, stderr, faked: true, ...(refused ? { refused } : {}), ...(sample ? { sample } : {}) });
   const failWith = (sample) => answer(1, { stderr: npmErrorText(sample), sample });
@@ -149,10 +179,19 @@ export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBu
   // FAKE_NPM_FAIL=tool: the setup tool's install from its lock (npm ci --prefix <setup folder>) meets a dropped connection; the
   // app's own install is untouched.
   if (installs && argv.includes("--prefix") && fails.has("tool")) return failWith(NPM_SAMPLES.ECONNRESET);
+  // FAKE_NPM_FAIL=tool:<sample> (#331): the same call fails with that npm error instead.
+  if (installs && argv.includes("--prefix")) {
+    const failure = sampleFailure(fails, "tool", state);
+    if (failure?.problem) return answer(1, { stderr: `${failure.problem}\n` });
+    if (failure) return failWith(failure.sample);
+  }
 
   const appInstall = !realBuild && ["install", "i", "ci"].includes(positional[0]) && positional.length === 1 && !argv.includes("--prefix");
   if (appInstall) {
     if (fails.has("install")) return failWith(NPM_SAMPLES.ECONNRESET);
+    const failure = sampleFailure(fails, "install", state);
+    if (failure?.problem) return answer(1, { stderr: `${failure.problem}\n` });
+    if (failure) return failWith(failure.sample);
     fs.mkdirSync(path.join(cwd, "node_modules"), { recursive: true });
     fs.writeFileSync(path.join(cwd, "node_modules", ".fake-npm-install"), "Installed by tests/installer/fake-npm.mjs\n");
     if (build === "shim") {
@@ -191,7 +230,7 @@ function main() {
     process.exit(code);
   }
 
-  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild, trusting: trust, build: process.env.FAKE_NPM_BUILD || "", proxy, wantProxy: process.env.FAKE_NPM_PROXY || "" });
+  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild, trusting: trust, build: process.env.FAKE_NPM_BUILD || "", proxy, wantProxy: process.env.FAKE_NPM_PROXY || "", state: process.env.FAKE_NPM_STATE || "" });
   if (answered) {
     writeDebugLog(argv, started, answered.sample ?? null);
     process.stdout.write(answered.stdout);

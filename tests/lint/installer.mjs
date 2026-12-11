@@ -216,12 +216,14 @@ import {
   uploadWords,
   wantedTool,
   writeFileWhole,
+  NPM_PHRASES,
 } from "../../scripts/install/setup-check.mjs";
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
 import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
+import { npmFailures } from "./installer-npm.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -2030,6 +2032,26 @@ export function macLineProblems(files = {}) {
   const problems = [...macLineShapeProblems(), ...macLineGuideProblems(readGuide(read(GUIDE_REL)))];
   for (const [name, place] of Object.entries(MAC_LINE_PLACES)) if (name !== "guide") problems.push(...macLinePlaceProblems({ rel: place.rel, text: read(place.rel), kinds: place.kinds }));
   problems.push(...macLineWorkflowProblems(read(MAC_LINE_WORKFLOW)), ...installerWorkflowProblems(read(INSTALLER_WORKFLOW)));
+  return problems;
+}
+
+/**
+ * The guide's rows for npm's stops (#331): one row in "If something goes wrong" for each cause a stop names (the certificate and proxy
+ * rows are the proxy guide check's), keyed on the stop's own phrase (NPM_PHRASES), and the rows that are IT's move say so.
+ */
+export const NPM_GUIDE_CAUSES = ["held-back", "network", "sign-in", "refused", "files", "blocked", "disk", "source-error", "integrity", "unknown"];
+export const NPM_GUIDE_IT = ["sign-in", "refused", "blocked"];
+export function npmGuideProblems(guide) {
+  const problems = [];
+  for (const cause of NPM_GUIDE_CAUSES) {
+    const phrase = NPM_PHRASES[cause];
+    const rows = findGuideRow(guide, { contains: phrase }).filter((row) => row.first.includes(phrase));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${phrase}" (the ${cause} stop), expected one (#331).`);
+    for (const row of rows) {
+      if (NPM_GUIDE_IT.includes(cause) && !row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${cause} stop doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${cause} stop says "team": the guide says "Manager".`);
+    }
+  }
   return problems;
 }
 
@@ -5206,6 +5228,17 @@ function lint() {
     failures.push(...guideSmartAppControlProblems(readGuide()));
   }
 
+  // ---- The npm stops' guide rows (#331) ----
+  {
+    const real = readGuide().text;
+    expectProblems("the guide's npm rows as they are", npmGuideProblems(readGuide(real)), 0);
+    expectProblems("no row for the sign-in stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES["sign-in"], "refused the login"))), 1);
+    expectProblems("no row for the files stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES.files, "holding a thing"))), 1);
+    expectProblems("a sign-in row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. The package source wants a sign-in", "The package source wants a sign-in"))), 1);
+    expectProblems("two rows for the disk stop", npmGuideProblems(readGuide(real.replace(`| "... this computer's ${NPM_PHRASES.disk}"`, `| "... this computer's ${NPM_PHRASES.disk}" | x |\n| "... this computer's ${NPM_PHRASES.disk}"`))), 1);
+    failures.push(...npmGuideProblems(readGuide()));
+  }
+
   // ---- The proxy guide check (#377, #378) ----
   {
     const real = readGuide().text;
@@ -5739,6 +5772,8 @@ function lint() {
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
   // The sharing words and the link test (spec #295): the Module's fixtures, in tests/lint/installer-sharing.mjs.
   failures.push(...sharingFailures({ codeLines, readGuide, files, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
+  // What npm reported and what each stop says about it (spec #329, ticket #331): the Module's fixtures, in tests/lint/installer-npm.mjs.
+  failures.push(...npmFailures());
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
@@ -5896,7 +5931,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route
