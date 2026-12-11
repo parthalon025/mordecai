@@ -82,6 +82,10 @@
 //               to null, which unsets them
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
+//   lockKept    true: the uploaded commit (the last app deploy that found its commit pushed) carries the release's package-lock.json
+//               (#386: a lock an earlier run changed never reaches Microsoft's build). Every phase is also held to the guard by its last
+//               app install: one npm run build after it when it worked, and no git push or app deploy after it when it failed and a stop
+//               ended the phase (mac-harness.mjs appBuildProblems)
 //   fileCounts  a map from a file of the app folder to a map from a regex to the number of times it must match the file's text after the run,
 //               as { "ms.config.json": { "apis/shared_office365\"": 1 } }
 //   npmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
@@ -203,7 +207,7 @@ export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstall
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
+  "keeps", "noMsCalls", "msCallCounts", "lockKept", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
   "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",

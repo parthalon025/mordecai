@@ -94,6 +94,10 @@
 #   MsCalls     regexes for ms calls this run must have made, matched against each call's arguments joined by spaces
 #   MsCallCounts  @{ <regex> = <count> }: the exact number of ms calls of each kind this run must make, matched as MsCalls
 #               ('^app deploy$' = 1: an Update icon that misreads its own rewritten text runs a second update and publishes twice)
+#   LockKept    $true: the uploaded commit (the last app deploy that found its commit pushed) carries the release's package-lock.json
+#               (#386: a lock an earlier run changed never reaches Microsoft's build). Every phase is also held to the guard by its last
+#               app install: one npm run build after it when it worked, and no git push or app deploy after it when it failed and a
+#               stop ended the phase (harness.psm1 Test-AppBuild)
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
