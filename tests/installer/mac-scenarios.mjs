@@ -90,7 +90,7 @@
 //               (#386: a lock an earlier run changed never reaches Microsoft's build). Every phase is also held to the guard by its last
 //               app install: one npm run build after it when it worked, and no git push or app deploy after it when it failed and a stop
 //               ended the phase (mac-harness.mjs appBuildProblems)
-//   msCalls     (#293) a list of call patterns, beside the presence-only msCallCounts' counts: each regex (on the call's arguments joined by
+//   msCalls     (#293) a list of call patterns, presence only (msCallCounts, above, counts exactly): each regex (on the call's arguments joined by
 //               spaces, as the Windows harness's MsCalls) must match at least one setup-tool call this run made, as
 //               ["^app init --display-name Mordecai --repo native --environment-id <id>$"] (the call carried the ID the phase typed);
 //               a pattern no call matched fails, naming it. noMsCalls is the other presence key: verbs never reached
@@ -115,6 +115,8 @@
 //               credential: the same behind a made-up user name and password; held (#382): 127.0.0.1 port 1, where nothing
 //               listens (Git fails at once with "Failed to connect")
 //   msProxied   { <regex>: "direct"/"proxy" for each ms call of that kind, in order }, matched as msCallCounts (#381; proxy as npmProxied)
+//   childrenEnded  true (#355): right after the stop, before the harness kills anything of the run, no process the stand-in setup tool
+//               recorded in this phase (its login-hang mode: itself and its child) still runs (mac-harness.mjs childrenEndedProblems)
 //   notLogged   text no harness log of the run holds, in any letter case: the stand-ins' logs, Git's trace, the run's log (#381)
 //   gitProxy    held (#382): Git's own http.proxy is 127.0.0.1 port 1 for this run only (GIT_CONFIG_COUNT), a setting setup never reads
 //   proxyAnswer refuse | sign-in (#382): how the stand-in Git host's inspecting proxy answers each CONNECT (403, or 407 asking for a
@@ -219,7 +221,7 @@ export const PHASE_KEYS = [
   "entry", "folder", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCalls", "msCallCounts", "lockKept", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
-  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
+  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "childrenEnded", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
 ];
 /** The keys of a phase that this runner does not know. */
@@ -1472,7 +1474,7 @@ const APP_PARTS = "the parts the app is built from";
 const NPM_NOT_THIS = ["Check your internet connection", "ask your IT admin whether a proxy", "[Ff]orc(e|ing)\\b", "[Rr]un setup again"];
 const NPM_NO_WEEK = ["[Ww]eek"];
 // The whole stop dialog: each paragraph of the Module's stop, a blank line apart, then the dialog's own closing paragraph.
-const npmAppStop = (...paragraphs) => ({ stopDialog: [`^Setup stopped\\.\\n\\n${paragraphs.map(escapeWords).join("\\n\\n")}\\n\\nThe Terminal window shows the details\\.`] });
+const npmStopDialog = (...paragraphs) => ({ stopDialog: [`^Setup stopped\\.\\n\\n${paragraphs.map(escapeWords).join("\\n\\n")}\\n\\nThe Terminal window shows the details\\.`] });
 const NPM_STOPPED_AT_APP = { npmLogs: "sandbox", npmInstalls: ["plain", "plain", "plain"], setupLacks: ["npm-error.txt"], noMsCalls: NOTHING_AFTER_UPLOAD };
 
 export const NPM_SCENARIOS = {
@@ -1482,7 +1484,7 @@ export const NPM_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install:E404", npm_config_registry: COMPANY_FEED }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't download ${APP_PARTS}\\.`,
-        ...npmAppStop(
+        ...npmStopDialog(
           `Couldn't download ${APP_PARTS}. Your organization's package source (packages.contoso.invalid) didn't have a part this version needs. Such sources often hold new versions back for about a week.`,
           'Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.',
           "npm said: E404",
@@ -1497,7 +1499,7 @@ export const NPM_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install" }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't download ${APP_PARTS}\\.`,
-        ...npmAppStop(
+        ...npmStopDialog(
           `Couldn't download ${APP_PARTS}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`,
           "npm said: read ECONNRESET (ECONNRESET)",
         ),
@@ -1512,7 +1514,7 @@ export const NPM_SCENARIOS = {
       {
         entry: "package", env: { FAKE_NPM_FAIL: "tool:E401", npm_config_registry: COMPANY_FEED }, npmLogs: "sandbox", npmInstalls: ["plain", "plain"], setupLacks: ["npm-error.txt"], noMsCalls: EVERY_MS_VERB,
         expectStop: "Couldn't download Microsoft's setup tool",
-        ...npmAppStop(
+        ...npmStopDialog(
           "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Your organization's package source (packages.contoso.invalid) refused this computer's sign-in, so waiting won't help.",
           'This is for your IT admin: ask them to refresh your npm sign-in for packages.contoso.invalid. They can read the lines starting with "npm error" in the Terminal window.',
           "npm said: Unable to authenticate, your authentication token seems to be invalid. (E401)",
@@ -1527,7 +1529,7 @@ export const NPM_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install:EACCES_CACHE" }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't install ${APP_PARTS}:`,
-        ...npmAppStop(
+        ...npmStopDialog(
           `Couldn't install ${APP_PARTS}: npm's cache folder on this Mac belongs to another account, so npm can't change it.`,
           'This is for your IT admin: show them the lines starting with "npm error" in the Terminal window; npm names the folder and the command that fixes it.',
           "npm said: EACCES: permission denied, open '<user folder>' (EACCES)",
@@ -1606,7 +1608,7 @@ export const PROXY_UPLOAD_SCENARIOS = {
 };
 Object.assign(SCENARIOS, PROXY_UPLOAD_SCENARIOS);
 
-// ---- Microsoft's setup tool refuses sign-in or registering (#342, #291): today's sign-in words, and the registration stops of spec #281 ----
+// ---- Microsoft's setup tool refuses sign-in or registering (#342, #291): the sign-in stops, and the registration stops of spec #281 ----
 // The Windows harness's fault-signin and fault-register, on the Mac: the stop's words with Copilot Managed Runtime, "Microsoft said:" with
 // the tool's line (never its session ID, which the Terminal shows), and nothing after the stop.
 const SAID_NO_ENVIRONMENT = "Microsoft said: Failed to resolve a developer environment\\. Could not provision a Developer environment for your tenant \\(status 403\\): Routing is off \\(fake, FAKE_MS_FAIL=init-no-environment\\)\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
@@ -1623,6 +1625,11 @@ const SAID_ACCOUNTS = "Microsoft said: Multiple accounts are cached and no activ
 // The sign-in stops (spec #281, ticket #294), as the Module words them (the same words as the Windows scenarios' $StopSignIn*).
 const STOP_SIGN_IN_REFUSED = "Sign-in didn't finish: Microsoft refused it\\. Check that you signed in with your Microsoft 365 work or school account\\. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\\.";
 const STOP_SIGN_IN_PLAIN = "Sign-in didn't finish\\. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you\\.";
+// A sign-in whose browser never comes back (#355; FAKE_MS_FAIL=login-hang, the limit at 20 seconds): the time-limit stop as the Module words it, with
+// no "Microsoft said:", and the words before the browser opens (the Windows scenarios' $StopSignInHang and $SignInWords). Red until #357 gives the Mac
+// the time limit: today the harness ends the run at its idle limit.
+const STOP_SIGN_IN_HANG = "Sign-in didn't finish: the browser didn't come back to setup within 20 seconds\\. If you closed the browser tab, it is your move: run setup again and leave the tab open until it says \"You can close this window now\"\\.";
+const SIGN_IN_WORDS = "Next, a browser opens\\. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says \"You can close this window now\"\\. Then come back here\\.";
 const CREATION_SETTING = "Allow app creation with the Copilot Managed Runtime command line interface \\(CLI\\)";
 const STOP_NOTHING_PLACED_ID = `Microsoft didn't register the app\\. Check the environment ID first\\. If it is right, this is for your IT admin: ask them to check that "${CREATION_SETTING}" is on for that environment \\(in the admin center, under Copilot > Settings > Managed apps\\), and that Copilot Managed Runtime is available to your organization\\.`;
 const STOP_CREATION_OFF = `Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool\\. This is for your IT admin: ask them to turn on "${CREATION_SETTING}" for that environment \\(in the admin center, under Copilot > Settings > Managed apps\\), or to make you an admin of that environment\\.`;
@@ -1673,6 +1680,20 @@ export const FAULT_SCENARIOS = {
       { entry: "package", check: "fresh" },
     ],
   },
+  "fault-signin-hang": {
+    description: "The browser never comes back to the sign-in (FAKE_MS_FAIL=login-hang: the stand-in starts a child and waits for ever), with the limit at 20 seconds: setup ends the sign-in and every program it started, stops with the time-limit sentence and no \"Microsoft said:\", signs in once with no certificate or proxy retry, and registers nothing. Run again with the fault gone: one registration. Red until #357: the harness ends the run at its idle limit.",
+    expect: "red",
+    expectSymptom: "^stuck: nothing happened for \\d+ s after 'Signing in to Microsoft 365'",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "login-hang", MORDECAI_SIGN_IN_SECONDS: "20" },
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_HANG}`], expectStop: STOP_SIGN_IN_HANG, lastNotSaw: ["Microsoft said:"], saw: [SIGN_IN_WORDS],
+        sawInWindow: ["Opening your browser to sign in \u2014 complete the sign-in there to continue\\.\\.\\."], noMsCalls: ["app init", "app add data-source", "app deploy"],
+        msCallCounts: { "^auth login$": 1 }, msTrust: { "^auth login$": ["plain"] }, msProxied: { "^auth login$": ["direct"] }, childrenEnded: true,
+      },
+      { entry: "package", check: "fresh" },
+    ],
+  },
   "fault-register": {
     description: "Microsoft refuses to register the app (FAKE_MS_FAIL=init): setup stops in plain words, adds what Microsoft said, and connects nothing. Run again with the fault gone: one registration.",
     expect: "green",
@@ -1685,7 +1706,7 @@ export const FAULT_SCENARIOS = {
       { entry: "package", check: "fresh" },
     ],
   },
-  // Microsoft's tool gives the Manager no developer environment (#284): with no ID typed, its two red prints; the stop's lead is still today's, and the
+  // Microsoft's tool gives the Manager no developer environment (#284): with no ID typed, its two red prints; the stop is the no-developer-environment sentence, and the
   // line after "Microsoft said:" holds the status, the service's words and the way past it, never the session ID. Run again with the fault gone: one registration.
   "fault-register-no-environment": registerFault(
     "Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with the no-developer-environment sentence (ask IT for an environment ID, and the routing group), the line after \"Microsoft said:\" holds the status, the service's words and the way past it (never the session ID), and nothing is connected. Run again with the fault gone: one registration.",
@@ -2203,7 +2224,7 @@ export const CI_GROUPS = [
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
   { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: ["share-link"] } },
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
-  { step: "The npm scenarios (#333)", scenarios: ciCodes(Object.keys(NPM_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$NpmStops", macOnly: [], windowsOnly: ["npm-app-control"] } },
+  { step: "The npm scenarios (#333)", scenarios: ciCodes(Object.keys(NPM_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$NpmStops", macOnly: [], windowsOnly: ["npm-app-control"] } },
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
   { step: "The entry words scenarios (#314)", scenarios: ciCodes(Object.keys(ENTRY_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },

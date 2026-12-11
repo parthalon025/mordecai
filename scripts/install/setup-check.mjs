@@ -53,6 +53,10 @@
 //   <ms auth status --json> | node scripts/install/setup-check.mjs account
 //     0  the account the tool says is signed in is printed (activeAccount below), for the words before the upload
 //     1  it names none: the words say "the same work or school account you used at the start"
+//     3  more than one account is held and none is chosen (accountState below: several)
+//   node scripts/install/setup-check.mjs account-words <named|unnamed|several|logout-failed> [<account>]
+//     0  the question before registering is printed (accountWords): its paragraphs one a line, an empty line, then its options one
+//        a line (none for several and logout-failed); 2  usage (an unknown kind)
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs git-retry [<kinds already tried>]
 //     0  setup uploads once more (uploadRetry below): "<kind> <seconds to wait> <line to show>" is printed, the kind "sign-in"
 //        (the host refused a sign-in and no sign-in window was closed) or "check-timeout" (a check on Microsoft's side timed
@@ -141,9 +145,9 @@
 //     log). Exit 0.
 //   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>]
 //     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
-//     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs a blank line apart (a shell makes its own
-//     line breaks of that), the last "npm said: <line>" (npm's own code and one cleaned line, left out when there is none). The stop
-//     choice (stopChoice) first: a certificate stop; the proxy sentence when a proxy refused or the run used one and couldn't
+//     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs as the route joins them (npmStopText: the
+//     dialog's CRLF CRLF for ps, a blank line for mac, one line break for node), the last "npm said: <line>"
+//     (npm's own code and one cleaned line, left out when there is none). The stop choice (stopChoice) first: a certificate stop; the proxy sentence when a proxy refused or the run used one and couldn't
 //     connect; the script sentence when it couldn't connect and the computer finds its proxy through a script; else the cause's own
 //     words (NPM_CAUSES: held back, sign-in refused, refused, files held, app control, disk, source error, integrity, unknown), and
 //     today's words when no text was kept or npm named no code. The package source's host comes from `npm config get registry` (one
@@ -207,7 +211,10 @@
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
-//     program's. How the Windows installers run every setup tool call that isn't read: a sign-in fallback link or a prompt's
+//     program's. When the two words right after the program are exactly auth and login, the call runs under the sign-in's time
+//     limit (runWithLimit, #355): when the limit (SIGN_IN_LIMIT_SECONDS; MORDECAI_SIGN_IN_SECONDS may shorten it) is up, the call
+//     and every program it started are ended, the marker line (SIGN_IN_MARKER) goes to the errors file only, and the exit code is
+//     SIGN_IN_TIMED_OUT (124). ms-stop sign-in reads the marker as the time-limit stop, and error-line gives no line for it. How the Windows installers run every setup tool call that isn't read: a sign-in fallback link or a prompt's
 //     error must not wait for the call to end, and a stop still adds the line the tool said (error-line, above). Setup's
 //     upload (git push) runs through it too, so Git's and Git Credential Manager's lines show as they come and the stop
 //     reads why the upload failed from the file (git-retry, upload-stop, above). install-mac.sh has git_call for that.
@@ -681,7 +688,7 @@ export const actionsAgainFailed = (id) => `Setup couldn't connect ${id} again, s
 // The setup tool's own lines after a failure that are never what it said: the IDs to quote to Microsoft's support.
 const SESSION_LINE = /^(Session ID|Operation ID):/i;
 const RED = new Set([31, 91]);
-const ERROR_LINE_MAX = 300;
+export const ERROR_LINE_MAX = 300;
 
 // Terminal sequences, built from the escape character (no control characters in a regex literal: the lint's no-control-regex).
 const ESC = String.fromCharCode(27);
@@ -777,11 +784,14 @@ function redReason(all) {
   return said.filter((line) => !SESSION_LINE.test(line)).join(" ");
 }
 
+// A Microsoft error code as Microsoft prints it (case-sensitive): its number is group 1. Every place that looks for one uses this.
+const MICROSOFT_CODE = /\bAADSTS(\d+)/;
+
 // A line cut at max characters ("..." at its end). An AADSTS code the cut would drop or split stays whole: the text is cut shorter, then
 // "... " and the code, so the IT admin can look it up.
 function cutLine(line, max = ERROR_LINE_MAX) {
   if (line.length <= max) return line;
-  const code = /AADSTS\d+/.exec(line);
+  const code = MICROSOFT_CODE.exec(line);
   if (code && code.index + code[0].length > max - 3) {
     const tail = `... ${code[0]}`;
     return `${line.slice(0, max - tail.length).trimEnd()}${tail}`;
@@ -809,13 +819,21 @@ function cleanSaid(line) {
  *  - With no red: the first line that starts with "error:" or names an error ("TypeError: ..."), else the last line that
  *    isn't blank or a session line. cmd.exe's "... is not recognized as an internal or external command, operable program
  *    or batch file." or "The system cannot find the path specified." (the tool isn't there to start) is Windows' own text and gives no line.
+ *  - A call the sign-in's time limit ended (the marker, signInTimedOut) gives no line: setup ended it, so nothing Microsoft printed
+ *    before is why, and no retry cause follows from it (#355).
  *  - Private details are hidden on every line (cleanSaid: ids, quoted names beside a Microsoft error code, web addresses, email
  *    addresses, user-folder paths), then the line is cut at 300 characters, keeping an AADSTS code whole (cutLine). A line for a
  *    service the tool couldn't reach (toolCause "unreachable") goes through hidePrivate alone, so it names no proxy address,
  *    user name or password and keeps the service's address, which is what IT looks up (#381).
  */
 export function errorLine(text) {
-  const reason = errorReason(text);
+  // A call setup ended at its time limit (#355): what the tool said before is not why it ended, so no line, and so no retry cause.
+  if (signInTimedOut(text)) return "";
+  return lineOfReason(errorReason(text));
+}
+
+// The clean-and-cut step of errorLine, on a reason already worked out (msStop works the reason out once and uses it for the line and the rows).
+function lineOfReason(reason) {
   return cutLine(toolCause(reason) === "unreachable" ? hidePrivate(reason) : cleanSaid(reason));
 }
 
@@ -825,7 +843,11 @@ export function errorLine(text) {
  * picks. The registration stop's rows match on it, so an AADSTS code in an earlier print or a warning never gives the AADSTS stop.
  */
 function errorReason(text) {
-  const all = String(text ?? "");
+  // The time limit's marker is setup's own line, never Microsoft's reason.
+  const all = String(text ?? "")
+    .split(/(?<=\n)/)
+    .filter((line) => line.trim() !== SIGN_IN_MARKER)
+    .join("");
   const red = redReason(all);
   const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
   return red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
@@ -856,6 +878,75 @@ export function activeAccount(text) {
 
 const accountName = (name) => (typeof name === "string" && /^[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}$/.test(name) ? name : "");
 
+/**
+ * Which accounts `ms auth status --json` says the setup tool holds (spec #354): { state, account }, the state one of
+ *   signed-out  it says nobody is signed in, or the text isn't that JSON
+ *   named       an account is active (or the only one held), and `account` is its plain name (accountName)
+ *   unnamed     signed in, but with no name setup can use (a name a shell or cmd.exe could read, or none listed)
+ *   several     more than one account is held and none is active: every call that needs a token fails then
+ * The routes ask before registering only after the tool said someone is signed in, and ask the unnamed question for anything but
+ * named and several then. `account` is "" for every state but named.
+ */
+export function accountState(text) {
+  const all = String(text ?? "");
+  const tries = all.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith("{"));
+  if (all.includes("{")) tries.push(all.slice(all.indexOf("{"), all.lastIndexOf("}") + 1));
+  for (const json of tries) {
+    let status;
+    try {
+      status = JSON.parse(json);
+    } catch {
+      continue;
+    }
+    if (!status || typeof status !== "object" || status.signedIn === false) break;
+    const held = Array.isArray(status.accounts) ? status.accounts.filter((a) => a && typeof a === "object") : [];
+    const active = status.activeAccount ?? held.find((a) => a.isActive) ?? (held.length === 1 ? held[0] : null);
+    if (active) {
+      const account = accountName(active.username);
+      return { state: account ? "named" : "unnamed", account };
+    }
+    if (held.length > 1) return { state: "several", account: "" };
+    return { state: held.length || status.signedIn === true ? "unnamed" : "signed-out", account: "" };
+  }
+  return { state: "signed-out", account: "" };
+}
+
+/** The kinds of words accountWords gives (the account-words command's first word). */
+export const ACCOUNT_WORD_KINDS = ["named", "unnamed", "several", "logout-failed"];
+
+/**
+ * The question setup asks before registering when the setup tool already holds an account this run didn't sign in (spec #354): the
+ * question's paragraphs and its options, in order (none for several, which a route asks as a yes-or-no question, and for
+ * logout-failed, a line in the window after a sign-out that failed). `account` is the name accountState read; a named question
+ * with no plain name gives the unnamed words. The PowerShell and Mac routes read them through the account-words command.
+ */
+export function accountWords(kind, account = "") {
+  if (!ACCOUNT_WORD_KINDS.includes(kind)) throw new Error(`accountWords: unknown kind ${JSON.stringify(kind)}`);
+  const useOther = '"Use a different account" signs Microsoft\'s setup tool on this computer out of every account it holds, then opens a browser for you to sign in.';
+  const name = kind === "named" ? accountName(account) : "";
+  if (name) {
+    return {
+      question: [`Microsoft's setup tool on this computer is signed in as ${name}. Setup registers Mordecai with this account. Is this your Microsoft 365 work or school account?`, useOther],
+      options: [`Continue as ${name}`, "Use a different account"],
+    };
+  }
+  if (kind === "named" || kind === "unnamed") {
+    return {
+      question: ["Microsoft's setup tool on this computer is already signed in. Setup registers Mordecai with that account. Is it your Microsoft 365 work or school account?", useOther],
+      options: ["Continue with that account", "Use a different account"],
+    };
+  }
+  if (kind === "several") {
+    return {
+      question: [
+        "More than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. Setup signs Microsoft's setup tool out of every account it holds. Then a browser opens for you to sign in with your Microsoft 365 work or school account. Sign them out and sign in again?",
+      ],
+      options: [],
+    };
+  }
+  return { question: ["Microsoft's setup tool couldn't sign out. The account you sign in with next is the one setup uses."], options: [] };
+}
+
 // What Git and Git Credential Manager print at the start of a line of their own. Any other line continues the one before it:
 // Git Credential Manager 3 wraps its messages at 80 columns when its error stream isn't a console.
 const GIT_LINE = new RegExp(
@@ -876,7 +967,6 @@ const GIT_LINE = new RegExp(
 // and code window, and the Microsoft sign-in library's own cancel.
 const CANCEL = /User cancell?ed (?:dialog|device code authentication|authentication|the credential request)|told us to quit/i;
 const QUIT = /told us to quit/i;
-const MICROSOFT_CODE = /\bAADSTS(\d+)/;
 // Microsoft error codes that are the Manager's move, not the organization's block: an account this organization doesn't hold
 // (another organization's account, or none by that name: 50020, 50034, 90072), and a grant that expired or was revoked
 // (inactivity, a revoked session, a password change: 700082, 50173, 50133). Both read as a refused sign-in. Every other code
@@ -1726,7 +1816,7 @@ const AADSTS_STOP =
 
 /**
  * The registration stop's table (the rows after the tool's own readings), first match wins. Each row: its cause word, the pattern on the
- * reason (errorReason; every pattern ignores case, which only matters where it names a developer environment), the paths it applies to
+ * reason (errorReason; the patterns ignore case, except the Microsoft error code, which is as Microsoft prints it), the paths it applies to
  * (with-id, no-id), the stop sentence for each of those paths, and the guide key (the clause that tells the stop apart in INSTALL.md's
  * troubleshooting table). The creation-refused wording is an assumption (spec #281, Further Notes 1); a miss falls to "nothing placed", which
  * names the same setting. Every sentence names whose move it is.
@@ -1740,7 +1830,7 @@ export const REGISTER_TABLE = Object.freeze([
   },
   {
     cause: "aadsts",
-    pattern: /AADSTS\d+/i,
+    pattern: MICROSOFT_CODE,
     key: "Microsoft refused the request",
     sentences: { "with-id": AADSTS_STOP, "no-id": AADSTS_STOP },
   },
@@ -1789,15 +1879,143 @@ export const REGISTER_NOTHING = Object.freeze({
 /** The clause the shells hold for the sign-in step when the Module cannot run, and the first sentence of a sign-in stop that keeps a lead after it. */
 export const SIGN_IN_FALLBACK = "Sign-in didn't finish.";
 
+// ---- The sign-in's time limit (spec #354, ticket #355) ----
+
+/** How long setup waits for the browser to come back to the sign-in, in seconds: one constant, for every route. */
+export const SIGN_IN_LIMIT_SECONDS = 600;
+/** The exit code of a call the time limit ended (runWithLimit). A tool that exits 124 by itself is an ordinary failure: the marker decides. */
+export const SIGN_IN_TIMED_OUT = 124;
 /**
- * The sign-in stop's table (the rows after the tool's own readings), first match wins, on the reason as REGISTER_TABLE's. Each row: its
- * cause word, the pattern, the stop sentence and the guide key. A Microsoft error code is the only row; package 8 adds its time-limit row
- * ahead of it. The several-accounts text never comes from `auth login` (it is a register stop), so the sign-in step never reads it.
+ * The line the runner writes to the errors file (never to the window) when the time limit ended the sign-in. It holds no word any failure
+ * classifier reads (no "timed out", no "ETIMEDOUT", no "Network"), so nothing but the time-limit stop reads it.
+ */
+export const SIGN_IN_MARKER = "mordecai-sign-in-limit";
+/** How long a polite signal has before the forced one, on a system that isn't Windows (Windows' taskkill /F ends the tree at once). */
+export const KILL_GRACE_SECONDS = 5;
+
+/**
+ * The limit in force: MORDECAI_SIGN_IN_SECONDS when it is a whole number from 1 to SIGN_IN_LIMIT_SECONDS (the harness proves the limit in
+ * seconds with it), else the constant. It can only shorten the wait: 0, a larger number, a fraction or anything else is ignored.
+ */
+export function signInSeconds(env = process.env) {
+  const value = String(env?.MORDECAI_SIGN_IN_SECONDS ?? "").trim();
+  if (!/^[0-9]+$/.test(value)) return SIGN_IN_LIMIT_SECONDS;
+  const seconds = Number(value);
+  return seconds >= 1 && seconds <= SIGN_IN_LIMIT_SECONDS ? seconds : SIGN_IN_LIMIT_SECONDS;
+}
+
+/** A limit in plain words: whole minutes when it divides by 60, else seconds; one is singular ("1 minute", "1 second"). */
+export function limitWords(seconds) {
+  const [n, unit] = seconds % 60 === 0 ? [seconds / 60, "minute"] : [seconds, "second"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** Whether a call's error text holds the marker: the time limit ended it, and setup, not Microsoft, ended the call. */
+export const signInTimedOut = (text) => String(text ?? "").split(/\r\n|\r|\n/).some((line) => line.trim() === SIGN_IN_MARKER);
+
+/** The time-limit stop, for the limit in force. No "Microsoft said:" line goes with it: Microsoft said nothing. */
+const signInLimitSentence = (seconds) =>
+  `Sign-in didn't finish: the browser didn't come back to setup within ${limitWords(seconds)}. If you closed the browser tab, it is your move: run setup again and leave the tab open until it says "You can close this window now". If the browser showed a Microsoft page such as "You can't get there from here", your organization lets you sign in only from a browser or computer it trusts: make Microsoft Edge, signed in to your work account, your default browser, then run setup again. If that page comes back, this is for your IT admin: show them the page. If no browser opened at all, this is for your IT admin: show them this message.`;
+
+/** taskkill by its full path (Windows' own folder, as regExe), never by name: a program planted in the app folder never runs. */
+export const taskkillExe = (env = process.env) => path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "taskkill.exe");
+/** pgrep by its full path, never from PATH. */
+export const PGREP = "/usr/bin/pgrep";
+
+/** Every program under `pid`, found with pgrep -P and followed down (children before their own children), on a system that isn't Windows. */
+function programsUnder(pid, pgrep = (id) => spawnSync(PGREP, ["-P", String(id)], { encoding: "utf8" }).stdout ?? "") {
+  const found = [];
+  for (let at = [pid]; at.length; ) {
+    const next = at.flatMap((id) => String(pgrep(id)).split(/\s+/).filter((x) => /^[0-9]+$/.test(x)).map(Number));
+    found.push(...next);
+    at = next;
+  }
+  return found;
+}
+
+/**
+ * Ends a call and every program it started: on Windows %SystemRoot%\System32\taskkill.exe /T /F /PID <pid> (it collects the tree, then ends
+ * it); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and the call get a polite signal and,
+ * after KILL_GRACE_SECONDS, a forced one, through Node.js's own process.kill, never a kill command.
+ */
+function endTree(pid, { platform = process.platform, env = process.env } = {}) {
+  if (platform === "win32") {
+    spawnSync(taskkillExe(env), ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
+    return;
+  }
+  const all = [...programsUnder(pid), pid];
+  const signal = (name) => {
+    for (const id of all) {
+      try {
+        process.kill(id, name);
+      } catch {
+        /* already gone */
+      }
+    }
+  };
+  signal("SIGTERM");
+  setTimeout(() => signal("SIGKILL"), KILL_GRACE_SECONDS * 1000).unref();
+}
+
+/**
+ * A time-limited call (spec #354): spawns `file` with `args` and spawn's `options` (the caller's standard streams; `capture` pipes standard
+ * output and returns it as `stdout`), and when `seconds` pass before the call ends, ends it and every program it started (endTree), calls
+ * `marker(SIGN_IN_MARKER + "\n")` when the caller gave one (tee-errors writes it to the errors file; a caller with none gets no marker line),
+ * and answers code SIGN_IN_TIMED_OUT. It ends nothing when the call has already exited. The call stays in this process's group, so Ctrl+C and
+ * closing the window end it as they end setup. `started(child)` sees the call as it starts (tee-errors reads its error stream there).
+ * Resolves { code, timedOut, stdout }; a call that can't start rejects with spawn's error.
+ */
+export function runWithLimit(file, args, { seconds = signInSeconds(), options = {}, capture = false, marker = null, started = () => {}, platform = process.platform, env = process.env } = {}) {
+  return new Promise((resolve, reject) => {
+    const stdio = capture ? [options.stdio?.[0] ?? "inherit", "pipe", options.stdio?.[2] ?? "inherit"] : options.stdio;
+    const child = spawn(file, args, { ...options, stdio });
+    let out = "";
+    let exited = false;
+    let timedOut = false;
+    if (capture) {
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => (out += chunk));
+    }
+    started(child);
+    const timer = setTimeout(() => {
+      if (exited || child.exitCode !== null || child.signalCode !== null) return;
+      timedOut = true;
+      endTree(child.pid, { platform, env });
+      if (marker) marker(`${SIGN_IN_MARKER}\n`);
+    }, seconds * 1000);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    // A program the call started that escaped the tree may still hold its streams open: after a time-limit end the call's own exit is enough.
+    child.on("exit", () => {
+      exited = true;
+      clearTimeout(timer);
+      if (timedOut) resolve({ code: SIGN_IN_TIMED_OUT, timedOut, stdout: out });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (!timedOut) resolve({ code: code ?? 1, timedOut, stdout: out });
+    });
+  });
+}
+
+/**
+ * The sign-in stop's table (the rows after the tool's own readings), first match wins. Each row: its cause word, the pattern, the stop
+ * sentence and the guide key. The time-limit row is first and matched on the marker (signInTimedOut on the whole text), ahead of every
+ * reading: its sentence names the limit in force, and it has no "Microsoft said:" line. The other rows match on the reason as REGISTER_TABLE's.
+ * The several-accounts text never comes from `auth login` (it is a register stop), so the sign-in step never reads it.
  */
 export const SIGN_IN_TABLE = Object.freeze([
   {
+    cause: "time-limit",
+    marker: true,
+    key: "the browser didn't come back to setup within",
+    sentence: signInLimitSentence,
+  },
+  {
     cause: "aadsts",
-    pattern: /AADSTS\d+/i,
+    pattern: MICROSOFT_CODE,
     key: "Sign-in didn't finish: Microsoft refused it",
     sentence:
       "Sign-in didn't finish: Microsoft refused it. Check that you signed in with your Microsoft 365 work or school account. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
@@ -1815,24 +2033,28 @@ export const SIGN_IN_NOTHING = Object.freeze({
  * sentence, line }, or null for a step this Module doesn't read ("register" and "sign-in"). `withId`: whether an environment ID was given
  * (the register step's path; the sign-in step has none).
  * `fallback`: the shell's clause, the first sentence of a stop that keeps the tool's lead after it. `platform`: windows or mac (the Git
- * Credential Manager stop is the platform's). `env` and `reading`: the run's variables and the computer's proxy settings, as toolLead takes them.
- * The first row is the readings of the packages before this one, called as they are (their words and retry rule stay theirs): the tool
- * refusing for Git Credential Manager ("gcm"), then a certificate, an unreachable service or a proxy (toolLead, "tool"). Then the table's rows
- * on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
+ * Credential Manager stop is the platform's). `env` and `reading`: the run's variables and the computer's proxy settings, as toolLead takes them
+ * (with no `reading`, the computer's own settings are read, once, and only when a rule needs them).
+ * A sign-in the time limit ended (the marker, #355) is the time-limit row before anything else, with an empty line.
+ * First the readings gcmSaid (the tool refusing for Git Credential Manager, "gcm") and toolLead (a certificate, an unreachable service or a
+ * proxy, "tool") give, called as they are (their words and retry rule stay theirs). Then the table's rows on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
  * nothing a person can use.
  */
-export function msStop(step, text, { withId = false, fallback, platform = "windows", env = {}, reading = NO_PROXY_SETTING } = {}) {
+export function msStop(step, text, { withId = false, fallback, platform = "windows", env = {}, reading = () => readProxy({ env }) } = {}) {
   if (step !== "register" && step !== "sign-in") return null;
   fallback ??= step === "register" ? REGISTER_FALLBACK : SIGN_IN_FALLBACK;
   const all = String(text ?? "");
-  const line = errorLine(all);
+  // The time limit ended the sign-in (#355): checked first, on the marker, with no line of Microsoft's.
+  const limit = SIGN_IN_TABLE.find((r) => r.marker);
+  if (step === "sign-in" && signInTimedOut(all)) return { cause: limit.cause, sentence: limit.sentence(signInSeconds(env)), line: "" };
+  const reason = errorReason(all);
+  const line = lineOfReason(reason);
   const gcm = gcmSaid(all, platform);
   if (gcm) return { cause: "gcm", sentence: gcm, line };
   const lead = toolLead(line, { env, reading });
-  if (lead) return { cause: "tool", sentence: toolStop(fallback, "", line, { env, reading }), line };
-  const reason = errorReason(all);
+  if (lead) return { cause: "tool", sentence: [fallback, lead].join(" "), line };
   if (step === "sign-in") {
-    const signIn = SIGN_IN_TABLE.find((r) => r.pattern.test(reason));
+    const signIn = SIGN_IN_TABLE.find((r) => !r.marker && r.pattern.test(reason));
     return signIn ? { cause: signIn.cause, sentence: signIn.sentence, line } : { cause: "nothing", sentence: SIGN_IN_NOTHING.sentence, line };
   }
   const path = withId ? "with-id" : "no-id";
@@ -2501,6 +2723,7 @@ export const NPM_PHRASES = Object.freeze({
   "held-back": "didn't have a part this version needs",
   "sign-in": "refused this computer's sign-in",
   refused: "refused a part this version needs",
+  "public-refused": "refused this computer's request",
   files: "holding a file npm needs to change",
   blocked: "stopped a program the build needs from starting",
   disk: "disk is full",
@@ -2558,7 +2781,7 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
   const sourceName = company ? `Your organization's package source (${source})` : `npm's package source (${source})`;
   const unknown = [`${lead} ${NPM_PHRASES.unknown} on its own.`, `Show your IT admin ${detail}.`];
   const feedHeldBack = [
-    `${lead} ${feed("didn't have a part this version needs. Such sources often hold new versions back for about a week.")}`,
+    `${lead} ${feed(`${NPM_PHRASES["held-back"]}. Such sources often hold new versions back for about a week.`)}`,
     `${newestWords(route === "mac" ? "mac" : "windows", entry)}, or show your IT admin ${detail}.`,
   ];
   const words = (() => {
@@ -2571,21 +2794,21 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
       case "sign-in":
       case "refused":
         if (!company) {
-          return [`${lead} npm's package source (${source}) refused this computer's request.`, `A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach ${source}.`];
+          return [`${lead} npm's package source (${source}) ${NPM_PHRASES["public-refused"]}.`, `A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach ${source}.`];
         }
         return said.cause === "sign-in"
           ? [
-              `${lead} ${feed("refused this computer's sign-in, so waiting won't help.")}`,
+              `${lead} ${feed(`${NPM_PHRASES["sign-in"]}, so waiting won't help.`)}`,
               `This is for your IT admin: ask them to refresh your npm sign-in for ${source}. They can read ${detail}.`,
             ]
           : [
-              `${lead} ${feed("refused a part this version needs. Its rules may hold new versions back, or may not accept this computer's sign-in.")}`,
+              `${lead} ${feed(`${NPM_PHRASES.refused}. Its rules may hold new versions back, or may not accept this computer's sign-in.`)}`,
               "This is for your IT admin: show them the line below.",
             ];
       case "network":
         return company
           ? [
-              `${lead} This computer couldn't reach your organization's package source (${source}).`,
+              `${lead} This computer ${NPM_PHRASES.network} (${source}).`,
               `Check your internet connection or VPN, or ask your IT admin whether a proxy is in the way. ${detail[0].toUpperCase()}${detail.slice(1)} say what went wrong.`,
             ]
           : [publicWords(lead, window)];
@@ -2776,7 +2999,9 @@ function readStdin() {
 /**
  * Runs a program with this process's input and output and returns, through process.exit, its exit code: the program's error
  * stream is shown on this process's error stream line by line as it comes (colour codes dropped) and written whole to the
- * errors file. A program that can't start gives the file its error and exit code 1.
+ * errors file. A program that can't start gives the file its error and exit code 1. When the two words right after the program
+ * are exactly auth and login, the call runs under the sign-in's time limit (runWithLimit, #355): the marker goes to the errors file
+ * only, and the exit code is SIGN_IN_TIMED_OUT. Every other call, Git's upload among them, runs as it always did.
  */
 function teeErrors([file, ...words]) {
   const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
@@ -2788,21 +3013,34 @@ function teeErrors([file, ...words]) {
     fs.closeSync(out);
     process.exit(code);
   };
+  const relay = (child) => {
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      fs.writeSync(out, chunk);
+      pending += chunk;
+      const cut = pending.lastIndexOf("\n");
+      if (cut >= 0) {
+        show(pending.slice(0, cut + 1));
+        pending = pending.slice(cut + 1);
+      }
+    });
+  };
   // cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word).
-  const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${line}"`], {
-    stdio: ["inherit", "inherit", "pipe"],
-    windowsVerbatimArguments: true,
-  });
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => {
-    fs.writeSync(out, chunk);
-    pending += chunk;
-    const cut = pending.lastIndexOf("\n");
-    if (cut >= 0) {
-      show(pending.slice(0, cut + 1));
-      pending = pending.slice(cut + 1);
-    }
-  });
+  const shell = process.env.ComSpec || "cmd.exe";
+  const shellArgs = ["/d", "/s", "/c", `"${line}"`];
+  const options = { stdio: ["inherit", "inherit", "pipe"], windowsVerbatimArguments: true };
+  if (words[1] === "auth" && words[2] === "login") {
+    runWithLimit(shell, shellArgs, { options, started: relay, marker: (text) => fs.writeSync(out, text) }).then(
+      ({ code }) => finish(code),
+      (error) => {
+        fs.writeSync(out, `${error.message}\n`);
+        finish(1);
+      },
+    );
+    return;
+  }
+  const child = spawn(shell, shellArgs, options);
+  relay(child);
   child.on("error", (error) => {
     fs.writeSync(out, `${error.message}\n`);
     finish(1);
@@ -3045,9 +3283,14 @@ function main([command, ...args]) {
     return line ? 0 : 1;
   }
   if (command === "account") {
-    const name = activeAccount(readStdin());
-    if (name) console.log(name);
-    return name ? 0 : 1;
+    const { state, account } = accountState(readStdin());
+    if (account) console.log(account);
+    return state === "named" ? 0 : state === "several" ? 3 : 1;
+  }
+  if (command === "account-words" && ACCOUNT_WORD_KINDS.includes(args[0])) {
+    const { question, options } = accountWords(args[0], args[1] ?? "");
+    for (const line of [...question, "", ...options]) console.log(line);
+    return 0;
   }
   if (command === "git-retry") {
     // The kinds of retry this run already made, as separate words or as one list (the Mac installer hands them as one).
@@ -3114,13 +3357,13 @@ function main([command, ...args]) {
     // usage, exit 2. Any other error is exit 1 with nothing printed: the shell keeps its fallback clause and the "Microsoft said:" line.
     // ms-stop sign-in [windows|mac [<fallback clause>]]: the sign-in step has no path word.
     const [step, ...rest] = args;
-    const [path, platform = "windows", fallback] = step === "register" ? rest : [null, ...rest];
-    if (!["register", "sign-in"].includes(step) || (step === "register" && !["with-id", "no-id"].includes(path)) || !["windows", "mac"].includes(platform)) {
+    const [idPath, platform = "windows", fallback] = step === "register" ? rest : [null, ...rest];
+    if (!["register", "sign-in"].includes(step) || (step === "register" && !["with-id", "no-id"].includes(idPath)) || !["windows", "mac"].includes(platform)) {
       console.log("Usage: node setup-check.mjs ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream)");
       return 2;
     }
     try {
-      console.log(msStopText(msStop(step, readStdin(), { withId: path === "with-id", platform, fallback, env: process.env, reading: () => readProxy() })));
+      console.log(msStopText(msStop(step, readStdin(), { withId: idPath === "with-id", platform, fallback, env: process.env })));
       return 0;
     } catch {
       return 1;
@@ -3185,9 +3428,9 @@ function main([command, ...args]) {
     const [route, kind, setupFolder, spec = "", folder = "", entry = ""] = args;
     const kept = path.join(setupFolder, NPM_ERRORS);
     const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
-    // The paragraphs a blank line apart, whatever the route: the PowerShell and Mac shells use this (the Node.js route calls npmStop in process).
+    // The route's own join (npmStopText), so the shells print what the gate holds: the dialog's CRLF CRLF, the Terminal's blank line.
     const paragraphs = npmStop(route, kind, { spec, folder: folder || setupFolder, errors, entry, ask: askNpm, env: process.env });
-    process.stdout.write(`${paragraphs.join("\n\n")}\n`);
+    process.stdout.write(`${npmStopText(route, paragraphs)}\n`);
     return 0;
   }
   if (command === "earlier-publish") {
@@ -3269,7 +3512,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | account-words <named|unnamed|several|logout-failed> [<account>] | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

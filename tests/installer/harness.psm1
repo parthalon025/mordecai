@@ -1332,6 +1332,20 @@ function Get-ProcessTreeIds([int[]]$Known) {
   return , ([int[]]@($seen))
 }
 
+# ChildrenEnded (#355): the processes the stand-in setup tool recorded in this phase (its login-hang mode: itself and its child, a line of
+# fake-ms-hang.jsonl in the state folder each; $Skip lines were there before the phase) that still run, read before the harness stops
+# anything of the run. Only a process started after the run began counts, so a reused process id is never taken for one. Returns the
+# problems: none recorded at all, or each one still running.
+function Test-ChildrenEnded($Sandbox, [int]$Skip, [datetime]$Since) {
+  $hangs = @(Read-JsonLines (Join-Path $Sandbox.Harness 'fake-ms-hang.jsonl') | Select-Object -Skip $Skip)
+  if (-not $hangs.Count) { return , @('the stand-in setup tool recorded no process in this run (ChildrenEnded needs its login-hang mode)') }
+  $left = foreach ($id in @($hangs | ForEach-Object { $_.pids })) {
+    $p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue
+    if ($p -and $p.StartTime -ge $Since.AddSeconds(-1)) { "process $id ($($p.ProcessName))" }
+  }
+  return , @($left | ForEach-Object { "a program the setup tool started for the sign-in still runs after the stop: $_" })
+}
+
 # Kills what is left of a run: only processes started after it began, so a reused process id is never hit.
 function Stop-RunProcesses([int[]]$Ids, [datetime]$Since) {
   foreach ($id in $Ids) {
@@ -1444,7 +1458,8 @@ function Invoke-Installer {
     [string]$DownloadDir = '',
     [string]$ProxyAddress = '',
     [string]$HeldAddress = '',
-    [switch]$Wow64
+    [switch]$Wow64,
+    [scriptblock]$BeforeCleanUp = $null
   )
   $start = Get-Date
   $wingetLog = if ($WingetStandIn) { Join-Path $WingetStandIn 'winget-calls.jsonl' } else { '' }
@@ -1475,7 +1490,7 @@ function Invoke-Installer {
 
   $result = [pscustomobject]@{
     Done = $false; Symptom = $null; Events = [Collections.Generic.List[string]]::new(); Transcript = ''
-    Seconds = 0; ExitCode = $null; Ids = @(); LastDialog = $null
+    Seconds = 0; ExitCode = $null; Ids = @(); LastDialog = $null; BeforeCleanUp = $null
   }
   $note = {
     param($line)
@@ -1619,6 +1634,8 @@ function Invoke-Installer {
       Start-Sleep -Milliseconds 200
     }
   } finally {
+    # BeforeCleanUp: read what is still running before anything of the run is stopped (ChildrenEnded), with the run's start.
+    if ($BeforeCleanUp) { $result.BeforeCleanUp = & $BeforeCleanUp $start }
     $known = Get-ProcessTreeIds $known
     $result.Ids = $known
     if (-not $proc.HasExited) { Stop-RunProcesses $known $start }
@@ -1735,6 +1752,27 @@ function Test-MsCallCounts([object[]]$Calls, [hashtable]$Counts) {
     $n = @($Calls | Where-Object { ($_.argv -join ' ') -match $re }).Count
     if ($n -ne $Counts[$re]) { "ms was asked $n time(s) for $re in this run, not $($Counts[$re]) (it was asked: $(($Calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" }
   }
+}
+
+# MsOrder (scenarios.ps1, #356): regexes, matched as MsCalls, whose first matching calls this run made in this order ('^auth logout$'
+# before '^auth login$': the sign-out comes before the new sign-in). Each must have been made. Returns the failures.
+function Test-MsOrder([object[]]$Calls, [string[]]$Order) {
+  if (-not $Order) { return }
+  $asked = @($Calls | ForEach-Object { $_.argv -join ' ' })
+  $at = @($Order | ForEach-Object { $re = $_; $i = 0; $found = -1; foreach ($a in $asked) { if ($a -match $re) { $found = $i; break }; $i++ }; $found })
+  for ($i = 0; $i -lt $Order.Count; $i++) {
+    if ($at[$i] -lt 0) { "ms was never asked: $($Order[$i]) (it was asked: $($asked -join ' | '))"; return }
+    if ($i -gt 0 -and $at[$i] -lt $at[$i - 1]) { "ms was asked $($Order[$i]) before $($Order[$i - 1]) (it was asked: $($asked -join ' | '))"; return }
+  }
+}
+
+# The accounts the stand-in setup tool holds before a phase (#356): a Before seeds them in its state folder (fake-ms.mjs, FAKE_MS_STATE)
+# as fake-ms-accounts.json. $Active is one of $Accounts, or '' for none active. Made-up names only.
+function Set-FakeMsAccounts($Sandbox, [string[]]$Accounts, [string]$Active = '') {
+  if ($Active -and $Accounts -notcontains $Active) { throw "The active account $Active is not one of the accounts held." }
+  New-Item -ItemType Directory -Force -Path $Sandbox.Harness | Out-Null
+  $held = [ordered]@{ accounts = @($Accounts); active = $(if ($Active) { $Active } else { $null }) }
+  [IO.File]::WriteAllText((Join-Path $Sandbox.Harness 'fake-ms-accounts.json'), (ConvertTo-Json $held -Compress), [Text.UTF8Encoding]::new($false))
 }
 
 # The guard by a phase's last app install (#386; the Mac harness's appBuildProblems), which the stand-in setup tool's local-build refusal
