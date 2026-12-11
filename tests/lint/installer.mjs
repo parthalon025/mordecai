@@ -5542,7 +5542,7 @@ function lint() {
   }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
   // The sharing words and the link test (spec #295): the Module's fixtures, in tests/lint/installer-sharing.mjs.
-  failures.push(...sharingFailures());
+  failures.push(...sharingFailures({ codeLines, readGuide, files, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
