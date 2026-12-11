@@ -359,9 +359,9 @@ jobs:
     # other seven). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
     # upload, Node.js, Git Credential Manager, certificate, sign-in and register fault, connector action, Git, Git and Apple tool, npm and pin-check
     # steps have limits of their own (each scenario takes well under a minute with the fake build). The job's own limit is above their sum
-    # (310 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
+    # (325 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
     # adds a step or raises a step's limit raises this one with it.
-    timeout-minutes: 315
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v7
 
@@ -372,6 +372,35 @@ jobs:
 
       - name: The runner's own guards hold (fixtures; no installer runs)
         run: node tests/installer/mac-selftest.mjs
+
+      # Setup skips its own check of the app when the app's parts can't be downloaded from npm's public source (spec #385, ticket #388):
+      # the skip, the lock put back from setup's last commit, the lock stop, a company source's stop, and the publish after a skip that
+      # fails, with Microsoft's report. Early in the job, so its verdicts come first; a red one never hides another step's.
+      - name: The skip scenarios (#388)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one app-parts-skipped 1
+          run_one app-parts-skipped-lock 1
+          run_one app-parts-skipped-update 1
+          run_one app-parts-skipped-resume-lock 1
+          run_one app-parts-company-source-stops 0
+          run_one app-parts-skipped-publish-fails 1
+          run_one app-parts-skipped-publish-unreported 1
+          exit $status
 
       # The last scenario checks Apple's download mark on the Uninstall Mordecai icon (spec #280, #288, #289): the unzipped release's Mac
       # uninstaller and the Desktop copy carry the mark (extended attributes: a real Mac, not the Docker bash 3.2 job), and the Mac installer

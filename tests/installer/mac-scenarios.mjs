@@ -2141,6 +2141,113 @@ export const ENTRY_SCENARIOS = {
 };
 Object.assign(SCENARIOS, ENTRY_SCENARIOS);
 
+// ---- Setup skips its own check of the app (spec #385, ticket #388) ----
+// The Windows harness's skip scenarios (scenarios.ps1, $AppSkip), on the Mac: the same names, phases and assertions, with "the Terminal
+// window" and the Mac's blank-line join. Microsoft builds the uploaded commit, so when the app's npm install still fails after every retry,
+// on npm's public package source and for a cause that is no policy or security answer, setup puts the lock back from its last commit, asks
+// the Module (app-skip mac), says so on one line, skips npm run build and publishes. A company source, or a lock an earlier run changed,
+// still stops. A publish that fails after a skip shows Microsoft's report (app build-status --show-log --non-interactive, through
+// ms_with_retry) and stops with the Module's words. The guard by the phase's last app install (mac-harness.mjs appBuildProblems) holds
+// every phase too: after a skip, no npm run build and the release's lock uploaded. Each was recorded red on the code before the Mac's
+// skip (the app's npm stop), but for app-parts-company-source-stops, green there: it holds the stop the skip must never route around.
+const APP_SKIP_RED = "^Setup stopped: Couldn't download the parts the app is built from\\.";
+const SKIP_FIRST = wordsPattern("Setup couldn't download the parts the app is built from, so it skips its own check of the app and goes on. Microsoft builds the app itself when setup publishes it. You don't need to do anything.");
+const SKIP_WORDS = ["skips\\s+its\\s+own\\s+check\\s+of\\s+the\\s+app"];
+const SKIP_SAID = `${SKIP_FIRST}\\s+${wordsPattern("npm said: read ECONNRESET (ECONNRESET)")}`;
+const LOCK_STOP_FIRST = "Setup couldn't download the parts the app is built from. It could publish without them, but the list of those parts in this folder (package-lock.json) was changed on this computer, so setup won't publish it.";
+const LOCK_STOP_SECOND = 'This is for your IT admin: show them the lines starting with "npm error" in the Terminal window.';
+const REPORT_LINE = wordsPattern("Publishing stopped. Setup is asking Microsoft for its report on the app's build.");
+const PUBLISH_REPORTED =
+  "Publishing didn't finish. Setup skipped its own check of the app on this computer, so Microsoft's build while publishing was the first build of this version. Microsoft's report on that build is in the Terminal window, just above.";
+const PUBLISH_REPORTED_SECOND =
+  "If the report says the build failed, please open an issue on Mordecai's GitHub page with the lines of the report that say why, and leave out any ids, web addresses and names: that one is for Mordecai's makers. If it says the build worked, show your IT admin the line after \"Microsoft said:\": it says why publishing stopped.";
+const PUBLISH_UNREPORTED = "Publishing didn't finish. Setup skipped its own check of the app on this computer, and Microsoft had no report on a build of this version to show.";
+const PUBLISH_UNREPORTED_SECOND = 'Show your IT admin the line after "Microsoft said:": it says why publishing stopped.';
+const SAID_BUILD_FAILED = "Microsoft said: Build failed: npm run build exited with code 1 (fake, FAKE_MS_FAIL=deploy-build).";
+const SAID_DEPLOY_FAILED = "Microsoft said: Deployment failed: the service returned 500 Internal Server Error";
+const BUILD_STATUS_LOG = "\\[build-status\\] Fake build log";
+// The whole stop dialog, its paragraphs a blank line apart; the last one (what Microsoft said) up to its line's end, as the Module cut it.
+const skipStopDialog = (...paragraphs) => ({ stopDialog: [`^Setup stopped\\.\\n\\n${paragraphs.map(escapeWords).join("\\n\\n")}[^\\n]*\\n\\nThe Terminal window shows the details\\.`] });
+const NO_REPORT_AFTER = ["app play", "app share", "app share link create"];
+export const APP_SKIP_SCENARIOS = {
+  "app-parts-skipped": {
+    description: "The app's parts can't be downloaded from npm's public source (FAKE_NPM_FAIL=install, ECONNRESET): one line with the skip's words and \"npm said: read ECONNRESET (ECONNRESET)\", no npm run build, a pushed commit published, the closing message and no stop; the uploaded package-lock.json is the release's.",
+    expect: "red",
+    expectSymptom: APP_SKIP_RED,
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "install" }, npmLogs: "sandbox", sawInWindow: [SKIP_SAID], notSaw: ["Setup stopped"], lockKept: true,
+        msCallCounts: { "^app deploy$": 1, "^app build-status": 0 }, setupLacks: ["npm-error.txt"], lastSaw: CLOSING_JUST_ME, check: "fresh",
+      },
+    ],
+  },
+  "app-parts-skipped-lock": {
+    description: "The app's failed install also rewrote package-lock.json without its download addresses (FAKE_NPM_FAIL=install-lock): setup puts the lock back from its last commit, skips its own check and publishes the release's lock, byte for byte.",
+    expect: "red",
+    expectSymptom: APP_SKIP_RED,
+    phases: [
+      { entry: "package", env: { FAKE_NPM_FAIL: "install-lock" }, npmLogs: "sandbox", sawInWindow: [SKIP_SAID], notSaw: ["Setup stopped"], lockKept: true, msCallCounts: { "^app deploy$": 1 }, lastSaw: CLOSING_JUST_ME, check: "fresh" },
+    ],
+  },
+  "app-parts-skipped-update": {
+    description: "A first install, then an update whose app install fails (FAKE_NPM_FAIL=install): the update finishes as an update, with the skip's words and no npm run build.",
+    expect: "red",
+    expectSymptom: APP_SKIP_RED,
+    phases: [
+      { entry: "package", check: "fresh" },
+      { ...UPDATE_PHASE, entry: "package", env: { FAKE_NPM_FAIL: "install" }, npmLogs: "sandbox", sawInWindow: [SKIP_SAID], notSaw: [...UPDATE_PHASE.notSaw, "Setup stopped"], lockKept: true, lastSaw: [CLOSING_UPDATE] },
+    ],
+  },
+  "app-parts-skipped-resume-lock": {
+    description: "A first install whose app install rewrote the lock and whose build failed (rewrite-lock, build), run again with the app's parts out of reach (install): the folder's lock is not the release's, so setup stops with the lock stop, uploads nothing and publishes nothing.",
+    expect: "red",
+    expectSymptom: APP_SKIP_RED,
+    phases: [
+      { entry: "package", env: { FAKE_NPM_FAIL: "rewrite-lock,build" }, expectStop: "The app didn't build\\." },
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "install" }, npmLogs: "sandbox", expectStop: wordsPattern(LOCK_STOP_FIRST), ...skipStopDialog(LOCK_STOP_FIRST, LOCK_STOP_SECOND),
+        lastNotSaw: [...SKIP_WORDS, "Microsoft builds the app"], noMsCalls: NOTHING_AFTER_UPLOAD, setupLacks: ["npm-error.txt"],
+      },
+    ],
+  },
+  "app-parts-company-source-stops": {
+    description: "The app's parts can't be downloaded from the organization's own package source (install, a made-up company source as npm-held-back sets one): fix 9's stop, no skip words, no npm run build, no upload and no publish.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "install", npm_config_registry: COMPANY_FEED }, npmLogs: "sandbox", expectStop: `Couldn't download ${APP_PARTS}\\.`,
+        lastSaw: ["your organization's package source \\(packages\\.contoso\\.invalid\\)", "npm said: read ECONNRESET \\(ECONNRESET\\)"], notSaw: SKIP_WORDS, noMsCalls: NOTHING_AFTER_UPLOAD, setupLacks: ["npm-error.txt"],
+      },
+    ],
+  },
+  "app-parts-skipped-publish-fails": {
+    description: "Setup skipped its own check (install), then Microsoft's build fails while publishing (FAKE_MS_FAIL=deploy-build): the report line, one app build-status --show-log --non-interactive after the failed deploy, the report's log in the Terminal window, then the reported publish-after-skip stop, its paragraphs a blank line apart, ending with what Microsoft said; no app play.",
+    expect: "red",
+    expectSymptom: APP_SKIP_RED,
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "install", FAKE_MS_FAIL: "deploy-build" }, npmLogs: "sandbox", expectStop: "Publishing didn't finish\\. Setup skipped its own check",
+        sawInWindow: [`${SKIP_SAID}[\\s\\S]*Build queued[\\s\\S]*${REPORT_LINE}[\\s\\S]*Build status: Failed[\\s\\S]*${BUILD_STATUS_LOG}`],
+        ...skipStopDialog(PUBLISH_REPORTED, PUBLISH_REPORTED_SECOND, SAID_BUILD_FAILED), lastNotSaw: ["Session ID: "],
+        msCallCounts: { "^app deploy$": 1, "^app build-status --show-log --non-interactive$": 1, "^app build-status": 1 }, noMsCalls: NO_REPORT_AFTER,
+      },
+    ],
+  },
+  "app-parts-skipped-publish-unreported": {
+    description: "Setup skipped its own check (install), publishing fails and Microsoft has no report on the build (FAKE_MS_FAIL=deploy,build-status): the unreported publish-after-skip stop with what Microsoft said about the deploy.",
+    expect: "red",
+    expectSymptom: APP_SKIP_RED,
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "install", FAKE_MS_FAIL: "deploy,build-status" }, npmLogs: "sandbox", expectStop: "Publishing didn't finish\\. Setup skipped its own check",
+        sawInWindow: [`${SKIP_SAID}[\\s\\S]*${REPORT_LINE}`], ...skipStopDialog(PUBLISH_UNREPORTED, PUBLISH_UNREPORTED_SECOND, SAID_DEPLOY_FAILED),
+        lastNotSaw: ["report on that build is in", "Session ID: "], msCallCounts: { "^app deploy$": 1, "^app build-status --show-log --non-interactive$": 1 }, noMsCalls: NO_REPORT_AFTER,
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, APP_SKIP_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -2164,4 +2271,5 @@ export const CI_GROUPS = [
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
   { step: "The entry words scenarios (#314)", scenarios: ciCodes(Object.keys(ENTRY_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
+  { step: "The skip scenarios (#388)", scenarios: ciCodes(Object.keys(APP_SKIP_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$AppSkip", macOnly: [] } },
 ];
