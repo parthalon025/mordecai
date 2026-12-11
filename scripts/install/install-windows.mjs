@@ -447,7 +447,7 @@ let url = firstUrl(ms.read("app", "play", "--no-browser").out);
 // install-windows.ps1 writes, byte for byte. The update it starts writes this file again while it
 // runs, and cmd reads on in a running batch file at its old byte count: older icons land in the
 // colons and end the way their own text ended, and this one hands off in one parenthesised line,
-// which cmd reads whole before it runs (the installer lint's twenty-first rule).
+// which cmd reads whole before it runs (the installer lint's twenty-second rule).
 const updater = [
   "@echo off",
   "rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.",

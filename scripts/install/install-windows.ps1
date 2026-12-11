@@ -572,7 +572,7 @@ function Set-Updates {
     # byte. It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder. The update it starts
     # writes this file again while it runs, and cmd reads on in a running batch file at its old byte count:
     # older icons land in the colons and end the way their own text ended, and this one hands off in one
-    # parenthesised line, which cmd reads whole before it runs (the installer lint's twenty-first rule).
+    # parenthesised line, which cmd reads whole before it runs (the installer lint's twenty-second rule).
     $updater = Join-Path $Tools 'Update Mordecai.cmd'
     $lines = @(
       '@echo off',
