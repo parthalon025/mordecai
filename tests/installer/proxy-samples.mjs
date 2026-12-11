@@ -1,7 +1,8 @@
-// What Windows' reg.exe prints for the computer's proxy, one copy for every reader: the gate's fixtures for the setup Module's proxy
-// reader (tests/lint/installer-network.mjs), the installer harness's settings files (run.ps1 writes them for MORDECAI_PROXY_SETTINGS)
-// and its self-test (selftest.ps1). Each sample is the text of the two queries the reader makes (the current user's internet
-// settings key, then the policy value ProxySettingsPerUser), with what the reader must answer. Every host is made up or 127.0.0.1.
+// What Windows' reg.exe and macOS's /usr/sbin/scutil --proxy print for the computer's proxy, one copy for every reader: the gate's
+// fixtures for the setup Module's proxy reader (tests/lint/installer-network.mjs), the installer harnesses' settings files (run.ps1 and
+// mac-harness.mjs write them for MORDECAI_PROXY_SETTINGS) and their self-tests (selftest.ps1, mac-selftest.mjs). Each Windows sample is
+// the text of the two queries the reader makes (the current user's internet settings key, then the policy value ProxySettingsPerUser);
+// each Mac sample is scutil's dictionary. Each comes with what the reader must answer. Every host is made up or 127.0.0.1.
 //   node tests/installer/proxy-samples.mjs write <folder> [<port>] [<stand-in port>]   writes each sample to <folder>/<name>.txt,
 //     {port} and {standin} filled in
 import fs from "node:fs";
@@ -83,6 +84,59 @@ export const HARNESS_PROXY_SETTINGS = {
 };
 /** The made-up company package source `manual-source` leaves out of the proxy (the stand-in npm's offline-source mode waits for it). */
 export const HARNESS_SOURCE_HOST = "packages.contoso.invalid";
+
+/**
+ * What /usr/sbin/scutil --proxy prints for `values` ({ name: value }; an array is scutil's <array>, its items numbered from 0): the
+ * dictionary, each key two spaces in and " : " before its value, as macOS prints it.
+ */
+export function scutilText(values = {}) {
+  const lines = ["<dictionary> {"];
+  for (const [name, value] of Object.entries(values)) {
+    if (Array.isArray(value)) lines.push(`  ${name} : <array> {`, ...value.map((item, i) => `    ${i} : ${item}`), "  }");
+    else lines.push(`  ${name} : ${value}`);
+  }
+  return `${[...lines, "}"].join("\n")}\n`;
+}
+
+// What a Mac with no proxy prints (macOS's own defaults: the simple exceptions, and every proxy off).
+const MAC_DEFAULTS = { ExceptionsList: ["*.local", "169.254/16"], FTPPassive: 1, HTTPEnable: 0, HTTPSEnable: 0 };
+const macManual = (host, port, more = {}) => ({ ...MAC_DEFAULTS, HTTPSEnable: 1, HTTPSPort: port, HTTPSProxy: host, ...more });
+
+/** The Mac samples: { name: { text, want } }, as WINDOWS_PROXY_SAMPLES. */
+export const MAC_PROXY_SAMPLES = {
+  "https-on": {
+    text: scutilText(macManual("proxy.fabrikam.example", 8443, { HTTPEnable: 1, HTTPPort: 80, HTTPProxy: "web.fabrikam.example" })),
+    want: proxy("http://proxy.fabrikam.example:8443", [".local"]),
+  },
+  "http-only": { text: scutilText({ ...MAC_DEFAULTS, HTTPEnable: 1, HTTPPort: 3128, HTTPProxy: "web.fabrikam.example" }), want: proxy("http://web.fabrikam.example:3128", [".local"]) },
+  "https-off": { text: scutilText({ ...MAC_DEFAULTS, HTTPSPort: 8443, HTTPSProxy: "proxy.fabrikam.example" }), want: none },
+  script: { text: scutilText({ ...MAC_DEFAULTS, ProxyAutoConfigEnable: 1, ProxyAutoConfigURLString: PAC }), want: script },
+  "auto-discovery": { text: scutilText({ ...MAC_DEFAULTS, ProxyAutoDiscoveryEnable: 1 }), want: script },
+  "script-and-manual": { text: scutilText(macManual("proxy.fabrikam.example", 8080, { ProxyAutoConfigEnable: 1, ProxyAutoConfigURLString: PAC })), want: proxy("http://proxy.fabrikam.example:8080", [".local"]) },
+  exceptions: {
+    text: scutilText(macManual("proxy.fabrikam.example", 8080, { ExceptionsList: ["*.local", "169.254/16", "*.corp.fabrikam.example", "intranet", "192.168.40.7", "10.*"] })),
+    want: proxy("http://proxy.fabrikam.example:8080", [".local", ".corp.fabrikam.example", "intranet", "192.168.40.7"]),
+  },
+  none: { text: scutilText(MAC_DEFAULTS), want: none },
+  underscore: { text: scutilText(macManual("proxy_fabrikam.example", 8080)), want: none },
+  ipv6: { text: scutilText(macManual("fd00::8", 8080)), want: none },
+  "user-name": { text: scutilText(macManual("ana@proxy.fabrikam.example", 8080)), want: none },
+  "no-port": { text: scutilText({ ...MAC_DEFAULTS, HTTPSEnable: 1, HTTPSProxy: "proxy.fabrikam.example" }), want: none },
+  empty: { text: "", want: none },
+  // A value bash would run if it were ever expanded: the reader answers none.
+  "inject-command": { text: scutilText(macManual("$(touch CANARY)", 8080)), want: none, injection: true },
+};
+
+/**
+ * The Mac harness's settings files (mac-harness.mjs proxyPhase writes them with {port}: the stand-in Git host's, so nothing that goes
+ * through the proxy can reach the network): every host is 127.0.0.1. `none` is every phase's default; `manual` a proxy set in the
+ * Mac's network settings; `script` a proxy script.
+ */
+export const HARNESS_MAC_PROXY_SETTINGS = {
+  none: scutilText(MAC_DEFAULTS),
+  manual: scutilText(macManual("127.0.0.1", "{port}", { HTTPEnable: 1, HTTPPort: "{port}", HTTPProxy: "127.0.0.1" })),
+  script: scutilText({ ...MAC_DEFAULTS, ProxyAutoConfigEnable: 1, ProxyAutoConfigURLString: "http://127.0.0.1:{port}/proxy.pac" }),
+};
 
 function main([command, folder, port = "9", standin = port]) {
   if (command !== "write" || !folder || !/^\d+$/.test(port) || !/^\d+$/.test(standin)) {
