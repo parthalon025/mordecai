@@ -142,6 +142,8 @@ import {
   clearTool,
   errorLine,
   foreignSdkImports,
+  gcmSaid,
+  gcmStop,
   GIT_FLOOR,
   gestaltNamed,
   gitFloorStop,
@@ -517,6 +519,25 @@ export function fixedIconPlaceProblems(rel, text) {
   return codeLines(rel, text)
     .filter(({ line }) => FIXED_ICON_PLACE.test(line))
     .map(({ n }) => `${rel}:${n}: holds a fixed icon place ("on your desktop ..."). Take where Update Mordecai is from the Module (setup-check.mjs updatesWords or iconWhere), so the words name only what was made.`);
+}
+
+// The Git Credential Manager words rule (spec #369): its stop sentences are the Module's (setup-check.mjs gcmStop, the commands gcm-stop
+// and gcm-said), so every route says the same words and one edit changes them. The pieces only those sentences hold: the lead every one
+// shares, and each one's own words. Comments are exempt, and so is the Module itself.
+const GCM_WORDS = [
+  /the program Git signs in to Microsoft with/,
+  /the Git on this computer doesn't use it/,
+  /wouldn't start the one (?:on this computer|it has)/,
+  /this Mac doesn't have it/,
+  /Git on this Mac isn't set to use it/,
+  /download the \.pkg file for your Mac/,
+];
+/** The code lines of an installer file (not the Module) that hold a Git Credential Manager stop's words, as one problem each. */
+export function gcmLiteralProblems(rel, text) {
+  if (rel === "scripts/install/setup-check.mjs") return [];
+  return codeLines(rel, text)
+    .filter(({ line }) => GCM_WORDS.some((re) => re.test(line)))
+    .map(({ n }) => `${rel}:${n}: holds a Git Credential Manager stop's words. Take them from the Module (setup-check.mjs gcm-stop or gcm-said; install-windows.mjs imports gcmStop and gcmSaid), so every route says the same.`);
 }
 
 /** The frozen files that `listing(folder)` (the names in a folder, "." for the top) doesn't list, by exact name: a case-only rename counts. */
@@ -2056,6 +2077,93 @@ function lint() {
       const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
       if (!ok) failures.push(`self-test: setup-check.mjs git-floor (${JSON.stringify(text)}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
     }
+  }
+  // The registration stop names Git Credential Manager (setup-check.mjs gcmSaid, gcm-said; spec #369, #372): what the setup tool printed
+  // on its error stream after a failed `app init` gives the platform's stop when its red message is one of the tool's five Git Credential
+  // Manager sentences, and "" (exit 1) for anything else, so the installer keeps today's sentence. The stops (gcmStop, gcm-stop) are
+  // written out here in full, as the spec has them: a change to the words is a change to these fixtures too.
+  {
+    const NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
+    const STOPS = {
+      windows: {
+        missing: `${NEEDS} the Git on this computer doesn't use it. Install Git for Windows from git-scm.com and keep its default choices, which include Git Credential Manager, or ask your IT admin to.`,
+        "wont-start": `${NEEDS} Windows wouldn't start the one on this computer. Ask your IT admin whether security software blocks it.`,
+      },
+      mac: {
+        missing: `${NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
+        "not-set-up": `${NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`,
+        "wont-start": `${NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`,
+      },
+    };
+    // gcm-stop: each platform's kinds, Windows' not set up the same as its missing; anything else is nothing.
+    const STOP_TESTS = [
+      [["windows", "missing"], STOPS.windows.missing],
+      [["windows", "not-set-up"], STOPS.windows.missing],
+      [["windows", "wont-start"], STOPS.windows["wont-start"]],
+      [["mac", "missing"], STOPS.mac.missing],
+      [["mac", "not-set-up"], STOPS.mac["not-set-up"]],
+      [["mac", "wont-start"], STOPS.mac["wont-start"]],
+      [["mac", "ready"], ""],
+      [["linux", "missing"], ""],
+      [["windows", "constructor"], ""],
+      [["toString", "missing"], ""],
+    ];
+    for (const [args, want] of STOP_TESTS) {
+      const got = gcmStop(...args);
+      if (got !== want) failures.push(`self-test: gcmStop(${args.map((a) => JSON.stringify(a)).join(", ")}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      // None ends with a way to run setup again: the shell's tail carries it.
+      if (/double-click|run setup again/i.test(got)) failures.push(`self-test: gcmStop(${args.join(", ")}) names a way in; the shell's tail carries it`);
+    }
+    // The tool's five sentences, as the pinned tool (cmr-cli 1.1.0) prints them: red, then a Session ID line.
+    const SAID = {
+      missing: "Git Credential Manager is required for the native app flow but was not found. Install Git Credential Manager, then run `git-credential-manager configure` and retry.",
+      notConfigured: "Git Credential Manager is installed but not configured as a Git credential helper. Run `git-credential-manager configure` and retry.",
+      notPermitted: "Git Credential Manager is installed but is not permitted to run. Check its executable permissions and your endpoint security policy, then retry.",
+      badArch: "Git Credential Manager is installed but is incompatible with this Mac. Install a build for this Mac's architecture, then retry.",
+      noStart: "Git Credential Manager was found but could not be started. Check its installation and your endpoint security policy, then retry.",
+    };
+    const SAID_TESTS = [
+      ["not found", red(SAID.missing) + SESSION, { windows: STOPS.windows.missing, mac: STOPS.mac.missing }],
+      ["not configured", red(SAID.notConfigured) + SESSION, { windows: STOPS.windows.missing, mac: STOPS.mac["not-set-up"] }],
+      ["not permitted to run", red(SAID.notPermitted) + SESSION, { windows: STOPS.windows["wont-start"], mac: STOPS.mac["wont-start"] }],
+      ["incompatible with this Mac", red(SAID.badArch) + SESSION, { windows: STOPS.windows["wont-start"], mac: STOPS.mac["wont-start"] }],
+      ["could not be started", red(SAID.noStart) + SESSION, { windows: STOPS.windows["wont-start"], mac: STOPS.mac["wont-start"] }],
+      ["the CRLF a Windows file keeps", (red(SAID.missing) + SESSION).replace(/\n/g, "\r\n"), { windows: STOPS.windows.missing, mac: STOPS.mac.missing }],
+      // The tool's other refusals keep today's sentence.
+      ["Copilot Managed Runtime off", red("Copilot Managed Runtime is not enabled for this tenant (fake).") + SESSION, { windows: "", mac: "" }],
+      ["an AADSTS code", red("AADSTS53003: Access has been blocked by Conditional Access policies (fake).") + SESSION, { windows: "", mac: "" }],
+      // Text with no red: not the tool's message, even with the sentence's words.
+      ["the sentence with no red", `${SAID.missing}\nSession ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b\n`, { windows: "", mac: "" }],
+      ["only a Session ID", SESSION, { windows: "", mac: "" }],
+      ["nothing", "", { windows: "", mac: "" }],
+    ];
+    for (const [what, text, wants] of SAID_TESTS) {
+      for (const [platform, want] of Object.entries(wants)) {
+        const got = gcmSaid(text, platform);
+        if (got !== want) failures.push(`self-test: gcmSaid (${what}, ${platform}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+        const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-said", platform], { input: text, encoding: "utf8" });
+        const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+        if (!ok) failures.push(`self-test: setup-check.mjs gcm-said ${platform} (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+      }
+    }
+    if (gcmSaid(red(SAID.missing) + SESSION, "linux") !== "") failures.push("self-test: gcmSaid for a platform it doesn't know gave a sentence");
+    for (const [args, want] of [[["windows", "wont-start"], STOPS.windows["wont-start"]], [["mac", "not-set-up"], STOPS.mac["not-set-up"]], [["mac", "ready"], ""]]) {
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-stop", ...args], { encoding: "utf8" });
+      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs gcm-stop ${args.join(" ")} gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
+    // The Git Credential Manager words rule: red on a fixture of each kind, then the installers on the repository.
+    const literal = (what, rel, text, count) => {
+      const got = gcmLiteralProblems(rel, text);
+      if (got.length !== count) failures.push(`self-test: Git Credential Manager words rule, ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+    };
+    literal("a PowerShell stop that holds the Windows sentence", "scripts/install/install-windows.ps1", `Stop-Setup "${STOPS.windows.missing}"\n`, 1);
+    literal("a Mac stop that holds the won't-start sentence", "scripts/install/install-mac.sh", `stop "${STOPS.mac["wont-start"]}"\n`, 1);
+    literal("a Node.js stop that holds the tail alone", "scripts/install/install-windows.mjs", 'stopSetup("To go on, download the .pkg file for your Mac and open it.");\n', 1);
+    literal("a stop that takes the sentence from the Module", "scripts/install/install-mac.sh", 'gcm="$(node "$SETUP_CHECK" gcm-said mac < "$MS_ERRORS")"\n', 0);
+    literal("a comment that names the sentence", "scripts/install/install-mac.sh", `# the stop says "${STOPS.mac.missing}"\n`, 0);
+    literal("the Module itself", "scripts/install/setup-check.mjs", `const S = "${STOPS.windows.missing}";\n`, 0);
+    for (const rel of files) failures.push(...gcmLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
   }
   // The relay the Windows installers run every setup tool call through: the program's error stream on this window as it comes
   // and whole in the file, its exit code ours; a program that can't start gives exit 1 and the file its error.
