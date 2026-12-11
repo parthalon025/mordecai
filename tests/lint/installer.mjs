@@ -232,6 +232,7 @@ import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { npmFailures } from "./installer-npm.mjs";
 import { rerunFailures, rerunMacFailures, rerunShellFailures } from "./installer-rerun.mjs";
+import { signInFailures } from "./installer-signin.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -529,6 +530,9 @@ export const FROZEN_ENV = {
   // computer's settings (the harness's only). The setup Module's reader, the getter's own reader (#380) and the shared reader the
   // Node.js download calls on both Windows routes (#384) read it.
   MORDECAI_PROXY_SETTINGS: ["Get-Mordecai.cmd", "scripts/install/proxy-reader.cmd", "scripts/install/setup-check.mjs"],
+  // The sign-in's time limit (#355, docs/adr/0016): a whole number from 1 to 600 shortens it (the harness's 20 seconds); the setup Module
+  // reads it, for its runner and for the time-limit stop's words.
+  MORDECAI_SIGN_IN_SECONDS: ["scripts/install/setup-check.mjs"],
   MORDECAI_DIR: [
     "Get-Mordecai.cmd",
     "Uninstall-Mordecai.cmd",
@@ -5469,7 +5473,7 @@ function lint() {
     const [firstKey] = keys[0];
     const [secondKey] = keys[1];
     expectProblems("the guide's registration and sign-in rows as they are", msStopGuideProblems(readGuide(real)), 0);
-    expectProblems("there is a key for each of the nine stops", keys.length === 9 ? [] : ["not nine"], 0);
+    expectProblems("there is a key for each of the ten stops (the time limit's, #355, among them)", keys.length === 10 ? [] : ["not ten"], 0);
     for (const [key, name] of keys) expectProblems(`a guide that drops ${name}'s row while the other rows stay`, msStopGuideProblems(readGuide(real.replace(key, "something else"))), 1);
     expectProblems("two stops' keys in one row", msStopGuideProblems(readGuide(real.replace(firstKey, "unrelated").replace(`"... ${secondKey}`, `"... ${firstKey}" or "... ${secondKey}`))), 2);
     expectProblems("a row that says no one's move", msStopGuideProblems(readGuide(real.replace(/\| ("\.\.\. )?(Yours|Your IT admin's)/, "| Ask someone"))), 1);
@@ -6039,6 +6043,8 @@ function lint() {
   failures.push(...rerunFailures());
   // The Mac shells' half of the rule (ticket #314): the installer's copy of the phrases, its stops, the getter's entry and the ban.
   failures.push(...rerunMacFailures());
+  // The sign-in's time limit (spec #354, ticket #355): the Module's runner, its words and the full-path rule, in tests/lint/installer-signin.mjs.
+  failures.push(...signInFailures());
   // The shells' half of the re-run rule on the black-window route (spec #305, ticket #312): Get-Mordecai's marker, the batch file's copy of the phrases, the Node.js script's reading.
   failures.push(...rerunShellFailures({ codeLines, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----

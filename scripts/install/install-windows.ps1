@@ -974,7 +974,7 @@ if ("$($env:MORDECAI_GESTALT)".Trim()) {
 Write-Step 'Signing in to Microsoft 365'
 # The sign-in: the words before the browser opens, then the tool's own sign-in. A failed one stops with the sign-in stop.
 function Invoke-SignIn {
-  Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
+  Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says "You can close this window now". Then come back here.'
   Invoke-Ms auth login
   if ($LASTEXITCODE -ne 0) {
     $signInStop = Get-SignInStop "Sign-in didn't finish."
