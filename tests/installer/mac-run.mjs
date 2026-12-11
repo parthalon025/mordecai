@@ -20,7 +20,7 @@ import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
   downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
-  canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
+  canaryProblems, curlProxiedProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
   UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, macUninstallLine, uninstallLineProblems, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
@@ -152,7 +152,12 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       // The download stand-in: the folder MORDECAI_DOWNLOAD_DIR names and the list MORDECAI_DOWNLOADS names, laid for every phase. The
       // osascript stand-in answers Download only while the installer's MORDECAI_DOWNLOAD_DIR names that folder (downloadDir).
       const downloads = prepareDownloads(sandbox, ph.gcmDownload ?? "good", { node: ph.nodeDownload ?? "good", chip: phaseChip(ph.chip), npm: path.join(bin, "npm") });
-      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT, downloadDir: sandbox.downloads, chip: ph.chip }));
+      // The computer's proxy as every installer of this phase reads it (#377, #379): a settings fixture (proxySettings, none by default)
+      // whose proxy is the stand-in Git host's port, and that proxy for the stand-in npm and curl; runProxy the run's own (mac-harness.mjs proxyPhase).
+      const proxied = proxyPhase({ dir: sandbox.harness, phase: ph, index: i, port: new URL(sandbox.gitHost).port });
+      if (proxied.problem) throw new Error(proxied.problem);
+      // curlMode proxy-only (#383): the curl stand-in lets a call through only with the fixture's proxy (curlProxy).
+      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, curlMode: ph.curlMode ?? "served", curlProxy: proxied.proxy, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT, downloadDir: sandbox.downloads, chip: ph.chip }));
 
       // What the phase must leave as it was, read now.
       const kept = {};
@@ -172,10 +177,6 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         more.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");
         fs.mkdirSync(more.npm_config_logs_dir, { recursive: true });
       }
-      // The computer's proxy as every installer of this phase reads it (#377, #379): a settings fixture (proxySettings, none by default)
-      // whose proxy is the stand-in Git host's port, and that proxy for the stand-in npm; runProxy the run's own (mac-harness.mjs proxyPhase).
-      const proxied = proxyPhase({ dir: sandbox.harness, phase: ph, index: i, port: new URL(sandbox.gitHost).port });
-      if (proxied.problem) throw new Error(proxied.problem);
       Object.assign(more, proxied.extra);
       const extra = phaseExtra({ sandbox, phase: ph, zip, more });
       setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
@@ -293,6 +294,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // npmProxied, proxyStays: the proxy retry, from the same logs (#379); noCanary: no value setup handed on ran as a command.
           ...npmProxyProblems({ npmCalls, msCalls: calls, phase: ph, proxy: proxied.proxy }),
           ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),
+          // curlProxied: each of the Update icon's fetches went direct or through the fixture's proxy (#383).
+          ...curlProxiedProblems(ph.curlProxied, records.curl, proxied.proxy),
           // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
           ...(ph.globalUnchanged ? globalSettingProblems(settingsBefore, globalSettings(sandbox)) : []),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
@@ -313,7 +316,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
         if (ph.entry === "update-icon" || ph.entry === "uninstall-line") {
           const urls = records.curl.map((c) => c.url);
-          const want = Object.keys(routes);
+          // The icon's one address, once for each fetch curlProxied names (#383: a retry fetches it again), else once.
+          const want = ph.curlProxied ? ph.curlProxied.map(() => Object.keys(routes)[0]) : Object.keys(routes);
           if (urls.length !== want.length || urls.some((u, n) => u !== want[n])) failures.push(`the Update Mordecai icon asked for ${urls.length ? urls.join(", ") : "nothing"}, not just ${want.join(", ")}`);
         } else if (records.curl.length) failures.push(`curl was asked for ${records.curl.map((c) => c.url).join(", ")}, though this entry needs no download (MORDECAI_ARCHIVE)`);
         for (const [k, was] of Object.entries(kept)) {

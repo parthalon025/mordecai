@@ -41,6 +41,9 @@
 //     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag. The Mac (#379) reads
 //     the answer with IFS='=' read -r, checks each name with a case on RETRY_NAMES_MAC and exports it (macAppliedNamesProblems), and no
 //     Mac installer file runs eval, source or "." (macEvalProblems); scutil runs only as /usr/sbin/scutil --proxy (GLOBAL_CHANGES).
+//     The Mac's curl (#383, macProxyFetchProblems): -x only on the one retry fetch, after retry-env curl in the same function (the
+//     Update icon's text, and setup's Git Credential Manager download), through "$HTTPS_PROXY" alone; the Update icon's first fetch
+//     stays today's line (macIconFirstFetchProblems).
 //     The getter (#380, getterProxyProblems): no cmd file %-expands HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or NO_PROXY; every curl.exe
 //     call with -x is in a retry label and goes through the reader's address; its lists of curl's connection codes are the Module's CURL_NETWORK_CODES;
 //     the retry is reached from 35 or 60, or from a connection code with a found proxy; the hand-on comes only after a retry through
@@ -56,6 +59,9 @@ import path from "node:path";
 import {
   CERTIFICATE_CODES,
   CURL_NETWORK_CODES,
+  curlCause,
+  gcmDownloadStop,
+  gcmStop,
   GETTER_PROXY_WORDS,
   keepNpmLog,
   NPM_CAUSES,
@@ -92,6 +98,8 @@ import {
   toolStop,
   TRUST_OPTION,
   trustsComputerCertificates,
+  UPDATE_ICON_WORDS,
+  updateIconStop,
   withTrustOption,
 } from "../../scripts/install/setup-check.mjs";
 import { PROXY_CERTIFICATE_NAME } from "../installer/fake-git.mjs";
@@ -253,7 +261,8 @@ const SETS_RETRY_VARIABLE = new RegExp(
     String.raw`\[\s*["'](${RETRY_VARIABLES})["']\s*\]\s*=(?!=)`,
     String.raw`\bset\s+"?(${RETRY_VARIABLES})=`,
     String.raw`\bexport\s+(${RETRY_VARIABLES})\b`,
-    String.raw`(?<![\w$])(HTTPS_PROXY|HTTP_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)["']?\s*:(?!:)`,
+    // An object key, not a shell's read of the value (${HTTPS_PROXY:-}).
+    String.raw`(?<![\w$])(?<!\$\{)(HTTPS_PROXY|HTTP_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)["']?\s*:(?!:)`,
   ].join("|"),
   "i",
 );
@@ -348,6 +357,42 @@ export function macEvalProblems(rel, text) {
   return codeLinesOf(rel, text)
     .filter(({ line }) => /(^|[;&|({`]|\$\(|\bthen|\bdo|\belse)\s*(eval|source|\.)\s/.test(line))
     .map(({ n }) => `${rel}:${n}: runs eval, source or "." in a Mac installer. Nothing setup reads (the setup Module's answers, a settings file) runs as shell code (the thirty-first rule).`);
+}
+
+/**
+ * The Mac's curl through a proxy (#383): the lines of a Mac installer file (*.sh, *.command) that call curl with -x or --proxy other
+ * than on the one retry fetch. Such a call comes after a line that asks `retry-env curl` in the same top-level function (the Update
+ * icon's text is written inside write_setup_files, so its retry counts there), and its proxy is "$HTTPS_PROXY", the address the
+ * applied answer set, never a literal or a variable of its own. A line that only shows text (printf, echo) calls nothing.
+ */
+export function macProxyFetchProblems(rel, text) {
+  if (!/\.(sh|command)$/.test(rel)) return [];
+  const problems = [];
+  const lines = bashLines(rel, text);
+  let asked = false;
+  for (const { line, n } of lines) {
+    if (/^\s*(?:function\s+)?[A-Za-z_][\w-]*\s*\(\)\s*\{\s*$/.test(line) || /^}/.test(line)) asked = false;
+    if (/(?<![\w-])retry-env\s+curl(?![\w-])/.test(line)) asked = true;
+    const curl = CURL_COMMAND.exec(line);
+    if (!curl || SAYS_ONLY.test(line)) continue;
+    const args = words(line.slice(curl.index + curl[0].length));
+    const k = args.findIndex((a) => a === "-x" || a === "--proxy" || a.startsWith("--proxy="));
+    if (k < 0) continue;
+    const value = plain(args[k].startsWith("--proxy=") ? args[k].slice("--proxy=".length) : (args[k + 1] ?? "")).replace(/[{}]/g, "");
+    if (!asked) problems.push(`${rel}:${n}: calls curl through a proxy outside the one retry: -x comes only after retry-env curl in the same function (the thirty-first rule, #383).`);
+    if (value !== "$HTTPS_PROXY") problems.push(`${rel}:${n}: calls curl through ${value || "nothing"}, not "$HTTPS_PROXY", the address the retry's answer set (the thirty-first rule, #383).`);
+  }
+  return problems;
+}
+
+/** The Mac Update icon's first fetch of the getter, as install-mac.sh writes it: today's line, byte for byte (#383 changes only what follows a failure). */
+export const MAC_ICON_FIRST_FETCH =
+  `printf 'if script="$(curl -fsSL %q)"; then\\n  /bin/bash -c "$script"\\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh"`;
+/** The Mac installer's problems with the Update icon's first fetch: it writes MAC_ICON_FIRST_FETCH exactly once. */
+export function macIconFirstFetchProblems(rel, text) {
+  if (!MAC_INSTALLER_ONLY.test(rel)) return [];
+  const found = String(text).split(/\r?\n/).filter((line) => line.trim() === MAC_ICON_FIRST_FETCH).length;
+  return found === 1 ? [] : [`${rel}: writes the Update icon's first fetch ${found} times as today's line (${MAC_ICON_FIRST_FETCH}); it writes it once, unchanged, and only what follows a failed fetch is new (the thirty-first rule, #383).`];
 }
 
 /** The lines of an installer that run npm install or npm ci outside its npm helper. */
@@ -926,7 +971,8 @@ function fetchRoutines(lines) {
   return routines;
 }
 
-const CURL_COMMAND = /(?<![\w$.-])(\/usr\/bin\/)?curl(?![\w.-])/;
+// curl as a program, not the word that names it to the setup Module (retry-env curl).
+const CURL_COMMAND = /(?<![\w$.-])(?<!retry-env\s+)(\/usr\/bin\/)?curl(?![\w.-])/;
 const SAYS_ONLY = /^\s*(printf|echo)\b/;
 // A call of the routine: fetch_pinned followed by its arguments (not its definition).
 const FETCH_CALL = /(?:^|[\s;&|(!]|\$\()fetch_pinned\s+(?!\(|\{)/;
@@ -1402,6 +1448,56 @@ function proxyFailures(app, same) {
     }
   }
   same("the names a Mac shell applies", [...RETRY_NAMES_MAC], ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
+
+  // The Mac's curl fetches (#383): the Update icon's fetch of the getter and setup's Git Credential Manager download. curl's exit code
+  // is the cause (a connection code is network, any other none), the retry says the icon's own line for the icon and the installer's
+  // for the download, and each stop follows the stop choice: the proxy paragraph through a proxy, the script one with a script, else
+  // today's words.
+  for (const [code, want] of [["5", "network"], ["6", "network"], ["7", "network"], ["28", "network"], ["56", "network"], ["22", ""], ["35", ""], ["60", ""], ["0", ""], ["", ""], ["7x", ""], [" 7 ", "network"]]) {
+    same(`curlCause(${JSON.stringify(code)})`, curlCause(code), want);
+  }
+  same("retry-env curl for the Mac Update icon: its own line, then the trust add-on", retryEnv("curl", {}, { cause: "network", reading: R, platform: "darwin", updateIcon: true }),
+    { vars: { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [UPDATE_ICON_WORDS.retry, TRUST_ADD_ON] });
+  same("retry-env curl for the Mac's Git Credential Manager download: the installer's line", retryEnv("curl", {}, { cause: "network", reading: R, platform: "darwin" }),
+    { vars: { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON] });
+  same("retry-env curl for the Mac Update icon, no proxy setting: no retry", retryEnv("curl", {}, { cause: "network", reading: NO_PROXY_READING, platform: "darwin", updateIcon: true }), null);
+  same("retry-env curl for the Mac Update icon, a proxy script: no retry", retryEnv("curl", {}, { cause: "network", reading: SCRIPT, platform: "darwin", updateIcon: true }), null);
+  same("retry-env curl for the Mac Update icon, already through the Mac's proxy: no retry", retryEnv("curl", { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, { cause: "network", reading: R, platform: "darwin", updateIcon: true }), null);
+  same("retry-env npm with the update-icon word keeps the installer's line", retryEnv("npm", {}, { cause: "network", reading: R, platform: "darwin", updateIcon: true })?.says, [INSTALLER_RETRY_LINE, TRUST_ADD_ON]);
+  const ICON_WORDS = {
+    retry: "The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.",
+    first: "Couldn't download the Mordecai updater.",
+    connection: "Check your internet connection and try again.",
+    proxy: "This Mac is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.",
+    script: "This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.",
+  };
+  same("UPDATE_ICON_WORDS", { ...UPDATE_ICON_WORDS }, ICON_WORDS);
+  for (const [name, text] of Object.entries(UPDATE_ICON_WORDS)) if (!/^[\x20-\x7e]*$/.test(text)) failures.push(`self-test: UPDATE_ICON_WORDS.${name} must be plain ASCII`);
+  const TODAY_ICON = "Couldn't download the Mordecai updater. Check your internet connection and try again.";
+  const MAC_RUN_PROXY = { HTTPS_PROXY: PROXY, https_proxy: PROXY };
+  for (const [what, code, env, read, want] of [
+    ["no proxy setting: today's words byte for byte", "7", {}, NO_PROXY_READING, TODAY_ICON],
+    ["a proxy script", "7", {}, SCRIPT, `${ICON_WORDS.first} ${ICON_WORDS.script}`],
+    ["through the Mac's proxy, after the retry", "7", MAC_RUN_PROXY, R, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
+    ["the run's own lower-case proxy, a broken connection", "56", { https_proxy: PROXY }, NO_PROXY_READING, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
+    ["the run's ALL_PROXY (curl uses it)", "28", { ALL_PROXY: PROXY }, NO_PROXY_READING, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
+    ["not a connection code, through a proxy", "22", MAC_RUN_PROXY, R, TODAY_ICON],
+    ["not a connection code, a proxy script", "35", {}, SCRIPT, TODAY_ICON],
+    ["no code", "", {}, SCRIPT, TODAY_ICON],
+  ]) same(`updateIconStop: ${what}`, updateIconStop(code, { env, reading: read }), want);
+  const GCM_FIRST = "Couldn't download Git Credential Manager from GitHub.";
+  const GCM_DETAIL = "the curl line in the Terminal window";
+  for (const [what, code, env, read, want] of [
+    ["no proxy setting: today's download stop", "7", {}, NO_PROXY_READING, gcmStop("mac", "download")],
+    ["a proxy script", "6", {}, SCRIPT, `${GCM_FIRST} ${scriptSentence(GCM_DETAIL)}`],
+    ["through the Mac's proxy, after the retry", "7", MAC_RUN_PROXY, R, `${GCM_FIRST} ${proxySentence("GitHub", GCM_DETAIL)}`],
+    ["not a connection code, through a proxy", "22", MAC_RUN_PROXY, R, gcmStop("mac", "download")],
+    ["no code, a proxy script", "", {}, SCRIPT, gcmStop("mac", "download")],
+  ]) same(`gcmDownloadStop: ${what}`, gcmDownloadStop(code, { env, reading: read }), want);
+  same("the Mac download stop today starts with the proxy stops' first sentence", gcmStop("mac", "download").startsWith(`${GCM_FIRST} `), true);
+  for (const stop of [updateIconStop("7", { env: { HTTPS_PROXY: CREDENTIALS }, reading: NO_PROXY_READING }), gcmDownloadStop("7", { env: { HTTPS_PROXY: CREDENTIALS }, reading: NO_PROXY_READING })]) {
+    for (const secret of ["user", "secret", "proxy.example", "8080"]) if (stop.includes(secret)) failures.push(`self-test: a Mac curl stop shows ${secret}: ${stop}`);
+  }
   // The words, exactly, in plain ASCII.
   const WORDS = {
     INSTALLER_RETRY_LINE: [INSTALLER_RETRY_LINE, "Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run."],
@@ -1462,6 +1558,12 @@ function proxyFailures(app, same) {
     const run = spawnSync(process.execPath, [module, "retry-env", "npm", "network"], { encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever } });
     const want = retryEnv("npm", {}, { cause: "network", reading: hostReading(sample) });
     same("setup-check.mjs retry-env npm network", [run.status, run.stdout], want ? [0, [...Object.entries(want.vars).map(([n, v]) => `${n}=${v}`), ...want.says, ""].join("\n")] : [1, ""]);
+    // curl names its exit code (#383): a connection code asks the rule, any other code is no retry; update-icon says the icon's line.
+    const curlRun = (...args) => spawnSync(process.execPath, [module, ...args], { encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever } });
+    const iconWant = retryEnv("curl", {}, { cause: "network", reading: hostReading(sample), updateIcon: true });
+    same("setup-check.mjs retry-env curl 7 update-icon", [curlRun("retry-env", "curl", "7", "update-icon").status, curlRun("retry-env", "curl", "7", "update-icon").stdout], iconWant ? [0, [...Object.entries(iconWant.vars).map(([n, v]) => `${n}=${v}`), ...iconWant.says, ""].join("\n")] : [1, ""]);
+    same("setup-check.mjs retry-env curl 22 update-icon: not a connection code, no retry", [curlRun("retry-env", "curl", "22", "update-icon").status, curlRun("retry-env", "curl", "22", "update-icon").stdout], [1, ""]);
+    same("setup-check.mjs curl-stop update-icon 22: today's words", curlRun("curl-stop", "update-icon", "22").stdout, "Couldn't download the Mordecai updater. Check your internet connection and try again.\n");
     if (process.platform === "win32") {
       same("setup-check.mjs retry-env npm network, on Windows", run.stdout,
         `HTTPS_PROXY=http://proxy.fabrikam.example:8080\nHTTP_PROXY=http://proxy.fabrikam.example:8080\nNO_PROXY=${LOOPBACK}\nNODE_USE_ENV_PROXY=1\nNODE_OPTIONS=${TRUST_OPTION}\n${INSTALLER_RETRY_LINE}\n${TRUST_ADD_ON}\n`);
@@ -1793,6 +1895,7 @@ export function networkFailures(app, files, harness) {
     ["x.ps1", "if ($env:HTTPS_PROXY) { $x = 1 }"],
     ["x.mjs", 'const used = envValue(env, "HTTPS_PROXY");'],
     ["x.mjs", "const NO_PROXY_SETTING = Object.freeze({});"],
+    ["x.sh", 'if [ -n "${HTTPS_PROXY:-}" ]; then curl -fsSL -x "$HTTPS_PROXY" "$url"; fi'],
   ]) expect(`a proxy variable read, not set: ${line}`, retryVariableProblems(rel, `${line}\n`, []), 0);
   expect("a proxy variable set inside Invoke-Npm", retryVariableProblems("x.ps1", "function Invoke-Npm([string]$Kind) {\n  $env:HTTPS_PROXY = $p\n}\n", psHelpers), 0);
   // reg.exe and scutil only by full path.
@@ -1838,6 +1941,27 @@ export function networkFailures(app, files, harness) {
     expect(`eval or source not run on the Mac: ${line}`, macEvalProblems("scripts/install/install-mac.sh", `${line}\n`), 0);
   }
   expect("eval read only in Mac files", macEvalProblems("x.ps1", "eval x\n"), 0);
+  // The Mac's curl through a proxy (#383): -x only on the one retry fetch, after retry-env curl in the same function (or the same icon
+  // text), and only through the address the retry applied ("$HTTPS_PROXY"), never a literal. The icon's first fetch is today's line.
+  const ask = '  retry="$(node "$SETUP_CHECK" retry-env curl "$code")" || return 1\n  use_retry_env "$retry"\n';
+  const fn = (body) => `fetch_it() {\n${body}}\n`;
+  expect("a Mac curl with -x after retry-env curl in its function", macProxyFetchProblems(MAC, fn(`${ask}  curl -fsSL -x "$HTTPS_PROXY" "$url"\n`)), 0);
+  expect("a Mac curl with -x and no retry-env curl before it", macProxyFetchProblems(MAC, fn('  curl -fsSL -x "$HTTPS_PROXY" "$url"\n')), 1);
+  expect("a Mac curl with -x before the retry-env curl", macProxyFetchProblems(MAC, fn(`  curl -fsSL -x "$HTTPS_PROXY" "$url"\n${ask}`)), 1);
+  expect("a Mac curl with -x whose retry-env curl is another function's", macProxyFetchProblems(MAC, `${fn(ask)}other() {\n  curl -fsSL -x "$HTTPS_PROXY" "$url"\n}\n`), 1);
+  expect("a Mac curl with a literal proxy", macProxyFetchProblems(MAC, fn(`${ask}  curl -fsSL -x http://127.0.0.1:8080 "$url"\n`)), 1);
+  expect("a Mac curl with --proxy and a variable of its own", macProxyFetchProblems(MAC, fn(`${ask}  curl -fsSL --proxy "$proxy" "$url"\n`)), 1);
+  expect("a Mac curl with --proxy= and a literal", macProxyFetchProblems(MAC, fn(`${ask}  curl -fsSL --proxy=http://127.0.0.1:8080 "$url"\n`)), 1);
+  expect("a Mac curl with -x from retry-env npm", macProxyFetchProblems(MAC, fn('  x="$(node "$SETUP_CHECK" retry-env npm network)"\n  curl -fsSL -x "$HTTPS_PROXY" "$url"\n')), 1);
+  expect("the icon text's retry fetch, in the function that writes it", macProxyFetchProblems(MAC, fn(`  cat <<'ICON'\n  if answer="$("$node" "$module" retry-env curl "$code" update-icon 2>/dev/null)"; then\n    script="$(curl -fsSL -x "$HTTPS_PROXY" "$url")"\n  fi\nICON\n`)), 0);
+  expect("a Mac curl with no proxy needs no retry-env", macProxyFetchProblems(MAC, fn('  curl -fsSL "$url"\n')), 0);
+  expect("a curl line only shown is not a call", macProxyFetchProblems(MAC, fn("  printf 'curl -x \"$p\" %q\\n' \"$url\"\n")), 0);
+  expect("-x read only in Mac files", macProxyFetchProblems("x.ps1", 'curl.exe -x "$p" $u\n'), 0);
+  const firstFetch = `write_setup_files() {\n  {\n    ${MAC_ICON_FIRST_FETCH}\n  } > "$next"\n}\n`;
+  expect("the Mac Update icon's first fetch is today's line", macIconFirstFetchProblems(MAC, firstFetch), 0);
+  expect("the Mac Update icon's first fetch changed", macIconFirstFetchProblems(MAC, firstFetch.replace("curl -fsSL", "curl -fsSL --retry 2")), 1);
+  expect("the Mac Update icon's first fetch through a proxy", macIconFirstFetchProblems(MAC, firstFetch.replace("curl -fsSL", 'curl -fsSL -x \\"$HTTPS_PROXY\\"')), 1);
+  expect("the first fetch is read only in the Mac installer", macIconFirstFetchProblems("scripts/install/uninstall-mac.sh", "echo\n"), 0);
   expect("npm install through Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}Invoke-Npm 'app' install --no-fund --no-audit\n`, "Invoke-Npm"), 0);
   expect("a bare npm install outside Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}& npm install --no-fund --no-audit\n`, "Invoke-Npm"), 1);
   expect("a bare npm ci outside Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}& npm ci --prefix $Tools --no-fund\n`, "Invoke-Npm"), 1);
@@ -2145,6 +2269,7 @@ export function networkFailures(app, files, harness) {
     fetchCase("the fetch as the rules read it", installer(), 0);
     fetchCase("no routine yet, nothing to read (vacuous)", "echo hello\n", 0);
     fetchCase("the guide's printf of a curl line is not a fetch", "printf 'if script=\"$(curl -fsSL %q)\"; then' \"$url\"\n", 0);
+    fetchCase("the Module asked about curl (retry-env curl) is not a fetch", installer(routine(`${curlLine}\n  retry="$(node "$SETUP_CHECK" retry-env curl "$FETCH_CODE")" || return 1`)), 0);
     // The curl call's form.
     fetchCase("a bare curl", withCurl(["/usr/bin/curl", "curl"]), 1);
     fetchCase("a fetch without -q", withCurl([" -q ", " "]), 1);
@@ -2344,6 +2469,9 @@ export function networkFailures(app, files, harness) {
   for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES), ...macEvalProblems(rel, read(rel)));
   for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);
   failures.push(...macAppliedNamesProblems(MAC_INSTALLER, read(MAC_INSTALLER), RETRY_NAMES_MAC));
+  // The Mac's curl through a proxy (#383): -x only on the one retry fetch; the Update icon's first fetch is today's line.
+  for (const rel of files) failures.push(...macProxyFetchProblems(rel, read(rel)));
+  failures.push(...macIconFirstFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   for (const rel of files) failures.push(...cmdProxyProblems(rel, read(rel)));
   if (files.includes(GETTER_PROXY.rel)) failures.push(...getterProxyProblems(GETTER_PROXY.rel, read(GETTER_PROXY.rel)));
   else failures.push(`${GETTER_PROXY.rel}: the thirty-first rule reads the getter, and it is not among the installer files.`);

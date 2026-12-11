@@ -185,6 +185,7 @@ import {
   gitFloorStop,
   gitSaid,
   GETTER_PROXY_WORDS,
+  UPDATE_ICON_WORDS,
   iconWhere,
   IT_ADMIN_HEAD,
   joinSentences,
@@ -1771,6 +1772,10 @@ export const PROXY_GUIDE_ROWS = [leadOf(proxySentence("", "")), leadOf(scriptSen
 // the row for its certificate stop opens. They share the script sentence's lead, so the rows above leave them out.
 export const GETTER_GUIDE_STOP = `"${GETTER_PROXY_WORDS.stopped}" then "`;
 export const GETTER_GUIDE_ROWS = [GETTER_PROXY_WORDS.proxy, GETTER_PROXY_WORDS.script, GETTER_PROXY_WORDS.connection].map((s) => `${GETTER_GUIDE_STOP}${s.slice(0, s.indexOf("."))}"`);
+// The Mac Update icon's rows (#383): "On a Mac:", its stop's first sentence, then the first sentence of its proxy or script paragraph
+// (UPDATE_ICON_WORDS). Its connection stop is today's words and keeps no row of its own.
+export const MAC_ICON_GUIDE_STOP = `On a Mac: "${UPDATE_ICON_WORDS.first}" then "`;
+export const MAC_ICON_GUIDE_ROWS = [UPDATE_ICON_WORDS.proxy, UPDATE_ICON_WORDS.script].map((s) => `${MAC_ICON_GUIDE_STOP}${s.slice(0, s.indexOf("."))}"`);
 export const PROXY_GUIDE_CLAUSES = [
   "connects the way it always has first",
   "after a connection fails",
@@ -1825,6 +1830,14 @@ export function proxyGuideProblems(guide) {
     if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell opens ${lead}, expected one (the getter's stops, #380).`);
     for (const row of rows) {
       if (!/\b(Your IT admin's|Yours first)\b/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} doesn't say whose move it is ("Your IT admin's" or "Yours first").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} says "team": the guide says "Manager".`);
+    }
+  }
+  for (const lead of MAC_ICON_GUIDE_ROWS) {
+    const rows = guide.rows.filter((row) => row.first.startsWith(lead));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell opens ${lead}, expected one (the Mac Update icon's stops, #383).`);
+    for (const row of rows) {
+      if (!row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} doesn't say whose move it is ("Your IT admin's").`);
       if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} says "team": the guide says "Manager".`);
     }
   }
@@ -4768,6 +4781,8 @@ function lint() {
     expectProblems("no row for the getter's connection stop", proxyGuideProblems(readGuide(real.replace(GETTER_GUIDE_ROWS[2], `${GETTER_GUIDE_STOP}Check your network"`))), 1);
     expectProblems("two rows for the getter's proxy stop", proxyGuideProblems(readGuide(real.replace(`| ${GETTER_GUIDE_ROWS[0]}`, `| ${GETTER_GUIDE_ROWS[0]} | Your IT admin's. |\n| ${GETTER_GUIDE_ROWS[0]}`))), 1);
     expectProblems("a getter row that says no one's move", proxyGuideProblems(readGuide(real.replace("Your IT admin's. Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and", "Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and"))), 1);
+    expectProblems("no row for the Mac Update icon's script stop", proxyGuideProblems(readGuide(real.replace(MAC_ICON_GUIDE_ROWS[1], `${MAC_ICON_GUIDE_STOP}A proxy script"`))), 1);
+    expectProblems("a Mac Update icon row that says no one's move", proxyGuideProblems(readGuide(real.replace(`${MAC_ICON_GUIDE_ROWS[0]} | Your IT admin's.`, `${MAC_ICON_GUIDE_ROWS[0]} | Ask someone.`))), 1);
     failures.push(...proxyGuideProblems(readGuide()));
     // The Mac's Terminal-line row (#379).
     const row = real.split("\n").find((line) => line.includes(TERMINAL_LINE_ROW)) ?? "";

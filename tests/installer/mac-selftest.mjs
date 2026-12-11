@@ -42,6 +42,8 @@
 //     a phase names them, a call after the retry off the proxy, and a CANARY file are each red
 //   - the stand-in Git host's test certificate loads whatever its random serial (DER's minimal form), so no host start ends as a
 //     harness error
+//   - the curl stand-in's proxy-only mode (#383) lets a call through only with -x or https_proxy the fixture's proxy, fails the rest
+//     with curl's exit 7 and its line, and records each call's proxy; curlProxied reads them; old-module leaves an older setup Module
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -52,10 +54,10 @@ import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
-  PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
+  PROXY_ENV_NAMES, callRoute, canaryProblems, curlProxiedProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, OLD_MODULE_FILE, OLD_MODULE_TEXT,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
-import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
+import { CHIPS, CURL_MODES, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, curlGetsThrough, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
@@ -303,6 +305,48 @@ expect("curl refuses any other address, exit 22", no.status === 22);
 expect("a refused request is recorded as a problem naming the address", problems.some((p) => p.kind === "curl" && p.text.includes("https://github.com/x/y/releases/latest")));
 expect("the run is red with that address as the reason", stopSymptom({ symptom: null, transcript: "Downloading the latest Mordecai...\n" }, { dialogs: [], problems: problems.map((p) => ({ ...p })) }).includes("https://github.com/x/y/releases/latest"));
 expect("routeCurl finds the address among the flags", routeCurl(["-fsSL", "-o", "z", "https://a.example/b"], { "https://a.example/b": "f" }).serve === "f");
+// proxy-only (#383): a call gets through only with -x the fixture's proxy, or https_proxy the same; the proxy's address is never the request's.
+const ICON_URL = "https://raw.githubusercontent.com/x/y/main/scripts/install/get-mordecai.sh";
+const FIXTURE_PROXY = "http://127.0.0.1:8080";
+const viaX = routeCurl(["-fsSL", "-x", FIXTURE_PROXY, ICON_URL], { [ICON_URL]: "f" });
+expect("routeCurl takes the address after -x as the proxy, not the request", viaX.url === ICON_URL && viaX.proxy === FIXTURE_PROXY && viaX.serve === "f");
+expect("routeCurl reads --proxy= too", routeCurl([`--proxy=${FIXTURE_PROXY}`, ICON_URL], {}).proxy === FIXTURE_PROXY);
+expect("the curl stand-in's modes", CURL_MODES.join() === "served,proxy-only");
+expect("proxy-only: direct is refused", !curlGetsThrough("proxy-only", { want: FIXTURE_PROXY }));
+expect("proxy-only: -x the fixture's proxy gets through", curlGetsThrough("proxy-only", { proxy: FIXTURE_PROXY, want: FIXTURE_PROXY }));
+expect("proxy-only: https_proxy the fixture's proxy gets through", curlGetsThrough("proxy-only", { httpsProxy: FIXTURE_PROXY, want: FIXTURE_PROXY }));
+expect("proxy-only: another proxy is refused", !curlGetsThrough("proxy-only", { proxy: "http://127.0.0.1:9", httpsProxy: "http://127.0.0.1:9", want: FIXTURE_PROXY }));
+expect("proxy-only: with no fixture proxy, nothing gets through", !curlGetsThrough("proxy-only", { proxy: "", httpsProxy: "", want: "" }));
+expect("served: every call gets through", curlGetsThrough("served", {}) && curlGetsThrough(undefined, {}));
+const proxyOnlyRules = { dialogs: [], curl: { [ICON_URL]: served }, curlMode: "proxy-only", curlProxy: FIXTURE_PROXY };
+const runCurl = (args, httpsProxy) => {
+  fs.writeFileSync(path.join(standinHome, "rules.json"), JSON.stringify(proxyOnlyRules));
+  const env = { ...process.env, MAC_HARNESS_DIR: standinHome };
+  for (const name of Object.keys(env)) if (/^https?_proxy$|^all_proxy$/i.test(name)) delete env[name];
+  if (httpsProxy) env.https_proxy = httpsProxy;
+  return spawnSync(process.execPath, [STANDIN, "curl", ...args], { env, encoding: "utf8" });
+};
+const curlBefore = readJsonLines(path.join(standinHome, "curl.jsonl")).length;
+const problemsBefore = readJsonLines(path.join(standinHome, "problems.jsonl")).length;
+const direct = runCurl(["-fsSL", ICON_URL]);
+expect("proxy-only, run as a program: a direct call fails with curl's exit 7 and its Failed to connect line", direct.status === 7 && direct.stdout === "" && /^curl: \(7\) Failed to connect/.test(direct.stderr));
+const throughX = runCurl(["-fsSL", "-x", FIXTURE_PROXY, ICON_URL]);
+expect("proxy-only, run as a program: -x the fixture's proxy is served", throughX.status === 0 && throughX.stdout === "echo getter\n");
+const throughEnv = runCurl(["-fsSL", ICON_URL], FIXTURE_PROXY);
+expect("proxy-only, run as a program: https_proxy the fixture's proxy is served", throughEnv.status === 0 && throughEnv.stdout === "echo getter\n");
+const curlRecords = readJsonLines(path.join(standinHome, "curl.jsonl")).slice(curlBefore);
+expect("each call records the -x it carried and its https_proxy", curlRecords.map((c) => `${c.proxy}|${c.httpsProxy}|${c.served}`).join() === `||false,${FIXTURE_PROXY}||true,|${FIXTURE_PROXY}|true`);
+expect("a refused proxy-only call is no harness problem (the network refused it, not the plan)", readJsonLines(path.join(standinHome, "problems.jsonl")).length === problemsBefore);
+// curlProxied: each of the Update icon's calls, direct or through the fixture's proxy (-x and https_proxy).
+const iconCalls = [{ proxy: "", httpsProxy: "" }, { proxy: FIXTURE_PROXY, httpsProxy: FIXTURE_PROXY }];
+expect("curlProxied: direct then through the proxy passes", curlProxiedProblems(["direct", "proxy"], iconCalls, FIXTURE_PROXY).length === 0);
+expect("curlProxied: one fetch where two were named is red", curlProxiedProblems(["direct", "proxy"], iconCalls.slice(0, 1), FIXTURE_PROXY).length === 1);
+expect("curlProxied: a retry with -x but no https_proxy is red", curlProxiedProblems(["direct", "proxy"], [iconCalls[0], { proxy: FIXTURE_PROXY, httpsProxy: "" }], FIXTURE_PROXY).length === 1);
+expect("curlProxied: a retry through another proxy is red", curlProxiedProblems(["direct", "proxy"], [iconCalls[0], { proxy: "http://127.0.0.1:9", httpsProxy: "http://127.0.0.1:9" }], FIXTURE_PROXY).length === 1);
+expect("curlProxied: none named, nothing checked", curlProxiedProblems(undefined, iconCalls, FIXTURE_PROXY).length === 0);
+expect("an unknown curl mode is refused", /Unknown stand-in curl mode/.test(phaseModeProblem({ entry: "update-icon", curlMode: "offline" }) ?? ""));
+expect("curlProxied needs the Update icon", /needs entry update-icon/.test(phaseModeProblem({ entry: "package", curlProxied: ["direct"] }) ?? ""));
+expect("the icon proxy scenarios name known curl modes", Object.values(SCENARIOS).every((sc) => sc.phases.every((p) => phaseModeProblem(p) === null)));
 const clip = runStandin("pbcopy", [], { dialogs: [], curl: {} }, "https://apps.fake-ms.invalid/play/1");
 expect("pbcopy records what it was given", clip.status === 0 && readJsonLines(path.join(standinHome, "clipboard.jsonl")).at(-1)?.text === "https://apps.fake-ms.invalid/play/1");
 runStandin("open", ["https://example.com"], { dialogs: [], curl: {} });
@@ -479,6 +523,16 @@ try {
   noRemark = error.message;
 }
 expect("older-update-icon refuses an icon whose second line isn't a remark", /isn't a remark/.test(noRemark));
+// old-module (#383): the app folder's setup Module becomes one that knows retry-env but not curl-stop, the word the Update icon looks
+// for; run anyway, it would answer a proxy and a line.
+const oldApp = fresh("old-module-app");
+fs.mkdirSync(path.join(oldApp, path.dirname(OLD_MODULE_FILE)), { recursive: true });
+fs.writeFileSync(path.join(oldApp, OLD_MODULE_FILE), "export const retryEnv = 1; // retry-env\n");
+prepareBefore("old-module", iconSandbox, oldApp);
+const oldModule = fs.readFileSync(path.join(oldApp, OLD_MODULE_FILE), "utf8");
+expect("old-module leaves a setup Module that knows retry-env but has no \"curl-stop\"", oldModule === OLD_MODULE_TEXT && oldModule.includes("retry-env") && !oldModule.includes("curl-stop"));
+const oldRun = spawnSync(process.execPath, [path.join(oldApp, OLD_MODULE_FILE), "retry-env", "curl", "7", "update-icon"], { encoding: "utf8" });
+expect("old-module's Module, were it asked anyway, answers a proxy and a line the scenario looks for", oldRun.status === 0 && oldRun.stdout === "HTTPS_PROXY=http://127.0.0.1:9\nOLD MODULE ANSWERED\n");
 // desktop-unwritable: the Desktop is read-only, its mode is recorded, and the sandbox's removal gives the write permission back first.
 const deskDir = fresh("desktop-unwritable");
 const deskSandbox = { dir: path.join(deskDir, "sb"), harness: path.join(deskDir, "sb", "harness"), home: path.join(deskDir, "sb", "home") };
