@@ -114,7 +114,7 @@ end, it can also set up an **Update Mordecai** icon and a weekly check for new v
 [Updating](#updating-to-a-newer-version)), and it puts an **Uninstall Mordecai** icon next to
 Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
 
-On Windows, when setup stops and the window says to run it again, it names the way you started. After
+On Windows, when setup stops and the window or pop-up says to run it again, it names the way you started. After
 Get-Mordecai it says to double-click Get-Mordecai again (and Update Mordecai too, once Mordecai is installed),
 or Install-Mordecai in your Mordecai folder, with the folder's path. Any of the files it names continues where
 setup stopped.
