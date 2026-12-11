@@ -2502,7 +2502,7 @@ function lint() {
       // The Windows installers run it through their npm helper (Invoke-Npm, npmCall: the twenty-fifth rule).
       ["scripts/install/install-windows.ps1", /Join-Path \$PSScriptRoot 'cli'/, /Invoke-Npm tool ci --prefix \$Tools\b[^\n]*--ignore-scripts/],
       ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npmCall\("tool", \["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/],
-      ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
+      ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
     ]) {
       const text = fs.readFileSync(path.join(APP, file), "utf8");
       if (!lockDir.test(text) || !ci.test(text)) failures.push(`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`);
