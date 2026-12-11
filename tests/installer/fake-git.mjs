@@ -515,8 +515,9 @@ export function pathGitAnswer(mode, args, platform = process.platform, env = pro
 function pathGit([mode, realGit, ...args]) {
   const answer = pathGitAnswer(mode, args);
   if (answer) {
-    process.stdout.write(answer.stdout);
-    process.stderr.write(answer.stderr);
+    // Written synchronously: process.stdout on a pipe is asynchronous on a Mac, and process.exit right after it can lose the text.
+    if (answer.stdout) fs.writeSync(1, answer.stdout);
+    if (answer.stderr) fs.writeSync(2, answer.stderr);
     process.exit(answer.exit);
   }
   const run = spawnSync(realGit, args, { stdio: "inherit" });

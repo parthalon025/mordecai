@@ -200,7 +200,8 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # "Microsoft said:" (setup-check.mjs error-line), or '' when the tool said nothing a person can use. FORCE_COLOR=1 keeps
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
 # colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
-# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid).
+# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid). $MsBlocked is the stop for a tool Windows
+# refused to start (setup-check.mjs blocked-tool, read before the saved error text is deleted), or '' (its line breaks are the Module's).
 # A call (not -Read) that failed on a certificate Node.js doesn't trust (setup-check.mjs tool-cause reads $MsSaid) gets one more
 # try, as Invoke-Npm's does: retry-env tool says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the
 # lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while this copy has no
@@ -208,6 +209,7 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
+$MsBlocked = ''
 function Invoke-Ms {
   param([switch]$Read)
   $callArgs = @($args)
@@ -232,6 +234,7 @@ function Invoke-Ms {
       if ($null -ne $ci) { [Environment]::SetEnvironmentVariable('CI', $ci) }
     }
     $script:MsSaid = ''
+    $script:MsBlocked = ''
     $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
     $script:MsErrorText = if ($code -ne 0) { $errors } else { '' }
     if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
@@ -241,6 +244,11 @@ function Invoke-Ms {
       $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
       & cmd.exe /d /c '%MORDECAI_MS_CALL%'
       if ($LASTEXITCODE -eq 0) { $script:MsSaid = ([IO.File]::ReadAllText($saidFile)).Trim() }
+      # Windows refusing to start the tool (an AppLocker rule on the setup folder): the stop's words, before the saved error text goes.
+      # blocked-tool reads MORDECAI_SETUP_DIR from this run's environment for the setup folder it shows (else the default, as $Tools is).
+      $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" blocked-tool <"' + $MsErrors + '" >"' + $saidFile + '"'
+      & cmd.exe /d /c '%MORDECAI_MS_CALL%'
+      if ($LASTEXITCODE -eq 0) { $script:MsBlocked = ([IO.File]::ReadAllText($saidFile)).Trim() }
       Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
     }
     Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
@@ -712,7 +720,11 @@ if ($toolCheck -eq 1) {
     'Download the newest Get-Mordecai.cmd and double-click it.')
 }
 Invoke-Ms --version
-if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Microsoft's setup tool didn't start." '') -Said $MsSaid }
+if ($LASTEXITCODE -ne 0) {
+  # Windows' own refusal is for the IT admin and isn't "Microsoft said:": the Module's stop, with this dialog's line breaks.
+  if ($MsBlocked) { Stop-Setup ($MsBlocked -replace "`r?`n", "`r`n") }
+  Stop-Setup (Get-MsStop "Microsoft's setup tool didn't start." '') -Said $MsSaid
+}
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 # a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
 if ("$($env:MORDECAI_GESTALT)".Trim()) {
@@ -750,9 +762,10 @@ if (-not (Test-Path '.git')) {
   & git init -q -b main
   if ($LASTEXITCODE -ne 0) {
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words.
+    # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
+    # takes no second re-run line (-FreshStart).
     $tooOld = "$(& git --version 2>$null | & node $SetupCheck git-floor)".Trim()
-    if ($LASTEXITCODE -eq 0 -and $tooOld) { Stop-Setup $tooOld }
+    if ($LASTEXITCODE -eq 0 -and $tooOld) { Stop-Setup -FreshStart $tooOld }
     Stop-Setup "Couldn't prepare this folder with Git."
   }
 }

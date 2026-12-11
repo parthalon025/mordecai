@@ -218,15 +218,17 @@ export function npmHelperProblems(rel, text, helper) {
 
 // ---- Twenty-sixth rule: the pinned download (#326, docs/adr/0021) ----
 
+/** The two Windows shells, by the key each rule reads them with: the one list every Windows rule names them from. */
+export const WINDOWS_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
 /** The shells that download setup's own Node.js when winget can't install it: the route without PowerShell (#326) and the PowerShell route (#327). */
-export const FALLBACK_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
+export const FALLBACK_SHELLS = WINDOWS_SHELLS;
 /** The Windows shells, each naming the download's connect wait and low-speed limit once, the same values (cmd name, PowerShell name). */
 export const DOWNLOAD_CONSTANTS = [
   ["DOWNLOAD_CONNECT_WAIT", "$DownloadConnectWait"],
   ["DOWNLOAD_LOW_SPEED", "$DownloadLowSpeed"],
   ["DOWNLOAD_LOW_SPEED_TIME", "$DownloadLowSpeedTime"],
 ];
-export const DOWNLOAD_CONSTANT_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
+export const DOWNLOAD_CONSTANT_SHELLS = WINDOWS_SHELLS;
 // The variables curl reads its certificates and settings from: each unset for the pinned download's call.
 export const CURL_VARIABLES = ["CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_HOME"];
 // curl by full path: the system folder's on Windows, the Mac's own.
@@ -1197,6 +1199,9 @@ export function networkFailures(app, files, harness) {
   const orderPs = (what, text, count) => expect(`fallback shell, PowerShell: ${what}`, fallbackShellProblems("x.ps1", text), count);
   orderPs("the shell as the rule reads it (a message naming tar is no tar run by name)", shellPs, 0);
   expect("pinned download, PowerShell: the call as the rule reads it", pinnedCurlProblems("x.ps1", shellPs), 0);
+  // The PowerShell branch of the rule can fail too: a certificate variable kept, and curl reading a personal settings file.
+  expect("pinned download, PowerShell: CURL_CA_BUNDLE kept", pinnedCurlProblems("x.ps1", shellPs.replace(/^.*\$env:CURL_CA_BUNDLE = \$null.*\r\n/m, "")), 1);
+  expect("pinned download, PowerShell: no -q", pinnedCurlProblems("x.ps1", shellPs.replace(goodCurlPs, goodCurlPs.replace(" -q", ""))), 1);
   orderPs("a Get-FileHash compare without the format check", shellPs.replace(/^.*-cnotmatch.*\r\n/m, ""), 1);
   orderPs("the format check after the compare", shellPs.replace(/^(.*-cnotmatch.*)\r\n(.*-cne .*)\r\n/m, "$2\r\n$1\r\n"), 1);
   orderPs("a format check that ignores case", shellPs.replace("-cnotmatch", "-notmatch"), 1);

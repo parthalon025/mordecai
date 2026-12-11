@@ -378,10 +378,16 @@ function Start-FakeGitHost($Sandbox) {
   $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
   $p = Start-Process -FilePath $node -ArgumentList @("`"$script:FakeGit`"", 'host', "`"$($Sandbox.Harness)`"") -WindowStyle Hidden -PassThru `
     -RedirectStandardError (Join-Path $Sandbox.Harness 'fake-git-host.err.txt') -RedirectStandardOutput (Join-Path $Sandbox.Harness 'fake-git-host.out.txt')
-  for ($i = 0; $i -lt 150 -and -not (Test-Path -LiteralPath $urlFile); $i++) { Start-Sleep -Milliseconds 100 }
+  # Up to a minute: a GitHub-hosted Windows machine under load has been seen to take longer than fifteen seconds to start Node.js
+  # (two runs in about 470 on CI, #307); a host that has already exited is not waited for.
+  for ($i = 0; $i -lt 600 -and -not (Test-Path -LiteralPath $urlFile) -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 100 }
   if (-not (Test-Path -LiteralPath $urlFile)) {
+    $state = if ($p.HasExited) { "it exited with code $($p.ExitCode)" } else { 'it was still starting after a minute' }
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-    throw "The stand-in Git host didn't start (fake-git.mjs host; see $($Sandbox.Harness)\fake-git-host.err.txt)."
+    $said = ''
+    $errFile = Join-Path $Sandbox.Harness 'fake-git-host.err.txt'
+    if (Test-Path -LiteralPath $errFile) { $said = ([IO.File]::ReadAllText($errFile)).Trim(); if ($said) { $said = " It said: $said" } }
+    throw "The stand-in Git host didn't start ($state; fake-git.mjs host; see $errFile).$said"
   }
   $Sandbox.GitHost = ([IO.File]::ReadAllText($urlFile)).Trim()
   return $p
@@ -726,12 +732,24 @@ $script:InstallQuestion = 'Install it now? Press Y to install or N to cancel: '
 # install-windows.cmd asks whether to download it into the setup folder (the version comes from the downloads list).
 $script:AdminNote = "If Windows asks for an administrator's name and password and you don't have them, click No: setup then offers`r`nanother way."
 $script:DownloadQuestion = 'Download it now? Press Y to download or N to cancel: '
+# The Node.js floor and pinned version, read where the installers read them: NODE_FLOOR in install-windows.cmd and the win-x64 node
+# line of the downloads list (docs/adr/0021: one data file every shell reads). The harness's words and the self-test take both from
+# here, so a bump of either never leaves them testing a prompt the installer no longer prints.
+function Get-NodePin {
+  $cmd = Get-Content -Raw -LiteralPath (Join-Path $script:RepoRoot 'scripts\install\install-windows.cmd')
+  $line = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'scripts\install\downloads.txt') | Where-Object { $_ -match '^node \S+ win-x64 ' } | Select-Object -First 1
+  $pin = @{ Floor = [int]("0" + [regex]::Match($cmd, 'set "NODE_FLOOR=(\d+)"').Groups[1].Value); Version = "$(($line -split ' ')[1])" }
+  if (-not $pin.Floor -or -not $pin.Version) { throw "Get-NodePin: no NODE_FLOOR in install-windows.cmd, or no win-x64 node line in downloads.txt." }
+  return $pin
+}
+
 function Get-InstallPrompts {
+  $pin = Get-NodePin
   $install = @(
     @{ Step = 'Git'; Name = 'Git'; Note = '' },
-    @{ Step = 'Node.js'; Name = 'Node.js (version 24 or newer)'; Note = "$script:AdminNote`r`n" }
+    @{ Step = 'Node.js'; Name = "Node.js (version $($pin.Floor) or newer)"; Note = "$script:AdminNote`r`n" }
   ) | ForEach-Object { "`r`n==== Checking for $($_.Step)`r`n`r`nMordecai needs $($_.Name). Windows may ask for permission; click Yes.`r`n$($_.Note)$script:InstallQuestion" }
-  $download = "`r`nWindows couldn't install Node.js (winget ended with code 0x8A15010C).`r`nSetup can download Node.js 24.24.0 from nodejs.org into the setup folder and use it for Mordecai only. That`r`nneeds no administrator and changes nothing else on this computer.`r`n$script:DownloadQuestion"
+  $download = "`r`nWindows couldn't install Node.js (winget ended with code 0x8A15010C).`r`nSetup can download Node.js $($pin.Version) from nodejs.org into the setup folder and use it for Mordecai only. That`r`nneeds no administrator and changes nothing else on this computer.`r`n$script:DownloadQuestion"
   return @($install) + @($download)
 }
 
@@ -866,9 +884,10 @@ $script:InstallerWingetIds = @('Git.Git', 'OpenJS.NodeJS.LTS')
 # Why the driver must not click $Button in a setup dialog, or $null. Never: the buttons in NeverClick. Install (the PowerShell
 # route's "Install it now?") runs winget: allowed only while the stand-in in $StandInDir is the first winget on the run's $Path
 # and has had no call yet in this run ($WingetCalls, from its log); a second Install dialog in one run is refused, so the run
-# ends red. Download (the Node.js download question) only when $DownloadDir, the run's MORDECAI_DOWNLOAD_DIR, is the
-# sandbox's folder (the caller passes it only then), or under the stand-in proxy's guard with no download folder (-ProxyGuarded, #343).
-function Get-ClickRisk([string]$Button, [string]$Path, [string]$StandInDir, [int]$WingetCalls, [string]$DownloadDir, [switch]$ProxyGuarded) {
+# ends red. Download (the Node.js download question) only when $RunDownloadDir, the run's own MORDECAI_DOWNLOAD_DIR, is
+# $SandboxDownloadDir, the sandbox's folder, or under the stand-in proxy's guard with no download folder (-ProxyGuarded, #343):
+# Get-DownloadRisk decides, as where a yes is typed.
+function Get-ClickRisk([string]$Button, [string]$Path, [string]$StandInDir, [int]$WingetCalls, [string]$RunDownloadDir, [string]$SandboxDownloadDir, [switch]$ProxyGuarded) {
   if ($Button -in $script:NeverClick) { return "the plan may not click '$Button'" }
   if ($Button -eq 'Install') {
     $found = Resolve-OnPath 'winget' $Path
@@ -878,7 +897,10 @@ function Get-ClickRisk([string]$Button, [string]$Path, [string]$StandInDir, [int
     }
     if ($WingetCalls -gt 0) { return "the plan may not click 'Install' a second time in one run: the stand-in winget already had $WingetCalls call(s)" }
   }
-  if ($Button -eq 'Download' -and -not $DownloadDir -and -not $ProxyGuarded) { return "the plan may not click 'Download': MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder, so setup would download for real" }
+  if ($Button -eq 'Download' -and (Get-DownloadRisk 'Y' $RunDownloadDir $SandboxDownloadDir -ProxyGuarded:$ProxyGuarded)) {
+    $what = if ($RunDownloadDir) { "MORDECAI_DOWNLOAD_DIR is $RunDownloadDir" } else { 'MORDECAI_DOWNLOAD_DIR is not set' }
+    return "the plan may not click 'Download': $what, not the sandbox's folder ${SandboxDownloadDir}, so setup would download for real"
+  }
   return $null
 }
 
@@ -1182,11 +1204,11 @@ function Invoke-Control($Element, $Pattern) {
   }
 }
 
-# $Guard: what Get-ClickRisk weighs for this run (@{ Path; StandInDir; WingetCalls; DownloadDir }); without one, Install and
-# Download are refused like the NeverClick buttons.
+# $Guard: what Get-ClickRisk weighs for this run (@{ Path; StandInDir; WingetCalls; DownloadDir; SandboxDownloadDir; ProxyGuarded }); without
+# one, Install and Download are refused like the NeverClick buttons.
 function Invoke-DialogRule($Dialog, $Rule, $Guard = @{}) {
   $click = $Rule.Click
-  $risk = Get-ClickRisk $click "$($Guard.Path)" "$($Guard.StandInDir)" ([int]$Guard.WingetCalls) "$($Guard.DownloadDir)" -ProxyGuarded:([bool]$Guard.ProxyGuarded)
+  $risk = Get-ClickRisk $click "$($Guard.Path)" "$($Guard.StandInDir)" ([int]$Guard.WingetCalls) "$($Guard.DownloadDir)" "$($Guard.SandboxDownloadDir)" -ProxyGuarded:([bool]$Guard.ProxyGuarded)
   if ($risk) { throw "Refused: $risk." }
   if ($Rule.ContainsKey('Fill')) {
     if (-not $Dialog.Edits.Count) { throw "No text box to fill in: $($Dialog.Text)" }
@@ -1217,8 +1239,8 @@ function Invoke-DialogRule($Dialog, $Rule, $Guard = @{}) {
 # is anything else (the run ends with that as its symptom): the real winget would start. A dialog button is clicked only when
 # Get-ClickRisk allows it on the run's PATH, the stand-in's calls in this run (its log) and $DownloadDir; a refused click
 # ends the run red with the refusal as its symptom (the dialog's Cancel is clicked instead, so setup stops there). $DownloadDir is
-# the sandbox's download folder, passed only when it is the run's MORDECAI_DOWNLOAD_DIR: a yes to "Download it now?" is typed only
-# then (Get-DownloadRisk), and Download is clicked only then.
+# the sandbox's download folder: a yes to "Download it now?" is typed, and Download clicked, only while the run's own
+# MORDECAI_DOWNLOAD_DIR ($Environment, after a phase's Env) is that folder (Get-DownloadRisk).
 function Invoke-Installer {
   param(
     [string]$File,
@@ -1241,7 +1263,7 @@ function Invoke-Installer {
   # What Get-ClickRisk weighs for a click now: the stand-in's calls are this run's, read from its log at the click.
   # $ProxyAddress: the stand-in host's, when the run's curl may reach only it (a download with no MORDECAI_DOWNLOAD_DIR, #343).
   $proxyGuarded = -not (Get-ProxyGuardRisk $Environment $ProxyAddress)
-  $guard = { @{ Path = $Environment['Path']; StandInDir = $WingetStandIn; DownloadDir = $DownloadDir; ProxyGuarded = $proxyGuarded
+  $guard = { @{ Path = $Environment['Path']; StandInDir = $WingetStandIn; DownloadDir = "$($Environment['MORDECAI_DOWNLOAD_DIR'])"; SandboxDownloadDir = $DownloadDir; ProxyGuarded = $proxyGuarded
       WingetCalls = $(if ($wingetLog) { @(Read-JsonLines $wingetLog).Count - $wingetBefore } else { 0 }) } }
   # -Wow64: a 32-bit window on 64-bit Windows (SysWOW64's cmd). Windows itself gives that window and every 32-bit program it starts
   # PROCESSOR_ARCHITECTURE=x86 and PROCESSOR_ARCHITEW6432=AMD64; setting the two for a 64-bit cmd can't show it, because Windows
@@ -1331,7 +1353,7 @@ function Invoke-Installer {
           continue
         }
         $g = & $guard
-        $refused = Get-ClickRisk "$($rule.Click)" $g.Path $g.StandInDir $g.WingetCalls $g.DownloadDir -ProxyGuarded:([bool]$g.ProxyGuarded)
+        $refused = Get-ClickRisk "$($rule.Click)" $g.Path $g.StandInDir $g.WingetCalls $g.DownloadDir $g.SandboxDownloadDir -ProxyGuarded:([bool]$g.ProxyGuarded)
         if ($refused) {
           & $note "dialog: $flat"
           & $note "  -> refused ($refused)"

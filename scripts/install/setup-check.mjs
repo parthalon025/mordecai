@@ -93,6 +93,12 @@
 //     0  the tool refused with one of its five Git Credential Manager sentences: the stop that replaces the Copilot Managed Runtime
 //        sentence is printed (gcmSaid below)
 //     1  it didn't, or anything went wrong: nothing is printed, and the stop keeps its own words
+//   <what ms printed on its error stream> | node scripts/install/setup-check.mjs blocked-tool [<setup folder as shown>]
+//     Asked only after the tool's start check failed. The folder is as a person is shown it (setupFolderShown: MORDECAI_SETUP_DIR as set,
+//     else %LOCALAPPDATA%\MordecaiSetup; no argument gives that too).
+//     0  Windows refused to start the tool (no red print, a line starting "This program is blocked by group policy"): the stop's words are
+//        printed (blockedToolStop below), paragraphs a blank line apart. The shell puts "Setup stopped: " before and its closing after
+//     1  it didn't, or anything went wrong: nothing is printed, and the stop keeps its own words
 //   node scripts/install/setup-check.mjs npm-log <since> <command word> <setup folder>
 //     After an npm call failed: finds npm's debug log of the call that started at <since> (ms since 1970) with that command word
 //     ("ci", "install") in npm's log folder (logs-dir, else _logs in its cache; it asks npm), keeps the log's error lines in
@@ -963,6 +969,35 @@ export function gcmSaid(text, platform) {
   return hit ? gcmStop(platform, hit[1]) : "";
 }
 
+// ---- Windows blocks Microsoft's setup tool (spec #275, ticket #278) ----
+// AppLocker (a group policy) refuses to start the setup tool from the setup folder: cmd.exe prints "This program is blocked by group
+// policy. For more information, contact your system administrator." as plain text and the call fails. Both Windows routes read that
+// refusal here and stop with the same words: Windows blocked it, whose move it is, and which paragraph of the guide to give the IT admin.
+
+/** The heading of the guide's paragraph that lists the places AppLocker must allow: the stop names it, and the installer lint holds INSTALL.md to it. */
+export const IT_ADMIN_HEAD = "For your IT admin: where AppLocker blocks scripts and programs";
+const DEFAULT_SETUP_FOLDER_SHOWN = "%LOCALAPPDATA%\\MordecaiSetup";
+const WINDOWS_BLOCKED = /^This program is blocked by group policy/;
+
+/** The setup folder as a person is shown it: the one MORDECAI_SETUP_DIR sets, as set; else the default by its variable (the user-folder name stays out). */
+export function setupFolderShown(env = process.env) {
+  return String(env.MORDECAI_SETUP_DIR ?? "").trim() ? env.MORDECAI_SETUP_DIR : DEFAULT_SETUP_FOLDER_SHOWN;
+}
+
+/**
+ * The stop for a setup tool Windows refused to start, out of what its start printed on its error stream (`text`, raw: with colour
+ * codes) and the setup folder as shown (setupFolderShown). "" unless the text has no red print (the tool ran, so what it said is
+ * its own: errorLine's) and one of its lines starts with Windows' refusal; then the stop, its paragraphs apart by a blank line, ending
+ * in "Windows said:" and that line as printed. The shells put their own "Setup stopped: " before it and their own closing sentence after.
+ */
+export function blockedToolStop(text, folderShown) {
+  const all = String(text ?? "");
+  if (redMessage(all) !== null) return "";
+  const line = linesOf(all).find((one) => WINDOWS_BLOCKED.test(one));
+  if (!line) return "";
+  return `Microsoft's setup tool didn't start: Windows blocked it. Your organization's rules don't let programs run from the setup folder (${folderShown}). This is for your IT admin: ask them to allow the places listed in INSTALL.md under "${IT_ADMIN_HEAD}".\n\nWindows said: ${line}`;
+}
+
 // ---- Git Credential Manager (spec #369 decision 1, #374): the check before the sign-in ----
 // The pinned setup tool's own check (cmr-cli 1.1.0, the one its `app init --repo native` runs before it writes anything), rule for rule,
 // so setup never stops a computer the tool would accept. The stand-in tool (tests/installer/fake-ms/bin/gcm-check.mjs) mirrors the
@@ -1452,13 +1487,36 @@ function askNpm(key) {
   return result.status === 0 ? result.stdout.trim() : "";
 }
 
-// What was piped in; nothing when there is no input to read.
+// The longest readStdin waits for a writer that hasn't written yet, in milliseconds.
+const STDIN_WAIT = 60_000;
+
+/**
+ * What was piped in, to its end; nothing when there is no input to read. On a Mac the reading end of a pipe can come non-blocking, and
+ * then a read before the program on the other end has written (a `git --version` that is itself a Node.js program still starting)
+ * says EAGAIN: that waits a moment and reads again, up to STDIN_WAIT, instead of reading as nothing (which dropped the Git-floor stop).
+ */
 function readStdin() {
-  try {
-    return fs.readFileSync(0, "utf8");
-  } catch {
-    return "";
+  const chunks = [];
+  const chunk = Buffer.alloc(65536);
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  let waited = 0;
+  for (;;) {
+    let n = 0;
+    try {
+      n = fs.readSync(0, chunk, 0, chunk.length, null);
+    } catch (error) {
+      if (error.code === "EAGAIN" && waited < STDIN_WAIT) {
+        Atomics.wait(pause, 0, 0, 20);
+        waited += 20;
+        continue;
+      }
+      // EOF: Windows' word for a pipe whose writer has closed it. Anything else (no input at all) keeps what was read.
+      break;
+    }
+    if (n === 0) break;
+    chunks.push(Buffer.from(chunk.subarray(0, n)));
   }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**
@@ -1573,6 +1631,16 @@ function main([command, ...args]) {
       return 1;
     }
   }
+  if (command === "blocked-tool") {
+    // Any error is 1 with nothing printed, never a sentence: the stop keeps its own words.
+    try {
+      const stop = blockedToolStop(readStdin(), args[0] || setupFolderShown());
+      if (stop) console.log(stop);
+      return stop ? 0 : 1;
+    } catch {
+      return 1;
+    }
+  }
   if (command === "upload-stop") {
     const [account = ""] = args;
     console.log(uploadStop(readStdin(), account));
@@ -1623,7 +1691,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
