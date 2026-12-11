@@ -1042,30 +1042,48 @@ $Semicolon = & $AppFolder 'OneDrive - Smith; Jones'
 $Percent = & $AppFolder 'OneDrive - Smith%Jones'
 $Bracket = & $AppFolder 'OneDrive - Smith [Jones]'
 $OddName = & $AppFolder "OneDrive - Zoë Núñez (Org), Inc! a=b O'Brien"
+# The stops of the folder check (#308, setup-check.mjs folderStop): the sentence's opening, as the spec words it, any run of spaces
+# between words (a window may wrap them). The destination is the user folder here (the sandbox's own, which passes the check). An & is
+# optional in them: the harness reads a pop-up through UI Automation, whose name for a label leaves out an & even where the screen shows it
+# (UseMnemonic off), so the gate's text rule holds that setting (tests/lint/installer.mjs dialogMnemonicProblems), not a scenario.
+$FolderWordsOf = { param($t) (([regex]::Escape($t)) -replace '\\ ', '\s+') -replace '&', '&?' }
+$StopCharacters = & $FolderWordsOf "Mordecai can't be set up in this folder: its path has an &, a ^ or a ;"
+$StopShare = & $FolderWordsOf "Mordecai can't be set up in this folder: it is on a network share ("
+$StopSetupFolder = & $FolderWordsOf "Mordecai can't be set up on this computer yet: the setup folder ("
+$ToUserFolder = 'such\s+as\s+your\s+user\s+folder\s+\(.+\),\s+then\s+double-click\s+Install-Mordecai\s+in\s+the\s+moved\s+folder'
+$NotTheBuild = @("The app didn't build", 'is not recognized as an internal or external command', 'cannot find the path specified')
+# One phase that stops at the folder check: the route it must take, the stop, the destination, none of today's symptoms, and no call of
+# Microsoft's setup tool or npm (a stop before the app is installed).
+function New-FolderStopPhase([string]$Route, [string]$Stop, [string[]]$Said, [hashtable]$More) {
+  $phase = @{ Entry = 'package'; Route = $Route; ExpectStop = $Stop; LastSaw = $Said; NotSaw = $NotTheBuild; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true }
+  if ($Route -eq 'node') { $phase.PowerShell = 'blocked' }
+  foreach ($k in $More.Keys) { $phase[$k] = $More[$k] }
+  return $phase
+}
 $Scenarios['amp-ps'] = @{
-  Description = 'First install from a folder whose parent has an & (OneDrive - Smith & Jones), PowerShell route, the build as the real one runs it: cmd cuts npm''s launcher for the build tool at the &.'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; Folder = $Amp; Env = $Shim; Check = 'fresh' })
+  Description = 'First install from a folder whose parent has an & (OneDrive - Smith & Jones), PowerShell route: setup stops before the setup tool and npm and says the path has an &, a ^ or a ; and where to move the Mordecai folder. (Before #308: cmd cut npm''s launcher for the build tool at the &, and the build failed.)'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder, 'Smith\s+&?\s*Jones') @{ Folder = $Amp; Env = $Shim }))
 }
 $Scenarios['amp-node'] = @{
   Description = 'amp-ps where PowerShell is blocked (install-windows.cmd and .mjs).'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Amp; Env = $Shim; Check = 'fresh' })
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopCharacters @($StopCharacters, $ToUserFolder, 'Smith\s+&?\s*Jones') @{ Folder = $Amp; Env = $Shim }))
 }
 $Scenarios['caret-ps'] = @{
-  Description = 'amp-ps with a ^ in the parent: cmd mangles the launcher''s path.'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
+  Description = 'amp-ps with a ^ in the parent: the same stop (before #308 cmd mangled the launcher''s path).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Caret; Env = $Shim }))
 }
 $Scenarios['caret-node'] = @{
-  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd hands over to install-windows.cmd with call "<full path>", which reads the path a second time and eats the ^.'
+  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd hands over to install-windows.cmd with call "<full path>", which reads the path a second time and eats the ^. Stays red until the hand-over ticket.'
   Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
   Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['semicolon-ps'] = @{
-  Description = 'amp-ps with a ; in the parent: npm puts <folder>\node_modules\.bin on the search path and the ; splits it, so the build tool is never found.'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; Folder = $Semicolon; Env = $Shim; Check = 'fresh' })
+  Description = 'amp-ps with a ; in the parent: the same stop (before #308 npm put <folder>\node_modules\.bin on the search path and the ; split it, so the build tool was never found).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Semicolon; Env = $Shim }))
 }
 $Scenarios['percent-ps'] = @{
   Description = 'Control: a % in the parent, PowerShell route. The PowerShell route installs from it today.'
@@ -1093,20 +1111,20 @@ $Scenarios['bracket-node'] = @{
   Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Bracket; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['unc-ps'] = @{
-  Description = 'The app folder reached through its network form (\\<this computer>\<drive>$\...), PowerShell route: cmd can''t use a network path as its working folder ("UNC paths are not supported. Defaulting to Windows directory.") and runs in the Windows folder, and setup goes on to the build. Nothing of the stand-ins may appear in the Windows folder.'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim; Check = 'fresh' })
+  Description = 'The app folder reached through its network form (\\<this computer>\<drive>$\...), PowerShell route: setup stops before the setup tool and npm and says the folder is on a network share and where to move it. Nothing of the stand-ins may appear in the Windows folder (before #308 cmd fell back to the Windows folder and setup went on to the build).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopShare @($StopShare, $ToUserFolder) @{ Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim }))
 }
 $Scenarios['unc-node'] = @{
-  Description = 'unc-ps where PowerShell is blocked: the launcher can''t enter the network folder ("CMD does not support UNC paths as current directories.") and runs on in the Windows folder, where Git has no repository to prepare.'
-  Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
-  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim; Check = 'fresh' })
+  Description = 'unc-ps where PowerShell is blocked: install-windows.mjs reads its own folder as a network path and stops with the same words (before #308 the launcher could not enter the network folder, ran on in the Windows folder, and Git had no repository to prepare there).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopShare @($StopShare, $ToUserFolder) @{ Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim }))
 }
 $Scenarios['home-amp-get'] = @{
-  Description = 'Get-Mordecai.cmd, PowerShell route, for a person whose Windows user folder has an & (C:\Users\Smith & Jones): the setup folder and the default app folder both hold it. Red today because npm''s launcher for the setup tool (MordecaiSetup\node_modules\.bin\ms.cmd) is cut at the &, before the app folder matters.'
-  Expect = "red: Setup stopped: Microsoft's setup tool didn't start."
+  Description = 'Get-Mordecai.cmd, PowerShell route, for a person whose Windows user folder has an & (C:\Users\Smith & Jones): the setup folder and the default app folder both hold it. Setup stops before the setup tool (whose launcher is cut at the &) with the setup folder''s words, for IT, and never the characters sentence.'
+  Expect = 'green'
   Home = 'Smith & Jones'
-  Phases = @(@{ Entry = 'get-mordecai'; Env = $Shim; Check = 'fresh' })
+  Phases = @((New-FolderStopPhase 'ps' $StopSetupFolder @($StopSetupFolder, 'for\s+your\s+IT\s+admin') @{ Entry = 'get-mordecai'; Env = $Shim; NotSaw = $NotTheBuild + @('its path has an &') }))
 }
 $Scenarios['odd-name-ps'] = @{
   Description = 'Control: a parent with spaces, accents, parentheses, a comma, an exclamation mark, an equals sign and an apostrophe, PowerShell route. Nothing stops a name that builds.'

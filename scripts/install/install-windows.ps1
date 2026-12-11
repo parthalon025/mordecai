@@ -108,6 +108,7 @@ function New-Dialog([string]$prompt) {
   $label = New-Object System.Windows.Forms.Label
   $label.Text = $prompt
   $label.AutoSize = $true
+  $label.UseMnemonic = $false   # an & in a stop (a folder named Smith & Jones) shows; the label would read it as a shortcut mark
   $label.MaximumSize = New-Object System.Drawing.Size(520, 0)
   $label.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 10)
   $panel.Controls.Add($label)
@@ -642,6 +643,20 @@ if ($nodeMajor -lt $NodeFloor) {
     elseif ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org." }
   }
 }
+
+# The app folder's path (setup-check.mjs folder-stop, spec #304): where the build can't work (an &, a ^ or a ; in the path, or a network
+# share) or the setup tool can't start (those characters in the setup folder's path), setup stops here, before it installs anything for
+# the app and before every npm call, saying whose move it is and where to move the Mordecai folder. Nothing is shown when the path is
+# fine. Only exit code 3 with words in the file stops: any other result (the check couldn't run) goes on as today. The words come
+# through a file, so an accent and an & survive; node gets the paths as arguments, with no cmd between.
+$FolderStop = ''
+try {
+  $FolderWords = [IO.Path]::GetTempFileName()
+  & node $SetupCheck folder-stop $FolderWords $AppDir $Tools $env:USERPROFILE $env:SystemDrive *> $null
+  if ($LASTEXITCODE -eq 3) { $FolderStop = ([IO.File]::ReadAllText($FolderWords, (New-Object Text.UTF8Encoding $false))).Trim() }
+  Remove-Item -LiteralPath $FolderWords -Force -ErrorAction SilentlyContinue
+} catch { $FolderStop = '' }
+if ($FolderStop) { Stop-Setup -FreshStart $FolderStop }
 
 # Git Credential Manager, checked the setup tool's way (setup-check.mjs gcm-state; spec #369): the tool won't register the app without
 # it, so a computer whose Git doesn't use it, or where Windows won't start it, stops here, before the setup tool and the sign-in. Windows
