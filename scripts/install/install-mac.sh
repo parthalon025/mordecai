@@ -155,6 +155,15 @@ ms_said() {
   printf '\n\nMicrosoft said: %s' "$said"
 }
 
+# register_stop "today's words": the stop after a failed app init. When the tool refused with one of its Git Credential Manager
+# sentences, the Git Credential Manager stop (setup-check.mjs gcm-said reads ms-error.txt) replaces today's words; anything else, a
+# failed or crashed check too, keeps them. "Microsoft said:" follows either way.
+register_stop() {
+  local words
+  words="$(node "$SETUP_CHECK" gcm-said mac 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ] || words="$1"
+  stop "$words$(ms_said)"
+}
+
 # npm_trouble "what": why an npm install of it failed, in plain words. Work computers often get packages
 # from the organization's own package source, which holds new versions back for about a week.
 npm_trouble() {
@@ -307,9 +316,9 @@ If not, leave this empty: Mordecai goes in your own developer environment." "")"
 
   step "Registering $NAME in your Microsoft 365"
   if [ -n "$ENV_ID" ]; then
-    ms_call app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || stop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.$(ms_said)"
+    ms_call app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
   else
-    ms_call app init --display-name "$NAME" --repo native || stop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you.$(ms_said)"
+    ms_call app init --display-name "$NAME" --repo native || register_stop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you."
   fi
 fi
 

@@ -1168,29 +1168,41 @@ foreach ($code in $WingetWentInAnswers.Keys) {
 }
 # ---- Git Credential Manager (spec #369): the stand-in setup tool refuses registration without it, as the real one does ----
 # "app init --repo native" runs the tool's own check (fake-ms/bin/gcm-check.mjs); FAKE_MS_FAIL init-gcm-missing and init-gcm-start make it
-# refuse with the not-found and the could-not-be-started sentence whatever the computer holds. Each scenario is recorded red on today's
-# code with today's symptom: the registration stop that sends the person to IT about Copilot Managed Runtime, after the sign-in and both
-# questions. Its fix ticket moves it to green. mac-scenarios.mjs has the Mac twins, under the same names, and gcm-none, the Mac's own.
-$RegisterStopToday = "^Setup stopped: Microsoft didn't register the app\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\."
-function Add-GcmScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases 'red' $RegisterStopToday }
+# refuse with the not-found and the could-not-be-started sentence whatever the computer holds. Each was recorded red on #370's code with
+# the symptom then: the registration stop that sent the person to IT about Copilot Managed Runtime, after the sign-in and both questions.
+# Since #372 the registration stop names Git Credential Manager and whose move it is (setup-check.mjs gcm-said), "Microsoft said:" quotes
+# the tool's sentence, and nothing after registration runs. The check before the sign-in (#374) moves gcm-not-set-up and gcm-wont-run
+# on. mac-scenarios.mjs has the Mac twins, under the same names, and gcm-none, the Mac's own. The sentences are written out as the spec
+# has them, any run of spaces between words (a window may wrap them): the harness never imports the installers' Module.
+function Get-WordsPattern([string]$Text) { return ([regex]::Escape($Text)) -replace '\\ ', '\s+' }
+$GcmNeeds = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and"
+$GcmStopMissing = Get-WordsPattern "$GcmNeeds the Git on this computer doesn't use it. Install Git for Windows from git-scm.com and keep its default choices, which include Git Credential Manager, or ask your IT admin to."
+$GcmStopWontStart = Get-WordsPattern "$GcmNeeds Windows wouldn't start the one on this computer. Ask your IT admin whether security software blocks it."
+$NothingAfterRegister = @('app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
+# One phase that stops at registration with a Git Credential Manager stop: the stop, what Microsoft said, no Copilot Managed Runtime.
+function New-GcmStopPhase([string]$Stop, [hashtable]$More, [string[]]$Said = @()) {
+  $phase = @{ Entry = 'package'; ExpectStop = $Stop; LastSaw = @($Said); LastNotSaw = @('Copilot Managed Runtime'); NoMsCalls = $NothingAfterRegister }
+  foreach ($k in $More.Keys) { $phase[$k] = $More[$k] }
+  return $phase
+}
+function Add-GcmScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
 
 $Gcm = @{}
-Add-GcmScenario $Gcm 'gcm-not-set-up' 'Git Credential Manager on PATH but Git isn''t set to use it (Gcm not-set-up): today the tool refuses registration as not configured, under the Copilot Managed Runtime stop.' @(
-  @{ Entry = 'package'; Gcm = 'not-set-up'; Check = 'fresh' })
-Add-GcmScenario $Gcm 'gcm-wont-run' 'A Git Credential Manager on PATH that Windows won''t start, ahead of Git''s own (Gcm wont-run): today the tool refuses registration as could not be started, under the Copilot Managed Runtime stop.' @(
-  @{ Entry = 'package'; Gcm = 'wont-run'; Check = 'fresh' })
-Add-GcmScenario $Gcm 'gcm-said-missing' 'The default computer, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): today the stop names Copilot Managed Runtime, not Git Credential Manager.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-gcm-missing' }; Check = 'fresh' })
-Add-GcmScenario $Gcm 'gcm-said-start' 'The default computer, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): today the stop names Copilot Managed Runtime, not Git Credential Manager.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-gcm-start' }; Check = 'fresh' })
+Add-GcmScenario $Gcm 'gcm-not-set-up' 'Git Credential Manager on PATH but Git isn''t set to use it (Gcm not-set-up): the tool refuses registration as not configured, and the stop says to install Git for Windows with its default choices or ask IT.' @(
+  (New-GcmStopPhase $GcmStopMissing @{ Gcm = 'not-set-up' }))
+Add-GcmScenario $Gcm 'gcm-wont-run' 'A Git Credential Manager on PATH that Windows won''t start, ahead of Git''s own (Gcm wont-run): the tool refuses registration as could not be started, and the stop sends the person to IT.' @(
+  (New-GcmStopPhase $GcmStopWontStart @{ Gcm = 'wont-run' }))
+Add-GcmScenario $Gcm 'gcm-said-missing' 'The default computer, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.' @(
+  (New-GcmStopPhase $GcmStopMissing @{ Env = @{ FAKE_MS_FAIL = 'init-gcm-missing' } } @(Get-WordsPattern 'Microsoft said: Git Credential Manager is required for the native app flow but was not found.')))
+Add-GcmScenario $Gcm 'gcm-said-start' 'The default computer, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.' @(
+  (New-GcmStopPhase $GcmStopWontStart @{ Env = @{ FAKE_MS_FAIL = 'init-gcm-start' } } @(Get-WordsPattern 'Microsoft said: Git Credential Manager was found but could not be started.')))
 foreach ($k in $Gcm.Keys) { $Scenarios[$k] = $Gcm[$k] }
 
 # ---- A network that checks secure connections (#339) ----
 # The stand-in npm fails every install with npm 11's certificate failure (FAKE_NPM_FAIL=cert) until Node.js trusts the computer's
 # certificates (the trust option in NODE_OPTIONS), or even then (cert-always). Setup tries once more with that option, keeps it
 # for the rest of the run, and changes nothing outside the run. Each runs with npm's logs in the sandbox (NpmLogs) and npm's
-# normal cache. The words as the spec says them, any run of spaces between words (a window may wrap them).
-function Get-WordsPattern([string]$Text) { return ([regex]::Escape($Text)) -replace '\\ ', '\s+' }
+# normal cache. The words as the spec says them, any run of spaces between words (Get-WordsPattern, above).
 $CertRetryLine = Get-WordsPattern "The network showed a certificate that Node.js doesn't trust. Company networks that check secure connections do this. Setup tries once more, and for the rest of this run it trusts the certificates this computer already trusts, as your browser does."
 $CertNpmWords = Get-WordsPattern "Node.js doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it."
 $CertNpmSaid = [regex]::Escape('npm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)')
