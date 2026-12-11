@@ -141,9 +141,9 @@
 //     log). Exit 0.
 //   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>]
 //     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
-//     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs a blank line apart (a shell makes its own
-//     line breaks of that), the last "npm said: <line>" (npm's own code and one cleaned line, left out when there is none). The stop
-//     choice (stopChoice) first: a certificate stop; the proxy sentence when a proxy refused or the run used one and couldn't
+//     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs as the route joins them (npmStopText: the
+//     dialog's CRLF CRLF for ps, a blank line for mac, one line break for node), the last "npm said: <line>"
+//     (npm's own code and one cleaned line, left out when there is none). The stop choice (stopChoice) first: a certificate stop; the proxy sentence when a proxy refused or the run used one and couldn't
 //     connect; the script sentence when it couldn't connect and the computer finds its proxy through a script; else the cause's own
 //     words (NPM_CAUSES: held back, sign-in refused, refused, files held, app control, disk, source error, integrity, unknown), and
 //     today's words when no text was kept or npm named no code. The package source's host comes from `npm config get registry` (one
@@ -681,7 +681,7 @@ export const actionsAgainFailed = (id) => `Setup couldn't connect ${id} again, s
 // The setup tool's own lines after a failure that are never what it said: the IDs to quote to Microsoft's support.
 const SESSION_LINE = /^(Session ID|Operation ID):/i;
 const RED = new Set([31, 91]);
-const ERROR_LINE_MAX = 300;
+export const ERROR_LINE_MAX = 300;
 
 // Terminal sequences, built from the escape character (no control characters in a regex literal: the lint's no-control-regex).
 const ESC = String.fromCharCode(27);
@@ -2400,6 +2400,7 @@ export const NPM_PHRASES = Object.freeze({
   "held-back": "didn't have a part this version needs",
   "sign-in": "refused this computer's sign-in",
   refused: "refused a part this version needs",
+  "public-refused": "refused this computer's request",
   files: "holding a file npm needs to change",
   blocked: "stopped a program the build needs from starting",
   disk: "disk is full",
@@ -2457,7 +2458,7 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
   const sourceName = company ? `Your organization's package source (${source})` : `npm's package source (${source})`;
   const unknown = [`${lead} ${NPM_PHRASES.unknown} on its own.`, `Show your IT admin ${detail}.`];
   const feedHeldBack = [
-    `${lead} ${feed("didn't have a part this version needs. Such sources often hold new versions back for about a week.")}`,
+    `${lead} ${feed(`${NPM_PHRASES["held-back"]}. Such sources often hold new versions back for about a week.`)}`,
     `${newestWords(route === "mac" ? "mac" : "windows", entry)}, or show your IT admin ${detail}.`,
   ];
   const words = (() => {
@@ -2470,21 +2471,21 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
       case "sign-in":
       case "refused":
         if (!company) {
-          return [`${lead} npm's package source (${source}) refused this computer's request.`, `A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach ${source}.`];
+          return [`${lead} npm's package source (${source}) ${NPM_PHRASES["public-refused"]}.`, `A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach ${source}.`];
         }
         return said.cause === "sign-in"
           ? [
-              `${lead} ${feed("refused this computer's sign-in, so waiting won't help.")}`,
+              `${lead} ${feed(`${NPM_PHRASES["sign-in"]}, so waiting won't help.`)}`,
               `This is for your IT admin: ask them to refresh your npm sign-in for ${source}. They can read ${detail}.`,
             ]
           : [
-              `${lead} ${feed("refused a part this version needs. Its rules may hold new versions back, or may not accept this computer's sign-in.")}`,
+              `${lead} ${feed(`${NPM_PHRASES.refused}. Its rules may hold new versions back, or may not accept this computer's sign-in.`)}`,
               "This is for your IT admin: show them the line below.",
             ];
       case "network":
         return company
           ? [
-              `${lead} This computer couldn't reach your organization's package source (${source}).`,
+              `${lead} This computer ${NPM_PHRASES.network} (${source}).`,
               `Check your internet connection or VPN, or ask your IT admin whether a proxy is in the way. ${detail[0].toUpperCase()}${detail.slice(1)} say what went wrong.`,
             ]
           : [publicWords(lead, window)];
@@ -3084,9 +3085,9 @@ function main([command, ...args]) {
     const [route, kind, setupFolder, spec = "", folder = "", entry = ""] = args;
     const kept = path.join(setupFolder, NPM_ERRORS);
     const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
-    // The paragraphs a blank line apart, whatever the route: the PowerShell and Mac shells use this (the Node.js route calls npmStop in process).
+    // The route's own join (npmStopText), so the shells print what the gate holds: the dialog's CRLF CRLF, the Terminal's blank line.
     const paragraphs = npmStop(route, kind, { spec, folder: folder || setupFolder, errors, entry, ask: askNpm, env: process.env });
-    process.stdout.write(`${paragraphs.join("\n\n")}\n`);
+    process.stdout.write(`${npmStopText(route, paragraphs)}\n`);
     return 0;
   }
   if (command === "app-skip") {

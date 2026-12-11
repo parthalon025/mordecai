@@ -1467,7 +1467,7 @@ const APP_PARTS = "the parts the app is built from";
 const NPM_NOT_THIS = ["Check your internet connection", "ask your IT admin whether a proxy", "[Ff]orc(e|ing)\\b", "[Rr]un setup again"];
 const NPM_NO_WEEK = ["[Ww]eek"];
 // The whole stop dialog: each paragraph of the Module's stop, a blank line apart, then the dialog's own closing paragraph.
-const npmAppStop = (...paragraphs) => ({ stopDialog: [`^Setup stopped\\.\\n\\n${paragraphs.map(escapeWords).join("\\n\\n")}\\n\\nThe Terminal window shows the details\\.`] });
+const npmStopDialog = (...paragraphs) => ({ stopDialog: [`^Setup stopped\\.\\n\\n${paragraphs.map(escapeWords).join("\\n\\n")}\\n\\nThe Terminal window shows the details\\.`] });
 const NPM_STOPPED_AT_APP = { npmLogs: "sandbox", npmInstalls: ["plain", "plain", "plain"], setupLacks: ["npm-error.txt"], noMsCalls: NOTHING_AFTER_UPLOAD };
 
 export const NPM_SCENARIOS = {
@@ -1477,7 +1477,7 @@ export const NPM_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install:E404", npm_config_registry: COMPANY_FEED }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't download ${APP_PARTS}\\.`,
-        ...npmAppStop(
+        ...npmStopDialog(
           `Couldn't download ${APP_PARTS}. Your organization's package source (packages.contoso.invalid) didn't have a part this version needs. Such sources often hold new versions back for about a week.`,
           'Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.',
           "npm said: E404",
@@ -1492,7 +1492,7 @@ export const NPM_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install" }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't download ${APP_PARTS}\\.`,
-        ...npmAppStop(
+        ...npmStopDialog(
           `Couldn't download ${APP_PARTS}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`,
           "npm said: read ECONNRESET (ECONNRESET)",
         ),
@@ -1507,7 +1507,7 @@ export const NPM_SCENARIOS = {
       {
         entry: "package", env: { FAKE_NPM_FAIL: "tool:E401", npm_config_registry: COMPANY_FEED }, npmLogs: "sandbox", npmInstalls: ["plain", "plain"], setupLacks: ["npm-error.txt"], noMsCalls: EVERY_MS_VERB,
         expectStop: "Couldn't download Microsoft's setup tool",
-        ...npmAppStop(
+        ...npmStopDialog(
           "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Your organization's package source (packages.contoso.invalid) refused this computer's sign-in, so waiting won't help.",
           'This is for your IT admin: ask them to refresh your npm sign-in for packages.contoso.invalid. They can read the lines starting with "npm error" in the Terminal window.',
           "npm said: Unable to authenticate, your authentication token seems to be invalid. (E401)",
@@ -1522,7 +1522,7 @@ export const NPM_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install:EACCES_CACHE" }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't install ${APP_PARTS}:`,
-        ...npmAppStop(
+        ...npmStopDialog(
           `Couldn't install ${APP_PARTS}: npm's cache folder on this Mac belongs to another account, so npm can't change it.`,
           'This is for your IT admin: show them the lines starting with "npm error" in the Terminal window; npm names the folder and the command that fixes it.',
           "npm said: EACCES: permission denied, open '<user folder>' (EACCES)",
@@ -2139,7 +2139,7 @@ export const CI_GROUPS = [
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
   { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: ["share-link"] } },
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
-  { step: "The npm scenarios (#333)", scenarios: ciCodes(Object.keys(NPM_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$NpmStops", macOnly: [], windowsOnly: ["npm-app-control"] } },
+  { step: "The npm scenarios (#333)", scenarios: ciCodes(Object.keys(NPM_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$NpmStops", macOnly: [], windowsOnly: ["npm-app-control"] } },
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
   { step: "The entry words scenarios (#314)", scenarios: ciCodes(Object.keys(ENTRY_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
