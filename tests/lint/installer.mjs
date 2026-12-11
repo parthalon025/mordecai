@@ -51,12 +51,12 @@
 // setup tool prints on its error stream (one of them the refusal the contract snapshot recorded from the real tool), and so
 // are the command's exit codes.
 // Ninth rule: the installers' contract with Microsoft's setup tool. Each installer calls the tool only through its helper
-// (Invoke-Ms, ms(...) and ms.read(...), ms_call and ms_read), every argument written out at the call: a literal word, or a
-// value in one piece (a variable in double quotes in PowerShell and bash, a string variable or a template in JavaScript),
-// never a splat, spread, array or unquoted expansion. The literal words before the first flag or value are the call's command
-// path. scripts/install/cli/contract.json, made from the pinned tool by scripts/ms-contract.mjs (which takes the paths from
-// msCallsIn below) and remade by CI's contract job on every change, must record exactly those paths, none missing from the
-// tool, at the installers' pinned version; and the harness's fake ms, the only code that decides whether a call fits it,
+// (Invoke-Ms, ms(...) and ms.read(...), and on the Mac ms_with_retry and ms_read, around ms_call, which no other line calls),
+// every argument written out at the call: a literal word, or a value in one piece (a variable in double quotes in PowerShell and
+// bash, a string variable or a template in JavaScript), never a splat, spread, array or unquoted expansion. The literal words
+// before the first flag or value are the call's command path. scripts/install/cli/contract.json, made from the pinned tool by
+// scripts/ms-contract.mjs (which takes the paths from msCallsIn below) and remade by CI's contract job on every change, must
+// record exactly those paths, none missing from the tool, at the installers' pinned version; and the harness's fake ms, the only code that decides whether a call fits it,
 // must accept every installer call (its variables as sample values) and refuse a stray flag, a missing value, an unknown
 // command and an unknown type. A dropped command or a renamed flag in Microsoft's tool then turns CI red, not a real install.
 // Tenth rule: the frozen file names (FROZEN_FILES). An installed copy, a getter or an uninstaller calls each by name, so each
@@ -114,6 +114,8 @@
 // that went in; the two shells list the same went-in codes; and each winget-step sentence (WINGET_STEP_SENTENCES) is the same on
 // both routes, compared as printed words (cmd's echo lines joined with one space, carets removed; PowerShell's `r`n as one space)
 // with the re-run phrase and the shown values each one placeholder. Proven on fixtures every run, today's Install-Program among them.
+// The Node.js fallback's sentences (NODE_FALLBACK_SENTENCES, #326) are held the same way: once each in every fallback shell
+// (FALLBACK_SHELLS: install-windows.cmd until #327 adds the PowerShell route), and the same words in each once there are two.
 // Twenty-first rule: the setup's check of the connector code (spec #317). A data policy can make Microsoft's setup tool leave single actions out
 // of the generated code, and it exits 0. setup-check.mjs `actions`, `actions-connectors`, `actions-again` and `actions-again-failed` read the list of
 // the actions Mordecai calls (src/lib/connector-actions.json; tests/lint/check.mjs holds that list to the source) and build every sentence a
@@ -175,7 +177,7 @@ import {
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
-import { harnessFiles, networkFailures } from "./installer-network.mjs";
+import { FALLBACK_SHELLS, harnessFiles, networkFailures } from "./installer-network.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RUNS = /\b(iex|invoke-expression)\b/i;
@@ -221,7 +223,7 @@ export const MS_INSTALLERS = [
     rel: "scripts/install/install-windows.mjs",
     lang: "js",
     call: /(?<![\w$.])ms(?:\.read)?\(/g,
-    bodies: [/^function msCall\(/],
+    bodies: [/^function msCall\(/, /^function msRun\(/],
     tool: /\bmsPath\b|\bmsCall\(/,
     toolDefined: /^const msPath = |^const ms = \(\.\.\.args\) => msCall\(false, args\);$|^ms\.read = \(\.\.\.args\) => msCall\(true, args\);$/,
     direct: /\b(spawnSync|spawn|execSync|exec|execFileSync|execFile|run)\(\s*["'`]ms(\.cmd)?\b/,
@@ -229,9 +231,10 @@ export const MS_INSTALLERS = [
   {
     rel: "scripts/install/install-mac.sh",
     lang: "sh",
-    call: /(?<![\w-])ms_(?:call|read)(?=\s|$)/g,
-    bodies: [/^ms_call\(\) \{$/, /^ms_read\(\) \{$/],
-    tool: /\$\{?MS\}?(?!\w)/,
+    // Every call goes through ms_with_retry (which tries a certificate failure once more) or ms_read; ms_call outside them bypasses it.
+    call: /(?<![\w-])ms_(?:with_retry|read)(?=\s|$)/g,
+    bodies: [/^ms_call\(\) \{$/, /^ms_with_retry\(\) \{$/, /^ms_read\(\) \{$/],
+    tool: /\$\{?MS\}?(?!\w)|(?<![\w-])ms_call(?=\s|$)/,
     toolDefined: /^MS="/,
     direct: /(^|[;&|({]|\$\(|\b(then|do|else|if)\s|!\s)\s*ms(\s|$)/,
   },
@@ -448,6 +451,9 @@ export const FROZEN_ENV = {
     "scripts/install/install-windows.ps1",
   ],
   MORDECAI_CLI_PACKAGE: ["scripts/install/install-mac.sh", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
+  // The Node.js download's levers (#326, docs/adr/0021): another downloads list, and a local folder standing in for nodejs.org.
+  MORDECAI_DOWNLOADS: ["scripts/install/install-windows.cmd"],
+  MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-windows.cmd"],
   MORDECAI_DIR: [
     "Get-Mordecai.cmd",
     "Uninstall-Mordecai.cmd",
@@ -604,8 +610,29 @@ export function routeChecksDiffer(texts) {
 // The two Windows shells that ask winget for Git and Node.js before Node.js exists (docs/adr/0016).
 export const WINGET_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
 // The start of each message the winget step can show, the same sentences on both routes. Later steps add theirs here: the 32-bit
-// stop before the Git step (#325).
-export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Windows couldn't install Node.js", "Mordecai can't be set up on this computer"];
+// stop before the Git step (#325). Node.js's winget failure is a cause line of the Node.js fallback now (NODE_FALLBACK_SENTENCES).
+export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Mordecai can't be set up on this computer"];
+// The Node.js fallback's messages (#326): the question's added sentence, the cause lines, the question, the step lines, the ready line
+// and the six stops. Each is in every fallback shell (FALLBACK_SHELLS) exactly once, and the same words in each once there are two.
+export const NODE_FALLBACK_SENTENCES = [
+  "If Windows asks for an administrator's name and password",
+  "Using Node.js",
+  "Setup is using the downloads list named by MORDECAI_DOWNLOADS",
+  "This computer has Node.js",
+  "Windows couldn't install Node.js",
+  "Windows can't install Node.js here",
+  "Setup can download Node.js",
+  "Downloading Node.js",
+  "Checking the download against the checksum",
+  "Unpacking Node.js into the setup folder",
+  "is ready in the setup folder",
+  "Couldn't download Node.js from nodejs.org",
+  "The Node.js download didn't match the checksum",
+  "Setup couldn't check the Node.js download",
+  "Couldn't unpack Node.js into the setup folder",
+  "This version of Windows has no built-in curl and tar",
+  "Node.js was downloaded, but Windows wouldn't run it",
+];
 // The re-run phrase a sentence ends with ("double-click Install-Mordecai again", "double-click Get-Mordecai (or ...) again"; the
 // ban pattern #311's table is held to), and a shell's phrase variable or function: one placeholder before sentences are compared.
 const RERUN_PHRASE = /double-click(ing)?\b[^.\n]{0,80}\bagain/gi;
@@ -613,19 +640,22 @@ const RERUN_VARIABLE = /%[A-Za-z_]*(AGAIN|RERUN|PHRASE)[A-Za-z_]*%|\$\((Get-[A-Z
 // A value a sentence shows (winget's code): a cmd variable or a PowerShell variable or subexpression.
 const SHELL_VALUE = /%~?[A-Za-z_]\w*%|%~?\d|\$\([^()]*\)|\$(script:|env:)?[A-Za-z_]\w*/g;
 const sentenceShape = (text) =>
-  text.replace(RERUN_VARIABLE, "{again}").replace(RERUN_PHRASE, "{again}").replace(SHELL_VALUE, "{value}").replace(/\s+/g, " ").trim();
+  text.replace(/^==== /, "").replace(RERUN_VARIABLE, "{again}").replace(RERUN_PHRASE, "{again}").replace(SHELL_VALUE, "{value}").replace(/\s+/g, " ").trim();
 
 /** Each message install-windows.cmd prints, as printed words: a run of consecutive echo lines joined with one space, cmd's
- * escape carets removed and the "Setup stopped: " it prints before every stop left out. */
+ * escape carets removed and the "Setup stopped: " it prints before every stop left out. An echo after an if on one line
+ * (if defined X echo ...) is a message of its own. */
 export function cmdMessages(text) {
   const messages = [];
   let current = null;
   for (const line of text.split(/\r?\n/)) {
     const m = /^\s*echo (.*)$/i.exec(line);
     if (m) current = current === null ? m[1] : `${current} ${m[1]}`;
-    else if (current !== null) {
-      messages.push(current);
+    else {
+      if (current !== null) messages.push(current);
       current = null;
+      const one = /^\s*if\b[^()]*?\becho (.*)$/i.exec(line);
+      if (one) messages.push(one[1]);
     }
   }
   if (current !== null) messages.push(current);
@@ -654,6 +684,26 @@ export function wingetSentenceProblems(texts, anchors = WINGET_STEP_SENTENCES) {
     }
     if (each.cmd !== undefined && each.ps !== undefined && sentenceShape(each.cmd) !== sentenceShape(each.ps)) {
       problems.push(`The message with "${anchor}" differs between the Windows routes, as printed words: ${JSON.stringify(sentenceShape(each.cmd))} (install-windows.cmd) against ${JSON.stringify(sentenceShape(each.ps))} (install-windows.ps1). A Manager on either route reads the same sentence.`);
+    }
+  }
+  return problems;
+}
+
+/** The Node.js fallback's messages (NODE_FALLBACK_SENTENCES) in each fallback shell (`texts`: shell -> text, for the shells in
+ * `shells`): each exactly once, and the same printed words in every shell, the re-run phrase and the shown values each one placeholder. */
+export function fallbackSentenceProblems(texts, shells = Object.keys(FALLBACK_SHELLS), anchors = NODE_FALLBACK_SENTENCES) {
+  const problems = [];
+  const read = { cmd: cmdMessages, ps: psMessages };
+  for (const anchor of anchors) {
+    const each = {};
+    for (const shell of shells) {
+      const hits = read[shell](texts[shell] ?? "").filter((m) => m.includes(anchor));
+      if (hits.length !== 1) problems.push(`${WINGET_SHELLS[shell]}: has ${hits.length} messages with "${anchor}"; the Node.js fallback says it exactly once.`);
+      else each[shell] = sentenceShape(hits[0]);
+    }
+    const shapes = [...new Set(Object.values(each))];
+    if (Object.keys(each).length > 1 && shapes.length > 1) {
+      problems.push(`The message with "${anchor}" differs between the Windows routes, as printed words: ${Object.entries(each).map(([shell, shape]) => `${JSON.stringify(shape)} (${WINGET_SHELLS[shell]})`).join(" against ")}. A Manager on either route reads the same sentence.`);
     }
   }
   return problems;
@@ -703,7 +753,7 @@ export function wingetCodeProblems(text) {
 }
 
 // The 32-bit stop (#325): Node.js comes only for 64-bit Windows, so on 32-bit Windows setup stops before any winget request.
-export const STOP_32BIT = WINGET_STEP_SENTENCES[2];
+export const STOP_32BIT = WINGET_STEP_SENTENCES.find((s) => s.startsWith("Mordecai can't be set up"));
 const GIT_STEP = { cmd: /^\s*echo ==== Checking for Git\s*$/i, ps: /^\s*Write-Step 'Checking for Git'/ };
 const SHELL_COMMENT = { cmd: /^\s*(rem\b|::)/i, ps: /^\s*#/ };
 
@@ -2458,6 +2508,37 @@ function lint() {
     if (!lines.some((line) => AUTH_STATUS.test(line) && line.includes("--json") && !isCommentLine(rel, line))) failures.push(`${rel}: never asks "ms auth status --json".`);
   }
 
+  // ---- The Mac Git step keeps what Git and Apple said (spec #361, ticket #363) ----
+  // A Git that won't run, and Apple's request to install the command line tools, say why in their own words (Xcode's licence not
+  // accepted; the tools already installed): the stop quotes the first line, so neither the Git check (git --version) nor the request
+  // (xcode-select --install) may send its output to /dev/null. A call whose output is piped on to a reader (the version floor's) is
+  // not the check. Red on a fixture of each, a comment and a piped call passing; then the Mac installer.
+  const MAC_TOOLS_CALL = /\bgit\s+--version\b|\bxcode-select\s+--install\b/;
+  const macToolsHit = (rel, line) => !isCommentLine(rel, line) && MAC_TOOLS_CALL.test(line) && /\/dev\/null/.test(line) && !/(git --version|xcode-select --install)[^|]*\|/.test(line);
+  const MAC_TOOLS_TESTS = [
+    ["x.sh", 'if ! git --version >/dev/null 2>&1; then', true],
+    ["x.sh", "  xcode-select --install >/dev/null 2>&1", true],
+    ["x.sh", 'if ! GIT_SAID="$(git --version 2>/dev/null)"; then', true],
+    ["x.sh", 'if ! GIT_SAID="$(git --version 2>&1)"; then', false],
+    ["x.sh", 'if ! APPLE_SAID="$(xcode-select --install 2>&1)"; then', false],
+    ["x.sh", "# never sent to /dev/null: git --version and xcode-select --install say why", false],
+    ["x.sh", 'NODE_MAJOR="$(node --version 2>/dev/null)"', false],
+    ["x.sh", 'TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)"', false],
+  ];
+  for (const [rel, line, want] of MAC_TOOLS_TESTS) {
+    if (macToolsHit(rel, line) !== want) failures.push(`self-test: expected ${want ? "a hit" : "no hit"} for: ${line}`);
+  }
+  {
+    const rel = "scripts/install/install-mac.sh";
+    const lines = fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/);
+    lines.forEach((line, i) => {
+      if (macToolsHit(rel, line)) failures.push(`${rel}:${i + 1}: sends the output of the Git check or of Apple's install request to /dev/null. Keep it ($(...) with 2>&1): the stop quotes the tool's first line.`);
+    });
+    for (const call of ["git --version", "xcode-select --install"]) {
+      if (!lines.some((line) => !isCommentLine(rel, line) && line.includes(call))) failures.push(`${rel}: never runs ${call}.`);
+    }
+  }
+
   // ---- Sixth rule: Copilot Studio is optional, and the three installers decide it the same way ----
 
   const REQUIRED_CONNECTORS = ["onedriveforbusiness", "excelonlinebusiness", "microsoftforms", "office365", "sharepointonline", "office365users"];
@@ -2648,7 +2729,7 @@ function lint() {
   const [PS, JS, SH] = MS_INSTALLERS;
   const PS_HELPER = "$Ms = Join-Path $Tools 'node_modules\\.bin\\ms.cmd'\nfunction Invoke-Ms {\n  & cmd.exe /d /c $Ms\n}\n";
   const JS_HELPER = 'const msPath = path.join(tools, "ms.cmd");\nfunction msCall(read, args) {\n  return spawnSync(quote(msPath), args);\n}\nconst ms = (...args) => msCall(false, args);\nms.read = (...args) => msCall(true, args);\nconst name = ask("Name");\n';
-  const SH_HELPER = 'MS="$TOOLS/node_modules/.bin/ms"\nms_call() {\n  "$MS" "$@"\n}\nms_read() {\n  ms_call "$@" | sed x\n}\n';
+  const SH_HELPER = 'MS="$TOOLS/node_modules/.bin/ms"\nms_call() {\n  "$MS" "$@"\n}\nms_with_retry() {\n  ms_call "$@" || ms_call "$@"\n}\nms_read() {\n  ms_call "$@" | sed x\n}\n';
   const EXTRACT_TESTS = [
     [PS, `${PS_HELPER}Invoke-Ms --version\n$a = Invoke-Ms -Read auth status --json\nInvoke-Ms app init --display-name "$name" --repo native\n# Invoke-Ms app deploy (a comment)\nif ($u) { Start-Process $u } else { Invoke-Ms app add data-source --connector "shared_$c" --as action }\nShow-Info "later: ms app share their@email"`, ["", "app add data-source", "app init", "auth status"], 0],
     [PS, `${PS_HELPER}Invoke-Ms --version\n& $Ms app deploy`, [""], 1], // the tool run without the helper
@@ -2662,12 +2743,13 @@ function lint() {
     [JS, `${JS_HELPER}ms("--version");\nms("app", "share", list.join(","));`, [""], 1], // an expression
     [JS, `${JS_HELPER}ms("--version");\nmsCall(false, ["app", "deploy"]);`, [""], 1], // the helper's inside, with a list
     [JS, `${JS_HELPER}ms("--version");\nspawnSync("ms", ["app", "deploy"]);`, [""], 1],
-    [SH, `${SH_HELPER}ms_call --version || stop "x"\nA="$(ms_read auth status --json)" || B=yes\nms_call app init --display-name "$NAME" --repo native || stop "y"\nif ! ms_call app add data-source --connector "shared_$c" --as action; then\n  info "later: ms app share their@email"\nfi`, ["", "app add data-source", "app init", "auth status"], 0],
-    [SH, `${SH_HELPER}ms_call --version\nms_call "$@"`, [""], 1], // every argument of the caller, unseen
-    [SH, `${SH_HELPER}ms_call --version\nms_call app share $EMAILS`, [""], 1], // unquoted
-    [SH, `${SH_HELPER}ms_call --version\nms_call app share "\${PEOPLE[@]}"`, [""], 1], // an array
-    [SH, `${SH_HELPER}ms_call --version\n"$MS" app deploy || stop "z"`, [""], 1],
-    [SH, `${SH_HELPER}ms_call --version\nms app deploy || stop "z"`, [""], 1],
+    [SH, `${SH_HELPER}ms_with_retry --version || stop "x"\nA="$(ms_read auth status --json)" || B=yes\nms_with_retry app init --display-name "$NAME" --repo native || stop "y"\nif ! ms_with_retry app add data-source --connector "shared_$c" --as action; then\n  info "later: ms app share their@email"\nfi`, ["", "app add data-source", "app init", "auth status"], 0],
+    [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry "$@"`, [""], 1], // every argument of the caller, unseen
+    [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry app share $EMAILS`, [""], 1], // unquoted
+    [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry app share "\${PEOPLE[@]}"`, [""], 1], // an array
+    [SH, `${SH_HELPER}ms_with_retry --version\n"$MS" app deploy || stop "z"`, [""], 1],
+    [SH, `${SH_HELPER}ms_with_retry --version\nms app deploy || stop "z"`, [""], 1],
+    [SH, `${SH_HELPER}ms_with_retry --version\nms_call app deploy || stop "z"`, [""], 1], // around the retrying helper: no retry after a certificate failure
   ];
   for (const [installer, text, wantPaths, wantProblems] of EXTRACT_TESTS) {
     const { calls, problems } = msCallsIn(installer, text);
@@ -2939,7 +3021,7 @@ function lint() {
     expectProblems("a Git stop sentence differing by one character between the shells", wingetSentenceProblems({ ...texts, cmd: cmd.replace("ask your IT admin to install it", "ask your IT admin to install it.") }), 1);
     expectProblems("a cmd sentence with an escape caret reads as printed", wingetSentenceProblems({ ...texts, cmd: cmd.replace("(an LTS version)", "^(an LTS version^)") }), 0);
     expectProblems("a re-run phrase from a phrase variable reads as the phrase", wingetSentenceProblems({ ...texts, ps: texts.ps.replace("then double-click Install-Mordecai again.\" }\r\n  if", "then $(Get-RerunPhrase).\" }\r\n  if") }), 0);
-    expectProblems("a sentence missing from a shell", wingetSentenceProblems({ ...texts, ps: texts.ps.replace(nodePs, "") }), 1);
+    expectProblems("a sentence missing from a shell", wingetSentenceProblems({ ...texts, ps: texts.ps.replace(gitPs, "") }), 1);
     expectProblems("the 32-bit stop differing by one word between the shells", wingetSentenceProblems({ ...texts, cmd: cmd.replace("or a Mac.", "or a Mac computer.") }), 1);
     expectProblems("the 32-bit stop with the floor written out as 24 in one shell, not built from it", wingetSentenceProblems({ ...texts, cmd: cmd.replace("Node.js %NODE_FLOOR%, which", "Node.js 24, which") }), 1);
     // The 32-bit check before the Git step: today's installers have none (the PowerShell route's red, #325).
@@ -2952,6 +3034,31 @@ function lint() {
     expectProblems("a shell with no Git step", chipCheckProblems({ ...texts, cmd: cmd.replace(`${gitStepCmd[0]}\r\n`, "") }), 1);
     const real = { cmd: readApp(WINGET_SHELLS.cmd), ps: readApp(WINGET_SHELLS.ps) };
     failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...wingetSentenceProblems(real), ...chipCheckProblems(real));
+
+    // The Node.js fallback's sentences (#326): once each in every fallback shell, and the same words in two. The PowerShell route
+    // gets the fallback in #327; until then the second shell's text is built here from the cmd fixture's own messages.
+    const fallbackCmd = [
+      "if defined NO_WINGET echo Windows can't install Node.js here: this computer has no winget.",
+      "echo Node.js %PIN_VERSION% is ready in the setup folder. Setup uses it for Mordecai only.",
+      ":node_wont_run",
+      "echo Setup stopped: Node.js was downloaded, but Windows wouldn't run it from your user folder. Installing Node.js for",
+      "echo everyone on this computer needs an administrator: ask your IT admin to install Node.js %NODE_FLOOR% or newer (an LTS",
+      "echo version), then double-click Install-Mordecai again.",
+      "goto finished",
+      "",
+    ].join("\r\n");
+    const fallbackAnchors = ["Windows can't install Node.js here", "is ready in the setup folder", "Node.js was downloaded, but Windows wouldn't run it"];
+    const asPs = (text) => cmdMessages(text).map((m) => `Write-Host "${m.replace(/"/g, '""')}"`).join("\r\n");
+    const both = ["cmd", "ps"];
+    const fallbackCase = (what, texts, shells, count) => expectProblems(what, fallbackSentenceProblems(texts, shells, fallbackAnchors), count);
+    fallbackCase("the fallback sentences, once each in one shell", { cmd: fallbackCmd }, ["cmd"], 0);
+    fallbackCase("the fallback sentences the same in a second shell", { cmd: fallbackCmd, ps: asPs(fallbackCmd) }, both, 0);
+    fallbackCase("a fallback sentence one word different in the second shell", { cmd: fallbackCmd, ps: asPs(fallbackCmd).replace("Setup uses it", "Setup runs it") }, both, 1);
+    fallbackCase("a fallback stop with the floor written out as 24 in the second shell, not built from it", { cmd: fallbackCmd, ps: asPs(fallbackCmd).replace("%NODE_FLOOR%", "24") }, both, 1);
+    fallbackCase("a fallback sentence missing from the second shell", { cmd: fallbackCmd, ps: asPs(fallbackCmd).replace(/^.*is ready in the setup folder.*$/m, "") }, both, 1);
+    fallbackCase("a fallback sentence twice in a shell", { cmd: `${fallbackCmd}echo Node.js is ready in the setup folder.\r\n\r\n` }, ["cmd"], 1);
+    fallbackCase("a fallback sentence missing from the only shell", { cmd: fallbackCmd.replace(/^if defined NO_WINGET.*\r\n/m, "") }, ["cmd"], 1);
+    failures.push(...fallbackSentenceProblems(Object.fromEntries(Object.entries(FALLBACK_SHELLS).map(([shell, rel]) => [shell, readApp(rel)]))));
   }
 
   // ---- Fifteenth rule: the released getters that ran where they were double-clicked land in Get-Mordecai.cmd's colons ----

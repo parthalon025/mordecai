@@ -95,10 +95,20 @@
 //     and when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
 //     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog; mac: the Terminal window's). Exit 0; 2 for
 //     other arguments.
-//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl>
+//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl> [sign-in]
 //     0  setup's one retry applies to the program: NAME=value lines (the environment to set for the rest of the run), then the
-//        lines the window shows. npm and the tool get NODE_OPTIONS with the trust option (TRUST_OPTION) added
+//        lines the window shows. npm and the tool get NODE_OPTIONS with the trust option (TRUST_OPTION) added. sign-in: the tool's
+//        call is auth login, and the sign-in line (SIGN_IN_AGAIN_LINE) follows the retry line
 //     1  it doesn't (the run already trusts the computer's certificates, or the program gets nothing): nothing is printed
+//   <the line error-line printed> | node scripts/install/setup-check.mjs tool-cause
+//     After a setup tool call failed (each route's tool helper, which tries a certificate cause once more through retry-env tool).
+//     0  the cause is printed (toolCause): certificate (one of the pinned tool's three certificate sentences) or unreachable
+//        ("Network request failed for ...")
+//     1  any other line: nothing is printed
+//   <the line error-line printed> | node scripts/install/setup-check.mjs tool-lead
+//     0  the lead a stop says after its first sentence in place of its advice is printed (toolLead): the certificate lead or the
+//        unreachable lead. The stop's "Microsoft said:" paragraph stays
+//     1  any other line: nothing is printed, and the stop keeps its own advice
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
@@ -1109,13 +1119,62 @@ export const NPM_CERTIFICATE_WORDS =
 /**
  * The environment setup's one retry sets for a program ("npm", "tool": Microsoft's setup tool; "git", "curl"), for the rest of the
  * run: { vars: { NAME: value }, says: [lines the window shows] }, or null when no retry applies. For npm and the tool, NODE_OPTIONS
- * with the trust option; null when the run already trusts the computer's certificates. Git and curl get nothing here.
+ * with the trust option; null when the run already trusts the computer's certificates. Git and curl get nothing here. `signIn`: the
+ * tool's call is `auth login`, so a browser opens again, and the window says so after the retry line (SIGN_IN_AGAIN_LINE).
  */
-export function retryEnv(program, env = process.env) {
+export function retryEnv(program, env = process.env, { signIn = false } = {}) {
   if (program !== "npm" && program !== "tool") return null;
   const now = env.NODE_OPTIONS ?? "";
   if (trustsComputerCertificates(now)) return null;
-  return { vars: { NODE_OPTIONS: withTrustOption(now) }, says: [RETRY_LINE] };
+  return { vars: { NODE_OPTIONS: withTrustOption(now) }, says: program === "tool" && signIn ? [RETRY_LINE, SIGN_IN_AGAIN_LINE] : [RETRY_LINE] };
+}
+
+// ---- Microsoft's setup tool on such a network (#339) ----
+
+/**
+ * Why a setup tool call failed, by the start of its line (errorLine's): the pinned tool (cmr-cli 1.1.0) never prints the error code,
+ * so its sentence is the only sign. "certificate": its three certificate sentences (a certificate Node.js doesn't trust, one the
+ * service presented that couldn't be validated, which an inspecting device's incomplete chain gives, and one that couldn't be
+ * validated); "unreachable": it couldn't reach the service at all.
+ */
+export const TOOL_CAUSES = Object.freeze({
+  certificate: Object.freeze([
+    "TLS certificate trust failed.",
+    "The service presented a TLS certificate that could not be validated.",
+    "A TLS certificate could not be validated.",
+  ]),
+  unreachable: Object.freeze(["Network request failed for "]),
+});
+
+/** The cause (TOOL_CAUSES) of the setup tool's line: "certificate", "unreachable", or "" for any other line. */
+export function toolCause(line) {
+  const text = String(line ?? "").trim();
+  for (const [cause, starts] of Object.entries(TOOL_CAUSES)) if (starts.some((start) => text.startsWith(start))) return cause;
+  return "";
+}
+
+/** The line the window shows after the retry line, before a repeated `auth login`: a second browser window comes. */
+export const SIGN_IN_AGAIN_LINE = "A browser opens again: sign in the same way.";
+
+/** A setup tool stop's advice when the tool's line is a certificate one, after the stop's first sentence. */
+export const TOOL_CERTIFICATE_LEAD =
+  "Microsoft's setup tool doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it.";
+
+/** A setup tool stop's advice when the tool couldn't reach the service: the Manager's connection first, then IT. */
+export const TOOL_UNREACHABLE_LEAD =
+  "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below.";
+
+/** The lead that replaces a stop's advice for the setup tool's line (a certificate or an unreachable one), or "" for any other. */
+export function toolLead(line) {
+  return { certificate: TOOL_CERTIFICATE_LEAD, unreachable: TOOL_UNREACHABLE_LEAD }[toolCause(line)] ?? "";
+}
+
+/**
+ * A stop after a failed setup tool call, without its "Microsoft said:" paragraph: its first sentence (what didn't happen), then the lead
+ * for the tool's line (toolLead) in place of its advice; with no lead, the advice as it always was ("" for a stop that has none).
+ */
+export function toolStop(first, advice, line) {
+  return [first, toolLead(line) || advice].filter(Boolean).join(" ");
 }
 
 /** The file in the setup folder that keeps the error text of an npm call's last run, for its stop (npm-log, tee-errors, npm-stop). */
@@ -1410,15 +1469,21 @@ function main([command, ...args]) {
     process.stdout.write(`${npmStop(route, kind, { spec, errors, ask: askNpm })}\n`);
     return 0;
   }
+  if (command === "tool-cause" || command === "tool-lead") {
+    const line = readStdin().trim();
+    const said = command === "tool-cause" ? toolCause(line) : toolLead(line);
+    if (said) console.log(said);
+    return said ? 0 : 1;
+  }
   if (command === "retry-env" && args[0]) {
-    const retry = retryEnv(args[0]);
+    const retry = retryEnv(args[0], process.env, { signIn: args[1] === "sign-in" });
     if (!retry) return 1;
     for (const [name, value] of Object.entries(retry.vars)) console.log(`${name}=${value}`);
     for (const line of retry.says) console.log(line);
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl>",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
