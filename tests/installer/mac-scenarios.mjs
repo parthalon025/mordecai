@@ -533,12 +533,10 @@ const GCM_DOWNLOADED = gcmNonePhase({
   ...GCM_FINISHED,
   check: "fresh",
 });
-// Recorded red on #375's code (#376), where every failure gave the Mac missing stop.
-const TODAY_MISSING_STOP = { expect: "red", expectSymptom: `^Setup stopped: ${words(`${GCM_NEEDS} this Mac doesn't have it.`)}` };
 // A download that fails after the question: the stop, only the mark left, nothing unpacked, no setup-tool call.
 const gcmFails = (variant, what, stop) => ({
   description: `${what} (gcmDownload ${variant}): after the question and Download, setup stops with that failure's own stop; nothing is unpacked, and nothing this run fetched stays in the setup folder but the mark.`,
-  ...TODAY_MISSING_STOP,
+  expect: "green",
   phases: [gcmNonePhase({
     gcmDownload: variant,
     saw: [GCM_ASK_MISSING, GCM_QUESTION],
@@ -553,7 +551,7 @@ const gcmFails = (variant, what, stop) => ({
 // A pin setup can't use: the stop before any question, nothing in the setup folder.
 const gcmBadPin = (variant, what) => ({
   description: `${what} (gcmDownload ${variant}): the reader reads the list MORDECAI_DOWNLOADS names (the announced line), finds no usable line and stops before any question with the couldn't-check stop; nothing is fetched or written in the setup folder.`,
-  ...TODAY_MISSING_STOP,
+  expect: "green",
   phases: [gcmNonePhase({
     gcmDownload: variant,
     sawInWindow: [GCM_ANNOUNCED],
@@ -645,6 +643,8 @@ export const GCM_SCENARIOS = {
 };
 // Recorded red first (#375, CI run on the red commit): gcm-none, gcm-none-tool-fails and gcm-own-* with the missing stop, gcm-declined and
 // the after-question fetch failures never showing the question, no-chip-line and short-hash never showing the announced line. Green since.
+// The seven gcm-fetch-* scenarios were recorded red again (#376, CI run on its red commit) when each began to expect its own stop: the
+// Mac missing stop was the symptom. Green since.
 Object.assign(SCENARIOS, GCM_SCENARIOS);
 
 // ---- A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped" ----
