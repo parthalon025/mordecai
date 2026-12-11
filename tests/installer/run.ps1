@@ -220,6 +220,11 @@ try {
       }
     }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
+    # NpmLogs = 'sandbox': npm's debug logs (and the stand-in npm's) in a folder of the run's own, where the installers find them.
+    if ($ph.NpmLogs -eq 'sandbox') {
+      $extra['npm_config_logs_dir'] = Join-Path $sandbox.Dir 'npm-logs'
+      New-Item -ItemType Directory -Force -Path $extra['npm_config_logs_dir'] | Out-Null
+    }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
     Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])"
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare) -BareKeep $(if ($ph.KeepGit) { @('git.exe') } else { @() })
@@ -233,6 +238,7 @@ try {
     Write-Host "== $label"
     Write-Host "   $file"
     Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
+    $globalBefore = Get-GlobalSettings $sandbox
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
     $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
@@ -269,6 +275,8 @@ try {
     Log $r.Transcript
     Log "`n### ms calls"
     $calls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+    Log "`n### npm calls"
+    $npmCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
     Log "`n### Git Credential Manager (the stand-in)"
     $gcmCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
     Log "`n### Git host (the stand-in)"
@@ -347,6 +355,10 @@ try {
       if (-not $branch) { $seen = @($seen) + @("the copy is on no branch, so it tracks no remote (not '$($ph.Upstream)')") }
       elseif ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch $branch tracks '$tracks', not '$($ph.Upstream)'") }
     }
+    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
+    $seen = @($seen) + @(Test-NpmTrust -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
+    # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
+    if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }
       $failures = switch ($ph.Check) {
