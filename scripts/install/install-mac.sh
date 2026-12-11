@@ -115,15 +115,26 @@ step() { printf '\n==== %s\n' "$1"; }
 # can't run it. The stops and pauses before Node.js is known to work (the Git stops, the Node.js question and its stops) use the copy
 # directly: tests/lint/installer-rerun.mjs runs it against the table for every entry. Nothing else in this file says how to run setup again.
 rerun_words() {
-  node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$APP_DIR" 2>/dev/null || rerun_copy
+  node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$(shown_folder)" 2>/dev/null || rerun_copy
 }
 # rerun-copy-begin
+# shown_folder: the Mordecai folder as a sentence shows it. No sentence of the Node.js or Git step may show the home folder (spec #361, so a
+# screenshot is safe), so a folder under it is written with a literal ~ (Finder's Go to Folder, Shift-Command-G, takes ~/Mordecai). The
+# tilde sits in a variable so bash can't expand it back to the home folder.
+shown_folder() {
+  local tilde='~'
+  case "$APP_DIR" in
+    "${HOME:-/nonexistent}") printf '%s' "$tilde" ;;
+    "${HOME:-/nonexistent}"/*) printf '%s' "$tilde${APP_DIR#"$HOME"}" ;;
+    *) printf '%s' "$APP_DIR" ;;
+  esac
+}
 rerun_copy() {
   local entry
   entry="$(printf '%s' "${MORDECAI_ENTRY:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   case "$entry" in
-    terminal-line) printf 'paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
-    update-icon) printf 'double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
+    terminal-line) printf 'paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("%s")' "$(shown_folder)" ;;
+    update-icon) printf 'double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("%s")' "$(shown_folder)" ;;
     *) printf 'double-click Install-Mordecai again' ;;
   esac
 }
@@ -742,9 +753,9 @@ if [ ! -d .git ]; then
   step "Preparing this folder"
   if ! git init -q -b main; then
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words. That stop already says to run setup again, so it
-    # takes no second re-run line (stop's second argument).
-    TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)" || TOO_OLD=""
+    # Anything else, a failure of that check included, keeps the plain words. That stop already ends with how to run setup again
+    # (the entry's phrase, from the Module), so it takes no second re-run line (stop's second argument).
+    TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor mac "${MORDECAI_ENTRY:-}" "$(shown_folder)" 2>/dev/null)" || TOO_OLD=""
     [ -z "$TOO_OLD" ] || stop "$TOO_OLD" fresh
     stop "Couldn't prepare this folder with Git."
   fi

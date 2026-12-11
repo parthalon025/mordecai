@@ -669,6 +669,12 @@ $Scenarios = @{
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Check = 'fresh' },
       @{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterUpdateStopWords) })
   }
+  'getter-first-stop-twice-node' = @{
+    Description = 'Get-Mordecai.cmd (local zip), a first install where PowerShell is blocked and the build fails, then Get-Mordecai.cmd again with the same fault: nothing was ever installed (no installed-version in the setup folder), so this is still a first install and the last message never names the Update Mordecai icon (the Manager has none yet).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterFirstStopWords); LastNotSaw = @('Update Mordecai') },
+      @{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterFirstStopWords); LastNotSaw = @('Update Mordecai') })
+  }
   'package-stop-keeps-words-node' = @{
     Description = 'The guard of the three above: Install-Mordecai.cmd where PowerShell is blocked, the same fault. It sets no entry, so the words stay today''s: double-click Install-Mordecai again, never Get-Mordecai.'
     Expect = 'green'
