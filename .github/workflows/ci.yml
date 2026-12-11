@@ -536,6 +536,41 @@ jobs:
           run_one proxy-npm-script 0
           run_one proxy-npm-none 0
           run_one proxy-npm-canary 0
+          run_one proxy-login 0
+          run_one proxy-tool-env 0
+          run_one proxy-tool-env-credential 0
+          run_one proxy-init-fails 0
+          exit $status
+
+      # The Mac's pasted Terminal lines when their download fails (spec #305, ticket #315): the documented lines of INSTALL.md run in an
+      # interactive bash and zsh, the curl stand-in answering the address as an unreachable host, a company filter's block page or a download
+      # that dropped part-way. Each stop shows in Mordecai's words with a failing status and no Mordecai folder; the working path is guarded.
+      - name: The Mac line scenarios (#315)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one line-blocked-bash 0
+          run_one line-blocked-zsh 0
+          run_one line-block-page-bash 0
+          run_one line-block-page-zsh 0
+          run_one line-partial-bash 0
+          run_one line-works-bash 0
+          run_one line-works-zsh 0
+          run_one line-uninstall-blocked 0
+          run_one line-gestalt-works 0
           exit $status
 
       # Setup's upload on a network that needs a proxy (spec #377, #382): the copy's remote is on a .invalid host, so the push goes only

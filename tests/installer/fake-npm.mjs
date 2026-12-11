@@ -50,11 +50,16 @@ const envOf = (env, name) => {
 };
 // Each spelling a Mac keeps apart (a retry there sets both, #379); on Windows each reads the one variable of that name. Kept as two
 // objects with the same keys, never as HTTPS_PROXY beside https_proxy: PowerShell's ConvertFrom-Json refuses keys that differ only in case.
-const exactOf = (env, spell) => ({ https: String(env[spell("HTTPS_PROXY")] ?? ""), http: String(env[spell("HTTP_PROXY")] ?? ""), noProxy: String(env[spell("NO_PROXY")] ?? "") });
-/** The proxy variables of a call, as FAKE_NPM_LOG and FAKE_MS_LOG record them (`exact`: each letter case as it is, in `upper` and `lower`). */
+const exactOf = (env, spell) => ({ https: withoutCredentials(env[spell("HTTPS_PROXY")]), http: withoutCredentials(env[spell("HTTP_PROXY")]), noProxy: String(env[spell("NO_PROXY")] ?? "") });
+/** A proxy address with any user name and password written <credentials> (#381): no harness log ever holds one. */
+export const withoutCredentials = (value) => String(value ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@");
+/**
+ * The proxy variables of a call, as FAKE_NPM_LOG and FAKE_MS_LOG record them (`exact`: each letter case as it is, in `upper` and
+ * `lower`; a user name and password in an address written <credentials>).
+ */
 export const proxyOf = (env) => ({
-  https: envOf(env, "HTTPS_PROXY"),
-  http: envOf(env, "HTTP_PROXY"),
+  https: withoutCredentials(envOf(env, "HTTPS_PROXY")),
+  http: withoutCredentials(envOf(env, "HTTP_PROXY")),
   noProxy: envOf(env, "NO_PROXY"),
   useEnvProxy: envOf(env, "NODE_USE_ENV_PROXY"),
   exact: { upper: exactOf(env, (n) => n), lower: exactOf(env, (n) => n.toLowerCase()) },

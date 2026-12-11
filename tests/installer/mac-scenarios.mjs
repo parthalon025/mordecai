@@ -6,10 +6,23 @@
 //               update-icon   the Update Mordecai.command the installer left in the setup folder; the curl stand-in serves the getter
 //                             from the working tree for the one address the icon asks for, at the repository and branch the setup folder records
 //               uninstall     the Uninstall Mordecai.command the installer left in the setup folder
-//               uninstall-line  INSTALL.md's Mac no-icon line (/bin/bash -c "$(curl -fsSL <address of uninstall-mac.sh>)"), run as text; the
-//                             curl stand-in serves the working tree's uninstall-mac.sh for that one address, and the app folder is the default
-//                             <home>/Mordecai. After a run that stopped no Uninstall icon exists (the icons are written near the end), so
-//                             this is how a Manager reaches the uninstaller then; package 12's `line` entry (#315) later folds it in
+//               line          a documented Mac line of the guide, run as text in an interactive shell (mac-harness.mjs macGuideLine, read through the
+//                             guide's reader): kind install (default; the first Mac line under "The quickest way"), gestalt (the line with
+//                             MORDECAI_GESTALT=1) or uninstall (the no-icon line; after a run that stopped no Uninstall icon exists, so this is
+//                             how a Manager reaches the uninstaller then), as shell bash (/bin/bash --norc -i -c, default) or zsh (/bin/zsh -f -i
+//                             -c). The curl stand-in answers the line's one address as the phase's `curl` says (serve the working tree's getter or
+//                             uninstaller, by default), and the app folder is the default <home>/Mordecai. The line entry is exempt from "curl was
+//                             asked for ..., though this entry needs no download" and gets MORDECAI_ARCHIVE (the getter's one test seam). Every
+//                             address the line asks curl for must be one the stand-in routes, every other address in its text one it knows
+//   kind        (entry line) install (default) | gestalt | uninstall: which of the guide's three Mac lines runs
+//   shell       (entry line) bash (default) | zsh: the interactive shell the line runs under
+//   curl        (entry line) how the curl stand-in answers the line's one address: serve (default; the working tree's file), unreachable (curl's
+//               "(6) Could not resolve host" line, exit 6), block-page (HTTP 200, an HTML page, exit 0), partial (the first 200 bytes of the
+//               file, then exit 18). A modeled answer is recorded in curl.jsonl with `served`, never as a problem (which turns a run red)
+//   curlAsked   (entry line) the addresses the line must have asked curl for, in order (default: its one address)
+//   exitStatus  (entry line) zero | nonzero: the status the line itself ended with (a wrapper writes it to a file: the pseudo-terminal's own
+//               exit code is not relied on). A line phase that must end nonzero names no check and no expectStop: it must show its stop
+//   noAppFolder (entry line) true: no Mordecai folder was made in the home folder
 //   env         more environment for the installer (MORDECAI_GESTALT, FAKE_MS_FAIL, FAKE_NPM_FAIL, ...). FAKE_MS_FAIL also reaches the
 //               stand-in Git host and Git Credential Manager (fake-git.mjs lists their upload-* and gcm-* words)
 //   before      what the sandbox needs before the entry runs (mac-harness.mjs prepareBefore). weekly-check: the runs decline the weekly
@@ -80,14 +93,17 @@
 //               127.0.0.1 at the stand-in Git host's port. Every phase starts with no proxy variable of the runner's, in any letter case
 //               (the environment is built); a phase whose env names a proxy variable, NODE_USE_ENV_PROXY or the lever, or whose fixture
 //               or proxy names anything but 127.0.0.1, is refused (mac-harness.mjs proxyPhase, envProxyProblems)
-//   runProxy    the run's own HTTPS_PROXY, HTTP_PROXY, https_proxy and http_proxy: fixture, the fixture's proxy (needs manual); held
-//               (#382), 127.0.0.1 port 1, where nothing listens (Git fails at once with "Failed to connect"); stand-in (#382), the
-//               stand-in Git host's inspecting proxy, which is the manual fixture's proxy too
+//   runProxy    fixture: the run's own HTTPS_PROXY, HTTP_PROXY, https_proxy and http_proxy are the fixture's proxy (needs manual);
+//               own (#381): they are 127.0.0.1 at the stand-in Git host's port whatever the fixture (its inspecting proxy, #382);
+//               credential: the same behind a made-up user name and password; held (#382): 127.0.0.1 port 1, where nothing
+//               listens (Git fails at once with "Failed to connect")
+//   msProxied   { <regex>: "direct"/"proxy" for each ms call of that kind, in order }, matched as msCallCounts (#381; proxy as npmProxied)
+//   notLogged   text no harness log of the run holds, in any letter case: the stand-ins' logs, Git's trace, the run's log (#381)
 //   gitProxy    held (#382): Git's own http.proxy is 127.0.0.1 port 1 for this run only (GIT_CONFIG_COUNT), a setting setup never reads
 //   proxyAnswer refuse | sign-in (#382): how the stand-in Git host's inspecting proxy answers each CONNECT (403, or 407 asking for a
 //               sign-in); without it, it refuses
 //   pushProxied how each git push of the run went, in order, from Git's event trace (GIT_TRACE2_EVENT with the proxy variables,
-//               fake-git.mjs pushRoute): "direct" (no HTTPS_PROXY), "held", "stand-in" or "stand-in+loopback" (loopback in NO_PROXY)
+//               fake-git.mjs pushRoute): "direct" (no HTTPS_PROXY), "held", "stand-in" (the stand-in Git host's) or "stand-in+loopback" (loopback in NO_PROXY)
 //   connects    how many CONNECT requests the stand-in Git host's inspecting proxy answered in this run
 //   connectTo   the host:port every CONNECT request of this run asked for
 //   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (proxy: every spelling of HTTPS_PROXY and
@@ -166,7 +182,7 @@ export const UNINSTALL_DIALOGS = [
 export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. ", send: "\n" }];
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
-export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "uninstall-line"];
+export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
 export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
@@ -174,7 +190,8 @@ export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
-  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
+  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
+  "kind", "shell", "curl", "curlAsked", "exitStatus", "noAppFolder",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -627,7 +644,7 @@ export const GCM_SCENARIOS = {
         setupHas: ["gcm/git-credential-manager", "gcm-version"],
         noMsCalls: ["auth login", "app init", "app deploy"],
       }),
-      { entry: "uninstall-line", gcm: "none", check: "uninstalled" },
+      { entry: "line", kind: "uninstall", gcm: "none", check: "uninstalled" },
     ],
   },
   "gcm-declined": gcmCheckStop(
@@ -1036,8 +1053,8 @@ export const NODE_SCENARIOS = {
     })],
   ),
   "node-stop-uninstall": nodeScenario(
-    "A checksum-mismatch stop, then INSTALL.md's no-icon Mac line through the uninstall-line entry (no Uninstall icon exists after a stop): the setup folder the mark made is gone. Package 12's line entry (#315) replaces this entry later.",
-    [nodeStop("wrong-hash", NODE_STOPS.mismatch), nodePhase({ entry: "uninstall-line", check: "uninstalled" })],
+    "A checksum-mismatch stop, then INSTALL.md's no-icon Mac line through the line entry, kind uninstall (no Uninstall icon exists after a stop): the setup folder the mark made is gone.",
+    [nodeStop("wrong-hash", NODE_STOPS.mismatch), nodePhase({ entry: "line", kind: "uninstall", check: "uninstalled" })],
   ),
 };
 Object.assign(SCENARIOS, NODE_SCENARIOS);
@@ -1200,6 +1217,11 @@ const npmToolStop = (text) => ({
   expectStop: wordsPattern(`${TOOL_COULDNT_TEXT} ${text}`),
   stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(`${TOOL_COULDNT_TEXT} ${text}`)}\\n\\nThe Terminal window shows the details\\.`],
 });
+// The setup tool's proxy sentence (#381), the line that tells it to use the run's HTTPS_PROXY, and its line naming a proxy, cleaned.
+const TOOL_PROXY_TEXT =
+  "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Microsoft's setup service. Show them the line below.";
+const TOOL_ENV_LINE = wordsPattern("Microsoft's setup tool doesn't use the proxy in the HTTPS_PROXY setting by itself, so setup tries once more and tells it to, for the rest of this run.");
+const SAID_OFFLINE_PROXY = "Microsoft said: Network request failed for POST https://api\\.fake-ms\\.invalid/apps\\. Proxy <address> refused the tunnel - connect ECONNREFUSED <address>\\.";
 // A Manager's own NODE_OPTIONS that a shell would run if it ever expanded the retry's answer: Node.js takes it as the process title.
 const CANARY_OPTIONS = '--title="$(touch CANARY)"';
 // A first install on a network that only works through the Mac's proxy: one failed npm call, the retry line and the trust add-on,
@@ -1254,14 +1276,62 @@ export const PROXY_SCENARIOS = {
     expect: "green",
     phases: [proxyRecovers({ env: { NODE_OPTIONS: CANARY_OPTIONS }, nodeOptionsKept: CANARY_OPTIONS, noCanary: true })],
   },
+  // Microsoft's setup tool on such a network (#381), the Windows harness's twins (scenarios.ps1, $ProxyNet): the stand-in tool fails as the
+  // pinned tool does when it can't reach the service until the call runs with NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY (offline-login,
+  // offline-init), or always with a line naming a made-up proxy address and user:secret@ (offline-init-always). Before #381 the first
+  // three that the failure reaches stopped with the unreachable lead, and proxy-init-fails showed the proxy's address in the dialog.
+  "proxy-login": {
+    description: "Microsoft's setup tool can't reach the service at sign-in until it goes through the proxy this Mac is set to use (FAKE_MS_FAIL=offline-login, a manual proxy): setup says it tries once more through that proxy, that a browser opens again, signs in once more through it, keeps it for every later call, and publishes; nothing outside the run changed.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", env: { FAKE_MS_FAIL: "offline-login" }, sawInWindow: [`${PROXY_RETRIED}\\s*${SIGN_IN_AGAIN}[\\s\\S]*${SIGNED_IN}`], notSaw: ["Sign-in didn't finish"],
+        msCallCounts: { "^auth login$": 2, "^app deploy$": 1 }, msProxied: { "^auth login$": ["direct", "proxy"] }, proxyStays: true, trustStays: true, globalUnchanged: true, check: "fresh",
+      },
+    ],
+  },
+  "proxy-tool-env": {
+    description: "The run's own HTTPS_PROXY (127.0.0.1) with no proxy in this Mac's settings, and Microsoft's setup tool can't reach the service while it ignores that setting (offline-init): setup says the tool doesn't use HTTPS_PROXY by itself and tries once more telling it to; registering recovers, and the install publishes.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", runProxy: "own", env: { FAKE_MS_FAIL: "offline-init" }, sawInWindow: [`${TOOL_ENV_LINE}\\s*${PROXY_TRUST_ADD_ON}`], notSaw: [PROXY_RETRY_LINE, "Microsoft didn't register the app"],
+        msCallCounts: { "^app init": 2, "^app deploy$": 1 }, msProxied: { "^app init": ["direct", "proxy"] }, proxyStays: true, globalUnchanged: true, check: "fresh",
+      },
+    ],
+  },
+  "proxy-tool-env-credential": {
+    description: "The run's own HTTPS_PROXY carries a made-up user name and password (before 127.0.0.1), and the setup tool can't reach the service (offline-init): no retry, so setup never makes the tool send a password; the stop names the proxy, and neither the user name nor the password shows in the window, the dialog or any harness log.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", runProxy: "credential", env: { FAKE_MS_FAIL: "offline-init" }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_PROXY_TEXT)}`,
+        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_PROXY_TEXT)}\\n\\n${SAID_OFFLINE}`],
+        lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID"], notSaw: [TOOL_ENV_LINE, PROXY_RETRY_LINE, "secret", "user:"], notLogged: ["secret"],
+        msCallCounts: { "^app init": 1, "^app add data-source": 0 }, noTrust: true, noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-init-fails": {
+    description: "Registering fails even through the proxy this Mac is set to use (offline-init-always, a manual proxy), with a line that names a made-up proxy address and a user name and password: one retry through the proxy, then \"Microsoft didn't register the app.\" with the proxy sentence and \"Microsoft said:\" with the line cleaned, never the address, the user name or the password; nothing is connected.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", env: { FAKE_MS_FAIL: "offline-init-always" }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_PROXY_TEXT)}`,
+        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_PROXY_TEXT)}\\n\\n${SAID_OFFLINE_PROXY}`],
+        lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID", "secret", "proxy\\.fake-ms\\.invalid", "10\\.0\\.0\\.5"], sawInWindow: [PROXY_RETRIED],
+        msCallCounts: { "^app init": 2, "^app add data-source": 0 }, msProxied: { "^app init": ["direct", "proxy"] }, noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true,
+      },
+    ],
+  },
 };
 Object.assign(SCENARIOS, PROXY_SCENARIOS);
 
 // ---- A network that needs a proxy: setup's upload on the Mac (#377, #382) ----
 // The Windows harness's proxy-upload scenarios (scenarios.ps1, $ProxyUpload), on the Mac. The stand-in setup tool links the copy to an
 // https:// address on a .invalid host (FAKE_MS_FAIL=init-remote-proxy), so the push goes to the run's proxy and nowhere else: port 1 on
-// loopback (runProxy held: "Failed to connect", at once), or the stand-in Git host's inspecting proxy, which refuses (403) or asks for a
-// sign-in (407) and logs each CONNECT (the manual fixture names it; proxyAnswer). Setup asks the network retry first (retry-env git),
+// loopback (runProxy held: "Failed to connect", at once), or the stand-in Git host's inspecting proxy (runProxy own, and the manual
+// fixture names it), which refuses (403) or asks for a sign-in (407) and logs each CONNECT (proxyAnswer). Setup asks the network retry first (retry-env git),
 // tries once more through the Mac's proxy, and stops with the upload's proxy sentence. pushProxied reads each push's proxy variables
 // from Git's event trace. proxy-upload-none holds today's path: Git's own proxy setting (gitProxy held), which setup never reads.
 const UPLOAD_PROXY_TEXT =
@@ -1293,7 +1363,7 @@ export const PROXY_UPLOAD_SCENARIOS = {
     expect: "green",
     phases: [
       {
-        entry: "package", proxySettings: "manual", proxyAnswer: "sign-in", runProxy: "stand-in", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_PROXY_TEXT),
+        entry: "package", proxySettings: "manual", proxyAnswer: "sign-in", runProxy: "own", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_PROXY_TEXT),
         notSaw: [PROXY_RETRY_LINE], lastSaw: [proxySaid("407"), ...UPLOAD_STOP_WORDS], lastNotSaw: ["127\\.0\\.0\\.1"], noPrivateText: true,
         pushProxied: ["stand-in"], connects: 1, connectTo: "git.fake-ms.invalid:443", noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
       },
@@ -1342,6 +1412,78 @@ export const FAULT_SCENARIOS = {
 };
 Object.assign(SCENARIOS, FAULT_SCENARIOS);
 
+// ---- The Mac's pasted lines when their download fails (#315) ----
+// The documented lines (read from the guide, mac-harness.mjs macGuideLine) run in an interactive shell, bash and zsh, against the curl stand-in's
+// modeled answers: an address that doesn't resolve, a company filter's block page (HTTP 200), a download that stops part-way (exit 18). Each
+// stop is in Mordecai's words with a non-zero status and no Mordecai folder; the working path is guarded green.
+const LINE_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh";
+const LINE_UNINSTALL_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh";
+const LINE_PROXY_WORDS = "Check that this Mac is online and try again\\. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin \\(the curl line above, if there is one, names the address\\)\\.";
+const LINE_INSTALL_STOP = `Setup stopped: couldn't download Mordecai's setup program\\. ${LINE_PROXY_WORDS} Or download Mordecai\\.zip in your browser from https://github\\.com/parthalon025/mordecai/releases/latest/download/Mordecai\\.zip and do what INSTALL\\.md says for this message \\(under If something goes wrong\\)\\.`;
+const LINE_UNINSTALL_STOP = `Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed\\. ${LINE_PROXY_WORDS}`;
+const MISREAD_LINE_WORDS = ["syntax error", "command not found"];
+// A line phase that must stop: the stop in the Terminal, a non-zero status, no dialog, no Mordecai folder, curl asked for the one address.
+const lineStops = (shell, curl, over = {}) => ({
+  entry: "line", kind: "install", shell, curl, curlAsked: [LINE_ADDRESS], exitStatus: "nonzero", noAppFolder: true,
+  sawInWindow: [LINE_INSTALL_STOP], notSaw: ["dialog: ", ...MISREAD_LINE_WORDS], ...over,
+});
+const lineWorks = (shell, over = {}) => ({ entry: "line", kind: "install", shell, curl: "serve", curlAsked: [LINE_ADDRESS], notSaw: NO_GCM_WORDS, check: "fresh", ...over });
+export const LINE_SCENARIOS = {
+  "line-blocked-bash": {
+    description: "The documented install line under bash, its address unreachable (curl's 'Could not resolve host'): the Terminal shows the install stop, the line ends with a failing status, no dialog opens and no Mordecai folder is made.",
+    expect: "green",
+    phases: [lineStops("bash", "unreachable", { sawInWindow: ["curl: \\(6\\) Could not resolve host", LINE_INSTALL_STOP] })],
+  },
+  "line-blocked-zsh": {
+    description: "line-blocked-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineStops("zsh", "unreachable", { sawInWindow: ["curl: \\(6\\) Could not resolve host", LINE_INSTALL_STOP] })],
+  },
+  "line-block-page-bash": {
+    description: "The install line under bash, the address answering 200 with a company filter's HTML page: the stop shows, the status is not 0, and the Terminal shows no 'syntax error' and no 'command not found' (bash never ran the page).",
+    expect: "green",
+    phases: [lineStops("bash", "block-page")],
+  },
+  "line-block-page-zsh": {
+    description: "line-block-page-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineStops("zsh", "block-page")],
+  },
+  "line-partial-bash": {
+    description: "The install line under bash, the address serving the first 200 bytes of the getter and curl exiting 18 (the download dropped): the stop shows, the status is not 0, no Mordecai folder is made, and the getter never ran (its start is a valid #! script).",
+    expect: "green",
+    phases: [lineStops("bash", "partial")],
+  },
+  "line-works-bash": {
+    description: "The install line under bash, the address serving the working tree's getter (a local archive): a green first install, curl asked for exactly the one address. Guards the working path.",
+    expect: "green",
+    phases: [lineWorks("bash")],
+  },
+  "line-works-zsh": {
+    description: "line-works-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineWorks("zsh")],
+  },
+  "line-uninstall-blocked": {
+    description: "A first install, then the uninstall line with its address unreachable: the uninstall stop shows ('so nothing was removed'), the status is not 0, and the app folder and the setup folder's icons are all still there.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "line", kind: "uninstall", shell: "bash", curl: "unreachable", curlAsked: [LINE_UNINSTALL_ADDRESS], exitStatus: "nonzero",
+        sawInWindow: ["curl: \\(6\\) Could not resolve host", LINE_UNINSTALL_STOP], notSaw: ["dialog: ", ...MISREAD_LINE_WORDS],
+        keeps: ["package.json", ".git"], setupHas: ["Uninstall Mordecai.command", "Update Mordecai.command"],
+      },
+    ],
+  },
+  "line-gestalt-works": {
+    description: "The Gestalt line under bash, the address serving the working tree's getter: the install runs with MORDECAI_GESTALT=1 (Copilot Studio is connected as the seventh connector and the answer is remembered). Guards the variant.",
+    expect: "green",
+    phases: [lineWorks("bash", { kind: "gestalt", gestalt: "added" })],
+  },
+};
+Object.assign(SCENARIOS, LINE_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -1360,5 +1502,6 @@ export const CI_GROUPS = [
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
+  { step: "The Mac line scenarios (#315)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
 ];

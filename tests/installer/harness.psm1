@@ -463,6 +463,17 @@ function Get-HeldPortGuardRisk($Environment, [string]$HeldAddress, [string]$Curl
   return $null
 }
 
+# Whether a run may answer the Node.js download's question yes with no MORDECAI_DOWNLOAD_DIR (#343, #384): its curl can reach only the
+# stand-in host's proxy ($ProxyAddress, Get-ProxyGuardRisk), or its first try goes to the closed port the phase holds ($HeldAddress)
+# through the run's own HTTPS_PROXY, under the getter's held-port guard (Get-HeldPortGuardRisk with no curl settings: the download's
+# curl takes -q and never reads them, so the sandbox's .curlrc holds nothing there), and the phase's settings fixture names only
+# 127.0.0.1 (Get-LoopbackProxyRisk, before every run), so its one retry reaches only the stand-in. Every other run is refused the yes.
+# A pure check the self-test proves; run.ps1 and Invoke-Installer pass it to Get-DownloadRisk and Get-ClickRisk as -ProxyGuarded.
+function Test-DownloadProxyGuard($Environment, [string]$ProxyAddress, [string]$HeldAddress = '') {
+  if (-not (Get-ProxyGuardRisk $Environment $ProxyAddress)) { return $true }
+  return [bool]($HeldAddress -and -not (Get-HeldPortGuardRisk $Environment $HeldAddress ''))
+}
+
 # Proves the curl the getter runs reads the sandbox's curl settings before a getter's first try relies on them (#380): curl, with the
 # run's environment, asks for $Url (the stand-in host, on 127.0.0.1) and must end with exit code 7, its proxy the closed held port.
 # Any other answer (curl reached the stand-in itself, so it never read the file) refuses the run. Only loopback is ever asked.
@@ -515,6 +526,8 @@ function Get-LoopbackProxyRisk($Environment, [string]$SettingsText) {
 #               fixture's proxy, NO_PROXY holds localhost, 127.0.0.1 and ::1, and NODE_USE_ENV_PROXY is 1; 'direct': no HTTPS_PROXY)
 #   ProxyStays  every npm and ms call from the first 'proxy' one on runs the same way (the rest of the run)
 #   NoProxyHas  a host every npm install after the first holds in NO_PROXY (the computer's list to leave out)
+#   MsProxied   @{ <regex> = 'direct'/'proxy' for each ms call of that kind, in order } (#381): '^auth login$' = @('direct', 'proxy') signs
+#               in once directly and once more through the proxy (Node.js 24 uses it only with NODE_USE_ENV_PROXY=1, which 'proxy' holds)
 function Test-CallProxied($Call, [string]$Proxy) {
   $p = $Call.proxy
   if (-not $p) { return $false }
@@ -540,11 +553,31 @@ function Test-NpmProxy([object[]]$NpmCalls, [object[]]$MsCalls, $Phase, [string]
       if ($lost.Count) { $f.Add("after the proxy went in, these calls ran without it: $(@($lost | ForEach-Object { $_.What }) -join ' | ')") }
     }
   }
+  if ($Phase.MsProxied) {
+    foreach ($re in @($Phase.MsProxied.Keys | Sort-Object)) {
+      $got = @($MsCalls | Where-Object { ($_.argv -join ' ') -match $re } | ForEach-Object { if (Test-CallProxied $_ $Proxy) { 'proxy' } else { 'direct' } }) -join ','
+      $want = @($Phase.MsProxied[$re]) -join ','
+      if ($got -ne $want) { $f.Add("ms calls matching $re ran as [$got], not [$want] ('proxy': through $Proxy with loopback left out and NODE_USE_ENV_PROXY=1)") }
+    }
+  }
   if ($Phase.NoProxyHas) {
     $missing = @($installs | Select-Object -Skip 1 | Where-Object { @("$($_.proxy.noProxy)" -split ',' | ForEach-Object { $_.Trim() }) -notcontains $Phase.NoProxyHas })
     if ($missing.Count) { $f.Add("npm installs after the first ran without $($Phase.NoProxyHas) in NO_PROXY: $(@($missing | ForEach-Object { "npm $($_.argv -join ' ') (NO_PROXY=$($_.proxy.noProxy))" }) -join ' | ')") }
   }
   return $f.ToArray()
+}
+
+# NotLogged (#381): each text no harness log of the run holds, in any letter case: every file in the sandbox's harness folder (the
+# stand-ins' logs, Git's trace) and the run's own log so far. A hit names the text and the file, never the line around it.
+function Test-NotLogged($Sandbox, [string[]]$Texts) {
+  $files = @(Get-ChildItem -LiteralPath $Sandbox.Harness -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) + @($Sandbox.Log)
+  $problems = foreach ($file in $files) {
+    if (-not (Test-Path -LiteralPath $file)) { continue }
+    $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
+    try { $text = [IO.StreamReader]::new($stream).ReadToEnd() } finally { $stream.Dispose() }
+    foreach ($t in $Texts) { if ($text.IndexOf($t, [StringComparison]::OrdinalIgnoreCase) -ge 0) { "the harness log $file holds '$t'" } }
+  }
+  return @($problems)
 }
 
 # The credential helpers Git ran that aren't the stand-in (fake-git.mjs other-helpers reads Git's trace): a run that reached one would
@@ -558,6 +591,12 @@ function Test-CredentialHelpers($Sandbox) {
 
 # The proxy variables Git's event trace records for every Git run (fake-git.mjs GIT_TRACE2_ENV_VARS; the self-test holds the two equal).
 $script:GitTrace2EnvVars = 'HTTPS_PROXY,HTTP_PROXY,NO_PROXY,NODE_USE_ENV_PROXY,https_proxy,http_proxy,no_proxy'
+
+# Git's event trace with the user name and password of each proxy variable it recorded written <credentials> (fake-git.mjs
+# hideTraceCredentials): the run's own variables as the harness set them (RunProxy credential), which no harness log may hold (NotLogged).
+function Hide-TraceCredentials($Sandbox) {
+  if ($Sandbox.GitTrace2 -and (Test-Path -LiteralPath $Sandbox.GitTrace2)) { & node $script:FakeGit hide-credentials $Sandbox.GitTrace2 }
+}
 
 # How each git push of the run went, from Git's event trace (fake-git.mjs pushes): 'direct' (no HTTPS_PROXY), 'held' (the closed port the
 # phase holds, $Held), 'stand-in' (the stand-in Git host's proxy, $StandIn), 'stand-in+loopback' (that, with loopback in NO_PROXY), or
@@ -1404,14 +1443,16 @@ function Invoke-Installer {
     [string]$WingetStandIn = '',
     [string]$DownloadDir = '',
     [string]$ProxyAddress = '',
+    [string]$HeldAddress = '',
     [switch]$Wow64
   )
   $start = Get-Date
   $wingetLog = if ($WingetStandIn) { Join-Path $WingetStandIn 'winget-calls.jsonl' } else { '' }
   $wingetBefore = if ($wingetLog) { @(Read-JsonLines $wingetLog).Count } else { 0 }
   # What Get-ClickRisk weighs for a click now: the stand-in's calls are this run's, read from its log at the click.
-  # $ProxyAddress: the stand-in host's, when the run's curl may reach only it (a download with no MORDECAI_DOWNLOAD_DIR, #343).
-  $proxyGuarded = -not (Get-ProxyGuardRisk $Environment $ProxyAddress)
+  # $ProxyAddress: the stand-in host's, when the run's curl may reach only it (a download with no MORDECAI_DOWNLOAD_DIR, #343); or
+  # $HeldAddress, the closed port the phase holds for the download's first try (#384).
+  $proxyGuarded = Test-DownloadProxyGuard $Environment $ProxyAddress $HeldAddress
   $guard = { @{ Path = $Environment['Path']; StandInDir = $WingetStandIn; DownloadDir = "$($Environment['MORDECAI_DOWNLOAD_DIR'])"; SandboxDownloadDir = $DownloadDir; ProxyGuarded = $proxyGuarded
       WingetCalls = $(if ($wingetLog) { @(Read-JsonLines $wingetLog).Count - $wingetBefore } else { 0 }) } }
   # -Wow64: a 32-bit window on 64-bit Windows (SysWOW64's cmd). Windows itself gives that window and every 32-bit program it starts
@@ -1731,7 +1772,9 @@ function Test-Install {
     if ($inits.Count) { $f.Add("an update ran 'ms app init' $($inits.Count) time(s); it must keep the app it registered") }
     if ($adds.Count -and -not $AddsAllowed) { $f.Add("an update added data sources again: $($adds -join ', ')") }
   } else {
-    if ($inits.Count -ne 1) { $f.Add("'ms app init' ran $($inits.Count) times, not once") }
+    # Registered once: a registration that failed and was tried once more (#381's retry through a proxy) counts once.
+    $registered = @($inits | Where-Object { $_.exit -eq 0 })
+    if ($registered.Count -ne 1) { $f.Add("'ms app init' registered $($registered.Count) times, not once ($($inits.Count) call(s))") }
     elseif ($inits[0].argv -notcontains $ExpectName) { $f.Add("'ms app init' got the name '$(($inits[0].argv)[([array]::IndexOf($inits[0].argv, '--display-name')) + 1])', not '$ExpectName'") }
     $missing = @($script:Connectors | Where-Object { $_ -notin $adds })
     if ($missing.Count) { $f.Add("data sources not added: $($missing -join ', ')") }

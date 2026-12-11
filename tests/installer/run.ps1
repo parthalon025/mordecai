@@ -300,8 +300,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "proxy-samples.mjs couldn't write the settings fixtures to $settingsDir." }
     $extra['MORDECAI_PROXY_SETTINGS'] = Join-Path $settingsDir "harness-$proxySettings.txt"
     $extra['FAKE_NPM_PROXY'] = $fixtureProxy
-    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'canary', 'held', 'stand-in') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture, canary, held or stand-in)." }
+    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'credential', 'canary', 'held', 'stand-in') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture, credential, canary, held or stand-in)." }
     if ($ph.RunProxy -eq 'fixture' -or $ph.HandOn) { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
+    # RunProxy = credential (#381): the run's own HTTPS_PROXY and HTTP_PROXY are the held port behind a made-up user name and password,
+    # which setup must never send, show or write (NotLogged holds the harness's logs to it).
+    if ($ph.RunProxy -eq 'credential') { $extra['HTTPS_PROXY'] = "http://user:secret@127.0.0.1:$($heldPort.Port)"; $extra['HTTP_PROXY'] = $extra['HTTPS_PROXY'] }
     # RunProxy = held | stand-in (#382): the run's own HTTPS_PROXY and HTTP_PROXY are the closed port the phase holds (the first push fails
     # at once with "Failed to connect"), or the stand-in Git host's proxy (ProxyAnswer says how it answers). GitProxy = held: Git's own
     # proxy setting for this run (GIT_CONFIG_COUNT, never a settings file) is the held port, so a push to a .invalid host reaches nothing
@@ -317,9 +320,14 @@ try {
     # which curl reads), or, with RunProxy = canary, through the run's own HTTPS_PROXY, the held port behind a user name and a password
     # that would run as a command if cmd ever expanded it (http://user:secret&echo&CANARY@127.0.0.1:<port>).
     $curlSettings = ''
-    if ($ph.FirstTry) {
+    # On any other entry (#384) it is the Node.js download's first try, which reads no curl settings (curl -q): through the run's own
+    # HTTPS_PROXY, the held port, with no download folder (NodeDownload unset), so the Download answer is allowed only under that guard.
+    if ($ph.FirstTry -and $ph.Entry -notin 'get-mordecai', 'update-icon', 'app-getter') {
       if ($ph.FirstTry -ne 'held') { throw "Unknown first try '$($ph.FirstTry)' (held)." }
-      if ($ph.Entry -notin 'get-mordecai', 'update-icon', 'app-getter') { throw "FirstTry is for a getter entry, not '$($ph.Entry)'." }
+      if ($ph.RunProxy -or $ph.NodeDownload -or $ph.Proxy) { throw 'FirstTry = held on an installer entry is the Node.js download''s first try: no RunProxy, NodeDownload or Proxy.' }
+      $extra['HTTPS_PROXY'] = $fixtureProxy
+    } elseif ($ph.FirstTry) {
+      if ($ph.FirstTry -ne 'held') { throw "Unknown first try '$($ph.FirstTry)' (held)." }
       $extra['MORDECAI_ARCHIVE'] = $null
       if ($ph.RunProxy -eq 'canary') { $extra['HTTPS_PROXY'] = "http://user:secret&echo&CANARY@127.0.0.1:$($heldPort.Port)" }
       elseif ($ph.RunProxy) { throw 'FirstTry = held takes RunProxy canary or none.' }
@@ -337,8 +345,10 @@ try {
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     # A yes to "Download it now?" downloads from nodejs.org unless MORDECAI_DOWNLOAD_DIR is the sandbox's folder.
-    # A yes with no MORDECAI_DOWNLOAD_DIR is allowed only when the run's curl reaches nothing but the stand-in host's proxy (#343).
-    $proxyGuarded = -not (Get-ProxyGuardRisk $childEnv $sandbox.GitHost)
+    # A yes with no MORDECAI_DOWNLOAD_DIR is allowed only when the run's curl reaches nothing but the stand-in host's proxy (#343), or its
+    # first try goes to the held port through the run's own HTTPS_PROXY (#384).
+    $heldAddress = if ($ph.FirstTry) { $fixtureProxy } else { '' }
+    $proxyGuarded = Test-DownloadProxyGuard $childEnv $sandbox.GitHost $heldAddress
     $unsafe = Get-UnsafeDownloadAnswer $console "$($childEnv['MORDECAI_DOWNLOAD_DIR'])" (Get-DownloadDir $sandbox) -ProxyGuarded:$proxyGuarded
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     # A getter with no MORDECAI_ARCHIVE downloads with curl: only under the same guard.
@@ -358,7 +368,8 @@ try {
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
-    Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
+    # A proxy address's user name and password are logged as <credentials> (#381: NotLogged), as the stand-ins log them.
+    Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$("$($extra[$_])" -replace '^([a-z][a-z0-9+.-]*://)?[^@/]*@', '$1<credentials>@')" }) -join '; ')"
     $globalBefore = Get-GlobalSettings $sandbox
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
     $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
@@ -374,7 +385,7 @@ try {
     }
     $turn = Enter-ClipboardTurn
     try {
-      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir -ProxyAddress $sandbox.GitHost `
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir -ProxyAddress $sandbox.GitHost -HeldAddress $heldAddress `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
         -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64')
     } finally { Exit-ClipboardTurn $turn }
@@ -382,6 +393,8 @@ try {
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
     $gcmCalls = @(Read-JsonLines $sandbox.GcmLog | Select-Object -Skip $gcmBefore)
     $hostCalls = @(Read-JsonLines $sandbox.GitHostLog | Select-Object -Skip $hostBefore)
+    # Git's event trace holds the run's own proxy variables; a user name and password in them is written <credentials> (#381, #382).
+    Hide-TraceCredentials $sandbox
     # Every start of PowerShell this phase made on the blocked route, and the ones that weren't the route check.
     $ps = Get-PowerShellStartsVerdict (Get-PowerShellStartsDir $sandbox) $psStartsBefore
     $psStarts = @($ps.Starts)
@@ -486,8 +499,10 @@ try {
     }
     # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-TrustRetry).
     $seen = @($seen) + @(Test-TrustRetry -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
-    # NpmProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
+    # NpmProxied, MsProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
     $seen = @($seen) + @(Test-NpmProxy -NpmCalls $npmCalls -MsCalls $calls -Phase $ph -Proxy $fixtureProxy)
+    # NotLogged (#381): text no harness log of this run holds (the stand-ins' logs, Git's trace, this run's log so far).
+    if ($ph.NotLogged) { $seen = @($seen) + @(Test-NotLogged $sandbox @($ph.NotLogged)) }
     # Connects: how many CONNECT requests the stand-in host's inspecting proxy answered in this run (each curl call through it is one).
     if ($null -ne $ph.Connects) {
       $connects = @($hostCalls | Where-Object { $_.method -eq 'CONNECT' }).Count

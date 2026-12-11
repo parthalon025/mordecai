@@ -53,6 +53,8 @@
 //
 //   node fake-git.mjs pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address>
 //     Each git push the event trace records, one a line, by the proxy it ran with (pushRoute): direct, held, stand-in, stand-in+loopback or other (#382).
+//   node fake-git.mjs hide-credentials <GIT_TRACE2_EVENT file>
+//     Writes the event trace again with each proxy variable's user name and password as <credentials> (hideTraceCredentials).
 //   node fake-git.mjs other-helpers <GIT_TRACE file> [<sandbox folder> ...]
 //     Prints every credential helper Git ran that isn't this stand-in, one per line; exit 1 when there is one, 0 when none. A launcher the
 //     harness wrote under a sandbox folder named here (git-credential-manager, tests/README.md) counts as the stand-in.
@@ -123,6 +125,28 @@ export function tracedPushes(trace) {
     if (push && GIT_TRACE2_ENV_VARS.split(",").includes(e.param) && !(e.param in push.env)) push.env[e.param] = String(e.value ?? "");
   }
   return pushes;
+}
+
+/**
+ * Writes Git's event trace `file` again with the user name and password of every proxy variable it recorded (the def_param events of
+ * GIT_TRACE2_ENV_VARS) as <credentials>, as the stand-ins log a proxy address (#381). Those values are the run's own variables as the
+ * harness set them (RunProxy credential's made-up user:secret@), so after this no harness log holds them and NotLogged still reads every
+ * file; a credential setup put anywhere else (a Git command line, which GIT_TRACE and the "start" events record) stays as it was.
+ */
+export function hideTraceCredentials(file) {
+  if (!fs.existsSync(file)) return;
+  const names = GIT_TRACE2_ENV_VARS.split(",");
+  const lines = fs.readFileSync(file, "utf8").split("\n").map((line) => {
+    let e;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      return line;
+    }
+    if (e?.event !== "def_param" || !names.includes(e.param) || typeof e.value !== "string" || !e.value.includes("@")) return line;
+    return JSON.stringify({ ...e, value: e.value.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@") });
+  });
+  fs.writeFileSync(file, lines.join("\n"));
 }
 
 /**
@@ -602,12 +626,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === FAKE_GIT) {
     // Each traced push's route (pushRoute), one a line: pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address>.
     const trace = fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "";
     for (const push of tracedPushes(trace)) console.log(pushRoute(push, { held: process.argv[4] ?? "", standIn: process.argv[5] ?? "" }));
-  } else if (command === "other-helpers" && arg) {
+  } else if (command === "hide-credentials" && arg) hideTraceCredentials(arg);
+  else if (command === "other-helpers" && arg) {
     const found = otherHelpers(fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "", process.argv.slice(4));
     for (const h of found) console.log(h);
     process.exit(found.length ? 1 : 0);
   } else {
-    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...] | pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address> | path-git <mode> <real git> [<argument> ...]");
+    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...] | pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address> | hide-credentials <GIT_TRACE2_EVENT file> | path-git <mode> <real git> [<argument> ...]");
     process.exit(2);
   }
 }

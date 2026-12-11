@@ -212,10 +212,12 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
 # colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
 # printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid).
-# A call (not -Read) that failed on a certificate Node.js doesn't trust (setup-check.mjs tool-cause reads $MsSaid) gets one more
-# try, as Invoke-Npm's does: retry-env tool says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the
-# lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while this copy has no
-# ms.config.json. No retry applies to any other line, or when the run already trusts the computer's certificates.
+# A call (not -Read) that failed on a certificate Node.js doesn't trust, or couldn't reach the service (setup-check.mjs tool-cause reads
+# $MsSaid: certificate or unreachable, asked as the cause network), gets one more try, as Invoke-Npm's does: retry-env tool <cause> says
+# what to set for the rest of this run (NODE_OPTIONS with the trust option; the proxy this computer is set to use, or the run's own
+# HTTPS_PROXY for the tool, with NO_PROXY and NODE_USE_ENV_PROXY) and the lines to show, the sign-in line too before a repeated auth
+# login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any other line, or when retry-env
+# finds nothing the run doesn't have yet.
 # A retry sets only the names in $RetryNames (setup-check.mjs RETRY_NAMES; tests/lint/installer-network.mjs holds the two lists equal),
 # in this process for the rest of the run: the npm and tool calls, Git and Node.js after it inherit them. Nothing is saved.
 $RetryNames = @('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_OPTIONS')
@@ -271,8 +273,9 @@ function Invoke-Ms {
     if ($code -eq 0 -or $Read -or $try -gt 1 -or -not $script:MsSaid) { break }
     $verb = "$($callArgs[0]) $($callArgs[1])"
     if ($verb -eq 'app init' -and (Test-Path 'ms.config.json')) { break }
-    if ((Read-ToolLine tool-cause $script:MsSaid) -ne 'certificate') { break }
-    $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool sign-in } else { Read-SetupCheck retry-env tool }
+    $cause = switch (Read-ToolLine tool-cause $script:MsSaid) { 'certificate' { 'certificate' } 'unreachable' { 'network' } default { '' } }
+    if (-not $cause) { break }
+    $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool $cause sign-in } else { Read-SetupCheck retry-env tool $cause }
     if ($LASTEXITCODE -ne 0) { break }
     Set-RunVariables $retry
   }
@@ -397,6 +400,28 @@ function Get-ShareClosing([string]$State, [string]$Emails, [bool]$HasLink, [stri
   }
 }
 
+# The link the setup tool's link call made, or '' when none was: setup-check.mjs share-link <exit code>, with the app's own link and what the
+# call printed on its standard input (in a file, as for Get-ShareClosing). The Module decides (exit 0, and an address that is not the app's
+# own); when it can't answer, no link counts as made, so a link is never claimed that was not made.
+function Get-ShareLink([string]$Output, [int]$ExitCode, [string]$OwnLink) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($inFile, $OwnLink + "`n" + $Output, (New-Object Text.UTF8Encoding $false))
+    $link = Read-SetupCheck -InFile $inFile share-link "$ExitCode"
+    if ($LASTEXITCODE -eq 0 -and $link) { return $link.Trim() }
+  } catch { }
+  finally { Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue }
+  return ''
+}
+
+# The offer made after the link for the whole organization was refused: setup-check.mjs share-offer prints the question and then the button's
+# label. Returns @(question, button); without the Module, the same two words.
+function Get-ShareOffer {
+  $lines = @((Read-SetupCheck share-offer) -split '\r?\n')
+  if ($LASTEXITCODE -eq 0 -and $lines.Count -ge 2 -and $lines[0] -and $lines[1]) { return @($lines[0], $lines[1]) }
+  return @('Share it with specific people instead?', 'Share with people')
+}
+
 # The stop for a refused share: setup-check.mjs share-stop <kind> ps, with the typed addresses and Microsoft's line on its standard
 # input (in a file, as for Get-ShareClosing). $Said is passed only when the call failed ($MsSaid is empty otherwise). Returns the words
 # in the dialog's line breaks; when the Module can't answer, words that need none, so a refusal is never silent.
@@ -408,7 +433,7 @@ function Get-ShareStop([string]$Kind, [string]$Emails, [string]$Said) {
     if ($LASTEXITCODE -eq 0 -and $words) { return ($words -replace '\r?\n', "`r`n") }
   } catch { }
   finally { Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue }
-  $text = "Sharing with $Emails didn't work, so these people were not added."
+  $text = if ($Kind -eq 'link') { "Microsoft didn't make a link for your whole organization. Mordecai is published and works for you." } else { "Sharing with $Emails didn't work, so these people were not added." }
   if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
   return "$text`r`n`r`nThe black window shows the details."
 }
@@ -598,11 +623,13 @@ function Remove-NodeLeftovers {
 
 # The Node.js download's seven stops, through the stop dialog: each removes what this run left (the download and the unpack folder)
 # and leaves the setup folder first. Nothing curl, tar or Get-FileHash printed goes into the dialog.
-function Stop-NodeDownload([ValidateSet('download', 'certificate', 'mismatch', 'unchecked', 'unpack', 'no-tools', 'wont-run')][string]$Kind) {
+function Stop-NodeDownload([ValidateSet('download', 'certificate', 'proxy', 'script', 'mismatch', 'unchecked', 'unpack', 'no-tools', 'wont-run')][string]$Kind) {
   Remove-NodeLeftovers
   if ($script:InTools) { Pop-Location; $script:InTools = $false }
   $text = switch ($Kind) {
     'download' { "Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'proxy' { "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line in the window behind this message. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'script' { "Couldn't download Node.js from nodejs.org. This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the curl line in the window behind this message. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'certificate' { "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Node.js over it. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'mismatch' { "The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'unchecked' { "Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
@@ -656,10 +683,23 @@ function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
     $fetched = ($LASTEXITCODE -eq 0)
     $code = $LASTEXITCODE
     foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name], 'Process') }
-    # One more try, once, only after curl's certificate exit codes, 35 or 60 (the one rule; tests/lint/installer-network.mjs holds it).
-    if ($code -in 35, 60) { $fetched = Invoke-NodeDownloadRetry $pin $code }
+    # One more try, once, only after curl's certificate exit codes, 35 or 60, or after its connection codes (5, 6, 7, 28, 56:
+    # CURL_NETWORK_CODES in setup-check.mjs) on a computer set to use a proxy the first try didn't use (the one rule;
+    # tests/lint/installer-network.mjs holds it). Either reads that proxy first (Read-ComputerProxy), so the retry turns on all it can.
+    $reading = if ($code -in 35, 60, 5, 6, 7, 28, 56) { Read-ComputerProxy } else { @{ Kind = 'none'; Address = '' } }
+    $differs = ($reading.Kind -eq 'proxy') -and (Test-ProxyDiffers $reading.Address)
+    $through = if ($differs) { $reading.Address } else { '' }
+    if ($code -in 35, 60 -or ($differs -and $code -in 5, 6, 7, 28, 56)) { $code = Invoke-NodeDownloadRetry $pin $code $through; $fetched = ($code -eq 0) }
   }
-  if (-not $fetched -or -not (Test-Path -LiteralPath 'node-download.zip' -PathType Leaf)) { Stop-NodeDownload 'download' }
+  if (-not $fetched -or -not (Test-Path -LiteralPath 'node-download.zip' -PathType Leaf)) {
+    # The stops in the setup Module's order (stopChoice): a download that couldn't connect is the proxy stop when the run had a proxy of
+    # its own, and the script stop when the computer finds its proxy through a script. Every other code keeps #320's words.
+    if (-not $env:MORDECAI_DOWNLOAD_DIR -and $code -in 5, 6, 7, 28, 56) {
+      if ($env:HTTPS_PROXY -or $env:ALL_PROXY) { Stop-NodeDownload 'proxy' }
+      if ($reading.Kind -eq 'script') { Stop-NodeDownload 'script' }
+    }
+    Stop-NodeDownload 'download'
+  }
   Write-Step "Checking the download against the checksum nodejs.org published"
   # The hash, lowercased, must itself be 64 hex characters before the two are compared: a hash that couldn't be worked out and a
   # missing pin are never two empty values that match.
@@ -687,33 +727,83 @@ function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
   Write-Host "Node.js $($pin.Version) is ready in the setup folder. Setup uses it for Mordecai only."
 }
 
-# The Node.js download's one more try (#343), as Get-Mordecai.cmd's: after the first call ended with curl's certificate exit code
-# $FirstCode (35 or 60), the same call with --ssl-revoke-best-effort, which accepts a certificate whose list of withdrawn certificates
-# can't be reached, as the browser does, and still refuses a withdrawn one. Silent but for curl's error, which the window shows.
-# Returns $true when the download worked; stops with the certificate stop when the retry ended with 60, or with 35 and curl's line
-# names a certificate, or with 2 (curl older than 7.70 refused the option) after a first try that ended with 60; $false otherwise.
-# The installer lint holds these codes and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs).
-# Runs in the setup folder, with curl's certificate and settings variables unset for the call alone. --ssl-revoke-best-effort is
+# The Node.js download's one more try (#343, #384), as Get-Mordecai.cmd's: after the first call ended with curl's certificate exit
+# code $FirstCode (35 or 60), or with a connection code on a computer set to use a proxy the first try didn't use ($ProxyAddress, the
+# reader's <host>:<port>; '' for none), the same call with --ssl-revoke-best-effort, which accepts a certificate whose list of withdrawn
+# certificates can't be reached, as the browser does, and still refuses a withdrawn one, and with -x through that proxy. When curl is
+# older than 7.70 and refuses the option (2) through the proxy, the same call runs without it. Silent but for curl's error, which the
+# window shows. Returns the retry's exit code (0: the download worked); stops with the certificate stop when the retry ended with 60, or
+# with 35 and curl's line names a certificate, or with 2 (curl older than 7.70 refused the option) after a first try that ended with 60;
+# then with the proxy stop when the retry went through the proxy and still couldn't get through (the proxy refused or asked for a
+# sign-in: curl 8 with --fail ends that with 22, older curl with 56; or couldn't be reached). The installer lint holds these codes and
+# names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs). After a retry through the proxy worked,
+# the hand-on: the rest of this run (npm, Microsoft's setup tool and Git) uses that proxy from its first try, as after Get-Mordecai.cmd's:
+# HTTPS_PROXY, HTTP_PROXY, NO_PROXY (the run's own, with loopback added) and NODE_USE_ENV_PROXY, in this process only; nothing is saved.
+# Runs in the setup folder, with curl's certificate and settings variables unset for the call alone. --ssl-revoke-best-effort and -x are
 # written nowhere else in this file (tests/lint/installer-network.mjs).
-function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode) {
-  Write-Host "Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused."
+function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode, [string]$ProxyAddress) {
+  if ($FirstCode -in 35, 60) {
+    Write-Host "Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused."
+    if ($ProxyAddress) { Write-Host "It also goes through the proxy this computer is set to use, as your browser does." }
+  } else {
+    Write-Host "Windows couldn't connect to nodejs.org directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run."
+  }
   $kept = @{}
   foreach ($name in 'CURL_CA_BUNDLE', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_HOME') { $kept[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
   $env:CURL_CA_BUNDLE = $null
   $env:SSL_CERT_FILE = $null
   $env:SSL_CERT_DIR = $null
   $env:CURL_HOME = $null
-  & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error --ssl-revoke-best-effort --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
-  $code = $LASTEXITCODE
+  if ($ProxyAddress) {
+    & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error -x "http://$ProxyAddress" --ssl-revoke-best-effort --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
+    $code = $LASTEXITCODE
+    if ($code -eq 2) {
+      & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error -x "http://$ProxyAddress" --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
+      $code = $LASTEXITCODE
+    }
+  } else {
+    & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error --ssl-revoke-best-effort --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
+    $code = $LASTEXITCODE
+  }
   foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name], 'Process') }
   # curl's own error lines, as it wrote them (--stderr: PowerShell would wrap each line it reads from the error stream).
   $said = @(Get-Content -LiteralPath 'node-download-error.txt' -ErrorAction SilentlyContinue)
   Remove-Item -LiteralPath 'node-download-error.txt' -Force -ErrorAction SilentlyContinue
   foreach ($line in $said) { Write-Host $line }
-  if ($code -eq 0) { return $true }
+  if ($code -eq 0) {
+    if ($ProxyAddress) {
+      $env:HTTPS_PROXY = "http://$ProxyAddress"
+      $env:HTTP_PROXY = "http://$ProxyAddress"
+      $env:NO_PROXY = if ($env:NO_PROXY) { "$($env:NO_PROXY),localhost,127.0.0.1,::1" } else { 'localhost,127.0.0.1,::1' }
+      $env:NODE_USE_ENV_PROXY = '1'
+    }
+    return 0
+  }
   $named = ($said -join "`n") -match 'CRYPT_E_|SEC_E_UNTRUSTED_ROOT|SEC_E_CERT|CERT_E_|certificate'
   if ($code -eq 60 -or ($code -eq 35 -and $named) -or ($code -eq 2 -and $FirstCode -eq 60)) { Stop-NodeDownload 'certificate' }
-  return $false
+  if ($ProxyAddress -and $code -in 5, 6, 7, 22, 28, 35, 52, 56) { Stop-NodeDownload 'proxy' }
+  return $code
+}
+
+# The proxy this computer is set to use, read only after the Node.js download failed: proxy-reader.cmd beside this file (Get-Mordecai.cmd's
+# reader byte for byte, which runs before Node.js exists), through cmd from its own folder. @{ Kind = proxy, script or none; Address =
+# <host>:<port> with proxy }. Its answer is checked again here: anything else is none.
+function Read-ComputerProxy {
+  $said = ''
+  Push-Location -LiteralPath $PSScriptRoot
+  try { $said = "$(& cmd.exe /d /c '.\proxy-reader.cmd /print' 2>$null)".Trim() } catch { $said = '' } finally { Pop-Location }
+  if ($said -match '^proxy ([A-Za-z0-9.-]+:[0-9]{1,5})$') { return @{ Kind = 'proxy'; Address = $Matches[1] } }
+  if ($said -ceq 'script') { return @{ Kind = 'script'; Address = '' } }
+  return @{ Kind = 'none'; Address = '' }
+}
+
+# Whether the computer's proxy ($Address, <host>:<port>) differs from the one the failed try used: curl uses HTTPS_PROXY, or else
+# ALL_PROXY (as Get-Mordecai.cmd's :proxy_differs: the same address, with http:// and a closing / or without, in any case). One with
+# a user name never matches, so the retry goes through the computer's proxy with no password.
+function Test-ProxyDiffers([string]$Address) {
+  $run = if ($env:HTTPS_PROXY) { $env:HTTPS_PROXY } else { $env:ALL_PROXY }
+  if (-not $run) { return $true }
+  return -not ($run -in $Address, "http://$Address", "http://$Address/")
 }
 
 # ---- 1. Welcome ----
@@ -1246,26 +1336,41 @@ $who = if (-not $AskedShare) { $null } else { Read-Choice ("Mordecai is publishe
 $SharedWith = ''
 $LinkMade = $false
 $ShareFailed = $false
-if ($who -like 'Specific*') {
+# Asks for the addresses and shares with them. A refused share writes the setting first, so a window closed on the stop loses nothing: the
+# next update asks about sharing again. Sets $SharedWith when it worked and $ShareFailed when it was refused; an empty list does neither.
+function Invoke-ShareWithPeople {
   $emails = Read-Answer 'Type their work emails, separated by commas.' ''
   if ($emails) {
     $emails = $emails -replace '\s', ''
     Write-Step "Sharing with $emails"
     Invoke-Ms app share "$emails"
     if ($LASTEXITCODE -ne 0) {
-      $ShareFailed = $true
-      # The setting first, so a window closed on the stop loses nothing: the next update asks about sharing again.
+      $script:ShareFailed = $true
       Write-Setting 'share-later' "yes`r`n"
       Show-Info (Get-ShareStop 'people' $emails $MsSaid)
     }
-    else { $SharedWith = $emails }
+    else { $script:ShareFailed = $false; $script:SharedWith = $emails }
   }
+}
+if ($who -like 'Specific*') {
+  Invoke-ShareWithPeople
 } elseif ($who -like 'Anyone*') {
   Write-Step 'Creating a link for your organization'
   $out = Invoke-Ms -Read app share link create
+  # The exit code and Microsoft's line are read right after the call, before anything else runs.
+  $linkCode = $LASTEXITCODE
+  $linkSaid = $MsSaid
   Write-Host $out
-  $link = Get-FirstUrl $out
+  # A link counts as made only when the call exited 0 and printed an address that is not the app's own (the Module's shareLink).
+  $link = Get-ShareLink $out $linkCode "$url"
   if ($link) { $url = $link; $LinkMade = $true }
+  else {
+    # Nobody is added yet: the setting first, then the stop and the offer in one dialog (Cancel declines).
+    $ShareFailed = $true
+    Write-Setting 'share-later' "yes`r`n"
+    $offer = Get-ShareOffer
+    if (Confirm-Step ((Get-ShareStop 'link' '' $linkSaid) + "`r`n`r`n" + $offer[0]) $offer[1]) { Invoke-ShareWithPeople }
+  }
 }
 # The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
 if ($AskedShare -and -not $ShareFailed) { Remove-Item -LiteralPath $ShareLaterFile -Force -ErrorAction SilentlyContinue }
