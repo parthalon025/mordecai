@@ -216,6 +216,7 @@ import {
   uploadWords,
   wantedTool,
   writeFileWhole,
+  NPM_MAC_PHRASES,
   NPM_PHRASES,
 } from "../../scripts/install/setup-check.mjs";
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
@@ -516,8 +517,6 @@ export const FROZEN_ENV = {
   MORDECAI_CLI_PACKAGE: ["scripts/install/install-mac.sh", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
   // The pinned downloads' levers (#326, docs/adr/0021): another downloads list, and a local folder standing in for the publisher. The
   // Mac installer reads both since its own Git Credential Manager (#375).
-  // How this run of setup started (#312, docs/adr/0016): Get-Mordecai sets it, and the black-window route's batch file and Node.js script read it.
-  MORDECAI_ENTRY: ["Get-Mordecai.cmd", "scripts/install/install-windows.cmd", "scripts/install/install-windows.mjs"],
   MORDECAI_DOWNLOADS: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
   MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
   // The proxy reader's lever (#377): a file holding what reg.exe (Windows) or scutil --proxy (a Mac) prints, read instead of the
@@ -531,6 +530,16 @@ export const FROZEN_ENV = {
     "scripts/install/get-mordecai.sh",
     "scripts/install/install-mac.sh",
     "scripts/install/uninstall-mac.sh",
+  ],
+  // How this run of setup started (spec #305; #312, #314): Get-Mordecai.cmd sets it for the black-window route's batch file and Node.js script,
+  // and the Mac getter sets it from the Terminal line or the Update icon's exports for the Mac installer's stops and pauses. The
+  // PowerShell route joins this list with its own ticket.
+  MORDECAI_ENTRY: [
+    "Get-Mordecai.cmd",
+    "scripts/install/get-mordecai.sh",
+    "scripts/install/install-mac.sh",
+    "scripts/install/install-windows.cmd",
+    "scripts/install/install-windows.mjs",
   ],
   MORDECAI_GESTALT: [
     "scripts/install/install-mac.sh",
@@ -692,10 +701,11 @@ export function gcmLiteralProblems(rel, text) {
     .map(({ n }) => `${rel}:${n}: holds a Git Credential Manager stop's words. Take them from the Module (setup-check.mjs gcm-stop or gcm-said; install-windows.mjs imports gcmStop and gcmSaid), so every route says the same.`);
 }
 
-// The registration stop's words rule (spec #281, ticket #291): the stop sentences of the register step's no-ID path are the Module's
+// The registration and sign-in stops' words rule (spec #281, tickets #291 and #294): the stop sentences of the register step's no-ID path and of the sign-in step are the Module's
 // (setup-check.mjs msStop, the command ms-stop), so every route says the same words and a new Microsoft wording is one change. A
-// shell holds only the fallback clause "Microsoft didn't register the app." for when the Module cannot run. The pieces only those
-// sentences hold (the ID path's sentences stay in the shells until its own ticket). Comments are exempt, and so is the Module itself.
+// shell holds only the fallback clauses ("Microsoft didn't register the app.", "Sign-in didn't finish.") for when the Module cannot run. The pieces only
+// those sentences hold, on both register paths (the ID path's too, #293: the old "turned on for that environment" advice sent IT the wrong way) and on
+// the sign-in step (#294). Comments are exempt, and so is the Module itself.
 const REGISTER_WORDS = [
   /Ask your IT admin whether Copilot Managed Runtime is turned on for you/,
   /ask them for an environment ID for Mordecai/,
@@ -704,6 +714,13 @@ const REGISTER_WORDS = [
   /Microsoft refused the request/,
   /took too long to set up your developer environment/,
   /show them this message/,
+  // The ID path (#293): the old advice, which asked IT whether Copilot Managed Runtime was turned on for an environment IT had supplied.
+  /turned on for that environment/,
+  /Check the environment ID, or ask your IT admin/,
+  // The sign-in step's two sentences (ticket #294): a shell holds only "Sign-in didn't finish.".
+  /If your account was refused/,
+  /Sign-in didn't finish: Microsoft refused it/,
+  /Check that you signed in with your Microsoft 365 work or school account/,
 ];
 /** The code lines of an installer file (not the Module) that hold a no-ID registration stop's words, as one problem each. */
 export function registerLiteralProblems(rel, text) {
@@ -2039,16 +2056,22 @@ export function macLineProblems(files = {}) {
  * rows are the proxy guide check's), keyed on the stop's own phrase (NPM_PHRASES), and the rows that are IT's move say so.
  */
 export const NPM_GUIDE_CAUSES = ["held-back", "network", "sign-in", "refused", "files", "blocked", "disk", "source-error", "integrity", "unknown"];
-export const NPM_GUIDE_IT = ["sign-in", "refused", "blocked"];
+/** The eighth rule, for one installer file: it hands the tool's lock folder to setup-check.mjs tool and installs the tool from it with npm ci --prefix ... --ignore-scripts (the route's helper call form `ci`). */
+export function toolInstallProblems(file, text, lockDir, ci, rel) {
+  return lockDir.test(text) && ci.test(text) ? [] : [`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`];
+}
+export const NPM_GUIDE_IT = ["sign-in", "refused", "blocked", "cache-owner"];
+// The two stops only the Mac makes (#333, NPM_MAC_PHRASES): a row each, keyed on the stop's own phrase like the causes above.
+export const NPM_GUIDE_MAC_CAUSES = ["files", "cache-owner"];
 export function npmGuideProblems(guide) {
   const problems = [];
-  for (const cause of NPM_GUIDE_CAUSES) {
-    const phrase = NPM_PHRASES[cause];
+  const stops = [...NPM_GUIDE_CAUSES.map((cause) => [cause, NPM_PHRASES[cause], `the ${cause} stop`]), ...NPM_GUIDE_MAC_CAUSES.map((cause) => [cause, NPM_MAC_PHRASES[cause], `the Mac's ${cause} stop`])];
+  for (const [cause, phrase, name] of stops) {
     const rows = findGuideRow(guide, { contains: phrase }).filter((row) => row.first.includes(phrase));
-    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${phrase}" (the ${cause} stop), expected one (#331).`);
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${phrase}" (${name}), expected one (#331, #333).`);
     for (const row of rows) {
-      if (NPM_GUIDE_IT.includes(cause) && !row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${cause} stop doesn't say whose move it is ("Your IT admin's").`);
-      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${cause} stop says "team": the guide says "Manager".`);
+      if (NPM_GUIDE_IT.includes(cause) && !row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} says "team": the guide says "Manager".`);
     }
   }
   return problems;
@@ -3618,9 +3641,58 @@ function lint() {
       const viaProxy = msStop("register", offline, { withId: false, platform: "windows", fallback: FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" } });
       if (viaProxy.cause !== "tool" || viaProxy.sentence !== `${FALLBACK} ${proxySentence("Microsoft's setup service", "the line below")}`) failures.push(`self-test: msStop register (unreachable through a proxy) gave ${JSON.stringify(viaProxy)}`);
     }
+    // The sign-in stop (spec #281, ticket #294): the same Module, the step "sign-in". The readings of the packages before come first, then
+    // an AADSTS code, then nothing placed, which is today's sentence byte for byte. The several-accounts text never comes from `auth login`.
+    {
+      const SIGN_IN_FALLBACK = "Sign-in didn't finish.";
+      const SIGN_IN = {
+        aadsts:
+          "Sign-in didn't finish: Microsoft refused it. Check that you signed in with your Microsoft 365 work or school account. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
+        nothing: "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.",
+      };
+      const AADSTS_50020 = "AADSTS50020: User account from identity provider does not exist in tenant (fake, FAKE_MS_FAIL=login).";
+      const AADSTS_QUOTED = "AADSTS50020: User account 'ana@contoso.example' from identity provider 'https://sts.fake-ms.invalid/' does not exist in tenant 'Contoso Ltd'.";
+      const AADSTS_QUOTED_SAID = "AADSTS50020: User account '<name>' from identity provider '<name>' does not exist in tenant '<name>'.";
+      const PLAIN = "Sign-in failed (fake, FAKE_MS_FAIL=login-plain).";
+      const SIGN_IN_TESTS = [
+        ["an AADSTS code", red(AADSTS_50020) + SESSION, "aadsts", SIGN_IN.aadsts, AADSTS_50020],
+        ["an AADSTS code with quoted names", red(AADSTS_QUOTED) + SESSION, "aadsts", SIGN_IN.aadsts, AADSTS_QUOTED_SAID],
+        ["a plain failure", red(PLAIN) + SESSION, "nothing", SIGN_IN.nothing, PLAIN],
+        ["a plain failure in the tool's own words about the environment", red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION, "nothing", SIGN_IN.nothing, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+        ["an AADSTS code only in an earlier print", red("AADSTS50020: an earlier problem (fake).") + "Retrying\n" + red(PLAIN) + SESSION, "nothing", SIGN_IN.nothing, PLAIN],
+        ["an AADSTS code only in a yellow warning", yellow("AADSTS50076 asks for more (fake).") + red(PLAIN) + SESSION, "nothing", SIGN_IN.nothing, PLAIN],
+        ["an empty text", "", "nothing", SIGN_IN.nothing, ""],
+        ["only a session line", SESSION, "nothing", SIGN_IN.nothing, ""],
+        // the register-only rows never read a sign-in
+        ["several cached accounts text", ACCOUNTS, "nothing", SIGN_IN.nothing, ACCOUNTS_SAID],
+        ["no developer environment text", NO_ENVIRONMENT, "nothing", SIGN_IN.nothing, NO_ENVIRONMENT_SAID],
+      ];
+      for (const [what, text, cause, sentence, line] of SIGN_IN_TESTS) {
+        const got = msStop("sign-in", text, { platform: "windows" });
+        if (JSON.stringify(got) !== JSON.stringify({ cause, sentence, line })) failures.push(`self-test: msStop sign-in (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify({ cause, sentence, line })}`);
+        const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "sign-in", "windows", SIGN_IN_FALLBACK], { input: text, encoding: "utf8" });
+        if (run.status !== 0 || run.stdout !== `${stopWith(sentence, line)}\n`) failures.push(`self-test: setup-check.mjs ms-stop sign-in (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+      }
+      // the readings of packages 2, 3 and 4 stay ahead of the rows, with the sign-in clause in front
+      const certificate = red("TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again.") + SESSION;
+      const cert = msStop("sign-in", certificate, { platform: "windows", fallback: SIGN_IN_FALLBACK });
+      if (cert.cause !== "tool" || cert.sentence !== `${SIGN_IN_FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push(`self-test: msStop sign-in (a certificate the network showed) gave ${JSON.stringify(cert)}`);
+      const offline = red("Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.") + SESSION;
+      const viaProxy = msStop("sign-in", offline, { platform: "windows", fallback: SIGN_IN_FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" } });
+      if (viaProxy.cause !== "tool" || viaProxy.sentence !== `${SIGN_IN_FALLBACK} ${proxySentence("Microsoft's setup service", "the line below")}`) failures.push(`self-test: msStop sign-in (unreachable through a proxy) gave ${JSON.stringify(viaProxy)}`);
+      // the fallback clause is the shell's: with none given, the Module's own clause is used
+      if (msStop("sign-in", certificate, { platform: "windows" }).sentence !== `${SIGN_IN_FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push("self-test: msStop sign-in with no fallback clause did not use \"Sign-in didn't finish.\"");
+      // the command: no path word, and a platform that is neither windows nor mac is usage
+      for (const args of [["sign-in", "no-id", "windows"], ["sign-in", "linux"]]) {
+        const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", ...args], { input: "", encoding: "utf8" });
+        if (run.status !== 2) failures.push(`self-test: setup-check.mjs ms-stop ${args.join(" ")} gave exit ${run.status}, expected 2 (usage)`);
+      }
+      const bare = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "sign-in"], { input: "", encoding: "utf8" });
+      if (bare.status !== 0 || bare.stdout !== `${SIGN_IN.nothing}\n`) failures.push(`self-test: setup-check.mjs ms-stop sign-in gave exit ${bare.status} and ${JSON.stringify(bare.stdout)}`);
+    }
     // an unknown step, or a path that is neither with-id nor no-id: null, and exit 2 from the command
     if (msStop("frobnicate", "", { withId: false }) !== null) failures.push("self-test: msStop for an unknown step gave something");
-    for (const args of [["frobnicate", "no-id", "windows"], ["register", "maybe-id", "windows"], ["register"], ["sign-in", "no-id", "windows"]]) {
+    for (const args of [["frobnicate", "no-id", "windows"], ["register", "maybe-id", "windows"], ["register"]]) {
       const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", ...args], { input: "", encoding: "utf8" });
       if (run.status !== 2) failures.push(`self-test: setup-check.mjs ms-stop ${args.join(" ")} gave exit ${run.status}, expected 2 (usage)`);
     }
@@ -3634,8 +3706,15 @@ function lint() {
     registerLiteral("a Node.js stop that holds the no-developer-environment words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft couldn\'t give you a developer environment.");\n', 1);
     registerLiteral("a Node.js stop that holds the too-slow words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft didn\'t register the app: it took too long to set up your developer environment.");\n', 1);
     registerLiteral("a stop that is the fallback clause alone", "scripts/install/install-windows.ps1", `Stop-Setup "${FALLBACK}" -Said $MsSaid\n`, 0);
-    registerLiteral("the ID path's own advice, which stays in the shells", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 0);
-    registerLiteral("the sign-in sentence, which keeps today's words", "scripts/install/install-mac.sh", `ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 0);
+    registerLiteral("the ID path's old advice (#293)", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 1);
+    registerLiteral("the ID path's old advice, as a Node.js stop's words", "scripts/install/install-windows.mjs", `stopSetup("Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.");\n`, 1);
+    registerLiteral("the ID path's nothing-placed sentence in the Module is not a shell's", "scripts/install/setup-check.mjs", `const S = "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.";\n`, 0);
+    // The sign-in stop (ticket #294): its sentences are the Module's too; a shell holds only "Sign-in didn't finish."
+    registerLiteral("a Mac sign-in stop that holds today's sentence", "scripts/install/install-mac.sh", `ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 1);
+    registerLiteral("a PowerShell sign-in stop that holds today's sentence", "scripts/install/install-windows.ps1", `Stop-Setup (Get-MsStop "Sign-in didn't finish." 'If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid\n`, 1);
+    registerLiteral("a Node.js sign-in stop that holds the AADSTS sentence", "scripts/install/install-windows.mjs", 'stopSetup("Sign-in didn\'t finish: Microsoft refused it.");\n', 1);
+    registerLiteral("a sign-in stop that holds the account advice", "scripts/install/install-mac.sh", 'stop "Check that you signed in with your Microsoft 365 work or school account."\n', 1);
+    registerLiteral("a sign-in stop that is the fallback clause alone", "scripts/install/install-windows.mjs", 'stopSetup("Sign-in didn\'t finish.", { said: login.said });\n', 0);
     registerLiteral("a comment that names the sentence", "scripts/install/install-windows.ps1", `# the stop says "${SENTENCE.accounts}"\n`, 0);
     registerLiteral("the Module itself", "scripts/install/setup-check.mjs", `const S = "${SENTENCE.accounts}";\n`, 0);
     for (const rel of files) failures.push(...registerLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
@@ -4370,9 +4449,19 @@ function lint() {
       ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npmCall\("tool", \["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/],
       ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
     ]) {
-      const text = fs.readFileSync(path.join(APP, file), "utf8");
-      if (!lockDir.test(text) || !ci.test(text)) failures.push(`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`);
+      failures.push(...toolInstallProblems(file, fs.readFileSync(path.join(APP, file), "utf8"), lockDir, ci, rel));
     }
+    // The rule shown red on made-up installer text (#333): the Mac's relay form (npm_call tool ci --prefix "$TOOLS" ...) holds --ignore-scripts.
+    const eighth = (what, got, want) => {
+      if (got.length !== want) failures.push(`self-test: ${what}: expected ${want} problem(s), got ${got.length}`);
+    };
+    const handsOver = /"\$APP_DIR\/scripts\/install\/cli"/;
+    const macCi = /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/;
+    const macText = '  SETUP_LOCK="$APP_DIR/scripts/install/cli"\n  3) npm_call tool ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$NPM_STOP" ;;\n';
+    eighth("the eighth rule: the Mac's relay form with --ignore-scripts", toolInstallProblems("x.sh", macText, handsOver, macCi, rel), 0);
+    eighth("the eighth rule: the Mac's relay form without --ignore-scripts", toolInstallProblems("x.sh", macText.replace(" --ignore-scripts", ""), handsOver, macCi, rel), 1);
+    eighth("the eighth rule: a bare npm ci on the Mac is not the relay form", toolInstallProblems("x.sh", macText.replace("npm_call tool ci", "npm ci"), handsOver, macCi, rel), 1);
+    eighth("the eighth rule: the lock not handed over", toolInstallProblems("x.sh", macText.replace("$APP_DIR/scripts/install/cli", "$APP_DIR"), handsOver, macCi, rel), 1);
   }
 
   // ---- Ninth rule: every call to Microsoft's setup tool goes through its helper, written out, and fits the contract ----
@@ -4776,8 +4865,8 @@ function lint() {
       return realMac.mac.replace(from, to);
     };
     macCase("the real files, every Mac Node.js sentence the Windows twin's after the substitution table", realMac.mac, 0);
-    const unpackStop = "Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer";
-    const downloadStop = "Check your internet connection and double-click Install-Mordecai again.";
+    const unpackStop = "Mordecai setup, then $(rerun_copy). If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer";
+    const downloadStop = "Check your internet connection and $(rerun_copy).";
     const inFolder = ', or Install-Mordecai in your Mordecai folder (\\"/Users/example/Mordecai\\")';
     macCase("a Mac sentence one word different from its twin", macEdit("Setup uses it for Mordecai only.", "Setup runs it for Mordecai only."), 1);
     macCase("a Mac sentence with Windows left in it", macEdit("but this Mac wouldn't run it from your home folder", "but Windows wouldn't run it from your home folder"), 1);
@@ -5179,6 +5268,10 @@ function lint() {
     expectProblems("the guide's npm rows as they are", npmGuideProblems(readGuide(real)), 0);
     expectProblems("no row for the sign-in stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES["sign-in"], "refused the login"))), 1);
     expectProblems("no row for the files stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES.files, "holding a thing"))), 1);
+    expectProblems("no row for the Mac's files stop", npmGuideProblems(readGuide(real.replace(NPM_MAC_PHRASES.files, "wouldn't let a thing change"))), 1);
+    expectProblems("no row for the Mac's root-owned cache stop", npmGuideProblems(readGuide(real.replace(NPM_MAC_PHRASES["cache-owner"], "belongs to someone"))), 1);
+    expectProblems("the cache row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. An earlier `sudo npm`", "An earlier `sudo npm`"))), 1);
+    expectProblems("the Windows files row, which no longer holds the Mac's phrase, is not the Mac's row", npmGuideProblems(readGuide(real.replace(`"... ${NPM_MAC_PHRASES.files}" (on a Mac)`, `"... a program on this computer is ${NPM_PHRASES.files}"`))), 2);
     expectProblems("a sign-in row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. The package source wants a sign-in", "The package source wants a sign-in"))), 1);
     expectProblems("two rows for the disk stop", npmGuideProblems(readGuide(real.replace(`| "... this computer's ${NPM_PHRASES.disk}"`, `| "... this computer's ${NPM_PHRASES.disk}" | x |\n| "... this computer's ${NPM_PHRASES.disk}"`))), 1);
     failures.push(...npmGuideProblems(readGuide()));

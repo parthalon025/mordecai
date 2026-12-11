@@ -13,6 +13,7 @@ import {
   NPM_CAUSES,
   NPM_CERTIFICATE_WORDS,
   NPM_ERRORS,
+  NPM_MAC_PHRASES,
   NPM_PHRASES,
   NPM_STOP_ROUTES,
   npmBlocked,
@@ -204,6 +205,18 @@ export function npmFailures() {
     `Couldn't install ${APP_PARTS}: npm's cache folder on this Mac belongs to another account, so npm can't change it.`,
     `This is for your IT admin: show them ${detail("mac")}; npm names the folder and the command that fixes it.`,
   ]);
+  // The Mac's own files words (#333): the usual EACCES on a Mac is a folder this account doesn't own or npm's root-owned cache, never antivirus.
+  same("files, Mac, an EACCES with no cache note: the Mac's words, a folder this account doesn't own", stop("mac", "app", "EACCES", PUBLIC).slice(0, 2), [
+    `Couldn't install ${APP_PARTS}: ${NPM_MAC_PHRASES.files}. A folder your account doesn't own, or security software, is the usual cause.`,
+    `Close any program that has files in /Users/x/Mordecai open. If it stops here again, show your IT admin ${detail("mac")}.`,
+  ]);
+  same("files, Mac: neither sentence says antivirus", ["EACCES", "EACCES_CACHE", "EBUSY"].some((sample) => /antivirus/i.test(stop("mac", "app", sample, PUBLIC).join("\n"))), false);
+  same("files, Mac, the cache note: the cache words", stop("mac", "app", "EACCES_CACHE", PUBLIC)[0].includes(NPM_MAC_PHRASES["cache-owner"]), true);
+  same("files, Mac: the cache note is read only on a Mac", stop("ps", "app", "EACCES_CACHE", PUBLIC)[0].includes(NPM_MAC_PHRASES["cache-owner"]), false);
+  same("blocked, Mac: the Windows words of app control never match, the failure falls to its code", [
+    stop("mac", "app", "ESBUILD_UNKNOWN", PUBLIC)[0],
+    stop("mac", "app", "ESBUILD_APPLOCKER", PUBLIC)[0],
+  ], [`${lead(APP_PARTS)} ${NPM_PHRASES.unknown} on its own.`, `${lead(APP_PARTS)} ${NPM_PHRASES.unknown} on its own.`]);
   same("blocked: the program's name, never a path, and whose move", stop("ps", "app", "ESBUILD_UNKNOWN", PUBLIC).slice(0, 2), [
     `Couldn't install ${APP_PARTS}. Your organization's app control, or its security software, ${phrase("blocked")} (esbuild.exe).`,
     `This is for your IT admin: ask them to allow programs to run from ${FOLDER}.`,

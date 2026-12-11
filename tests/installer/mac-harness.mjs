@@ -1346,7 +1346,7 @@ export function curlAskedProblems(want, calls) {
 
 /**
  * msCallCounts: a map from a call pattern (a regex, matched against each call's arguments joined by spaces, as the Windows harness's
- * MsCalls) to the exact number of calls this run must have made that match it, beside the presence-only noMsCalls. A different count
+ * MsCalls) to the exact number of calls this run must have made that match it, beside the presence-only msCalls. A different count
  * fails, naming it: one `^app deploy$` catches an update that ran twice.
  */
 export function msCallCountProblems(counts, calls) {
@@ -1354,6 +1354,15 @@ export function msCallCountProblems(counts, calls) {
     const got = calls.filter((c) => new RegExp(re).test(c.argv.join(" "))).length;
     return got === want ? [] : [`ms was asked ${got} time(s) for /${re}/, not ${want}`];
   });
+}
+
+/**
+ * msCalls (#293): regexes, each matched against the arguments of the setup-tool calls the run recorded, joined by spaces (the Windows
+ * harness's MsCalls). Each must match at least one call; a pattern no call matched is reported, naming it. Presence only: how many is
+ * msCallCounts' question, which of the tool's verbs must never be reached is noMsCalls'.
+ */
+export function msCallProblems(patterns, calls) {
+  return (patterns ?? []).flatMap((re) => (calls.some((c) => new RegExp(re).test(c.argv.join(" "))) ? [] : [`ms was never asked for /${re}/`]));
 }
 
 /**

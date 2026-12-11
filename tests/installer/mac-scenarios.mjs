@@ -82,6 +82,10 @@
 //               to null, which unsets them
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
+//   msCalls     (#293) a list of call patterns, beside the presence-only msCallCounts' counts: each regex (on the call's arguments joined by
+//               spaces, as the Windows harness's MsCalls) must match at least one setup-tool call this run made, as
+//               ["^app init --display-name Mordecai --repo native --environment-id <id>$"] (the call carried the ID the phase typed);
+//               a pattern no call matched fails, naming it. noMsCalls is the other presence key: verbs never reached
 //   fileCounts  a map from a file of the app folder to a map from a regex to the number of times it must match the file's text after the run,
 //               as { "ms.config.json": { "apis/shared_office365\"": 1 } }
 //   npmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
@@ -141,7 +145,8 @@
 //               question at the next update). The before step share-later writes yes and a line break into it, as INSTALL.md's Terminal line does
 //   clipboard   a regex (its source) the last text copied must match: /share/ for a share link, /play/ for the app's own link
 //   dialogs     rules for this phase's dialogs, tried before the global ones, in their shape ({ match, choose, fill, click }): the sharing question
-//               and the addresses it asks for are answered here
+//               and the addresses it asks for are answered here, and so is the environment ID question (the global rule answers it with an
+//               empty string, which is no ID; a phase that types one names its own rule, #293, and msCalls then shows the call carried it)
 //   setupHas/setupLacks  names in the setup folder that must (not) be there after the phase
 //   setupNode   listed: the setup folder's node/bin/node reports the version the downloads list names
 //   ownNode     true: setup ran a program of its own Node.js (the stand-in in the setup folder records each call but its version switch)
@@ -203,7 +208,7 @@ export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstall
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
+  "keeps", "noMsCalls", "msCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
   "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
@@ -240,13 +245,16 @@ const CLOSING_JUST_ME = ["Its link is copied\\. Only you can open it for now:", 
 const CLOSING_UPDATE = "Its link is copied\\. It opens for you and for anyone who already has access:";
 const CLOSING_UPDATE_PEOPLE = "Its link is copied\\. It opens for you, for ana@example\\.com,ben@example\\.com and for anyone who already has access:";
 const NO_PASTE_WORDS = ["paste it into an email"];
+// The line setup shows before it runs a failed npm call once more to read what npm says (setup-check.mjs NPM_RERUN_LINE, #333), any run of
+// white space between words in the Terminal. A successful install never shows it, and never leaves npm-error.txt in the setup folder.
+const NPM_RERUN_LINE = "npm\\s+stopped\\.\\s+Setup\\s+is\\s+running\\s+it\\s+once\\s+more\\s+to\\s+read\\s+what\\s+it\\s+says\\.";
 
 export const SCENARIOS = {
   fresh: {
     description: "First install with the Terminal line (get-mordecai.sh to bash -c), the release zip of this working tree, the real npm install and build on this Mac.",
     expect: "green",
     realBuild: true,
-    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS], lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
+    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS, NPM_RERUN_LINE], setupLacks: ["npm-error.txt"], lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
   },
   update: {
     description: "fresh with the fake build, then the Update Mordecai icon (Update Mordecai.command, which fetches the getter through the curl stand-in): an update that keeps the registered app.",
@@ -1120,8 +1128,13 @@ const SAID_TLS_TRUST = "Microsoft said: TLS certificate trust failed\\. Configur
 const SAID_TLS_PRESENTED = "Microsoft said: The service presented a TLS certificate that could not be validated\\. Try again later\\.";
 const SAID_OFFLINE = "Microsoft said: Network request failed for POST https://api\\.fake-ms\\.invalid/apps\\. DNS lookup failed - unable to resolve hostname\\.";
 const MADE_UP_ENV_ID = "11111111-2222-4333-8444-555555555555";
-const ENV_ID_PHASE = {
+// A phase that types the made-up ID at the environment ID question and shows the setup tool's call carried it (#293).
+const TYPED_ENV_ID = {
   dialogs: [{ match: "^Did your IT admin give you an environment ID", fill: MADE_UP_ENV_ID, click: "OK" }],
+  msCalls: [`^app init --display-name Mordecai --repo native --environment-id ${MADE_UP_ENV_ID}$`],
+};
+const ENV_ID_PHASE = {
+  dialogs: TYPED_ENV_ID.dialogs,
   msCallCounts: { [`^app init --display-name Mordecai --repo native --environment-id ${MADE_UP_ENV_ID}$`]: 2, "^app add data-source": 0 },
 };
 // A phase that stops at registration with the setup tool's certificate stop: one retry with the trust option, the whole stop dialog,
@@ -1174,12 +1187,12 @@ export const CERT_SCENARIOS = {
     ],
   },
   "cert-already-trusted": {
-    description: "A Mac whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn't trust (cert-always): no retry and no retry line, one install of the setup tool, and the certificate stop with npm's line (read from npm's debug log).",
+    description: "A Mac whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn't trust (cert-always): no retry and no retry line, but the rerun line (#333) and the setup tool's install once more (two installs, both with the option), then the certificate stop with npm's line.",
     expect: "green",
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "cert-always", NODE_OPTIONS: "--use-system-ca" }, npmLogs: "sandbox", expectStop: CERT_TOOL_STOP, notSaw: [CERT_RETRY_LINE],
-        npmInstalls: ["trust"], noMsCalls: EVERY_MS_VERB, ...CERT_TOOL_DIALOG,
+        npmInstalls: ["trust", "trust"], sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*Setup stopped:`], noMsCalls: EVERY_MS_VERB, ...CERT_TOOL_DIALOG,
       },
     ],
   },
@@ -1237,10 +1250,12 @@ const NPM_PROXY_TEXT =
 const NPM_SCRIPT_TEXT =
   "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the lines starting with \"npm error\" in the Terminal window.";
 const NPM_TODAY_TEXT = "Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong.";
-// The whole stop dialog after the setup tool's install: its words, then the dialog's own closing paragraph.
-const npmToolStop = (text) => ({
+// What npm said when it couldn't find its package source (the stand-in's ENOTFOUND), as the Module's last paragraph (#333).
+const NPM_SAID_NOT_FOUND = "npm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)";
+// The whole stop dialog after the setup tool's install: its words, npm's own paragraph (#333) when the stop has one, then the dialog's own closing paragraph.
+const npmToolStop = (text, said = "") => ({
   expectStop: wordsPattern(`${TOOL_COULDNT_TEXT} ${text}`),
-  stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(`${TOOL_COULDNT_TEXT} ${text}`)}\\n\\nThe Terminal window shows the details\\.`],
+  stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(`${TOOL_COULDNT_TEXT} ${text}`)}${said ? `\\n\\n${escapeWords(said)}` : ""}\\n\\nThe Terminal window shows the details\\.`],
 });
 // The setup tool's proxy sentence (#381), the line that tells it to use the run's HTTPS_PROXY, and its line naming a proxy, cleaned.
 const TOOL_PROXY_TEXT =
@@ -1267,32 +1282,32 @@ export const PROXY_SCENARIOS = {
     phases: [proxyRecovers()],
   },
   "proxy-npm-fails": {
-    description: "The proxy this Mac is set to use doesn't get through either (offline-always): one retry through it, then \"Couldn't download Microsoft's setup tool (...).\" and the proxy sentence with npm's package source and the Terminal window; exactly two npm calls and nothing after.",
+    description: "The proxy this Mac is set to use doesn't get through either (offline-always): one retry through it, then \"Couldn't download Microsoft's setup tool (...).\" and the proxy sentence with npm's package source and the Terminal window, then npm's own paragraph (#333); exactly two npm calls (the retry is the one more run, so no rerun line) and nothing after.",
     expect: "green",
     phases: [
       {
-        entry: "package", proxySettings: "manual", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_PROXY_TEXT), sawInWindow: [PROXY_RETRIED],
+        entry: "package", proxySettings: "manual", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_PROXY_TEXT, NPM_SAID_NOT_FOUND), sawInWindow: [PROXY_RETRIED], notSaw: [NPM_RERUN_LINE],
         npmInstalls: ["plain", "trust"], npmProxied: ["direct", "proxy"], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
       },
     ],
   },
   "proxy-npm-script": {
-    description: "This Mac finds its proxy through a proxy script (ProxyAutoConfigEnable), and npm can't connect directly: no retry line, and the script sentence with the Terminal window; one npm call.",
+    description: "This Mac finds its proxy through a proxy script (ProxyAutoConfigEnable), and npm can't connect directly: no retry line, the rerun line (#333) and two npm calls (the second reads npm's words), then the script sentence with the Terminal window and npm's own paragraph.",
     expect: "green",
     phases: [
       {
-        entry: "package", proxySettings: "script", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_SCRIPT_TEXT), notSaw: [PROXY_RETRY_LINE],
-        npmInstalls: ["plain"], npmProxied: ["direct"], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+        entry: "package", proxySettings: "script", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_SCRIPT_TEXT, NPM_SAID_NOT_FOUND), notSaw: [PROXY_RETRY_LINE],
+        sawInWindow: [NPM_RERUN_LINE], npmInstalls: ["plain", "plain"], npmProxied: ["direct", "direct"], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
       },
     ],
   },
   "proxy-npm-none": {
-    description: "No proxy setting at all (the default fixture), and npm can't connect (offline-always): no retry, today's words byte for byte, one npm call. It holds today's path.",
+    description: "No proxy setting at all (the default fixture), and npm can't connect (offline-always): no retry, today's words byte for byte, then npm's own paragraph (#333), and two npm calls (the rerun line, then the second run that reads npm's words).",
     expect: "green",
     phases: [
       {
-        entry: "package", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_TODAY_TEXT), notSaw: [PROXY_RETRY_LINE, wordsPattern(NPM_PROXY_TEXT), wordsPattern(NPM_SCRIPT_TEXT)],
-        npmInstalls: ["plain"], npmProxied: ["direct"], noTrust: true, noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+        entry: "package", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_TODAY_TEXT, NPM_SAID_NOT_FOUND), notSaw: [PROXY_RETRY_LINE, wordsPattern(NPM_PROXY_TEXT), wordsPattern(NPM_SCRIPT_TEXT)],
+        sawInWindow: [NPM_RERUN_LINE], npmInstalls: ["plain", "plain"], npmProxied: ["direct", "direct"], noTrust: true, noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
       },
     ],
   },
@@ -1434,6 +1449,98 @@ export const ICON_PROXY_SCENARIOS = {
 Object.assign(PROXY_SCENARIOS, ICON_PROXY_SCENARIOS);
 Object.assign(SCENARIOS, PROXY_SCENARIOS);
 
+// ---- What npm said (#329, #333) ----
+// The Windows harness's npm scenarios (scenarios.ps1, $NpmStops), on the Mac, with "Terminal window" and the Mac's blank-line join. The
+// stand-in npm fails the app's install (install:<sample>) or the setup tool's npm ci from its lock (tool:<sample>) with the npm 11 error
+// a sample of npm-samples.mjs holds, and writes npm's debug log too (:once fails the first call only; the harness gives each phase its
+// own FAKE_NPM_STATE). Each run shows the failed call, the rerun line and the second run, which keeps npm's text for the stop: the
+// Module's words, then npm's own paragraph. Each scenario names one step and one cause; the causes are proven in the gate
+// (tests/lint/installer-npm.mjs). The company-source ones set npm_config_registry as cert-always does, to a made-up source. The
+// application-control stop is Windows-only: a Mac failure with those words falls to its code (a gate fixture), so no Mac scenario.
+// #388 turns npm-network and npm-files (the app's step on the public source) into skip scenarios later.
+const COMPANY_FEED = "https://packages.contoso.invalid/npm/";
+const APP_PARTS = "the parts the app is built from";
+const NPM_NOT_THIS = ["Check your internet connection", "ask your IT admin whether a proxy", "[Ff]orc(e|ing)\\b", "[Rr]un setup again"];
+const NPM_NO_WEEK = ["[Ww]eek"];
+// The whole stop dialog: each paragraph of the Module's stop, a blank line apart, then the dialog's own closing paragraph.
+const npmAppStop = (...paragraphs) => ({ stopDialog: [`^Setup stopped\\.\\n\\n${paragraphs.map(escapeWords).join("\\n\\n")}\\n\\nThe Terminal window shows the details\\.`] });
+const NPM_STOPPED_AT_APP = { npmLogs: "sandbox", npmInstalls: ["plain", "plain", "plain"], setupLacks: ["npm-error.txt"], noMsCalls: NOTHING_AFTER_UPLOAD };
+
+export const NPM_SCENARIOS = {
+  "npm-held-back": {
+    description: "The company package source has no such version yet (install:E404, a made-up company source), at the app's step: today's held-back words word for word, a blank line between paragraphs, then \"npm said: E404\"; the rerun line first, npm's own line in the Terminal window, no npm-error.txt left.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "install:E404", npm_config_registry: COMPANY_FEED }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't download ${APP_PARTS}\\.`,
+        ...npmAppStop(
+          `Couldn't download ${APP_PARTS}. Your organization's package source (packages.contoso.invalid) didn't have a part this version needs. Such sources often hold new versions back for about a week.`,
+          'Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.',
+          "npm said: E404",
+        ),
+        lastNotSaw: NPM_NOT_THIS.slice(0, 2), sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+E404`],
+      },
+    ],
+  },
+  "npm-network": {
+    description: "The connection drops while npm gets the app's parts (FAKE_NPM_FAIL=install, ECONNRESET, the public source): today's connection words word for word, then \"npm said: read ECONNRESET (ECONNRESET)\"; the rerun line first, no npm-error.txt left.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "install" }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't download ${APP_PARTS}\\.`,
+        ...npmAppStop(
+          `Couldn't download ${APP_PARTS}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`,
+          "npm said: read ECONNRESET (ECONNRESET)",
+        ),
+        lastNotSaw: NPM_NO_WEEK, sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+ECONNRESET`],
+      },
+    ],
+  },
+  "npm-sign-in-tool": {
+    description: "The company package source refuses the sign-in at the setup tool's npm ci (tool:E401, a made-up company source): the sign-in sentence (waiting won't help, the IT admin refreshes it) and \"npm said: Unable to authenticate, ... (E401)\", never \"Check your internet\" or \"a week\"; two npm calls and no call to the setup tool.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "tool:E401", npm_config_registry: COMPANY_FEED }, npmLogs: "sandbox", npmInstalls: ["plain", "plain"], setupLacks: ["npm-error.txt"], noMsCalls: EVERY_MS_VERB,
+        expectStop: "Couldn't download Microsoft's setup tool",
+        ...npmAppStop(
+          "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Your organization's package source (packages.contoso.invalid) refused this computer's sign-in, so waiting won't help.",
+          'This is for your IT admin: ask them to refresh your npm sign-in for packages.contoso.invalid. They can read the lines starting with "npm error" in the Terminal window.',
+          "npm said: Unable to authenticate, your authentication token seems to be invalid. (E401)",
+        ),
+        lastNotSaw: [...NPM_NOT_THIS, ...NPM_NO_WEEK], sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+E401`],
+      },
+    ],
+  },
+  "npm-files": {
+    description: "The npm cache folder belongs to another account (install:EACCES_CACHE: EACCES with npm's root-owned cache note, the public source): the stop says the cache folder belongs to another account and that it is the IT admin's move, never antivirus, then npm's own line; run again with the fault gone, setup finishes and registers once. (A Mac EACCES without the note reads the Mac's files words, a gate fixture.)",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "install:EACCES_CACHE" }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't install ${APP_PARTS}:`,
+        ...npmAppStop(
+          `Couldn't install ${APP_PARTS}: npm's cache folder on this Mac belongs to another account, so npm can't change it.`,
+          'This is for your IT admin: show them the lines starting with "npm error" in the Terminal window; npm names the folder and the command that fixes it.',
+          "npm said: EACCES: permission denied, open '<user folder>' (EACCES)",
+        ),
+        lastNotSaw: ["[Aa]ntivirus", ...NPM_NOT_THIS, ...NPM_NO_WEEK], sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+EACCES[\\s\\S]*Your\\s+cache\\s+folder\\s+contains\\s+root-owned\\s+files`],
+      },
+      RESUME,
+    ],
+  },
+  "npm-transient": {
+    description: "The first install of the app's parts fails and the second run passes (install:EBUSY:once): the Terminal window shows the rerun line, setup finishes, no stop, and no npm-error.txt is left.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "install:EBUSY:once" }, npmLogs: "sandbox", npmInstalls: ["plain", "plain", "plain"], setupLacks: ["npm-error.txt"],
+        sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+EBUSY`], notSaw: ["Setup stopped"], check: "fresh",
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, NPM_SCENARIOS);
+
 // ---- A network that needs a proxy: setup's upload on the Mac (#377, #382) ----
 // The Windows harness's proxy-upload scenarios (scenarios.ps1, $ProxyUpload), on the Mac. The stand-in setup tool links the copy to an
 // https:// address on a .invalid host (FAKE_MS_FAIL=init-remote-proxy), so the push goes to the run's proxy and nowhere else: port 1 on
@@ -1504,32 +1611,57 @@ const STOP_ACCOUNTS = "Microsoft didn't register the app: more than one account 
 const SAID_TIMEOUT = "Microsoft said: Failed to resolve a developer environment\\. Timed out waiting for a Developer environment to provision\\. Try again\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
 const SAID_REFUSED_CODE = "Microsoft said: AADSTS53003: Access has been blocked by Conditional Access policies\\. The access policy does not allow token issuance\\. Timestamp: 2026-12-10 09:41:07Z \\(fake, FAKE_MS_FAIL=init-aadsts\\)";
 const SAID_ACCOUNTS = "Microsoft said: Multiple accounts are cached and no active account is selected\\. <email> <email> Run `ms auth switch` to choose the account to use \\(fake, FAKE_MS_FAIL=init-accounts\\)\\.";
+// The sign-in stops (spec #281, ticket #294), as the Module words them (the same words as the Windows scenarios' $StopSignIn*).
+const STOP_SIGN_IN_REFUSED = "Sign-in didn't finish: Microsoft refused it\\. Check that you signed in with your Microsoft 365 work or school account\\. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\\.";
+const STOP_SIGN_IN_PLAIN = "Sign-in didn't finish\\. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you\\.";
+const CREATION_SETTING = "Allow app creation with the Copilot Managed Runtime command line interface \\(CLI\\)";
+const STOP_NOTHING_PLACED_ID = `Microsoft didn't register the app\\. Check the environment ID first\\. If it is right, this is for your IT admin: ask them to check that "${CREATION_SETTING}" is on for that environment \\(in the admin center, under Copilot > Settings > Managed apps\\), and that Copilot Managed Runtime is available to your organization\\.`;
+const STOP_CREATION_OFF = `Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool\\. This is for your IT admin: ask them to turn on "${CREATION_SETTING}" for that environment \\(in the admin center, under Copilot > Settings > Managed apps\\), or to make you an admin of that environment\\.`;
+const SAID_CREATION_OFF = "Microsoft said: App creation with the command line interface is not allowed in the environment \\(assumed wording, fake, FAKE_MS_FAIL=init-creation-off\\)\\.";
 const NO_GUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 // A register fault on the Mac: the stop dialog (the stop, then the "Microsoft said:" paragraph), nothing connected or published, and a second
 // phase that removes the fault, uses the fresh check and so asserts exactly one registration in that phase.
-const registerFault = (description, fail, stop, said, { notSaw = [] } = {}) => ({
+// With `typed` (#293) the phases answer the environment ID question with the made-up ID, and msCalls shows the call carried it (the second
+// phase registers with it too, once).
+const registerFault = (description, fail, stop, said, { notSaw = [], typed = false } = {}) => ({
   description,
   expect: "green",
   phases: [
     {
       entry: "package", env: { FAKE_MS_FAIL: fail },
+      ...(typed ? TYPED_ENV_ID : {}),
       stopDialog: [`^Setup stopped\\.\\n\\n${stop}\\n\\n${said}\\n\\nThe Terminal window shows the details\\.`],
       expectStop: stop, lastNotSaw: ["Session ID", NO_GUID, ...notSaw], sawInWindow: ["Session ID: [0-9a-f-]{36}"],
       msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
     },
-    { entry: "package", check: "fresh" },
+    { entry: "package", check: "fresh", ...(typed ? TYPED_ENV_ID : {}) },
   ],
 });
 export const FAULT_SCENARIOS = {
+  // The sign-in stops (#294): an AADSTS code names whose move it is; a failure with no cause in it keeps today's sentence. Each runs again with the
+  // fault gone (the fresh check, one registration); app init was never called before.
   "fault-signin": {
-    description: "Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.",
+    description: "Microsoft refuses the sign-in with a Microsoft error code (FAKE_MS_FAIL=login): setup stops with the AADSTS sentence (check the account, then the IT admin), adds what Microsoft said (the code), and registers nothing. Run again with the fault gone: one registration.",
     expect: "green",
     phases: [
       {
         entry: "package", env: { FAKE_MS_FAIL: "login" },
-        stopDialog: ["^Setup stopped\\.\\n\\nSign-in didn't finish\\. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\nMicrosoft said: AADSTS50020: User account from identity provider does not exist in tenant \\(fake, FAKE_MS_FAIL=login\\)\\.\\n\\nThe Terminal window shows the details\\."],
-        expectStop: "Sign-in didn't finish\\. If your account was refused", lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_REFUSED}\\n\\nMicrosoft said: AADSTS50020: User account from identity provider does not exist in tenant \\(fake, FAKE_MS_FAIL=login\\)\\.\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: STOP_SIGN_IN_REFUSED, lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
       },
+      { entry: "package", check: "fresh" },
+    ],
+  },
+  "fault-signin-plain": {
+    description: "Microsoft refuses the sign-in with no cause in it (FAKE_MS_FAIL=login-plain): setup stops with today's sentence exactly (ask your IT admin whether Copilot Managed Runtime is turned on for you), adds what Microsoft said, and registers nothing. Run again with the fault gone: one registration.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "login-plain" },
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_PLAIN}\\n\\nMicrosoft said: Sign-in failed \\(fake, FAKE_MS_FAIL=login-plain\\)\\.\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: STOP_SIGN_IN_PLAIN, lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
+      },
+      { entry: "package", check: "fresh" },
     ],
   },
   "fault-register": {
@@ -1557,6 +1689,16 @@ export const FAULT_SCENARIOS = {
   "fault-register-refused-code": registerFault(
     "Microsoft refuses registering with a Microsoft error code (FAKE_MS_FAIL=init-aadsts): setup stops with the AADSTS sentence, the code whole in the line after \"Microsoft said:\" (no trace or correlation id, no session id), and nothing is connected. Run again with the fault gone: one registration.",
     "init-aadsts", STOP_REFUSED_CODE, SAID_REFUSED_CODE, { notSaw: ["Trace ID", "Correlation ID"] },
+  ),
+  // An environment ID typed in (#293): the call carries it (msCalls), and the stop names the setting IT checks. The words of a refusal setup cannot place
+  // never say "turned on for that environment". Run again with the fault gone: one registration, with the ID.
+  "fault-register-env-id": registerFault(
+    "fault-register with a made-up environment ID typed in: the call carries it, and the stop says to check it, names the setting IT checks and that Copilot Managed Runtime is available to the organization (never \"turned on for that environment\"), and adds what Microsoft said. Run again with the fault gone: one registration, with the ID.",
+    "init", STOP_NOTHING_PLACED_ID, "Microsoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.", { notSaw: ["turned on for that environment"], typed: true },
+  ),
+  "fault-register-id-creation-off": registerFault(
+    "An environment ID typed in for an environment where app creation with the command line is off (FAKE_MS_FAIL=init-creation-off): the call carries the ID, setup stops with the creation-refused sentence that names the setting and is for the IT admin (never \"turned on for that environment\"), the line after \"Microsoft said:\" is the tool's, and nothing is connected. Run again with the fault gone: one registration, with the ID.",
+    "init-creation-off", STOP_CREATION_OFF, SAID_CREATION_OFF, { notSaw: ["turned on for that environment"], typed: true },
   ),
   "fault-register-accounts": registerFault(
     "Microsoft's setup tool holds several accounts and none is chosen (FAKE_MS_FAIL=init-accounts): setup stops with the several-accounts sentence (the Manager's move), the line after \"Microsoft said:\" shows both addresses as <email> and never in full, and nothing is connected. Run again with the fault gone: one registration.",
@@ -1903,6 +2045,77 @@ export const LINE_SCENARIOS = {
 };
 Object.assign(SCENARIOS, LINE_SCENARIOS);
 
+// ---- The way in, named at each pause and stop (spec #305, ticket #314) ----
+// The Terminal line (get-mordecai.sh) and the Update Mordecai icon pass MORDECAI_ENTRY (terminal-line, update-icon) to the installer, and
+// every pause and recoverable stop that tells the Manager to run setup again names that way, with the Mordecai folder in quotes. Install-
+// Mordecai.command (entry package) sets nothing: every sentence is today's, and none says "Terminal line" (entry-words-package). The
+// folder is the sandbox's <home>/Mordecai. Recorded red by #314 on the code before the fix: every sentence said "double-click Install-Mordecai
+// again", whatever the way in.
+const ENTRY_FOLDER = '\\("[^"\\n]*/Mordecai"\\)';
+const TERMINAL_LINE_PHRASE = `paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ${ENTRY_FOLDER}`;
+const UPDATE_ICON_PHRASE = `double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ${ENTRY_FOLDER}`;
+const ENTRY_TAIL = (phrase) => `The Terminal window shows the details\\. You can fix the problem and ${phrase}: it picks up where it stopped\\.$`;
+const BUILD_STOP = "The app didn't build\\.";
+// The command line tools pause (git no-tools, Apple's request opens its window): one request, no setup-tool call, the dialog and the Terminal
+// both end with the phrase.
+const toolsPause = (entry, sentence, more = {}) => ({
+  entry, git: "no-tools", xcodeSelect: "opens-window", xcodeInstallCalls: 1, expectStop: TOOLS_DIALOG_TODAY,
+  lastSaw: [sentence], sawInWindow: [sentence], lastNotSaw: ["Setup stopped"], noMsCalls: EVERY_MS_VERB, ...more,
+});
+// The Node.js question on a Mac whose Node.js reports v22: the Manager cancels, so the page is never opened and nothing is downloaded.
+const nodePause = (entry, sentence, more = {}) => ({
+  ...nodePhase({ entry, dialogs: [{ match: NODE_QUESTION, click: "Cancel", symptom: true }], expectStop: sentence, opened: [], ...NODE_LEFT_NOTHING }),
+  noNode: false, node: "v22", ...more,
+});
+export const ENTRY_SCENARIOS = {
+  "entry-words-terminal-stop": {
+    description: "The Terminal line with the fake build failing: the stop's dialog ends with the Terminal-line phrase (paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder, with the folder in quotes), not today's 'double-click Install-Mordecai again'.",
+    expect: "green",
+    phases: [{ entry: "get-mordecai", env: { FAKE_NPM_FAIL: "build" }, expectStop: BUILD_STOP, stopDialog: [ENTRY_TAIL(TERMINAL_LINE_PHRASE)], noMsCalls: ["app deploy"] }],
+  },
+  "entry-words-update-icon": {
+    description: "A green first install, then the Update Mordecai icon with the fake build failing: the stop's dialog ends with the update-icon phrase (double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder).",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      { entry: "update-icon", env: { FAKE_NPM_FAIL: "build" }, expectStop: BUILD_STOP, stopDialog: [ENTRY_TAIL(UPDATE_ICON_PHRASE)], noMsCalls: ["app deploy"] },
+    ],
+  },
+  "entry-words-terminal-git": {
+    description: "The Terminal line on a Mac with no developer tools (git no-tools) and Apple's request opening its window: one xcode-select --install, no setup-tool call, and the dialog and the Terminal both end 'When it finishes, paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder (...).'",
+    expect: "green",
+    phases: [toolsPause("get-mordecai", `When it finishes, ${TERMINAL_LINE_PHRASE}\\.`)],
+  },
+  "entry-words-terminal-node": {
+    description: "The Terminal line on a Mac whose Node.js reports v22: the Node.js question ends 'Then paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder (...).' (the dialog and the Terminal), and the download page is never opened.",
+    expect: "green",
+    phases: [nodePause("get-mordecai", `Then ${TERMINAL_LINE_PHRASE}\\.`, { sawInWindow: [`Then ${TERMINAL_LINE_PHRASE}\\.`] })],
+  },
+  "entry-words-package": {
+    description: "Guard: Install-Mordecai.command (no marker) with the build failing, with no developer tools, and with Node.js 22: every sentence is today's ('double-click Install-Mordecai again') and none says 'Terminal line' or names the Mordecai folder.",
+    expect: "green",
+    phases: [
+      { entry: "package", env: { FAKE_NPM_FAIL: "build" }, expectStop: BUILD_STOP, stopDialog: ["The Terminal window shows the details\\. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped\\.$"], notSaw: ["Terminal line", "in your Mordecai folder"] },
+      toolsPause("package", "When it finishes, double-click Install-Mordecai again\\.", { notSaw: ["Terminal line", "in your Mordecai folder"] }),
+      nodePause("package", "Then double-click Install-Mordecai again\\.", { notSaw: ["Terminal line", "in your Mordecai folder"] }),
+    ],
+  },
+  "entry-words-held-back": {
+    description: "A green first install, then the Update Mordecai icon where the company package source holds a version back (install:E404, a made-up company source): the held-back stop's newest-Mordecai words are the update-icon row's, which has no 'again'.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "update-icon", env: { FAKE_NPM_FAIL: "install:E404", npm_config_registry: "https://packages.contoso.invalid/npm/" }, npmLogs: "sandbox",
+        expectStop: "Couldn't download the parts the app is built from\\.",
+        lastSaw: [words('Run the Terminal line in INSTALL.md (The quickest way) to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.')],
+        lastNotSaw: [words("(The quickest way) again to get the newest Mordecai")],
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, ENTRY_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -1913,7 +2126,7 @@ const ciCodes = (names) => Object.fromEntries(names.map((n) => [n, SCENARIOS[n].
 export const CI_GROUPS = [
   { step: "The eight scenarios", scenarios: ciCodes(["fresh", "update", "update-icon-older", "gestalt-added", "uninstall", "fault-build", "desktop-unwritable", "uninstall-icon-quarantine"]), windows: null },
   { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
-  { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => !(n in TOOLS_SCENARIOS) && SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
+  { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => !(n in TOOLS_SCENARIOS) && !(n in ENTRY_SCENARIOS) && SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
   { step: "The Git and Apple tool scenarios (#362)", scenarios: ciCodes(Object.keys(TOOLS_SCENARIOS)), windows: null },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none", "gcm-none-tool-fails", "gcm-declined", "gcm-fetch-missing", "gcm-fetch-mismatch", "gcm-fetch-no-chip-line", "gcm-fetch-short-hash", "gcm-fetch-bad-archive", "gcm-fetch-not-a-program", "gcm-fetch-other-version", "gcm-own-broken", "gcm-own-outdated"] } },
   { step: "The connector action scenarios (#318)", scenarios: ciCodes(Object.keys(CONNECTOR_ACTION_SCENARIOS)), windows: { helper: "Add-ConnectorActionScenario", list: "$ConnectorAction", macOnly: [] } },
@@ -1922,6 +2135,8 @@ export const CI_GROUPS = [
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
   { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: ["share-link"] } },
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
+  { step: "The npm scenarios (#333)", scenarios: ciCodes(Object.keys(NPM_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$NpmStops", macOnly: [], windowsOnly: ["npm-app-control"] } },
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
+  { step: "The entry words scenarios (#314)", scenarios: ciCodes(Object.keys(ENTRY_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
 ];

@@ -2,6 +2,9 @@
 # Mordecai setup for Mac. Double-click Install-Mordecai.command in the app folder, which runs this.
 # Questions come up in Mac dialog boxes; the Terminal window shows progress and the connector questions.
 # Safe to run again: steps that are already done are skipped. See INSTALL.md.
+# MORDECAI_ENTRY (set by get-mordecai.sh; frozen, docs/adr/0016) says how this run started: terminal-line (the pasted Terminal line) or
+# update-icon (the Update Mordecai icon). Every pause and recoverable stop that says how to run setup again names that way
+# (rerun_words, rerun_copy below); empty, unknown or no marker (Install-Mordecai.command) gives today's words.
 set -u
 
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -16,7 +19,7 @@ SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
 MS_ERRORS="$TOOLS/ms-error.txt"   # what the last ms call printed on its error stream (ms_call)
 GIT_ERRORS="$TOOLS/git-error.txt" # what the last upload printed on its error stream (git_call)
-NPM_ERRORS="$TOOLS/npm-error.txt" # the error text of an npm call's last run, for its stop (npm_call)
+NPM_ERRORS="$TOOLS/npm-error.txt" # the error text of an npm call's last run, for its stop (npm_call; stop deletes it)
 trap 'rm -f "$MS_ERRORS" "$GIT_ERRORS" "$NPM_ERRORS"' EXIT   # the setup folder keeps only the tool, as on Windows
 # Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
 # at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
@@ -107,12 +110,35 @@ choose() {
 
 step() { printf '\n==== %s\n' "$1"; }
 
-# stop "text" [fresh]: with a second word, running again would stop at the same place (the text says to start over),
-# so the dialog doesn't say it picks up where it stopped.
+# The words that tell the Manager how to run setup again, in the way they came in (MORDECAI_ENTRY; spec #305). The one table is
+# setup-check.mjs RERUN_TABLE; rerun_words asks it (every stop after Node.js is known to work), and falls back to the copy below when Node.js
+# can't run it. The stops and pauses before Node.js is known to work (the Git stops, the Node.js question and its stops) use the copy
+# directly: tests/lint/installer-rerun.mjs runs it against the table for every entry. Nothing else in this file says how to run setup again.
+rerun_words() {
+  node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$APP_DIR" 2>/dev/null || rerun_copy
+}
+# rerun-copy-begin
+rerun_copy() {
+  local entry
+  entry="$(printf '%s' "${MORDECAI_ENTRY:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  case "$entry" in
+    terminal-line) printf 'paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
+    update-icon) printf 'double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
+    *) printf 'double-click Install-Mordecai again' ;;
+  esac
+}
+# rerun_first: the phrase with a capital first letter, for a sentence that starts with it.
+rerun_first() {
+  rerun_copy | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }'
+}
+# rerun-copy-end
+
+# stop "text" [fresh]: with a second word, running again would stop at the same place (the text says to start over, or it names the way
+# in itself), so the dialog doesn't say it picks up where it stopped.
 stop() {
   printf '\nSetup stopped: %s\n' "$1"
-  AGAIN=" You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped."
-  [ -z "${2:-}" ] || AGAIN=""
+  AGAIN=""
+  [ -n "${2:-}" ] || AGAIN=" You can fix the problem and $(rerun_words): it picks up where it stopped."
   osascript -e 'on run argv' \
     -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button "OK" with icon caution' \
     -e 'end run' "Setup stopped.
@@ -120,6 +146,7 @@ stop() {
 $1
 
 The Terminal window shows the details.$AGAIN" "$TITLE" >/dev/null 2>&1
+  rm -f "$NPM_ERRORS"   # npm's error text, kept by npm_call for this stop, goes after the stop is made
   exit 1
 }
 
@@ -252,22 +279,23 @@ ms_stop() {
   stop "$words$(ms_said)"
 }
 
-# register_stop "first sentence" "advice": the stop after a failed app init. When the tool refused with one of its Git Credential Manager
-# sentences, the Git Credential Manager stop (setup-check.mjs gcm-said reads ms-error.txt) replaces the words; anything else, a failed or
-# crashed check too, is ms_stop's. "Microsoft said:" follows either way.
+# register_stop with-id|no-id: the stop after a failed app init, with an environment ID or without one (spec #281): setup-check.mjs ms-stop
+# reads ms-error.txt and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop and the
+# certificate and connection leads are its first readings). The shell holds only the fallback clause, used when the Module cannot run
+# (the "Microsoft said:" line follows it, as for any stop).
 register_stop() {
   local words
-  if words="$(node "$SETUP_CHECK" gcm-said mac 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words$(ms_said)"; fi
-  ms_stop "$1" "$2"
+  if words="$(node "$SETUP_CHECK" ms-stop register "$1" mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "Microsoft didn't register the app.$(ms_said)"
 }
 
-# register_stop_no_id: the stop after a failed app init with no environment ID (spec #281): setup-check.mjs ms-stop reads ms-error.txt and
-# gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module
-# cannot run (the "Microsoft said:" line follows it, as for any stop).
-register_stop_no_id() {
+# sign_in_stop: the stop after a failed sign-in (spec #281, ticket #294): setup-check.mjs ms-stop reads ms-error.txt and gives the whole stop, the
+# sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module cannot run (the "Microsoft said:"
+# line follows it, as for any stop).
+sign_in_stop() {
   local words
-  if words="$(node "$SETUP_CHECK" ms-stop register no-id mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
-  stop "Microsoft didn't register the app.$(ms_said)"
+  if words="$(node "$SETUP_CHECK" ms-stop sign-in mac "Sign-in didn't finish." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "Sign-in didn't finish.$(ms_said)"
 }
 
 # gcm_state: what setup-check.mjs gcm-state says, read the way every route reads it (gcmReading). GCM_KIND is ready, missing, wont-start or
@@ -459,11 +487,11 @@ Setup can download Git Credential Manager $PIN_VERSION from its makers' release 
 node_stop() {
   local words
   case "$1" in
-    download) words="Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
-    mismatch) words="The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
-    unchecked) words="Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer, then double-click Install-Mordecai again." ;;
-    unpack) words="Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
-    wont-run | *) words="Node.js was downloaded, but this Mac wouldn't run it from your home folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version), then double-click Install-Mordecai again." ;;
+    download) words="Couldn't download Node.js from nodejs.org. Check your internet connection and $(rerun_copy). If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    mismatch) words="The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. $(rerun_first) to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    unchecked) words="Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer, then $(rerun_copy)." ;;
+    unpack) words="Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then $(rerun_copy). If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    wont-run | *) words="Node.js was downloaded, but this Mac wouldn't run it from your home folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version), then $(rerun_copy)." ;;
   esac
   stop "$words" fresh
 }
@@ -495,9 +523,11 @@ node_own() {
     if [ -z "$PIN_CHIP" ]; then chip_line="Setup couldn't tell which Node.js build fits this computer, so it can't offer to download Node.js."
     else chip_line="Setup couldn't check which Node.js build to download (its list of downloads is missing or damaged), so it can't offer to download Node.js."; fi
     printf '\n%s\n%s\n' "$chip_line" "If the download page's installer asks for an administrator's name and password and you don't have them, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer."
-    if confirm "Mordecai needs Node.js, version $NODE_FLOOR or newer.
+    words="Mordecai needs Node.js, version $NODE_FLOOR or newer.
 
-Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again." "Open download page"; then
+Click Open download page, download the LTS version for Mac and install it. Then $(rerun_copy)."
+    printf '\n%s\n' "$words"
+    if confirm "$words" "Open download page"; then
       open "$page"
     fi
     exit 0
@@ -511,7 +541,7 @@ This computer has Node.js $NODE_MAJOR, and Mordecai needs $NODE_FLOOR or newer."
 
 Setup can download Node.js $version from nodejs.org into the setup folder and use it for Mordecai only. That needs no administrator and changes nothing else on this computer.
 
-Or choose the download page, download the LTS version for Mac and install it. Its installer needs an administrator's name and password: if you don't have them, choose Download Node.js for Mordecai only instead. Then double-click Install-Mordecai again."
+Or choose the download page, download the LTS version for Mac and install it. Its installer needs an administrator's name and password: if you don't have them, choose Download Node.js for Mordecai only instead. Then $(rerun_copy)."
   question="$words"
   # The announced line (the reader printed it in the Terminal) leads the dialog when MORDECAI_DOWNLOADS names the list.
   [ -z "$DOWNLOADS_LINE" ] || question="$DOWNLOADS_LINE
@@ -529,43 +559,48 @@ $words"
 }
 
 # Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
-# <npm's arguments>, tool for Microsoft's setup tool ($CLI_PACKAGE), app for the parts the app is built from. npm runs exactly as
+# <npm's arguments>, tool for Microsoft's setup tool ($CLI_PACKAGE), app for the parts the app is built from. npm runs first exactly as
 # written, its output on the Terminal window. When it fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause
 # (npm names each log by the time it started, so the time is noted first, in milliseconds as on Windows; whole seconds from date
 # only if node can't say). A certificate Node.js doesn't trust (a company network that checks secure connections), a connection that
 # failed, or a proxy that refused gets one more try when retry-env npm <cause> says one applies: it says what to export for the rest of
 # this run (the proxy this Mac is set to use, in both letter cases, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS
 # with the trust option, so Node.js trusts the certificates this Mac trusts, as the browser does) and the lines to show
-# (use_retry_env), and the call runs again with its error stream through tee to npm-error.txt and on to the window as it comes.
-# Nothing is set outside this run. No retry applies to any other cause, or when nothing would go a different way. When the call still
-# fails, NPM_STOP holds the stop's whole words (setup-check.mjs npm-stop: the certificate stop, the proxy or script sentence, or
-# today's words; plain words of the same kind when it printed nothing). The exit code is npm's.
+# (use_retry_env). When no such retry applies, setup says so (setup-check.mjs npm-rerun-line) and runs the same call once more (#333,
+# spec #329). Either way that one more run is the call with its error stream through tee to npm-error.txt in the setup folder and on
+# to the window as it comes, so the stop can say what npm reported. Never a third run. Nothing is set outside this run. When the call
+# still fails, NPM_STOP holds the stop's whole words (setup-check.mjs npm-stop mac: the paragraphs a blank line apart; one fixed
+# sentence when the Module can't run). The exit code is npm's. npm_call deletes npm-error.txt only when the call finished: on a failure
+# the file stays for the one failure exit (stop, below, after the stop is made; package 17 reads it first, #385).
 NPM_STOP=""
 npm_call() {
-  local kind="$1" since status cause retry
+  local kind="$1" since status cause retry="" folder what
   shift
   NPM_STOP=""
+  rm -f "$NPM_ERRORS"
   since="$(node -e 'process.stdout.write(String(Date.now()))' 2>/dev/null)" || since="$(date +%s)000"
   npm "$@"
   status=$?
-  cause=""
-  [ "$status" -eq 0 ] || cause="$(node "$SETUP_CHECK" npm-log "$since" "$1" "$TOOLS" 2>/dev/null)"
-  case "$cause" in
-    certificate | network | proxy-refused)
-      if retry="$(node "$SETUP_CHECK" retry-env npm "$cause" 2>/dev/null)"; then
-        use_retry_env "$retry"
-        { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
-      fi
-      ;;
-  esac
   if [ "$status" -ne 0 ]; then
-    NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE")"
-    if [ -z "$NPM_STOP" ]; then
-      if [ "$kind" = tool ]; then NPM_STOP="Microsoft's setup tool ($CLI_PACKAGE)"; else NPM_STOP="the parts the app is built from"; fi
-      NPM_STOP="Couldn't download $NPM_STOP. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong."
-    fi
+    cause="$(node "$SETUP_CHECK" npm-log "$since" "$1" "$TOOLS" 2>/dev/null)"
+    case "$cause" in
+      certificate | network | proxy-refused) retry="$(node "$SETUP_CHECK" retry-env npm "$cause" 2>/dev/null)" || retry="" ;;
+    esac
+    if [ -n "$retry" ]; then use_retry_env "$retry"; else node "$SETUP_CHECK" npm-rerun-line 2>/dev/null; fi
+    { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   fi
-  rm -f "$NPM_ERRORS"
+  if [ "$status" -ne 0 ]; then
+    if [ "$kind" = tool ]; then
+      folder="$TOOLS"
+      what="Microsoft's setup tool ($CLI_PACKAGE)"
+    else
+      folder="$APP_DIR"
+      what="the parts the app is built from"
+    fi
+    NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE" "$folder" "${MORDECAI_ENTRY:-}" 2>/dev/null)"
+    [ -n "$NPM_STOP" ] || NPM_STOP="Couldn't install $what. The lines starting with \"npm error\" in the Terminal window say what went wrong."
+  fi
+  [ "$status" -ne 0 ] || rm -f "$NPM_ERRORS"
   return "$status"
 }
 
@@ -611,14 +646,16 @@ if ! GIT_SAID="$(git --version 2>&1)"; then
   # Xcode's licence was never accepted: Git refuses to run, and an install request would open a window whose install can't clear it,
   # so the licence is checked first and Apple is not asked. Apple prints "license" and "licence" in different releases.
   if printf '%s\n' "$GIT_SAID" | grep -qi 'xcode' && printf '%s\n' "$GIT_SAID" | grep -Eqi 'licen[cs]e'; then
-    stop "Git won't run because Xcode's licence on this computer hasn't been accepted. Accepting it needs an administrator: if you are one, open Xcode once and click Agree; if not, ask your IT admin to accept it. Then double-click Install-Mordecai again.$(tool_said "Git said" "$GIT_SAID")" fresh
+    stop "Git won't run because Xcode's licence on this computer hasn't been accepted. Accepting it needs an administrator: if you are one, open Xcode once and click Agree; if not, ask your IT admin to accept it. Then $(rerun_copy).$(tool_said "Git said" "$GIT_SAID")" fresh
   fi
   if ! APPLE_SAID="$(xcode-select --install 2>&1)"; then
-    stop "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't. Ask your IT admin to install or repair Apple's command line tools (they include Git), then double-click Install-Mordecai again.$(tool_said "Apple said" "$APPLE_SAID")" fresh
+    stop "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't. Ask your IT admin to install or repair Apple's command line tools (they include Git), then $(rerun_copy).$(tool_said "Apple said" "$APPLE_SAID")" fresh
   fi
-  info "Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there. If Apple's window says it can't install them, close it and ask your IT admin to install them.
+  TOOLS_WORDS="Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there. If Apple's window says it can't install them, close it and ask your IT admin to install them.
 
-When it finishes, double-click Install-Mordecai again."
+When it finishes, $(rerun_copy)."
+  printf '\n%s\n' "$TOOLS_WORDS"
+  info "$TOOLS_WORDS"
   exit 0
 fi
 
@@ -664,7 +701,7 @@ case "$TOOL_CHECK" in
     mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
     npm_call tool install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$NPM_STOP"
     ;;
-  2) stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again." ;;
+  2) stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then $(rerun_words)." ;;
   3) npm_call tool ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$NPM_STOP" ;;
   *) stop "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed. The Terminal window says what is wrong.
 
@@ -690,7 +727,7 @@ if [ "$SIGNED_OUT" = no ]; then
 fi
 if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
-  ms_with_retry auth login || ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
+  ms_with_retry auth login || sign_in_stop
   AUTH_TEXT="$(ms_read auth status --json)"
 fi
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
@@ -707,7 +744,7 @@ if [ ! -d .git ]; then
   step "Preparing this folder"
   if ! git init -q -b main; then
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
+    # Anything else, a failure of that check included, keeps the plain words. That stop already says to run setup again, so it
     # takes no second re-run line (stop's second argument).
     TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)" || TOO_OLD=""
     [ -z "$TOO_OLD" ] || stop "$TOO_OLD" fresh
@@ -730,9 +767,9 @@ If not, leave this empty: Mordecai goes in your own developer environment." "")"
 
   step "Registering $NAME in your Microsoft 365"
   if [ -n "$ENV_ID" ]; then
-    ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop "Microsoft didn't register the app." "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
+    ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop with-id
   else
-    ms_with_retry app init --display-name "$NAME" --repo native || register_stop_no_id
+    ms_with_retry app init --display-name "$NAME" --repo native || register_stop no-id
   fi
 fi
 
@@ -827,7 +864,7 @@ step "Building the app (a few minutes)"
 # only way on is a fresh start.
 node "$SETUP_CHECK" sdk "$APP_DIR"
 SDK_CHECK=$?
-[ "$SDK_CHECK" -ne 2 ] || stop "Couldn't change the connector code in $APP_DIR. Close any program that has files in the Mordecai folder open, then double-click Install-Mordecai again."
+[ "$SDK_CHECK" -ne 2 ] || stop "Couldn't change the connector code in $APP_DIR. Close any program that has files in the Mordecai folder open, then $(rerun_words)."
 [ "$SDK_CHECK" -eq 0 ] || stop "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.
 
 Delete this folder:
