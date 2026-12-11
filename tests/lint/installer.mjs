@@ -79,17 +79,22 @@
 // which overwrites ms.config.json. Get-Mordecai.cmd itself runs from a copy in the temporary folder, as Uninstall-Mordecai.cmd does,
 // so no later release joins the table. Proven on fixtures every run; where the release tags are present, the table is checked
 // against each tag's getter.
-// Sixteenth rule: the downloads list (scripts/install/downloads.txt, docs/adr/0021), the programs setup may download into the
-// setup folder when the computer's own installer can't, pinned with their SHA-256. Its format is one cmd, PowerShell and the
-// Mac's bash 3.2 can all read before Node.js exists: five fields separated by single spaces, a known program and chip, a
-// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per Windows chip. Each Windows
-// shell names the Node.js floor once (NODE_FLOOR, $NodeFloor), both the same; the pinned Node.js is at or above it, and every
-// "Node.js <n> or newer" and "needs <n> or newer" in the Windows shells and the setup Module equals it. Proven on fixtures every run.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
 // PowerShell answers. The installer harness's recording PowerShell (tests/installer/recording-powershell.cs) fails a run for
 // any other start, comparing against RouteCheckArguments in tests/installer/harness.psm1; each .cmd's line must be that text.
+// Sixteenth rule: INSTALL.md does not recommend Documents, Desktop or OneDrive as the place to unzip (spec #304). On a Microsoft 365
+// computer Documents is usually inside "OneDrive - <organization>", where OneDrive syncs a build's tens of thousands of files and an
+// `&`, `^` or `;` in the path stops the build. A plain name match can't be the rule (the guide names those folders as the reasons),
+// so it fails on recommendation patterns over the whole file (GUIDE_RECOMMENDS). The rule is the first reader of INSTALL.md, and the
+// guide reader (readGuide) and its one row helper (findGuideRow) are written once here for every later check of the guide.
+// Seventeenth rule: the downloads list (scripts/install/downloads.txt, docs/adr/0021), the programs setup may download into the
+// setup folder when the computer's own installer can't, pinned with their SHA-256. Its format is one cmd, PowerShell and the
+// Mac's bash 3.2 can all read before Node.js exists: five fields separated by single spaces, a known program and chip, a
+// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per Windows chip. Each Windows
+// shell names the Node.js floor once (NODE_FLOOR, $NodeFloor), both the same; the pinned Node.js is at or above it, and every
+// "Node.js <n> or newer" and "needs <n> or newer" in the Windows shells and the setup Module equals it. Proven on fixtures every run.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -619,7 +624,138 @@ function releasedGetterResumesFromTags() {
   return found;
 }
 
-// ---- The sixteenth rule: the downloads list and the Node.js floor (docs/adr/0021) ----
+// ---- The guide reader and the sixteenth rule: INSTALL.md ----
+const GUIDE_REL = "INSTALL.md";
+const GUIDE_TROUBLE = "If something goes wrong";
+
+// Splits a table line into its cells: the pipe inside backticks or written \| is text, not a cell edge.
+function tableCells(line) {
+  const cells = [];
+  let cell = "";
+  let code = false;
+  const body = line.trim().replace(/^\|/, "").replace(/\|$/, (m, at, all) => (all[at - 1] === "\\" ? m : ""));
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === "\\" && body[i + 1] === "|") { cell += "|"; i++; continue; }
+    if (ch === "`") code = !code;
+    if (ch === "|" && !code) { cells.push(cell.trim()); cell = ""; continue; }
+    cell += ch;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+// The one reader of INSTALL.md. Returns { text, blocks, rows }: the file's text; its blocks (the chunks between blank lines, with
+// the line each starts on); and the rows of the "If something goes wrong" table, each { first, whole, line } (the first cell and
+// the whole row's text). Every check of the guide reads through this: write no second reader.
+export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf8")) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const blocks = [];
+  let start = -1;
+  const flush = (end) => {
+    if (start >= 0) blocks.push({ text: lines.slice(start, end).join("\n").trim(), line: start + 1 });
+    start = -1;
+  };
+  lines.forEach((line, at) => {
+    if (line.trim() === "") flush(at);
+    else if (start < 0) start = at;
+  });
+  flush(lines.length);
+  const rows = [];
+  let inSection = false;
+  let header = 0;
+  lines.forEach((line, at) => {
+    if (/^##\s/.test(line)) { inSection = line.replace(/^##\s+/, "").trim() === GUIDE_TROUBLE; header = 0; return; }
+    if (!inSection || !line.trim().startsWith("|")) return;
+    if (header++ < 2) return; // the column names and the |---| line
+    const cells = tableCells(line);
+    rows.push({ first: cells[0], whole: cells.join(" | "), line: at + 1 });
+  });
+  return { text, blocks, rows };
+}
+
+// The words a row or paragraph opens with, without the quotes, backticks and bold marks that dress them.
+const plainStart = (s) => s.replace(/^[\s"'`*_>(]+/, "").toLowerCase();
+
+// The one row helper for the guide's checks. The predicate is one of:
+//   { opens: words }       the rows whose first cell opens with the words
+//   { contains: phrase }   the rows whose whole text holds the phrase
+//   { perCause: [phrases] } one row per cause: a list of problems (empty when each phrase is in exactly one row and no row holds two)
+//   { paragraphStart: heading } the blocks that start with the heading constant (a bold lead counts), for "does the heading start a paragraph"
+// The first, second and fourth return the matches (rows, or blocks); the third returns the problems.
+export function findGuideRow(guide, predicate) {
+  if ("opens" in predicate) return guide.rows.filter((row) => plainStart(row.first).startsWith(plainStart(predicate.opens)));
+  if ("contains" in predicate) return guide.rows.filter((row) => row.whole.includes(predicate.contains));
+  if ("paragraphStart" in predicate) return guide.blocks.filter((block) => plainStart(block.text).startsWith(plainStart(predicate.paragraphStart)));
+  if ("perCause" in predicate) {
+    const problems = [];
+    const causes = predicate.perCause;
+    for (const cause of causes) {
+      const hits = guide.rows.filter((row) => row.whole.includes(cause));
+      if (hits.length === 0) problems.push(`${GUIDE_REL}: no row of "${GUIDE_TROUBLE}" holds "${cause}".`);
+      else if (hits.length > 1) problems.push(`${GUIDE_REL}: "${cause}" is in ${hits.length} rows of "${GUIDE_TROUBLE}" (lines ${hits.map((h) => h.line).join(", ")}); each cause has one row.`);
+    }
+    for (const row of guide.rows) {
+      const held = causes.filter((cause) => row.whole.includes(cause));
+      if (held.length > 1) problems.push(`${GUIDE_REL}: the row at line ${row.line} holds the phrases of ${held.length} causes (${held.map((c) => `"${c}"`).join(", ")}); each cause has its own row.`);
+    }
+    return problems;
+  }
+  throw new Error("findGuideRow: the predicate must have opens, contains, perCause or paragraphStart");
+}
+
+// The sixteenth rule's patterns: a sentence that recommends one of these folders as the place to unzip.
+export const GUIDE_RECOMMENDS = [
+  [/such as (your )?(Documents|Desktop|OneDrive)/i, "recommends Documents, Desktop or OneDrive with \"such as\""],
+  [/cd (~|%USERPROFILE%|\$HOME)[/\\](Documents|Desktop|OneDrive)/i, "sends the reader into a folder under Documents, Desktop or OneDrive with cd"],
+];
+export function guideFolderProblems(guide) {
+  const problems = [];
+  guide.text.replace(/\r\n/g, "\n").split("\n").forEach((line, at) => {
+    for (const [re, why] of GUIDE_RECOMMENDS) {
+      if (re.test(line)) problems.push(`${GUIDE_REL}:${at + 1}: ${why}; unzip into the user folder (C:\\Users\\<you>, or the folder with your name under Users on a Mac): Documents is usually inside OneDrive, which syncs the build.`);
+    }
+  });
+  return problems;
+}
+
+// The Smart App Control wording rule: Windows 11 with Smart App Control on blocks a downloaded .cmd file with a dialog that has no
+// "Run anyway" button, before any Mordecai line runs, so the guide is the only help (spec #275). It reads the guide through readGuide
+// and findGuideRow. A unit is a list item with its continuation lines, or one table row (a block of the reader, split at each item).
+const SAC = "Smart App Control";
+const SAC_TITLE = `${SAC} blocked a file that may be unsafe`;
+const SAC_ROW_NAMES = ["Get-Mordecai.cmd", "Install-Mordecai.cmd", "Uninstall-Mordecai.cmd", "Mordecai.zip", "Unblock"];
+const SAC_OFF = /\b(turn(s|ed|ing)?|switch(es|ed|ing)?|tak(e|es|ing)|set(s|ting)?|shut(s|ting)?)\b[^.!?]*\boff\b|\bdisabl(e|es|ed|ing)\b/i;
+const guideUnits = (guide) => guide.blocks.flatMap((block) => block.text.split(/\n(?=\s*(?:[-*]\s|\d+\.\s|\|))/).map((text) => ({ text, line: block.line })));
+export function guideSmartAppControlProblems(guide) {
+  const problems = [];
+  const lacks = (text) => [SAC, "Unblock"].filter((word) => !text.includes(word));
+  for (const unit of guideUnits(guide)) {
+    if (unit.text.includes("Run anyway") && lacks(unit.text).length) {
+      problems.push(`${GUIDE_REL}:${unit.line}: a "Run anyway" sentence has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item or table row; a PC with ${SAC} on shows no Run anyway button, so say how to unblock the file.`);
+    }
+    if (/\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text) && lacks(unit.text).length) {
+      problems.push(`${GUIDE_REL}:${unit.line}: the Uninstall-Mordecai.cmd download link has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item; a downloaded .cmd file is blocked the same way.`);
+    }
+  }
+  if (!guideUnits(guide).some((unit) => /\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text))) {
+    problems.push(`${GUIDE_REL}: no list item holds the Uninstall-Mordecai.cmd download link, so the ${SAC} sentence has nothing to sit beside.`);
+  }
+  const rows = findGuideRow(guide, { opens: SAC_TITLE });
+  if (rows.length === 0) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has no row that starts with the dialog title "${SAC_TITLE}".`);
+  for (const row of rows) {
+    const missing = SAC_ROW_NAMES.filter((name) => !row.whole.includes(name));
+    if (missing.length) problems.push(`${GUIDE_REL}:${row.line}: the ${SAC} row doesn't name ${missing.map((w) => `"${w}"`).join(", ")}.`);
+  }
+  for (const block of guide.blocks) {
+    for (const sentence of block.text.replace(/\s*\n\s*/g, " ").split(/(?<=[.!?])\s+/)) {
+      if (sentence.includes(SAC) && SAC_OFF.test(sentence)) problems.push(`${GUIDE_REL}:${block.line}: a sentence about ${SAC} advises turning it off or disabling it; the guide says "Leave ${SAC} as it is".`);
+    }
+  }
+  return problems;
+}
+
+// ---- The seventeenth rule: the downloads list and the Node.js floor (docs/adr/0021) ----
 
 // The pinned downloads setup may fetch into the setup folder when the computer's own installer can't: one entry per line,
 // "program version platform-chip sha256 file-name", single spaces, # starts a comment. A later package adds its program or chip here.
@@ -1918,7 +2054,79 @@ function lint() {
     }
   }
 
-  // ---- Sixteenth rule: the downloads list, and the Node.js floor each Windows shell names once ----
+  // ---- Sixteenth rule: the guide does not send people to Documents, Desktop or OneDrive to unzip ----
+  {
+    const guideText = readGuide().text;
+    const wording = (what, text, count) => expectProblems(what, guideFolderProblems(readGuide(text)), count);
+    const stepTwo = "2. Unzip it where you want Mordecai to live, such as your Documents folder. That makes a folder named for the version.";
+    wording("the easy way's step 2 saying such as your Documents folder", `${guideText}\n${stepTwo}\n`, 1);
+    wording("the manual example going into ~/Documents", `${guideText}\n   cd ~/Documents/Mordecai-1.13.0\n`, 1);
+    wording("the manual example going into $HOME\\Desktop", `${guideText}\n   cd $HOME\\Desktop\\Mordecai-1.13.0\n`, 1);
+    wording("such as OneDrive", `${guideText}\nUnzip it somewhere such as OneDrive.\n`, 1);
+    wording("a line that names Documents only as the reason", `${guideText}\nNot Documents: it is often kept in OneDrive.\n`, 0);
+    wording("a cd into the user folder", `${guideText}\n   cd ~/Mordecai-1.13.0\n`, 0);
+    failures.push(...guideFolderProblems(readGuide(guideText)));
+    // The reader and its row helper, proven on a small guide (every later check of INSTALL.md reads through them).
+    const sample = readGuide([
+      "# Guide", "", "**Where it lives.** It stays on the disk.", "", "## If something goes wrong", "",
+      "| What you see | What to do |", "|---|---|",
+      '| "Mordecai isn\'t unzipped yet" on Windows | Extract it. |',
+      "| `ms` isn't found | Open a new terminal; a pipe \\| or `a|b` in a cell stays in it. |",
+      "| Two causes | Holds alpha and beta. |", "| Only alpha | alpha again. |",
+      "", "## Next", "", "| Not | a troubleshooting row |",
+    ].join("\n"));
+    expectProblems("the reader's rows (a table in another section is not read)", sample.rows.length === 4 ? [] : [sample.rows.length], 0);
+    expectProblems("the reader's first cell and whole row", sample.rows[1].first === "`ms` isn't found" && sample.rows[1].whole.includes("a|b") ? [] : [sample.rows[1]], 0);
+    expectProblems("the reader's blocks", sample.blocks.some((b) => b.text === "**Where it lives.** It stays on the disk." && b.line === 3) ? [] : ["no block"], 0);
+    expectProblems("a row that opens with the words, past its quote", findGuideRow(sample, { opens: "Mordecai isn't unzipped yet" }), 1);
+    expectProblems("a row that opens with other words", findGuideRow(sample, { opens: "isn't unzipped" }), 0);
+    expectProblems("a row that contains the phrase", findGuideRow(sample, { contains: "Extract it" }), 1);
+    expectProblems("a heading constant that starts a paragraph (bold lead)", findGuideRow(sample, { paragraphStart: "Where it lives." }), 1);
+    expectProblems("a heading constant that is only inside a paragraph", findGuideRow(sample, { paragraphStart: "It stays" }), 0);
+    expectProblems("one row per cause, each in its own row", findGuideRow(sample, { perCause: ["Extract it", "Open a new terminal"] }), 0);
+    expectProblems("one row per cause, a cause with no row", findGuideRow(sample, { perCause: ["Extract it", "no such cause"] }), 1);
+    expectProblems("one row per cause, a phrase in two rows", findGuideRow(sample, { perCause: ["alpha"] }), 1);
+    expectProblems("one row per cause, two causes in one row", findGuideRow(sample, { perCause: ["alpha", "beta"] }), 2);
+  }
+
+  // ---- The Smart App Control wording rule: every "Run anyway" sentence has the way on beside it ----
+  {
+    const one = '**Windows:** download [Get-Mordecai.cmd](https://example.test/Get-Mordecai.cmd) and double-click it. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.';
+    const sacOne = 'If Windows instead says "Smart App Control blocked a file that may be unsafe" and shows no **Run anyway** button, right-click the file, choose **Properties**, tick **Unblock**, click **OK**, and double-click it again. Leave Smart App Control as it is.';
+    const zipItem = '   - **Windows:** `Install-Mordecai.cmd`. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.';
+    const sacZip = ' If Windows instead says "Smart App Control blocked a file that may be unsafe" and shows no **Run anyway** button: right-click **Mordecai.zip**, choose **Properties**, tick **Unblock**, click **OK**, then **Extract All** again.';
+    const macItem = "   - **Mac:** `Install-Mordecai.command`. Open **Terminal**.";
+    const uninstall = '- **Windows:** double-click **Uninstall Mordecai**. No icon? Download [Uninstall-Mordecai.cmd](https://example.test/Uninstall-Mordecai.cmd) and double-click it.';
+    const sacUninstall = ' If Windows says "Smart App Control blocked a file that may be unsafe", unblock the file first: right-click it, choose **Properties**, tick **Unblock**, click **OK**.';
+    const row = '| "Smart App Control blocked a file that may be unsafe", with no **Run anyway** button | Yours. A downloaded .cmd file (Get-Mordecai.cmd, Install-Mordecai.cmd or Uninstall-Mordecai.cmd) is blocked. Tick **Unblock** in **Properties**; for the ZIP way unblock **Mordecai.zip** before you unzip it. |';
+    const guideOf = (parts) => parts.join("\n");
+    const sample = (over = {}) => readGuide(guideOf([
+      "# Guide", "", "## The quickest way", "", over.one ?? one + " " + sacOne, "",
+      "## The easy way", "", "3. In that folder, double-click the installer:", over.zip ?? zipItem + sacZip, macItem, "",
+      "## Uninstalling", "", over.uninstall ?? uninstall + sacUninstall, "- **Mac:** double-click **Uninstall Mordecai**.", "",
+      "What stays:", "", "- **Your data.** The *Team Strengths Tracker* folder in your OneDrive isn't touched.", "",
+      "## If something goes wrong", "", "| What you see | What to do |", "|---|---|", "| `ms` isn't found | Open a new terminal. |",
+      over.row ?? row, "",
+    ]));
+    expectProblems("a guide with the way on at every Run anyway sentence, the uninstall link and the row", guideSmartAppControlProblems(sample()), 0);
+    expectProblems("a guide naming Team Strengths Tracker (the rule does not read the word team)", guideSmartAppControlProblems(sample()).concat(sample().text.includes("Team Strengths Tracker") ? [] : ["no team fixture"]), 0);
+    expectProblems("the one-file way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ one })), 1);
+    expectProblems("the ZIP way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ zip: zipItem })), 1);
+    expectProblems("a Smart App Control sentence with no Unblock in it", guideSmartAppControlProblems(sample({ one: one + " " + sacOne.replace("tick **Unblock**, ", "") })), 1);
+    expectProblems("the Smart App Control sentence in the next block, not beside the Run anyway one", guideSmartAppControlProblems(sample({ one: one + "\n\n" + sacOne })), 1);
+    expectProblems("the ZIP way's Smart App Control sentence in the Mac item, not the Windows one", guideSmartAppControlProblems(sample({ zip: zipItem + "\n" + macItem + sacZip })), 1);
+    expectProblems("the uninstall link with no Smart App Control sentence", guideSmartAppControlProblems(sample({ uninstall })), 1);
+    expectProblems("no list item holds the uninstall link", guideSmartAppControlProblems(sample({ uninstall: "- **Windows:** double-click **Uninstall Mordecai**." })), 1);
+    expectProblems("no row starting with the dialog title", guideSmartAppControlProblems(sample({ row: "| Something else | Yours. |" })), 1);
+    expectProblems("a row that doesn't name Mordecai.zip", guideSmartAppControlProblems(sample({ row: row.replaceAll("Mordecai.zip", "the zip") })), 1);
+    expectProblems("a row that doesn't name Unblock (it holds Run anyway too, so it fails both checks)", guideSmartAppControlProblems(sample({ row: row.replaceAll("Unblock", "the box") })), 2);
+    expectProblems("a sentence advising to turn Smart App Control off", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " Or turn Smart App Control off." })), 1);
+    expectProblems("a sentence advising to disable Smart App Control, wrapped over two lines", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " You can disable\nSmart App Control." })), 1);
+    expectProblems("a sentence that says to leave Smart App Control as it is", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " Leave Smart App Control as it is." })), 0);
+    failures.push(...guideSmartAppControlProblems(readGuide()));
+  }
+
+  // ---- Seventeenth rule: the downloads list, and the Node.js floor each Windows shell names once ----
   {
     const hex = (c) => c.repeat(64);
     const nodeLine = (version, chip, hash = hex("0"), file = `node-v${version}-${chip}.zip`) => `node ${version} ${chip} ${hash} ${file}`;
