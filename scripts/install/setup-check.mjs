@@ -2864,8 +2864,8 @@ export function lockFromRelease(lockText) {
   );
 }
 
-// The route key's window phrase (ROUTE_WORDS); a phrase given for a route key is taken as it is.
-const windowOf = (route) => ROUTE_WORDS[route] ?? String(route ?? "");
+// The route key's window phrase (ROUTE_WORDS); callers pass the key (ps, node, mac), never a phrase. An unknown key is the ps window.
+const windowOf = (route) => ROUTE_WORDS[route] ?? ROUTE_WORDS.ps;
 
 /**
  * May setup skip its own check of the app after the app's install still failed (#386)? `npmText`: npm's error text the relay kept from
@@ -2874,10 +2874,12 @@ const windowOf = (route) => ROUTE_WORDS[route] ?? String(route ?? "");
  *  - { act: "npm-stop" }: a company package source (the registry's host is not npm's own; one setup can't read is npm's own), or a
  *    cause in APP_SKIP_STOPS. The route runs fix 9's stop for the app's parts.
  *  - { act: "lock-stop", words }: the lock is not the release's (lockFromRelease), checked only when npm's answer allows a skip.
- *  - { act: "skip", words }: anything else. The words are paragraphs; the route prints them on one line, joined by a space.
+ *  - { act: "skip", words }: anything else. The words are paragraphs; the route prints them on one line, joined by a space. Its
+ *    "npm said:" line is the reader's cleaned line, then the program application control refused to start, "(esbuild.exe)", which
+ *    the cleaning took out of the line with its folder: for an IT admin it is the useful part.
  */
 export function appSkip({ npmText = "", registry = "", lock = "", window = "ps" } = {}) {
-  const said = npmLogSaid(npmText, { windows: window !== "mac" && window !== ROUTE_WORDS.mac });
+  const said = npmLogSaid(npmText, { windows: window !== "mac" });
   if (registryHost(registry) !== PUBLIC_SOURCE || APP_SKIP_STOPS.includes(said.cause)) return { act: "npm-stop" };
   const where = windowOf(window);
   if (!lockFromRelease(lock)) {
@@ -2893,10 +2895,13 @@ export function appSkip({ npmText = "", registry = "", lock = "", window = "ps" 
     act: "skip",
     words: [
       `Setup couldn't download the parts the app is built from, so it ${SKIP_PHRASES.skip} and goes on. Microsoft builds the app itself when setup publishes it. You don't need to do anything.`,
-      said.line ? `npm said: ${said.line}` : `The lines starting with "npm error" in ${where} say why the download failed.`,
+      said.line ? `npm said: ${saidWithProgram(said)}` : `The lines starting with "npm error" in ${where} say why the download failed.`,
     ],
   };
 }
+
+// The reader's line with the refused program's name after it, when the line doesn't already hold it.
+const saidWithProgram = ({ line, program }) => (program && !line.includes(program) ? `${line} (${program})` : line);
 
 /** The line a route shows before it asks Microsoft for its report on the app's build: only after a skip (`skipped`), else "". */
 export const buildReport = (skipped) => (skipped ? "Publishing stopped. Setup is asking Microsoft for its report on the app's build." : "");
