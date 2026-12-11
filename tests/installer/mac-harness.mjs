@@ -1377,10 +1377,11 @@ const holdsLoopback = (list) => LOOPBACK_ENTRIES.every((entry) => String(list ??
  */
 export function callRoute(call, proxy) {
   const p = call.proxy ?? {};
-  const exact = p.exact ?? {};
-  const named = [exact.HTTPS_PROXY, exact.https_proxy, exact.HTTP_PROXY, exact.http_proxy];
+  const upper = p.exact?.upper ?? {};
+  const lower = p.exact?.lower ?? {};
+  const named = [upper.https, lower.https, upper.http, lower.http];
   if (!p.https && !p.http && named.every((v) => !v)) return "direct";
-  if (proxy && named.every((v) => v === proxy) && holdsLoopback(exact.NO_PROXY) && holdsLoopback(exact.no_proxy) && p.useEnvProxy === "1") return "proxy";
+  if (proxy && named.every((v) => v === proxy) && holdsLoopback(upper.noProxy) && holdsLoopback(lower.noProxy) && p.useEnvProxy === "1") return "proxy";
   return "other";
 }
 

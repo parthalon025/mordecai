@@ -206,6 +206,7 @@ import {
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
+import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
@@ -275,6 +276,19 @@ const COMMENT = { ps: /^\s*#/, js: /^\s*(\/\/|\/?\*)/, sh: /^\s*#/ };
 // The contract snapshot, beside the lock it is made from (scripts/ms-contract.mjs), and the fake that checks calls against it.
 export const CONTRACT_REL = "scripts/install/cli/contract.json";
 const FAKE_MS = path.join(APP, "tests", "installer", "fake-ms", "bin", "ms.mjs");
+/** Each object in `value` (at any depth) holding two keys that differ only in letter case, as "path: KEY beside key". */
+export function caseClashKeys(value, at = "") {
+  if (!value || typeof value !== "object") return [];
+  const seen = new Map();
+  const clashes = [];
+  for (const [key, inner] of Object.entries(value)) {
+    const folded = key.toLowerCase();
+    if (seen.has(folded)) clashes.push(`${at || "the record"}: ${seen.get(folded)} beside ${key}`);
+    else seen.set(folded, key);
+    clashes.push(...caseClashKeys(inner, at ? `${at}.${key}` : key));
+  }
+  return clashes;
+}
 // A value's stand-in when the fake checks a call (a variable's real value is only known when the installer runs).
 const SAMPLE = "sample";
 
@@ -3749,6 +3763,20 @@ function lint() {
       // The rule finds a call the fake refuses (and only that one).
       const ruleTest = callProblems([{ where: "fixture", args: ["app", "deploy"] }, { where: "fixture", args: ["app", "deploy", "--mordecai-stray"] }], repoContract);
       if (ruleTest.length !== 1) failures.push(`self-test: expected one call that doesn't fit the contract, got ${JSON.stringify(ruleTest)}`);
+
+      // The stand-ins' logs (FAKE_MS_LOG, FAKE_NPM_LOG) are read by the Windows harness with ConvertFrom-Json, which refuses an
+      // object holding two keys that differ only in letter case: a record with every proxy spelling set must have none (#379).
+      if (caseClashKeys({ a: { HTTPS_PROXY: "x", https_proxy: "x" } }).length !== 1 || caseClashKeys({ upper: { https: "x" }, lower: { https: "x" } }).length) {
+        failures.push("self-test: caseClashKeys doesn't find HTTPS_PROXY beside https_proxy, or finds a clash between two objects");
+      }
+      const spellings = Object.fromEntries(["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY"].flatMap((n) => [[n, "http://127.0.0.1:9"], [n.toLowerCase(), "http://127.0.0.1:9"]]));
+      const msLog = path.join(checkFolder, "fake-ms-proxy.jsonl");
+      spawnSync(process.execPath, [FAKE_MS, "--version"], { cwd: checkFolder, encoding: "utf8", env: { ...process.env, ...spellings, FAKE_MS_CONTRACT: repoContract, FAKE_MS_LOG: msLog, FAKE_MS_STATE: checkFolder, FORCE_COLOR: "0" } });
+      const msRecords = fs.existsSync(msLog) ? fs.readFileSync(msLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+      if (!msRecords.length) failures.push("self-test: the fake ms logged nothing for --version with FAKE_MS_LOG set");
+      for (const [who, record] of [...msRecords.map((r) => ["FAKE_MS_LOG", r]), ["FAKE_NPM_LOG's proxy", { proxy: proxyOf(spellings) }]]) {
+        for (const clash of caseClashKeys(record)) failures.push(`${who}: ${clash} (the Windows harness's ConvertFrom-Json refuses keys that differ only in letter case)`);
+      }
 
       // The installers: every call through its helper and written out, the snapshot's paths and version theirs, and every
       // call, with its variables as sample values, one the fake accepts.

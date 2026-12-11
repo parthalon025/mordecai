@@ -1318,9 +1318,9 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("the runner's proxy variables, NODE_USE_ENV_PROXY and lever are dropped in every letter case", Object.keys(built).filter((k) => PROXY_ENV_NAMES.includes(k.toUpperCase()) && k !== "MORDECAI_PROXY_SETTINGS").length === 0);
   expect("the lever every phase gets is the harness's fixture, never the runner's", built.MORDECAI_PROXY_SETTINGS === plain.extra.MORDECAI_PROXY_SETTINGS);
   // How each logged call went, and the phase keys that read it.
-  const exact = (value, noProxy) => ({ HTTPS_PROXY: value, https_proxy: value, HTTP_PROXY: value, http_proxy: value, NO_PROXY: noProxy, no_proxy: noProxy });
+  const spelled = (value, noProxy) => ({ https: value, http: value, noProxy });
   const via = (at, argv, p, { noProxy = "localhost,127.0.0.1,::1,.local", useEnvProxy = "1", lower = true } = {}) => ({
-    at: `2026-01-01T00:00:0${at}.000Z`, argv, proxy: { https: p, http: p, noProxy: p ? noProxy : "", useEnvProxy: p ? useEnvProxy : "", exact: { ...exact(p, p ? noProxy : ""), ...(lower ? {} : { https_proxy: "", http_proxy: "", no_proxy: "" }) } },
+    at: `2026-01-01T00:00:0${at}.000Z`, argv, proxy: { https: p, http: p, noProxy: p ? noProxy : "", useEnvProxy: p ? useEnvProxy : "", exact: { upper: spelled(p, p ? noProxy : ""), lower: lower ? spelled(p, p ? noProxy : "") : spelled("", "") } },
   });
   const ci = ["ci", "--prefix", "/sb/setup"];
   expect("a call with no proxy variable is direct", callRoute(via(1, ci, ""), proxy) === "direct");
