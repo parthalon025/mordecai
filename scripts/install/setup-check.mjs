@@ -29,10 +29,10 @@
 //     Does the generated folder still hold every action Mordecai calls? A Power Platform data policy can make Microsoft's setup tool
 //     leave single actions out of the connector code it writes, and it still exits 0. The list is src/lib/connector-actions.json (the
 //     actions, per generated client; tests/lint/check.mjs holds it to the source and to the committed connector code). A method counts as
-//     present when its service file declares it as a static method; a client whose service file is absent is skipped.
+//     present when its client file declares it as a static method; a client whose client file is absent is skipped.
 //     0  every listed action is there: nothing is printed
 //     1  some are missing: the words are printed, one line a missing action (BLOCKED_ACTIONS_SHOWN, then a count) and whose move it is
-//     2  it can't tell (the list or a service file can't be read, a service file declares no static method at all, anything else):
+//     2  it can't tell (the list or a client file can't be read, a client file declares no static method at all, anything else):
 //        one line is printed and setup goes on. Never node's own 1 for an error.
 //   node scripts/install/setup-check.mjs actions-connectors <app folder> [<connector id> ...]
 //     0  no connector (of the ids given, when any) has a missing action; 1  those that do are printed, one id a line;
@@ -124,6 +124,14 @@
 //     0  the lead a stop says after its first sentence in place of its advice is printed (toolLead): the certificate lead or the
 //        unreachable lead. The stop's "Microsoft said:" paragraph stays
 //     1  any other line: nothing is printed, and the stop keeps its own advice
+//   node scripts/install/setup-check.mjs folder-stop <words file> <app folder> <setup folder> <user folder> <system drive>   (Windows)
+//     Run on both Windows routes after the Node.js check and before the Git Credential Manager check and "Getting Microsoft's setup tool"
+//     (so before every npm call of the run): can the app be built from the app folder's path (folderKind below)? The PowerShell route
+//     runs it with node and reads the words file with .NET; the route without PowerShell imports folderKind and folderStop. The words
+//     go to the file as UTF-8 (so an accent and an & survive), and the file is empty when the path is fine.
+//     0  the path is fine: the words file is empty
+//     3  setup stops: the words file holds the stop (folderStop below). A route stops only on exit 3 with a words file that isn't empty;
+//        any other result (a crash, 1, 2, a missing file or argument) goes on in silence, so a broken check never blocks an install.
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
@@ -513,10 +521,10 @@ export const BLOCKED_ACTIONS_SHOWN = 5;
 const ACTIONS_LIST = ["src", "lib", "connector-actions.json"];
 const CANT_CHECK_ACTIONS = "Setup couldn't check which actions your organization's data policy allows, so it goes on.";
 
-// A static method of a generated service class, with the comment block the setup tool writes above it (its first line is Microsoft's name for the action).
+// A static method of a generated client class, with the comment block the setup tool writes above it (its first line is Microsoft's name for the action).
 const SERVICE_METHOD = /(?:\/\*\*[ \t]*\r?\n[ \t]*\*[ \t]*([^\r\n]*)(?:\r?\n[ \t]*\*(?!\/)[^\r\n]*)*\r?\n[ \t]*\*\/[ \t]*\r?\n)?[ \t]*(?:public[ \t]+)?static[ \t]+(?:async[ \t]+)?(\w+)[ \t]*[(<]/g;
 
-/** The static methods a generated service file declares, each as { method, action }: action is the first line of its comment ("" when it has none). */
+/** The static methods a generated client file declares, each as { method, action }: action is the first line of its comment ("" when it has none). */
 export function serviceMethods(text) {
   return [...String(text).matchAll(SERVICE_METHOD)].map((m) => ({ method: m[2], action: (m[1] ?? "").trim() }));
 }
@@ -538,15 +546,21 @@ export function actionList(appDir, read = fs.readFileSync) {
 
 /**
  * The actions of the list the app's connector code doesn't declare, in list order, each as { client, connector, name, method, action, feature }.
- * A client whose service file is absent is skipped. Throws when a service file can't be read or declares no static method at all (a changed
+ * A client whose client file is absent is skipped. Throws when a client file can't be read or declares no static method at all (a changed
  * shape of the tool's output must read as "can't check", never as every action blocked).
  */
 export function missingActions(appDir, read = fs.readFileSync) {
   const missing = [];
   for (const c of actionList(appDir, read)) {
     const file = path.join(appDir, "generated", "services", `${c.client}.ts`);
-    if (!fs.existsSync(file)) continue;
-    const declared = new Set(serviceMethods(read(file, "utf8")).map((m) => m.method));
+    let text;
+    try {
+      text = read(file, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    const declared = new Set(serviceMethods(text).map((m) => m.method));
     if (declared.size === 0) throw new Error(`${c.client} declares no static method`);
     for (const a of c.actions) if (!declared.has(a.method)) missing.push({ client: c.client, connector: c.connector, name: c.name, ...a });
   }
@@ -564,7 +578,7 @@ export function actionsWords(missing) {
 
 /**
  * Does the app's connector code hold every action Mordecai calls? 0: yes, nothing said. 1: no, the words are said. 2: it couldn't be
- * checked (the list or a service file can't be read, a service file declares no static method, or anything else went wrong): one line, and
+ * checked (the list or a client file can't be read, a client file declares no static method, or anything else went wrong): one line, and
  * setup goes on. An unexpected error is 2 here, never node's own 1.
  */
 export function actionsCheck(appDir, say = console.log, read = fs.readFileSync) {
@@ -1556,6 +1570,86 @@ function teeErrors([file, ...words]) {
   child.on("close", (code) => finish(code ?? 1));
 }
 
+// ---- The app folder's path (spec #304, ticket #308): where the build can't work, setup stops before it installs anything for the app ----
+
+/**
+ * The characters in a path that stop setup. npm's launcher for the build tool (node_modules\.bin\vite.cmd) is run by cmd.exe: cmd cuts
+ * it at an & and mangles it at a ^, and npm puts <folder>\node_modules\.bin on the search path, which a ; splits. A real npm build with
+ * each of %, !, (, ), comma, =, ', [, ], $ in the path built fine, so none of them is here.
+ */
+export const FOLDER_REFUSED = "&^;";
+/** The refused characters as the stop says them: "an &, a ^ or a ;". */
+const FOLDER_REFUSED_WORDS = (() => {
+  const each = [...FOLDER_REFUSED].map((c) => `${c === "&" ? "an" : "a"} ${c}`);
+  return `${each.slice(0, -1).join(", ")} or ${each.at(-1)}`;
+})();
+/** The first words of each stop, as INSTALL.md's "If something goes wrong" table opens a row with them (the installer lint holds the guide to this list). */
+export const FOLDER_STOP_OPENERS = [
+  "Mordecai can't be set up in this folder: its path has",
+  "Mordecai can't be set up in this folder: it is on a network share",
+  "Mordecai can't be set up on this computer yet: the setup folder",
+];
+const FOLDER_PROVIDER_PREFIX = /^Microsoft\.PowerShell\.Core\\FileSystem::/i;
+
+/**
+ * A folder's path as a person reads it: PowerShell's provider prefix (Microsoft.PowerShell.Core\FileSystem::) removed, a long-path
+ * share (\\?\UNC\server\share) as \\server\share, and any other \\?\ prefix removed.
+ */
+export function folderPathAsRead(folder) {
+  let text = String(folder ?? "").replace(FOLDER_PROVIDER_PREFIX, "");
+  if (/^\\\\\?\\UNC\\/i.test(text)) return `\\\\${text.slice(8)}`;
+  if (text.startsWith("\\\\?\\")) text = text.slice(4);
+  return text;
+}
+const holdsRefused = (text) => [...text].some((c) => FOLDER_REFUSED.includes(c));
+/** Is the path on a network share? A path that begins with two backslashes is; a drive letter is not (a mapped drive is not detected). */
+const onShare = (text) => text.startsWith("\\\\");
+
+/**
+ * What the app folder's path says about setting up, for the app folder and the setup folder (where Microsoft's setup tool is
+ * installed; the user folder and the system drive only decide where the stop's words send the Manager): "fine", "setup folder" (the tool can't start from a setup folder whose path holds a refused
+ * character; for IT), "network share" or "characters". When more than one applies the first of those wins, in that order.
+ */
+export function folderKind(appFolder, setupFolder) {
+  const app = folderPathAsRead(appFolder);
+  if (holdsRefused(folderPathAsRead(setupFolder))) return "setup folder";
+  if (onShare(app)) return "network share";
+  if (holdsRefused(app)) return "characters";
+  return "fine";
+}
+
+/** "your user folder (C:\Users\Ana)" when that folder passes the check the app folder does; else "the Mordecai folder on your system drive (C:\Mordecai)". */
+function folderDestination(userFolder, systemDrive) {
+  const user = folderPathAsRead(userFolder);
+  if (user && !holdsRefused(user) && !onShare(user)) return `your user folder (${user})`;
+  const letter = /^\s*([A-Za-z]):?/.exec(String(systemDrive ?? ""))?.[1] ?? "C";
+  return `the Mordecai folder on your system drive (${letter.toUpperCase()}:\\Mordecai)`;
+}
+
+/** The stop's words for a kind folderKind gave ("" for "fine" or any other word), with the Manager's real paths in them. */
+export function folderStop(kind, appFolder, setupFolder, userFolder, systemDrive) {
+  const where = folderDestination(userFolder, systemDrive);
+  const move = (what) => `It is your move: move the Mordecai folder to ${what}, such as ${where}, then double-click Install-Mordecai in the moved folder.`;
+  if (kind === "setup folder") {
+    return `Mordecai can't be set up on this computer yet: the setup folder (${folderPathAsRead(setupFolder)}) has ${FOLDER_REFUSED_WORDS} in its path, and the tool can't start from a path like that. This is for your IT admin: ask them to set up Mordecai from a Windows account whose user folder name has none of them.`;
+  }
+  if (kind === "characters") {
+    return `Mordecai can't be set up in this folder: its path has ${FOLDER_REFUSED_WORDS} in it (${folderPathAsRead(appFolder)}), and the app can't be built from a path like that. ${move("a folder whose path has none of them")} If the folder's own name has one of them, rename it first.`;
+  }
+  if (kind === "network share") {
+    return `Mordecai can't be set up in this folder: it is on a network share (${folderPathAsRead(appFolder)}), and Windows can't run setup's programs from there. ${move("your own computer")}`;
+  }
+  return "";
+}
+
+/** folder-stop's work: the words go to the file as UTF-8, and the exit code is 3 when setup stops, else 0 with an empty file. */
+export function folderStopCommand(wordsFile, appFolder, setupFolder, userFolder, systemDrive) {
+  const kind = folderKind(appFolder, setupFolder);
+  const words = kind === "fine" ? "" : folderStop(kind, appFolder, setupFolder, userFolder, systemDrive);
+  fs.writeFileSync(wordsFile, words, "utf8");
+  return words ? 3 : 0;
+}
+
 function main([command, ...args]) {
   const [folder, spec, lockDir] = args;
   if (command === "tool" && folder && spec) {
@@ -1576,8 +1670,16 @@ function main([command, ...args]) {
     for (const id of ids) console.log(id);
     return status;
   }
-  if (command === "actions-again" && folder) return console.log(actionsAgain(folder)) ?? 0;
-  if (command === "actions-again-failed" && folder) return console.log(actionsAgainFailed(folder)) ?? 0;
+  // These two take a connector id, not a folder.
+  const connectorId = args[0];
+  if (command === "actions-again" && connectorId) {
+    console.log(actionsAgain(connectorId));
+    return 0;
+  }
+  if (command === "actions-again-failed" && connectorId) {
+    console.log(actionsAgainFailed(connectorId));
+    return 0;
+  }
   if (command === "auth") return signedOut(readStdin()) ? 1 : 0;
   if (command === "gestalt" && folder) return gestaltNamed(folder) ? 0 : 1;
   if (command === "error-line") {
@@ -1601,6 +1703,14 @@ function main([command, ...args]) {
     const stop = gitFloorStop(readStdin());
     if (stop) console.log(stop);
     return stop ? 0 : 1;
+  }
+  if (command === "folder-stop" && args.length >= 5) {
+    // Anything that goes wrong is exit 1 with no stop: only exit 3 and words in the file stop setup.
+    try {
+      return folderStopCommand(args[0], args[1], args[2], args[3], args[4]);
+    } catch {
+      return 1;
+    }
   }
   if (command === "gcm-stop") {
     const stop = gcmStop(args[0], args[1]);
@@ -1691,12 +1801,21 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/**
+ * Are these two paths the same file? Windows paths are not case-sensitive, and node's URL for a file on a network share (the
+ * app folder reached as \\computer\share) writes the computer's name in lower case, so a run from a share would otherwise
+ * read as an import and do nothing (every command of this file, exit 0, nothing printed).
+ */
+export function samePath(a, b, platform = process.platform) {
+  return platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+if (process.argv[1] && samePath(path.resolve(process.argv[1]), fileURLToPath(import.meta.url))) {
   const [command, ...rest] = process.argv.slice(2);
   if (command === "tee-errors" && rest.length >= 2) teeErrors(rest);
   else process.exit(main(process.argv.slice(2)));
