@@ -61,10 +61,13 @@
 #   Connects    how many CONNECT requests the stand-in proxy answered in this run
 #   ConnectTo   the host:port every CONNECT of the run names (#380: github.com:443)
 #   ProxyAnswer refuse (403) | sign-in (407, Negotiate and NTLM): how the stand-in proxy answers each CONNECT; not with Proxy (#380)
-#   FirstTry    held (getter entries only, #380): no MORDECAI_ARCHIVE, and the first try goes to a closed port the phase holds, through
+#   FirstTry    held (#380, getter entries): no MORDECAI_ARCHIVE, and the first try goes to a closed port the phase holds, through
 #               the sandbox home's .curlrc (proxy = that port) so the run has no HTTPS_PROXY, or through HTTPS_PROXY with RunProxy canary.
 #               The run is refused unless NO_PROXY, ALL_PROXY, CURL_HOME and XDG_CONFIG_HOME are absent and curl is shown to read the
 #               .curlrc (harness.psm1 Get-HeldPortGuardRisk, Test-CurlSettingsRead)
+#               On an installer entry (#384) it is the Node.js download's first try, with no MORDECAI_DOWNLOAD_DIR: that curl reads no
+#               curl settings (-q), so the run's own HTTPS_PROXY is the held port; not with RunProxy, NodeDownload or Proxy. A yes
+#               to the download is allowed only under that guard or the stand-in proxy's (harness.psm1 Test-DownloadProxyGuard)
 #   Archive     broken: the getter's MORDECAI_ARCHIVE is a file that isn't a zip (tar fails)
 #   ShareLater  yes | absent: the setup folder's 'share-later' setting after the phase (first line, trimmed, any letter case; yes asks the sharing question at the next update)
 #   SetupHas/SetupLacks  names in the setup folder that must (not) be there afterwards ('node\node.exe', 'node-download.zip')
@@ -1883,4 +1886,35 @@ $Scenarios['node-download-cert'] = @{
   Phases = @(Join-Phase $NodeFallbackPhasePs ($NodeCertMore + @{ ExpectStop = "Setup stopped: $NodeCertStopRe"; LastSaw = @($NodeCertStopRe) }))
 }
 
+# The Node.js download on a network that needs a proxy (#377, #384), with no download folder: its first try goes to a closed port the
+# phase holds (FirstTry = held, through the run's own HTTPS_PROXY: the download's curl takes -q and reads no curl settings), so it fails
+# at once with curl exit 7 and reaches nothing. The computer's proxy comes from a settings fixture: stand-in names the stand-in Git host,
+# which refuses each CONNECT (403) and counts it. The retry line, one CONNECT for nodejs.org:443, curl's line, then the Node.js proxy stop
+# with the route's detail. With a proxy script instead (script): no retry line and no CONNECT, and the proxy stop as well, because the
+# proxy that failed is the run's own (the script sentence needs a first try with no proxy of the run's own, which would reach nodejs.org;
+# the installer lint holds its words). Nothing is unpacked or run, and the download and the unpack folder are gone.
+$NodeProxyRetryLine = [regex]::Escape("Windows couldn't connect to nodejs.org directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.")
+$NodeProxyStops = @{
+  node = "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line above. They can also install Node.js 24 or newer (an LTS version) on this computer."
+  ps = "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line in the window behind this message. They can also install Node.js 24 or newer (an LTS version) on this computer."
+}
+$NodeProxyHeld = @{ NodeDownload = $null; FirstTry = 'held'; Saw = @(); SetupHas = @(); SetupLacks = $NodeLeftovers + @('node', 'node-download-error.txt'); NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; Check = $null }
+$NodeProxyThrough = @{ ProxySettings = 'stand-in'; ProxyAnswer = 'refuse'; Connects = 1; ConnectTo = 'nodejs.org:443'; NotSaw = @('==== Checking the download', "Windows didn't accept the certificate", 'Check your internet connection')
+  SawInWindow = @("==== Downloading Node\.js[^\r\n]*\r?\n[\s\S]*$NodeProxyRetryLine\r?\ncurl: \(\d+\) [^\r\n]*") }
+$NodeProxyScript = @{ ProxySettings = 'script'; Connects = 0; NotSaw = @($NodeProxyRetryLine, '==== Checking the download', "Windows didn't accept the certificate", 'finds its proxy through a proxy script') }
+foreach ($route in 'node', 'ps') {
+  $base = if ($route -eq 'node') { $NodeFallbackPhase } else { $NodeFallbackPhasePs }
+  $stop = [regex]::Escape($NodeProxyStops[$route]) -replace '\\ ', '\s+'
+  $last = if ($route -eq 'ps') { @{ LastSaw = @($stop) } } else { @{} }
+  $Scenarios["node-fallback-proxy-$route"] = @{
+    Description = "Setup's own Node.js on the $(if ($route -eq 'node') { 'route without PowerShell' } else { 'PowerShell route' }), on a computer set to use a proxy in Windows' internet settings (the stand-in, which refuses with 403), with no download folder: the first try fails at the held port, the retry line, one CONNECT for nodejs.org:443, curl's line, and the Node.js proxy stop with this route's detail. Nothing unpacked, run or left."
+    Expect = 'green'
+    Phases = @(Join-Phase $base ((Join-Phase $NodeProxyHeld $NodeProxyThrough) + @{ ExpectStop = "Setup stopped: $stop" } + $last))
+  }
+  $Scenarios["node-fallback-script-$route"] = @{
+    Description = "node-fallback-proxy-$route on a computer that finds its proxy through a proxy script: no retry line and no CONNECT (the script names no proxy to try), and the Node.js proxy stop, since the proxy that failed is the run's own. Nothing unpacked, run or left."
+    Expect = 'green'
+    Phases = @(Join-Phase $base ((Join-Phase $NodeProxyHeld $NodeProxyScript) + @{ ExpectStop = "Setup stopped: $stop" } + $last))
+  }
+}
 $Scenarios

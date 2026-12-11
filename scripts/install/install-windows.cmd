@@ -219,39 +219,109 @@ rem ---- The Node.js download's stops: each removes what this run left (the down
 :node_download_failed
 rem The step's exit code, kept first: in a .cmd file set resets it, but the value is read before that.
 set "NODE_DOWNLOAD_CODE=%errorlevel%"
-rem One more try, once a run, only for a download from nodejs.org (no MORDECAI_DOWNLOAD_DIR) that ended with curl's
-rem certificate exit codes, 35 or 60 (Get-Mordecai.cmd's rule; tests/lint/installer-network.mjs holds it).
-if not defined MORDECAI_DOWNLOAD_DIR if not defined NODE_CERTIFICATE_RETRY for %%c in (35 60) do if "%NODE_DOWNLOAD_CODE%"=="%%c" goto node_certificate_retry
+set "PROXY_KIND=none"
+set "PROXY_DIFFERS="
+rem One more try, once a run, only for a download from nodejs.org (no MORDECAI_DOWNLOAD_DIR): one that ended with curl's
+rem certificate exit codes, 35 or 60, or one that couldn't connect (curl's connection codes, 5 6 7 28 56: CURL_NETWORK_CODES in
+rem scripts/install/setup-check.mjs) on a computer set to use a proxy the failed try didn't use (Get-Mordecai.cmd's rule;
+rem tests/lint/installer-network.mjs holds it). Either reads that proxy first (:node_proxy_reader), so the one retry turns on all it can.
+if defined MORDECAI_DOWNLOAD_DIR goto node_download_stop
+if defined NODE_RETRY goto node_download_stop
+for %%c in (35 60) do if "%NODE_DOWNLOAD_CODE%"=="%%c" call :node_proxy_reader
+for %%c in (5 6 7 28 56) do if "%NODE_DOWNLOAD_CODE%"=="%%c" call :node_proxy_reader
+if "%PROXY_KIND%"=="proxy" call :node_proxy_differs
+for %%c in (35 60) do if "%NODE_DOWNLOAD_CODE%"=="%%c" goto node_download_retry
+if defined PROXY_DIFFERS for %%c in (5 6 7 28 56) do if "%NODE_DOWNLOAD_CODE%"=="%%c" goto node_download_retry
+:node_download_stop
+set "NODE_STOP_CODE=%NODE_DOWNLOAD_CODE%"
+:node_download_stop_code
+rem The stops in the setup Module's order (stopChoice): a download that couldn't connect is the proxy stop when the run had a proxy of
+rem its own (only asked about with "if defined"), and the script stop when the computer finds its proxy through a script. Every
+rem other code, and a download with no proxy, keeps #320's words.
+set "NODE_STOP_NETWORK="
+for %%c in (5 6 7 28 56) do if "%NODE_STOP_CODE%"=="%%c" set "NODE_STOP_NETWORK=1"
 call :node_stop
+if not defined NODE_STOP_NETWORK goto node_download_stop_today
+if defined HTTPS_PROXY goto node_proxy_stop
+if defined ALL_PROXY goto node_proxy_stop
+if "%PROXY_KIND%"=="script" goto node_script_stop
+:node_download_stop_today
 echo Setup stopped: Couldn't download Node.js from nodejs.org. Check your internet connection and double-click
 echo Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install
 echo Node.js %NODE_FLOOR% or newer (an LTS version) on this computer.
 goto finished
+:node_proxy_stop
+echo Setup stopped: Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line above. They can also install Node.js %NODE_FLOOR% or newer (an LTS version) on this computer.
+goto finished
+:node_script_stop
+echo Setup stopped: Couldn't download Node.js from nodejs.org. This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the curl line above. They can also install Node.js %NODE_FLOOR% or newer (an LTS version) on this computer.
+goto finished
 
-rem The Node.js download's one more try, as Get-Mordecai.cmd's: it accepts a certificate whose list of withdrawn certificates
-rem can't be reached, as the browser does, and still refuses a withdrawn one (--ssl-revoke-best-effort, in :node_curl_retry).
-:node_certificate_retry
-set "NODE_CERTIFICATE_RETRY=%NODE_DOWNLOAD_CODE%"
-echo Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused.
+rem The Node.js download's one more try, as Get-Mordecai.cmd's. Windows' curl refuses a certificate whose list of withdrawn
+rem certificates it can't reach, as an inspecting device's often is on a company network; and curl never reads the proxy in Windows'
+rem internet settings. The retry turns on both: the best-effort revocation check, which accepts such a certificate, as the browser does,
+rem and still refuses a withdrawn one (--ssl-revoke-best-effort, only in a retry label; never --ssl-no-revoke, -k or a proxy sign-in),
+rem and, when the computer is set to use a proxy the first try didn't, that proxy (-x with the reader's address).
+:node_download_retry
+set "NODE_RETRY=%NODE_DOWNLOAD_CODE%"
+set "NODE_RETRY_CERTIFICATE="
+for %%c in (35 60) do if "%NODE_DOWNLOAD_CODE%"=="%%c" set "NODE_RETRY_CERTIFICATE=1"
+if defined NODE_RETRY_CERTIFICATE echo Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused.
+if defined NODE_RETRY_CERTIFICATE if defined PROXY_DIFFERS echo It also goes through the proxy this computer is set to use, as your browser does.
+if not defined NODE_RETRY_CERTIFICATE echo Windows couldn't connect to nodejs.org directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.
+if defined PROXY_DIFFERS goto node_download_retry_proxy
 call :node_curl_retry
 set "NODE_RETRY_CODE=%errorlevel%"
+goto node_download_retry_said
+:node_download_retry_proxy
+call :node_curl_retry_proxy
+set "NODE_RETRY_CODE=%errorlevel%"
+rem curl older than 7.70 refuses --ssl-revoke-best-effort (2) before it connects: through the proxy, the same call runs without it.
+if not "%NODE_RETRY_CODE%"=="2" goto node_download_retry_said
+call :node_curl_retry_proxy_older
+set "NODE_RETRY_CODE=%errorlevel%"
+:node_download_retry_said
 if exist node-download-error.txt type node-download-error.txt
 if "%NODE_RETRY_CODE%"=="0" del /f /q node-download-error.txt >nul 2>&1
+if "%NODE_RETRY_CODE%"=="0" if defined PROXY_DIFFERS goto node_proxy_hand_on
 if "%NODE_RETRY_CODE%"=="0" goto node_downloaded
 rem The certificate stop: the retry ended with 60; or with 35 and curl's line names a certificate; or curl is older than 7.70
-rem and refused the option (2) after a first try that ended with 60. Anything else is the download stop above. The installer
-rem lint holds these codes and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs).
+rem and refused the option (2) after a first try that ended with 60. Then the proxy stop, when the retry went through the computer's
+rem proxy and still couldn't get through: the proxy refused or asked for a sign-in (curl 8 with --fail ends that with 22; older curl
+rem with 56), or couldn't be reached. Anything else is a stop above, chosen by the retry's code. The installer lint holds these codes
+rem and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs).
 set "NODE_CERTIFICATE_STOP="
 if "%NODE_RETRY_CODE%"=="60" set "NODE_CERTIFICATE_STOP=1"
-if "%NODE_RETRY_CODE%"=="2" if "%NODE_CERTIFICATE_RETRY%"=="60" set "NODE_CERTIFICATE_STOP=1"
+if "%NODE_RETRY_CODE%"=="2" if "%NODE_RETRY%"=="60" set "NODE_CERTIFICATE_STOP=1"
 if "%NODE_RETRY_CODE%"=="35" findstr /i /c:"CRYPT_E_" /c:"SEC_E_UNTRUSTED_ROOT" /c:"SEC_E_CERT" /c:"CERT_E_" /c:"certificate" node-download-error.txt >nul 2>&1 && set "NODE_CERTIFICATE_STOP=1"
-if not defined NODE_CERTIFICATE_STOP goto node_download_failed
+if defined NODE_CERTIFICATE_STOP goto node_certificate_stop
+set "NODE_STOP_CODE=%NODE_RETRY_CODE%"
+if not defined PROXY_DIFFERS goto node_download_stop_code
+for %%c in (5 6 7 22 28 35 52 56) do if "%NODE_RETRY_CODE%"=="%%c" goto node_proxy_stop_retried
+goto node_download_stop_code
+:node_proxy_stop_retried
+call :node_stop
+goto node_proxy_stop
+:node_certificate_stop
 call :node_stop
 echo Setup stopped: Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed
 echo for the download. On a company network, this is for your IT admin: show them the curl line above. On any other
 echo network, don't download Node.js over it. They can also install Node.js %NODE_FLOOR% or newer (an LTS version) on this
 echo computer.
 goto finished
+
+rem The hand-on: the retry through the computer's proxy worked, so the rest of this run (npm, Microsoft's setup tool and Git) uses
+rem that proxy from its first try, as after Get-Mordecai.cmd's: HTTPS_PROXY and HTTP_PROXY, NO_PROXY (the run's own value, read
+rem through for /f and never expanded, with loopback added; loopback alone when the run has none) and NODE_USE_ENV_PROXY. Only this
+rem window has them, until setup ends; nothing is saved.
+:node_proxy_hand_on
+set "HTTPS_PROXY=http://%PROXY_ADDRESS%"
+set "HTTP_PROXY=http://%PROXY_ADDRESS%"
+set "HAND_ON_KEPT="
+for /f "tokens=1* delims==" %%a in ('set NO_PROXY 2^>nul') do if /i "%%a"=="NO_PROXY" (set "NO_PROXY=%%b,localhost,127.0.0.1,::1" & set "HAND_ON_KEPT=1")
+if not defined HAND_ON_KEPT set "NO_PROXY=localhost,127.0.0.1,::1"
+set "NODE_USE_ENV_PROXY=1"
+goto node_downloaded
 
 :node_mismatch
 call :node_stop
@@ -374,7 +444,7 @@ set "CURL_HOME="
 "%SystemRoot%\System32\curl.exe" -q --proto =https --fail --show-error --progress-bar --connect-timeout %DOWNLOAD_CONNECT_WAIT% --speed-limit %DOWNLOAD_LOW_SPEED% --speed-time %DOWNLOAD_LOW_SPEED_TIME% -o node-download.zip https://nodejs.org/dist/v%PIN_VERSION%/%PIN_FILE%
 endlocal & exit /b %ERRORLEVEL%
 
-rem The download's one more try (:node_certificate_retry): the same call with --ssl-revoke-best-effort, silent but for curl's
+rem The download's one more try (:node_download_retry): the same call with --ssl-revoke-best-effort, silent but for curl's
 rem error, which goes to node-download-error.txt for the window. Run in the setup folder.
 :node_curl_retry
 setlocal
@@ -384,6 +454,49 @@ set "SSL_CERT_DIR="
 set "CURL_HOME="
 "%SystemRoot%\System32\curl.exe" -q --proto =https --fail --silent --show-error --ssl-revoke-best-effort --connect-timeout %DOWNLOAD_CONNECT_WAIT% --speed-limit %DOWNLOAD_LOW_SPEED% --speed-time %DOWNLOAD_LOW_SPEED_TIME% -o node-download.zip https://nodejs.org/dist/v%PIN_VERSION%/%PIN_FILE% 2>node-download-error.txt
 endlocal & exit /b %ERRORLEVEL%
+
+rem The same one more try through the computer's proxy (-x with the reader's address); and, when curl is older than 7.70 and refused
+rem --ssl-revoke-best-effort (2) before it connected, the same call without it. Run in the setup folder.
+:node_curl_retry_proxy
+setlocal
+set "CURL_CA_BUNDLE="
+set "SSL_CERT_FILE="
+set "SSL_CERT_DIR="
+set "CURL_HOME="
+"%SystemRoot%\System32\curl.exe" -q --proto =https --fail --silent --show-error -x "http://%PROXY_ADDRESS%" --ssl-revoke-best-effort --connect-timeout %DOWNLOAD_CONNECT_WAIT% --speed-limit %DOWNLOAD_LOW_SPEED% --speed-time %DOWNLOAD_LOW_SPEED_TIME% -o node-download.zip https://nodejs.org/dist/v%PIN_VERSION%/%PIN_FILE% 2>node-download-error.txt
+endlocal & exit /b %ERRORLEVEL%
+:node_curl_retry_proxy_older
+setlocal
+set "CURL_CA_BUNDLE="
+set "SSL_CERT_FILE="
+set "SSL_CERT_DIR="
+set "CURL_HOME="
+"%SystemRoot%\System32\curl.exe" -q --proto =https --fail --silent --show-error -x "http://%PROXY_ADDRESS%" --connect-timeout %DOWNLOAD_CONNECT_WAIT% --speed-limit %DOWNLOAD_LOW_SPEED% --speed-time %DOWNLOAD_LOW_SPEED_TIME% -o node-download.zip https://nodejs.org/dist/v%PIN_VERSION%/%PIN_FILE% 2>node-download-error.txt
+endlocal & exit /b %ERRORLEVEL%
+
+rem The proxy this computer is set to use (PROXY_KIND, PROXY_ADDRESS), read by proxy-reader.cmd beside this file, Get-Mordecai.cmd's
+rem reader byte for byte (the installer lint holds them the same). Its folder is entered and the reader called by a relative name:
+rem call reads a full path a second time, so a caret or a percent sign in it would break the call. The setup folder comes back after.
+:node_proxy_reader
+set "PROXY_KIND=none"
+set "PROXY_ADDRESS="
+pushd "%~dp0" || exit /b 0
+call .\proxy-reader.cmd
+popd
+exit /b 0
+
+rem Whether the computer's proxy (PROXY_ADDRESS) differs from the one the failed try used: curl uses HTTPS_PROXY, or else ALL_PROXY.
+rem The run's value is compared without being read or expanded (set <name>, then findstr against the checked address); one with a
+rem user name never matches, so the retry goes through the computer's proxy with no password (Get-Mordecai.cmd's :proxy_differs).
+:node_proxy_differs
+set "PROXY_DIFFERS=1"
+if not defined HTTPS_PROXY goto node_proxy_differs_all
+set HTTPS_PROXY 2>nul| findstr /i /x /c:"HTTPS_PROXY=%PROXY_ADDRESS%" /c:"HTTPS_PROXY=http://%PROXY_ADDRESS%" /c:"HTTPS_PROXY=http://%PROXY_ADDRESS%/" >nul && set "PROXY_DIFFERS="
+exit /b 0
+:node_proxy_differs_all
+if not defined ALL_PROXY exit /b 0
+set ALL_PROXY 2>nul| findstr /i /x /c:"ALL_PROXY=%PROXY_ADDRESS%" /c:"ALL_PROXY=http://%PROXY_ADDRESS%" /c:"ALL_PROXY=http://%PROXY_ADDRESS%/" >nul && set "PROXY_DIFFERS="
+exit /b 0
 
 rem Removes an earlier run's download, its error file and unpack folder from the setup folder (the working folder).
 :node_leftovers
