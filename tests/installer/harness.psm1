@@ -367,8 +367,9 @@ function Get-PowerShellStartsDir($Sandbox) { Join-Path (Get-RecordingPowerShellD
 # a powershell.exe that records the command line of every start, answers nothing and so makes the run red for any start but
 # the route check (recording-powershell.cs, Test-PowerShellStarts); -Blocked 'file', one Windows can't run, which is what
 # fresh-node proves the route check against; or -PolicyPowerShell, one that runs scripts under an execution policy as Group
-# Policy would (HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
-function New-Shims($Sandbox, [switch]$FakeBuild, [ValidateSet('', 'recording', 'file')][string]$Blocked = '', [switch]$PolicyPowerShell, [switch]$Bare) {
+# Policy would (HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs). -Git <mode>: a git first on PATH that
+# answers as that mode's Git and runs this computer's Git for everything else (fake-git.mjs path-git; old: Git 2.20.1).
+function New-Shims($Sandbox, [switch]$FakeBuild, [ValidateSet('', 'recording', 'file')][string]$Blocked = '', [switch]$PolicyPowerShell, [switch]$Bare, [string]$Git = '') {
   if ($PolicyPowerShell) {
     $dir = Join-Path $Sandbox.Harness 'shim-policy-powershell'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -397,6 +398,15 @@ function New-Shims($Sandbox, [switch]$FakeBuild, [ValidateSet('', 'recording', '
       # Not a program: Windows refuses to start it, as it does a PowerShell that policy blocks.
       [IO.File]::WriteAllText($exe, "PowerShell is blocked on this computer (tests/installer).`r`n")
     }
+    $first += $dir
+  }
+  if ($Git) {
+    if ($Bare) { throw 'A bare computer has no Git, so it has no stand-in Git either (Git with Bare).' }
+    # This computer's Git, found before the stand-in's folder is on any PATH: the one every call the mode doesn't answer runs.
+    $realGit = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $dir = Join-Path $Sandbox.Harness "shim-git-$Git"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir 'git.cmd'), "@node `"$script:FakeGit`" path-git $Git `"$realGit`" %*`r`n@exit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
     $first += $dir
   }
   return $first

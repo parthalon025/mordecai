@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { activeAccount, errorLine, gestaltNamed, prepareSdk, prepareTool, signedOut, uploadRetry, uploadStop, uploadWords, withoutColour } from "./setup-check.mjs";
+import { activeAccount, errorLine, gestaltNamed, gitFloorStop, prepareSdk, prepareTool, signedOut, uploadRetry, uploadStop, uploadWords, withoutColour } from "./setup-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, "..", "..");
@@ -294,7 +294,10 @@ if (readConfig().includes(originalAppId)) fs.rmSync("ms.config.json"); // regist
 
 if (!fs.existsSync(".git")) {
   step("Preparing this folder");
-  if (!git(["init", "-q", "-b", "main"]).ok) stopSetup("Couldn't prepare this folder with Git.");
+  if (!git(["init", "-q", "-b", "main"]).ok) {
+    // A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (gitFloorStop).
+    stopSetup(gitFloorStop(git(["--version"], "capture").out) || "Couldn't prepare this folder with Git.");
+  }
 }
 if (!git(["config", "user.email"], "capture").out.trim()) {
   git(["config", "user.name", "Mordecai setup"]);
