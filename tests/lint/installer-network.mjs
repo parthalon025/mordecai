@@ -11,8 +11,9 @@
 //     low-speed constants, saved as node-download.zip or .tar.gz, no redirect, no weakening, no verbose or trace output, and
 //     CURL_CA_BUNDLE, SSL_CERT_FILE, SSL_CERT_DIR and CURL_HOME unset for that call alone. --ssl-revoke-best-effort only in a
 //     retry. Each fallback shell (FALLBACK_SHELLS) reads its pin from downloads.txt and holds none of its own, runs certutil and
-//     tar from the system folder, checks for curl and tar before the download and the hash before the unpack. The two Windows
-//     shells name the same download constants.
+//     tar from the system folder, checks for curl and tar before the download and the hash before the unpack, and holds the hash
+//     it worked out to 64 lowercase hex characters before it compares it with the pin (#327: a failed hash and a missing pin are
+//     never two empty values that match). The two Windows shells name the same download constants.
 //   Twenty-seventh rule, the Mac's fetch (#366, spec #361 decision 9): the Mac installer's one fetch routine, fetch_pinned (#375 builds
 //     it; #367 turns the presence rules on with MAC_FETCH_PRESENCE), runs curl as `/usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE
 //     -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q ...`, with `--proto =https`, `--fail` and the named connect wait and low-speed
@@ -213,8 +214,8 @@ export function npmHelperProblems(rel, text, helper) {
 
 // ---- Twenty-sixth rule: the pinned download (#326, docs/adr/0021) ----
 
-/** The shells that download setup's own Node.js when winget can't install it (#326; #327 adds the PowerShell route). */
-export const FALLBACK_SHELLS = { cmd: "scripts/install/install-windows.cmd" };
+/** The shells that download setup's own Node.js when winget can't install it: the route without PowerShell (#326) and the PowerShell route (#327). */
+export const FALLBACK_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
 /** The Windows shells, each naming the download's connect wait and low-speed limit once, the same values (cmd name, PowerShell name). */
 export const DOWNLOAD_CONSTANTS = [
   ["DOWNLOAD_CONNECT_WAIT", "$DownloadConnectWait"],
@@ -325,18 +326,24 @@ export function bestEffortProblems(rel, text) {
 /**
  * One fallback shell's order and tools (`rel`, `text`): it reads the downloads list and holds no 64-hex literal or Node.js version of its
  * own; it has a pinned download; certutil and tar run from the system folder by full path; the check for curl and tar comes before the
- * first download, and the hash check before the unpack.
+ * first download, and the hash check before the unpack; and the hash it works out is format-checked before the compare (hashFormatProblems).
  */
 export function fallbackShellProblems(rel, text) {
   const problems = [];
   const code = codeLinesOf(rel, text);
   const say = (what) => problems.push(`${rel}: ${what} (the twenty-sixth rule, docs/adr/0021).`);
-  // What a line runs, not the words it shows: an echo's text is left out.
-  const runs = (line) => line.replace(/(^|\s)echo(\s.*)?$/i, "$1").replace(/Write-(Host|Step)\b.*$/i, "");
+  // What a line runs, not the words it shows: an echo's text is left out, and in PowerShell a message's words (a double-quoted string
+  // with a space in it keeps only its $(...) parts; a program path or an address has no space and stays whole).
+  const runs = (line) =>
+    line
+      .replace(/(^|\s)echo(\s.*)?$/i, "$1")
+      .replace(/Write-(Host|Step)\b.*$/i, "")
+      .replace(/"(?:[^"`]|`.|"")*"/g, (m) => (/\.ps1$/i.test(rel) && /\s/.test(m) ? `"${subexpressions(m).join(" ")}"` : m));
   if (!code.some(({ line }) => /downloads\.txt\b/i.test(line))) say("doesn't read the downloads list (downloads.txt): the pin comes from that one file");
   for (const { line, n } of code) {
     if (/(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/i.test(line)) problems.push(`${rel}:${n}: holds a 64-hex literal; the checksum comes from the downloads list only (the twenty-sixth rule).`);
-    if (/(?<![\w.])v?\d+\.\d+\.\d+(?![\w.])/.test(runs(line))) problems.push(`${rel}:${n}: holds a version literal; the Node.js version comes from the downloads list only (the twenty-sixth rule).`);
+    // A package pin (name@1.2.3, Microsoft's setup tool) is not a Node.js version.
+    if (/(?<![\w.@])v?\d+\.\d+\.\d+(?![\w.])/.test(runs(line))) problems.push(`${rel}:${n}: holds a version literal; the Node.js version comes from the downloads list only (the twenty-sixth rule).`);
     for (const m of runs(line).matchAll(/(?<![\w-])(certutil|tar)(\.exe)?(?![\w-])/gi)) {
       if (!/System32\\$/i.test(runs(line).slice(0, m.index))) problems.push(`${rel}:${n}: runs ${m[1]} by name; it runs the system folder's ${m[1]}.exe by its full path (the twenty-sixth rule).`);
     }
@@ -354,6 +361,59 @@ export function fallbackShellProblems(rel, text) {
   if (hash < 0) say("never checks the download's hash");
   if (unpack < 0) say("never unpacks the download");
   if (hash >= 0 && unpack >= 0 && hash > unpack) say(`checks the hash at line ${hash}, after the unpack at line ${unpack}: nothing is unpacked before its hash matches`);
+  problems.push(...hashFormatProblems(rel, text));
+  return problems;
+}
+
+// The $(...) parts of a PowerShell double-quoted string, each with its brackets balanced: the code a message runs.
+function subexpressions(text) {
+  const parts = [];
+  for (let i = text.indexOf("$("); i >= 0; i = text.indexOf("$(", i + 1)) {
+    let depth = 0;
+    for (let j = i + 1; j < text.length; j++) {
+      if (text[j] === "(") depth++;
+      else if (text[j] === ")" && --depth === 0) {
+        parts.push(text.slice(i, j + 1));
+        i = j;
+        break;
+      }
+    }
+  }
+  return parts;
+}
+
+/**
+ * The hash a fallback shell works out (`rel`, `text`), held to its format before the compare (#327): the variable the hash command
+ * sets (PowerShell: lowercased on the Get-FileHash line; cmd: the certutil loop's) is checked to be 64 lowercase hex characters
+ * (PowerShell: -cmatch or -cnotmatch '^[0-9a-f]{64}$'; cmd: call :is_hash "%VAR%") on a line after it and before its first
+ * compare. Without it a failed hash command and a missing pin are two empty values, and `$null -eq $null` passes.
+ */
+export function hashFormatProblems(rel, text) {
+  const problems = [];
+  const code = codeLinesOf(rel, text);
+  const say = (n, what) => problems.push(`${rel}:${n}: ${what} (the twenty-sixth rule, docs/adr/0021).`);
+  const ps = /\.ps1$/i.test(rel);
+  const at = code.findIndex(({ line }) => (ps ? /\bGet-FileHash\b/i : /certutil(\.exe)?"?\s[^\n]*-hashfile\b/i).test(line));
+  if (at < 0) return problems;
+  const { line, n } = code[at];
+  const name = (ps ? /^\s*\$(\w+)\s*=/ : /\bset\s+"(\w+)=%%/i).exec(line)?.[1];
+  if (!name) {
+    say(n, "puts the hash command's result into no variable the rule can follow (PowerShell: $got = ...; cmd: set \"GOT_HASH=%%h\")");
+    return problems;
+  }
+  if (ps && !/\.ToLower(Invariant)?\(\)/.test(line)) say(n, `doesn't lowercase Get-FileHash's result ($${name}); the pin is lowercase, and the compare is exact`);
+  const use = ps ? new RegExp(String.raw`\$${name}\b`) : new RegExp(String.raw`%${name}%`, "i");
+  const compare = ps ? /-c?(eq|ne)\b/i : /==/;
+  const format = ps ? /-c(not)?match\s+'\^\[0-9a-f\]\{64\}\$'/ : new RegExp(String.raw`call\s+:is_hash\s+"%${name}%"`, "i");
+  const later = code.slice(at + 1);
+  const first = later.findIndex(({ line: l }) => use.test(l) && compare.test(l) && !format.test(l));
+  if (first < 0) {
+    say(n, `never compares the hash it works out (${name}) with the pin`);
+    return problems;
+  }
+  if (!later.slice(0, first).some(({ line: l }) => use.test(l) && format.test(l))) {
+    say(later[first].n, `compares the hash it worked out (${name}) with the pin before checking it is 64 lowercase hex characters; a failed hash command and a missing pin would match as two empty values`);
+  }
   return problems;
 }
 
@@ -945,6 +1005,8 @@ export function networkFailures(app, files, harness) {
     'if not exist "%SystemRoot%\\System32\\tar.exe" goto node_no_tools',
     cmdCall(goodCurl),
     `for /f "skip=1 delims=" %%h in ('"%SystemRoot%\\System32\\certutil.exe" -hashfile node-download.zip SHA256 2^>nul') do set "GOT_HASH=%%h"`,
+    'call :is_hash "%GOT_HASH%"',
+    'if not "%GOT_HASH%"=="%PIN_HASH%" goto node_mismatch',
     '"%SystemRoot%\\System32\\tar.exe" -xf node-download.zip -C node-unpack --strip-components=1 >nul 2>&1',
     "echo This version of Windows has no built-in curl and tar, which setup downloads Node.js with.",
     "",
@@ -956,10 +1018,42 @@ export function networkFailures(app, files, harness) {
   order("a Node.js version of its own", `${shell}set "PIN_VERSION=24.24.0"\r\n`, 1);
   order("certutil by name", shell.replace('"%SystemRoot%\\System32\\certutil.exe"', "certutil"), 1);
   order("tar by name", shell.replace('"%SystemRoot%\\System32\\tar.exe" -xf', "tar -xf"), 1);
-  order("the hash checked after the unpack", shell.replace(/^(for \/f .*)\r\n(".*tar\.exe" -xf.*)$/m, "$2\r\n$1"), 1);
+  order("the hash checked after the unpack", shell.replace(/^(for \/f .*)\r\n([\s\S]*?)\r\n(".*tar\.exe" -xf.*)$/m, "$3\r\n$1\r\n$2"), 1);
   order("no check for curl", shell.replace(/^if not exist .*curl\.exe.*\r\n/m, ""), 1);
   order("the check for tar after the download", shell.replace(/^(if not exist .*tar\.exe.*)\r\n([\s\S]*?endlocal[^\r\n]*)\r\n/m, "$2\r\n$1\r\n"), 1);
   order("no pinned download", shell.replace(goodCurl, "rem no download"), 1);
+  order("the hash compared before its format check", shell.replace(/^call :is_hash.*\r\n(if not .*node_mismatch)\r\n/m, '$1\r\ncall :is_hash "%GOT_HASH%"\r\n'), 1);
+  order("the hash compared with no format check", shell.replace(/^call :is_hash.*\r\n/m, ""), 1);
+
+  // The same order on the PowerShell route (#327): one function, the hash lowercased and format-checked before the compare.
+  const goodCurlPs = '& "$env:SystemRoot\\System32\\curl.exe" -q --proto =https --fail --show-error --progress-bar --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime -o node-download.zip "https://nodejs.org/dist/v$($pin.Version)/$($pin.File)"';
+  const shellPs = [
+    "$Downloads = Join-Path $PSScriptRoot 'downloads.txt'",
+    "function Install-OwnNode {",
+    '  if (-not (Test-Path -LiteralPath "$env:SystemRoot\\System32\\curl.exe") -or -not (Test-Path -LiteralPath "$env:SystemRoot\\System32\\tar.exe")) { Stop-NodeDownload \'no-tools\' }',
+    ...CURL_VARIABLES.map((name) => `  $env:${name} = $null`),
+    `  ${goodCurlPs}`,
+    `  $got = "$((Get-FileHash -LiteralPath 'node-download.zip' -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash)".ToLowerInvariant()`,
+    "  if ($got -cnotmatch '^[0-9a-f]{64}$') { Stop-NodeDownload 'unchecked' }",
+    "  if ($got -cne $pin.Hash) { Stop-NodeDownload 'mismatch' }",
+    '  & "$env:SystemRoot\\System32\\tar.exe" -xf node-download.zip -C node-unpack --strip-components=1 2>&1 | Out-Null',
+    "}",
+    "function Stop-NodeDownload([string]$Kind) {",
+    '  $text = switch ($Kind) { \'no-tools\' { "This version of Windows has no built-in curl and tar, which setup downloads Node.js with." } }',
+    "}",
+    "",
+  ].join("\r\n");
+  const orderPs = (what, text, count) => expect(`fallback shell, PowerShell: ${what}`, fallbackShellProblems("x.ps1", text), count);
+  orderPs("the shell as the rule reads it (a message naming tar is no tar run by name)", shellPs, 0);
+  expect("pinned download, PowerShell: the call as the rule reads it", pinnedCurlProblems("x.ps1", shellPs), 0);
+  orderPs("a Get-FileHash compare without the format check", shellPs.replace(/^.*-cnotmatch.*\r\n/m, ""), 1);
+  orderPs("the format check after the compare", shellPs.replace(/^(.*-cnotmatch.*)\r\n(.*-cne .*)\r\n/m, "$2\r\n$1\r\n"), 1);
+  orderPs("a format check that ignores case", shellPs.replace("-cnotmatch", "-notmatch"), 1);
+  orderPs("Get-FileHash's result not lowercased", shellPs.replace(".ToLowerInvariant()", ""), 1);
+  orderPs("the hash never compared with the pin", shellPs.replace(/^.*-cne .*\r\n/m, ""), 1);
+  orderPs("tar by name", shellPs.replace('& "$env:SystemRoot\\System32\\tar.exe" -xf', "& tar.exe -xf"), 1);
+  orderPs("a version written in an address", shellPs.replace("v$($pin.Version)", "v24.11.1"), 1);
+  orderPs("no check for tar", shellPs.replace(' -or -not (Test-Path -LiteralPath "$env:SystemRoot\\System32\\tar.exe")', ""), 1);
 
   // The download constants: once each, whole numbers, the same in both Windows shells.
   const constCmd = 'set "DOWNLOAD_CONNECT_WAIT=30"\r\nset "DOWNLOAD_LOW_SPEED=1000"\r\nset "DOWNLOAD_LOW_SPEED_TIME=60"\r\n';

@@ -35,11 +35,14 @@ $GestaltConnector = 'microsoftcopilotstudio'
 $WingetWentIn = @(0x8A15002B, 0x8A150061, 0x8A150109, 0x8A15010D)
 # The Node.js download when winget can't install it (docs/adr/0021): curl gives up when it can't connect within this many seconds,
 # or when the transfer stays below $DownloadLowSpeed bytes a second for $DownloadLowSpeedTime seconds. install-windows.cmd names
-# the same three (DOWNLOAD_CONNECT_WAIT, DOWNLOAD_LOW_SPEED, DOWNLOAD_LOW_SPEED_TIME); the installer lint holds them equal. This
-# route's download comes with #327.
+# the same three (DOWNLOAD_CONNECT_WAIT, DOWNLOAD_LOW_SPEED, DOWNLOAD_LOW_SPEED_TIME); the installer lint holds them equal.
 $DownloadConnectWait = 30
 $DownloadLowSpeed = 1000
 $DownloadLowSpeedTime = 60
+# The pinned downloads (program, version, platform-chip, SHA-256, file name), or the list MORDECAI_DOWNLOADS names.
+# MORDECAI_DOWNLOAD_DIR (the installer harness, tests/installer) stands in for nodejs.org: the listed file is copied from that folder
+# instead of downloaded. The pin, checksum, unpack and run checks run either way. install-windows.cmd reads them the same way.
+$Downloads = if ($env:MORDECAI_DOWNLOADS) { $env:MORDECAI_DOWNLOADS } else { Join-Path $PSScriptRoot 'downloads.txt' }
 $Title = 'Mordecai setup'
 # The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and install-windows.cmd
 # names the same floor (the gate's installer lint holds them equal).
@@ -48,6 +51,8 @@ $NodeFloor = 24
 # set, else the processor architecture. x86 here is 32-bit Windows; AMD64 is win-x64 and ARM64 is win-arm64. install-windows.cmd
 # reads it the same way (CHIP).
 $Chip = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+# The chip's name in the downloads list, or '' where nodejs.org has no Node.js for it.
+$NodeChip = switch ($Chip) { 'AMD64' { 'win-x64' } 'ARM64' { 'win-arm64' } default { '' } }
 $Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
 # Updates download the newest release; this branch is where the updater script comes from, and what
 # they download before the first release exists.
@@ -312,10 +317,14 @@ function Test-Command([string]$name) { return [bool](Get-Command $name -ErrorAct
 
 # What setup-check.mjs prints for a command (each word one argument), without the last line break; $LASTEXITCODE is its exit
 # code. Through a file, so the text keeps every character (PowerShell 5.1 reads a program's output in the console's code page).
+# -InFile is a file the command reads on its standard input.
 function Read-SetupCheck {
+  $words = @($args)
+  $in = ''
+  if ($words.Count -ge 2 -and $words[0] -eq '-InFile') { $in = ' <"' + $words[1] + '"'; $words = @($words | Select-Object -Skip 2) }
   $outFile = [IO.Path]::GetTempFileName()
-  $quoted = @($args | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }) -join ' '
-  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ' + $quoted + ' >"' + $outFile + '"'
+  $quoted = @($words | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }) -join ' '
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ' + $quoted + $in + ' >"' + $outFile + '"'
   & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
   $code = $LASTEXITCODE
   $out = [IO.File]::ReadAllText($outFile)
@@ -435,11 +444,12 @@ function Get-NodeMajor {
 
 # Installs a program with winget, or sends the person to its download page when winget isn't there. $WingetHex is winget's code
 # as 8 hex digits when the install didn't happen, else empty. The code is read on the line right after winget, and PATH is rebuilt
-# from the computer's saved PATH only after a code that went in (the installer lint holds that shape).
-function Install-Program([string]$name, [string]$wingetId, [string]$page) {
+# from the computer's saved PATH only after a code that went in (the installer lint holds that shape). $note: more words for the
+# question, after the permission sentence.
+function Install-Program([string]$name, [string]$wingetId, [string]$page, [string]$note = '') {
   $script:WingetHex = ''
   if (Test-Command 'winget') {
-    if (-not (Confirm-Step "Mordecai needs $name. Install it now?`r`n`r`nWindows may ask for permission; click Yes." 'Install')) { Stop-Cancelled }
+    if (-not (Confirm-Step "Mordecai needs $name. Install it now?`r`n`r`nWindows may ask for permission; click Yes.$note" 'Install')) { Stop-Cancelled }
     Write-Step "Installing $name"
     & winget install --id $wingetId -e --silent --accept-package-agreements --accept-source-agreements
     $code = $LASTEXITCODE
@@ -450,6 +460,130 @@ function Install-Program([string]$name, [string]$wingetId, [string]$page) {
     }
     exit 0
   }
+}
+
+# ---- Setup's own Node.js, when winget can't install one (docs/adr/0021; install-windows.cmd does the same, in the same words) ----
+
+# The version (without its v) of setup's own Node.js in the setup folder, from an earlier run's download, when it runs and reports
+# the floor or newer; else ''. It runs from the setup folder by a bare name, so no error shows the user folder's path.
+function Get-OwnNode {
+  if (-not (Test-Path -LiteralPath (Join-Path $Tools 'node\node.exe'))) { return '' }
+  $v = ''
+  Push-Location -LiteralPath $Tools
+  try { $v = "$(& '.\node\node.exe' --version 2>$null)".Trim() } catch { $v = '' } finally { Pop-Location }
+  if ($v -match '^v(\d+)\.\d+\.\d+$' -and [int]$Matches[1] -ge $NodeFloor) { return $v.Substring(1) }
+  return ''
+}
+
+# This chip's Node.js line in the downloads list, as @{ Version; Hash; File }, only when the list has exactly one such line, of five
+# fields, whose version is three dot-separated numbers, whose SHA-256 is exactly 64 lowercase hex characters, and whose file name
+# is nodejs.org's for that version and chip; else $null.
+function Read-NodePin {
+  if (-not $NodeChip -or -not (Test-Path -LiteralPath $Downloads -PathType Leaf)) { return $null }
+  $found = @()
+  try { $lines = [IO.File]::ReadAllLines($Downloads) } catch { return $null }
+  foreach ($line in $lines) {
+    if ($line -match '^\s*#') { continue }
+    $f = @(-split $line)
+    if ($f.Count -ge 3 -and $f[0] -ceq 'node' -and $f[2] -ceq $NodeChip) { $found += , $f }
+  }
+  if ($found.Count -ne 1) { return $null }
+  $f = $found[0]
+  if ($f.Count -ne 5 -or $f[1] -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $f[3] -cnotmatch '^[0-9a-f]{64}$' -or $f[4] -cne "node-v$($f[1])-$NodeChip.zip") { return $null }
+  return @{ Version = $f[1]; Hash = $f[3]; File = $f[4] }
+}
+
+# Removes an earlier run's download and unpack folder from the setup folder.
+function Remove-NodeLeftovers {
+  Remove-Item -LiteralPath (Join-Path $Tools 'node-download.zip') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $Tools 'node-unpack') -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# The Node.js download's six stops, through the stop dialog: each removes what this run left (the download and the unpack folder)
+# and leaves the setup folder first. Nothing curl, tar or Get-FileHash printed goes into the dialog.
+function Stop-NodeDownload([ValidateSet('download', 'mismatch', 'unchecked', 'unpack', 'no-tools', 'wont-run')][string]$Kind) {
+  Remove-NodeLeftovers
+  if ($script:InTools) { Pop-Location; $script:InTools = $false }
+  $text = switch ($Kind) {
+    'download' { "Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'mismatch' { "The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'unchecked' { "Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
+    'unpack' { "Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'no-tools' { "This version of Windows has no built-in curl and tar, which setup downloads Node.js with. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
+    'wont-run' { "Node.js was downloaded, but Windows wouldn't run it from your user folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version), then double-click Install-Mordecai again." }
+  }
+  Stop-Setup -FreshStart $text
+}
+
+# Asks to download the Node.js downloads.txt pins into the setup folder, then marks the folder, downloads, checks the download against
+# the pinned SHA-256, unpacks it and tries it, and puts it first on PATH for this run only. Every step works in the setup folder and
+# names its files bare, so nothing on screen shows the user folder's path. $OldMajor: the older Node.js on PATH (0: none);
+# $Hex: winget's code when it didn't install Node.js; -NoWinget: the computer has no winget.
+function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
+  $said = @()
+  if ($env:MORDECAI_DOWNLOADS) { $said += "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own." }
+  if ($OldMajor -gt 0) { $said += "This computer has Node.js $OldMajor, and Mordecai needs $NodeFloor or newer." }
+  if ($Hex) { $said += "Windows couldn't install Node.js (winget ended with code 0x$Hex)." }
+  if ($NoWinget) { $said += "Windows can't install Node.js here: winget, the program Windows installs it with, isn't on this computer." }
+  Write-Host ''
+  foreach ($line in $said) { Write-Host $line }
+  # The pin is read, and its version, checksum and file name checked, before anything is fetched.
+  $pin = Read-NodePin
+  if (-not $pin) { Stop-NodeDownload 'unchecked' }
+  $question = "Setup can download Node.js $($pin.Version) from nodejs.org into the setup folder and use it for Mordecai only. That needs no administrator and changes nothing else on this computer."
+  if (-not (Confirm-Step ((@($said) + $question) -join "`r`n`r`n") 'Download')) { Stop-Cancelled }
+  # Windows' own curl and tar, by full path: Windows 10 before version 1803 has neither.
+  if (-not (Test-Path -LiteralPath "$env:SystemRoot\System32\curl.exe") -or -not (Test-Path -LiteralPath "$env:SystemRoot\System32\tar.exe")) { Stop-NodeDownload 'no-tools' }
+  New-Item -ItemType Directory -Force -Path $Tools -ErrorAction SilentlyContinue | Out-Null
+  # The mark: the uninstaller counts the setup folder as Mordecai's from here on, even if this run stops.
+  Write-Setting 'node-version' $pin.Version
+  Push-Location -LiteralPath $Tools
+  $script:InTools = $true
+  Remove-NodeLeftovers
+  Write-Step "Downloading Node.js $($pin.Version) from nodejs.org"
+  if ($env:MORDECAI_DOWNLOAD_DIR) {
+    Copy-Item -LiteralPath (Join-Path $env:MORDECAI_DOWNLOAD_DIR $pin.File) -Destination 'node-download.zip' -Force -ErrorAction SilentlyContinue
+    $fetched = $?
+  } else {
+    # Windows' own curl: -q first, so no personal curl settings file (_curlrc) is read; the certificate and settings variables
+    # unset for this call only; HTTPS only, no redirect followed, no certificate or revocation check weakened, a failed HTTP
+    # answer a failure, the connect wait and the low-speed limit.
+    $kept = @{}
+    foreach ($name in 'CURL_CA_BUNDLE', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_HOME') { $kept[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+    $env:CURL_CA_BUNDLE = $null
+    $env:SSL_CERT_FILE = $null
+    $env:SSL_CERT_DIR = $null
+    $env:CURL_HOME = $null
+    & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --show-error --progress-bar --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime -o node-download.zip "https://nodejs.org/dist/v$($pin.Version)/$($pin.File)"
+    $fetched = ($LASTEXITCODE -eq 0)
+    foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name], 'Process') }
+  }
+  if (-not $fetched -or -not (Test-Path -LiteralPath 'node-download.zip' -PathType Leaf)) { Stop-NodeDownload 'download' }
+  Write-Step "Checking the download against the checksum nodejs.org published"
+  # The hash, lowercased, must itself be 64 hex characters before the two are compared: a hash that couldn't be worked out and a
+  # missing pin are never two empty values that match.
+  $got = "$((Get-FileHash -LiteralPath 'node-download.zip' -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash)".ToLowerInvariant()
+  if ($got -cnotmatch '^[0-9a-f]{64}$') { Stop-NodeDownload 'unchecked' }
+  if ($got -cne $pin.Hash) { Stop-NodeDownload 'mismatch' }
+  Write-Step "Unpacking Node.js into the setup folder"
+  New-Item -ItemType Directory -Force -Path 'node-unpack' -ErrorAction SilentlyContinue | Out-Null
+  & "$env:SystemRoot\System32\tar.exe" -xf node-download.zip -C node-unpack --strip-components=1 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { Stop-NodeDownload 'unpack' }
+  # The unpacked Node.js must run and report exactly the pinned version before setup uses it.
+  $v = ''
+  try { $v = "$(& '.\node-unpack\node.exe' --version 2>$null)".Trim() } catch { $v = '' }
+  if ($v -cne "v$($pin.Version)") { Stop-NodeDownload 'wont-run' }
+  Remove-Item -LiteralPath 'node' -Recurse -Force -ErrorAction SilentlyContinue
+  if (Test-Path -LiteralPath 'node') { Stop-NodeDownload 'unpack' }
+  Rename-Item -LiteralPath 'node-unpack' -NewName 'node' -ErrorAction SilentlyContinue
+  if (-not (Test-Path -LiteralPath 'node\node.exe' -PathType Leaf)) { Stop-NodeDownload 'unpack' }
+  Remove-Item -LiteralPath 'node-download.zip' -Force -ErrorAction SilentlyContinue
+  Pop-Location
+  $script:InTools = $false
+  # First on PATH for this run only: the rest of setup, npm and Microsoft's setup tool use it. Nothing is saved.
+  $env:Path = (Join-Path $Tools 'node') + ';' + $env:Path
+  Write-Host ''
+  Write-Host "Node.js $($pin.Version) is ready in the setup folder. Setup uses it for Mordecai only."
 }
 
 # ---- 1. Welcome ----
@@ -482,10 +616,21 @@ if (-not (Test-Command 'git')) {
 }
 
 Write-Step 'Checking for Node.js'
-if ((Get-NodeMajor) -lt $NodeFloor) {
-  Install-Program "Node.js (version $NodeFloor or newer)" 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download'
-  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Node.js (winget ended with code 0x$WingetHex). Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
-  if ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org." }
+$nodeMajor = Get-NodeMajor
+if ($nodeMajor -lt $NodeFloor) {
+  # Setup's own Node.js, from an earlier run's download, is used first; then winget; where winget isn't there or Node.js didn't go
+  # in, the download question (in place of Node.js's download page: its installer needs an administrator).
+  $ownNode = Get-OwnNode
+  if ($ownNode) {
+    $env:Path = (Join-Path $Tools 'node') + ';' + $env:Path
+    Write-Host "Using Node.js $ownNode from the setup folder, where setup put it earlier."
+  } elseif (-not (Test-Command 'winget')) {
+    Install-OwnNode -OldMajor $nodeMajor -NoWinget
+  } else {
+    Install-Program "Node.js (version $NodeFloor or newer)" 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download' "`r`n`r`nIf Windows asks for an administrator's name and password and you don't have them, click No: setup then offers another way."
+    if ($WingetHex) { Install-OwnNode -OldMajor $nodeMajor -Hex $WingetHex }
+    elseif ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org." }
+  }
 }
 
 Write-Step "Getting Microsoft's setup tool"
@@ -699,8 +844,6 @@ $url = Get-FirstUrl (Invoke-Ms -Read app play --no-browser)
 # part made (State: made, denied, missing or failed; the weekly check also declined or not-offered) and the one line the platform said
 # (Said). Every word a person reads about it comes from setup-check.mjs updates-words, from what was made.
 $Updates = @{ State = @{ files = 'made'; programs = 'made'; desktop = 'made'; weekly = 'not-offered' }; Said = @{} }
-# How long the Module gets to say the last step's words (milliseconds); then setup goes on with words that need no Module.
-$UpdatesWordsMilliseconds = 20000
 
 # The first line of an exception's message, which is what a person is shown of it.
 function Get-FirstLine($Exception) {
@@ -708,22 +851,34 @@ function Get-FirstLine($Exception) {
   return "$line".Trim()
 }
 
-# True when the exception, or one inside it, carries the access-denied number (0x80070005) as its HResult or native error code.
+# 0x80070005 (E_ACCESSDENIED), as Windows PowerShell holds it and as the unsigned number some exceptions carry.
+$AccessDeniedHResult = -2147024891
+$AccessDeniedUnsigned = $AccessDeniedHResult + 4294967296
+
+# True when the exception, or one inside it, carries the access-denied number (0x80070005): as its HResult, as its native error code, or,
+# for the CimException Register-ScheduledTask fails with (its HResult is a generic 0x80131500 and its NativeErrorCode the CIM enum, where
+# AccessDenied is 2), as that enum or the error_Code of its error data. Named by type name, so the CIM assembly need not be loaded.
 function Test-AccessDeniedNumber($Exception) {
   for ($e = $Exception; $e; $e = $e.InnerException) {
-    if ($e.HResult -eq -2147024891) { return $true }
-    $native = $e.PSObject.Properties['NativeErrorCode']
-    if ($native -and (($native.Value -as [long]) -in @(2147942405, -2147024891))) { return $true }
+    if ($e.HResult -eq $AccessDeniedHResult) { return $true }
+    if ($e.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException') {
+      if ("$($e.NativeErrorCode)" -eq 'AccessDenied') { return $true }
+      $code = $null
+      try { $code = $e.ErrorData.CimInstanceProperties['error_Code'].Value } catch { }
+      if (($code -as [long]) -in @($AccessDeniedUnsigned, $AccessDeniedHResult)) { return $true }
+    } else {
+      $native = $e.PSObject.Properties['NativeErrorCode']
+      if ($native -and (($native.Value -as [long]) -in @($AccessDeniedUnsigned, $AccessDeniedHResult))) { return $true }
+    }
   }
   return $false
 }
 
-# What setup-check.mjs updates-words says (question, warning or closing) for what each part made, or $null when it can't run in time.
+# What setup-check.mjs updates-words says (question, warning or closing) for what each part made, or $null when it can't answer.
 # '' means there is nothing to say (no failure to warn about, or no question to ask). The states go in a UTF-8 file and the words
 # come back in one, so a localized message or an accented setup folder keeps every character (PowerShell 5.1 pipes text in ASCII).
 function Read-UpdatesWords([string]$Kind) {
   $inFile = [IO.Path]::GetTempFileName()
-  $outFile = [IO.Path]::GetTempFileName()
   try {
     $lines = @()
     foreach ($part in 'files', 'programs', 'desktop', 'weekly') {
@@ -731,30 +886,22 @@ function Read-UpdatesWords([string]$Kind) {
       if ($Updates.Said[$part]) { $lines += "$part.said=$($Updates.Said[$part])" }
     }
     [IO.File]::WriteAllText($inFile, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
-    $words = '"' + $SetupCheck + '" updates-words ' + $Kind + ' windows "' + $Tools.TrimEnd('\') + '" powershell.exe'
-    $p = Start-Process -FilePath 'node' -ArgumentList $words -RedirectStandardInput $inFile -RedirectStandardOutput $outFile -NoNewWindow -PassThru
-    $null = $p.Handle # Windows PowerShell 5.1 reads the exit code of a process it started only after its handle was taken
-    if (-not $p.WaitForExit($UpdatesWordsMilliseconds)) {
-      try { $p.Kill() } catch { }
-      return $null
-    }
-    $p.WaitForExit()
-    if ($p.ExitCode -eq 1) { return '' }
-    if ($p.ExitCode -ne 0) { return $null }
-    return ([IO.File]::ReadAllText($outFile)).Trim("`r", "`n")
+    $words = Read-SetupCheck -InFile $inFile updates-words $Kind windows $Tools.TrimEnd('\') powershell.exe
+    if ($LASTEXITCODE -eq 0) { return $words }
+    if ($LASTEXITCODE -eq 1) { return '' }
+    return $null
   } catch {
     return $null
   } finally {
-    Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue
   }
 }
 
-# The closing words as one dialog paragraph: a space between the sentences, a line break where one ends in a path on its own line.
-function Join-ClosingWords([string]$Words) {
-  $lines = @($Words -split '\r?\n')
-  if ($lines.Count -lt 2) { return ($lines -join '') }
-  $first = @($lines[0..($lines.Count - 2)])
-  return (($first -join "`r`n") + $(if ($first.Count -gt 1) { "`r`n" } else { ' ' }) + $lines[-1])
+# What a failed part of the last step says when the Module can't answer: only words that are true without it, so no place is named.
+function Get-UpdatesFallbackWarning {
+  $failed = @($Updates.State.Values | Where-Object { $_ -in 'denied', 'missing', 'failed' })
+  if ($failed.Count) { return "Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed." }
+  return ''
 }
 
 # Makes the Update and Uninstall Mordecai icons in one folder (the desktop or the Start menu). Returns the folder's state and, for a
@@ -888,8 +1035,9 @@ function Read-Setting([string]$name) {
 
 Write-Step 'Setting up updates'
 try { Set-Updates } catch { Write-Host $_.Exception.Message }
-# What failed, in the Module's words (nothing when nothing did, or when the Module can't run: the lines above say what went wrong).
+# What failed, in the Module's words (nothing when nothing did). When the Module can't answer, words that need none, so a refusal is never silent.
 $warning = Read-UpdatesWords 'warning'
+if ($null -eq $warning) { $warning = Get-UpdatesFallbackWarning }
 if ($warning) { Show-Info ($warning -replace '\r?\n', "`r`n") }
 
 # ---- 8. Sharing ----
@@ -935,11 +1083,9 @@ if ($GestaltOff) {
   $done += "`r`n`r`nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $AppDir, then update Mordecai."
 }
 if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
-# Where Update Mordecai is comes from what was made. Without the Module, only what needs no Module: the folder, when its files were made.
+# Where Update Mordecai is comes from what was made. Without the Module, only words that are true without it.
 $closing = Read-UpdatesWords 'closing'
-if ($closing) { $closing = Join-ClosingWords $closing }
-elseif ($Updates.State['files'] -eq 'made') { $closing = "To update later, double-click Update Mordecai in this folder:`r`n$Tools" }
-else { $closing = 'To update later, update the way you installed.' }
+if ($closing) { $closing = $closing -replace '\r?\n', "`r`n" } else { $closing = 'To update later, update the way you installed.' }
 $done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
   "`r`n`r`n$closing" +
   "`r`n`r`nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon."
