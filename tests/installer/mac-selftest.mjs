@@ -21,6 +21,9 @@
 //   - desktop-unwritable makes the sandbox Desktop read-only, records its mode, and the sandbox's removal gives the write permission back
 //     before it deletes; desktopRefused accepts no Desktop icons and exactly one open, of the setup folder (any other open, or none, is
 //     red), and a phase key no one knows is refused; the macOS CI job runs every scenario with the exit code its expectation gives
+//   - quarantined writes a well-formed download mark (Apple's semicolon form) on the unzipped release's Mac uninstaller, and on an
+//     Uninstall Mordecai icon already on the Desktop, and stops the run when the file does not read the mark back; noDownloadMark is red
+//     for a named copy that carries a mark or is missing, and refuses a copy it does not know
 //   - older-update-icon leaves the setup folder an Update icon one line shorter: its remark is gone, the rest is as setup wrote it
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -28,7 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, pinnedCli, platformProblem,
+  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, downloadMarkProblems, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, pinnedCli, platformProblem,
   prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, removeSandbox, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote,
 } from "./mac-harness.mjs";
 import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
@@ -354,6 +357,75 @@ expect("two opens are red", desktopRefusedProblems({ sandbox: refusedSandbox, re
 fs.writeFileSync(path.join(refusedSandbox.desktop, "Update Mordecai.command"), "x");
 expect("an icon on the Desktop is red, though its write was refused", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens([refusedSandbox.setup]) }).some((p) => /Update Mordecai\.command' is on the Desktop/.test(p)));
 expect("the desktop-unwritable scenario is expected green, runs the set-up step, holds the phase to desktopRefused and answers the warning with OK as no symptom", SCENARIOS["desktop-unwritable"]?.expect === "green" && SCENARIOS["desktop-unwritable"].phases.every((p) => p.before === "desktop-unwritable" && p.desktopRefused === true && (p.dialogs ?? []).some((d) => d.click === "OK" && !d.symptom && new RegExp(d.match).test("Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop. macOS refused"))));
+
+// ---- quarantined and noDownloadMark: Apple's download mark on the Uninstall Mordecai icon (the xattr tool is a stand-in here: any system) ----
+
+// An in-memory xattr: files hold attributes in a map. `mangle` makes it give back another text than it was given; `refuse` makes -w fail.
+const fakeXattr = (store, { mangle = false, refuse = false } = {}) => (args) => {
+  const [flag, name, ...rest] = args;
+  if (flag === "-w") {
+    if (refuse) return { status: 1, stdout: "", stderr: "xattr: [Errno 1] Operation not permitted" };
+    store.set(rest[1], mangle ? `${rest[0]};` : rest[0]);
+    return { status: 0, stdout: "", stderr: "" };
+  }
+  return store.has(rest[0]) ? { status: 0, stdout: `${store.get(rest[0])}\n`, stderr: "" } : { status: 1, stdout: "", stderr: `xattr: ${rest[0]}: No such xattr: ${name}` };
+};
+expect("the download mark is in Apple's form: flags, a hex time, an agent, a UUID", DOWNLOAD_MARK_FORM.test(DOWNLOAD_MARK) && DOWNLOAD_MARK.split(";").length === 4 && DOWNLOAD_MARK_ATTRIBUTE === "com.apple.quarantine");
+for (const bad of ["0083;5f3e1a2b;Safari", "0083;zz;Safari;1B2C3D4E-5F60-4718-9A2B-3C4D5E6F7A8B", "0083;5f3e1a2b;Safari;not-a-uuid", ""]) expect(`'${bad}' is not a well-formed download mark`, !DOWNLOAD_MARK_FORM.test(bad));
+const markDir = fresh("quarantined");
+const markApp = path.join(markDir, "Mordecai-1.0.0");
+const markSandbox = { desktop: path.join(markDir, "home", "Desktop"), setup: path.join(markDir, "home", ".mordecai-setup") };
+const markSource = path.join(markApp, MAC_UNINSTALLER_SOURCE);
+for (const d of [path.dirname(markSource), markSandbox.desktop, markSandbox.setup]) fs.mkdirSync(d, { recursive: true });
+fs.writeFileSync(markSource, "#!/bin/bash\n");
+const marks = new Map();
+prepareBefore("quarantined", markSandbox, markApp, { xattr: fakeXattr(marks) });
+expect("quarantined marks the Mac uninstaller inside the unzipped release", marks.get(markSource) === DOWNLOAD_MARK);
+expect("quarantined marks nothing else when no icon is on the Desktop", marks.size === 1);
+const markIcon = path.join(markSandbox.desktop, MAC_UNINSTALL_ICON);
+fs.writeFileSync(markIcon, "#!/bin/bash\n");
+prepareBefore("quarantined", markSandbox, markApp, { xattr: fakeXattr(marks) });
+expect("quarantined also marks an Uninstall Mordecai icon already on the Desktop", marks.get(markIcon) === DOWNLOAD_MARK && marks.size === 2);
+const stepError = (tools, app = markApp) => {
+  try {
+    prepareBefore("quarantined", markSandbox, app, tools);
+  } catch (error) {
+    return error.message;
+  }
+  return "";
+};
+expect("quarantined fails loudly when the file does not read the mark back", /doesn't read the download mark back/.test(stepError({ xattr: fakeXattr(new Map(), { mangle: true }) })));
+expect("quarantined fails loudly when the mark cannot be written", /couldn't write the download mark/.test(stepError({ xattr: fakeXattr(new Map(), { refuse: true }) })));
+expect("quarantined fails loudly when the release has no Mac uninstaller (it needs entry package)", /needs entry package/.test(stepError({ xattr: fakeXattr(new Map()) }, path.join(markDir, "nowhere"))));
+expect("an xattr that fails for another reason than a missing attribute is an error, not 'no mark'", (() => {
+  try {
+    downloadMarkProblems({ sandbox: markSandbox, copies: ["Desktop"] }, () => ({ status: 1, stdout: "", stderr: "xattr: No such file: x" }));
+  } catch (error) {
+    return /failed/.test(error.message);
+  }
+  return false;
+})());
+const setupIcon = path.join(markSandbox.setup, MAC_UNINSTALL_ICON);
+fs.writeFileSync(setupIcon, "#!/bin/bash\n");
+const carried = downloadMarkProblems({ sandbox: markSandbox, copies: DOWNLOAD_MARK_COPIES }, fakeXattr(marks));
+expect("a Desktop copy that carries the mark is red with the symptom words", carried.length === 1 && /^the Uninstall Mordecai icon carries Apple's download mark \(Desktop: com\.apple\.quarantine 0083;/.test(carried[0]));
+marks.set(setupIcon, DOWNLOAD_MARK);
+expect("a mark on both copies is red for each", downloadMarkProblems({ sandbox: markSandbox, copies: DOWNLOAD_MARK_COPIES }, fakeXattr(marks)).length === 2);
+expect("only the copies a phase names are looked at", downloadMarkProblems({ sandbox: markSandbox, copies: ["setup folder"] }, fakeXattr(marks)).length === 1);
+expect("copies with no mark pass", downloadMarkProblems({ sandbox: markSandbox, copies: DOWNLOAD_MARK_COPIES }, fakeXattr(new Map())).length === 0);
+fs.rmSync(markIcon);
+expect("a copy that is not there is red, not a pass", downloadMarkProblems({ sandbox: markSandbox, copies: ["Desktop"] }, fakeXattr(new Map())).some((p) => /isn't in the Desktop/.test(p)));
+expect("a copy the runner does not know is red, naming it", downloadMarkProblems({ sandbox: markSandbox, copies: ["Downloads"] }, fakeXattr(new Map())).some((p) => /'Downloads'/.test(p)));
+expect("the phase key and the set-up step are known to the runner", PHASE_KEYS.includes("noDownloadMark") && BEFORES.includes("quarantined") && DOWNLOAD_MARK_COPIES.join() === "Desktop,setup folder");
+const quarantine = SCENARIOS["uninstall-icon-quarantine"];
+expect(
+  "uninstall-icon-quarantine is two package phases that mark the download and look at both copies, expected red with the symptom words",
+  quarantine?.expect === "red" &&
+    new RegExp(quarantine.expectSymptom).test("check failed: the Uninstall Mordecai icon carries Apple's download mark (Desktop: com.apple.quarantine 0083;x)") &&
+    quarantine.phases.length === 2 &&
+    quarantine.phases.every((p) => p.entry === "package" && p.before === "quarantined" && p.noDownloadMark?.join() === "Desktop,setup folder") &&
+    quarantine.phases.map((p) => p.check).join() === "fresh,update",
+);
 
 // The macOS CI job runs every scenario named in it with the exit code its expectation gives (0 green, 1 red as it must be).
 const ciRuns = [...fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").matchAll(/^\s+run_one (\S+) (\d)$/gm)].map((m) => [m[1], Number(m[2])]);
