@@ -1,8 +1,10 @@
-// The installer lint's proof of the re-run words (spec #305, ticket #311), run by tests/lint/installer.mjs in the gate. The setup Module
-// (scripts/install/setup-check.mjs) holds one table, RERUN_TABLE: for each platform and entry the phrase that tells a Manager how to run
-// setup again (rerunWords) and the words that tell them to get the newest Mordecai (newestWords, which fill npmStop's {newest}). No shell
-// reads it yet; these fixtures hold every phrase character for character, then the commands run as child processes. The Module half of
-// the re-run rule is here too: outside the table, the Module names no way in.
+// The installer lint's proof of the re-run words (spec #305, tickets #311 to #314), run by tests/lint/installer.mjs in the gate. The setup
+// Module (scripts/install/setup-check.mjs) holds one table, RERUN_TABLE: for each platform and entry the phrase that tells a Manager how
+// to run setup again (rerunWords) and the words that tell them to get the newest Mordecai (newestWords, which fill npmStop's {newest}).
+// Each function here holds one half of the rule: rerunFailures the Module's (the table, its functions and commands, and that outside the
+// table the Module names no way in), rerunMacFailures the Mac shells' half, rerunShellFailures the Windows shells' half. The shells'
+// copies of the phrases are held to the table character for character; one scanner (rerunBanProblems) bans a way in or "run setup
+// again" outside the table in every shell.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,13 +17,14 @@ const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const MODULE = "scripts/install/setup-check.mjs";
 const CHECK = path.join(APP, MODULE);
 
-// The pattern of the re-run rule (#312 and #314 hold the shells' half with the same one): a way-in name followed by "again".
+// The pattern of the re-run rule (the shells' half holds it with the same one): a way-in name followed by "again".
 export const WAY_IN = /double-click(ing)?\b[^.\n]{0,80}\bagain/i;
+// "run setup again" and "run it again" in code: a sentence that sends the Manager to setup without naming the way they came in.
+export const RUN_AGAIN = /run (setup|it) again/i;
 // The Mac shells' half of the rule (#314; #312 and #313 hold the Windows shells'): in these files no code line names a way in or says
 // "run setup again" outside the Mac installer's copy of the phrases (between RERUN_COPY_BEGIN and RERUN_COPY_END). A stop takes the phrase
 // from the Module (rerun-words) or, before Node.js is known to work, from the copy.
 export const MAC_SHELLS = ["scripts/install/install-mac.sh", "scripts/install/get-mordecai.sh", "scripts/install/uninstall-mac.sh", "scripts/install/check-update-mac.sh", "Install-Mordecai.command"];
-export const MAC_RUN_AGAIN = /run (setup|it) again/i;
 export const RERUN_COPY_BEGIN = "# rerun-copy-begin";
 export const RERUN_COPY_END = "# rerun-copy-end";
 // The Mac sentences that may name a way in and are start-over words: none today (the start-over stops say "Run the Terminal line in INSTALL.md
@@ -36,15 +39,22 @@ export const ALLOWED_WAY_IN = [];
 const BEGIN = "// rerun-table-begin";
 const END = "// rerun-table-end";
 
+/** The first [begin, end] (0-based, markers included) where a line satisfies isBegin and a later one isEnd, or null when a marker is missing or out of order. */
+function markedRange(lines, isBegin, isEnd) {
+  const begin = lines.findIndex(isBegin);
+  const end = lines.findIndex(isEnd);
+  return begin < 0 || end < begin ? null : [begin, end];
+}
+
 /**
  * The problems of the Module half of the re-run rule in `text` (the Module's source): each place outside the table that names a way in
  * (WAY_IN), as "<file>:<line>: <the line>", unless a line holds a sentence of `allowed`. A missing marker is a problem too.
  */
 export function wayInProblems(text, allowed = ALLOWED_WAY_IN, rel = MODULE) {
   const lines = text.split(/\r?\n/);
-  const begin = lines.findIndex((line) => line.startsWith(BEGIN));
-  const end = lines.findIndex((line) => line.startsWith(END));
-  if (begin < 0 || end < begin) return [`${rel}: the re-run table's markers (${BEGIN}, ${END}) are missing or out of order`];
+  const range = markedRange(lines, (line) => line.startsWith(BEGIN), (line) => line.startsWith(END));
+  if (!range) return [`${rel}: the re-run table's markers (${BEGIN}, ${END}) are missing or out of order`];
+  const [begin, end] = range;
   const found = [];
   lines.forEach((line, at) => {
     if (at >= begin && at <= end) return;
@@ -56,29 +66,39 @@ export function wayInProblems(text, allowed = ALLOWED_WAY_IN, rel = MODULE) {
 }
 
 /**
- * The problems of the Mac shells' half of the re-run rule in one file's text: each code line (not a comment) outside the copy markers that
- * names a way in (WAY_IN) or says "run setup/it again" (MAC_RUN_AGAIN), as "<file>:<line>: <the line>", unless it holds an allowed sentence.
+ * The problems of the shells' half of the re-run rule, for one file: each code line of `code` ([{ line, n }]: a comment is not a sentence
+ * a Manager reads) outside `region` (the [first, last] line numbers of the file's own copy of the phrases, or null) that names a way in
+ * (WAY_IN) or says "run setup/it again" (RUN_AGAIN), unless it holds a sentence of `allowed` ([sentence, why] pairs). A sentence broken
+ * over two lines (an echo and the next) counts. `advice` finishes each message, as "<file>:<line>: <the line>".
  */
-export function macWayInProblems(rel, text, allowed = ALLOWED_MAC_WAY_IN) {
-  const lines = text.split(/\r?\n/);
-  const begin = lines.findIndex((line) => line.startsWith(RERUN_COPY_BEGIN));
-  const end = lines.findIndex((line) => line.startsWith(RERUN_COPY_END));
+export function rerunBanProblems(rel, code, { region = null, allowed = [], advice }) {
   const found = [];
-  lines.forEach((line, at) => {
-    if (/^\s*#/.test(line) || (begin >= 0 && at >= begin && at <= end)) return;
-    if ((WAY_IN.test(line) || MAC_RUN_AGAIN.test(line)) && !allowed.some(([sentence]) => line.includes(sentence))) {
-      found.push(`${rel}:${at + 1}: names a way in outside the re-run table and the Mac installer's copy (${line.trim().slice(0, 100)}): the stop's tail takes the entry's phrase from rerun_words, a pause's from rerun_copy (#314)`);
-    }
+  const says = (words) => WAY_IN.test(words) || RUN_AGAIN.test(words);
+  code.forEach(({ line, n }, at) => {
+    if (region && n >= region[0] && n <= region[1]) return;
+    const next = at + 1 < code.length && code[at + 1].n === n + 1 ? code[at + 1].line.trim() : "";
+    const joined = line.trim() && next ? `${line} ${next}` : line;
+    // A line is reported when it says it alone, or when it starts a sentence the next line finishes (and that line doesn't say it alone).
+    if (!(says(line) || (says(joined) && !says(next)))) return;
+    if (allowed.some(([sentence]) => joined.includes(sentence))) return;
+    found.push(`${rel}:${n}: says how to run setup again outside the re-run table (${line.trim().slice(0, 100)}): ${advice}`);
   });
   return found;
+}
+
+/** The Mac shells' half for one file's text: code lines are the lines that are not comments; the copy is between RERUN_COPY_BEGIN and RERUN_COPY_END. */
+export function macWayInProblems(rel, text, allowed = ALLOWED_MAC_WAY_IN) {
+  const lines = text.split(/\r?\n/);
+  const range = markedRange(lines, (line) => line.startsWith(RERUN_COPY_BEGIN), (line) => line.startsWith(RERUN_COPY_END));
+  const code = lines.map((line, at) => ({ line, n: at + 1 })).filter(({ line }) => !/^\s*#/.test(line));
+  return rerunBanProblems(rel, code, { region: range ? [range[0] + 1, range[1] + 1] : null, allowed, advice: "a stop's tail takes the entry's phrase from rerun_words, a pause's from rerun_copy (#314)" });
 }
 
 /** The text between the copy's markers, markers included ("" when they are missing or out of order). */
 export function macCopyBlock(text) {
   const lines = text.split(/\r?\n/);
-  const begin = lines.findIndex((line) => line.startsWith(RERUN_COPY_BEGIN));
-  const end = lines.findIndex((line) => line.startsWith(RERUN_COPY_END));
-  return begin < 0 || end < begin ? "" : lines.slice(begin, end + 1).join("\n");
+  const range = markedRange(lines, (line) => line.startsWith(RERUN_COPY_BEGIN), (line) => line.startsWith(RERUN_COPY_END));
+  return range ? lines.slice(range[0], range[1] + 1).join("\n") : "";
 }
 
 /** Runs bash on a script with the given environment (and the PATH); { status, stdout }. */
@@ -108,6 +128,14 @@ export function macCopyProblems(text) {
       if (first.status !== 0 || first.stdout !== wantFirst) problems.push(`scripts/install/install-mac.sh: rerun_first for ${JSON.stringify(entry)} printed ${JSON.stringify(first.stdout)}, expected ${JSON.stringify(wantFirst)}`);
     }
   }
+  // The home folder is never shown (spec #361): a folder under HOME is written with a literal ~, one that only starts like it is not.
+  for (const [home, folder, shown] of [["/Users/example", "/Users/example/Mordecai", "~/Mordecai"], ["/Users/example", "/Users/example", "~"], ["/Users/exam", "/Users/example/Mordecai", "/Users/example/Mordecai"], ["/Users/example/", "/Users/example/Mordecai", "/Users/example/Mordecai"], ["", "/Users/example/Mordecai", "/Users/example/Mordecai"]]) {
+    for (const entry of ["terminal-line", "update-icon", ""]) {
+      const want = rerunWords("mac", entry, shown);
+      const copy = bashRun(`set -u\n${block}\nprintf "%s" "$(rerun_copy)"`, { APP_DIR: folder, MORDECAI_ENTRY: entry, HOME: home });
+      if (copy.status !== 0 || copy.stdout !== want) problems.push(`scripts/install/install-mac.sh: rerun_copy for ${JSON.stringify(entry)} in ${JSON.stringify(folder)} under the home folder ${JSON.stringify(home)} printed ${JSON.stringify(copy.stdout)}, expected ${JSON.stringify(want)}`);
+    }
+  }
   // MORDECAI_ENTRY unset (set -u) is the default words, not an error.
   const unset = bashRun(`set -u\nunset MORDECAI_ENTRY\n${block}\nprintf "%s" "$(rerun_copy)"`, { APP_DIR: "/x" });
   if (unset.stdout !== "double-click Install-Mordecai again") problems.push(`scripts/install/install-mac.sh: rerun_copy with MORDECAI_ENTRY unset printed ${JSON.stringify(unset.stdout)}, not today's words`);
@@ -116,13 +144,17 @@ export function macCopyProblems(text) {
 
 /**
  * The problems of how the Mac installer uses the phrases: stop() takes its tail from rerun_words (no tail when it has a second word),
- * rerun_words asks the Module (rerun-words mac <entry> <app folder>) before the copy, and the npm stop is given the entry.
+ * rerun_words asks the Module (rerun-words mac <entry> <folder as shown>) before the copy, the Git floor's stop is asked for with the
+ * entry (git-floor mac <entry> <folder as shown>), and the npm stop is given the entry.
  */
 export function macStopProblems(text) {
   const problems = [];
   const code = text.split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
-  if (!/^\s*node "\$SETUP_CHECK" rerun-words mac "\$\{MORDECAI_ENTRY:-\}" "\$APP_DIR" 2>\/dev\/null \|\| rerun_copy\s*$/m.test(code)) {
-    problems.push('scripts/install/install-mac.sh: rerun_words doesn\'t run node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$APP_DIR" with the copy as its fallback');
+  if (!/^\s*node "\$SETUP_CHECK" rerun-words mac "\$\{MORDECAI_ENTRY:-\}" "\$\(shown_folder\)" 2>\/dev\/null \|\| rerun_copy\s*$/m.test(code)) {
+    problems.push('scripts/install/install-mac.sh: rerun_words doesn\'t run node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$(shown_folder)" with the copy as its fallback');
+  }
+  if (!/\| node "\$SETUP_CHECK" git-floor mac "\$\{MORDECAI_ENTRY:-\}" "\$\(shown_folder\)"/.test(code)) {
+    problems.push('scripts/install/install-mac.sh: the Git floor\'s stop isn\'t asked for with the entry (git-floor mac "${MORDECAI_ENTRY:-}" "$(shown_folder)"), so it can\'t end with the entry\'s phrase');
   }
   if (!/AGAIN=" You can fix the problem and \$\(rerun_words\): it picks up where it stopped\."/.test(code)) {
     problems.push("scripts/install/install-mac.sh: stop() doesn't end with ' You can fix the problem and $(rerun_words): it picks up where it stopped.'");
@@ -136,9 +168,8 @@ export function macStopProblems(text) {
 /** The text of the getter's entry block (between its markers), "" when missing. */
 export function getterEntryBlock(text) {
   const lines = text.split(/\r?\n/);
-  const begin = lines.findIndex((line) => line.startsWith("# entry-begin"));
-  const end = lines.findIndex((line) => line.startsWith("# entry-end"));
-  return begin < 0 || end < begin ? "" : lines.slice(begin, end + 1).join("\n");
+  const range = markedRange(lines, (line) => line.startsWith("# entry-begin"), (line) => line.startsWith("# entry-end"));
+  return range ? lines.slice(range[0], range[1] + 1).join("\n") : "";
 }
 
 /** What MORDECAI_ENTRY holds after the getter's block runs with these variables set (null for unset) and the marker as given (null for unset). */
@@ -174,7 +205,7 @@ export function macGetterProblems(text) {
   return problems;
 }
 
-/** The failures of the re-run table, its functions and commands, and of the Module half of the rule (`rerunFailures.fixtures` counts the fixtures). */
+/** The failures of the re-run table, its functions and commands, and of the Module's half of the rule (`rerunFailures.fixtures` counts the fixtures). */
 export function rerunFailures() {
   const failures = [];
   let fixtures = 0;
@@ -307,7 +338,21 @@ export function rerunFailures() {
   );
   same("the way-in rule: the markers are needed", wayInProblems("const X = 1;\n").length, 1);
 
-  // The Mac shells' half of the rule (#314): each fixture is a shell's text; the repository's own files are checked last.
+  rerunFailures.fixtures = fixtures;
+  return failures;
+}
+
+/**
+ * The failures of the Mac shells' half of the rule (spec #305, ticket #314): the ban, the installer's copy of the phrases, its stops, and
+ * the getter's entry, each shown red on a fixture and green on the repository's own files (`rerunMacFailures.fixtures` counts them).
+ */
+export function rerunMacFailures() {
+  const failures = [];
+  let fixtures = 0;
+  const same = (what, got, want) => {
+    fixtures += 1;
+    if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: ${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+  };
   const macPlant = (line) => macWayInProblems("x.sh", `echo ok\n${line}\n`).length;
   same("the Mac rule: today's stop tail", macPlant('  AGAIN=" You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped."'), 1);
   same("the Mac rule: today's pause", macPlant('When it finishes, double-click Install-Mordecai again."'), 1);
@@ -338,6 +383,9 @@ export function rerunFailures() {
   same("the Mac installer's stop, rerun_words and npm stop are as the rule needs", macStopProblems(MAC_INSTALLER_TEXT), []);
   same("the Mac stop: today's tail is caught", macStopProblems(MAC_INSTALLER_TEXT.replace("fix the problem and $(rerun_words)", "fix the problem and double-click Install-Mordecai again")).length, 1);
   same("the Mac stop: a rerun_words that skips the Module is caught", macStopProblems(MAC_INSTALLER_TEXT.replace('rerun-words mac "${MORDECAI_ENTRY:-}"', "rerun-words mac terminal-line")).length, 1);
+  same("the Mac stop: a rerun_words that shows the home folder is caught", macStopProblems(MAC_INSTALLER_TEXT.replace('rerun-words mac "${MORDECAI_ENTRY:-}" "$(shown_folder)"', 'rerun-words mac "${MORDECAI_ENTRY:-}" "$APP_DIR"')).length, 1);
+  same("the Mac stop: today's Git floor stop (no entry) is caught", macStopProblems(MAC_INSTALLER_TEXT.replace('git-floor mac "${MORDECAI_ENTRY:-}" "$(shown_folder)"', "git-floor")).length, 1);
+  same("the Mac copy: a folder shown in full under the home folder is caught", macCopyProblems(MAC_INSTALLER_TEXT.replace('"$(shown_folder)" ;;', '"$APP_DIR" ;;')).length > 0, true);
   same("the Mac stop: an npm stop with no entry is caught", macStopProblems(MAC_INSTALLER_TEXT.replace(' "${MORDECAI_ENTRY:-}" 2>/dev/null)', ' 2>/dev/null)')).length, 1);
   // The getter.
   same("the Mac getter infers the entry and passes it on", macGetterProblems(GETTER_TEXT), []);
@@ -358,7 +406,7 @@ export function rerunFailures() {
   const adr = fs.readdirSync(path.join(APP, "docs/adr")).find((f) => f.startsWith("0016"));
   same("ADR 0016 lists MORDECAI_ENTRY", /MORDECAI_ENTRY/.test(fs.readFileSync(path.join(APP, "docs/adr", adr), "utf8")), true);
 
-  rerunFailures.fixtures = fixtures;
+  rerunMacFailures.fixtures = fixtures;
   return failures;
 }
 
@@ -372,47 +420,26 @@ const PS_SCRIPT = "scripts/install/install-windows.ps1";
 const BATCH = "scripts/install/install-windows.cmd";
 const NODE_SCRIPT = "scripts/install/install-windows.mjs";
 const GETTER = "Get-Mordecai.cmd";
-// "run setup again" and "run it again" in code: a sentence that sends the Manager to setup without naming the way they came in.
-const RUN_AGAIN = /run (setup|it) again/i;
-// The code lines of the black-window shells that may hold one anyway, each with why (a line that holds the text; start-over sentences go here).
-export const ALLOWED_SHELL_WAY_IN = [
-  [
-    "run setup again\\.$",
-    "the Module's Git-floor stop (setup-check.mjs gitFloorStop) ends 'then run setup again.': the Node.js script and the PowerShell script swap the entry's phrase for those words, and keep them when no entry named a way in",
-  ],
-];
+// The code lines of the Windows shells that may hold one anyway, each with why (a line that holds the text; start-over sentences go here).
+// None today: the Git floor's stop takes the entry's phrase from the Module (gitFloorStop), so no shell swaps words.
+export const ALLOWED_SHELL_WAY_IN = [];
 // The batch file's copy is marked with rem lines, the PowerShell script's function with comment lines.
 const COPY_BEGIN = /^\s*(rem|#)\s+rerun-words-begin\b/i;
 const COPY_END = /^\s*(rem|#)\s+rerun-words-end\b/i;
 
-/** The lines (1-based numbers) of the batch file's copy of the phrases, markers included, or null when a marker is missing. */
+/** The lines (1-based numbers) of a Windows shell's copy of the phrases, markers included, or null when a marker is missing. */
 function copyRegion(lines) {
-  const begin = lines.findIndex((line) => COPY_BEGIN.test(line));
-  const end = lines.findIndex((line) => COPY_END.test(line));
-  return begin < 0 || end < begin ? null : [begin + 1, end + 1];
+  const range = markedRange(lines, (line) => COPY_BEGIN.test(line), (line) => COPY_END.test(line));
+  return range ? [range[0] + 1, range[1] + 1] : null;
 }
 
 /**
- * Each code line of a black-window shell that says how to run setup again, outside the table's copy and the allow-list: the ban
- * pattern (WAY_IN) or "run setup again"/"run it again". A sentence broken over two lines (an echo and the next) counts. `codeLines`
- * is the installer lint's (a comment is not a sentence a Manager reads).
+ * Each code line of a Windows shell that says how to run setup again, outside the table's copy and the allow-list (rerunBanProblems).
+ * `codeLines` is the installer lint's (a comment is not a sentence a Manager reads).
  */
 export function shellWayInProblems(rel, text, codeLines, allowed = ALLOWED_SHELL_WAY_IN) {
-  const lines = text.split(/\r?\n/);
-  const region = /\.(cmd|ps1)$/i.test(rel) ? copyRegion(lines) : null;
-  const code = codeLines(rel, text);
-  const found = [];
-  code.forEach(({ line, n }, at) => {
-    if (region && n >= region[0] && n <= region[1]) return;
-    const says = (words) => WAY_IN.test(words) || RUN_AGAIN.test(words);
-    const next = at + 1 < code.length && code[at + 1].n === n + 1 ? code[at + 1].line.trim() : "";
-    const joined = line.trim() && next ? `${line} ${next}` : line;
-    // A line is reported when it says it alone, or when it starts a sentence the next line finishes (and that line doesn't say it alone).
-    if (!(says(line) || (says(joined) && !says(next)))) return;
-    if (allowed.some(([sentence]) => joined.includes(sentence))) return;
-    found.push(`${rel}:${n}: says how to run setup again outside the re-run table (${line.trim().slice(0, 100)}): take the entry's phrase (rerunWords; in the batch file, %AGAIN%)`);
-  });
-  return found;
+  const region = /\.(cmd|ps1)$/i.test(rel) ? copyRegion(text.split(/\r?\n/)) : null;
+  return rerunBanProblems(rel, codeLines(rel, text), { region, allowed, advice: "take the entry's phrase (rerunWords; in the batch file, %AGAIN%)" });
 }
 
 /**
@@ -444,8 +471,8 @@ export function batchPhraseProblems(text, table = RERUN_TABLE.windows, rel = BAT
 
 /**
  * The problems of the PowerShell script's copy of the phrases, Get-AgainWords: between `# rerun-words-begin` and `# rerun-words-end` it
- * sets `$words` to the default phrase (and `$script:AgainNamed` to false), then once for each Windows entry of the table
- * (`if ($entry -eq '<entry>') { $words = "<phrase>"; $script:AgainNamed = $true }`). Each phrase equals the table's (the folder, written
+ * sets `$words` to the default phrase, then once for each Windows entry of the table
+ * (`if ($entry -eq '<entry>') { $words = "<phrase>" }`). Each phrase equals the table's (the folder, written
  * `""$AppDir""` inside a double-quoted string, is the table's {folder}). The function asks the Module (rerun-words windows) once Node.js
  * is known to work ($NodeReady), and `$NodeReady = $true` is set once, after the Node.js check and before the folder stop.
  */
@@ -456,10 +483,10 @@ export function psPhraseProblems(text, table = RERUN_TABLE.windows, rel = PS_SCR
   const inside = lines.slice(region[0], region[1] - 1);
   const phraseOf = (words) => words.replace(/""\$AppDir""/g, '"{folder}"');
   const problems = [];
-  const defaults = inside.map((line) => /^\s*\$words = '([^']*)'; \$script:AgainNamed = \$false\s*$/.exec(line)).filter(Boolean);
-  if (defaults.length !== 1) problems.push(`${rel}: the copy sets the default phrase ${defaults.length} times; it needs exactly one ($words = '...'; $script:AgainNamed = $false)`);
+  const defaults = inside.map((line) => /^\s*\$words = '([^']*)'\s*$/.exec(line)).filter(Boolean);
+  if (defaults.length !== 1) problems.push(`${rel}: the copy sets the default phrase ${defaults.length} times; it needs exactly one ($words = '...')`);
   else if (defaults[0][1] !== table.default.rerun) problems.push(`${rel}: the script's default phrase ${JSON.stringify(defaults[0][1])} differs from the table's ${JSON.stringify(table.default.rerun)}`);
-  const entries = inside.map((line) => /^\s*if \(\$entry -eq '([^']*)'\) \{ \$words = "(.*)"; \$script:AgainNamed = \$true \}\s*$/.exec(line)).filter(Boolean);
+  const entries = inside.map((line) => /^\s*if \(\$entry -eq '([^']*)'\) \{ \$words = "(.*)" \}\s*$/.exec(line)).filter(Boolean);
   for (const [name, row] of Object.entries(table.entries)) {
     const hits = entries.filter((m) => m[1] === name);
     if (hits.length !== 1) problems.push(`${rel}: the copy holds ${hits.length} phrases for the entry ${name}; it needs exactly one`);
@@ -511,7 +538,7 @@ export function psStopProblems(text, rel = PS_SCRIPT) {
     if (!/\$\(Get-AgainWords\b/.test(line)) problems.push(`${rel}: the stop that holds "${part.slice(0, 60)}" doesn't carry the entry's phrase ($(Get-AgainWords))`);
   }
   if (!/\bnpm-stop ps\b[^\n]*\$env:MORDECAI_ENTRY/.test(text)) problems.push(`${rel}: its npm stop must be given the entry (npm-stop ps ... "$($env:MORDECAI_ENTRY)"), so {newest} comes from the entry's row`);
-  if (!/\$AgainNamed\b[^\n]*run setup again\\\.\$/.test(text)) problems.push(`${rel}: the Git floor's stop must take the entry's phrase where the entry named one ($AgainNamed)`);
+  if (!/\| & node \$SetupCheck git-floor windows "\$\(\$env:MORDECAI_ENTRY\)" \$AppDir\)/.test(text)) problems.push(`${rel}: the Git floor's stop must be asked for with the entry (git-floor windows "$($env:MORDECAI_ENTRY)" $AppDir), so the Module ends it with the entry's phrase`);
   return problems;
 }
 
@@ -530,6 +557,7 @@ export function nodeScriptProblems(text, rel = NODE_SCRIPT) {
   const problems = [];
   if (!/\brerunWords\(\s*"windows",\s*env\.MORDECAI_ENTRY,\s*appDir\s*\)/.test(text)) problems.push(`${rel}: it must take the phrase from the table: rerunWords("windows", env.MORDECAI_ENTRY, appDir)`);
   if (!/\bnpmStop\("node",[^\n]*\bentry: env\.MORDECAI_ENTRY\b/.test(text)) problems.push(`${rel}: its npm stop must be given the entry (entry: env.MORDECAI_ENTRY), so {newest} comes from the entry's row`);
+  if (!/\bgitFloorStop\([^\n]*\{[^\n}]*\bplatform: "windows",\s*entry: env\.MORDECAI_ENTRY\b/.test(text)) problems.push(`${rel}: its Git floor stop must be given the entry (gitFloorStop(..., { platform: "windows", entry: env.MORDECAI_ENTRY, folder: appDir })), so the Module ends it with the entry's phrase`);
   return problems;
 }
 
@@ -557,6 +585,9 @@ export function getterEntryProblems(text, rel = GETTER) {
     const flagSets = flag ? lines.map((line, i) => [line, i]).filter(([line]) => new RegExp(`^set "${flag}=\\S+"$`).test(line)) : [];
     const putting = lines.findIndex((line) => /^echo Putting Mordecai in\b/.test(line));
     if (!flag || flagSets.length !== 1 || putting < 0 || flagSets[0][1] !== putting + 1) problems.push(`${rel}: the first-install flag must be set once, on the line after the "Putting Mordecai" echo`);
+    // Also while no install has finished (no installed-version in the setup folder, the installers' test for an update): the Manager has no Update Mordecai icon yet.
+    const unfinished = lines.map((line, i) => [line, i]).filter(([line]) => flag && line === `if not exist "%TOOLS%\\installed-version" set "${flag}=1"`);
+    if (unfinished.length !== 1 || unfinished[0][1] > at) problems.push(`${rel}: the first-install flag must also be set, once, before the MORDECAI_ENTRY line, while the setup folder has no installed-version (if not exist "%TOOLS%\\installed-version" set "${flag || "GET_FIRST_INSTALL"}=1")`);
   }
   return problems;
 }
@@ -611,7 +642,8 @@ export function rerunShellFailures({ codeLines, read }) {
   count("the ban: a comment may name the sentence", shellWayInProblems(BATCH, `${batch}\nrem it used to say double-click Install-Mordecai again\n`, codeLines), 0);
   count("the ban: the phrase variable is the sentence", shellWayInProblems(BATCH, `${batch}\necho Then %AGAIN%.\n`, codeLines), 0);
   count("the ban: a start-over sentence names no way in", shellWayInProblems(NODE_SCRIPT, `${node}\nconsole.log("Download the newest Get-Mordecai.cmd and double-click it.");\n`, codeLines), 0);
-  count("the ban: an allowed sentence", shellWayInProblems(NODE_SCRIPT, `${node}\nconst a = "x".replace(/run setup again\\.$/, "y");\n`, codeLines), 0);
+  count("the ban: an allowed sentence", shellWayInProblems(NODE_SCRIPT, `${node}\nconst a = "Delete the folder, then run setup again.";\n`, codeLines, [["then run setup again", "a start-over sentence"]]), 0);
+  count("the ban: no sentence is allowed today", ALLOWED_SHELL_WAY_IN, 0);
 
   // The PowerShell script: the ban on today's sentences (the stops are held one by one below), a comment may name one.
   for (const [what, line] of BAN) count(`the ban: ${what}, in the PowerShell script`, shellWayInProblems(PS_SCRIPT, `${ps}\nStop-Setup "${line.replace(/^echo /, "")}"\n`, codeLines), 1);
@@ -623,7 +655,7 @@ export function rerunShellFailures({ codeLines, read }) {
   count("the PS copy: the default phrase changed", psPhraseProblems(edit(ps, "$words = 'double-click Install-Mordecai again'", "$words = 'double-click Install-Mordecai once more'")), 1);
   count("the PS copy: the first-install phrase changed", psPhraseProblems(edit(ps, '$words = "double-click Get-Mordecai again, or', '$words = "double-click Get-Mordecai, or')), 1);
   count("the PS copy: the update phrase lost its icon", psPhraseProblems(edit(ps, "double-click Get-Mordecai (or Update Mordecai) again", "double-click Get-Mordecai again")), 1);
-  count("the PS copy: the folder is not shown", psPhraseProblems(edit(ps, 'Mordecai folder (""$AppDir"")"; $script:AgainNamed = $true }\n  if ($entry -eq \'get-mordecai-update\')', 'Mordecai folder"; $script:AgainNamed = $true }\n  if ($entry -eq \'get-mordecai-update\')')), 1);
+  count("the PS copy: the folder is not shown", psPhraseProblems(edit(ps, 'Mordecai folder (""$AppDir"")" }\n  if ($entry -eq \'get-mordecai-update\')', 'Mordecai folder" }\n  if ($entry -eq \'get-mordecai-update\')')), 1);
   count("the PS copy: an entry is missing", psPhraseProblems(ps.split("\n").filter((line) => !line.includes("-eq 'get-mordecai-update'")).join("\n")), 1);
   count("the PS copy: the Module is never asked", psPhraseProblems(edit(ps, "Read-SetupCheck rerun-words windows", "Read-SetupCheck rerun-words mac")), 1);
   count("the PS copy: Node.js never known to work", psPhraseProblems(edit(ps, "\n$NodeReady = $true\n", "\n")), 1);
@@ -636,10 +668,14 @@ export function rerunShellFailures({ codeLines, read }) {
     const end = ps.indexOf("\n", at);
     const line = ps.slice(start, end);
     const today = line.replace(/\$\(Get-AgainWords( -Capital)?\)/, (m, capital) => (capital ? "Double-click Install-Mordecai again" : "double-click Install-Mordecai again"));
-    count(`the PS stop holding "${part.slice(0, 40)}": today's sentence`, psStopProblems(ps.slice(0, start) + today + ps.slice(end)), today === line ? 99 : 1);
+    if (today === line) {
+      failures.push(`self-test: the PS stop holding "${part.slice(0, 40)}" has no $(Get-AgainWords) to swap for today's sentence`);
+      continue;
+    }
+    count(`the PS stop holding "${part.slice(0, 40)}": today's sentence`, psStopProblems(ps.slice(0, start) + today + ps.slice(end)), 1);
   }
   count("the PS stops: the npm stop is not given the entry", psStopProblems(edit(ps, '$folder "$($env:MORDECAI_ENTRY)"', "$folder")), 1);
-  count("the PS stops: the Git floor's stop takes no entry", psStopProblems(edit(ps, "if ($AgainNamed) {", "if ($false) {")), 1);
+  count("the PS stops: the Git floor's stop takes no entry", psStopProblems(edit(ps, 'git-floor windows "$($env:MORDECAI_ENTRY)" $AppDir', "git-floor")), 1);
 
   // The batch file's copy of the phrases: each phrase held to the table's.
   count("the copy: a missing marker", batchPhraseProblems(edit(batch, "rem rerun-words-end", "rem done")), 1);
@@ -656,8 +692,10 @@ export function rerunShellFailures({ codeLines, read }) {
   // The Node.js script and the getter.
   count("the Node.js script: no table phrase", nodeScriptProblems(edit(node, 'rerunWords("windows", env.MORDECAI_ENTRY, appDir)', '"double-click Install-Mordecai again"')), 1);
   count("the Node.js script: the npm stop is not given the entry", nodeScriptProblems(node.replace(/entry: env\.MORDECAI_ENTRY,\s*/, "")), 1);
+  count("the Node.js script: the Git floor's stop takes no entry", nodeScriptProblems(edit(node, 'gitFloorStop(git(["--version"], "capture").out, { platform: "windows", entry: env.MORDECAI_ENTRY, folder: appDir })', 'gitFloorStop(git(["--version"], "capture").out)')), 1);
   count("the getter: no entry set (today's text)", getterEntryProblems(getter.split(/\r?\n/).filter((line) => !line.includes("MORDECAI_ENTRY")).join("\n")), 1);
-  count("the getter: the entry set above the colon block", getterEntryProblems(`if not defined MORDECAI_ENTRY if defined GET_FIRST_INSTALL (set "MORDECAI_ENTRY=get-mordecai") else (set "MORDECAI_ENTRY=get-mordecai-update")\n${getter.split(/\r?\n/).filter((line) => !/^if not defined MORDECAI_ENTRY/.test(line)).join("\n")}`), 2);
+  count("the getter: the entry set above the colon block", getterEntryProblems(`if not defined MORDECAI_ENTRY if defined GET_FIRST_INSTALL (set "MORDECAI_ENTRY=get-mordecai") else (set "MORDECAI_ENTRY=get-mordecai-update")\n${getter.split(/\r?\n/).filter((line) => !/^if not defined MORDECAI_ENTRY/.test(line)).join("\n")}`), 3);
+  count("the getter: a first install that stopped is not yet an update", getterEntryProblems(getter.split(/\r?\n/).filter((line) => !line.includes("installed-version")).join("\n")), 1);
   count("the getter: the first-install flag set elsewhere", getterEntryProblems(edit(getter, 'echo Putting Mordecai in "%DEST%"\n', 'echo Putting Mordecai in "%DEST%"\necho\n')), 1);
 
   rerunShellFailures.fixtures = fixtures;

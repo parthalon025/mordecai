@@ -19,7 +19,8 @@ if defined PROCESSOR_ARCHITEW6432 set "CHIP=%PROCESSOR_ARCHITEW6432%"
 
 rem The Mordecai folder, as the stops name it (install-windows.mjs shows the same folder), and how this run started: MORDECAI_ENTRY,
 rem which Get-Mordecai.cmd sets (get-mordecai for a first install, get-mordecai-update for an update) and Install-Mordecai.cmd doesn't.
-rem Trimmed at both ends and read without regard to case, as the setup Module reads it (setup-check.mjs rerunWords).
+rem Trimmed at both ends and read without regard to case, as the setup Module reads it (setup-check.mjs rerunWords). Batch trims
+rem trailing spaces only, not a trailing tab: the value is set by Get-Mordecai.cmd and the Update icon, never typed, so none comes.
 for %%f in ("%~dp0..\..") do set "APP_FOLDER=%%~ff"
 set "ENTRY_ANSWER=%MORDECAI_ENTRY%"
 if defined ENTRY_ANSWER for /f "tokens=*" %%a in ("%ENTRY_ANSWER%") do set "ENTRY_ANSWER=%%a"

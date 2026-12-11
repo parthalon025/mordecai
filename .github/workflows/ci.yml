@@ -878,6 +878,7 @@ jobs:
           run_one entry-words-update-icon 0
           run_one entry-words-terminal-git 0
           run_one entry-words-terminal-node 0
+          run_one entry-words-terminal-git-old 0
           run_one entry-words-package 0
           run_one entry-words-held-back 0
           exit $status

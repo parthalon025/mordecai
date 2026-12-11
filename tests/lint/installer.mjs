@@ -231,7 +231,7 @@ import { wrap80 } from "../installer/fake-git.mjs";
 import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { npmFailures } from "./installer-npm.mjs";
-import { rerunFailures, rerunShellFailures } from "./installer-rerun.mjs";
+import { rerunFailures, rerunMacFailures, rerunShellFailures } from "./installer-rerun.mjs";
 import { signInFailures } from "./installer-signin.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
@@ -2024,8 +2024,8 @@ export function installerWorkflowProblems(text, repo = MAC_LINE_REPO, lineOf = m
  */
 export function macLineWorkflowProblems(text, render = renderReleaseNotes) {
   const problems = [];
-  const call = /printf\s+(?:--\s+)?'([^']*)'\s*(?:\\\n\s*)?"\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)"/.exec(text);
-  if (!call) problems.push(`${MAC_LINE_WORKFLOW}: doesn't print \`${MAC_LINE_NOTES_CALL}\` as a %s argument of printf (the line holds single quotes: never inside a printf format).`);
+  const call = /MAC_LINE="\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)" \|\| \{[^}\n]*exit 1;? \}\s*\n\s*printf\s+(?:--\s+)?'([^']*)'\s*"\$MAC_LINE"/.exec(text);
+  if (!call) problems.push(`${MAC_LINE_WORKFLOW}: doesn't make the line first (MAC_LINE="$(${MAC_LINE_NOTES_CALL})" || { ...; exit 1; }, so a failure stops the release) and print "$MAC_LINE" as a %s argument of printf (the line holds single quotes: never inside a printf format).`);
   else if (!call[1].includes("%s")) problems.push(`${MAC_LINE_WORKFLOW}: the printf that prints the Mac line has no %s in its format.`);
   if (/curl -fsSL/.test(text)) problems.push(`${MAC_LINE_WORKFLOW}: holds a copy of the Mac line (a curl -fsSL): print the generator's instead.`);
   if (call) {
@@ -3515,7 +3515,40 @@ function lint() {
       const got = gitFloorStop(text);
       if (got !== want) failures.push(`self-test: gitFloorStop(${JSON.stringify(text)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
     }
-    const floor = (input) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "git-floor"], { input, encoding: "utf8" });
+    // With the way the Manager came in (gitFloorStop's options, the command's <platform> <entry> <folder>): the sentence ends with the
+    // entry's row of the re-run table, and with the default words for no entry, an unknown one or the other platform's.
+    const WIN_FOLDER = "C:\\Users\\example\\Mordecai";
+    const MAC_FOLDER = "~/Mordecai";
+    const withEntry = (found, again) => tooOld(found).replace(/run setup again\.$/, () => `${again}.`);
+    for (const [platform, entry, folder, again] of [
+      ["windows", "get-mordecai", WIN_FOLDER, `double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder ("${WIN_FOLDER}")`],
+      ["windows", "get-mordecai-update", WIN_FOLDER, `double-click Get-Mordecai (or Update Mordecai) again, or Install-Mordecai in your Mordecai folder ("${WIN_FOLDER}")`],
+      ["windows", " GET-MORDECAI ", WIN_FOLDER, `double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder ("${WIN_FOLDER}")`],
+      ["mac", "terminal-line", MAC_FOLDER, `paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("${MAC_FOLDER}")`],
+      ["mac", "update-icon", MAC_FOLDER, `double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("${MAC_FOLDER}")`],
+      ["windows", "", WIN_FOLDER, "run setup again"],
+      ["windows", undefined, WIN_FOLDER, "run setup again"],
+      ["windows", "bogus", WIN_FOLDER, "run setup again"],
+      ["windows", "terminal-line", WIN_FOLDER, "run setup again"],
+      ["mac", "get-mordecai", MAC_FOLDER, "run setup again"],
+      ["mac", "", MAC_FOLDER, "run setup again"],
+    ]) {
+      const got = gitFloorStop("git version 2.20.1.windows.1\n", { platform, entry, folder });
+      const want = withEntry("2.20.1", again);
+      if (got !== want) failures.push(`self-test: gitFloorStop for ${platform} ${JSON.stringify(entry)} gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    for (const [text, want] of [["git version 2.39.5 (Apple Git-154)\n", ""], ["", ""]]) {
+      const got = gitFloorStop(text, { platform: "mac", entry: "terminal-line", folder: MAC_FOLDER });
+      if (got !== want) failures.push(`self-test: gitFloorStop(${JSON.stringify(text)}) with an entry gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    const floor = (input, ...args) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "git-floor", ...args], { input, encoding: "utf8" });
+    {
+      const run = floor("git version 2.20.1\n", "mac", "terminal-line", MAC_FOLDER);
+      const want = `${withEntry("2.20.1", `paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("${MAC_FOLDER}")`)}\n`;
+      if (run.status !== 0 || run.stdout !== want) failures.push(`self-test: setup-check.mjs git-floor mac terminal-line gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+      const none = floor("git version 2.20.1\n", "mac", "", MAC_FOLDER);
+      if (none.status !== 0 || none.stdout !== `${tooOld("2.20.1")}\n`) failures.push(`self-test: setup-check.mjs git-floor mac with an empty entry gave exit ${none.status} and ${JSON.stringify(none.stdout)}`);
+    }
     for (const [text, want] of [FLOOR_TESTS[0], FLOOR_TESTS[4], FLOOR_TESTS[9]]) {
       const run = floor(text);
       const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
@@ -5545,9 +5578,10 @@ function lint() {
       // The release workflow.
       const workflow = sameLine(MAC_LINE_WORKFLOW);
       const oldNotes = `printf -- '- **Mac:** paste this into Terminal and press Return:\\n  \`/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install/get-mordecai.sh)"\`\\n' \\\n              "$GITHUB_REPOSITORY"`;
-      const callPrinted = /printf -- '- \*\*Mac:\*\*[^\n]*\n\s*"\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)"/.exec(workflow)?.[0];
+      const callPrinted = /MAC_LINE="\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)" \|\| \{[^}\n]*\}\n\s*printf -- '- \*\*Mac:\*\*[^\n]*"\$MAC_LINE"/.exec(workflow)?.[0];
       expectProblems("the workflow's notes line in today's form (a curl copy and no call)", macLineWorkflowProblems(callPrinted ? workflow.replace(callPrinted, oldNotes) : workflow), 2);
-      expectProblems("the workflow's line printed inside the printf format", macLineWorkflowProblems(workflow.replace(/printf -- '- \*\*Mac:\*\*[^']*'\s*\\\n\s*"\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)"/, "printf \"- **Mac:** paste this into Terminal and press Return:\\n  `$(node scripts/install/setup-check.mjs mac-line \"$GITHUB_REPOSITORY\" install)`\\n\"")), 1);
+      expectProblems("the workflow's line printed inside the printf format", macLineWorkflowProblems(callPrinted ? workflow.replace(callPrinted, "printf \"- **Mac:** paste this into Terminal and press Return:\\n  `$(node scripts/install/setup-check.mjs mac-line \"$GITHUB_REPOSITORY\" install)`\\n\"") : workflow), 1);
+      expectProblems("the workflow's line made with no stop on failure", macLineWorkflowProblems(workflow.replace(/ \|\| \{ echo "::error::mac-line failed"; exit 1; \}/, "")), 1);
       expectProblems("the workflow's call for another kind", macLineWorkflowProblems(workflow.replace('mac-line "$GITHUB_REPOSITORY" install', 'mac-line "$GITHUB_REPOSITORY" gestalt')), 1);
       expectProblems("the workflow's notes with another repository than the one the line is made for", macLineWorkflowProblems(workflow, () => `- **Mac:** paste this into Terminal and press Return:\n  \`${macLine({ repo: "other/repo", kind: "install" })}\`\n`), 1);
       expectProblems("the workflow's notes that print no Mac line", macLineWorkflowProblems(workflow, () => "- **Windows:** nothing\n"), 1);
@@ -6008,6 +6042,8 @@ function lint() {
   failures.push(...npmFailures());
   // The re-run words and the Module half of the re-run rule (spec #305, ticket #311): the table's fixtures, in tests/lint/installer-rerun.mjs.
   failures.push(...rerunFailures());
+  // The Mac shells' half of the rule (ticket #314): the installer's copy of the phrases, its stops, the getter's entry and the ban.
+  failures.push(...rerunMacFailures());
   // The sign-in's time limit (spec #354, ticket #355): the Module's runner, its words and the full-path rule, in tests/lint/installer-signin.mjs.
   failures.push(...signInFailures());
   // The shells' half of the re-run rule on the black-window route (spec #305, ticket #312): Get-Mordecai's marker, the batch file's copy of the phrases, the Node.js script's reading.
@@ -6169,7 +6205,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures + rerunShellFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures + rerunMacFailures.fixtures + rerunShellFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route

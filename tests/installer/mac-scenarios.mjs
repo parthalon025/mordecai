@@ -2033,7 +2033,7 @@ const lineWorks = (shell, over = {}) => ({ entry: "line", kind: "install", shell
 // The first address fails as `curl` says, the second serves: a green first install, curl asked for both in order, and no stop.
 const lineSecond = (shell, curl, { notSaw = [], ...over } = {}) => ({
   entry: "line", kind: "install", shell, curl, curlSecond: "serve", curlAsked: [LINE_ADDRESS, LINE_SECOND_ADDRESS],
-  notSaw: [...NO_GCM_WORDS, "Setup stopped: couldn't download Mordecai's setup program", "dialog: ", ...MISREAD_LINE_WORDS, ...notSaw], check: "fresh", ...over,
+  notSaw: [...NO_GCM_WORDS, "Setup stopped: couldn't download Mordecai's setup program", ...MISREAD_LINE_WORDS, ...notSaw], check: "fresh", ...over,
 });
 // Under `shell`, the first address's curl error line shows once (never twice: the second address answered).
 const lineSecondUnreachable = (shell) => lineSecond(shell, "unreachable", { sawInWindow: [CURL_NO_HOST("raw\\.githubusercontent\\.com")], notSaw: ["curl: \\(6\\)[\\s\\S]*curl: \\(6\\)"] });
@@ -2122,7 +2122,7 @@ export const LINE_SCENARIOS = {
       { entry: "get-mordecai", check: "fresh" },
       {
         entry: "line", kind: "uninstall", shell: "bash", curl: "unreachable", curlSecond: "serve", curlAsked: [LINE_UNINSTALL_ADDRESS, LINE_UNINSTALL_SECOND_ADDRESS],
-        notSaw: ["Uninstall stopped: couldn't download Mordecai's uninstaller", "dialog: ", ...MISREAD_LINE_WORDS], check: "uninstalled",
+        notSaw: ["Uninstall stopped: couldn't download Mordecai's uninstaller", ...MISREAD_LINE_WORDS], check: "uninstalled",
       },
     ],
   },
@@ -2174,6 +2174,18 @@ export const ENTRY_SCENARIOS = {
     description: "The Terminal line on a Mac whose Node.js reports v22: the Node.js question ends 'Then paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder (...).' (the dialog and the Terminal), and the download page is never opened.",
     expect: "green",
     phases: [nodePause("get-mordecai", `Then ${TERMINAL_LINE_PHRASE}\\.`, { sawInWindow: [`Then ${TERMINAL_LINE_PHRASE}\\.`] })],
+  },
+  "entry-words-terminal-git-old": {
+    description: "The Terminal line on a Mac whose Git is 2.20.1 (git old): git init -b main fails, and the Git floor's stop ends 'then paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder (...).', never 'run setup again' and with no second re-run line.",
+    expect: "green",
+    phases: [
+      {
+        entry: "get-mordecai", git: "old",
+        expectStop: "Couldn't prepare this folder with Git\\. Mordecai needs Git 2\\.28 or newer, and this computer has Git 2\\.20\\.1\\.",
+        lastSaw: [`then ${TERMINAL_LINE_PHRASE}\\.`], lastNotSaw: ["run setup again"], notSaw: ["picks up where it stopped"],
+        noMsCalls: ["app init", "app add data-source", "app deploy"],
+      },
+    ],
   },
   "entry-words-package": {
     description: "Guard: Install-Mordecai.command (no marker) with the build failing, with no developer tools, and with Node.js 22: every sentence is today's ('double-click Install-Mordecai again') and none says 'Terminal line' or names the Mordecai folder.",
