@@ -94,6 +94,10 @@
 #   MsCalls     regexes for ms calls this run must have made, matched against each call's arguments joined by spaces
 #   MsCallCounts  @{ <regex> = <count> }: the exact number of ms calls of each kind this run must make, matched as MsCalls
 #               ('^app deploy$' = 1: an Update icon that misreads its own rewritten text runs a second update and publishes twice)
+#   LockKept    $true: the uploaded commit (the last app deploy that found its commit pushed) carries the release's package-lock.json
+#               (#386: a lock an earlier run changed never reaches Microsoft's build). Every phase is also held to the guard by its last
+#               app install: one npm run build after it when it worked, and no git push or app deploy after it when it failed and a
+#               stop ended the phase (harness.psm1 Test-AppBuild)
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
@@ -262,6 +266,10 @@ $UpdateWordsNode = @('Press Y to update', 'Everyone who uses it gets this versio
 $NoFirstInstallWords = @('Who else should be able to open it', 'This sets up your own copy', 'Start now\? Press Y to start')
 $ConvertedWords = 'written for @microsoft/managed-apps, which Microsoft renamed @microsoft/cmr-apps\. Converted \d+ files? to the new name'
 $BuildStop = "The app didn't build"
+# The Mordecai folder the black-window stops show after the way in (spec #305, ticket #312), and the last sentence of a stop for each entry.
+$InMordecaiFolder = 'Install-Mordecai in your Mordecai folder \("[^"]+"\)'
+$GetterFirstStopWords = "Fix the problem and double-click Get-Mordecai again, or $InMordecaiFolder`: it picks up where it stopped\."
+$GetterUpdateStopWords = "Fix the problem and double-click Get-Mordecai \(or Update Mordecai\) again, or $InMordecaiFolder`: it picks up where it stopped\."
 # What a person must be told when Copilot Studio was asked for (MORDECAI_GESTALT=1) and Microsoft refused it: Ask Gestalt is off,
 # everything else works, and setup went on. A default install never mentions Copilot Studio at all.
 $GestaltOffWords = @('Ask Gestalt is off')
@@ -613,6 +621,48 @@ $Scenarios = @{
     Description = 'Get-Mordecai.cmd (local zip) where PowerShell is blocked.'
     Expect = 'green'
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Saw = @($BlockedLine); NotSaw = @($FallbackLine); Check = 'fresh' })
+  }
+  # The black-window route's stops name the way the Manager came in (spec #305, ticket #312): Get-Mordecai.cmd sets MORDECAI_ENTRY
+  # (get-mordecai for a first install, get-mordecai-update otherwise), which the batch file and install-windows.mjs read.
+  # Install-Mordecai sets nothing, so its stops keep today's words.
+  'getter-stop-build-node' = @{
+    Description = 'Get-Mordecai.cmd (local zip), a first install where PowerShell is blocked and the build fails (FAKE_NPM_FAIL=build): the last message tells the Manager to double-click Get-Mordecai again, or Install-Mordecai in the Mordecai folder, and never names the Update Mordecai icon (a first install has none).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterFirstStopWords); LastNotSaw = @('Update Mordecai') })
+  }
+  'update-icon-stop-node' = @{
+    Description = 'A green first install through Get-Mordecai.cmd where PowerShell is blocked, then the Update Mordecai icon with the build failing: the last message adds (or Update Mordecai) to the Get-Mordecai words.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterUpdateStopWords) })
+  }
+  'getter-update-stop-node' = @{
+    Description = 'A green first install through Get-Mordecai.cmd where PowerShell is blocked, then Get-Mordecai.cmd again with the build failing: the same (or Update Mordecai) words.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterUpdateStopWords) })
+  }
+  'package-stop-keeps-words-node' = @{
+    Description = 'The guard of the three above: Install-Mordecai.cmd where PowerShell is blocked, the same fault. It sets no entry, so the words stay today''s: double-click Install-Mordecai again, never Get-Mordecai.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @('Fix the problem and double-click Install-Mordecai again: it picks up where it stopped\.'); LastNotSaw = @('Get-Mordecai', 'Mordecai folder') })
+  }
+  'getter-git-too-old-node' = @{
+    Description = 'git-too-old-node through Get-Mordecai.cmd: the Git floor''s stop, which ends in the Module''s "then run setup again", ends in the entry''s words instead (the Module''s own words stay when Install-Mordecai starts it: git-too-old-node).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove + @("then double-click Get-Mordecai again, or $InMordecaiFolder\."); LastNotSaw = @('run setup again'); NoMsCalls = $NothingAfterAFailedSave })
+  }
+  'getter-stop-bare-node' = @{
+    Description = 'Get-Mordecai.cmd where PowerShell is blocked, on a bare computer with a stand-in winget that installs nothing; the Manager answers yes to Install it now: the batch file''s can''t-find-it-yet stop tells the Manager to double-click Get-Mordecai again, or Install-Mordecai in the Mordecai folder.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'get-mordecai'; PowerShell = 'blocked'; Bare = @('Git.Git')
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
+        LastSaw = @('Close this window and double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder \("[^"]*"\)\.')
+        LastNotSaw = @('double-click Install-Mordecai again')
+        NoMsCalls = $EveryMsVerb
+      })
   }
   'signin-cli-1.1' = @{
     Description = 'Signed out, with "ms auth status" answering the way cmr-cli 1.1.0 does (exit 0, a warning; --json says signedIn false): the sign-in step must run.'

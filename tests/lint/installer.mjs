@@ -218,6 +218,10 @@ import {
   writeFileWhole,
   NPM_MAC_PHRASES,
   NPM_PHRASES,
+  REGISTER_NOTHING,
+  REGISTER_TABLE,
+  SIGN_IN_NOTHING,
+  SIGN_IN_TABLE,
 } from "../../scripts/install/setup-check.mjs";
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
@@ -225,7 +229,7 @@ import { wrap80 } from "../installer/fake-git.mjs";
 import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { npmFailures } from "./installer-npm.mjs";
-import { rerunFailures } from "./installer-rerun.mjs";
+import { rerunFailures, rerunShellFailures } from "./installer-rerun.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -531,9 +535,16 @@ export const FROZEN_ENV = {
     "scripts/install/install-mac.sh",
     "scripts/install/uninstall-mac.sh",
   ],
-  // How this run of setup started (spec #305; #314): the Mac getter sets it from the Terminal line or the Update icon's exports, and the
-  // Mac installer's stops and pauses read it. The Windows shells join this list with their own tickets.
-  MORDECAI_ENTRY: ["scripts/install/get-mordecai.sh", "scripts/install/install-mac.sh"],
+  // How this run of setup started (spec #305; #312, #314): Get-Mordecai.cmd sets it for the black-window route's batch file and Node.js script,
+  // and the Mac getter sets it from the Terminal line or the Update icon's exports for the Mac installer's stops and pauses. The
+  // PowerShell route joins this list with its own ticket.
+  MORDECAI_ENTRY: [
+    "Get-Mordecai.cmd",
+    "scripts/install/get-mordecai.sh",
+    "scripts/install/install-mac.sh",
+    "scripts/install/install-windows.cmd",
+    "scripts/install/install-windows.mjs",
+  ],
   MORDECAI_GESTALT: [
     "scripts/install/install-mac.sh",
     "scripts/install/install-windows.cmd",
@@ -2067,6 +2078,58 @@ export function npmGuideProblems(guide) {
       if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} says "team": the guide says "Manager".`);
     }
   }
+  return problems;
+}
+
+/**
+ * The guide's rows for the registration and sign-in stops (spec #281, ticket #296): one row in "If something goes wrong" for each
+ * stop of the Module's tables (REGISTER_TABLE, REGISTER_NOTHING, SIGN_IN_TABLE, SIGN_IN_NOTHING), written `... <key>` with the stop's own
+ * key in its first cell, found through findGuideRow; no row holds the keys of two stops, and each row says whose move it is.
+ * `stops` is the list [key, name] (the real tables by default), so a later ticket's row in a table is a row here with no edit.
+ */
+export const MS_STOP_KEYS = () => [
+  ...REGISTER_TABLE.map((row) => [row.key, `the register stop for ${row.cause}`]),
+  ...Object.entries(REGISTER_NOTHING).map(([path, row]) => [row.key, `the register stop for nothing placed (${path})`]),
+  ...SIGN_IN_TABLE.map((row) => [row.key, `the sign-in stop for ${row.cause}`]),
+  [SIGN_IN_NOTHING.key, "the sign-in stop for nothing placed"],
+];
+export function msStopGuideProblems(guide, stops = MS_STOP_KEYS()) {
+  const problems = [];
+  for (const [key, name] of stops) {
+    const rows = findGuideRow(guide, { contains: key }).filter((row) => row.first.includes(key));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${key}" (${name}), expected one (#296).`);
+    for (const row of rows) {
+      const others = stops.filter(([other]) => other !== key && row.first.includes(other)).map(([, otherName]) => otherName);
+      if (others.length) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} also holds the key of ${others.join(" and ")}: one row per cause.`);
+      if (!/\b(Your IT admin's|Yours)\b/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} doesn't say whose move it is ("Yours" or "Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} says "team": the guide says "Manager".`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * "Before you start" item 1 and item 3 agree with the stops (spec #281, ticket #296): item 1 leads with Copilot Managed Runtime being
+ * available (on already in an eligible commercial tenant, nothing for IT to turn on) and names what IT checks; item 3 says an empty ID needs
+ * routing to match the Manager and that IT may give an ID instead. No sentence of the guide tells IT to turn on Copilot Managed Runtime
+ * outside the troubleshooting table (whose "nothing placed" rows ask the question for a tenant that is not eligible).
+ */
+export const MS_ITEM_ONE_CLAUSES = ["is available to your organization", "nothing to turn on", "environment routing", "Allow app creation with the Copilot Managed Runtime command line interface (CLI)", "Copilot > Settings > Managed apps"];
+export const MS_ITEM_THREE_CLAUSES = ["routing", "give you an environment ID"];
+export function msGuideItemProblems(guide) {
+  const problems = [];
+  const item = (lead) => guide.items.find((it) => it.text.replace(/\s+/g, " ").startsWith(lead));
+  const one = item("1. **Copilot Managed Runtime is available to your organization");
+  if (!one) problems.push(`${GUIDE_REL}: item 1 of "Before you start" doesn't lead with "Copilot Managed Runtime is available to your organization" (#296).`);
+  else for (const clause of MS_ITEM_ONE_CLAUSES) if (!one.text.replace(/\s+/g, " ").includes(clause)) problems.push(`${GUIDE_REL}:${one.line}: item 1 doesn't say "${clause}" (#296).`);
+  const three = item("3. **Which environment to use");
+  if (!three) problems.push(`${GUIDE_REL}: item 3 of "Before you start" is missing (#296).`);
+  else for (const clause of MS_ITEM_THREE_CLAUSES) if (!three.text.replace(/\s+/g, " ").includes(clause)) problems.push(`${GUIDE_REL}:${three.line}: item 3 doesn't say "${clause}" (#296).`);
+  const table = guide.text.indexOf(`## ${GUIDE_TROUBLE}`);
+  guide.text.slice(0, table < 0 ? undefined : table).split(/(?<=[.!?]\*{0,2})\s+/).forEach((sentence) => {
+    if (/\b(turned on|turn on|enable[ds]?)\b[^.]{0,40}Copilot Managed Runtime|Copilot Managed Runtime (is|be) (turned on|enabled)/i.test(sentence) && !/nothing to turn on|no action/i.test(sentence))
+      problems.push(`${GUIDE_REL}: a sentence tells IT to turn on Copilot Managed Runtime, which an eligible commercial tenant has already: "${sentence.replace(/\s+/g, " ").slice(0, 80)}" (#296).`);
+  });
   return problems;
 }
 
@@ -5268,6 +5331,27 @@ function lint() {
     failures.push(...guideSmartAppControlProblems(readGuide()));
   }
 
+  // ---- The registration and sign-in stops' guide rows, and items 1 and 3 (#296) ----
+  {
+    const real = readGuide().text;
+    const keys = MS_STOP_KEYS();
+    const [firstKey] = keys[0];
+    const [secondKey] = keys[1];
+    expectProblems("the guide's registration and sign-in rows as they are", msStopGuideProblems(readGuide(real)), 0);
+    expectProblems("there is a key for each of the nine stops", keys.length === 9 ? [] : ["not nine"], 0);
+    for (const [key, name] of keys) expectProblems(`a guide that drops ${name}'s row while the other rows stay`, msStopGuideProblems(readGuide(real.replace(key, "something else"))), 1);
+    expectProblems("two stops' keys in one row", msStopGuideProblems(readGuide(real.replace(firstKey, "unrelated").replace(`"... ${secondKey}`, `"... ${firstKey}" or "... ${secondKey}`))), 2);
+    expectProblems("a row that says no one's move", msStopGuideProblems(readGuide(real.replace(/\| ("\.\.\. )?(Yours|Your IT admin's)/, "| Ask someone"))), 1);
+    expectProblems("a row that says team", msStopGuideProblems(readGuide(real.replace("Your IT admin's. Microsoft refused the registration and gave", "Your IT admin's. The team's Microsoft refused the registration and gave"))), 1);
+    failures.push(...msStopGuideProblems(readGuide()));
+    expectProblems("the guide's items 1 and 3 as they are", msGuideItemProblems(readGuide(real)), 0);
+    expectProblems("item 1 that leads with turning it on", msGuideItemProblems(readGuide(real.replace("1. **Copilot Managed Runtime is available to your organization", "1. **Copilot Managed Runtime is turned on for your organization"))), 2);
+    expectProblems("item 1 without the setting's name", msGuideItemProblems(readGuide(real.replace(/Allow app creation\s+with the Copilot Managed Runtime command line interface \(CLI\)/, "the creation setting"))), 1);
+    expectProblems("item 3 without routing", msGuideItemProblems(readGuide(real.replace("environment routing to match you", "something to match you"))), 1);
+    expectProblems("a sentence that tells IT to turn it on", msGuideItemProblems(readGuide(real.replace("Mordecai runs on Microsoft's", "Ask IT to turn on Copilot Managed Runtime. Mordecai runs on Microsoft's"))), 1);
+    failures.push(...msGuideItemProblems(readGuide()));
+  }
+
   // ---- The npm stops' guide rows (#331) ----
   {
     const real = readGuide().text;
@@ -5821,6 +5905,8 @@ function lint() {
   failures.push(...npmFailures());
   // The re-run words and the Module half of the re-run rule (spec #305, ticket #311): the table's fixtures, in tests/lint/installer-rerun.mjs.
   failures.push(...rerunFailures());
+  // The shells' half of the re-run rule on the black-window route (spec #305, ticket #312): Get-Mordecai's marker, the batch file's copy of the phrases, the Node.js script's reading.
+  failures.push(...rerunShellFailures({ codeLines, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
@@ -5978,7 +6064,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures + rerunShellFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route

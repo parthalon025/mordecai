@@ -999,5 +999,37 @@ try {
   Expect 'a harness log holding the password, in any letter case, is red for NotLogged' ((@(Test-NotLogged $loggedSandbox @('secret')) -join ' ') -match "fake-ms\.jsonl holds 'secret'")
 } finally { Remove-Item -LiteralPath $loggedDir -Recurse -Force -ErrorAction SilentlyContinue }
 
+# The guard by each phase's last app install (#386): one npm run build after a good one; no upload and no publish after a failed one
+# that ended in a stop. LockKept: the uploaded commit carries the release's package-lock.json.
+$npmCall = { param([string[]]$argv, [int]$exit, [int]$sec) [pscustomobject]@{ argv = $argv; exit = $exit; at = "2026-12-11T10:00:$('{0:D2}' -f $sec).000Z" } }
+$appInstall = @('install', '--no-fund', '--no-audit')
+$toolCi = & $npmCall @('ci', '--prefix', 'C:\sb\setup') 0 1
+$goodInstall = & $npmCall $appInstall 0 2
+$badInstall = & $npmCall $appInstall 1 2
+$buildAt = { param([int]$sec) & $npmCall @('run', 'build') 0 $sec }
+$deployAt = { param([int]$exit, [int]$sec) [pscustomobject]@{ argv = @('app', 'deploy'); exit = $exit; at = "2026-12-11T10:00:$('{0:D2}' -f $sec).000Z" } }
+Expect 'guard: a good install, then one build, passes' (@(Test-AppBuild -NpmCalls @($toolCi, $goodInstall, (& $buildAt 3)) -MsCalls @((& $deployAt 0 9)) -Pushes 1).Count -eq 0)
+Expect 'guard: a good install with no build after it is red' ((@(Test-AppBuild -NpmCalls @($toolCi, $goodInstall) -MsCalls @() -Pushes 1) -join ' ') -match '0 npm run build')
+Expect 'guard: a good install with two builds after it is red' ((@(Test-AppBuild -NpmCalls @($goodInstall, (& $buildAt 3), (& $buildAt 4)) -MsCalls @() -Pushes 0) -join ' ') -match '2 npm run build')
+Expect 'guard: the one extra run that passed is the last install' (@(Test-AppBuild -NpmCalls @($badInstall, (& $npmCall $appInstall 0 3), (& $buildAt 4)) -MsCalls @() -Pushes 0 -Stopped).Count -eq 0)
+Expect 'guard: a failed install that ended in a stop with no push or deploy passes' (@(Test-AppBuild -NpmCalls @($toolCi, $badInstall) -MsCalls @() -Pushes 0 -Stopped).Count -eq 0)
+Expect 'guard: a failed install that ended in a stop, then a push, is red' ((@(Test-AppBuild -NpmCalls @($badInstall) -MsCalls @() -Pushes 1 -Stopped) -join ' ') -match 'upload')
+Expect 'guard: a failed install that ended in a stop, then a deploy, is red' ((@(Test-AppBuild -NpmCalls @($badInstall) -MsCalls @((& $deployAt 1 5)) -Pushes 0 -Stopped) -join ' ') -match 'app deploy')
+Expect 'guard: a phase with no app install has nothing to hold' (@(Test-AppBuild -NpmCalls @($toolCi) -MsCalls @() -Pushes 0 -Stopped).Count -eq 0)
+$lockDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-lockkept-$PID"
+try {
+  New-Item -ItemType Directory -Force -Path $lockDir | Out-Null
+  $release = [IO.File]::ReadAllText((Join-Path $RepoRoot 'package-lock.json'))
+  [IO.File]::WriteAllText((Join-Path $lockDir 'package-lock.json'), $release)
+  & git -C $lockDir init -q -b main 2>$null
+  & git -C $lockDir -c user.name=Harness -c user.email=harness@example.invalid -c commit.gpgsign=false add -A 2>$null
+  & git -C $lockDir -c user.name=Harness -c user.email=harness@example.invalid -c commit.gpgsign=false commit -q -m 'Set up Mordecai' 2>$null
+  $head = "$(& git -C $lockDir rev-parse HEAD)".Trim()
+  $uploaded = [pscustomobject]@{ argv = @('app', 'deploy'); exit = 0; pushed = $true; head = $head }
+  Expect 'LockKept: the uploaded commit''s lock is the release''s' (@(Test-LockKept -AppDir $lockDir -MsCalls @($uploaded) -Release $release).Count -eq 0)
+  Expect 'LockKept: a lock that differs from the release''s is red' ((@(Test-LockKept -AppDir $lockDir -MsCalls @($uploaded) -Release "$release ") -join ' ') -match 'package-lock\.json')
+  Expect 'LockKept: no uploaded commit is red' ((@(Test-LockKept -AppDir $lockDir -MsCalls @() -Release $release) -join ' ') -match 'no commit')
+} finally { Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue }
+
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'

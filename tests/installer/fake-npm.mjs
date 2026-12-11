@@ -30,6 +30,9 @@
 //                  the by-name install keeps its refusal), each with an optional :once suffix (the first matching call fails, the next
 //                  pass: the marker is a file in FAKE_NPM_STATE, a folder the scenario hands the stand-in). The plain words install,
 //                  tool and build are whole words, never the start of these: the new words are read apart (SAMPLE_MODE).
+//                  The lock words (#386), read apart from those: install-lock (the app's install removes every "resolved" field from the
+//                  app folder's package-lock.json, then fails exactly as install does) and rewrite-lock (the same rewrite, then the
+//                  install succeeds): a lock an earlier run changed, which setup's lock check must refuse.
 //   FAKE_NPM_STATE a folder for :once's markers, one file a mode word
 //   FAKE_NPM_PROXY the settings fixture's proxy (http://127.0.0.1:<port>), for offline
 //   FAKE_NPM_BUILD  shim: the app's install lays a stub vite package and the launcher npm itself writes for it (npm's own cmd-shim
@@ -121,6 +124,23 @@ function layStubVite(cwd) {
   return done.status === 0 ? null : `harness: cmd-shim failed: ${done.stderr}`;
 }
 
+/**
+ * install-lock and rewrite-lock (#386): every "resolved" field (a part's download address) out of `cwd`'s package-lock.json, written back
+ * the way npm writes a lock (two spaces, a closing new line). null, or what went wrong (no lock to rewrite).
+ */
+function dropResolved(cwd) {
+  const file = path.join(cwd, "package-lock.json");
+  let lock;
+  try {
+    lock = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    return `harness: FAKE_NPM_FAIL's lock words need a package-lock.json to rewrite (${error.message})`;
+  }
+  for (const part of Object.values(lock.packages ?? {})) delete part.resolved;
+  fs.writeFileSync(file, `${JSON.stringify(lock, null, 2)}\n`);
+  return null;
+}
+
 // The words of FAKE_NPM_FAIL that name a sample (#331): install:<sample> or tool:<sample>, then an optional :once.
 const SAMPLE_MODE = /^(install|tool):([A-Za-z0-9_]+)(:once)?$/;
 
@@ -188,6 +208,12 @@ export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBu
 
   const appInstall = !realBuild && ["install", "i", "ci"].includes(positional[0]) && positional.length === 1 && !argv.includes("--prefix");
   if (appInstall) {
+    // install-lock and rewrite-lock (#386): the lock rewritten with every download address removed, then a failure or a success.
+    if (fails.has("install-lock") || fails.has("rewrite-lock")) {
+      const problem = dropResolved(cwd);
+      if (problem) return answer(1, { stderr: `${problem}\n` });
+      if (fails.has("install-lock")) return failWith(NPM_SAMPLES.ECONNRESET);
+    }
     if (fails.has("install")) return failWith(NPM_SAMPLES.ECONNRESET);
     const failure = sampleFailure(fails, "install", state);
     if (failure?.problem) return answer(1, { stderr: `${failure.problem}\n` });
