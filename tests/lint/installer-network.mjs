@@ -939,6 +939,31 @@ export function macGcmFetchProblems(rel, text) {
   return problems;
 }
 
+// ---- The Mac's own Node.js (#367, spec #361): the second caller of fetch_pinned ----
+
+/** The names setup's own Node.js keeps in the setup folder (the same as the Windows shells'): the mark, the program's folder, the unpack folder, the file. */
+export const NODE_SETUP_NAMES = ["node-version", "node", "node-unpack", "node-download.tar.gz"];
+
+/**
+ * The Mac installer's own Node.js download (`rel`, `text`): it calls fetch_pinned for node with the four setup-folder names
+ * (NODE_SETUP_NAMES), the exact ones the uninstaller removes. The routine, the list and the constants are the presence rules' and the Git
+ * Credential Manager rule's; this rule reads the Node.js call.
+ */
+export function macNodeFetchProblems(rel, text) {
+  const problems = [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the twenty-seventh rule, spec #361).`);
+  const calls = bashLines(rel, text).filter(({ line }) => FETCH_CALL.test(line) && !SAYS_ONLY.test(line) && words(line.slice(FETCH_CALL.exec(line).index + FETCH_CALL.exec(line)[0].length)).map(plain)[0] === "node");
+  if (!calls.length) say(0, "never calls fetch_pinned for node");
+  for (const { line, n } of calls) {
+    // The routine's arguments: program, unpack folder, version switch, words, mark, folder, download file.
+    const args = words(line.slice(FETCH_CALL.exec(line).index + FETCH_CALL.exec(line)[0].length)).map(plain);
+    const given = { "node-version": args[4], node: args[5], "node-unpack": args[1], "node-download.tar.gz": args[6] };
+    const wrong = NODE_SETUP_NAMES.filter((name) => given[name] !== name);
+    if (wrong.length) say(n, `the Node.js fetch doesn't name ${wrong.join(", ")} where the routine takes it; it uses the setup folder's names ${NODE_SETUP_NAMES.join(", ")}`);
+  }
+  return problems;
+}
+
 /**
  * The Mac installer's constants (`want`: name -> the Windows shells' value, or null when not known): each named once at most (exactly
  * once with `presence`), a whole number, the Windows value. `names`: the constants to check (all of MAC_CONSTANTS by default).
@@ -1822,6 +1847,17 @@ export function networkFailures(app, files, harness) {
     gcmCase("no mark at all", gcmInstaller(gcmRoutine(null)), 1);
     gcmCase("a mark written as $mark alone", gcmInstaller(gcmRoutine('  echo "$PIN_VERSION" > "$mark"')), 0);
     gcmCase("a Git Credential Manager version of its own", gcmInstaller(gcmRoutine(), `${gcmCall}\nGCM_VERSION="3.0.2" # git-credential-manager`), 1);
+    // The Node.js download (#367): the call names the four setup-folder names the uninstaller removes.
+    const nodeCall = 'fetch_pinned node node-unpack --version "Node.js" node-version node node-download.tar.gz nodejs.org 0';
+    const nodeCase = (what, text, count) => expect(`Mac Node.js fetch: ${what}`, macNodeFetchProblems(MAC, text), count);
+    nodeCase("the call as the rules read it", gcmInstaller(gcmRoutine(), nodeCall), 0);
+    nodeCase("the call inside a command substitution", gcmInstaller(gcmRoutine(), `kind="$(${nodeCall})"`), 0);
+    nodeCase("no call for node", gcmInstaller(gcmRoutine(), gcmCall), 1);
+    nodeCase("a call that names another mark", gcmInstaller(gcmRoutine(), nodeCall.replace("node-version", "node-pin")), 1);
+    nodeCase("a call that names another folder", gcmInstaller(gcmRoutine(), nodeCall.replace(" node node-download", " nodejs node-download")), 1);
+    nodeCase("a call that names another unpack folder", gcmInstaller(gcmRoutine(), nodeCall.replace("node-unpack", "node-tmp")), 1);
+    nodeCase("a call that names another download file", gcmInstaller(gcmRoutine(), nodeCall.replace("node-download.tar.gz", "node.tar.gz")), 1);
+    nodeCase("the Git Credential Manager call is not a Node.js call", gcmInstaller(gcmRoutine(), `${gcmCall}\n${nodeCall}`), 0);
     gcmCase("a gcm version in a line", gcmInstaller(gcmRoutine(), `${gcmCall}\n[ "$v" = "3.0.2" ] || rm -rf gcm`), 1);
     gcmCase("Git's own version is not one", gcmInstaller(gcmRoutine(), `${gcmCall}\necho "Git 2.28.0 is the oldest"`), 0);
     gcmCase("a 64-hex literal is the fetch rule's, not this one's", gcmInstaller(gcmRoutine(), `${gcmCall}\nWANT="${"ab12".repeat(16)}"`), 0);

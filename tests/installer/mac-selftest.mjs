@@ -1226,8 +1226,8 @@ expect("the getter file the update icon is served is in the repository", fs.exis
 
 // The Node.js scenarios: all red today on the symptom the ticket names, each in the one CI step with exit code 1, the choice guarded.
 {
-  const names = ["node-fallback", "node-fallback-x64", "node-fallback-older-node", "node-chip-unknown", "node-pin-missing-line", "node-pin-short-hash", "node-cancel", "node-open-page", "node-update-icon", "node-stale-own", "node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version", "node-uninstall", "node-stop-uninstall"];
-  expect("the Node.js scenarios are the seventeen the ticket names", Object.keys(NODE_SCENARIOS).join() === names.join());
+  const names = ["node-fallback", "node-fallback-x64", "node-fallback-older-node", "node-chip-unknown", "node-pin-missing-line", "node-pin-short-hash", "node-cancel", "node-open-page", "node-update-icon", "node-stale-own", "node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version", "node-uninstall", "node-both-fallbacks", "node-stop-uninstall"];
+  expect("the Node.js scenarios are the eighteen the tickets name", Object.keys(NODE_SCENARIOS).join() === names.join());
   const group = CI_GROUPS.find((g) => g.step === "The Node.js scenarios (#364)");
   expect("they are one CI group, each with exit code 1", Object.keys(group?.scenarios ?? {}).join() === names.join() && Object.values(group.scenarios).every((c) => c === 1));
   expect("each is recorded red with the symptom it gives today", names.every((n) => SCENARIOS[n].expect === "red" && Boolean(SCENARIOS[n].expectSymptom)));

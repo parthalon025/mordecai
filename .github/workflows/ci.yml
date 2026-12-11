@@ -412,6 +412,7 @@ jobs:
           run_one node-stop-wont-run 1
           run_one node-stop-other-version 1
           run_one node-uninstall 1
+          run_one node-both-fallbacks 1
           run_one node-stop-uninstall 1
           exit $status
 

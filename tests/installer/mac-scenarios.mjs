@@ -833,6 +833,8 @@ Object.assign(SCENARIOS, TOOLS_SCENARIOS);
 // which are the spec's, written out here: the harness never imports the installer. Every phase sets both levers (MORDECAI_DOWNLOADS the
 // sandbox's list, so the announced line leads the question; MORDECAI_DOWNLOAD_DIR its download folder).
 const ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.");
+// The announced line exactly once in the Terminal (the downloads-list reader says it once per run, whichever fetch reads first).
+const ANNOUNCED_ONCE = `^(?![\\s\\S]*${ANNOUNCED}[\\s\\S]*${ANNOUNCED})[\\s\\S]*${ANNOUNCED}`;
 const NODE_QUESTION = "^(Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\\.\\s+)?Mordecai needs Node\\.js";
 const NODE_CHOICE = "Download Node\\.js for Mordecai only";
 const NODE_VERSION = "\\d+\\.\\d+\\.\\d+";
@@ -977,6 +979,19 @@ export const NODE_SCENARIOS = {
   "node-uninstall": nodeScenario(
     "node-fallback, then the Uninstall Mordecai icon: the setup folder (with its Node.js) and the app folder are gone, and files that are not Mordecai's stay.",
     [nodePhase(FALLBACK), nodePhase({ entry: "uninstall", before: "weekly-check", check: "uninstalled" })],
+  ),
+  "node-both-fallbacks": nodeScenario(
+    "A Mac with neither Node.js nor Git Credential Manager (gcm none, noNode) takes both fallbacks in one run: the Manager chooses Download Node.js for Mordecai only, then Download for Git Credential Manager; both downloads finish, Git Credential Manager is fetched and run by setup's own Node.js, and the announced line shows once in the Terminal.",
+    [nodePhase({
+      ...GCM_DOWNLOADED,
+      saw: [...FALLBACK.saw, ...GCM_DOWNLOADED.saw],
+      sawInWindow: [...GCM_DOWNLOADED.sawInWindow, `${NODE_DOWNLOADING}[\\s\\S]*${NODE_READY}[\\s\\S]*${GCM_DOWNLOADING}`, ANNOUNCED_ONCE],
+      ownNode: true,
+      opened: [],
+      noHomePathInNodeStep: true,
+      setupHas: [...NODE_FINISHED.setupHas, ...GCM_FINISHED.setupHas],
+      setupLacks: [...NODE_FINISHED.setupLacks, ...GCM_FINISHED.setupLacks],
+    })],
   ),
   "node-stop-uninstall": nodeScenario(
     "A checksum-mismatch stop, then INSTALL.md's no-icon Mac line through the uninstall-line entry (no Uninstall icon exists after a stop): the setup folder the mark made is gone. Package 12's line entry (#315) replaces this entry later.",
