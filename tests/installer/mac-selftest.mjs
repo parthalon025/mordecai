@@ -36,21 +36,31 @@
 //     without the trust option, a retry that dropped the Manager's own NODE_OPTIONS, a trusting call where none may trust, and a run
 //     that wrote the sandbox home's .npmrc, .gitconfig or a shell profile are each red; and no run gets the runner's NODE_OPTIONS,
 //     NODE_USE_SYSTEM_CA, NODE_EXTRA_CA_CERTS or SSL_CERT_FILE
+//   - a network that needs a proxy (#379): every phase gets MORDECAI_PROXY_SETTINGS (the no-proxy fixture by default) and none of the
+//     runner's proxy variables, NODE_USE_ENV_PROXY or lever in any letter case; a phase that sets one in env, names an unknown fixture,
+//     or whose fixture or proxy names anything but 127.0.0.1 is refused; each fixture reads as its kind; npm installs that went other than
+//     a phase names them, a call after the retry off the proxy, and a CANARY file are each red
+//   - the stand-in Git host's test certificate loads whatever its random serial (DER's minimal form), so no host start ends as a
+//     harness error
 import { execFileSync, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
-import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
-import { uploadWords } from "../../scripts/install/setup-check.mjs";
+import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
+import { parseMacProxy, uploadWords } from "../../scripts/install/setup-check.mjs";
+import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 
 const failures = [];
@@ -302,12 +312,35 @@ expect("launchctl answers a print of the weekly check's job as not loaded", prin
 const noDialog = runStandin("osascript", ["-e", "on run argv", "-e", 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"Cancel", item 2 of argv} default button 2 cancel button 1', "-e", "end run", "A new question?", "Go", "Mordecai setup"], { dialogs: [], curl: {} });
 expect("the osascript stand-in cancels a dialog no rule answers and records the problem", noDialog.status === 1 && readJsonLines(path.join(standinHome, "problems.jsonl")).some((p) => p.kind === "dialog" && p.text.includes("A new question?")));
 
+// ---- The stand-in Git host's test certificate loads, whatever its random serial (fake-git.mjs testCertificate) ----
+// The host makes one at every start, Mac and Windows. A serial whose bytes begin 00 then below 80 is not in DER's minimal form, and
+// OpenSSL refuses the certificate ("illegal padding"): about one host start in 256 ended as a harness error.
+for (const start of ["0050", "0000", "007f", "8000", "ff7f", "7fff"]) {
+  let loads = true;
+  try {
+    tls.createSecureContext(testCertificate(new Date(), { serial: Buffer.concat([Buffer.from(start, "hex"), crypto.randomBytes(14)]) }));
+  } catch {
+    loads = false;
+  }
+  expect(`the stand-in Git host's test certificate loads with a serial that begins ${start}`, loads);
+}
+
 // ---- The setup tool's standard output must stay on the Terminal ----
 
 expect("a sign-in whose standard output was taken away is a failure", testMsConsole([{ argv: ["auth", "login"], stdout: "redirected" }]).length === 1);
 expect("a connector call that left no record of where its output went is a failure", testMsConsole([{ argv: ["app", "add", "data-source", "--connector", "shared_office365"] }]).length === 1);
 expect("registering on a terminal passes", testMsConsole([{ argv: ["app", "init", "--display-name", "Mordecai", "--repo", "native"], stdout: "console" }]).length === 0);
 expect("a read call needs no terminal", testMsConsole([{ argv: ["auth", "status", "--json"] }]).length === 0);
+// That is the Mac's window check. The Windows harness pipes the tool's output and answers a "(fake ms: window check <id>)" line the stand-in
+// prints (FAKE_MS_WINDOW); here the tool runs on a pseudo-terminal and no run sets FAKE_MS_WINDOW, so the line never prints, and a Mac
+// scenario that waits for it can never be green.
+const windowCheckLine = (re) => re.replaceAll("\\s+", " ").replaceAll("\\", "").includes("fake ms: window check");
+const waitsForWindowCheck = Object.entries(SCENARIOS).filter(([, def]) =>
+  def.phases.some((ph) => [...(ph.saw ?? []), ...(ph.sawInWindow ?? []), ...(ph.lastSaw ?? []), ...(ph.stopDialog ?? []), ph.expectStop ?? ""].some(windowCheckLine)),
+);
+expect(`no Mac scenario waits for the Windows harness's window check line (${waitsForWindowCheck.map(([n]) => n).join(", ")})`, waitsForWindowCheck.length === 0);
+expect("a pattern that waits for the window check line is noticed, in words form too", windowCheckLine("Setup[\\s\\S]*\\(fake ms: window check") && windowCheckLine("\\(fake\\s+ms:\\s+window\\s+check"));
+expect("no other pattern is", !windowCheckLine("A\\s+browser\\s+opens\\s+again:\\s+sign\\s+in\\s+the\\s+same\\s+way\\.[\\s\\S]*Signed\\s+in\\s+as"));
 expect("the verbs read as the Windows harness reads them", msVerb({ argv: ["app", "add", "data-source", "--connector", "x"] }) === "app add data-source" && msVerb({ argv: ["app", "share", "link", "create"] }) === "app share link create");
 
 // ---- The real computer: what a run added, changed or removed ----
@@ -413,6 +446,11 @@ expect("the stand-in host's address in the stop is red", privateTextProblems("Gi
 expect("an id shaped like a GUID in the stop is red", privateTextProblems("Git said: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b", privateHome).length === 1);
 expect("the sandbox's home folder in the stop is red", privateTextProblems(`Git said: fatal: ${privateHome.home}/Documents/x`, privateHome).length === 1);
 expect("a clean stop passes", privateTextProblems("Couldn't upload your copy to Microsoft. Git said: fatal: Authentication failed for '<address>'", privateHome).length === 0);
+// A run that finishes ends on the closing message, whose link to the published app carries the app's id by design (copied for the Manager to share).
+const closing = (more = "") => `Mordecai is published. Its link is copied, so you can paste it into an email or chat: https://apps.fake-ms.invalid/play/bcf66016-6397-4580-b0ee-f756f7f7e861${more} The first time you open it, Mordecai asks where your company file is.`;
+expect("the published app's link in the closing message passes", privateTextProblems(closing(), privateHome).length === 0);
+expect("another id next to the published app's link is red", privateTextProblems(closing(" Operation 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b"), privateHome).length === 1);
+expect("the home folder next to the published app's link is red", privateTextProblems(closing(` ${privateHome.home}/Documents`), privateHome).length === 1);
 const stopText = "Setup stopped.\n\nCouldn't upload your copy to Microsoft. Git said: x\n\nThe Terminal window shows the details. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped.";
 expect("the last message is the stop dialog, whole", lastMessage({ transcript: "Setup stopped: Couldn't upload your copy to Microsoft.\n" }, { dialogs: [{ text: "Next, setup uploads your copy to Microsoft." }, { text: stopText }] }) === stopText.replace(/\s+/g, " "));
 expect("with no stop dialog it is the Terminal from its last stop", lastMessage({ transcript: "a\nSetup stopped: b\n" }, { dialogs: [] }) === "Setup stopped: b");
@@ -766,13 +804,22 @@ expect("a launcher in a sandbox folder whose name has a space counts too", launc
 expect("a Git Credential Manager outside the sandbox is flagged", launcherTrace("12:00:00.000000 run-command.c:674 trace: run_command: ''\\''/usr/local/bin/git-credential-manager'\\'' get'").length === 1);
 expect("a program of another name in the sandbox is flagged", launcherTrace(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/creds.sh'\\'' get'`).length === 1);
 
-// ---- gcmLauncher: Git signed in through the launcher the check found (Git's trace) ----
+// ---- gcmLauncher and gcmOwn: Git signed in through the launcher the check found, or through setup's own copy (Git's trace) ----
 
+// The runner hands over the sandbox and the launcher's folder; the trace is read from the sandbox's file here, as a run reads it.
 const ranIn = path.posix.join(sandboxDir, "harness", "gcm launcher");
-expect("a sign-in through the launcher in a folder whose name has a space passes", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`, ranIn).length === 0);
-expect("only a store through it is no sign-in", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' store'`, ranIn).length === 1);
-expect("a sign-in through the default launcher is not one through the found one", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/git-credential-manager'\\'' get'`, ranIn).length === 1);
-expect("no trace is no sign-in", launcherRanProblems(null, ranIn).length === 1);
+const ownCopy = path.posix.join(sandboxDir, "home", ".mordecai-setup", "gcm");
+const ranThrough = (line, launcherDir = ranIn) => {
+  const file = path.join(traceDir, `ran-${Math.random().toString(36).slice(2)}.txt`);
+  fs.writeFileSync(file, `12:00:00.000000 git.c:463 trace: built-in: git push -u origin HEAD\n${line}\n`);
+  return launcherRanProblems({ gitTrace: file }, launcherDir);
+};
+expect("a sign-in through the launcher in a folder whose name has a space passes", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`).length === 0);
+expect("only a store through it is no sign-in", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' store'`).length === 1);
+expect("a sign-in through the default launcher is not one through the found one", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/git-credential-manager'\\'' get'`).length === 1);
+expect("a sign-in through setup's own copy in the setup folder passes", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ownCopy}/git-credential-manager'\\'' get'`, ownCopy).length === 0);
+expect("a sign-in through the found launcher is not one through setup's own copy", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`, ownCopy).length === 1);
+expect("a run with no Git trace file is no sign-in, naming the folder", /"gcm launcher"/.test(launcherRanProblems({ gitTrace: path.join(traceDir, "none.txt") }, ranIn).join()));
 
 // ---- gcm-helper, run by Git (spec #369 seam 3): a plain path, one with a space, one with a '. For each, the stand-in launcher sits
 // there, setup-check.mjs gcm-helper makes the helper value, and Git runs it for a sign-in (get): Git's trace names the launcher, and
@@ -787,7 +834,7 @@ const helperRun = (folder, value = null) => {
   spawnSync("git", ["-c", "credential.helper=", "-c", `credential.helper=${typeof helper === "function" ? helper(launcher) : helper}`, "credential", "fill"], { input: "protocol=https\nhost=example.invalid\n\n", encoding: "utf8", env, timeout: 30000 });
   const log = path.join(state, "fake-gcm.jsonl");
   const answered = fs.existsSync(log) && fs.readFileSync(log, "utf8").split(/\r?\n/).filter(Boolean).some((l) => JSON.parse(l).action === "get");
-  return { helper: typeof helper === "function" ? helper(launcher) : helper, ran: launcherRanProblems(fs.existsSync(trace) ? fs.readFileSync(trace, "utf8") : null, dir).length === 0 && answered };
+  return { helper: typeof helper === "function" ? helper(launcher) : helper, ran: launcherRanProblems({ gitTrace: trace }, dir).length === 0 && answered };
 };
 for (const folder of ["gcm", "gcm launcher", "it's gcm"]) {
   const r = helperRun(folder);
@@ -862,6 +909,11 @@ for (const [sysctl, uname, want, what] of [
   const r = pinRun({ list: null });
   expect("read_pin reads this copy's downloads.txt line for git-credential-manager darwin-arm64, with no announcement", !!real && r.results === "0" && r.version === real[1] && r.hash === real[3] && r.name === real[4] && !/MORDECAI_DOWNLOADS/.test(r.said));
 }
+for (const chip of ["darwin-arm64", "darwin-x64"]) {
+  const real = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/downloads.txt"), "utf8").split("\n").map((l) => l.trim().split(/\s+/)).find((f) => f[0] === "node" && f[2] === chip);
+  const r = pinRun({ program: "node", sysctl: chip === "darwin-arm64" ? "1" : "0", uname: chip === "darwin-arm64" ? "arm64" : "x86_64", list: null });
+  expect(`read_pin reads this copy's downloads.txt line for node ${chip}, file name node-v<version>-${chip}.tar.gz`, !!real && r.results === "0" && r.version === real[1] && r.hash === real[3] && r.name === `node-v${real[1]}-${chip}.tar.gz`);
+}
 {
   const r = pinRun({ sysctl: "1", uname: "x86_64", list: `# a comment\n${gcmLine("darwin-x64")}\n${gcmLine("darwin-arm64", "3.0.2", "b".repeat(64))}\n` });
   expect("read_pin under Rosetta takes the darwin-arm64 line", r.results === "0" && r.hash === "b".repeat(64) && r.name === "gcm-osx-arm64-3.0.2.tar.gz");
@@ -879,7 +931,10 @@ for (const [list, what, more = {}] of [
   [`${gcmLine("darwin-arm64", "3.0.2", HASH, "gcm-osx-x64-3.0.2.tar.gz")}\n`, "another chip's file name"],
   [`${gcmLine("darwin-arm64")} extra\n`, "a sixth field"],
   [`${gcmLine("darwin-arm64")}\n`, "a chip it can't tell", { uname: "i386" }],
-  [`node 22.12.0 darwin-arm64 ${HASH} node-v22.12.0-darwin-arm64.tar.gz\n`, "a program it has no file name for", { program: "node" }],
+  [`ripgrep 14.1.0 darwin-arm64 ${HASH} ripgrep-14.1.0-aarch64-apple-darwin.tar.gz\n`, "a program it has no file name for", { program: "ripgrep" }],
+  [`node 24.1.0 darwin-arm64 ${HASH} node-v24.1.0-darwin-x64.tar.gz\n`, "Node.js with another chip's file name", { program: "node" }],
+  [`node 24.1.0 darwin-arm64 ${HASH} node-v24.0.0-darwin-arm64.tar.gz\n`, "Node.js with another version's file name", { program: "node" }],
+  [`node 24.1.0 darwin-arm64 ${"a".repeat(63)} node-v24.1.0-darwin-arm64.tar.gz\n`, "a Node.js line with a 63-character hash", { program: "node" }],
 ]) {
   const r = pinRun({ list, ...more });
   expect(`read_pin refuses ${what}, and sets no pin`, r.results === "1" && r.version === "" && r.hash === "" && r.name === "");
@@ -1262,37 +1317,101 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("the uninstall-line entry is one every phase may name, and runs the uninstaller's own dialogs", ENTRIES.includes("uninstall-line"));
 }
 
-// The Node.js scenarios: all red today on the symptom the ticket names, each in the one CI step with exit code 1, the choice guarded.
+// The Node.js scenarios: all green since #367, each in the one CI step with exit code 0, the choice guarded.
 {
-  const names = ["node-fallback", "node-fallback-x64", "node-fallback-older-node", "node-chip-unknown", "node-pin-missing-line", "node-pin-short-hash", "node-cancel", "node-open-page", "node-update-icon", "node-stale-own", "node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version", "node-uninstall", "node-stop-uninstall"];
-  expect("the Node.js scenarios are the seventeen the ticket names", Object.keys(NODE_SCENARIOS).join() === names.join());
+  const names = ["node-fallback", "node-fallback-x64", "node-fallback-older-node", "node-chip-unknown", "node-pin-missing-line", "node-pin-short-hash", "node-cancel", "node-open-page", "node-update-icon", "node-stale-own", "node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version", "node-uninstall", "node-both-fallbacks", "node-stop-uninstall"];
+  expect("the Node.js scenarios are the eighteen the tickets name", Object.keys(NODE_SCENARIOS).join() === names.join());
   const group = CI_GROUPS.find((g) => g.step === "The Node.js scenarios (#364)");
-  expect("they are one CI group, each with exit code 1", Object.keys(group?.scenarios ?? {}).join() === names.join() && Object.values(group.scenarios).every((c) => c === 1));
-  expect("each is recorded red with the symptom it gives today", names.every((n) => SCENARIOS[n].expect === "red" && Boolean(SCENARIOS[n].expectSymptom)));
-  expect("the finishing, stop, update and uninstall scenarios are red for the missing download choice, cancel and the page for the choice shown, the unknown chip and the bad pins for the Terminal line", names.every((n) => (/^node-(cancel|open-page)$/.test(n) ? /never shown: Download Node/ : /^node-(chip-unknown|pin-)/.test(n) ? /never showed/ : /no choice 'Download Node/).test(SCENARIOS[n].expectSymptom.replace(/\\/g, ""))));
+  expect("they are one CI group, each with exit code 0", Object.keys(group?.scenarios ?? {}).join() === names.join() && Object.values(group.scenarios).every((c) => c === 0));
+  expect("each is green: no red verdict and no symptom is recorded", names.every((n) => SCENARIOS[n].expect === "green" && SCENARIOS[n].expectSymptom === undefined));
   expect("node-cancel and node-open-page carry a saw for the new choice", ["node-cancel", "node-open-page"].every((n) => SCENARIOS[n].phases[0].saw.includes("Download Node\\.js for Mordecai only")));
   expect("every Node.js scenario phase names only modes, keys and entries this runner knows", names.every((n) => SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
   expect("no Node.js phase names a git mode (the noNode wrapper is the one stand-in git)", names.every((n) => SCENARIOS[n].phases.every((p) => p.git === undefined)));
   expect("a fallback scenario's phases keep the Terminal's words in their saw lists (the announced line, the choice, the download, the ready line)", ["downloads list named by MORDECAI_DOWNLOADS", "Download Node.js for Mordecai only", "Downloading Node.js", "is ready in the setup folder"].every((w) => SCENARIOS["node-fallback"].phases[0].saw.join("\n").replace(/\\s\+/g, " ").replace(/\\(.)/g, "$1").includes(w)));
-  // The new question's rule is first among those about Node.js, as the spec says, and the refused-button list keeps "Open download page".
+  // The new question's rule is first among those about Node.js, as the spec says, and the refused-button list no longer names "Open download page" (the page choice is a list item).
   const question = "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.\n\nMordecai needs Node.js, version 24 or newer.";
   const rule = SETUP_DIALOGS.find((r) => new RegExp(r.match).test(question));
-  expect("the question's rule is before today's rule, with or without the announced line, and answers with the download choice", rule?.choose === "Download Node.js for Mordecai only" && SETUP_DIALOGS.indexOf(rule) < SETUP_DIALOGS.findIndex((r) => r.match === "^Mordecai needs ") && new RegExp(rule.match).test("Mordecai needs Node.js, version 24 or newer.") && NEVER_CLICK.includes("Open download page"));
+  expect("the question's rule is before today's rule, with or without the announced line, and answers with the download choice", rule?.choose === "Download Node.js for Mordecai only" && SETUP_DIALOGS.indexOf(rule) < SETUP_DIALOGS.findIndex((r) => r.match === "^Mordecai needs ") && new RegExp(rule.match).test("Mordecai needs Node.js, version 24 or newer.") && !NEVER_CLICK.includes("Open download page"));
   const list = dialog("choose", question, ["Cancel", "OK"], ["Download Node.js for Mordecai only", "Open the download page"]);
   const good = { leverDir: "/sb/downloads", sandboxDir: "/sb/downloads" };
   expect("the Download choice is answered when MORDECAI_DOWNLOAD_DIR names the sandbox's folder, printed as the real osascript prints it", answerDialog(SETUP_DIALOGS, list, good).problem === null && answerDialog(SETUP_DIALOGS, list, good).stdout === "Download Node.js for Mordecai only\n");
   for (const guard of [{ sandboxDir: "/sb/downloads" }, { leverDir: "/elsewhere", sandboxDir: "/sb/downloads" }]) expect("the Download choice is refused when MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder", /isn't the sandbox's folder/.test(answerDialog(SETUP_DIALOGS, list, guard).problem ?? ""));
   expect("the page choice needs no levers and Cancel ends the run quietly", answerDialog([{ match: "^", choose: "Open the download page", click: "OK" }], list, {}).problem === null && answerDialog([{ match: "^", click: "Cancel" }], list, {}).exit === 1);
-  // Today's dialog, which has no download choice: a rule that names the choice is a problem the red scenarios show as their symptom.
+  // Today's dialog (shown where the chip or the pin can't be read), which has no download choice: a rule that names the choice is a problem; those scenarios answer Cancel with a rule of their own.
   const today = dialog("dialog", "Mordecai needs Node.js, version 24 or newer.\n\nClick Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again.", ["Cancel", "Open download page"]);
   const asked = answerDialog(SETUP_DIALOGS, today, good);
-  expect("today's dialog gives the red symptom the finishing scenarios expect: no choice 'Download Node.js for Mordecai only'", /^no choice 'Download Node\.js for Mordecai only' in: Mordecai needs Node\.js/.test(asked.problem ?? ""));
+  expect("today's dialog has no choice 'Download Node.js for Mordecai only', so the question's rule is a problem on it", /^no choice 'Download Node\.js for Mordecai only' in: Mordecai needs Node\.js/.test(asked.problem ?? ""));
   const shown = stopSymptom({ symptom: null, transcript: "" }, { dialogs: [{ ...asked.record, at: "2026-01-01T00:00:00.000Z" }], problems: [{ kind: "dialog", text: asked.problem, at: "2026-01-01T00:00:00.001Z" }] });
   expect("the run's reason is that problem", shown === asked.problem);
   expect("a scenario's own rule takes today's dialog word for word, flattened as the stand-in flattens it", new RegExp(SCENARIOS["node-chip-unknown"].phases[0].expectStop).test("Mordecai needs Node.js, version 24 or newer. | Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again.") && new RegExp(SCENARIOS["node-chip-unknown"].phases[0].dialogs[0].match).test(today.text));
   expect("each stop scenario holds its exact sentence in the Terminal, the stop dialog and the stop", ["node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version"].every((n) => { const p = SCENARIOS[n].phases[0]; return p.expectStop && p.lastSaw.length === 1 && p.stopDialog.length === 1 && p.setupHas.join() === "node-version" && p.setupLacks.includes("node-unpack") && p.noPrivateText === true && p.noHomePathInNodeStep === true; }));
   expect("a stop's dialog drops the generic tail: its pattern ends at the Terminal line", /The Terminal window shows the details\\\.\$$/.test(SCENARIOS["node-stop-mismatch"].phases[0].stopDialog[0]));
   expect("no Node.js scenario's phase counts as a release: none adds a versions.ts entry (the lander writes one entry for all of #274)", true);
+}
+
+// ---- A network that needs a proxy (#379): the Mac harness's proxy environment ----
+{
+  const dir = fs.mkdtempSync(path.join(scratch, "proxy-"));
+  const port = 54321;
+  const proxy = `http://127.0.0.1:${port}`;
+  // Every phase gets the lever, the no-proxy fixture by default, read as none.
+  const plain = proxyPhase({ dir, phase: { entry: "package" }, index: 0, port });
+  expect("a phase with no proxy option gets MORDECAI_PROXY_SETTINGS, the no-proxy fixture, and no proxy for the stand-in npm", plain.extra?.MORDECAI_PROXY_SETTINGS && parseMacProxy(fs.readFileSync(plain.extra.MORDECAI_PROXY_SETTINGS, "utf8")).kind === "none" && plain.extra.FAKE_NPM_PROXY === "" && !("HTTPS_PROXY" in plain.extra));
+  const manual = proxyPhase({ dir, phase: { entry: "package", proxySettings: "manual" }, index: 1, port });
+  expect("proxySettings manual reads as the stand-in's port on 127.0.0.1, which the stand-in npm waits for", parseMacProxy(fs.readFileSync(manual.extra.MORDECAI_PROXY_SETTINGS, "utf8")).address === proxy && manual.extra.FAKE_NPM_PROXY === proxy && manual.proxy === proxy);
+  const script = proxyPhase({ dir, phase: { entry: "package", proxySettings: "script" }, index: 2, port });
+  expect("proxySettings script reads as a proxy script", parseMacProxy(fs.readFileSync(script.extra.MORDECAI_PROXY_SETTINGS, "utf8")).kind === "script");
+  expect("every harness fixture names 127.0.0.1 only", Object.keys(HARNESS_MAC_PROXY_SETTINGS).every((kind) => !proxyPhase({ dir, phase: { proxySettings: kind }, port }).problem));
+  const run = proxyPhase({ dir, phase: { entry: "package", proxySettings: "manual", runProxy: "fixture" }, index: 3, port });
+  expect("runProxy fixture sets the run's proxy in both letter cases, to the fixture's", ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => run.extra[n] === proxy));
+  // A phase proxy is a named option: a proxy variable, NODE_USE_ENV_PROXY or the lever in env is refused, in any letter case.
+  for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "MORDECAI_PROXY_SETTINGS"]) {
+    expect(`a phase that sets ${name} in env is refused`, /a phase proxy is a named option/.test(proxyPhaseProblem({ env: { [name]: "http://127.0.0.1:1" } }) ?? ""));
+  }
+  expect("an unknown fixture is refused", /Unknown proxySettings 'pac'/.test(proxyPhaseProblem({ proxySettings: "pac" }) ?? ""));
+  expect("runProxy without the manual fixture is refused", /needs proxySettings manual/.test(proxyPhaseProblem({ runProxy: "fixture" }) ?? ""));
+  // A fixture or a phase proxy off 127.0.0.1 is refused.
+  for (const [what, text] of [
+    ["a made-up proxy host", HARNESS_MAC_PROXY_SETTINGS.manual.replaceAll("127.0.0.1", "proxy.fabrikam.example")],
+    ["a script on a made-up host", HARNESS_MAC_PROXY_SETTINGS.script.replace("127.0.0.1", "wpad.fabrikam.example")],
+    ["localhost", HARNESS_MAC_PROXY_SETTINGS.manual.replace("127.0.0.1", "localhost")],
+  ]) expect(`a fixture naming ${what} is refused`, /names 127\.0\.0\.1 only/.test(proxyPhase({ dir, phase: { proxySettings: "manual" }, port, settings: { ...HARNESS_MAC_PROXY_SETTINGS, manual: text } }).problem ?? ""));
+  for (const [name, value] of [["HTTPS_PROXY", "http://proxy.fabrikam.example:8080"], ["https_proxy", "http://user:secret@10.0.0.5:3128"], ["ALL_PROXY", "socks5://[fd00::8]:1080"], ["http_proxy", "localhost:3128"]]) {
+    expect(`a phase proxy ${name}=${value} is refused`, envProxyProblems({ PATH: "/usr/bin", [name]: value }).length === 1);
+  }
+  expect("a phase proxy on 127.0.0.1 is allowed", envProxyProblems({ HTTPS_PROXY: proxy, https_proxy: proxy, NO_PROXY: "localhost,127.0.0.1,::1" }).length === 0);
+  // The runner's own proxy variables never reach a phase, in any letter case; the harness's lever comes only from the phase's extra.
+  const runner = { PATH: process.env.PATH ?? "", HOME: "/Users/runner" };
+  for (const name of [...PROXY_ENV_NAMES, ...PROXY_ENV_NAMES.map((n) => n.toLowerCase())]) runner[name] = "http://proxy.fabrikam.example:8080";
+  const built = buildEnvironment({ sandbox: { home: "/sb/home", tmp: "/sb/tmp", npmCache: "/sb/npm", msLog: "/sb/ms.log", harness: "/sb/h", npmLog: "/sb/npm.log" }, extra: plain.extra, pathFirst: [], toolContract: "/sb/c.json", base: runner });
+  expect("the runner's proxy variables, NODE_USE_ENV_PROXY and lever are dropped in every letter case", Object.keys(built).filter((k) => PROXY_ENV_NAMES.includes(k.toUpperCase()) && k !== "MORDECAI_PROXY_SETTINGS").length === 0);
+  expect("the lever every phase gets is the harness's fixture, never the runner's", built.MORDECAI_PROXY_SETTINGS === plain.extra.MORDECAI_PROXY_SETTINGS);
+  // How each logged call went, and the phase keys that read it.
+  const spelled = (value, noProxy) => ({ https: value, http: value, noProxy });
+  const via = (at, argv, p, { noProxy = "localhost,127.0.0.1,::1,.local", useEnvProxy = "1", lower = true } = {}) => ({
+    at: `2026-01-01T00:00:0${at}.000Z`, argv, proxy: { https: p, http: p, noProxy: p ? noProxy : "", useEnvProxy: p ? useEnvProxy : "", exact: { upper: spelled(p, p ? noProxy : ""), lower: lower ? spelled(p, p ? noProxy : "") : spelled("", "") } },
+  });
+  const ci = ["ci", "--prefix", "/sb/setup"];
+  expect("a call with no proxy variable is direct", callRoute(via(1, ci, ""), proxy) === "direct");
+  expect("a call through the proxy in every spelling, loopback left out and NODE_USE_ENV_PROXY=1, goes through the proxy", callRoute(via(1, ci, proxy), proxy) === "proxy");
+  expect("a call without the lower-case spellings is neither", callRoute(via(1, ci, proxy, { lower: false }), proxy) === "other");
+  expect("a call without loopback left out is neither", callRoute(via(1, ci, proxy, { noProxy: ".local" }), proxy) === "other");
+  expect("a call without NODE_USE_ENV_PROXY is neither", callRoute(via(1, ci, proxy, { useEnvProxy: "" }), proxy) === "other");
+  const recovered = [via(1, ci, ""), via(2, ci, proxy), via(4, ["install", "--no-fund"], proxy)];
+  const msThrough = [via(3, ["auth", "login"], proxy), via(5, ["app", "deploy"], proxy)];
+  const phase = { npmProxied: ["direct", "proxy", "proxy"], proxyStays: true };
+  expect("a retry through the proxy as the phase names it passes", npmProxyProblems({ npmCalls: recovered, msCalls: msThrough, phase, proxy }).length === 0);
+  expect("npm installs that went another way are red, naming both", /\[direct,direct,proxy\], not \[direct,proxy,proxy\]/.test(npmProxyProblems({ npmCalls: [recovered[0], via(2, ci, ""), recovered[2]], msCalls: [], phase: { npmProxied: phase.npmProxied }, proxy }).join()));
+  expect("a call after the retry off the proxy is red, naming it", /ms app deploy/.test(npmProxyProblems({ npmCalls: recovered, msCalls: [msThrough[0], via(5, ["app", "deploy"], "")], phase: { proxyStays: true }, proxy }).join()));
+  expect("no call through the proxy at all is red where it must stay", npmProxyProblems({ npmCalls: [recovered[0]], msCalls: [], phase: { proxyStays: true }, proxy }).length === 1);
+  // noCanary: a file named CANARY anywhere in the sandbox is red.
+  const sandboxDir = fs.mkdtempSync(path.join(scratch, "canary-"));
+  fs.mkdirSync(path.join(sandboxDir, "home", "Documents"), { recursive: true });
+  expect("no CANARY file passes", canaryProblems(sandboxDir).length === 0);
+  fs.writeFileSync(path.join(sandboxDir, "home", "Documents", "CANARY"), "");
+  expect("a CANARY file anywhere in the sandbox is red", canaryProblems(sandboxDir).length === 1);
+  // The proxy scenarios: the unknown-key guard knows their keys, and no phase sets a proxy in env.
+  expect("every scenario's phases pass the proxy guard", Object.values(SCENARIOS).every((def) => def.phases.every((p) => proxyPhaseProblem(p) === null)));
 }
 
 // Setup's own Git Credential Manager (#375): the harness's guards for its scenarios.

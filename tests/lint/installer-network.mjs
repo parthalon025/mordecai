@@ -38,9 +38,11 @@
 //   Thirty-first rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
 //     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
 //     retryVariableProblems; the getter's hand-on is its cmd label, and the Node.js download's retry comes later); each Windows helper
-//     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag. The getter (#380,
-//     getterProxyProblems): no cmd file %-expands HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or NO_PROXY; every curl.exe call with -x is in a
-//     retry label and goes through the reader's address; its lists of curl's connection codes are the Module's CURL_NETWORK_CODES;
+//     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag. The Mac (#379) reads
+//     the answer with IFS='=' read -r, checks each name with a case on RETRY_NAMES_MAC and exports it (macAppliedNamesProblems), and no
+//     Mac installer file runs eval, source or "." (macEvalProblems); scutil runs only as /usr/sbin/scutil --proxy (GLOBAL_CHANGES).
+//     The getter (#380, getterProxyProblems): no cmd file %-expands HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or NO_PROXY; every curl.exe
+//     call with -x is in a retry label and goes through the reader's address; its lists of curl's connection codes are the Module's CURL_NETWORK_CODES;
 //     the retry is reached from 35 or 60, or from a connection code with a found proxy; the hand-on comes only after a retry through
 //     the proxy worked, sets exactly HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY and keeps the run's own NO_PROXY; its
 //     words are the Module's GETTER_PROXY_WORDS; and "set <name> | findstr" never has a space before the pipe (cmd keeps it, and the
@@ -66,12 +68,15 @@ import {
   INSTALLER_RETRY_LINE,
   LEAVE_OUT_LINE,
   npmStop,
+  parseMacProxy,
   parseWindowsProxy,
   PROXY_ADD_ON,
+  proxyLine,
   proxySentence,
   readProxy,
   RETRY_LINE,
   RETRY_NAMES,
+  RETRY_NAMES_MAC,
   ROUTE_WORDS,
   scriptSentence,
   stopChoice,
@@ -91,7 +96,7 @@ import {
 } from "../../scripts/install/setup-check.mjs";
 import { PROXY_CERTIFICATE_NAME } from "../installer/fake-git.mjs";
 import { NODE_HINT, NPM_SAMPLES, npmDebugLogName, npmDebugLogText, npmErrorText } from "../installer/npm-samples.mjs";
-import { WINDOWS_PROXY_SAMPLES } from "../installer/proxy-samples.mjs";
+import { MAC_PROXY_SAMPLES, WINDOWS_PROXY_SAMPLES } from "../installer/proxy-samples.mjs";
 
 // Whether a line is only a comment, by the file's own comment syntax (as installer.mjs reads it).
 const isComment = (rel, line) => (/\.cmd$/i.test(rel) ? /^\s*(rem\b|::)/i : /\.(mjs|js)$/i.test(rel) ? /^\s*(\/\/|\/?\*)/ : /^\s*#/).test(line);
@@ -308,6 +313,42 @@ export function appliedNamesProblems(rel, text, names, shape = APPLIED_NAMES[rel
 
 // An npm install or npm ci an installer runs itself.
 const RUNS_NPM_INSTALL = /(^|[\s&;(|])npm(\.cmd)?\s+(install|i|ci)\b|\bnpm\(\s*\[\s*["'](install|i|ci)["']|\brun\(\s*["']npm["']\s*,\s*\[\s*["'](install|i|ci)["']/;
+
+/**
+ * The Mac's way to apply a retry (#379): each NAME=value line read with `IFS='=' read -r name value`, the name checked by a case on the
+ * fixed list (RETRY_NAMES_MAC, the lower-case spellings too), then `export "$name=$value"` on that one case line. Never eval or source.
+ */
+export const MAC_APPLY = { read: /\bIFS='='\s+read\s+-r\s+name\s+value\b/, line: /^\s*([A-Za-z_]+(?:\s*\|\s*[A-Za-z_]+)*)\)\s*export\s+"\$name=\$value"\s*;;\s*$/ };
+/**
+ * The lines of a Mac installer file that apply a variable the setup Module printed other than through MAC_APPLY: an export of a name
+ * held in a variable (`export "$line"`, `export "$name=..."`) that isn't the one case line on the fixed list, a case list that isn't
+ * `names`, and, where the file asks retry-env, no `IFS='=' read -r name value`.
+ */
+export function macAppliedNamesProblems(rel, text, names) {
+  const problems = [];
+  let applies = 0;
+  for (const { line, n } of codeLinesOf(rel, text)) {
+    if (!/\bexport\s+"?\$/.test(line)) continue;
+    const m = MAC_APPLY.line.exec(line);
+    if (!m) {
+      problems.push(`${rel}:${n}: exports a name held in a variable outside the one case line on the fixed list (the thirty-first rule: read, case, export).`);
+      continue;
+    }
+    applies++;
+    const listed = m[1].split("|").map((name) => name.trim());
+    if (JSON.stringify(listed) !== JSON.stringify([...names])) problems.push(`${rel}:${n}: its case list of the names a retry may set is ${JSON.stringify(listed)}, not the setup Module's RETRY_NAMES_MAC ${JSON.stringify([...names])} (the thirty-first rule).`);
+  }
+  if (/\bretry-env\b/.test(text) && !(applies && MAC_APPLY.read.test(text))) problems.push(`${rel}: asks retry-env but doesn't read its answer with IFS='=' read -r name value and apply it on one case line (the thirty-first rule).`);
+  return problems;
+}
+
+/** The lines of a Mac installer file (*.sh, *.command) that run eval or source (or "."): no installer runs text it read as shell code. */
+export function macEvalProblems(rel, text) {
+  if (!/\.(sh|command)$/.test(rel)) return [];
+  return codeLinesOf(rel, text)
+    .filter(({ line }) => /(^|[;&|({`]|\$\(|\bthen|\bdo|\belse)\s*(eval|source|\.)\s/.test(line))
+    .map(({ n }) => `${rel}:${n}: runs eval, source or "." in a Mac installer. Nothing setup reads (the setup Module's answers, a settings file) runs as shell code (the thirty-first rule).`);
+}
 
 /** The lines of an installer that run npm install or npm ci outside its npm helper. */
 export function npmHelperProblems(rel, text, helper) {
@@ -818,10 +859,10 @@ export function downloadConstantProblems(texts) {
 // ---- Twenty-seventh rule: the Mac's fetch (#366, spec #361 decision 9) ----
 
 /**
- * Whether the presence rules are on: the Mac installer must have fetch_pinned, the three constants and the downloads list read. They
- * stay off until the Node.js step (#367) is in; every other rule here passes while the routine is missing and holds once it is there.
+ * Whether the presence rules are on: the Mac installer must have fetch_pinned, the Node.js floor and the three download constants, and
+ * read the downloads list. On since the Node.js step (#367) is in.
  */
-export const MAC_FETCH_PRESENCE = false;
+export const MAC_FETCH_PRESENCE = true;
 /** The routine #375 builds, and the constants the Mac installer names once each (the floor is #367's; the others #375's), as the Windows shells name theirs. */
 export const MAC_FETCH_ROUTINE = "fetch_pinned";
 export const MAC_CONSTANTS = ["NODE_FLOOR", "DOWNLOAD_CONNECT_WAIT", "DOWNLOAD_LOW_SPEED", "DOWNLOAD_LOW_SPEED_TIME"];
@@ -1017,7 +1058,7 @@ export function macFetchProblems(rel, text, presence = false) {
 
 /** The names setup's own Git Credential Manager keeps in the setup folder: the mark, the program's folder, the unpack folder, the file. */
 export const GCM_SETUP_NAMES = ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"];
-/** The constants the Git Credential Manager download needs today (the Node.js floor is #367's, behind MAC_FETCH_PRESENCE). */
+/** The constants the Git Credential Manager download needs (the Node.js floor is #367's, with the presence rules). */
 export const MAC_DOWNLOAD_CONSTANTS = ["DOWNLOAD_CONNECT_WAIT", "DOWNLOAD_LOW_SPEED", "DOWNLOAD_LOW_SPEED_TIME"];
 // A line that writes the mark inside the routine: a redirect into the mark the routine was handed ($mark, or $TOOLS/$mark).
 const MARK_WRITE = />\s*"?(?:\$\{?TOOLS\}?\/)?\$\{?mark\}?"?(?:\s|$|;|\|)/;
@@ -1140,6 +1181,31 @@ export function macGcmFloorProblems(rel, text) {
   return problems;
 }
 
+// ---- The Mac's own Node.js (#367, spec #361): the second caller of fetch_pinned ----
+
+/** The names setup's own Node.js keeps in the setup folder (the same as the Windows shells'): the mark, the program's folder, the unpack folder, the file. */
+export const NODE_SETUP_NAMES = ["node-version", "node", "node-unpack", "node-download.tar.gz"];
+
+/**
+ * The Mac installer's own Node.js download (`rel`, `text`): it calls fetch_pinned for node with the four setup-folder names
+ * (NODE_SETUP_NAMES), the exact ones the uninstaller removes. The routine, the list and the constants are the presence rules' and the Git
+ * Credential Manager rule's; this rule reads the Node.js call.
+ */
+export function macNodeFetchProblems(rel, text) {
+  const problems = [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the twenty-seventh rule, spec #361).`);
+  const calls = bashLines(rel, text).filter(({ line }) => FETCH_CALL.test(line) && !SAYS_ONLY.test(line) && words(line.slice(FETCH_CALL.exec(line).index + FETCH_CALL.exec(line)[0].length)).map(plain)[0] === "node");
+  if (!calls.length) say(0, "never calls fetch_pinned for node");
+  for (const { line, n } of calls) {
+    // The routine's arguments: program, unpack folder, version switch, words, mark, folder, download file.
+    const args = words(line.slice(FETCH_CALL.exec(line).index + FETCH_CALL.exec(line)[0].length)).map(plain);
+    const given = { "node-version": args[4], node: args[5], "node-unpack": args[1], "node-download.tar.gz": args[6] };
+    const wrong = NODE_SETUP_NAMES.filter((name) => given[name] !== name);
+    if (wrong.length) say(n, `the Node.js fetch doesn't name ${wrong.join(", ")} where the routine takes it; it uses the setup folder's names ${NODE_SETUP_NAMES.join(", ")}`);
+  }
+  return problems;
+}
+
 /**
  * The Mac installer's constants (`want`: name -> the Windows shells' value, or null when not known): each named once at most (exactly
  * once with `presence`), a whole number, the Windows value. `names`: the constants to check (all of MAC_CONSTANTS by default).
@@ -1162,6 +1228,11 @@ export function macConstantProblems(rel, text, want, presence = false, names = M
 }
 
 // ---- The setup Module's proxy pieces (#377, #378), proven every run ----
+
+/** The sample this computer's reader reads from the lever (the Windows one on Windows, the Mac one on a Mac), for the spawned commands. */
+const hostProxySample = (windows, mac) => (process.platform === "darwin" ? MAC_PROXY_SAMPLES[mac] : WINDOWS_PROXY_SAMPLES[windows]);
+/** What this computer's reader answers for a host sample: its want on Windows and a Mac, none on any other system. */
+const hostReading = (sample) => (["win32", "darwin"].includes(process.platform) ? sample.want : { kind: "none", address: "", leaveOut: [] });
 
 /** The reader's answer with no proxy, for fixtures that must never read this computer's settings. */
 const NO_PROXY_READING = Object.freeze({ kind: "none", address: "", leaveOut: [] });
@@ -1200,13 +1271,35 @@ function proxyFailures(app, same) {
     ]);
     same("the reader never throws: reg.exe fails", readProxy({ env: { SystemRoot: "C:\\Windows" }, exec: () => { throw new Error("no reg.exe"); }, platform: "win32" }), NONE);
     same("the reader never throws: the lever names no file", readProxy({ env: { MORDECAI_PROXY_SETTINGS: path.join(dir, "none.txt") }, exec: recording, platform: "win32" }), NONE);
+    // The Mac reader (#379): every sample gives its kind, address and list; with the lever it reads the file, without it it starts
+    // /usr/sbin/scutil --proxy and nothing else.
+    for (const [name, sample] of Object.entries(MAC_PROXY_SAMPLES)) same(`the Mac proxy reader on ${name}`, parseMacProxy(sample.text), sample.want);
+    const macLever = path.join(dir, "mac.txt");
+    fs.writeFileSync(macLever, MAC_PROXY_SAMPLES.exceptions.text);
+    started.length = 0;
+    const scutil = (file, args) => {
+      started.push([file, ...args]);
+      return MAC_PROXY_SAMPLES["https-on"].text;
+    };
+    same("the Mac reader with the lever", readProxy({ env: { MORDECAI_PROXY_SETTINGS: macLever }, exec: scutil, platform: "darwin" }), MAC_PROXY_SAMPLES.exceptions.want);
+    same("the Mac reader with the lever starts no program", started, []);
+    same("the Mac reader without the lever", readProxy({ env: {}, exec: scutil, platform: "darwin" }), MAC_PROXY_SAMPLES["https-on"].want);
+    same("the Mac reader without the lever starts /usr/sbin/scutil --proxy", started, [["/usr/sbin/scutil", "--proxy"]]);
+    same("the Mac reader never throws: scutil fails", readProxy({ env: {}, exec: () => { throw new Error("no scutil"); }, platform: "darwin" }), NONE);
+    same("the Mac reader never throws: the lever names no file", readProxy({ env: { MORDECAI_PROXY_SETTINGS: path.join(dir, "none.txt") }, exec: scutil, platform: "darwin" }), NONE);
+    same("another system reads none", readProxy({ env: { MORDECAI_PROXY_SETTINGS: macLever }, exec: scutil, platform: "linux" }), NONE);
     // The print command: refuses without the lever (nothing printed, a non-zero exit); with it, the answer on one line.
     const print = (env) => spawnSync(process.execPath, [module, "proxy-settings"], { encoding: "utf8", env: { ...process.env, MORDECAI_PROXY_SETTINGS: "", ...env } });
     const refused = print({});
     same("proxy-settings without the lever prints nothing and fails", [refused.status !== 0, refused.stdout, refused.stderr], [true, "", ""]);
+    // The commands run on this computer, so the lever holds what this system's reader reads (#379): reg.exe's text on Windows,
+    // scutil's on a Mac; any other system (the gate's Linux job) reads none.
+    const hostSample = hostProxySample("leave-out", "exceptions");
+    fs.writeFileSync(lever, hostSample.text);
     const printed = print({ MORDECAI_PROXY_SETTINGS: lever });
-    same("proxy-settings with the lever", [printed.status, printed.stdout], [0, "proxy http://proxy.fabrikam.example:8080 .corp.fabrikam.example,intranet,192.168.40.7\n"]);
-    fs.writeFileSync(lever, WINDOWS_PROXY_SAMPLES["inject-command"].text);
+    same("proxy-settings with the lever", [printed.status, printed.stdout], [0, `${proxyLine(hostReading(hostSample))}\n`]);
+    if (process.platform === "win32") same("proxy-settings with the lever, on Windows", printed.stdout, "proxy http://proxy.fabrikam.example:8080 .corp.fabrikam.example,intranet,192.168.40.7\n");
+    fs.writeFileSync(lever, hostProxySample("inject-command", "inject-command").text);
     const injected = print({ MORDECAI_PROXY_SETTINGS: lever });
     same("proxy-settings on an injection sample", [injected.status, injected.stdout, injected.stderr], [0, "none\n", ""]);
   } finally {
@@ -1271,7 +1364,7 @@ function proxyFailures(app, same) {
   ];
   const CAUSES = ["certificate", "network", "proxy-refused"];
   for (const [what, program, cause, env, read, more, want] of rows) {
-    const got = retryEnv(program, env, { cause, reading: read, ...more });
+    const got = retryEnv(program, env, { cause, reading: read, platform: "win32", ...more });
     same(`retry-env: ${what}`, got, want);
     if (/secret|user:/.test(JSON.stringify(got))) failures.push(`self-test: retry-env (${what}) shows a user name or password: ${JSON.stringify(got)}`);
     if (!got) continue;
@@ -1279,11 +1372,36 @@ function proxyFailures(app, same) {
     const after = { ...env, ...got.vars };
     for (const again of ["npm", "tool", "git", "curl"]) {
       for (const c of CAUSES) {
-        const more2 = retryEnv(again, after, { cause: c, reading: read });
+        const more2 = retryEnv(again, after, { cause: c, reading: read, platform: "win32" });
         if (more2) failures.push(`self-test: after retry-env (${what}), ${again} ${c} still answers ${JSON.stringify(more2)}`);
       }
     }
   }
+  // On a Mac (#379) a retry sets the lower-case spellings too (npm, curl and Git read either; a Mac keeps them apart), in
+  // RETRY_NAMES_MAC's order; NODE_USE_ENV_PROXY and NODE_OPTIONS have one spelling. The invariant holds there too.
+  const macProxyVars = { HTTPS_PROXY: PROXY, https_proxy: PROXY, HTTP_PROXY: PROXY, http_proxy: PROXY, NO_PROXY: LOOPBACK, no_proxy: LOOPBACK, NODE_USE_ENV_PROXY: "1" };
+  const macRows = [
+    ["npm, network, the Mac's proxy", "npm", "network", {}, R, { vars: { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON] }],
+    ["npm, network, a stale lower-case https_proxy", "npm", "network", { https_proxy: "http://old-proxy.fabrikam.example:3128" }, R, { vars: { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON] }],
+    ["npm, network, the run's lower-case no_proxy kept", "npm", "network", { no_proxy: "intranet.fabrikam.example" }, R, { vars: { ...macProxyVars, NO_PROXY: `${LOOPBACK},intranet.fabrikam.example`, no_proxy: `${LOOPBACK},intranet.fabrikam.example`, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON] }],
+    ["npm, network, already through the Mac's proxy in both spellings", "npm", "network", { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, R, null],
+    ["npm, network, a proxy script", "npm", "network", {}, SCRIPT, null],
+    ["npm, certificate, no proxy setting", "npm", "certificate", {}, NO_PROXY_READING, { vars: { NODE_OPTIONS: TRUST_OPTION }, says: [RETRY_LINE] }],
+  ];
+  for (const [what, program, cause, env, read, want] of macRows) {
+    const got = retryEnv(program, env, { cause, reading: read, platform: "darwin" });
+    same(`retry-env on a Mac: ${what}`, got, want);
+    if (got) same(`retry-env on a Mac: ${what}, in RETRY_NAMES_MAC's order`, Object.keys(got.vars), RETRY_NAMES_MAC.filter((name) => name in got.vars));
+    if (!got) continue;
+    const after = { ...env, ...got.vars };
+    for (const again of ["npm", "tool", "git", "curl"]) {
+      for (const c of CAUSES) {
+        const more2 = retryEnv(again, after, { cause: c, reading: read, platform: "darwin" });
+        if (more2) failures.push(`self-test: after retry-env on a Mac (${what}), ${again} ${c} still answers ${JSON.stringify(more2)}`);
+      }
+    }
+  }
+  same("the names a Mac shell applies", [...RETRY_NAMES_MAC], ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
   // The words, exactly, in plain ASCII.
   const WORDS = {
     INSTALLER_RETRY_LINE: [INSTALLER_RETRY_LINE, "Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run."],
@@ -1339,10 +1457,15 @@ function proxyFailures(app, same) {
   const leverDir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-retry-"));
   try {
     const lever = path.join(leverDir, "manual.txt");
-    fs.writeFileSync(lever, WINDOWS_PROXY_SAMPLES.manual.text);
+    const sample = hostProxySample("manual", "https-on");
+    fs.writeFileSync(lever, sample.text);
     const run = spawnSync(process.execPath, [module, "retry-env", "npm", "network"], { encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever } });
-    same("setup-check.mjs retry-env npm network", [run.status, run.stdout], [0,
-      `HTTPS_PROXY=http://proxy.fabrikam.example:8080\nHTTP_PROXY=http://proxy.fabrikam.example:8080\nNO_PROXY=${LOOPBACK}\nNODE_USE_ENV_PROXY=1\nNODE_OPTIONS=${TRUST_OPTION}\n${INSTALLER_RETRY_LINE}\n${TRUST_ADD_ON}\n`]);
+    const want = retryEnv("npm", {}, { cause: "network", reading: hostReading(sample) });
+    same("setup-check.mjs retry-env npm network", [run.status, run.stdout], want ? [0, [...Object.entries(want.vars).map(([n, v]) => `${n}=${v}`), ...want.says, ""].join("\n")] : [1, ""]);
+    if (process.platform === "win32") {
+      same("setup-check.mjs retry-env npm network, on Windows", run.stdout,
+        `HTTPS_PROXY=http://proxy.fabrikam.example:8080\nHTTP_PROXY=http://proxy.fabrikam.example:8080\nNO_PROXY=${LOOPBACK}\nNODE_USE_ENV_PROXY=1\nNODE_OPTIONS=${TRUST_OPTION}\n${INSTALLER_RETRY_LINE}\n${TRUST_ADD_ON}\n`);
+    }
   } finally {
     fs.rmSync(leverDir, { recursive: true, force: true });
   }
@@ -1620,6 +1743,8 @@ export function networkFailures(app, files, harness) {
     ["x.sh", 'curl -x "$proxy" --proxy-ntlm -o m.zip "$url"'],
     ["x.sh", 'networksetup -setsecurewebproxy Wi-Fi "$host" 3128'],
     ["x.sh", 'proxy=$(scutil --proxy)'],
+    ["x.sh", "/usr/sbin/scutil --set HostName mac.fabrikam.example"],
+    ["x.mjs", 'spawnSync("/usr/sbin/scutil", ["--proxy"]);'],
     ["x.sh", "echo 'export NODE_OPTIONS=x' >> ~/.zshrc"],
     ["x.sh", 'printf "%s\\n" "$line" >> "$HOME/.bash_profile"'],
     ["x.ps1", "Add-Content -Path $PROFILE -Value $line"],
@@ -1695,6 +1820,24 @@ export function networkFailures(app, files, harness) {
   expect("a list that isn't the Module's", appliedNamesProblems(PS, psApply("$RetryNames = @('HTTPS_PROXY', 'PATH')", psChecked), RETRY_NAMES), 1);
   expect("the Node.js route, unchecked", appliedNamesProblems("scripts/install/install-windows.mjs", "Object.assign(env, retry.vars);\n", RETRY_NAMES), 1);
   expect("the Node.js route, checked", appliedNamesProblems("scripts/install/install-windows.mjs", "for (const name of RETRY_NAMES) if (name in retry.vars) env[name] = retry.vars[name];\n", RETRY_NAMES), 0);
+  // The Mac (#379): read, a case on the fixed list, export; never eval or source.
+  const macList = RETRY_NAMES_MAC.join(" | ");
+  const macApply = (body) => `apply_retry() {\n  local name value\n  while IFS='=' read -r name value; do\n    case "$name" in\n${body}\n    esac\n  done <<< "$1"\n}\nx="$(node "$SETUP_CHECK" retry-env npm network)"\n`;
+  const macCase = `      ${macList}) export "$name=$value" ;;\n      *) printf '%s\\n' "$name" ;;`;
+  const MAC = "scripts/install/install-mac.sh";
+  expect("the Mac, read, case on the fixed list, export", macAppliedNamesProblems(MAC, macApply(macCase), RETRY_NAMES_MAC), 0);
+  expect("the Mac, any name exported (#339's pattern case)", macAppliedNamesProblems(MAC, macApply(`      "$line" | '' | [0-9]* | *[!A-Za-z0-9_]*) printf x ;;\n      *) export "$line" ;;`), RETRY_NAMES_MAC), 2);
+  expect("the Mac, a case list that isn't the Module's", macAppliedNamesProblems(MAC, macApply(`      HTTPS_PROXY | PATH) export "$name=$value" ;;`), RETRY_NAMES_MAC), 1);
+  expect("the Mac, the upper-case names only", macAppliedNamesProblems(MAC, macApply(`      ${RETRY_NAMES.join(" | ")}) export "$name=$value" ;;`), RETRY_NAMES_MAC), 1);
+  expect("the Mac, an export on its own line after the case", macAppliedNamesProblems(MAC, macApply(`      ${macList})\n        export "$name=$value" ;;`), RETRY_NAMES_MAC), 2);
+  expect("the Mac, retry-env read another way", macAppliedNamesProblems(MAC, macApply(macCase).replace("IFS='=' read -r name value", "IFS= read -r line"), RETRY_NAMES_MAC), 1);
+  for (const line of ['eval "$(node "$SETUP_CHECK" retry-env npm network)"', 'source <(node "$SETUP_CHECK" retry-env npm)', '. "$TOOLS/retry.env"', 'retry="$(x)"; eval "$retry"', 'if true; then source "$f"; fi', 'x=$(. "$f")']) {
+    expect(`no eval or source on the Mac: ${line}`, macEvalProblems("scripts/install/install-mac.sh", `${line}\n`), 1);
+  }
+  for (const line of ['printf "%s\\n" "a. b"', "# eval is never used", 'step "Getting Microsoft\'s setup tool. This can take a minute."', 'cd "$APP_DIR" || exit 1', 'echo "The source of the trouble"']) {
+    expect(`eval or source not run on the Mac: ${line}`, macEvalProblems("scripts/install/install-mac.sh", `${line}\n`), 0);
+  }
+  expect("eval read only in Mac files", macEvalProblems("x.ps1", "eval x\n"), 0);
   expect("npm install through Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}Invoke-Npm 'app' install --no-fund --no-audit\n`, "Invoke-Npm"), 0);
   expect("a bare npm install outside Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}& npm install --no-fund --no-audit\n`, "Invoke-Npm"), 1);
   expect("a bare npm ci outside Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}& npm ci --prefix $Tools --no-fund\n`, "Invoke-Npm"), 1);
@@ -2079,6 +2222,17 @@ export function networkFailures(app, files, harness) {
     gcmCase("no mark at all", gcmInstaller(gcmRoutine(null)), 1);
     gcmCase("a mark written as $mark alone", gcmInstaller(gcmRoutine('  echo "$PIN_VERSION" > "$mark"')), 0);
     gcmCase("a Git Credential Manager version of its own", gcmInstaller(gcmRoutine(), `${gcmCall}\nGCM_VERSION="3.0.2" # git-credential-manager`), 1);
+    // The Node.js download (#367): the call names the four setup-folder names the uninstaller removes.
+    const nodeCall = 'fetch_pinned node node-unpack --version "Node.js" node-version node node-download.tar.gz nodejs.org 0';
+    const nodeCase = (what, text, count) => expect(`Mac Node.js fetch: ${what}`, macNodeFetchProblems(MAC, text), count);
+    nodeCase("the call as the rules read it", gcmInstaller(gcmRoutine(), nodeCall), 0);
+    nodeCase("the call inside a command substitution", gcmInstaller(gcmRoutine(), `kind="$(${nodeCall})"`), 0);
+    nodeCase("no call for node", gcmInstaller(gcmRoutine(), gcmCall), 1);
+    nodeCase("a call that names another mark", gcmInstaller(gcmRoutine(), nodeCall.replace("node-version", "node-pin")), 1);
+    nodeCase("a call that names another folder", gcmInstaller(gcmRoutine(), nodeCall.replace(" node node-download", " nodejs node-download")), 1);
+    nodeCase("a call that names another unpack folder", gcmInstaller(gcmRoutine(), nodeCall.replace("node-unpack", "node-tmp")), 1);
+    nodeCase("a call that names another download file", gcmInstaller(gcmRoutine(), nodeCall.replace("node-download.tar.gz", "node.tar.gz")), 1);
+    nodeCase("the Git Credential Manager call is not a Node.js call", gcmInstaller(gcmRoutine(), `${gcmCall}\n${nodeCall}`), 0);
     gcmCase("a gcm version in a line", gcmInstaller(gcmRoutine(), `${gcmCall}\n[ "$v" = "3.0.2" ] || rm -rf gcm`), 1);
     gcmCase("Git's own version is not one", gcmInstaller(gcmRoutine(), `${gcmCall}\necho "Git 2.28.0 is the oldest"`), 0);
     gcmCase("a 64-hex literal is the fetch rule's, not this one's", gcmInstaller(gcmRoutine(), `${gcmCall}\nWANT="${"ab12".repeat(16)}"`), 0);
@@ -2184,9 +2338,12 @@ export function networkFailures(app, files, harness) {
   failures.push(...macGcmFloorProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   failures.push(...macGcmSourceProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   failures.push(...macGcmFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, true, MAC_DOWNLOAD_CONSTANTS));
+  // The Node.js download (#367) is on: its call names the setup folder's four names.
+  failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   // Every installer file: a file outside RETRY_HELPERS has no helper, so any retry variable it sets is red.
-  for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES));
+  for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES), ...macEvalProblems(rel, read(rel)));
   for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);
+  failures.push(...macAppliedNamesProblems(MAC_INSTALLER, read(MAC_INSTALLER), RETRY_NAMES_MAC));
   for (const rel of files) failures.push(...cmdProxyProblems(rel, read(rel)));
   if (files.includes(GETTER_PROXY.rel)) failures.push(...getterProxyProblems(GETTER_PROXY.rel, read(GETTER_PROXY.rel)));
   else failures.push(`${GETTER_PROXY.rel}: the thirty-first rule reads the getter, and it is not among the installer files.`);
