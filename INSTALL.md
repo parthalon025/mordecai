@@ -50,7 +50,10 @@ sign-in logs show under that application.
 
 **Windows:** download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd)
 and double-click it. If your browser asks whether to keep the file, choose **Keep**. If Windows says
-"Windows protected your PC", click **More info**, then **Run anyway**.
+"Windows protected your PC", click **More info**, then **Run anyway**. If Windows instead says
+"Smart App Control blocked a file that may be unsafe" and shows no **Run anyway** button, right-click
+the file, choose **Properties**, tick **Unblock**, click **OK**, and double-click it again. Leave
+Smart App Control as it is. (No **Unblock** box? See [If something goes wrong](#if-something-goes-wrong).)
 
 **Mac:** open **Terminal** (press Command-Space, type *Terminal*, press Return), paste this line and
 press Return:
@@ -81,7 +84,11 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
    already puts Mordecai in your user folder.
 3. In that folder, double-click the installer for your computer:
    - **Windows:** `Install-Mordecai.cmd`. If Windows says "Windows protected your PC", click
-     **More info**, then **Run anyway**.
+     **More info**, then **Run anyway**. If Windows instead says "Smart App Control blocked a file
+     that may be unsafe" and shows no **Run anyway** button: delete the unzipped folder, right-click
+     **Mordecai.zip**, choose **Properties**, tick **Unblock**, click **OK**, then **Extract All**
+     again and double-click Install-Mordecai.cmd in the new folder. Unblocking only
+     Install-Mordecai.cmd isn't enough: every other file in the folder carries the same mark.
    - **Mac:** `Install-Mordecai.command`. If your Mac says it can't verify the file, open
      **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Or open
      **Terminal**, type `bash ` (with a space), drag the file into the window and press Return.
@@ -413,7 +420,9 @@ listing what it will remove, and removes nothing if you say no.
 
 - **Windows:** double-click **Uninstall Mordecai** on your desktop or in the Start menu. No icon?
   Download [Uninstall-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Uninstall-Mordecai.cmd)
-  and double-click it. Where your organization blocks PowerShell, it asks in the black window
+  and double-click it. If Windows says "Smart App Control blocked a file that may be unsafe",
+  unblock the file first: right-click it, choose **Properties**, tick **Unblock**, click **OK**.
+  Where your organization blocks PowerShell, it asks in the black window
   instead of a pop-up.
 - **Mac:** double-click **Uninstall Mordecai** on your desktop. No icon? Paste this line into
   Terminal and press Return:
@@ -443,6 +452,7 @@ What stays:
 | "Your organization's package source (...) didn't have a part this version needs" | Work computers often get packages from the organization's own package source, which holds new versions back for about a week. Download the newest [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) and double-click it (on a Mac, install the newest Mordecai the same way as before); if it stops at the same place, try again in a few days, or show your IT admin the lines starting with `npm error`. |
 | "Couldn't download ... Check your internet connection, or ask your IT admin whether a proxy is in the way" | The download itself failed. The lines starting with `npm error` say why; if they mention a proxy or a certificate, your IT admin can tell you the settings npm needs. |
 | "This folder was set up by a different version of Microsoft's setup tool" | The connector code in the folder imports a Microsoft package this version of Mordecai doesn't use, and that code stays when you update. (Code written under the earlier names of Microsoft's packages isn't this case: the installer converts it and says so.) Delete both folders the message names (your Mordecai app folder and the setup folder), then download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install Mordecai again the way you did the first time). It sets Mordecai up fresh and publishes it as a new app. |
+| "Smart App Control blocked a file that may be unsafe", with no **Run anyway** button | Yours. Windows 11's Smart App Control blocks a downloaded .cmd file (Get-Mordecai.cmd, Install-Mordecai.cmd or Uninstall-Mordecai.cmd) because Windows marked it as downloaded, and it gives no button to run it. Right-click the file, choose **Properties**, tick **Unblock**, click **OK**, and double-click it again. For the ZIP way, unblock **Mordecai.zip** before you unzip it, so no file in the folder carries the mark; if you already unzipped, delete that folder and unzip again. Only unblock a file you downloaded from a link in this guide. If **Properties** has no **Unblock** box, the mark isn't the cause: ask your IT admin, and [open an issue](../../issues/new/choose) that names the dialog's title. |
 | "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed" | A file of the release is missing or was edited (the black window or Terminal says which). Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install the newest Mordecai the same way as before). |
 | "Couldn't save your copy. Close any other program that has the Mordecai folder open." and a line after "Git said:" | Git couldn't write to the Mordecai folder, so setup stopped there and published nothing. Setup saves your copy twice: a stop at the first save comes before anything was registered or connected, a stop at the second (after the build) comes after both, but before the upload and the publish. Git's own line names the cause. A file named `index.lock` is a leftover lock: close every program that has the Mordecai folder open (a code editor, a terminal, File Explorer, OneDrive's sync), and if none is running, delete the file Git names. "Filename too long" means the folder sits too deep for Git: ask IT whether `git config --global core.longpaths true` can be turned on. "Permission denied" or "unable to access" means a program holds a file, often antivirus or OneDrive: wait for it, or ask IT. Then double-click Install-Mordecai (or Get-Mordecai) again: it picks up where it stopped. |
 | "Couldn't upload your copy to Microsoft." and a line after "Git said:" | Setup saved your copy but couldn't upload it, so it published nothing. The sentence after the first one says why and whose move it is (the rows below); the line after "Git said:" is the one Git gave as the reason, with addresses, ids, email addresses, user folders and organization names replaced, so a screenshot of the message is safe to send. Run the installer again when the cause is fixed: it picks up where it stopped, asks nothing it already asked, builds the app again, then uploads. To upload by hand instead, run `git push -u origin HEAD` in the Mordecai folder (see [Step 6](#step-6-publish)). |

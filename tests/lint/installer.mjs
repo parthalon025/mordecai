@@ -713,6 +713,42 @@ export function guideFolderProblems(guide) {
   return problems;
 }
 
+// The Smart App Control wording rule: Windows 11 with Smart App Control on blocks a downloaded .cmd file with a dialog that has no
+// "Run anyway" button, before any Mordecai line runs, so the guide is the only help (spec #275). It reads the guide through readGuide
+// and findGuideRow. A unit is a list item with its continuation lines, or one table row (a block of the reader, split at each item).
+const SAC = "Smart App Control";
+const SAC_TITLE = `${SAC} blocked a file that may be unsafe`;
+const SAC_ROW_NAMES = ["Get-Mordecai.cmd", "Install-Mordecai.cmd", "Uninstall-Mordecai.cmd", "Mordecai.zip", "Unblock"];
+const SAC_OFF = /\b(turn(s|ed|ing)?|switch(es|ed|ing)?|tak(e|es|ing)|set(s|ting)?|shut(s|ting)?)\b[^.!?]*\boff\b|\bdisabl(e|es|ed|ing)\b/i;
+const guideUnits = (guide) => guide.blocks.flatMap((block) => block.text.split(/\n(?=\s*(?:[-*]\s|\d+\.\s|\|))/).map((text) => ({ text, line: block.line })));
+export function guideSmartAppControlProblems(guide) {
+  const problems = [];
+  const lacks = (text) => [SAC, "Unblock"].filter((word) => !text.includes(word));
+  for (const unit of guideUnits(guide)) {
+    if (unit.text.includes("Run anyway") && lacks(unit.text).length) {
+      problems.push(`${GUIDE_REL}:${unit.line}: a "Run anyway" sentence has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item or table row; a PC with ${SAC} on shows no Run anyway button, so say how to unblock the file.`);
+    }
+    if (/\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text) && lacks(unit.text).length) {
+      problems.push(`${GUIDE_REL}:${unit.line}: the Uninstall-Mordecai.cmd download link has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item; a downloaded .cmd file is blocked the same way.`);
+    }
+  }
+  if (!guideUnits(guide).some((unit) => /\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text))) {
+    problems.push(`${GUIDE_REL}: no list item holds the Uninstall-Mordecai.cmd download link, so the ${SAC} sentence has nothing to sit beside.`);
+  }
+  const rows = findGuideRow(guide, { opens: SAC_TITLE });
+  if (rows.length === 0) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has no row that starts with the dialog title "${SAC_TITLE}".`);
+  for (const row of rows) {
+    const missing = SAC_ROW_NAMES.filter((name) => !row.whole.includes(name));
+    if (missing.length) problems.push(`${GUIDE_REL}:${row.line}: the ${SAC} row doesn't name ${missing.map((w) => `"${w}"`).join(", ")}.`);
+  }
+  for (const block of guide.blocks) {
+    for (const sentence of block.text.replace(/\s*\n\s*/g, " ").split(/(?<=[.!?])\s+/)) {
+      if (sentence.includes(SAC) && SAC_OFF.test(sentence)) problems.push(`${GUIDE_REL}:${block.line}: a sentence about ${SAC} advises turning it off or disabling it; the guide says "Leave ${SAC} as it is".`);
+    }
+  }
+  return problems;
+}
+
 // The rules. Run only when the lint itself runs (the snapshot maker imports the extraction above).
 function lint() {
   const SELF_TESTS = [
@@ -1954,6 +1990,43 @@ function lint() {
     expectProblems("one row per cause, a cause with no row", findGuideRow(sample, { perCause: ["Extract it", "no such cause"] }), 1);
     expectProblems("one row per cause, a phrase in two rows", findGuideRow(sample, { perCause: ["alpha"] }), 1);
     expectProblems("one row per cause, two causes in one row", findGuideRow(sample, { perCause: ["alpha", "beta"] }), 2);
+  }
+
+  // ---- The Smart App Control wording rule: every "Run anyway" sentence has the way on beside it ----
+  {
+    const one = '**Windows:** download [Get-Mordecai.cmd](https://example.test/Get-Mordecai.cmd) and double-click it. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.';
+    const sacOne = 'If Windows instead says "Smart App Control blocked a file that may be unsafe" and shows no **Run anyway** button, right-click the file, choose **Properties**, tick **Unblock**, click **OK**, and double-click it again. Leave Smart App Control as it is.';
+    const zipItem = '   - **Windows:** `Install-Mordecai.cmd`. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.';
+    const sacZip = ' If Windows instead says "Smart App Control blocked a file that may be unsafe" and shows no **Run anyway** button: right-click **Mordecai.zip**, choose **Properties**, tick **Unblock**, click **OK**, then **Extract All** again.';
+    const macItem = "   - **Mac:** `Install-Mordecai.command`. Open **Terminal**.";
+    const uninstall = '- **Windows:** double-click **Uninstall Mordecai**. No icon? Download [Uninstall-Mordecai.cmd](https://example.test/Uninstall-Mordecai.cmd) and double-click it.';
+    const sacUninstall = ' If Windows says "Smart App Control blocked a file that may be unsafe", unblock the file first: right-click it, choose **Properties**, tick **Unblock**, click **OK**.';
+    const row = '| "Smart App Control blocked a file that may be unsafe", with no **Run anyway** button | Yours. A downloaded .cmd file (Get-Mordecai.cmd, Install-Mordecai.cmd or Uninstall-Mordecai.cmd) is blocked. Tick **Unblock** in **Properties**; for the ZIP way unblock **Mordecai.zip** before you unzip it. |';
+    const guideOf = (parts) => parts.join("\n");
+    const sample = (over = {}) => readGuide(guideOf([
+      "# Guide", "", "## The quickest way", "", over.one ?? one + " " + sacOne, "",
+      "## The easy way", "", "3. In that folder, double-click the installer:", over.zip ?? zipItem + sacZip, macItem, "",
+      "## Uninstalling", "", over.uninstall ?? uninstall + sacUninstall, "- **Mac:** double-click **Uninstall Mordecai**.", "",
+      "What stays:", "", "- **Your data.** The *Team Strengths Tracker* folder in your OneDrive isn't touched.", "",
+      "## If something goes wrong", "", "| What you see | What to do |", "|---|---|", "| `ms` isn't found | Open a new terminal. |",
+      over.row ?? row, "",
+    ]));
+    expectProblems("a guide with the way on at every Run anyway sentence, the uninstall link and the row", guideSmartAppControlProblems(sample()), 0);
+    expectProblems("a guide naming Team Strengths Tracker (the rule does not read the word team)", guideSmartAppControlProblems(sample()).concat(sample().text.includes("Team Strengths Tracker") ? [] : ["no team fixture"]), 0);
+    expectProblems("the one-file way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ one })), 1);
+    expectProblems("the ZIP way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ zip: zipItem })), 1);
+    expectProblems("a Smart App Control sentence with no Unblock in it", guideSmartAppControlProblems(sample({ one: one + " " + sacOne.replace("tick **Unblock**, ", "") })), 1);
+    expectProblems("the Smart App Control sentence in the next block, not beside the Run anyway one", guideSmartAppControlProblems(sample({ one: one + "\n\n" + sacOne })), 1);
+    expectProblems("the ZIP way's Smart App Control sentence in the Mac item, not the Windows one", guideSmartAppControlProblems(sample({ zip: zipItem + "\n" + macItem + sacZip })), 1);
+    expectProblems("the uninstall link with no Smart App Control sentence", guideSmartAppControlProblems(sample({ uninstall })), 1);
+    expectProblems("no list item holds the uninstall link", guideSmartAppControlProblems(sample({ uninstall: "- **Windows:** double-click **Uninstall Mordecai**." })), 1);
+    expectProblems("no row starting with the dialog title", guideSmartAppControlProblems(sample({ row: "| Something else | Yours. |" })), 1);
+    expectProblems("a row that doesn't name Mordecai.zip", guideSmartAppControlProblems(sample({ row: row.replaceAll("Mordecai.zip", "the zip") })), 1);
+    expectProblems("a row that doesn't name Unblock (it holds Run anyway too, so it fails both checks)", guideSmartAppControlProblems(sample({ row: row.replaceAll("Unblock", "the box") })), 2);
+    expectProblems("a sentence advising to turn Smart App Control off", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " Or turn Smart App Control off." })), 1);
+    expectProblems("a sentence advising to disable Smart App Control, wrapped over two lines", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " You can disable\nSmart App Control." })), 1);
+    expectProblems("a sentence that says to leave Smart App Control as it is", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " Leave Smart App Control as it is." })), 0);
+    failures.push(...guideSmartAppControlProblems(readGuide()));
   }
 
   for (const h of foreignSdkImports(APP)) {
