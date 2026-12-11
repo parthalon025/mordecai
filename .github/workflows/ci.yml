@@ -827,6 +827,34 @@ jobs:
           run_one tools-install-window 0
           exit $status
 
+      # The way in, named at each pause and stop (spec #305, ticket #314): the Terminal line and the Update Mordecai icon pass MORDECAI_ENTRY, and
+      # the pauses and recoverable stops say how to start again in that way. Recorded red by #314 on the code before the fix; each is green (exit 0)
+      # since. A step of its own, so a red here never hides the groups above. entry-words-package guards Install-Mordecai.command's words.
+      - name: The entry words scenarios (#314)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one entry-words-terminal-stop 0
+          run_one entry-words-update-icon 0
+          run_one entry-words-terminal-git 0
+          run_one entry-words-terminal-node 0
+          run_one entry-words-package 0
+          run_one entry-words-held-back 0
+          exit $status
+
       # The pin-time check of the downloads list's Git Credential Manager lines (docs/adr/0021, "Git Credential Manager on the Mac"),
       # on a pull request that changes them: each pinned archive is compared with the digest GitHub's release record lists, downloaded
       # from the publisher's release and its SHA-256 recomputed, unpacked into a scratch folder, and the program and every library are

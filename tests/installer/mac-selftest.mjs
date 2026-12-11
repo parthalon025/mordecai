@@ -241,7 +241,8 @@ expect("xcodeSelect and xcodeInstallCalls are phase keys", PHASE_KEYS.includes("
   const sentences = working.phases[0].lastSaw.join("\n");
   expect("tools-install-window states today's two sentences and the added one", /A window to install them should be open now; click Install there/.test(sentences) && /double-click Install-Mordecai again/.test(sentences) && /If Apple's window says it can't install them, close it and ask your IT admin to install them/.test(sentences));
   // The installer (install-mac.sh) holds every sentence of tools-install-window, and the two stops' words exactly as the spec has them.
-  const today = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").replace(/\s+/g, " ");
+  // The way-in phrase (#314) is a call in the installer; with no marker it is today's words, which is what these scenarios (entry package) show.
+  const today = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").replaceAll("$(rerun_copy)", "double-click Install-Mordecai again").replaceAll("$(rerun_first)", "Double-click Install-Mordecai again").replace(/\s+/g, " ");
   const missing = working.phases[0].lastSaw.filter((re) => !new RegExp(re).test(today));
   expect("the installer holds every sentence of tools-install-window", missing.length === 0);
   const stopWords = ["git-licence-window", "tools-refused"].map((n) => TOOLS_SCENARIOS[n].phases[0].expectStop.replace(/\\(.)/g, "$1").replace(/ (Git|Apple) said: [\s\S]*$/, ""));

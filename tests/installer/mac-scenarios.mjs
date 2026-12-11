@@ -2045,6 +2045,77 @@ export const LINE_SCENARIOS = {
 };
 Object.assign(SCENARIOS, LINE_SCENARIOS);
 
+// ---- The way in, named at each pause and stop (spec #305, ticket #314) ----
+// The Terminal line (get-mordecai.sh) and the Update Mordecai icon pass MORDECAI_ENTRY (terminal-line, update-icon) to the installer, and
+// every pause and recoverable stop that tells the Manager to run setup again names that way, with the Mordecai folder in quotes. Install-
+// Mordecai.command (entry package) sets nothing: every sentence is today's, and none says "Terminal line" (entry-words-package). The
+// folder is the sandbox's <home>/Mordecai. Recorded red by #314 on the code before the fix: every sentence said "double-click Install-Mordecai
+// again", whatever the way in.
+const ENTRY_FOLDER = '\\("[^"\\n]*/Mordecai"\\)';
+const TERMINAL_LINE_PHRASE = `paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ${ENTRY_FOLDER}`;
+const UPDATE_ICON_PHRASE = `double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ${ENTRY_FOLDER}`;
+const ENTRY_TAIL = (phrase) => `The Terminal window shows the details\\. You can fix the problem and ${phrase}: it picks up where it stopped\\.$`;
+const BUILD_STOP = "The app didn't build\\.";
+// The command line tools pause (git no-tools, Apple's request opens its window): one request, no setup-tool call, the dialog and the Terminal
+// both end with the phrase.
+const toolsPause = (entry, sentence, more = {}) => ({
+  entry, git: "no-tools", xcodeSelect: "opens-window", xcodeInstallCalls: 1, expectStop: TOOLS_DIALOG_TODAY,
+  lastSaw: [sentence], sawInWindow: [sentence], lastNotSaw: ["Setup stopped"], noMsCalls: EVERY_MS_VERB, ...more,
+});
+// The Node.js question on a Mac whose Node.js reports v22: the Manager cancels, so the page is never opened and nothing is downloaded.
+const nodePause = (entry, sentence, more = {}) => ({
+  ...nodePhase({ entry, dialogs: [{ match: NODE_QUESTION, click: "Cancel", symptom: true }], expectStop: sentence, opened: [], ...NODE_LEFT_NOTHING }),
+  noNode: false, node: "v22", ...more,
+});
+export const ENTRY_SCENARIOS = {
+  "entry-words-terminal-stop": {
+    description: "The Terminal line with the fake build failing: the stop's dialog ends with the Terminal-line phrase (paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder, with the folder in quotes), not today's 'double-click Install-Mordecai again'.",
+    expect: "green",
+    phases: [{ entry: "get-mordecai", env: { FAKE_NPM_FAIL: "build" }, expectStop: BUILD_STOP, stopDialog: [ENTRY_TAIL(TERMINAL_LINE_PHRASE)], noMsCalls: ["app deploy"] }],
+  },
+  "entry-words-update-icon": {
+    description: "A green first install, then the Update Mordecai icon with the fake build failing: the stop's dialog ends with the update-icon phrase (double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder).",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      { entry: "update-icon", env: { FAKE_NPM_FAIL: "build" }, expectStop: BUILD_STOP, stopDialog: [ENTRY_TAIL(UPDATE_ICON_PHRASE)], noMsCalls: ["app deploy"] },
+    ],
+  },
+  "entry-words-terminal-git": {
+    description: "The Terminal line on a Mac with no developer tools (git no-tools) and Apple's request opening its window: one xcode-select --install, no setup-tool call, and the dialog and the Terminal both end 'When it finishes, paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder (...).'",
+    expect: "green",
+    phases: [toolsPause("get-mordecai", `When it finishes, ${TERMINAL_LINE_PHRASE}\\.`)],
+  },
+  "entry-words-terminal-node": {
+    description: "The Terminal line on a Mac whose Node.js reports v22: the Node.js question ends 'Then paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder (...).' (the dialog and the Terminal), and the download page is never opened.",
+    expect: "green",
+    phases: [nodePause("get-mordecai", `Then ${TERMINAL_LINE_PHRASE}\\.`, { sawInWindow: [`Then ${TERMINAL_LINE_PHRASE}\\.`] })],
+  },
+  "entry-words-package": {
+    description: "Guard: Install-Mordecai.command (no marker) with the build failing, with no developer tools, and with Node.js 22: every sentence is today's ('double-click Install-Mordecai again') and none says 'Terminal line' or names the Mordecai folder.",
+    expect: "green",
+    phases: [
+      { entry: "package", env: { FAKE_NPM_FAIL: "build" }, expectStop: BUILD_STOP, stopDialog: ["The Terminal window shows the details\\. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped\\.$"], notSaw: ["Terminal line", "in your Mordecai folder"] },
+      toolsPause("package", "When it finishes, double-click Install-Mordecai again\\.", { notSaw: ["Terminal line", "in your Mordecai folder"] }),
+      nodePause("package", "Then double-click Install-Mordecai again\\.", { notSaw: ["Terminal line", "in your Mordecai folder"] }),
+    ],
+  },
+  "entry-words-held-back": {
+    description: "A green first install, then the Update Mordecai icon where the company package source holds a version back (install:E404, a made-up company source): the held-back stop's newest-Mordecai words are the update-icon row's, which has no 'again'.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "update-icon", env: { FAKE_NPM_FAIL: "install:E404", npm_config_registry: "https://packages.contoso.invalid/npm/" }, npmLogs: "sandbox",
+        expectStop: "Couldn't download the parts the app is built from\\.",
+        lastSaw: [words('Run the Terminal line in INSTALL.md (The quickest way) to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.')],
+        lastNotSaw: [words("(The quickest way) again to get the newest Mordecai")],
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, ENTRY_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -2055,7 +2126,7 @@ const ciCodes = (names) => Object.fromEntries(names.map((n) => [n, SCENARIOS[n].
 export const CI_GROUPS = [
   { step: "The eight scenarios", scenarios: ciCodes(["fresh", "update", "update-icon-older", "gestalt-added", "uninstall", "fault-build", "desktop-unwritable", "uninstall-icon-quarantine"]), windows: null },
   { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
-  { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => !(n in TOOLS_SCENARIOS) && SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
+  { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => !(n in TOOLS_SCENARIOS) && !(n in ENTRY_SCENARIOS) && SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
   { step: "The Git and Apple tool scenarios (#362)", scenarios: ciCodes(Object.keys(TOOLS_SCENARIOS)), windows: null },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none", "gcm-none-tool-fails", "gcm-declined", "gcm-fetch-missing", "gcm-fetch-mismatch", "gcm-fetch-no-chip-line", "gcm-fetch-short-hash", "gcm-fetch-bad-archive", "gcm-fetch-not-a-program", "gcm-fetch-other-version", "gcm-own-broken", "gcm-own-outdated"] } },
   { step: "The connector action scenarios (#318)", scenarios: ciCodes(Object.keys(CONNECTOR_ACTION_SCENARIOS)), windows: { helper: "Add-ConnectorActionScenario", list: "$ConnectorAction", macOnly: [] } },
@@ -2066,5 +2137,6 @@ export const CI_GROUPS = [
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
   { step: "The npm scenarios (#333)", scenarios: ciCodes(Object.keys(NPM_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$NpmStops", macOnly: [], windowsOnly: ["npm-app-control"] } },
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
+  { step: "The entry words scenarios (#314)", scenarios: ciCodes(Object.keys(ENTRY_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
 ];
