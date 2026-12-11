@@ -158,7 +158,8 @@ if exist "%WORK%\curl-error.txt" type "%WORK%\curl-error.txt"
 if "%RETRY_CODE%"=="0" goto downloaded
 rem The certificate stop: the retry ended with 60; or with 35 and curl's line names a certificate; or curl is older than 7.70
 rem and refused the option (2) after a first try that ended with 60. Anything else (a 35 that names no certificate: a firewall
-rem or proxy that resets the handshake) is today's stop.
+rem or proxy that resets the handshake) is today's stop. The installer lint holds these codes and names to CERTIFICATE_STOP_CODES
+rem and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs), the same in every shell.
 set "CERTIFICATE_STOP="
 if "%RETRY_CODE%"=="60" set "CERTIFICATE_STOP=1"
 if "%RETRY_CODE%"=="2" if "%GETTER_CERTIFICATE_RETRY%"=="60" set "CERTIFICATE_STOP=1"

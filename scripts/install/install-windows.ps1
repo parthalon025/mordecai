@@ -606,6 +606,7 @@ function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
 # can't be reached, as the browser does, and still refuses a withdrawn one. Silent but for curl's error, which the window shows.
 # Returns $true when the download worked; stops with the certificate stop when the retry ended with 60, or with 35 and curl's line
 # names a certificate, or with 2 (curl older than 7.70 refused the option) after a first try that ended with 60; $false otherwise.
+# The installer lint holds these codes and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs).
 # Runs in the setup folder, with curl's certificate and settings variables unset for the call alone. --ssl-revoke-best-effort is
 # written nowhere else in this file (tests/lint/installer-network.mjs).
 function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode) {

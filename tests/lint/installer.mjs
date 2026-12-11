@@ -83,7 +83,7 @@
 // (the default repository and branch), and `node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>` writes one
 // release's to a file, CRLF, and runs no lint, so the installer harness plants an older icon without a copy of its text here. It
 // refuses a text that starts PowerShell (1.8.0 to 1.13.0's pop-up icon). Proven on fixtures every run; v1.13.1's where tags are present.
-// Twenty-sixth rule: CI runs every listed Windows harness scenario on exactly one GitHub-hosted Windows machine (spec #394). This
+// Twenty-eighth rule: CI runs every listed Windows harness scenario on exactly one GitHub-hosted Windows machine (spec #394). This
 // lint can't run run.ps1 -List (the harness module loads Windows UI Automation, and the gate's CI job runs on Ubuntu), so it
 // proves the rule and the wiring, and the Windows machines read the live list with that same rule (tests/installer/ci-split.mjs).
 // The split: each name of a list lands on exactly one of the MACHINES machines and every not-on-hosted name on none, a name
@@ -143,7 +143,8 @@
 // reads its file again and no later release joins the table. The icon names no PowerShell, and both Windows installers write the
 // same text, byte for byte. Each failure names the release, the byte, and how many colons to add or bytes to cut. Proven on
 // fixtures every run; where the release tags are present, the table is checked against each tag's icons (updateIconText).
-// Twenty-third to twenty-fifth rules (no weakening, no global change, retry only; spec #339) live in tests/lint/installer-network.mjs
+// Twenty-third to twenty-seventh rules (no weakening, no global change, retry only; spec #339; the pinned download and its one more
+// try, #326 and #343; the Mac's fetch, #366) live in tests/lint/installer-network.mjs
 // with their fixtures and the setup Module's npm fixtures; lint() runs them on every installer and harness file.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -193,7 +194,7 @@ import {
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
 import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
-// The CI split of the Windows harness (the twenty-sixth rule): the rule the Windows machines use, called here on fixtures.
+// The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -1683,7 +1684,7 @@ export function macIconWriteProblems(rel, text, { moves = false } = {}) {
   return problems;
 }
 
-// ---- The twenty-sixth rule: every listed Windows scenario runs on exactly one CI machine ----
+// ---- The twenty-eighth rule: every listed Windows scenario runs on exactly one CI machine ----
 
 // Problems with a split of `run.ps1 -List` text across the MACHINES machines: a listed name that runs on no machine or on more
 // than one, a not-on-hosted name that runs at all, or a name no line lists. The names are read here on their own (the first
@@ -1732,7 +1733,7 @@ function stepsOf(job) {
   return steps;
 }
 
-// The twenty-sixth rule's workflow half: the Windows job takes its machines from the plan job's output, which the CI split makes
+// The twenty-eighth rule's workflow half: the Windows job takes its machines from the plan job's output, which the CI split makes
 // from its one constant; it runs the CI split for its own machine over the live run.ps1 -List and names no scenario itself;
 // it checks out full history and tags; a red machine never cancels another; its share step's temporary folder is the runner's;
 // and a machine that fails or is cancelled uploads the harness's logs from there.
@@ -4204,7 +4205,7 @@ function lint() {
     if (!/MORDECAI_HARNESS_SLOTS/.test(readApp("tests/README.md") ?? "")) failures.push("tests/README.md: the installer harness section must name MORDECAI_HARNESS_SLOTS, its default and the rule about the first run.");
   }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
-  // ---- Twenty-sixth rule: the CI split of the Windows installer harness (spec #394) ----
+  // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
     // run.ps1 -List's own shape: the name padded to 20, the description, then [expect ...].
