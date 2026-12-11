@@ -361,6 +361,9 @@ $SaidSignInPlain = 'Microsoft said: Sign-in failed \(fake, FAKE_MS_FAIL=login-pl
 $StopSignInHang = "Sign-in didn't finish: the browser didn't come back to setup within 20 seconds\. If you closed the browser tab, it is your move: run setup again and leave the tab open until it says `"You can close this window now`"\."
 $SignInWords = 'Next, a browser opens\. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says "You can close this window now"\. Then come back here\.'
 $HangLine = "Opening your browser to sign in $([char]0x2014) complete the sign-in there to continue\.\.\."
+# The account sentences of the register, connector and sign-in stops (#359), which the time-limit stop never holds: defined here, before
+# $SignInHang reads them.
+$NoAccountWords = @('Setup used ', 'When you run setup again, the browser asks which account')
 $SignInHang = @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'login-hang'; MORDECAI_SIGN_IN_SECONDS = '20' }; ExpectStop = $StopSignInHang; LastNotSaw = @('Microsoft said:') + $NoAccountWords; Saw = @($SignInWords); SawInWindow = @($HangLine)
   NoMsCalls = @('app init', 'app add data-source', 'app deploy'); MsCallCounts = @{ '^auth login$' = 1 }; MsTrust = @{ '^auth login$' = @('plain') }; MsProxied = @{ '^auth login$' = @('direct') }; ChildrenEnded = $true }
 # Microsoft's tool, asked for a developer environment with no environment ID typed (FAKE_MS_FAIL=init-no-environment, #284): the stop's line holds the
@@ -410,7 +413,6 @@ $HarnessRegisterAccount = & $RegisterAccountWords 'harness@contoso.example'
 $OtherRegisterAccount = & $RegisterAccountWords $OtherAccount
 $HarnessConnectAccount = "Setup used harness@contoso\.example\. If that isn't your Microsoft 365 work or school account, tell whoever supports Mordecai before you run setup again: the app was registered with that account\."
 $SignInAccount = 'When you run setup again, the browser asks which account to use: choose your Microsoft 365 work or school account\.'
-$NoAccountWords = @('Setup used ', 'When you run setup again, the browser asks which account')
 # The made-up second email and the tenant id in the stand-in's init-other-account line: Microsoft's line hides them, the stop names only the account.
 $OtherAccountSaidNotSaw = @('guest\.person@northwind\.example', '7d3c2b1a-0f9e-4d8c-b7a6-5e4f3d2c1b0a')
 
