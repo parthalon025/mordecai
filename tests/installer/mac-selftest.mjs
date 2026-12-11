@@ -1255,7 +1255,7 @@ const msLink = (name, more = {}) => {
 const linkOk = msLink("ms-link");
 expect("the link call prints its share address on standard output and exits 0", linkOk.status === 0 && /https:\/\/\S+\/share\/a\b/.test(linkOk.stdout) && linkOk.stderr === "");
 const linkNone = msLink("ms-link-no-url", { FAKE_MS_FAIL: "link-no-url" });
-expect("link-no-url: the link call exits 0 and prints one line with no web address", linkNone.status === 0 && linkNone.stdout.trim().split("\n").length === 1 && !/https?:\/\//.test(linkNone.stdout) && linkNone.stderr === "");
+expect("link-no-url: the link call exits 0, prints one line with no web address on standard output and one warning line on the error stream", linkNone.status === 0 && linkNone.stdout.trim().split("\n").length === 1 && !/https?:\/\//.test(linkNone.stdout) && linkNone.stderr.trim().split("\n").length === 1 && /no link was returned/.test(linkNone.stderr));
 const linkUrlFail = msLink("ms-link-url-fail", { FAKE_MS_FAIL: "link-url-fail", FORCE_COLOR: "1" });
 expect("link-url-fail: the link call prints its usual share address on standard output and exits 1", linkUrlFail.status === 1 && /https:\/\/\S+\/share\/a\b/.test(linkUrlFail.stdout));
 expect("link-url-fail: one red line on the error stream says it was told to fail", linkUrlFail.stderr.trim().split("\n").length === 1 && /told to fail \(FAKE_MS_FAIL=link-url-fail\)/.test(linkUrlFail.stderr) && linkUrlFail.stderr.includes(`${String.fromCharCode(27)}[31m`));
