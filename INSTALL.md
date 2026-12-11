@@ -568,8 +568,8 @@ history and update the app you already published: choose **Put back the file and
 
 ## Moving to a new computer
 
-On Windows, you can keep updating the Mordecai you already published from a new computer, with the
-same link:
+You can keep updating the Mordecai you already published from a new computer, Windows or Mac, with
+the same link:
 
 1. On the new computer, run setup the usual way ([The quickest way](#the-quickest-way) or
    [the installer](#the-easy-way-double-click-the-installer)), and sign in with the same work account.
@@ -581,8 +581,6 @@ same link:
 
 Choose **Make a new app, with a new link** instead to publish a separate copy. If setup can't list
 your apps, it says so and publishes a new copy.
-
-On a Mac, setup doesn't offer this yet: installing on a new Mac publishes a new copy with a new link.
 
 ## Uninstalling Mordecai
 
@@ -609,10 +607,8 @@ What stays:
 
 - **Your data.** The *Team Strengths Tracker* folder in your OneDrive isn't touched.
 - **The published app.** Mordecai stays published in Microsoft 365, and the people you shared it
-  with can still open it. On Windows, if you install Mordecai again later, setup offers to update
-  it (see [Moving to a new computer](#moving-to-a-new-computer)), or publishes a new copy instead.
-  On a Mac, installing Mordecai again later publishes a new copy of the app instead of updating
-  this one.
+  with can still open it. If you install Mordecai again later, setup offers to update it (see
+  [Moving to a new computer](#moving-to-a-new-computer)), or publishes a new copy instead.
 - **The setup tool's own sign-in.** Microsoft's setup tool keeps its sign-in on this computer, outside
   the folders this removes. Installing Mordecai again shows that account and offers "Use a different
   account", so you can sign in with another one.

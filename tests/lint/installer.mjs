@@ -1861,6 +1861,34 @@ export function iconStartStopProblems(texts) {
   return read[a][0] === read[b][0] ? [] : [`The Update icon's one-line stop differs between ${a} and ${b} (${JSON.stringify(read[a][0])} and ${JSON.stringify(read[b][0])}).`];
 }
 
+// ---- The uninstallers' "What stays" sentence (#349, #351, spec #344): the same words in Uninstall-Mordecai.cmd and the Mac uninstaller ----
+
+export const STAYS_FILES = { cmd: "Uninstall-Mordecai.cmd", mac: "scripts/install/uninstall-mac.sh" };
+const STAYS_START = "Mordecai also stays published in Microsoft 365";
+
+/** The "What stays" sentence a shell's text says: from STAYS_START to the end of its quoted text, once; null when it says none or more than one. */
+export function staysSentence(text) {
+  const found = String(text ?? "").split(/\r?\n/).flatMap((line) => {
+    const at = line.indexOf(STAYS_START);
+    if (at < 0 || /^\s*(rem\b|#|::)/i.test(line)) return [];
+    const end = line.indexOf('"', at);
+    return [end < 0 ? line.slice(at).trimEnd() : line.slice(at, end)];
+  });
+  return found.length === 1 ? found[0] : null;
+}
+
+/** Where the uninstallers' "What stays" sentences differ (`texts`: { <file>: text }, the first the one the others are held to). */
+export function staysSentenceProblems(texts) {
+  const read = Object.fromEntries(Object.entries(texts).map(([file, text]) => [file, staysSentence(text)]));
+  const problems = Object.keys(read).filter((file) => read[file] === null).map((file) => `${file}: says no sentence that starts "${STAYS_START}" (or says it more than once); both uninstallers say the same "What stays" sentence (#351).`);
+  const [first, ...rest] = Object.keys(read);
+  if (read[first] === null) return problems;
+  for (const file of rest) {
+    if (read[file] !== null && read[file] !== read[first]) problems.push(`${file}: its "What stays" sentence (${JSON.stringify(read[file])}) isn't ${first}'s (${JSON.stringify(read[first])}); both uninstallers say the same words, byte for byte (#351).`);
+  }
+  return problems;
+}
+
 /** The hand-off byte of each release tag's Update icon, per route, whose hand-off is not yet one parenthesised line, as { tag, route, at }; none without tags. */
 function releasedIconResumesFromTags() {
   const found = [];
@@ -5864,6 +5892,16 @@ function lint() {
     // Today's getters and icons.
     failures.push(...getterStopProblems({ [GETTER_STOP_FILES.cmd]: readApp(GETTER_STOP_FILES.cmd), [GETTER_STOP_FILES.mac]: readApp(GETTER_STOP_FILES.mac), [`the Update icon in ${UPDATE_ICON_WRITERS.ps}`]: texts.ps, [`the Update icon in ${UPDATE_ICON_WRITERS.node}`]: texts.node }));
     failures.push(...iconStartStopProblems({ [UPDATE_ICON_WRITERS.ps]: texts.ps, [UPDATE_ICON_WRITERS.node]: texts.node }));
+
+    // ---- The uninstallers' "What stays" sentence (#351): the same words in both uninstallers ----
+    const stays = "Mordecai also stays published in Microsoft 365, so the people you shared it with can still open it. If you install Mordecai again later, setup offers to update it, or publishes a new copy instead.";
+    const cmdStays = `rem Mordecai also stays published in Microsoft 365 (a remark, not said)\r\nset "L=${stays}" & call :say\r\n`;
+    const macStays = `# Mordecai also stays published in Microsoft 365 (a remark)\nsay "${stays}"\n`;
+    expectProblems("the What stays sentence the same in both uninstallers", staysSentenceProblems({ cmd: cmdStays, mac: macStays }), 0);
+    expectProblems("the What stays sentence of the Mac uninstaller still the old one", staysSentenceProblems({ cmd: cmdStays, mac: macStays.replace("If you install Mordecai again later, setup offers to update it, or publishes a new copy instead.", "But this computer can't update it any more: installing Mordecai again later publishes a new copy instead.") }), 1);
+    expectProblems("the What stays sentence missing from the Mac uninstaller", staysSentenceProblems({ cmd: cmdStays, mac: "say \"Mordecai is uninstalled.\"\n" }), 1);
+    expectProblems("the What stays sentence said twice in the Windows uninstaller", staysSentenceProblems({ cmd: `${cmdStays}${cmdStays}`, mac: macStays }), 1);
+    failures.push(...staysSentenceProblems(Object.fromEntries(Object.values(STAYS_FILES).map((rel) => [rel, readApp(rel)]))));
   }
 
   // ---- Sixteenth rule: the guide does not send people to Documents, Desktop or OneDrive to unzip ----

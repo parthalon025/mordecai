@@ -196,11 +196,18 @@ first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
 # ms-error.txt and shows it on the window as it comes (without colour). When the browser never comes back, the runner ends the tool and
 # every program it started, writes its marker to ms-error.txt only and exits 124: sign_in_stop then gives the time-limit stop, and no retry
 # follows. The call stays in setup's process group, so Ctrl+C and closing the window end it as before.
+# The new computer's list read (app list; spec #344, #351) goes to the Module's app-list the same way: it runs the tool under the list's
+# time limit (LIST_WAIT_SECONDS), keeps its error stream in ms-error.txt and prints the question, or the list-failed line, on standard
+# output; the exit code is app-list's (0 a question, 1 no app, 3 the read failed). Read it with ms_read.
 # GitHub Actions runs this function by itself under bash 3.2 (.github/workflows/ci.yml): keep its name and keep it to one function.
 ms_call() {
   local status
   if [ "${1:-} ${2:-}" = "auth login" ]; then
     ( unset CI; FORCE_COLOR=1 exec node "$SETUP_CHECK" tee-errors "$MS_ERRORS" "$MS" "$@" )
+    return $?
+  fi
+  if [ "${1:-} ${2:-}" = "app list" ]; then
+    ( unset CI; FORCE_COLOR=1 exec node "$SETUP_CHECK" app-list mac "$MS_ERRORS" "$MS" "$@" )
     return $?
   fi
   { ( unset CI; FORCE_COLOR=1 exec "$MS" "$@" ) 2>&1 1>&3 3>&- | tee "$MS_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
@@ -715,6 +722,8 @@ esac
 # the last answer goes on, and Cancel stops. With put-back (#348: this folder's own ms.config.json is in its Git history) the first
 # answer puts that file back (setup-check.mjs put-back), and the run reads the update rule again and goes on as an update. No question,
 # or a check that couldn't run, goes on as today.
+# SECOND_APP: the Manager chose to make a second app, so the new computer's list below is never read (#351).
+SECOND_APP=no
 if EARLIER="$(node "$SETUP_CHECK" earlier-publish "$TOOLS" "$APP_DIR" "$ORIGINAL_APP_ID" mac 2>/dev/null)" && [ -n "$EARLIER" ]; then
   EARLIER_ANSWERS=()
   while IFS= read -r EARLIER_LINE; do
@@ -732,6 +741,7 @@ EOF_EARLIER
       update_rule
     else
       [ "$EARLIER_CHOSEN" = "${EARLIER_ANSWERS[${#EARLIER_ANSWERS[@]}-1]}" ] || cancelled
+      SECOND_APP=yes
     fi
   fi
 fi
@@ -863,11 +873,93 @@ if [ ! -f ms.config.json ]; then
 If not, leave this empty: Mordecai goes in your own developer environment." "")" || cancelled
   ENV_ID="$(printf '%s' "$ENV_ID" | tr -d '[:space:]')"
 
-  step "Registering $NAME in your Microsoft 365"
-  if [ -n "$ENV_ID" ]; then
-    ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop with-id
-  else
-    ms_with_retry app init --display-name "$NAME" --repo native || register_stop no-id
+  # A new computer, or a second publisher (spec #344, #351): with no earlier publish recorded (and not after Make a second app), setup
+  # asks Microsoft which apps this account can update in that environment, before it registers. The Module reads the list and words
+  # everything (setup-check.mjs app-list, download-words, download-stop, adopt); this script shows it and acts on the chosen answer's
+  # position in the list the Module returned. A failed or slow list is one line and registering goes on; no app asks nothing; the first
+  # answer registers as today, and Cancel ends the run. On a pick: the words before the download (the Terminal window and a dialog), the
+  # download into an empty folder in the temporary folder, then adopt, which lays this release over the download and writes its
+  # ms.config.json last. The rest of the run is then an update (UPDATE) of that app. Setup's own Git Credential Manager, when it put one
+  # in the setup folder (gcm_use_helper), reaches the download the way it reaches app init: every setup tool call inherits it.
+  if [ "$SECOND_APP" = no ]; then
+    if [ -n "$ENV_ID" ]; then
+      LISTED="$(ms_read app list --json --permission edit --environment-id "$ENV_ID")"
+    else
+      LISTED="$(ms_read app list --json --permission edit)"
+    fi
+    case $? in
+      3) [ -z "$LISTED" ] || printf '\n%s\n' "$LISTED" ;;
+      0)
+        # The Module's answer: the answers a line each, a blank line, "<app id> <name>" a line for each app (by the position of its answer
+        # after the first), a blank line, then the question's text.
+        LIST_ANSWERS=()
+        LIST_APPS=()
+        LIST_PART=answers
+        LIST_TEXT=""
+        while IFS= read -r LIST_LINE; do
+          case "$LIST_PART" in
+            answers) if [ -n "$LIST_LINE" ]; then LIST_ANSWERS+=("$LIST_LINE"); else LIST_PART=apps; fi ;;
+            apps) if [ -n "$LIST_LINE" ]; then LIST_APPS+=("$LIST_LINE"); else LIST_PART=text; fi ;;
+            *) LIST_TEXT="${LIST_TEXT:+$LIST_TEXT$NL}$LIST_LINE" ;;
+          esac
+        done <<EOF_LISTED
+$LISTED
+EOF_LISTED
+        if [ -n "$LIST_TEXT" ] && [ "${#LIST_APPS[@]}" -gt 0 ] && [ "${#LIST_ANSWERS[@]}" -eq $((${#LIST_APPS[@]} + 1)) ]; then
+          LIST_CHOSEN="$(choose "$LIST_TEXT" "${LIST_ANSWERS[@]}")" || cancelled
+          # The chosen answer's position: the first answer (Make a new app) picks nothing; answer n picks the app on line n - 1.
+          PICKED=""
+          LIST_AT=1
+          while [ "$LIST_AT" -lt "${#LIST_ANSWERS[@]}" ]; do
+            if [ "${LIST_ANSWERS[$LIST_AT]}" = "$LIST_CHOSEN" ]; then PICKED="${LIST_APPS[$((LIST_AT - 1))]}"; break; fi
+            LIST_AT=$((LIST_AT + 1))
+          done
+          if [ -n "$PICKED" ]; then
+            PICKED_ID="${PICKED%% *}"
+            PICKED_NAME="${PICKED#* }"
+            if WORDS_BEFORE="$(node "$SETUP_CHECK" download-words mac "$PICKED_NAME" "${ACCOUNT:-}" 2>/dev/null)" && [ -n "$WORDS_BEFORE" ]; then
+              printf '\n%s\n' "$WORDS_BEFORE"
+              info "$WORDS_BEFORE"
+            fi
+            step "Downloading $PICKED_NAME from Microsoft"
+            DOWNLOAD="$(mktemp -d "${TMPDIR:-/tmp}/mordecai-download-XXXXXX")" || stop "Couldn't download $PICKED_NAME from Microsoft: setup couldn't make a folder for it in the temporary folder."
+            if [ -n "$ENV_ID" ]; then
+              ms_with_retry app clone --app "$PICKED_ID" --environment-id "$ENV_ID" "$DOWNLOAD"
+            else
+              ms_with_retry app clone --app "$PICKED_ID" "$DOWNLOAD"
+            fi
+            if [ $? -ne 0 ]; then
+              # The Module's stop, with "Microsoft said:" and the tool's line; it removes the download folder.
+              DOWNLOAD_STOP="$(node "$SETUP_CHECK" download-stop mac "$PICKED_NAME" "$DOWNLOAD" 2>/dev/null < "$MS_ERRORS")" || DOWNLOAD_STOP=""
+              rm -rf "$DOWNLOAD"
+              [ -z "$DOWNLOAD_STOP" ] || stop "$DOWNLOAD_STOP" fresh
+              stop "Couldn't download $PICKED_NAME from Microsoft.$(ms_said)" fresh
+            fi
+            # Exit 0: adopted. Exit 3: the Module's stop (not a copy of Mordecai, or a file it couldn't write). The download folder goes either way.
+            ADOPT_STOP="$(node "$SETUP_CHECK" adopt mac "$DOWNLOAD" "$APP_DIR" "$PICKED_NAME")"
+            ADOPT_CODE=$?
+            rm -rf "$DOWNLOAD"
+            [ "$ADOPT_CODE" -ne 3 ] || [ -z "$ADOPT_STOP" ] || stop "$ADOPT_STOP" fresh
+            [ "$ADOPT_CODE" -eq 0 ] || stop "Setup couldn't put $PICKED_NAME's files into this folder. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
+            # The download's Git history came with it, without this folder's own Git settings: setup's commits still need a name.
+            if [ -z "$(git config user.email)" ]; then
+              git config user.name "Mordecai setup"
+              git config user.email "mordecai-setup@users.noreply.localhost"
+            fi
+            UPDATE=yes
+          fi
+        fi
+        ;;
+    esac
+  fi
+
+  if [ "$UPDATE" != yes ]; then
+    step "Registering $NAME in your Microsoft 365"
+    if [ -n "$ENV_ID" ]; then
+      ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop with-id
+    else
+      ms_with_retry app init --display-name "$NAME" --repo native || register_stop no-id
+    fi
   fi
 fi
 
