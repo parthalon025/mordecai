@@ -335,7 +335,7 @@ jobs:
         run: |
           status=0
           for s in upload-told-first upload-window-closed upload-window-closed-2.9 upload-code-window-closed upload-blocked \
-            upload-browser-refused upload-refused upload-refused-once upload-rejected upload-check-timeout upload-behind upload-cut-off \
+            upload-browser-refused upload-refused upload-forbidden upload-refused-once upload-rejected upload-check-timeout upload-behind upload-cut-off \
             upload-update-expired upload-update-closed upload-update-shows-git upload-tracked-remote; do
             echo "::group::$s"
             code=0

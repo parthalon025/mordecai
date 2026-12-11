@@ -295,11 +295,13 @@ function Invoke-Upload([string]$Remote) {
   $global:LASTEXITCODE = $code
 }
 
-# What setup-check.mjs prints for what Git said in git-error.txt: git-retry (whether to upload once more) or upload-stop (the
-# stop's words). Through files, so the text keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
-function Read-GitSaid([string]$Command, [string]$Account = '') {
+# What setup-check.mjs prints for what Git said in git-error.txt, given its command and words: git-retry and the kinds of retry
+# already made (whether to upload once more), or upload-stop and the account (the stop's words). Through files, so the text keeps
+# every character (PowerShell 5.1 pipes text to a program in ASCII).
+function Read-GitSaid([string[]]$Words) {
   $outFile = [IO.Path]::GetTempFileName()
-  $env:MORDECAI_GIT_SAID = 'node "' + $SetupCheck + '" ' + $Command + $(if ($Account) { ' "' + ($Account -replace '"', '') + '"' } else { '' }) + ' <"' + $GitErrors + '" >"' + $outFile + '"'
+  $quoted = @($Words | Where-Object { $_ } | ForEach-Object { '"' + ($_ -replace '"', '') + '"' }) -join ' '
+  $env:MORDECAI_GIT_SAID = 'node "' + $SetupCheck + '" ' + $quoted + ' <"' + $GitErrors + '" >"' + $outFile + '"'
   & cmd.exe /d /c '%MORDECAI_GIT_SAID%'
   $said = ([IO.File]::ReadAllText($outFile)).Trim()
   Remove-Item Env:MORDECAI_GIT_SAID -ErrorAction SilentlyContinue
@@ -501,36 +503,26 @@ Save-ToGit 'Set up Mordecai'
 $remote = Get-UploadRemote
 if (-not $remote) { Stop-Setup "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 # Git may ask for a sign-in of its own here, in Git Credential Manager's small window, which nothing before has mentioned. Said first:
-# a dialog and the black window on a first install, one line on an update (a sign-in Git saved may have expired since).
-$signInAs = if ($Account) { "sign in as $Account" } else { 'sign in with the same work or school account you used at the start' }
-if ($Update) {
-  Write-Host "Git may ask you to sign in again, in a small window named Git Credential Manager: choose ""Sign in with your browser"", $signInAs, and leave the small window open until the browser says the sign-in worked."
-} else {
-  $uploadWords = "Git may ask you to sign in once more, in a small window named Git Credential Manager. If it does, choose ""Sign in with your browser"" and $signInAs. Don't close the small window: come back to the black window when the browser says the sign-in worked."
-  Write-Host "Next, setup uploads your copy to Microsoft. $uploadWords"
-  Show-Info "Next, setup uploads your copy to Microsoft.`r`n`r`n$uploadWords"
-}
-# One more upload, once, when the host refused a sign-in that no closed window came before (a saved sign-in that expired, or a
-# fresh one refused on first use), and once, a few seconds later, when a check on Microsoft's side timed out. Never after the
-# sign-in window was closed: that would only open it again.
-$signInRetried = $false
-$checkRetried = $false
+# a dialog and the black window on a first install, one line on an update (a sign-in Git saved may have expired since). The words
+# are setup-check.mjs upload-words, one paragraph a line, the same on every route.
+$uploadWords = @(& node $SetupCheck upload-words $(if ($Update) { 'update' } else { 'first' }) 'the black window' "$Account")
+Write-Host ($uploadWords -join ' ')
+if (-not $Update) { Show-Info ($uploadWords -join "`r`n`r`n") }
+# One more upload when what Git said calls for it (setup-check.mjs git-retry, given the kinds already made: each once a run, never
+# after the sign-in window was closed). It prints the kind, the seconds to wait first and the line to show.
+$retried = @()
 while ($true) {
   Invoke-Upload $remote
   if ($LASTEXITCODE -eq 0) { break }
-  $retry = Read-GitSaid 'git-retry'
-  if ($retry -eq 'sign-in' -and -not $signInRetried) {
-    $signInRetried = $true
-    Write-Host 'Microsoft refused the sign-in Git used (a saved sign-in may have expired), so setup tries the upload once more.'
+  $retry = Read-GitSaid (@('git-retry') + $retried)
+  if ($retry) {
+    $kind, $wait, $says = $retry -split ' ', 3
+    $retried += $kind
+    Write-Host $says
+    Start-Sleep -Seconds ([int]$wait)
     continue
   }
-  if ($retry -eq 'check-timeout' -and -not $checkRetried) {
-    $checkRetried = $true
-    Write-Host "A check on Microsoft's side timed out, so setup tries the upload once more in a few seconds."
-    Start-Sleep -Seconds 10
-    continue
-  }
-  $uploadStop = Read-GitSaid 'upload-stop' $Account
+  $uploadStop = Read-GitSaid @('upload-stop', $Account)
   Remove-Item -LiteralPath $GitErrors -Force -ErrorAction SilentlyContinue
   if (-not $uploadStop) { $uploadStop = "Couldn't upload your copy to Microsoft." }
   Stop-Setup $uploadStop

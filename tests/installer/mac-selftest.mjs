@@ -19,11 +19,12 @@ import path from "node:path";
 import process from "node:process";
 import {
   GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, invokeEntry, lastMessage, msVerb, npmCliPath, pinnedCli, platformProblem,
-  prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, stopSymptom, testManifest, testMsConsole, testUninstalled,
+  prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote,
 } from "./mac-harness.mjs";
 import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, UPLOAD_SCENARIOS } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
+import { uploadWords } from "../../scripts/install/setup-check.mjs";
 
 const failures = [];
 const expect = (what, ok) => {
@@ -281,6 +282,16 @@ try {
 }
 expect("an unknown set-up step is refused, naming it", /Unknown set-up step 'nope'/.test(unknownStep));
 
+// ---- The upstream check reads the branch the copy is on, not a branch by name ----
+
+const onTrunk = fresh("tracked-remote");
+const gitIn = (...args) => execFileSync("git", ["-C", onTrunk, ...args], { env: { PATH: process.env.PATH ?? "", HOME: onTrunk, GIT_CONFIG_NOSYSTEM: "1" } });
+gitIn("init", "-q", "-b", "trunk");
+gitIn("remote", "add", "origin", "http://127.0.0.1:9/x.git");
+gitIn("config", "branch.trunk.remote", "origin");
+const trunk = trackedRemote(onTrunk);
+expect("a copy on a branch not named main is read as tracking its remote", trunk.branch === "trunk" && trunk.remote === "origin");
+
 // ---- The upload: the Mac has every Windows scenario, and the dialog before it is answered ----
 
 const windowsUpload = [...fs.readFileSync(path.join(REPO_ROOT, "tests/installer/scenarios.ps1"), "utf8").matchAll(/^Add-UploadScenario \$Upload '([^']+)'/gm)].map((m) => m[1]);
@@ -290,8 +301,11 @@ const ciUploadStep = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.
 const ciUploadNames = ciUploadStep.match(/for s in ([\s\S]*?); do/)?.[1].split(/[\s\\]+/).filter(Boolean) ?? [];
 expect("the macOS CI job runs every Mac upload scenario, and nothing that isn't one", ciUploadNames.length > 0 && Object.keys(UPLOAD_SCENARIOS).every((n) => ciUploadNames.includes(n)) && ciUploadNames.every((n) => UPLOAD_SCENARIOS[n]));
 expect("every Windows upload scenario has its Mac twin", windowsUpload.every((n) => UPLOAD_SCENARIOS[n]) && Object.keys(UPLOAD_SCENARIOS).every((n) => windowsUpload.includes(n)));
-const uploadWords = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").match(/info "(Next, setup uploads your copy to Microsoft\.)/)?.[1] ?? null;
-expect("the dialog before the upload, in the installer's own words, has a rule that clicks OK", uploadWords !== null && SETUP_DIALOGS.some((r) => new RegExp(r.match).test(uploadWords) && r.click === "OK" && !r.symptom));
+// The words come from setup-check.mjs upload-words (uploadWords), which the installer shows in a dialog as paragraphs.
+const uploadDialog = uploadWords("first", "the Terminal window").join("\n\n");
+const macInstaller = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
+expect("the installer shows setup-check.mjs's words before the upload in a dialog", /upload-words "\$UPLOAD_KIND" "the Terminal window"/.test(macInstaller) && /\binfo "\$\{UPLOAD_WORDS\/\/\$NL\/\$NL\$NL\}"/.test(macInstaller));
+expect("the dialog before the upload, in the installer's own words, has a rule that clicks OK", SETUP_DIALOGS.some((r) => new RegExp(r.match).test(uploadDialog) && r.click === "OK" && !r.symptom));
 
 // ---- npm is found in the Unix layout as well as the Windows one ----
 

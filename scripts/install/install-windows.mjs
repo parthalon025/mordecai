@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { activeAccount, errorLine, gestaltNamed, gitSaid, prepareSdk, prepareTool, signedOut, uploadStop, withoutColour } from "./setup-check.mjs";
+import { activeAccount, errorLine, gestaltNamed, prepareSdk, prepareTool, signedOut, uploadRetry, uploadStop, uploadWords, withoutColour } from "./setup-check.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(here, "..", "..");
@@ -415,37 +415,20 @@ if (!remote) {
 }
 // Git may ask for a sign-in of its own here, in Git Credential Manager's small window, which nothing before has mentioned. Said
 // first: on a first install before the upload starts (Enter goes on), one line on an update (a sign-in Git saved may have expired).
-const signInAs = account ? `sign in as ${account}` : "sign in with the same work or school account you used at the start";
-if (isUpdate) {
-  console.log(
-    `Git may ask you to sign in again, in a small window named Git Credential Manager: choose "Sign in with your browser", ${signInAs}, and leave the small window open until the browser says the sign-in worked.`,
-  );
-} else {
-  pressEnter(
-    "Next, setup uploads your copy to Microsoft.\n" +
-      `Git may ask you to sign in once more, in a small window named Git Credential Manager. If it does, choose "Sign in with your browser" and ${signInAs}. ` +
-      "Don't close the small window: come back to this window when the browser says the sign-in worked.",
-  );
-}
-// One more upload, once, when the host refused a sign-in that no closed window came before (a saved sign-in that expired, or a
-// fresh one refused on first use), and once, a few seconds later, when a check on Microsoft's side timed out. Never after the
-// sign-in window was closed: that would only open it again.
-const retried = new Set();
+// The words are setup-check.mjs's uploadWords, the same on every route.
+if (isUpdate) console.log(uploadWords("update", "this window", account).join(" "));
+else pressEnter(uploadWords("first", "this window", account).join("\n"));
+// One more upload when what Git said calls for it (setup-check.mjs uploadRetry, given the kinds already made: each once a run,
+// never after the sign-in window was closed), after the wait it names.
+const retried = [];
 for (;;) {
   const pushed = upload(remote);
   if (pushed.ok) break;
-  const { retry } = gitSaid(pushed.said);
-  if (retry && !retried.has(retry)) {
-    retried.add(retry);
-    if (retry === "sign-in") {
-      console.log("Microsoft refused the sign-in Git used (a saved sign-in may have expired), so setup tries the upload once more.");
-    } else {
-      console.log("A check on Microsoft's side timed out, so setup tries the upload once more in a few seconds.");
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
-    }
-    continue;
-  }
-  stopSetup(uploadStop(pushed.said, account));
+  const retry = uploadRetry(pushed.said, retried);
+  if (!retry) stopSetup(uploadStop(pushed.said, account));
+  retried.push(retry.kind);
+  console.log(retry.says);
+  if (retry.wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retry.wait * 1000);
 }
 
 step("Publishing");

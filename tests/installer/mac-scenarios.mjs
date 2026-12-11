@@ -181,17 +181,18 @@ export const UPLOAD_SCENARIOS = {
     phases: [uploadStop("gcm-cancel-code", STOP_WINDOW_CLOSED, ["Git said: fatal: User canceled device code authentication"], { gcmWindows: 1 }), RESUME],
   },
   "upload-blocked": {
-    description: "The organization blocks the sign-in (a Microsoft error line wrapped at 80 columns, with trace and correlation ids): the stop names the organization and the IT admin, keeps the AADSTS code and its words whole, and drops the ids.",
+    description: "The organization blocks the sign-in (a Microsoft error line with trace and correlation ids, wrapped at 80 columns as Credential Manager 3 writes it): the stop names the organization and the IT admin, keeps the AADSTS code and its words whole, and drops the ids. Run again and blocked again (Credential Manager 2.9's line, unwrapped): the same stop. Run again unblocked: it publishes.",
     expect: "green",
-    phases: [
-      uploadStop(
-        "gcm-blocked-wrapped",
-        `${UPLOAD_STOPPED} Your organization blocked this sign-in\\.`,
-        ["IT admin", "Git said: fatal: invalid_grant: AADSTS53003: Access has been blocked by Conditional Access policies\\. The access policy does not allow token issuance\\."],
-        { lastNotSaw: ["Trace ID", "Correlation ID", "login\\.fake-ms\\.invalid"], gcmWindows: 1 },
-      ),
-      RESUME,
-    ],
+    phases: ["gcm-blocked-wrapped", "gcm-blocked"]
+      .map((fail) =>
+        uploadStop(
+          fail,
+          `${UPLOAD_STOPPED} Your organization blocked this sign-in\\.`,
+          ["IT admin", "Git said: fatal: invalid_grant: AADSTS53003: Access has been blocked by Conditional Access policies\\. The access policy does not allow token issuance\\."],
+          { lastNotSaw: ["Trace ID", "Correlation ID", "login\\.fake-ms\\.invalid"], gcmWindows: 1 },
+        ),
+      )
+      .concat([RESUME]),
   },
   "upload-browser-refused": {
     description: "The browser comes back without a sign-in code: the stop says the browser sign-in didn't finish and that the browser page says why.",
@@ -202,6 +203,17 @@ export const UPLOAD_SCENARIOS = {
     description: "Signed in, and the host refuses the sign-in twice (upload-401): setup tries once more, silently, then stops naming the account setup signed in with.",
     expect: "green",
     phases: [uploadStop("upload-401", `${UPLOAD_STOPPED} You signed in, but the sign-in was refused`, ["different account than harness@contoso\\.example", "Git said: fatal: Authentication failed for '<address>'"], { gcmWindows: 1 }), RESUME],
+  },
+  "upload-forbidden": {
+    description: "Signed in, and the host forbids the upload (403): no second try (Git never said the sign-in was refused), and the stop names the account setup signed in with and quotes Git.",
+    expect: "green",
+    phases: [
+      uploadStop("upload-403", `${UPLOAD_STOPPED} You signed in, but the sign-in was refused`, ["different account than harness@contoso\\.example", "Git said: fatal: unable to access '<address>': The requested URL returned error: 403"], {
+        notSaw: ["tries the upload once more"],
+        gcmWindows: 1,
+      }),
+      RESUME,
+    ],
   },
   "upload-refused-once": {
     description: "A fresh sign-in refused on first use (upload-401-once): setup tries once more, silently, and publishes in one run.",

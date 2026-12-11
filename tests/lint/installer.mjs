@@ -108,10 +108,16 @@ import {
   signedOut,
   toolState,
   treeDrift,
+  UPLOAD_RETRY_WAIT_SECONDS,
+  uploadRetry,
   uploadStop,
+  uploadWords,
   wantedTool,
   writeFileWhole,
 } from "../../scripts/install/setup-check.mjs";
+// Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
+// fixtures below and the harness scenarios read the same wrap.
+import { wrap80 } from "../installer/fake-git.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RUNS = /\b(iex|invoke-expression)\b/i;
@@ -884,10 +890,10 @@ function lint() {
     const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
     if (!ok) failures.push(`self-test: setup-check.mjs error-line gave exit ${run.status} and ${JSON.stringify(run.stdout)} for: ${JSON.stringify(text)}`);
   }
-  // What Git said when setup's upload failed (setup-check.mjs gitSaid, git-said, upload-stop): the cause, the one line a stop
+  // What Git said when setup's upload failed (setup-check.mjs gitSaid, git-retry, upload-stop): the cause, the one line a stop
   // quotes after "Git said:" with private details hidden, and whether setup uploads once more. The lines are Git's and Git
   // Credential Manager's own wording (Git 2.51; Credential Manager 2.9 and 3, which wraps at 80 columns when its error stream is
-  // captured); the addresses, ids, accounts and names in them are made up.
+  // captured, as wrap80 in the harness's stand-in helper plays it); the addresses, ids, accounts and names in them are made up.
   const HOST = "https://contoso-dev.crm.dynamics.com";
   const REPO_URL = `${HOST}/api/git/5a1c7e6b-2f3d-4c8a-9b1e-0d2c3b4a5f6e/mordecai.git`;
   const NO_PROMPT = `fatal: could not read Username for '${HOST}': terminal prompts disabled\n`;
@@ -895,19 +901,9 @@ function lint() {
     "fatal: invalid_grant: AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z [https://login.microsoftonline.com/error?code=53003]";
   const AADSTS_53003_SAID =
     "fatal: invalid_grant: AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Timestamp: 2026-12-10 09:41:07Z [<address>]";
-  // Git Credential Manager 3 wraps at 80 columns when its error stream isn't a console (Spectre.Console), mid-sentence and
-  // between a label and its value.
-  const wrap80 = (line) => {
-    const out = [];
-    let row = "";
-    for (const word of line.split(" ")) {
-      if (row && row.length + 1 + word.length > 80) {
-        out.push(row);
-        row = word;
-      } else row = row ? `${row} ${word}` : word;
-    }
-    return [...out, row].join("\n");
-  };
+  // A grant that expired from inactivity, next to the host's refusal of the token Git sent: tried once more, as any refused sign-in.
+  const AADSTS_700082 =
+    "fatal: invalid_grant: AADSTS700082: The refresh token has expired due to inactivity. The token was issued on 2026-09-01T10:00:00.0000000Z and was inactive for 90.00:00:00. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z";
   const QUIT_UNDER_USER_FOLDER = "fatal: credential helper 'C:/Users/ana.lopez/AppData/Local/Programs/Git/mingw64/bin/git-credential-manager.exe' told us to quit\n";
   const GIT_SAID_TESTS = [
     // The sign-in window closed: Credential Manager 3 says so on an info: line, then Git quits naming the helper by its path.
@@ -924,16 +920,27 @@ function lint() {
     // The organization blocked the sign-in: the Microsoft error code and its wording stay, the trace and correlation ids go.
     ["sign-in blocked", `${AADSTS_53003}\n${NO_PROMPT}`, { cause: "blocked", line: AADSTS_53003_SAID, retry: "" }],
     ["sign-in blocked, wrapped at 80 columns", `${wrap80(AADSTS_53003)}\n${NO_PROMPT}`, { cause: "blocked", line: AADSTS_53003_SAID, retry: "" }],
-    // A Microsoft error sentence naming the account, the identity provider, the organization and the application in quotes.
+    // The retry rule reads Git's refusal, whatever the code: "Authentication failed for" with no window closed is tried once more.
+    ["sign-in blocked, then the host refused", `${AADSTS_53003}\nfatal: Authentication failed for '${REPO_URL}/'\n`, { cause: "blocked", line: AADSTS_53003_SAID, retry: "sign-in" }],
+    // A Microsoft error sentence naming the account, the identity provider, the organization and the application in quotes. The
+    // account belongs to another organization: the Manager signed in as a different account, so it is theirs to fix, not IT's.
     ["an organization's name in a Microsoft error",
-      `${wrap80("fatal: invalid_grant: AADSTS50020: User account 'ana.lopez@fabrikam.example' from identity provider 'https://sts.windows.net/72f988bf-86f1-41af-91ab-2d7cd011db47/' does not exist in tenant 'Contoso Pharmaceuticals' and cannot access the application '9cee029c-6210-4654-90bb-17e6e9d36617'(Power Platform CLI - pac) in that tenant. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z")}\n${NO_PROMPT}`,
-      { cause: "blocked", line: "fatal: invalid_grant: AADSTS50020: User account '<name>' from identity provider '<name>' does not exist in tenant '<name>' and cannot access the application '<name>'(Power Platform CLI - pac) in that tenant. Timestamp: 2026-12-10 09:41:07Z", retry: "" }],
+      `${wrap80("fatal: invalid_grant: AADSTS50020: User account 'ana.lopez@fabrikam.example' from identity provider 'https://sts.windows.net/3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f/' does not exist in tenant 'Contoso Pharmaceuticals' and cannot access the application '7e2a9c41-0b3d-4f58-a6e1-2c9d8b7f3a10'(Power Platform CLI - pac) in that tenant. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z")}\n${NO_PROMPT}`,
+      { cause: "refused", line: "fatal: invalid_grant: AADSTS50020: User account '<name>' from identity provider '<name>' does not exist in tenant '<name>' and cannot access the application '<name>'(Power Platform CLI - pac) in that tenant. Timestamp: 2026-12-10 09:41:07Z", retry: "" }],
+    // A grant that expired or was revoked (inactivity, a password change) is a refused sign-in, not the organization's block;
+    // next to the host's refusal of the token Git sent, setup tries once more, as for any refused sign-in.
+    ["an expired grant, then the host refused", `${wrap80(AADSTS_700082)}\nfatal: Authentication failed for '${REPO_URL}/'\n`,
+      { cause: "refused", line: "fatal: invalid_grant: AADSTS700082: The refresh token has expired due to inactivity. The token was issued on 2026-09-01T10:00:00.0000000Z and was inactive for 90.00:00:00. Timestamp: 2026-12-10 09:41:07Z", retry: "sign-in" }],
     // The browser came back without a sign-in code: the browser page says why.
     ["browser sign-in refused", `fatal: Missing 'code' in response.\n${NO_PROMPT}`, { cause: "browser-refused", line: "fatal: Missing 'code' in response.", retry: "" }],
     // Signed in, and the Git host refused the token: tried once more (a stored token that expired, a fresh one refused once).
     ["refused after sign-in", `fatal: Authentication failed for '${REPO_URL}/'\n`, { cause: "refused", line: "fatal: Authentication failed for '<address>'", retry: "sign-in" }],
     ["forbidden after sign-in, with an account in the address", `fatal: unable to access 'https://ana.lopez@contoso-dev.crm.dynamics.com/api/git/5a1c7e6b-2f3d-4c8a-9b1e-0d2c3b4a5f6e/mordecai.git/': The requested URL returned error: 403\n`,
       { cause: "refused", line: "fatal: unable to access '<address>': The requested URL returned error: 403", retry: "" }],
+    // A 401 line before Git's own "Authentication failed for": the host refused the sign-in, so setup tries once more, and the
+    // line quoted is Git's.
+    ["a 401 line, then the host refused", `error: The requested URL returned error: 401\nfatal: Authentication failed for '${REPO_URL}/'\n`,
+      { cause: "refused", line: "fatal: Authentication failed for '<address>'", retry: "sign-in" }],
     // Microsoft's checks turned the upload down: their reason, kept; a check that timed out is tried once more.
     ["rejected by a check", `remote: Checking the upload (fake)...\nTo ${REPO_URL}\n ! [remote rejected] HEAD -> main (VS403654: The push was rejected: the app package is larger than 50 MB.)\nerror: failed to push some refs to '${REPO_URL}'\n`,
       { cause: "rejected", line: "! [remote rejected] HEAD -> main (VS403654: The push was rejected: the app package is larger than 50 MB.)", retry: "", timedOut: false }],
@@ -957,6 +964,13 @@ function lint() {
     // Anything else: the line Git named the cause on, never the closing "failed to push" line; paths under a user folder and
     // email addresses hidden.
     ["unknown", `error: src refspec main does not match any\nerror: failed to push some refs to '${REPO_URL}'\n`, { cause: "unknown", line: "error: src refspec main does not match any", retry: "" }],
+    // A refusal Git names a reason for that no cause above reads: that line, with its reason, never the closing line.
+    ["unknown, a rejection for another reason", `To ${REPO_URL}\n ! [rejected]        HEAD -> main (stale info)\nerror: failed to push some refs to '${REPO_URL}'\n`,
+      { cause: "unknown", line: "! [rejected] HEAD -> main (stale info)", retry: "" }],
+    ["unknown, the remote failed to report", `To ${REPO_URL}\n ! [remote failure]    HEAD -> main (remote failed to report status)\nerror: failed to push some refs to '${REPO_URL}'\n`,
+      { cause: "unknown", line: "! [remote failure] HEAD -> main (remote failed to report status)", retry: "" }],
+    // Only the lines that name the address: nothing to quote.
+    ["unknown, only the closing lines", `To ${REPO_URL}\nerror: failed to push some refs to '${REPO_URL}'\n`, { cause: "unknown", line: "", retry: "" }],
     ["unknown, a path under a user folder", "fatal: could not open 'C:/Users/Zoë Núñez/Documents/Mordecai-1.15.4/.git/packed-refs' for writing: Permission denied\n",
       { cause: "unknown", line: "fatal: could not open '<user folder>' for writing: Permission denied", retry: "" }],
     ["unknown, a Mac path and an email address", "error: remote: user ana.lopez@contoso.example may not write to /Users/ana/Mordecai/.git (fake)\n",
@@ -976,7 +990,9 @@ function lint() {
   const stopFor = (n, account = "") => uploadStop(GIT_SAID_TESTS.find(([what]) => what === n)[1], account);
   const STOP_TESTS = [
     ["window closed (Credential Manager 3)", "", /^Couldn't upload your copy to Microsoft\. The Git Credential Manager sign-in window was closed[\s\S]*asks you to sign in once more[\s\S]*Git said: info: user cancelled the credential request\.$/],
-    ["sign-in blocked", "", /Your organization blocked this sign-in[\s\S]*IT admin[\s\S]*Git said: fatal: invalid_grant: AADSTS53003: /],
+    // A Conditional Access block is the IT admin's move; an account of another organization (AADSTS50020) is the Manager's.
+    ["sign-in blocked", "ana@contoso.example", /Your organization blocked this sign-in[\s\S]*IT admin[\s\S]*Git said: fatal: invalid_grant: AADSTS53003: /, /different account|ana@contoso/],
+    ["an organization's name in a Microsoft error", "ana@contoso.example", /different account than ana@contoso\.example[\s\S]*sign in as ana@contoso\.example[\s\S]*Git said: fatal: invalid_grant: AADSTS50020: /, /organization blocked|IT admin/],
     ["browser sign-in refused", "", /browser sign-in didn't finish[\s\S]*browser page[\s\S]*Git said: fatal: Missing 'code' in response\.$/],
     ["refused after sign-in", "ana@contoso.example", /different account[\s\S]*ana@contoso\.example[\s\S]*Git said: fatal: Authentication failed for '<address>'$/],
     ["refused after sign-in", "", /the same work or school account you used at the start/],
@@ -985,29 +1001,83 @@ function lint() {
     ["cut off", "", /couldn't finish sending[\s\S]*IT admin[\s\S]*Git said: error: RPC failed/],
     ["couldn't reach Microsoft", "", /couldn't reach Microsoft[\s\S]*IT admin/],
     ["unknown", "", /^Couldn't upload your copy to Microsoft\.[\s\S]*Git said: error: src refspec main does not match any$/],
+    ["unknown, the remote failed to report", "", /Git said: ! \[remote failure\] HEAD -> main \(remote failed to report status\)$/, /failed to push/],
     ["only the helper's quit line", "", /sign-in window was closed(?![\s\S]*Git said)/],
   ];
-  for (const [n, account, want] of STOP_TESTS) {
+  for (const [n, account, want, notWant] of STOP_TESTS) {
     const got = stopFor(n, account);
     if (!want.test(got)) failures.push(`self-test: uploadStop (${n}${account ? `, ${account}` : ""}) gave ${JSON.stringify(got)}, expected ${want}`);
+    if (notWant?.test(got)) failures.push(`self-test: uploadStop (${n}${account ? `, ${account}` : ""}) gave ${JSON.stringify(got)}, which must not match ${notWant}`);
     // Every upload stop says running setup again rebuilds before it uploads, and none says to force anything.
     if (!/builds the app again[\s\S]*then uploads/.test(got)) failures.push(`self-test: uploadStop (${n}) never says running again builds the app before it uploads: ${JSON.stringify(got)}`);
     if (/\bforce\b/i.test(got)) failures.push(`self-test: uploadStop (${n}) says to force: ${JSON.stringify(got)}`);
   }
-  // The commands the PowerShell and Mac installers run: git-said prints whether to upload once more (exit 0) or not (exit 1);
-  // upload-stop prints the stop's text.
+  // Whether setup uploads once more after a failed upload, and what the window shows first (setup-check.mjs uploadRetry): each
+  // kind once a run, a refused sign-in at once, a check that timed out after UPLOAD_RETRY_WAIT_SECONDS; never after a closed window.
+  const SIGN_IN_AGAIN = { kind: "sign-in", wait: 0, says: "Microsoft refused the sign-in Git used (a saved sign-in may have expired), so setup tries the upload once more." };
+  const CHECK_AGAIN = { kind: "check-timeout", wait: UPLOAD_RETRY_WAIT_SECONDS, says: "A check on Microsoft's side timed out, so setup tries the upload once more in a few seconds." };
+  if (!(UPLOAD_RETRY_WAIT_SECONDS > 0 && UPLOAD_RETRY_WAIT_SECONDS <= 30)) failures.push(`self-test: UPLOAD_RETRY_WAIT_SECONDS is ${UPLOAD_RETRY_WAIT_SECONDS}, not a brief wait (1 to 30 seconds)`);
+  const gitText = (n) => GIT_SAID_TESTS.find(([what]) => what === n)[1];
+  const RETRY_TESTS = [
+    ["refused after sign-in", [], SIGN_IN_AGAIN],
+    ["refused after sign-in", ["sign-in"], null],
+    ["rejected by a check that timed out", [], CHECK_AGAIN],
+    ["rejected by a check that timed out", ["sign-in"], CHECK_AGAIN],
+    ["rejected by a check that timed out", ["check-timeout"], null],
+    ["window closed (Credential Manager 2.9), console prompt on", [], null],
+    ["rejected by a check", [], null],
+  ];
+  for (const [n, tried, want] of RETRY_TESTS) {
+    const got = uploadRetry(gitText(n), tried);
+    if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: uploadRetry (${n}, tried ${JSON.stringify(tried)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  }
+  // The words before the upload (setup-check.mjs uploadWords), for the window setup runs in and the account it signed in with: on a
+  // first install the lead line and the advice (one line in the window, two paragraphs in a dialog), on an update one line.
+  const UPLOAD_LEAD = "Next, setup uploads your copy to Microsoft.";
+  const advice = (signInAs, window) =>
+    `Git may ask you to sign in once more, in a small window named Git Credential Manager. If it does, choose "Sign in with your browser" and ${signInAs}. Don't close the small window: come back to ${window} when the browser says the sign-in worked.`;
+  const updateLine = (signInAs) =>
+    `Git may ask you to sign in again, in a small window named Git Credential Manager: choose "Sign in with your browser", ${signInAs}, and leave the small window open until the browser says the sign-in worked.`;
+  const SAME_ACCOUNT = "sign in with the same work or school account you used at the start";
+  const WORDS_TESTS = [
+    [["first", "the black window", "ana@contoso.example"], [UPLOAD_LEAD, advice("sign in as ana@contoso.example", "the black window")]],
+    [["first", "the Terminal window", ""], [UPLOAD_LEAD, advice(SAME_ACCOUNT, "the Terminal window")]],
+    [["first", "this window", 'x" & del %TEMP%'], [UPLOAD_LEAD, advice(SAME_ACCOUNT, "this window")]], // never a name a shell would read
+    [["update", "the black window", "ana@contoso.example"], [updateLine("sign in as ana@contoso.example")]],
+    [["update", "the Terminal window", ""], [updateLine(SAME_ACCOUNT)]],
+  ];
+  for (const [args, want] of WORDS_TESTS) {
+    const got = uploadWords(...args);
+    if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: uploadWords(${args.map((a) => JSON.stringify(a)).join(", ")}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  }
+  // The commands the PowerShell and Mac installers run: git-retry [<kinds already tried>] prints "<kind> <seconds to wait> <line to
+  // show>" (exit 0) or nothing (exit 1); upload-stop [<account>] prints the stop's text; upload-words <first|update> <window>
+  // [<account>] prints the words, one paragraph a line.
   {
-    const check = (args, input) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), ...args], { input, encoding: "utf8" });
-    const text = (n) => GIT_SAID_TESTS.find(([what]) => what === n)[1];
-    for (const [n, want] of [["refused after sign-in", "sign-in"], ["rejected by a check that timed out", "check-timeout"], ["window closed (Credential Manager 3)", ""]]) {
-      const run = check(["git-retry"], text(n));
-      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
-      if (!ok) failures.push(`self-test: setup-check.mjs git-retry (${n}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    const check = (args, input = "") => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), ...args], { input, encoding: "utf8" });
+    const line = (r) => `${r.kind} ${r.wait} ${r.says}\n`;
+    for (const [n, tried, want] of [
+      ["refused after sign-in", [], line(SIGN_IN_AGAIN)],
+      ["refused after sign-in", ["sign-in"], ""],
+      ["rejected by a check that timed out", [], line(CHECK_AGAIN)],
+      ["rejected by a check that timed out", ["sign-in", "check-timeout"], ""],
+      ["rejected by a check that timed out", ["sign-in check-timeout"], ""], // the Mac hands the kinds tried as one word list
+      ["window closed (Credential Manager 3)", [], ""],
+    ]) {
+      const run = check(["git-retry", ...tried], gitText(n));
+      const ok = want ? run.status === 0 && run.stdout === want : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs git-retry ${tried.join(" ")} (${n}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
     }
-    const run = check(["upload-stop", "ana@contoso.example"], text("refused after sign-in"));
-    if (run.status !== 0 || run.stdout !== `${uploadStop(text("refused after sign-in"), "ana@contoso.example")}\n`) {
+    const run = check(["upload-stop", "ana@contoso.example"], gitText("refused after sign-in"));
+    if (run.status !== 0 || run.stdout !== `${uploadStop(gitText("refused after sign-in"), "ana@contoso.example")}\n`) {
       failures.push(`self-test: setup-check.mjs upload-stop gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
     }
+    for (const [args, want] of WORDS_TESTS.slice(0, 2).concat(WORDS_TESTS.slice(3))) {
+      const words = check(["upload-words", ...args]);
+      if (words.status !== 0 || words.stdout !== `${want.join("\n")}\n`) failures.push(`self-test: setup-check.mjs upload-words ${args.join(" ")} gave exit ${words.status} and ${JSON.stringify(words.stdout)}`);
+    }
+    const unknown = check(["upload-words", "later", "the black window"]);
+    if (unknown.status !== 2) failures.push(`self-test: setup-check.mjs upload-words later gave exit ${unknown.status}, not 2 (usage)`);
   }
   // The account setup signed in with, read from `ms auth status --json` (the active account), for the words before the upload.
   const ACCOUNT_TESTS = [

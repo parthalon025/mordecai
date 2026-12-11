@@ -315,10 +315,12 @@ try {
     }
     # NoPrivateText: the last message holds no address of the Git host, no id and no user folder.
     if ($ph.NoPrivateText) { $seen = @($seen) + @(Test-NoPrivateText $last $sandbox) }
-    # Upstream: the remote the copy's branch tracks afterwards.
+    # Upstream: the remote the copy's branch tracks afterwards (the branch it is on, as the installers' own upload rule reads it).
     if ($ph.Upstream) {
-      $tracks = "$(& git -C $appDir config branch.main.remote)".Trim()
-      if ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch tracks '$tracks', not '$($ph.Upstream)'") }
+      $branch = "$(& git -C $appDir symbolic-ref --quiet --short HEAD)".Trim()
+      $tracks = if ($branch) { "$(& git -C $appDir config --get "branch.$branch.remote")".Trim() } else { '' }
+      if (-not $branch) { $seen = @($seen) + @("the copy is on no branch, so it tracks no remote (not '$($ph.Upstream)')") }
+      elseif ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch $branch tracks '$tracks', not '$($ph.Upstream)'") }
     }
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }

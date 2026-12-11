@@ -576,13 +576,22 @@ const GIT_LINE = new RegExp(
 // and code window, and the Microsoft sign-in library's own cancel.
 const CANCEL = /User cancell?ed (?:dialog|device code authentication|authentication|the credential request)|told us to quit/i;
 const QUIT = /told us to quit/i;
-const MICROSOFT_CODE = /\bAADSTS\d+/;
+const MICROSOFT_CODE = /\bAADSTS(\d+)/;
+// Microsoft error codes that are the Manager's move, not the organization's block: an account this organization doesn't hold
+// (another organization's account, or none by that name: 50020, 50034, 90072), and a grant that expired or was revoked
+// (inactivity, a revoked session, a password change: 700082, 50173, 50133). Both read as a refused sign-in. Every other code
+// (Conditional Access, a policy) is the organization's block.
+const REFUSED_CODE = /^(?:50020|50034|90072|700082|50173|50133)$/;
 const CHECK_REJECTED = /^! \[remote rejected\] .*\((.*)\)$/;
 const TIMED_OUT = /\btimed? ?out\b|\btime-out\b/i;
 const BEHIND = /^! \[rejected\] .*\((?:fetch first|non-fast-forward)\)$/;
 const SIGN_IN_REFUSED = /Authentication failed for/;
 const REFUSED = /Authentication failed for|returned error: 40[13]\b/;
 const CUT_OFF = /RPC failed|unexpected disconnect|remote end hung up|early EOF|Connection was reset|Empty reply/i;
+// Any refusal Git prints with its reason in brackets (" ! [rejected] HEAD -> main (stale info)"): the line to quote when no cause
+// above reads it. The closing lines name only the address, so they are never quoted.
+const PUSH_REFUSED = /^! \[(?:rejected|remote rejected|remote failure)\] .*\(.+\)$/;
+const CLOSING = /failed to push some refs|^To \S+$/;
 const UNREACHABLE = /Could not resolve (?:host|proxy)|Failed to connect to|Could(?:n't| not) connect to server|Connection refused/i;
 
 // Private details out of one line of what Git said: trace and correlation ids dropped; in a Microsoft error sentence every
@@ -604,9 +613,10 @@ function cleanGitLine(line) {
 /**
  * What Git said when setup's upload failed, from Git's error stream: the cause, the one line a stop quotes after "Git said:"
  * (private details hidden; "" when no line names the cause), whether a check that rejected the upload timed out, and whether
- * setup uploads once more ("sign-in" when the host refused a sign-in with no sign-in window closed before it: a stored
- * sign-in that expired, or a fresh one refused on first use; "check-timeout" when a check on Microsoft's side timed out).
- * Causes: window-closed, blocked, browser-refused, refused, rejected, behind, cut-off, unreachable, unknown.
+ * setup uploads once more ("sign-in" when Git says "Authentication failed for" and no sign-in window was closed before it: a
+ * stored sign-in that expired, or a fresh one refused on first use; "check-timeout" when a check on Microsoft's side timed out).
+ * Causes: window-closed, blocked, browser-refused, refused, rejected, behind, cut-off, unreachable, unknown. A Microsoft error
+ * code is "blocked" (the IT admin's move) unless it is one of REFUSED_CODE (the Manager's: another account, an expired grant).
  */
 export function gitSaid(text) {
   const lines = [];
@@ -620,7 +630,10 @@ export function gitSaid(text) {
   const said = (cause, line = "", more = {}) => ({ cause, line: line ? cleanGitLine(line) : "", timedOut: false, retry: "", ...more });
   const find = (re) => plain.find((line) => re.test(line));
   if (find(CANCEL)) return said("window-closed", plain.find((line) => CANCEL.test(line) && !QUIT.test(line)));
-  if (find(MICROSOFT_CODE)) return said("blocked", find(MICROSOFT_CODE));
+  // From here no sign-in window was closed: a refused sign-in is tried once more, whichever line Git printed first.
+  const retrySignIn = find(SIGN_IN_REFUSED) ? "sign-in" : "";
+  const code = find(MICROSOFT_CODE);
+  if (code) return said(REFUSED_CODE.test(MICROSOFT_CODE.exec(code)[1]) ? "refused" : "blocked", code, { retry: retrySignIn });
   if (find(/Missing 'code' in response/)) return said("browser-refused", find(/Missing 'code' in response/));
   const rejected = find(CHECK_REJECTED);
   if (rejected) {
@@ -628,14 +641,12 @@ export function gitSaid(text) {
     return said("rejected", rejected, { timedOut, retry: timedOut ? "check-timeout" : "" });
   }
   if (find(BEHIND)) return said("behind", find(BEHIND));
-  if (find(REFUSED)) return said("refused", find(REFUSED), { retry: SIGN_IN_REFUSED.test(find(REFUSED)) ? "sign-in" : "" });
+  if (find(REFUSED)) return said("refused", find(SIGN_IN_REFUSED) ?? find(REFUSED), { retry: retrySignIn });
   if (find(CUT_OFF)) return said("cut-off", find(/RPC failed/) ?? find(CUT_OFF));
   if (find(UNREACHABLE)) return said("unreachable", find(UNREACHABLE));
-  const other = plain.filter((line) => !QUIT.test(line) && !/^hint:/.test(line));
-  return said(
-    "unknown",
-    other.find((line) => /^fatal:/.test(line)) ?? other.find((line) => /^error:/.test(line) && !/failed to push some refs/.test(line)) ?? other[other.length - 1],
-  );
+  if (find(PUSH_REFUSED)) return said("unknown", find(PUSH_REFUSED));
+  const other = plain.filter((line) => !QUIT.test(line) && !/^hint:/.test(line) && !CLOSING.test(line));
+  return said("unknown", other.find((line) => /^fatal:/.test(line)) ?? other.find((line) => /^error:/.test(line)) ?? other[other.length - 1]);
 }
 
 // Whose move it is, per cause, in the words a Manager reads (the account in "refused" when setup knows it).
@@ -674,6 +685,44 @@ export function uploadStop(text, account = "") {
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+/** How long setup waits before it uploads once more after a check on Microsoft's side timed out, in seconds. */
+export const UPLOAD_RETRY_WAIT_SECONDS = 10;
+
+// The one more upload, per kind of retry gitSaid names: how long setup waits first and the line the window shows.
+const UPLOAD_RETRY = {
+  "sign-in": { wait: 0, says: "Microsoft refused the sign-in Git used (a saved sign-in may have expired), so setup tries the upload once more." },
+  "check-timeout": { wait: UPLOAD_RETRY_WAIT_SECONDS, says: "A check on Microsoft's side timed out, so setup tries the upload once more in a few seconds." },
+};
+
+/**
+ * Whether setup uploads once more after a failed upload, from what Git said and the kinds of retry this run already made:
+ * { kind, wait, says } (wait in seconds; says, the line the window shows before it), or null. Each kind runs once a run, and
+ * none after the sign-in window was closed (gitSaid names no retry then), which would only open it again.
+ */
+export function uploadRetry(text, tried = []) {
+  const { retry } = gitSaid(text);
+  return retry && !tried.includes(retry) ? { kind: retry, ...UPLOAD_RETRY[retry] } : null;
+}
+
+/**
+ * The words setup shows before its upload, where Git Credential Manager may ask for a sign-in of its own, one paragraph an item:
+ * on a first install ("first") the lead line and the advice (the window shows them as one line, a dialog as two paragraphs),
+ * on an update ("update") one line. `window` names the window setup runs in, as the advice says it ("the black window", "the
+ * Terminal window", "this window"); `account` is the account setup signed in with (activeAccount). With no account name, the
+ * words say to use the same work or school account as at the start.
+ */
+export function uploadWords(kind, window, account = "") {
+  const name = accountName(account);
+  const signInAs = name ? `sign in as ${name}` : "sign in with the same work or school account you used at the start";
+  if (kind === "update") {
+    return [`Git may ask you to sign in again, in a small window named Git Credential Manager: choose "Sign in with your browser", ${signInAs}, and leave the small window open until the browser says the sign-in worked.`];
+  }
+  return [
+    "Next, setup uploads your copy to Microsoft.",
+    `Git may ask you to sign in once more, in a small window named Git Credential Manager. If it does, choose "Sign in with your browser" and ${signInAs}. Don't close the small window: come back to ${window} when the browser says the sign-in worked.`,
+  ];
 }
 
 // What was piped in; nothing when there is no input to read.
@@ -722,7 +771,8 @@ function teeErrors([file, ...words]) {
   child.on("close", (code) => finish(code ?? 1));
 }
 
-function main([command, folder, spec, lockDir]) {
+function main([command, ...args]) {
+  const [folder, spec, lockDir] = args;
   if (command === "tool" && folder && spec) {
     // An error nothing above expected must never read as 1 (node's own exit code for one), which would install the
     // tool without its lock.
@@ -747,16 +797,24 @@ function main([command, folder, spec, lockDir]) {
     return name ? 0 : 1;
   }
   if (command === "git-retry") {
-    const { retry } = gitSaid(readStdin());
-    if (retry) console.log(retry);
+    // The kinds of retry this run already made, as separate words or as one list (the Mac installer hands them as one).
+    const tried = args.flatMap((word) => word.split(/[\s,]+/)).filter(Boolean);
+    const retry = uploadRetry(readStdin(), tried);
+    if (retry) console.log(`${retry.kind} ${retry.wait} ${retry.says}`);
     return retry ? 0 : 1;
   }
   if (command === "upload-stop") {
-    console.log(uploadStop(readStdin(), folder ?? ""));
+    const [account = ""] = args;
+    console.log(uploadStop(readStdin(), account));
+    return 0;
+  }
+  if (command === "upload-words" && ["first", "update"].includes(args[0]) && args[1]) {
+    const [kind, window, account = ""] = args;
+    for (const paragraph of uploadWords(kind, window, account)) console.log(paragraph);
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry | upload-stop [<account>] (read what git push printed on its error stream)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>]",
   );
   return 2;
 }

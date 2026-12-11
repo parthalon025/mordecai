@@ -193,7 +193,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // noPrivateText: the last message holds no address of the Git host, no id and no home folder.
           ...(ph.noPrivateText ? privateTextProblems(last, sandbox) : []),
           // upstream: the remote the copy's branch tracks afterwards.
-          ...(ph.upstream && tracks !== ph.upstream ? [`the copy's branch tracks '${tracks}', not '${ph.upstream}'`] : []),
+          ...(ph.upstream && !tracks.branch ? [`the copy is on no branch, so it tracks no remote (not '${ph.upstream}')`] : []),
+          ...(ph.upstream && tracks.branch && tracks.remote !== ph.upstream ? [`the copy's branch ${tracks.branch} tracks '${tracks.remote}', not '${ph.upstream}'`] : []),
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
           ...npmCalls.filter((c) => c.refused).map((c) => `the installer tried to install the setup tool without its lock (npm ${c.argv.join(" ")})`),

@@ -379,10 +379,14 @@ export function lastMessage(result, records) {
   return result.transcript.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
 }
 
-/** The remote the copy's branch tracks (branch.main.remote), or "" when it tracks none. */
+/**
+ * The branch the copy is on and the remote it tracks (branch.<that branch>.remote, as the installers' own upload rule reads it):
+ * { branch, remote }, each "" when there is none.
+ */
 export function trackedRemote(appDir) {
-  const r = spawnSync("git", ["-C", appDir, "config", "--get", "branch.main.remote"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: appDir, GIT_CONFIG_NOSYSTEM: "1" } });
-  return (r.stdout ?? "").trim();
+  const git = (...args) => (spawnSync("git", ["-C", appDir, ...args], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: appDir, GIT_CONFIG_NOSYSTEM: "1" } }).stdout ?? "").trim();
+  const branch = git("symbolic-ref", "--quiet", "--short", "HEAD");
+  return { branch, remote: branch ? git("config", "--get", `branch.${branch}.remote`) : "" };
 }
 
 /**

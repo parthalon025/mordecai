@@ -369,36 +369,31 @@ save_to_git "Set up Mordecai"
 REMOTE="$(upload_remote)"
 [ -n "$REMOTE" ] || stop "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 # Git may ask for a sign-in of its own here, in Git Credential Manager's small window, which nothing before has mentioned. Said first:
-# a dialog and the Terminal window on a first install, one line on an update (a sign-in Git saved may have expired since).
-if [ -n "$ACCOUNT" ]; then SIGN_IN_AS="sign in as $ACCOUNT"; else SIGN_IN_AS="sign in with the same work or school account you used at the start"; fi
-if [ "$UPDATE" = yes ]; then
-  printf 'Git may ask you to sign in again, in a small window named Git Credential Manager: choose "Sign in with your browser", %s, and leave the small window open until the browser says the sign-in worked.\n' "$SIGN_IN_AS"
-else
-  UPLOAD_WORDS="Git may ask you to sign in once more, in a small window named Git Credential Manager. If it does, choose \"Sign in with your browser\" and $SIGN_IN_AS. Don't close the small window: come back to the Terminal window when the browser says the sign-in worked."
-  printf 'Next, setup uploads your copy to Microsoft. %s\n' "$UPLOAD_WORDS"
-  info "Next, setup uploads your copy to Microsoft.
-
-$UPLOAD_WORDS"
-fi
-# One more upload, once, when the host refused a sign-in that no closed window came before (a saved sign-in that expired, or a
-# fresh one refused on first use), and once, a few seconds later, when a check on Microsoft's side timed out. Never after the
-# sign-in window was closed: that would only open it again.
-SIGN_IN_RETRIED=no
-CHECK_RETRIED=no
+# a dialog and the Terminal window on a first install, one line on an update (a sign-in Git saved may have expired since). The words
+# are setup-check.mjs upload-words, one paragraph a line, the same on every route: one line in the Terminal, paragraphs in the dialog.
+if [ "$UPDATE" = yes ]; then UPLOAD_KIND=update; else UPLOAD_KIND=first; fi
+UPLOAD_WORDS="$(node "$SETUP_CHECK" upload-words "$UPLOAD_KIND" "the Terminal window" "$ACCOUNT")"
+NL='
+'
+printf '%s\n' "${UPLOAD_WORDS//$NL/ }"
+[ "$UPDATE" = yes ] || info "${UPLOAD_WORDS//$NL/$NL$NL}"
+# One more upload when what Git said calls for it (setup-check.mjs git-retry, given the kinds already made: each once a run, never
+# after the sign-in window was closed). It prints the kind, the seconds to wait first and the line to show.
+RETRIED=""
 until git_call push -u "$REMOTE" HEAD; do
-  RETRY="$(node "$SETUP_CHECK" git-retry < "$GIT_ERRORS" 2>/dev/null)"
-  if [ "$RETRY" = sign-in ] && [ "$SIGN_IN_RETRIED" = no ]; then
-    SIGN_IN_RETRIED=yes
-    printf 'Microsoft refused the sign-in Git used (a saved sign-in may have expired), so setup tries the upload once more.\n'
-  elif [ "$RETRY" = check-timeout ] && [ "$CHECK_RETRIED" = no ]; then
-    CHECK_RETRIED=yes
-    printf "A check on Microsoft's side timed out, so setup tries the upload once more in a few seconds.\n"
-    sleep 10
-  else
+  RETRY="$(node "$SETUP_CHECK" git-retry "$RETRIED" < "$GIT_ERRORS" 2>/dev/null)" || RETRY=""
+  if [ -z "$RETRY" ]; then
     UPLOAD_STOP="$(node "$SETUP_CHECK" upload-stop "$ACCOUNT" < "$GIT_ERRORS" 2>/dev/null)" || UPLOAD_STOP=""
     [ -n "$UPLOAD_STOP" ] || UPLOAD_STOP="Couldn't upload your copy to Microsoft."
     stop "$UPLOAD_STOP"
   fi
+  RETRY_KIND="${RETRY%% *}"
+  RETRY="${RETRY#* }"
+  RETRY_WAIT="${RETRY%% *}"
+  RETRY_SAYS="${RETRY#* }"
+  RETRIED="${RETRIED:+$RETRIED }$RETRY_KIND"
+  printf '%s\n' "$RETRY_SAYS"
+  sleep "$RETRY_WAIT"
 done
 
 step "Publishing"

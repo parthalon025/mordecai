@@ -30,7 +30,8 @@
 //       gcm-cancel          the window closed, as Credential Manager 3 says it (an info: line, then quit=1: Git stops)
 //       gcm-cancel-2.9      the dialog closed, as Credential Manager 2.9 says it (Git then asks on its console)
 //       gcm-cancel-code     the code window closed
-//       gcm-blocked         the organization blocked the sign-in (a Microsoft error line with an AADSTS code, trace and correlation ids)
+//       gcm-blocked         the organization blocked the sign-in (a Microsoft error line with an AADSTS code, trace and correlation ids),
+//                           unwrapped, as Credential Manager 2.9 prints it
 //       gcm-blocked-wrapped the same, wrapped at 80 columns, as Credential Manager 3 writes to a stream that isn't a console
 //       gcm-browser-refused the browser came back without a sign-in code
 //     store keeps the password Git hands it; erase forgets it (the way to renew stays). State: <FAKE_MS_STATE>/fake-gcm.json; every call
