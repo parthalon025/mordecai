@@ -49,6 +49,15 @@
 //   node scripts/install/setup-check.mjs upload-words <first|update> <window> [<account>]
 //     0  the words before the upload are printed, one paragraph a line (uploadWords): <window> as the advice names it ("the
 //        black window", "the Terminal window"), <account> the one setup signed in with
+//   node scripts/install/setup-check.mjs updates-words <question|warning|closing> <windows|mac> <setup folder> <program>
+//     The last step's words (updatesWords below), from the state of each part on standard input, one line a part: "files=made",
+//     "desktop=denied", "weekly=declined"; a line "<part>.said=<what the platform said>" adds the one line it said. The parts are
+//     files, programs (Start menu, Windows only), desktop and weekly; the states made, denied, missing, failed, and for weekly also
+//     declined and not-offered. <program> is the one that writes (powershell.exe, node.exe), as the warning asks IT to allow it.
+//     0  the words are printed (closing: the update sentence, then the Uninstall sentence, one a line; a place named by its folder
+//        puts that path on its own line)
+//     1  there are none: no failure to warn about, or no weekly question to ask (the setup folder's files failed)
+//     2  the arguments or a part state are not ones this knows
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
@@ -729,6 +738,110 @@ export function uploadWords(kind, window, account = "") {
   ];
 }
 
+/** The five states a part comes back in, and the parts. A part not given is not attempted (files, when absent, was made). */
+const PART_STATES = {
+  files: ["made", "denied", "missing", "failed"],
+  programs: ["made", "denied", "missing", "failed"],
+  desktop: ["made", "denied", "missing", "failed"],
+  weekly: ["made", "declined", "denied", "failed", "not-offered"],
+};
+const UNINSTALL_SENTENCE = "Uninstall Mordecai, next to it, removes Mordecai from this computer.";
+
+/**
+ * Where Update Mordecai is, from the Desktop and Start menu states (the made ones count; the Mac gives the Desktop alone): "on your
+ * desktop or in the Start menu", "in the Start menu", "on your desktop", or with neither "in this folder:" and the setup folder's
+ * path on its own line (just "in this folder:" when no folder is given). The one rule every caller of the last step's words shares.
+ */
+export function iconWhere(states, folder = "") {
+  const places = [states?.desktop === "made" && "on your desktop", states?.programs === "made" && "in the Start menu"].filter(Boolean);
+  return places.length ? places.join(" or ") : `in this folder:${folder ? `\n${folder}` : ""}`;
+}
+
+/**
+ * The sentences as one paragraph: a space between them, a line break where the sentence before ends in a path on its own line
+ * (the PowerShell route's dialog and the Mac's join the closing words so; the no-PowerShell route prints each on its own line).
+ */
+export const joinSentences = (sentences) => sentences.reduce((all, one, i) => (i ? `${all}${sentences[i - 1].includes("\n") ? "\n" : " "}${one}` : one), "");
+
+const failedPart = (state) => state !== undefined && state !== "made";
+
+// Why an icon place failed, in the words a Manager reads and whose move it is. `os` is the platform's name, `program` the one that writes.
+const ICON_REASON = {
+  windows: {
+    desktop: {
+      denied: (program) => `Windows refused to change your desktop folder. If your company turned on Controlled folder access, ask your IT admin to allow ${program} to change it, then run setup again.`,
+      missing: () => "Your desktop folder isn't available right now (it may be kept on a network drive that isn't connected). Connect it and run setup again.",
+    },
+    programs: {
+      denied: (program) => `Windows refused to change your Start menu folder. Ask your IT admin to allow ${program} to change it, then run setup again.`,
+      missing: () => "Your Start menu folder isn't available. Run setup again once it is.",
+    },
+  },
+  mac: {
+    desktop: {
+      denied: () =>
+        "macOS refused to let Terminal change your desktop folder. In System Settings, Privacy & Security, Files & Folders, allow Terminal to use the Desktop Folder, then run setup again. If a company profile blocks it, ask your IT admin to allow it.",
+      missing: () => "There is no Desktop folder in your home folder, so the icons are only in the folder below.",
+    },
+  },
+};
+const OS_NAME = { windows: "Windows", mac: "macOS" };
+
+/**
+ * The last step's words, from what each part made, as setup-check.mjs updates-words gives them. `kind`: "question" (the weekly
+ * question's last sentence, "" when the question is not asked), "warning" (what failed, whose move it is, and where to update; ""
+ * when nothing failed) or "closing" (the update sentence, then the Uninstall sentence; just "To update later, update the way you
+ * installed." when the setup folder's files failed). `parts` holds a state for files, programs, desktop and weekly, and `said`,
+ * the one line the platform said for a part. With every icon made the question and closing words are the same bytes as before.
+ */
+export function updatesWords(kind, platform, folder, program, parts = {}) {
+  const os = OS_NAME[platform];
+  const { files = "made", programs, desktop, weekly = "not-offered", said = {} } = parts;
+  const states = { desktop, programs: platform === "mac" ? undefined : programs };
+  const where = iconWhere(states, folder);
+  const here = where.startsWith("in this folder:");
+  if (kind === "question") return files === "made" ? `You can also update any time with ${here ? "Update Mordecai " : "the Update Mordecai icon "}${where}` + (here ? "" : ".") : "";
+  if (kind === "closing") {
+    if (files !== "made") return ["To update later, update the way you installed."];
+    return [`To update later, double-click Update Mordecai ${where}${here ? "" : "."}`, UNINSTALL_SENTENCE];
+  }
+  // What the platform said, as a sentence of its own: its words come through byte for byte, with a full stop added when it ends without one.
+  const saidBy = (part) => (said[part] ? `${os} said: ${said[part]}${/[.!?]$/.test(said[part]) ? "" : "."}` : "");
+  if (files !== "made") {
+    return joinSentences([`Mordecai is published, but setup couldn't write its update files in ${folder}.`, saidBy("files"), "You can update any time the way you installed."].filter(Boolean));
+  }
+  const icons = [["desktop", "on your desktop"], ["programs", "in the Start menu"]].filter(([part]) => part === "desktop" || platform !== "mac").filter(([part]) => failedPart(states[part]));
+  const weeklyFailed = weekly === "denied" || weekly === "failed";
+  if (!icons.length && !weeklyFailed) return "";
+  const sentences = [];
+  const weeklyReason = weekly === "denied" && platform === "windows" ? "Windows didn't let your account add it to Task Scheduler. Ask your IT admin to allow it, or update by hand when you want a new version." : saidBy("weekly");
+  if (icons.length) {
+    sentences.push(`Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons ${icons.map(([, place]) => place).join(" or ")}.`);
+    for (const [part] of icons) sentences.push(ICON_REASON[platform][part]?.[states[part]]?.(program) ?? saidBy(part));
+    if (weeklyFailed) sentences.push("The weekly check for new versions couldn't be set up either.", weeklyReason);
+  } else {
+    sentences.push("Mordecai is published, but the weekly check for new versions couldn't be set up.", weeklyReason);
+  }
+  sentences.push(`You can update any time with ${here ? "Update Mordecai " : "the Update Mordecai icon "}${where}${here ? "" : "."}`);
+  if (platform === "mac" && icons.length) sentences.push("Setup opened that folder for you.");
+  return joinSentences(sentences.filter(Boolean));
+}
+
+/** The part states a shell hands updates-words: lines of "part=state" and "part.said=text", or null when a part or state is unknown. */
+function readParts(text) {
+  const parts = { said: {} };
+  for (const raw of String(text).split(/\r?\n/)) {
+    if (!raw.trim()) continue;
+    const at = raw.indexOf("=");
+    const [key, value] = at < 0 ? [raw.trim(), ""] : [raw.slice(0, at).trim(), raw.slice(at + 1).replace(/^\uFEFF/, "").trim()];
+    const said = /^(\w+)\.said$/.exec(key);
+    if (said && PART_STATES[said[1]]) parts.said[said[1]] = value;
+    else if (PART_STATES[key]?.includes(value)) parts[key] = value;
+    else return null;
+  }
+  return parts;
+}
+
 // What was piped in; nothing when there is no input to read.
 function readStdin() {
   try {
@@ -817,8 +930,20 @@ function main([command, ...args]) {
     for (const paragraph of uploadWords(kind, window, account)) console.log(paragraph);
     return 0;
   }
+  if (command === "updates-words") {
+    const [kind, platform, setupFolder, program = ""] = args;
+    const parts = readParts(readStdin());
+    if (!["question", "warning", "closing"].includes(kind) || !OS_NAME[platform] || !setupFolder || !parts) {
+      console.log("Usage: node setup-check.mjs updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states, one part=state a line)");
+      return 2;
+    }
+    const words = updatesWords(kind, platform, setupFolder, program, parts);
+    const text = Array.isArray(words) ? words.join("\n") : words;
+    if (text) console.log(text);
+    return text ? 0 : 1;
+  }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>]",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states)",
   );
   return 2;
 }

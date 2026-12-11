@@ -88,6 +88,23 @@
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
 // PowerShell answers. The installer harness's recording PowerShell (tests/installer/recording-powershell.cs) fails a run for
 // any other start, comparing against RouteCheckArguments in tests/installer/harness.psm1; each .cmd's line must be that text.
+// Sixteenth rule: INSTALL.md does not recommend Documents, Desktop or OneDrive as the place to unzip (spec #304). On a Microsoft 365
+// computer Documents is usually inside "OneDrive - <organization>", where OneDrive syncs a build's tens of thousands of files and an
+// `&`, `^` or `;` in the path stops the build. A plain name match can't be the rule (the guide names those folders as the reasons),
+// so it fails on recommendation patterns over the whole file (GUIDE_RECOMMENDS). The rule is the first reader of INSTALL.md, and the
+// guide reader (readGuide) and its one row helper (findGuideRow) are written once here for every later check of the guide.
+// Seventeenth rule: the downloads list (scripts/install/downloads.txt, docs/adr/0021), the programs setup may download into the
+// setup folder when the computer's own installer can't, pinned with their SHA-256. Its format is one cmd, PowerShell and the
+// Mac's bash 3.2 can all read before Node.js exists: five fields separated by single spaces, a known program and chip, a
+// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per Windows chip. Each Windows
+// shell names the Node.js floor once (NODE_FLOOR, $NodeFloor), both the same; the pinned Node.js is at or above it, and every
+// "Node.js <n> or newer" and "needs <n> or newer" in the Windows shells and the setup Module equals it. Proven on fixtures every run.
+// Nineteenth rule: the Mac installer writes the Update icon only by moving a new file into place. bash also keeps its place in a running
+// script as a byte count, and setup rewrites the Update icon (the setup folder's and the Desktop's) during that icon's own run, so an
+// icon written in place reads on in the middle of the new text once the update returns, as soon as a release changes the icon's text.
+// A move within one folder gives the name a new file, and the running bash keeps reading the file it opened. No Mac script may write
+// an Update Mordecai.command with an output redirect into it, a copy onto it or tee; install-mac.sh moves a file over the setup
+// folder's icon and over the Desktop's. Proven on fixtures every run: the in-place write fails, the move passes.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -102,6 +119,8 @@ import {
   foreignSdkImports,
   gestaltNamed,
   gitSaid,
+  iconWhere,
+  joinSentences,
   microsoftImports,
   parseSpec,
   prepareSdk,
@@ -112,6 +131,7 @@ import {
   signedOut,
   toolState,
   treeDrift,
+  updatesWords,
   UPLOAD_RETRY_WAIT_SECONDS,
   uploadRetry,
   uploadStop,
@@ -456,6 +476,21 @@ export function codeLines(rel, text) {
   return code;
 }
 
+// The eighteenth rule: the places Update Mordecai is are the Module's words, not the installers' (spec #280). A fixed "on your desktop or in
+// the Start menu" or "on your desktop" in an installer says an icon exists whether or not it was made, which is what the last step's
+// words (setup-check.mjs updatesWords) now decide from what each part made. Comments are exempt, and so is the Module itself. The rule
+// is switched on per installer by the ticket that moves it to the Module (ICON_PLACE_ON); until then the installer is an expected hit.
+export const ICON_PLACE_INSTALLERS = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
+export const ICON_PLACE_ON = [];
+const FIXED_ICON_PLACE = /on your desktop/;
+/** The code lines of an installer's text that hold a fixed icon place, as one problem each. */
+export function fixedIconPlaceProblems(rel, text) {
+  if (!ICON_PLACE_INSTALLERS.includes(rel)) return [];
+  return codeLines(rel, text)
+    .filter(({ line }) => FIXED_ICON_PLACE.test(line))
+    .map(({ n }) => `${rel}:${n}: holds a fixed icon place ("on your desktop ..."). Take where Update Mordecai is from the Module (setup-check.mjs updatesWords or iconWhere), so the words name only what was made.`);
+}
+
 /** The frozen files that `listing(folder)` (the names in a folder, "." for the top) doesn't list, by exact name: a case-only rename counts. */
 export function frozenFileProblems(files, listing) {
   return files
@@ -705,6 +740,281 @@ export function writeUpdateIcon(source, route, out) {
   if (text.split("\r\n").some((line) => STARTS_POWERSHELL.test(line))) return "the icon text starts PowerShell, so it is never written to disk";
   fs.writeFileSync(out, text, "latin1");
   return null;
+}
+
+// ---- The guide reader and the sixteenth rule: INSTALL.md ----
+const GUIDE_REL = "INSTALL.md";
+const GUIDE_TROUBLE = "If something goes wrong";
+
+// Splits a table line into its cells: the pipe inside backticks or written \| is text, not a cell edge.
+function tableCells(line) {
+  const cells = [];
+  let cell = "";
+  let code = false;
+  const body = line.trim().replace(/^\|/, "").replace(/\|$/, (m, at, all) => (all[at - 1] === "\\" ? m : ""));
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === "\\" && body[i + 1] === "|") { cell += "|"; i++; continue; }
+    if (ch === "`") code = !code;
+    if (ch === "|" && !code) { cells.push(cell.trim()); cell = ""; continue; }
+    cell += ch;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+// The one reader of INSTALL.md. Returns { text, blocks, rows }: the file's text; its blocks (the chunks between blank lines, with
+// the line each starts on); and the rows of the "If something goes wrong" table, each { first, whole, line } (the first cell and
+// the whole row's text). Every check of the guide reads through this: write no second reader.
+export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf8")) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const blocks = [];
+  let start = -1;
+  const flush = (end) => {
+    if (start >= 0) blocks.push({ text: lines.slice(start, end).join("\n").trim(), line: start + 1 });
+    start = -1;
+  };
+  lines.forEach((line, at) => {
+    if (line.trim() === "") flush(at);
+    else if (start < 0) start = at;
+  });
+  flush(lines.length);
+  const rows = [];
+  let inSection = false;
+  let header = 0;
+  lines.forEach((line, at) => {
+    if (/^##\s/.test(line)) { inSection = line.replace(/^##\s+/, "").trim() === GUIDE_TROUBLE; header = 0; return; }
+    if (!inSection || !line.trim().startsWith("|")) return;
+    if (header++ < 2) return; // the column names and the |---| line
+    const cells = tableCells(line);
+    rows.push({ first: cells[0], whole: cells.join(" | "), line: at + 1 });
+  });
+  return { text, blocks, rows };
+}
+
+// The words a row or paragraph opens with, without the quotes, backticks and bold marks that dress them.
+const plainStart = (s) => s.replace(/^[\s"'`*_>(]+/, "").toLowerCase();
+
+// The one row helper for the guide's checks. The predicate is one of:
+//   { opens: words }       the rows whose first cell opens with the words
+//   { contains: phrase }   the rows whose whole text holds the phrase
+//   { perCause: [phrases] } one row per cause: a list of problems (empty when each phrase is in exactly one row and no row holds two)
+//   { paragraphStart: heading } the blocks that start with the heading constant (a bold lead counts), for "does the heading start a paragraph"
+// The first, second and fourth return the matches (rows, or blocks); the third returns the problems.
+export function findGuideRow(guide, predicate) {
+  if ("opens" in predicate) return guide.rows.filter((row) => plainStart(row.first).startsWith(plainStart(predicate.opens)));
+  if ("contains" in predicate) return guide.rows.filter((row) => row.whole.includes(predicate.contains));
+  if ("paragraphStart" in predicate) return guide.blocks.filter((block) => plainStart(block.text).startsWith(plainStart(predicate.paragraphStart)));
+  if ("perCause" in predicate) {
+    const problems = [];
+    const causes = predicate.perCause;
+    for (const cause of causes) {
+      const hits = guide.rows.filter((row) => row.whole.includes(cause));
+      if (hits.length === 0) problems.push(`${GUIDE_REL}: no row of "${GUIDE_TROUBLE}" holds "${cause}".`);
+      else if (hits.length > 1) problems.push(`${GUIDE_REL}: "${cause}" is in ${hits.length} rows of "${GUIDE_TROUBLE}" (lines ${hits.map((h) => h.line).join(", ")}); each cause has one row.`);
+    }
+    for (const row of guide.rows) {
+      const held = causes.filter((cause) => row.whole.includes(cause));
+      if (held.length > 1) problems.push(`${GUIDE_REL}: the row at line ${row.line} holds the phrases of ${held.length} causes (${held.map((c) => `"${c}"`).join(", ")}); each cause has its own row.`);
+    }
+    return problems;
+  }
+  throw new Error("findGuideRow: the predicate must have opens, contains, perCause or paragraphStart");
+}
+
+// The sixteenth rule's patterns: a sentence that recommends one of these folders as the place to unzip.
+export const GUIDE_RECOMMENDS = [
+  [/such as (your )?(Documents|Desktop|OneDrive)/i, "recommends Documents, Desktop or OneDrive with \"such as\""],
+  [/cd (~|%USERPROFILE%|\$HOME)[/\\](Documents|Desktop|OneDrive)/i, "sends the reader into a folder under Documents, Desktop or OneDrive with cd"],
+];
+export function guideFolderProblems(guide) {
+  const problems = [];
+  guide.text.replace(/\r\n/g, "\n").split("\n").forEach((line, at) => {
+    for (const [re, why] of GUIDE_RECOMMENDS) {
+      if (re.test(line)) problems.push(`${GUIDE_REL}:${at + 1}: ${why}; unzip into the user folder (C:\\Users\\<you>, or the folder with your name under Users on a Mac): Documents is usually inside OneDrive, which syncs the build.`);
+    }
+  });
+  return problems;
+}
+
+// The Smart App Control wording rule: Windows 11 with Smart App Control on blocks a downloaded .cmd file with a dialog that has no
+// "Run anyway" button, before any Mordecai line runs, so the guide is the only help (spec #275). It reads the guide through readGuide
+// and findGuideRow. A unit is a list item with its continuation lines, or one table row (a block of the reader, split at each item).
+const SAC = "Smart App Control";
+const SAC_TITLE = `${SAC} blocked a file that may be unsafe`;
+const SAC_ROW_NAMES = ["Get-Mordecai.cmd", "Install-Mordecai.cmd", "Uninstall-Mordecai.cmd", "Mordecai.zip", "Unblock"];
+const SAC_OFF = /\b(turn(s|ed|ing)?|switch(es|ed|ing)?|tak(e|es|ing)|set(s|ting)?|shut(s|ting)?)\b[^.!?]*\boff\b|\bdisabl(e|es|ed|ing)\b/i;
+const guideUnits = (guide) => guide.blocks.flatMap((block) => block.text.split(/\n(?=\s*(?:[-*]\s|\d+\.\s|\|))/).map((text) => ({ text, line: block.line })));
+export function guideSmartAppControlProblems(guide) {
+  const problems = [];
+  const lacks = (text) => [SAC, "Unblock"].filter((word) => !text.includes(word));
+  for (const unit of guideUnits(guide)) {
+    if (unit.text.includes("Run anyway") && lacks(unit.text).length) {
+      problems.push(`${GUIDE_REL}:${unit.line}: a "Run anyway" sentence has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item or table row; a PC with ${SAC} on shows no Run anyway button, so say how to unblock the file.`);
+    }
+    if (/\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text) && lacks(unit.text).length) {
+      problems.push(`${GUIDE_REL}:${unit.line}: the Uninstall-Mordecai.cmd download link has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item; a downloaded .cmd file is blocked the same way.`);
+    }
+  }
+  if (!guideUnits(guide).some((unit) => /\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text))) {
+    problems.push(`${GUIDE_REL}: no list item holds the Uninstall-Mordecai.cmd download link, so the ${SAC} sentence has nothing to sit beside.`);
+  }
+  const rows = findGuideRow(guide, { opens: SAC_TITLE });
+  if (rows.length === 0) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has no row that starts with the dialog title "${SAC_TITLE}".`);
+  for (const row of rows) {
+    const missing = SAC_ROW_NAMES.filter((name) => !row.whole.includes(name));
+    if (missing.length) problems.push(`${GUIDE_REL}:${row.line}: the ${SAC} row doesn't name ${missing.map((w) => `"${w}"`).join(", ")}.`);
+  }
+  for (const block of guide.blocks) {
+    for (const sentence of block.text.replace(/\s*\n\s*/g, " ").split(/(?<=[.!?])\s+/)) {
+      if (sentence.includes(SAC) && SAC_OFF.test(sentence)) problems.push(`${GUIDE_REL}:${block.line}: a sentence about ${SAC} advises turning it off or disabling it; the guide says "Leave ${SAC} as it is".`);
+    }
+  }
+  return problems;
+}
+
+// ---- The seventeenth rule: the downloads list and the Node.js floor (docs/adr/0021) ----
+
+// The pinned downloads setup may fetch into the setup folder when the computer's own installer can't: one entry per line,
+// "program version platform-chip sha256 file-name", single spaces, # starts a comment. A later package adds its program or chip here.
+export const DOWNLOADS_REL = "scripts/install/downloads.txt";
+export const DOWNLOAD_PROGRAMS = ["node"];
+export const DOWNLOAD_CHIPS = ["win-x64", "win-arm64"];
+// The Node.js lines every Windows shell needs: exactly one per chip.
+const NODE_CHIPS = ["win-x64", "win-arm64"];
+
+/** The downloads list's problems: each line's format, one Node.js line per Windows chip, and each Node.js major at or above `floor` (when known). */
+export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
+  const problems = [];
+  const seen = {};
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (line === "" || line.startsWith("#")) return;
+    const at = `${rel}:${i + 1}`;
+    const fields = line.split(" ");
+    const [program, version, chip, hash, file] = fields;
+    // Counted by program and chip even when another field or a space is wrong, so one bad field is one problem.
+    const [p, , c] = line.trim().split(/\s+/);
+    if (p && c) seen[`${p} ${c}`] = (seen[`${p} ${c}`] ?? 0) + 1;
+    if (fields.length !== 5 || fields.some((f) => f === "")) {
+      problems.push(`${at}: needs five fields separated by single spaces (program version platform-chip sha256 file-name); cmd, PowerShell and the Mac's bash 3.2 all read it that way.`);
+      return;
+    }
+    if (!DOWNLOAD_PROGRAMS.includes(program)) problems.push(`${at}: unknown program "${program}" (known: ${DOWNLOAD_PROGRAMS.join(", ")}).`);
+    if (!DOWNLOAD_CHIPS.includes(chip)) problems.push(`${at}: unknown platform-chip "${chip}" (known: ${DOWNLOAD_CHIPS.join(", ")}).`);
+    if (!/^\d+\.\d+\.\d+$/.test(version)) problems.push(`${at}: the version "${version}" isn't three dot-separated numbers.`);
+    if (/^[0-9a-fA-F]{64}$/.test(hash) && hash !== hash.toLowerCase()) problems.push(`${at}: the SHA-256 is in uppercase; write its 64 hex characters in lowercase.`);
+    else if (!/^[0-9a-f]{64}$/.test(hash)) problems.push(`${at}: the SHA-256 isn't 64 lowercase hex characters (it has ${hash.length}).`);
+    if (program === "node" && chip.startsWith("win-")) {
+      const want = `node-v${version}-${chip}.zip`;
+      if (file !== want) problems.push(`${at}: a Windows Node.js file is named ${want} on nodejs.org, not ${file}.`);
+      const major = Number(version.split(".")[0]);
+      if (floor !== null && major < floor) problems.push(`${at}: Node.js ${version} is below the floor the Windows shells name (${floor}).`);
+    }
+  });
+  for (const chip of NODE_CHIPS) {
+    const count = seen[`node ${chip}`] ?? 0;
+    if (count !== 1) problems.push(`${rel}: has ${count} node lines for ${chip}; it needs exactly one, which the Windows shells read.`);
+  }
+  for (const [key, count] of Object.entries(seen)) {
+    if (count > 1 && !NODE_CHIPS.some((chip) => key === `node ${chip}`)) problems.push(`${rel}: has ${count} lines for ${key}; one program has one line per chip.`);
+  }
+  return problems;
+}
+
+// The Windows shells that check for Node.js before it exists, and how each names the Node.js floor (one constant definition).
+export const NODE_FLOOR_SHELLS = {
+  "scripts/install/install-windows.cmd": /^\s*set\s+"?NODE_FLOOR=([^"]*)"?\s*$/i,
+  "scripts/install/install-windows.ps1": /^\s*\$NodeFloor\s*=\s*(.*?)\s*$/,
+};
+// The setup Module: its sentences name the floor too.
+const SETUP_MODULE = "scripts/install/setup-check.mjs";
+
+/** The floor the Windows shells name (`texts`: file -> text), as { floor, problems }: floor is null unless each names it exactly once, as a whole number, and all the same. */
+export function nodeFloorProblems(texts) {
+  const problems = [];
+  const floors = {};
+  for (const [rel, text] of Object.entries(texts)) {
+    if (text === null) {
+      problems.push(`${rel}: is missing`);
+      continue;
+    }
+    const defs = codeLines(rel, text).flatMap(({ line }) => {
+      const m = NODE_FLOOR_SHELLS[rel].exec(line);
+      return m ? [m[1]] : [];
+    });
+    if (defs.length !== 1) problems.push(`${rel}: names the Node.js floor ${defs.length} times; it names it exactly once, and every comparison and sentence uses that name.`);
+    else if (!/^\d+$/.test(defs[0])) problems.push(`${rel}: the Node.js floor is ${defs[0]}; it is a whole number, written plainly.`);
+    else floors[rel] = Number(defs[0]);
+  }
+  const values = [...new Set(Object.values(floors))];
+  if (values.length > 1) problems.push(`The Windows shells name different Node.js floors: ${Object.entries(floors).map(([rel, n]) => `${rel} ${n}`).join(", ")}. They name the same one.`);
+  const floor = !problems.length && values.length === 1 ? values[0] : null;
+  return { floor, problems };
+}
+
+// A Node.js version the words name: "Node.js 24 or newer", "Node.js (version 24 or newer)", "needs 24 or newer".
+const FLOOR_LITERAL = /\bNode\.js\s+\(?(?:version\s+)?(\d+)\s+or\s+newer|\bneeds\s+(\d+)\s+or\s+newer/gi;
+/** The lines of one file whose "Node.js <n> or newer" or "needs <n> or newer" names a number other than `floor`. */
+export function floorLiteralProblems(rel, text, floor) {
+  return codeLines(rel, text).flatMap(({ line, n }) =>
+    [...line.matchAll(FLOOR_LITERAL)]
+      .map((m) => Number(m[1] ?? m[2]))
+      .filter((v) => v !== floor)
+      .map((v) => `${rel}:${n}: names Node.js ${v} or newer, but the Windows shells' floor is ${floor}. Build the number from the floor's name, or write the floor.`),
+  );
+}
+
+// ---- The nineteenth rule: the Mac Update icon is written by a move ----
+
+// A bash command line's words, with their quotes kept (a word in quotes stays one word).
+const shWords = (text) => text.match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']*)*/g) ?? [];
+
+/**
+ * Where a Mac script (`rel`, `text`) writes an Update Mordecai.command other than by moving a file over it: an output redirect into it,
+ * a copy onto it (cp, ditto, install, rsync) or tee. An icon is a word whose last path part is exactly "Update Mordecai.command", or a
+ * variable the script sets to one. With `moves` true (install-mac.sh) it must also move a file over the setup folder's icon and over
+ * the Desktop's (mv, last word).
+ */
+export function macIconWriteProblems(rel, text, { moves = false } = {}) {
+  const code = codeLines(rel, text);
+  const unquote = (word) => word.replace(/^(["'])(.*)\1$/, "$2");
+  const ICON = /(^|\/)Update Mordecai\.command$/;
+  const vars = new Map();
+  for (const { line } of code) {
+    for (const m of line.matchAll(/\b(\w+)=("[^"]*"|'[^']*'|\S+)/g)) if (ICON.test(unquote(m[2]))) vars.set(m[1], unquote(m[2]));
+  }
+  // The icon a word names, as its path, or null.
+  const icon = (word) => {
+    const w = unquote(word);
+    const v = /^\$\{?(\w+)\}?$/.exec(w)?.[1];
+    if (v !== undefined) return vars.get(v) ?? null;
+    return ICON.test(w) ? w : null;
+  };
+  const problems = [];
+  const moved = { setup: false, desktop: false };
+  const why = "bash reads on in a running script at its old byte count, and setup writes this icon during its own run; write a hidden file beside it, make it runnable, and move it over the icon (the nineteenth rule)";
+  for (const { line, n } of code) {
+    for (const m of line.matchAll(/(?:^|[^0-9&<>])>>?\|?[ \t]*("[^"]*"|'[^']*'|[^\s;&|)<>]+)/g)) {
+      if (icon(m[1])) problems.push(`${rel}:${n}: writes ${unquote(m[1])} with an output redirect into it; ${why}.`);
+    }
+    for (const part of line.split(/&&|\|\||;|\|/)) {
+      const words = shWords(part.trim()).filter((w) => !/^[0-9]?>/.test(w));
+      const at = words.findIndex((w) => /^(cp|ditto|install|rsync|tee|mv)$/.test(w));
+      if (at < 0) continue;
+      const tool = words[at];
+      const args = words.slice(at + 1).filter((w) => !w.startsWith("-"));
+      const targets = tool === "tee" ? args : args.slice(-1);
+      for (const t of targets) {
+        const named = icon(t);
+        if (!named) continue;
+        if (tool === "mv") moved[/(^|\/)Desktop\//.test(named) ? "desktop" : "setup"] = true;
+        else problems.push(`${rel}:${n}: writes ${unquote(t)} with ${tool} onto it; ${why}.`);
+      }
+    }
+  }
+  if (moves && !moved.setup) problems.push(`${rel}: never moves a file over the setup folder's Update Mordecai.command; ${why}.`);
+  if (moves && !moved.desktop) problems.push(`${rel}: never moves a file over the Desktop's Update Mordecai.command; ${why}.`);
+  return problems;
 }
 
 // The rules. Run only when the lint itself runs (the snapshot maker imports the extraction above).
@@ -1172,6 +1482,221 @@ function lint() {
     }
     const unknown = check(["upload-words", "later", "the black window"]);
     if (unknown.status !== 2) failures.push(`self-test: setup-check.mjs upload-words later gave exit ${unknown.status}, not 2 (usage)`);
+  }
+  // The last step's words (setup-check.mjs updatesWords, iconWhere): what a Manager reads after the icons, the weekly question and the
+  // weekly task, built from what each part made (#280). Every state combination on both platforms is run; the literals are today's text.
+  {
+    const FOLDER = "C:\\Users\\Zo\u00eb N\u00fa\u00f1ez\\AppData\\Local\\MordecaiSetup";
+    const MAC_FOLDER = "/Users/zo\u00eb/.mordecai-setup";
+    const UNINSTALL = "Uninstall Mordecai, next to it, removes Mordecai from this computer.";
+    // Today's text, copied from the installers: the Windows route's and the Mac's closing words are one paragraph; the no-PowerShell route prints two lines.
+    const TODAY = {
+      winQuestion: "You can also update any time with the Update Mordecai icon on your desktop or in the Start menu.",
+      macQuestion: "You can also update any time with the Update Mordecai icon on your desktop.",
+      winParagraph: "To update later, double-click Update Mordecai on your desktop or in the Start menu. Uninstall Mordecai, next to it, removes Mordecai from this computer.",
+      macParagraph: "To update later, double-click Update Mordecai on your desktop. Uninstall Mordecai, next to it, removes Mordecai from this computer.",
+      nodeLines: ["To update later, double-click Update Mordecai on your desktop or in the Start menu.", UNINSTALL],
+    };
+    const MOVE = /IT admin|run setup again|Connect it|You can update any time/;
+    const parts = (over = {}, said = {}) => ({ files: "made", programs: "made", desktop: "made", weekly: "made", ...over, said });
+    const win = (kind, over, said, program = "powershell.exe") => updatesWords(kind, "windows", FOLDER, program, parts(over, said));
+    const mac = (kind, over, said) => updatesWords(kind, "mac", MAC_FOLDER, "Terminal", parts({ programs: undefined, ...over }, said));
+    const eq = (what, got, want) => {
+      if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: updatesWords ${what} gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    };
+    const has = (what, got, re, want = true) => {
+      if (re.test(got) !== want) failures.push(`self-test: updatesWords ${what} gave ${JSON.stringify(got)}, ${want ? "expected" : "which must not match"} ${re}`);
+    };
+
+    // Every icon made: today's bytes.
+    eq("windows question, every part made", win("question"), TODAY.winQuestion);
+    eq("windows closing as a paragraph, every part made", joinSentences(win("closing")), TODAY.winParagraph);
+    eq("windows closing as two lines, every part made", win("closing", {}, {}, "node.exe"), TODAY.nodeLines);
+    eq("mac question, every part made", mac("question"), TODAY.macQuestion);
+    eq("mac closing as a paragraph, every part made", joinSentences(mac("closing")), TODAY.macParagraph);
+    eq("windows warning, every part made", win("warning"), "");
+    eq("mac warning, every part made", mac("warning"), "");
+    for (const weekly of ["declined", "not-offered"]) eq(`windows warning, weekly ${weekly}`, win("warning", { weekly }), "");
+
+    // Windows, Desktop denied, Start menu made: the Start menu is where to update, once for each program.
+    for (const program of ["powershell.exe", "node.exe"]) {
+      const warning = win("warning", { desktop: "denied" }, {}, program);
+      has(`windows desktop denied (${program}): Controlled folder access`, warning, /Controlled folder access/);
+      has(`windows desktop denied (${program}): the program`, warning, new RegExp(`allow ${program.replace(".", "\\.")} to change it`));
+      has(`windows desktop denied (${program}): the other program`, warning, new RegExp(program === "node.exe" ? "powershell" : "node\\.exe"), false);
+      has(`windows desktop denied (${program}): IT admin`, warning, /IT admin/);
+      has(`windows desktop denied (${program}): the Start menu to update`, warning, /You can update any time with the Update Mordecai icon in the Start menu\.$/);
+      has(`windows desktop denied (${program}): never the desktop to update`, warning.replace(/^[^.]*\./, ""), /on your desktop/, false);
+    }
+    eq("windows desktop denied: question", win("question", { desktop: "denied" }), "You can also update any time with the Update Mordecai icon in the Start menu.");
+    eq("windows desktop denied: closing", win("closing", { desktop: "denied" }), ["To update later, double-click Update Mordecai in the Start menu.", UNINSTALL]);
+    eq("windows start menu denied: closing", win("closing", { programs: "denied" }), ["To update later, double-click Update Mordecai on your desktop.", UNINSTALL]);
+    has("windows start menu denied: warning", win("warning", { programs: "denied" }), /^Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons in the Start menu\. Windows refused to change your Start menu folder\. Ask your IT admin to allow powershell\.exe to change it, then run setup again\. You can update any time with the Update Mordecai icon on your desktop\.$/);
+
+    // Windows, both folders failed (one denied, one missing): both reasons, and the setup folder to update from.
+    {
+      const warning = win("warning", { desktop: "denied", programs: "missing" });
+      has("windows both folders failed: lead", warning, /^Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop or in the Start menu\. /);
+      has("windows both folders failed: the desktop reason first", warning, /Controlled folder access[\s\S]*Start menu folder isn't available\. Run setup again once it is\./);
+      eq("windows both folders failed: the update line", warning.split(". ").pop(), `You can update any time with Update Mordecai in this folder:\n${FOLDER}`);
+      eq("windows both folders failed: closing", win("closing", { desktop: "denied", programs: "missing" }), [`To update later, double-click Update Mordecai in this folder:\n${FOLDER}`, UNINSTALL]);
+      eq("windows both folders failed: question", win("question", { desktop: "denied", programs: "missing" }), `You can also update any time with Update Mordecai in this folder:\n${FOLDER}`);
+      eq("the closing words as a paragraph keep the path on its own line", joinSentences(win("closing", { desktop: "denied", programs: "missing" })), `To update later, double-click Update Mordecai in this folder:\n${FOLDER}\n${UNINSTALL}`);
+    }
+    has("windows desktop missing", win("warning", { desktop: "missing" }), /Your desktop folder isn't available right now \(it may be kept on a network drive that isn't connected\)\. Connect it and run setup again\./);
+    has("windows desktop failed: what Windows said", win("warning", { desktop: "failed" }, { desktop: "The network path was not found." }), /Windows said: The network path was not found\./);
+
+    // Mac.
+    {
+      const warning = mac("warning", { desktop: "denied" });
+      for (const word of ["Terminal", "Files & Folders", "IT admin", "Setup opened that folder for you."]) has(`mac desktop denied: ${word}`, warning, new RegExp(word.replace(/[.&]/g, "\\$&")));
+      eq("mac desktop denied: the update line is the setup folder, then the folder was opened", warning.slice(warning.indexOf("You can update")), `You can update any time with Update Mordecai in this folder:\n${MAC_FOLDER}\nSetup opened that folder for you.`);
+      eq("mac desktop denied: closing", mac("closing", { desktop: "denied" }), [`To update later, double-click Update Mordecai in this folder:\n${MAC_FOLDER}`, UNINSTALL]);
+      has("mac desktop missing", mac("warning", { desktop: "missing" }), /There is no Desktop folder in your home folder, so the icons are only in the folder below\./);
+      has("mac desktop failed", mac("warning", { desktop: "failed" }, { desktop: "cp: no space" }), /macOS said: cp: no space\. /);
+    }
+
+    // The weekly check on its own.
+    {
+      const weekly = win("warning", { weekly: "failed" }, { weekly: "The task XML is not valid." });
+      has("weekly failed, every icon made: the weekly-only lead", weekly, /^Mordecai is published, but the weekly check for new versions couldn't be set up\. Windows said: The task XML is not valid\. You can update any time with the Update Mordecai icon on your desktop or in the Start menu\.$/);
+      has("weekly failed, every icon made: no icon sentence", weekly, /couldn't put|either/, false);
+      has("weekly failed after an icon failure", win("warning", { desktop: "denied", weekly: "failed" }, { weekly: "x" }), /The weekly check for new versions couldn't be set up either\. Windows said: x/);
+      has("weekly denied", win("warning", { weekly: "denied" }), /Windows didn't let your account add it to Task Scheduler\. Ask your IT admin to allow it, or update by hand when you want a new version\./);
+      has("weekly denied after an icon failure", win("warning", { programs: "missing", weekly: "denied" }), /either\. Windows didn't let your account add it to Task Scheduler\. Ask your IT admin/);
+      has("mac weekly failed", mac("warning", { weekly: "failed" }, { weekly: "launchctl: bootstrap failed" }), /^Mordecai is published, but the weekly check for new versions couldn't be set up\. macOS said: launchctl: bootstrap failed\. You can update any time with the Update Mordecai icon on your desktop\.$/);
+    }
+
+    // The setup folder's own files failed: the files lead and what was said, and nothing else.
+    for (const [platform, ask] of [["windows", win], ["mac", mac]]) {
+      const said = ask("warning", { files: "failed", desktop: "denied", weekly: "failed" }, { files: "Access to the path is denied." });
+      const os = platform === "windows" ? "Windows" : "macOS";
+      eq(`${platform} files failed: the warning`, said, `Mordecai is published, but setup couldn't write its update files in ${platform === "windows" ? FOLDER : MAC_FOLDER}. ${os} said: Access to the path is denied. You can update any time the way you installed.`);
+      eq(`${platform} files failed: the closing words`, ask("closing", { files: "failed" }), ["To update later, update the way you installed."]);
+      eq(`${platform} files failed: no weekly question`, ask("question", { files: "failed" }), "");
+      has(`${platform} files failed: no icon, folder or Uninstall sentence in the closing words`, ask("closing", { files: "failed" }).join(" "), /icon|folder|Uninstall|Update Mordecai/i, false);
+    }
+
+    // iconWhere: the place of Update Mordecai from the Desktop and Start menu states (made or missing), one rule for every caller.
+    eq("iconWhere, both made", iconWhere({ desktop: "made", programs: "made" }), "on your desktop or in the Start menu");
+    eq("iconWhere, Start menu only", iconWhere({ desktop: "missing", programs: "made" }), "in the Start menu");
+    eq("iconWhere, Desktop only", iconWhere({ desktop: "made", programs: "missing" }), "on your desktop");
+    eq("iconWhere, the Mac's Desktop alone", iconWhere({ desktop: "made" }), "on your desktop");
+    eq("iconWhere, neither, with the setup folder", iconWhere({ desktop: "missing", programs: "missing" }, FOLDER), `in this folder:\n${FOLDER}`);
+    eq("iconWhere, neither, no folder given", iconWhere({ desktop: "missing", programs: "missing" }), "in this folder:");
+
+    // Every state combination on both platforms: the invariants of the words.
+    {
+      const ICON = ["made", "denied", "missing", "failed"];
+      const WEEKLY = ["made", "declined", "denied", "failed", "not-offered"];
+      let runs = 0;
+      for (const platform of ["windows", "mac"]) {
+        for (const files of ["made", "failed"]) for (const desktop of ICON) for (const programs of platform === "mac" ? [undefined] : ICON) for (const weekly of WEEKLY) {
+          runs += 1;
+          const folder = platform === "mac" ? MAC_FOLDER : FOLDER;
+          const states = { files, desktop, programs, weekly };
+          const at = `${platform} ${JSON.stringify(states)}`;
+          const said = { files: "x said", desktop: "y said", programs: "z said", weekly: "w said" };
+          const words = (kind) => updatesWords(kind, platform, folder, "powershell.exe", { ...states, said });
+          const warning = words("warning");
+          const closing = words("closing");
+          const question = words("question");
+          const failedAny = files !== "made" || [desktop, programs].some((s) => s !== undefined && s !== "made") || ["denied", "failed"].includes(weekly);
+          if (!warning === failedAny) failures.push(`self-test: updatesWords ${at}: the warning is ${JSON.stringify(warning)} and something ${failedAny ? "failed" : "did not fail"}`);
+          for (const [what, text] of [["warning", warning], ["closing", closing.join("\n")], ["question", question]]) {
+            const plain = text.split(folder).join("").replace(/ said: [^ ]+ said/g, "");
+            if (/[^\x20-\x7e\n]/.test(plain) || /[\u2018\u2019]/.test(plain)) failures.push(`self-test: updatesWords ${at}: the ${what} is not plain ASCII with straight apostrophes: ${JSON.stringify(plain)}`);
+            if (platform === "mac" && /Start menu/.test(text)) failures.push(`self-test: updatesWords ${at}: the Mac ${what} says "Start menu"`);
+          }
+          // The warning's last sentence (leaving out the setup folder's path and, on the Mac, "Setup opened that folder for you.") is a move.
+          const lastSentence = warning.split(folder).join("").replace(/\s*Setup opened that folder for you\.$/, "").trim().split(/(?<=[.!?])\s+/).pop();
+          if (warning && !MOVE.test(lastSentence)) failures.push(`self-test: updatesWords ${at}: the warning does not end in a move: ${JSON.stringify(warning)}`);
+          // Where to update is a place that was made.
+          const made = { desktop: desktop === "made", programs: programs === "made" };
+          const place = (text) => ({ desktop: /on your desktop/.test(text), programs: /in the Start menu/.test(text), folder: /in this folder:/.test(text) });
+          const asked = files === "made" ? question : "";
+          const updating = files === "made" ? closing[0] : "";
+          const warnUpdate = files === "made" && warning ? warning.slice(warning.lastIndexOf("You can update any time with")) : "";
+          for (const [what, text] of [["question", asked], ["closing", updating], ["warning's update line", warnUpdate]]) {
+            if (!text) continue;
+            const p = place(text);
+            if (p.desktop && !made.desktop) failures.push(`self-test: updatesWords ${at}: the ${what} says the desktop, which was not made: ${JSON.stringify(text)}`);
+            if (p.programs && !made.programs) failures.push(`self-test: updatesWords ${at}: the ${what} says the Start menu, which was not made: ${JSON.stringify(text)}`);
+            if (p.folder !== (!made.desktop && !made.programs)) failures.push(`self-test: updatesWords ${at}: the ${what} ${p.folder ? "names" : "leaves out"} the setup folder wrongly: ${JSON.stringify(text)}`);
+          }
+          if (files === "made") {
+            if (!question) failures.push(`self-test: updatesWords ${at}: no weekly question although the files were made`);
+            if (closing.length !== 2 || closing[1] !== UNINSTALL) failures.push(`self-test: updatesWords ${at}: the closing words are ${JSON.stringify(closing)}`);
+          } else if (question || closing.length !== 1 || /icon|folder|Uninstall/.test(closing[0])) {
+            failures.push(`self-test: updatesWords ${at}: with the files failed, the question is ${JSON.stringify(question)} and the closing words ${JSON.stringify(closing)}`);
+          }
+        }
+      }
+      if (runs !== 2 * (4 * 4 * 5 + 4 * 5)) failures.push(`self-test: updatesWords ran ${runs} state combinations, not every one`);
+    }
+
+    // The command line (updates-words <question|warning|closing> <windows|mac> <setup folder> <program>, the part states on standard input):
+    // exit 0 and the text the function gives, exit 1 and nothing when there is none (no failure to warn about, no question to ask).
+    {
+      const run = (kind, platform, folder, program, states) =>
+        spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "updates-words", kind, platform, folder, program], { input: states, encoding: "utf8" });
+      const lines = (over = {}, said = {}) =>
+        Object.entries({ ...parts(over), ...Object.fromEntries(Object.entries(said).map(([k, v]) => [`${k}.said`, v])) }).filter(([, v]) => v !== undefined && typeof v === "string").map(([k, v]) => `${k}=${v}`).join("\r\n") + "\r\n";
+      const say = { desktop: "Zugriff verweigert: C\u00f3mo" };
+      const CASES = [
+        ["question", {}, {}, 0, win("question")],
+        ["closing", {}, {}, 0, win("closing").join("\n")],
+        ["warning", {}, {}, 1, ""],
+        ["warning", { desktop: "denied" }, {}, 0, win("warning", { desktop: "denied" })],
+        ["warning", { desktop: "denied", programs: "missing" }, {}, 0, win("warning", { desktop: "denied", programs: "missing" })],
+        ["warning", { desktop: "failed", weekly: "denied" }, say, 0, win("warning", { desktop: "failed", weekly: "denied" }, say)],
+        ["closing", { desktop: "denied", programs: "missing" }, {}, 0, win("closing", { desktop: "denied", programs: "missing" }).join("\n")],
+        ["question", { files: "failed" }, {}, 1, ""],
+        ["closing", { files: "failed" }, {}, 0, "To update later, update the way you installed."],
+      ];
+      for (const [kind, over, said, status, want] of CASES) {
+        const got = run(kind, "windows", FOLDER, "powershell.exe", lines(over, said));
+        if (got.status !== status || got.stdout !== (want ? `${want}\n` : "")) failures.push(`self-test: setup-check.mjs updates-words ${kind} ${JSON.stringify(over)} gave exit ${got.status} and ${JSON.stringify(got.stdout)}, expected exit ${status} and ${JSON.stringify(want)}`);
+      }
+      const macRun = run("warning", "mac", MAC_FOLDER, "Terminal", "files=made\ndesktop=denied\nweekly=made\n");
+      if (macRun.status !== 0 || macRun.stdout !== `${updatesWords("warning", "mac", MAC_FOLDER, "Terminal", { files: "made", desktop: "denied", weekly: "made", said: {} })}\n`) {
+        failures.push(`self-test: setup-check.mjs updates-words warning mac gave exit ${macRun.status} and ${JSON.stringify(macRun.stdout)}`);
+      }
+      for (const [what, args, input] of [
+        ["an unknown kind", ["later", "windows", FOLDER, "powershell.exe"], "files=made\n"],
+        ["an unknown platform", ["warning", "linux", FOLDER, "powershell.exe"], "files=made\n"],
+        ["no setup folder", ["warning", "windows"], "files=made\n"],
+        ["an unknown state", ["warning", "windows", FOLDER, "powershell.exe"], "desktop=broken\n"],
+        ["an unknown part", ["warning", "windows", FOLDER, "powershell.exe"], "taskbar=made\n"],
+      ]) {
+        const got = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "updates-words", ...args], { input, encoding: "utf8" });
+        if (got.status !== 2) failures.push(`self-test: setup-check.mjs updates-words with ${what} gave exit ${got.status}, not 2 (usage)`);
+      }
+    }
+  }
+  // The rule that keeps the fixed icon places out of the installers (the sentences "on your desktop or in the Start menu" and "on your
+  // desktop" are the Module's, so they change with what was made): red on a fixture every run. The three installers are on the rule's
+  // list of expected hits until the ticket that moves each to the Module switches it on (ICON_PLACE_ON).
+  {
+    const fixed = (rel, text) => fixedIconPlaceProblems(rel, text);
+    const expectProblemsLater = (what, got, count) => {
+      if (got.length !== count) failures.push(`self-test: ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+    };
+    const WIN = "scripts/install/install-windows.ps1";
+    expectProblemsLater("an installer holding the fixed two-place sentence", fixed(WIN, '  "To update later, double-click Update Mordecai on your desktop or in the Start menu."\n'), 1);
+    expectProblemsLater("an installer holding the fixed desktop sentence", fixed("scripts/install/install-mac.sh", "To update later, double-click Update Mordecai on your desktop.\n"), 1);
+    expectProblemsLater("the fallback text of the Node route", fixed("scripts/install/install-windows.mjs", '  console.log("To update later, double-click Update Mordecai on your desktop or in the Start menu.");\n'), 1);
+    expectProblemsLater("two lines, two problems", fixed(WIN, '$a = "on your desktop"\n$b = "on your desktop or in the Start menu"\n'), 2);
+    expectProblemsLater("an installer that takes its places from the Module", fixed(WIN, '$where = Invoke-UpdatesWords closing\n'), 0);
+    expectProblemsLater("a comment that names the sentence", fixed(WIN, '# the words say "on your desktop" only when it was made\n'), 0);
+    expectProblemsLater("the Module itself", fixed("scripts/install/setup-check.mjs", 'const WHERE = "on your desktop";\n'), 0);
+    expectProblemsLater("the Mac uninstaller's list of what it removes", fixed("scripts/install/uninstall-mac.sh", 'say "  - the Mordecai icons on your desktop (Update Mordecai, Uninstall Mordecai)"\n'), 0);
+    // On the repository: an installer on the list holds none; one not yet on it still does (so the list is the one place to flip).
+    for (const rel of ICON_PLACE_INSTALLERS) {
+      const problems = fixed(rel, fs.readFileSync(path.join(APP, rel), "utf8"));
+      if (ICON_PLACE_ON.includes(rel)) failures.push(...problems);
+      else if (!problems.length) failures.push(`${rel}: no longer holds a fixed icon place, so the rule is ready: add it to ICON_PLACE_ON in scripts/install/setup-check.mjs's lint (tests/lint/installer.mjs).`);
+    }
   }
   // The account setup signed in with, read from `ms auth status --json` (the active account), for the words before the upload.
   const ACCOUNT_TESTS = [
@@ -1955,6 +2480,166 @@ function lint() {
       const texts = ["ps", "node"].map((route) => releasedUpdateIconText("v1.13.1", route));
       if (texts.some((t) => t?.length !== 625) || texts[0] !== texts[1]) failures.push(`self-test: release v1.13.1's Update icon must be 625 bytes and the same from both installers (got ${texts.map((t) => t?.length).join(" and ")})`);
     }
+  }
+
+  // ---- Sixteenth rule: the guide does not send people to Documents, Desktop or OneDrive to unzip ----
+  {
+    const guideText = readGuide().text;
+    const wording = (what, text, count) => expectProblems(what, guideFolderProblems(readGuide(text)), count);
+    const stepTwo = "2. Unzip it where you want Mordecai to live, such as your Documents folder. That makes a folder named for the version.";
+    wording("the easy way's step 2 saying such as your Documents folder", `${guideText}\n${stepTwo}\n`, 1);
+    wording("the manual example going into ~/Documents", `${guideText}\n   cd ~/Documents/Mordecai-1.13.0\n`, 1);
+    wording("the manual example going into $HOME\\Desktop", `${guideText}\n   cd $HOME\\Desktop\\Mordecai-1.13.0\n`, 1);
+    wording("such as OneDrive", `${guideText}\nUnzip it somewhere such as OneDrive.\n`, 1);
+    wording("a line that names Documents only as the reason", `${guideText}\nNot Documents: it is often kept in OneDrive.\n`, 0);
+    wording("a cd into the user folder", `${guideText}\n   cd ~/Mordecai-1.13.0\n`, 0);
+    failures.push(...guideFolderProblems(readGuide(guideText)));
+    // The reader and its row helper, proven on a small guide (every later check of INSTALL.md reads through them).
+    const sample = readGuide([
+      "# Guide", "", "**Where it lives.** It stays on the disk.", "", "## If something goes wrong", "",
+      "| What you see | What to do |", "|---|---|",
+      '| "Mordecai isn\'t unzipped yet" on Windows | Extract it. |',
+      "| `ms` isn't found | Open a new terminal; a pipe \\| or `a|b` in a cell stays in it. |",
+      "| Two causes | Holds alpha and beta. |", "| Only alpha | alpha again. |",
+      "", "## Next", "", "| Not | a troubleshooting row |",
+    ].join("\n"));
+    expectProblems("the reader's rows (a table in another section is not read)", sample.rows.length === 4 ? [] : [sample.rows.length], 0);
+    expectProblems("the reader's first cell and whole row", sample.rows[1].first === "`ms` isn't found" && sample.rows[1].whole.includes("a|b") ? [] : [sample.rows[1]], 0);
+    expectProblems("the reader's blocks", sample.blocks.some((b) => b.text === "**Where it lives.** It stays on the disk." && b.line === 3) ? [] : ["no block"], 0);
+    expectProblems("a row that opens with the words, past its quote", findGuideRow(sample, { opens: "Mordecai isn't unzipped yet" }), 1);
+    expectProblems("a row that opens with other words", findGuideRow(sample, { opens: "isn't unzipped" }), 0);
+    expectProblems("a row that contains the phrase", findGuideRow(sample, { contains: "Extract it" }), 1);
+    expectProblems("a heading constant that starts a paragraph (bold lead)", findGuideRow(sample, { paragraphStart: "Where it lives." }), 1);
+    expectProblems("a heading constant that is only inside a paragraph", findGuideRow(sample, { paragraphStart: "It stays" }), 0);
+    expectProblems("one row per cause, each in its own row", findGuideRow(sample, { perCause: ["Extract it", "Open a new terminal"] }), 0);
+    expectProblems("one row per cause, a cause with no row", findGuideRow(sample, { perCause: ["Extract it", "no such cause"] }), 1);
+    expectProblems("one row per cause, a phrase in two rows", findGuideRow(sample, { perCause: ["alpha"] }), 1);
+    expectProblems("one row per cause, two causes in one row", findGuideRow(sample, { perCause: ["alpha", "beta"] }), 2);
+  }
+
+  // ---- The Smart App Control wording rule: every "Run anyway" sentence has the way on beside it ----
+  {
+    const one = '**Windows:** download [Get-Mordecai.cmd](https://example.test/Get-Mordecai.cmd) and double-click it. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.';
+    const sacOne = 'If Windows instead says "Smart App Control blocked a file that may be unsafe" and shows no **Run anyway** button, right-click the file, choose **Properties**, tick **Unblock**, click **OK**, and double-click it again. Leave Smart App Control as it is.';
+    const zipItem = '   - **Windows:** `Install-Mordecai.cmd`. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.';
+    const sacZip = ' If Windows instead says "Smart App Control blocked a file that may be unsafe" and shows no **Run anyway** button: right-click **Mordecai.zip**, choose **Properties**, tick **Unblock**, click **OK**, then **Extract All** again.';
+    const macItem = "   - **Mac:** `Install-Mordecai.command`. Open **Terminal**.";
+    const uninstall = '- **Windows:** double-click **Uninstall Mordecai**. No icon? Download [Uninstall-Mordecai.cmd](https://example.test/Uninstall-Mordecai.cmd) and double-click it.';
+    const sacUninstall = ' If Windows says "Smart App Control blocked a file that may be unsafe", unblock the file first: right-click it, choose **Properties**, tick **Unblock**, click **OK**.';
+    const row = '| "Smart App Control blocked a file that may be unsafe", with no **Run anyway** button | Yours. A downloaded .cmd file (Get-Mordecai.cmd, Install-Mordecai.cmd or Uninstall-Mordecai.cmd) is blocked. Tick **Unblock** in **Properties**; for the ZIP way unblock **Mordecai.zip** before you unzip it. |';
+    const guideOf = (parts) => parts.join("\n");
+    const sample = (over = {}) => readGuide(guideOf([
+      "# Guide", "", "## The quickest way", "", over.one ?? one + " " + sacOne, "",
+      "## The easy way", "", "3. In that folder, double-click the installer:", over.zip ?? zipItem + sacZip, macItem, "",
+      "## Uninstalling", "", over.uninstall ?? uninstall + sacUninstall, "- **Mac:** double-click **Uninstall Mordecai**.", "",
+      "What stays:", "", "- **Your data.** The *Team Strengths Tracker* folder in your OneDrive isn't touched.", "",
+      "## If something goes wrong", "", "| What you see | What to do |", "|---|---|", "| `ms` isn't found | Open a new terminal. |",
+      over.row ?? row, "",
+    ]));
+    expectProblems("a guide with the way on at every Run anyway sentence, the uninstall link and the row", guideSmartAppControlProblems(sample()), 0);
+    expectProblems("a guide naming Team Strengths Tracker (the rule does not read the word team)", guideSmartAppControlProblems(sample()).concat(sample().text.includes("Team Strengths Tracker") ? [] : ["no team fixture"]), 0);
+    expectProblems("the one-file way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ one })), 1);
+    expectProblems("the ZIP way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ zip: zipItem })), 1);
+    expectProblems("a Smart App Control sentence with no Unblock in it", guideSmartAppControlProblems(sample({ one: one + " " + sacOne.replace("tick **Unblock**, ", "") })), 1);
+    expectProblems("the Smart App Control sentence in the next block, not beside the Run anyway one", guideSmartAppControlProblems(sample({ one: one + "\n\n" + sacOne })), 1);
+    expectProblems("the ZIP way's Smart App Control sentence in the Mac item, not the Windows one", guideSmartAppControlProblems(sample({ zip: zipItem + "\n" + macItem + sacZip })), 1);
+    expectProblems("the uninstall link with no Smart App Control sentence", guideSmartAppControlProblems(sample({ uninstall })), 1);
+    expectProblems("no list item holds the uninstall link", guideSmartAppControlProblems(sample({ uninstall: "- **Windows:** double-click **Uninstall Mordecai**." })), 1);
+    expectProblems("no row starting with the dialog title", guideSmartAppControlProblems(sample({ row: "| Something else | Yours. |" })), 1);
+    expectProblems("a row that doesn't name Mordecai.zip", guideSmartAppControlProblems(sample({ row: row.replaceAll("Mordecai.zip", "the zip") })), 1);
+    expectProblems("a row that doesn't name Unblock (it holds Run anyway too, so it fails both checks)", guideSmartAppControlProblems(sample({ row: row.replaceAll("Unblock", "the box") })), 2);
+    expectProblems("a sentence advising to turn Smart App Control off", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " Or turn Smart App Control off." })), 1);
+    expectProblems("a sentence advising to disable Smart App Control, wrapped over two lines", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " You can disable\nSmart App Control." })), 1);
+    expectProblems("a sentence that says to leave Smart App Control as it is", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " Leave Smart App Control as it is." })), 0);
+    failures.push(...guideSmartAppControlProblems(readGuide()));
+  }
+
+  // ---- Seventeenth rule: the downloads list, and the Node.js floor each Windows shell names once ----
+  {
+    const hex = (c) => c.repeat(64);
+    const nodeLine = (version, chip, hash = hex("0"), file = `node-v${version}-${chip}.zip`) => `node ${version} ${chip} ${hash} ${file}`;
+    const x64 = nodeLine("24.24.0", "win-x64", hex("a"));
+    const arm = nodeLine("24.24.0", "win-arm64", hex("9"));
+    const list = (...lines) => ["# program version platform-chip sha256 file-name", "", ...lines, ""].join("\n");
+    const listed = (what, text, count, floor = 24) => expectProblems(`downloads list: ${what}`, downloadsProblems(text, floor, "fixture.txt"), count);
+    listed("one Node.js line per Windows chip", list(x64, arm), 0);
+    listed("CRLF line ends", list(x64, arm).replaceAll("\n", "\r\n"), 0);
+    listed("a short hash", list(x64.replace(hex("a"), "a".repeat(63)), arm), 1);
+    listed("uppercase hex", list(x64.replace(hex("a"), hex("A")), arm), 1);
+    listed("a missing field", list(x64.replace(/ node-v\S+$/, ""), arm), 1);
+    listed("two spaces between fields", list(x64.replace(" win-x64", "  win-x64"), arm), 1);
+    listed("an unknown chip", list(x64, arm, nodeLine("24.24.0", "win-x86")), 1);
+    listed("an unknown program", list(x64, arm, "python 3.13.1 win-x64 " + hex("1") + " python-3.13.1-amd64.zip"), 1);
+    listed("a version that isn't three numbers", list(nodeLine("24.24", "win-x64"), arm), 1);
+    listed("a file name that doesn't match the version", list(nodeLine("24.24.0", "win-x64", hex("0"), "node-v24.23.0-win-x64.zip"), arm), 1);
+    listed("a file name that doesn't match the chip", list(nodeLine("24.24.0", "win-x64", hex("0"), "node-v24.24.0-win-arm64.zip"), arm), 1);
+    listed("two lines for one chip", list(x64, arm, nodeLine("24.23.0", "win-x64")), 1);
+    listed("no line for win-arm64", list(x64), 1);
+    listed("Node.js 22", list(nodeLine("22.21.1", "win-x64"), arm), 1);
+    listed("a floor raised above the pins", list(x64, arm), 2, 26);
+
+    const cmdShell = (def = 'set "NODE_FLOOR=24"') => `@echo off\n${def}\nif %NODE_MAJOR% GEQ %NODE_FLOOR% goto have_node\n`;
+    const psShell = (def = "$NodeFloor = 24") => `${def}\nif ((Get-NodeMajor) -lt $NodeFloor) { }\n`;
+    const [cmdRel, psRel] = Object.keys(NODE_FLOOR_SHELLS);
+    const floorOf = (texts, count, want) => {
+      const { floor, problems } = nodeFloorProblems(texts);
+      expectProblems(`Node.js floor: ${JSON.stringify(texts)}`, problems, count);
+      if (floor !== want) failures.push(`self-test: Node.js floor: expected ${want}, got ${floor} for ${JSON.stringify(texts)}`);
+    };
+    floorOf({ [cmdRel]: cmdShell(), [psRel]: psShell() }, 0, 24);
+    floorOf({ [cmdRel]: cmdShell('set "NODE_FLOOR=24"\nset "NODE_FLOOR=24"'), [psRel]: psShell() }, 1, null);
+    floorOf({ [cmdRel]: cmdShell(), [psRel]: psShell("$NodeFloor = 24\n$NodeFloor = 24") }, 1, null);
+    floorOf({ [cmdRel]: cmdShell('set "NODE_FLOOR=24"'), [psRel]: psShell("$NodeFloor = 26") }, 1, null);
+    floorOf({ [cmdRel]: cmdShell("rem no floor"), [psRel]: psShell() }, 1, null);
+    floorOf({ [cmdRel]: cmdShell(), [psRel]: psShell("$NodeFloor = '24'") }, 1, null);
+    floorOf({ [cmdRel]: cmdShell(), [psRel]: null }, 1, null);
+
+    const literals = (what, rel, text, count) => expectProblems(`Node.js floor literal: ${what}`, floorLiteralProblems(rel, text, 24), count);
+    literals("the floor itself", "x.ps1", "Stop-Setup 'Node.js 24 or newer was not found.'\n", 0);
+    literals("the floor's name", "x.cmd", 'call :install_program "Node.js (version %NODE_FLOOR% or newer)"\n', 0);
+    literals("a sentence with another version", "x.ps1", "Stop-Setup 'Node.js 22 or newer was not found.'\n", 1);
+    literals("a question with another version", "x.cmd", 'call :install_program "Node.js (version 22 or newer)"\n', 1);
+    literals("a cause line with another version", "x.mjs", "say(`This computer has Node.js ${major}, and Mordecai needs 26 or newer.`);\n", 1);
+    literals("another version in a comment", "x.cmd", "rem Releases before 1.10 asked for Node.js 20 or newer.\n", 0);
+
+    const shellTexts = Object.fromEntries(Object.keys(NODE_FLOOR_SHELLS).map((rel) => [rel, readApp(rel)]));
+    const { floor, problems } = nodeFloorProblems(shellTexts);
+    failures.push(...problems);
+    const downloads = readApp(DOWNLOADS_REL);
+    if (downloads === null) failures.push(`${DOWNLOADS_REL}: is missing (docs/adr/0021).`);
+    else failures.push(...downloadsProblems(downloads, floor));
+    if (floor !== null) {
+      for (const rel of [...Object.keys(NODE_FLOOR_SHELLS), SETUP_MODULE]) failures.push(...floorLiteralProblems(rel, readApp(rel) ?? "", floor));
+    }
+  }
+
+  // ---- Nineteenth rule: the Mac installer writes the Update icon only by moving a file into place ----
+  {
+    const inPlace = [
+      'local updater="$TOOLS/Update Mordecai.command"',
+      "{",
+      "  printf '#!/bin/bash\\n'",
+      '} > "$updater" && chmod +x "$updater"',
+      'cp "$updater" "$HOME/Desktop/Update Mordecai.command"',
+      "",
+    ].join("\n");
+    const moved = [
+      'local updater="$TOOLS/Update Mordecai.command"',
+      'local next="$TOOLS/.Update Mordecai.next"',
+      "{",
+      "  printf '#!/bin/bash\\n'",
+      '} > "$next" && chmod +x "$next" && mv -f "$next" "$updater"',
+      'cp "$updater" "$HOME/Desktop/.Update Mordecai.next" && mv -f "$HOME/Desktop/.Update Mordecai.next" "$HOME/Desktop/Update Mordecai.command"',
+      "# Never: printf x > \"$updater\"",
+      "",
+    ].join("\n");
+    expectProblems("the Update icon written in place (a redirect into it, a copy onto the Desktop's)", macIconWriteProblems("x.sh", inPlace, { moves: true }), 4);
+    expectProblems("the Update icon moved into place", macIconWriteProblems("x.sh", moved, { moves: true }), 0);
+    expectProblems("an append to the icon by its name", macIconWriteProblems("x.sh", 'echo x >> "$TOOLS/Update Mordecai.command"\n'), 1);
+    expectProblems("tee into the icon", macIconWriteProblems("x.sh", 'printf x | tee "$updater" >/dev/null\nupdater="$T/Update Mordecai.command"\n'), 1);
+    expectProblems("a copy onto the Desktop's icon by a variable", macIconWriteProblems("x.sh", 'D="$HOME/Desktop/Update Mordecai.command"\ncp -f a "${D}"\n'), 1);
+    expectProblems("a copy of the icon somewhere else", macIconWriteProblems("x.sh", 'cp "$TOOLS/Update Mordecai.command" "$HOME/backup"\n'), 0);
+    for (const rel of macFiles) failures.push(...macIconWriteProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), { moves: rel === "scripts/install/install-mac.sh" }));
   }
 
   for (const h of foreignSdkImports(APP)) {
