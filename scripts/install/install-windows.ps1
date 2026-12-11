@@ -329,6 +329,19 @@ function Get-RegisterStop([string]$Path, [string]$Fallback) {
   return $stop
 }
 
+# The sign-in stop (spec #281, ticket #294): setup-check.mjs ms-stop sign-in, as Get-RegisterStop's. The shell holds only the fallback clause.
+function Get-SignInStop([string]$Fallback) {
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop sign-in windows "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() -replace "`r?`n", "`r`n" } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $stop
+}
+
 # The stop for a tool Windows refused to start (an AppLocker rule on the setup folder): setup-check.mjs blocked-tool on the failed call's
 # error text, or '' when the tool's error isn't that refusal. Through files, as Get-RegisterStop's. blocked-tool reads MORDECAI_SETUP_DIR
 # from this run's environment for the setup folder it shows (else the default, as $Tools is). Its line breaks are the Module's.
@@ -948,7 +961,11 @@ $authText | & node $SetupCheck auth
 if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
   Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
   Invoke-Ms auth login
-  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Sign-in didn't finish." 'If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid }
+  if ($LASTEXITCODE -ne 0) {
+    $signInStop = Get-SignInStop "Sign-in didn't finish."
+    if ($signInStop) { Stop-Setup $signInStop }
+    Stop-Setup "Sign-in didn't finish." -Said $MsSaid
+  }
   $authText = Invoke-Ms -Read auth status --json
 }
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active

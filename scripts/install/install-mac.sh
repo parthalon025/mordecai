@@ -263,6 +263,15 @@ register_stop() {
   stop "Microsoft didn't register the app.$(ms_said)"
 }
 
+# sign_in_stop: the stop after a failed sign-in (spec #281, ticket #294): setup-check.mjs ms-stop reads ms-error.txt and gives the whole stop, the
+# sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module cannot run (the "Microsoft said:"
+# line follows it, as for any stop).
+sign_in_stop() {
+  local words
+  if words="$(node "$SETUP_CHECK" ms-stop sign-in mac "Sign-in didn't finish." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "Sign-in didn't finish.$(ms_said)"
+}
+
 # gcm_state: what setup-check.mjs gcm-state says, read the way every route reads it (gcmReading). GCM_KIND is ready, missing, wont-start or
 # not-set-up (GCM_HELPER then holds the helper value for the program it found), only on exit 0 with a known word; else GCM_KIND is
 # empty, which means go on as today (the check couldn't run; the setup tool's own check still stands behind it).
@@ -688,7 +697,7 @@ if [ "$SIGNED_OUT" = no ]; then
 fi
 if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
-  ms_with_retry auth login || ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
+  ms_with_retry auth login || sign_in_stop
   AUTH_TEXT="$(ms_read auth status --json)"
 fi
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
