@@ -1128,6 +1128,17 @@ function Test-MsConsole([object[]]$Calls) {
   return , $f
 }
 
+# MsCallCounts (scenarios.ps1): for each regex, matched against a call's arguments joined by spaces, the exact number of ms calls
+# of that kind a phase must make ('^app deploy$' = 1: an Update icon that runs a second update publishes twice). Beside MsCalls,
+# which only asks that a call was made. Returns the failures.
+function Test-MsCallCounts([object[]]$Calls, [hashtable]$Counts) {
+  if (-not $Counts) { return }
+  foreach ($re in @($Counts.Keys | Sort-Object)) {
+    $n = @($Calls | Where-Object { ($_.argv -join ' ') -match $re }).Count
+    if ($n -ne $Counts[$re]) { "ms was asked $n time(s) for $re in this run, not $($Counts[$re]) (it was asked: $(($Calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" }
+  }
+}
+
 # The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls. Returns the
 # failures. -Route: the route the phase declares (ps or node), which decides the icons and the weekly check setting the run
 # must have left. -ToolReplaced: an update from a release whose setup folder doesn't match this one's lock (1.13.2 installed
