@@ -542,9 +542,9 @@ expect("a copy the runner does not know is red, naming it", downloadMarkProblems
 expect("the phase key and the set-up step are known to the runner", PHASE_KEYS.includes("noDownloadMark") && BEFORES.includes("quarantined") && DOWNLOAD_MARK_COPIES.join() === "Desktop,setup folder");
 const quarantine = SCENARIOS["uninstall-icon-quarantine"];
 expect(
-  "uninstall-icon-quarantine is two package phases that mark the download and look at both copies, expected red with the symptom words",
-  quarantine?.expect === "red" &&
-    new RegExp(quarantine.expectSymptom).test("check failed: the Uninstall Mordecai icon carries Apple's download mark (Desktop: com.apple.quarantine 0083;x)") &&
+  "uninstall-icon-quarantine is two package phases that mark the download and look at both copies, expected green since #289",
+  quarantine?.expect === "green" &&
+    quarantine.expectSymptom === undefined &&
     quarantine.phases.length === 2 &&
     quarantine.phases.every((p) => p.entry === "package" && p.before === "quarantined" && p.noDownloadMark?.join() === "Desktop,setup folder") &&
     quarantine.phases.map((p) => p.check).join() === "fresh,update",
