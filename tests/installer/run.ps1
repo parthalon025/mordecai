@@ -109,6 +109,8 @@ try {
     # own setup checks, and a run that takes the other one is red.
     $route = if ($ph.Route) { "$($ph.Route)" } elseif ($blocked) { 'node' } else { 'ps' }
     if ($route -notin 'ps', 'node', 'none') { throw "Unknown route '$route' (ps, node or none)." }
+    # NoIcons = <icon folders>: the folders this phase's install check expects to hold no icons ('Desktop', 'Programs'); an unknown name is refused now.
+    $noIcons = @(Assert-IconFolders @($ph.NoIcons | Where-Object { $_ }))
     if ($ph.Window -and $ph.Window -ne 'wow64') { throw "Unknown window '$($ph.Window)' (wow64)." }
     # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else. Bare = @() is a
     # bare computer whose run must ask winget for nothing (a stop before any winget request).
@@ -363,8 +365,8 @@ try {
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }
       $failures = switch ($ph.Check) {
-        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Gestalt $gestalt }
-        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt }
+        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Gestalt $gestalt -NoIcons $noIcons }
+        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt -NoIcons $noIcons }
         # An earlier release's own install (Release = '<tag>'): the setup that finished is the starting point, not a thing under test.
         'released' { @() }
         # A first install run again after it stopped: registering and connecting were done, so it does neither again.

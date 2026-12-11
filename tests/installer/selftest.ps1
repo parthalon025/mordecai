@@ -576,6 +576,63 @@ try {
   }
 } finally { Remove-Item -LiteralPath $folderScratch -Recurse -Force -ErrorAction SilentlyContinue }
 
+# ---- A refused icon folder (spec #280): the deny hook, the key that names the folders expected empty, the sandbox's removal ----
+
+$iconScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-icons-$PID"
+$iconBox = [pscustomobject]@{ Dir = (Join-Path $iconScratch 'sandbox'); Icons = (Join-Path $iconScratch 'sandbox\icons'); Denied = [Collections.Generic.List[string]]::new() }
+foreach ($d in 'Desktop', 'Programs') { New-Item -ItemType Directory -Force -Path (Join-Path $iconBox.Icons $d) | Out-Null }
+try {
+  # The hook denies the current user the right to create files in the named sandbox folders, and refuses any other folder.
+  Set-IconFolderDenied $iconBox @('Desktop')
+  $made = $true
+  try { [IO.File]::WriteAllText((Join-Path $iconBox.Icons 'Desktop\a.txt'), 'x') } catch { $made = $false }
+  Expect 'a denied icon folder refuses a new file' (-not $made)
+  $made = $true
+  try { [IO.File]::WriteAllText((Join-Path $iconBox.Icons 'Programs\a.txt'), 'x') } catch { $made = $false }
+  Expect 'the other icon folder still takes a new file' $made
+  $outside = Join-Path $iconScratch 'elsewhere'
+  New-Item -ItemType Directory -Force -Path $outside | Out-Null
+  foreach ($bad in @($outside, (Join-Path $iconBox.Icons '..\..\elsewhere'), 'C:\Windows\Temp\made-up', $iconBox.Dir)) {
+    $refused = $false
+    try { Set-IconFolderDenied $iconBox @($bad) } catch { $refused = $true }
+    Expect "the deny hook refuses a folder outside the sandbox's icon folders ($bad)" $refused
+  }
+  $made = $true
+  try { [IO.File]::WriteAllText((Join-Path $outside 'a.txt'), 'x') } catch { $made = $false }
+  Expect 'a folder the hook refused was left alone' $made
+  Set-IconFolderDenied $iconBox @('Programs')
+  Expect 'the hook records each folder it denied, once' ($iconBox.Denied.Count -eq 2)
+  # The sandbox's removal resets the rule first, then deletes.
+  Expect 'the sandbox is removed with the rule reset first' (Remove-Sandbox $iconBox)
+  Expect 'no folder is left after the removal' (-not (Test-Path -LiteralPath $iconBox.Dir))
+  # The key: the icon folders the install check expects to hold no icons. An unknown name is refused.
+  foreach ($bad in @('Documents', 'desktop2', '', 'Start menu', '..')) {
+    $refused = $false
+    try { [void](Assert-IconFolders @($bad)) } catch { $refused = $true }
+    Expect "the key refuses an unknown icon folder name '$bad'" $refused
+  }
+  Expect 'the key takes Desktop and Programs' ((Assert-IconFolders @('Desktop', 'Programs')) -join ',' -eq 'Desktop,Programs')
+  Expect 'the key hands each folder on as its own name, as the runner passes them to the check' (@(Assert-IconFolders @('Desktop', 'Programs')).Count -eq 2 -and @(Assert-IconFolders @('Desktop')).Count -eq 1 -and @(Assert-IconFolders @()).Count -eq 0)
+  # The icon check: the other folder is still required; a listed folder must hold none.
+  $checkBox = [pscustomobject]@{ Icons = (Join-Path $iconScratch 'check'); Setup = (Join-Path $iconScratch 'check-setup') }
+  foreach ($d in 'Desktop', 'Programs') { New-Item -ItemType Directory -Force -Path (Join-Path $checkBox.Icons $d) | Out-Null }
+  foreach ($n in 'Update Mordecai', 'Uninstall Mordecai') { [IO.File]::WriteAllText((Join-Path $checkBox.Icons "Programs\$n.cmd"), 'x') }
+  $none = @(Test-InstallIcons -Sandbox $checkBox -Route node -NoIcons @('Desktop'))
+  Expect "icons only in Programs pass when the Desktop is expected empty (got: $none)" ($none.Count -eq 0)
+  $both = @(Test-InstallIcons -Sandbox $checkBox -Route node)
+  Expect "icons only in Programs fail when the Desktop is required (got: $both)" ($both.Count -eq 2 -and $both[0] -match 'no .Update Mordecai. icon in Desktop')
+  [IO.File]::WriteAllText((Join-Path $checkBox.Icons 'Desktop\Update Mordecai.cmd'), 'x')
+  $stray = @(Test-InstallIcons -Sandbox $checkBox -Route node -NoIcons @('Desktop'))
+  Expect "an icon in a folder expected empty fails (got: $stray)" ($stray.Count -eq 1 -and $stray[0] -match 'Desktop')
+  $missing = @(Test-InstallIcons -Sandbox $checkBox -Route node -NoIcons @('Programs', 'Desktop'))
+  Expect "icons in a folder expected empty fail for each (got: $missing)" ($missing.Count -eq 3)
+} finally {
+  if (Test-Path -LiteralPath $iconScratch) {
+    foreach ($d in 'Desktop', 'Programs') { $p = Join-Path $iconBox.Icons $d; if (Test-Path -LiteralPath $p) { Reset-IconFolderDenied $p } }
+    Remove-Item -LiteralPath $iconScratch -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
 # A run starts as Node.js does on a computer nobody set up for a company network: none of Node.js's certificate settings
 # reaches it from the computer's or the user's variables (a certificate scenario sets what it needs in its phase's Env).
 $certificateVariables = 'NODE_OPTIONS', 'NODE_USE_SYSTEM_CA', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE'
