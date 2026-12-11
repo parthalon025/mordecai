@@ -46,6 +46,8 @@
 #               (harness.psm1: Get-LastMessage). What Microsoft's setup tool printed in the black window above it doesn't count.
 #   Dialogs/Console  this phase's own dialog and console answers, tried before the ones below (an environment ID, a choice)
 #   MsCalls     regexes for ms calls this run must have made, matched against each call's arguments joined by spaces
+#   MsCallCounts  @{ <regex> = <count> }: the exact number of ms calls of each kind this run must make, matched as MsCalls
+#               ('^app deploy$' = 1: an Update icon that misreads its own rewritten text runs a second update and publishes twice)
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
@@ -253,6 +255,48 @@ $MissingFileWords = @('cannot find the path specified', 'to the -File parameter 
 # What a person sees when cmd reads on in a Get-Mordecai.cmd its own copy step replaced, from the wrong place: part of a line
 # run as a command, a false stop after a copy that worked, or the file gone from under it.
 $GetterMisreadWords = @('is not recognized as an internal or external command', "Setup stopped: couldn't copy the new version", 'The batch file cannot be found')
+# What a person sees when an Update icon reads on in its own file after the update it started wrote the icon again (cmd keeps its
+# place in a running batch file as a byte count): the getter misread words, a false "isn't in" stop after a copy that worked, or
+# the getter's download line twice (a second update, whatever its question was answered). Every phase that runs the Update icon
+# holds them, with one publish: on the pop-up route a second update publishes again; on the Node.js route its question reads the
+# closed input and cancels, so only the lines show it.
+$UpdateIconNotShown = $GetterMisreadWords + @("isn't in .* any more", 'Downloading (the latest )?Mordecai[\s\S]*Downloading (the latest )?Mordecai')
+$OneDeploy = @{ '^app deploy$' = 1 }
+# An Update icon an earlier release wrote, put over the setup folder's: 1.13.1's, rebuilt from its tag by the installer lint's
+# command-line mode (no copy of an old text is kept in the repository).
+$InstallerLint = Join-Path $PSScriptRoot '..\lint\installer.mjs'
+function New-ReleasedUpdateIcon([string]$Tag, [string]$Route) {
+  $lint = $InstallerLint
+  return {
+    param($Sandbox, $AppDir)
+    & node $lint --update-icon $Tag $Route (Join-Path $Sandbox.Setup 'Update Mordecai.cmd')
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't write release $Tag's Update icon ($Route)." }
+  }.GetNewClosure()
+}
+# A stand-in for the pop-up route's icon from 1.8.0 to 1.13.0, which reads on at byte 404 once its update returns: its first two
+# lines as released, a remark sized so the next line ends at byte 404, a call of the app folder's getter (where the released one
+# started PowerShell with a download-and-run line, which no file here holds) that sets none of TOOLS, APPDIR or RUN, and its end.
+$UpdateIconFrom180 = {
+  param($Sandbox, $AppDir)
+  $head = @('@echo off', 'rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.')
+  $call = "call `"$AppDir\Get-Mordecai.cmd`""
+  $bytes = { param($lines) [Text.Encoding]::UTF8.GetByteCount((@($lines) | ForEach-Object { "$_`r`n" }) -join '') }
+  $pad = 404 - (& $bytes ($head + @('rem ', $call)))
+  if ($pad -lt 0) { throw "The app folder's path is too long for the 1.8.0 stand-in to end its call line at byte 404: $AppDir" }
+  $lines = $head + @("rem $('x' * $pad)", $call, 'echo.', 'pause')
+  [IO.File]::WriteAllText((Join-Path $Sandbox.Setup 'Update Mordecai.cmd'), (($lines | ForEach-Object { "$_`r`n" }) -join ''), [Text.UTF8Encoding]::new($false))
+}
+# The icon the install wrote, with one 40-byte remark line (CRLF included) after its second line: the update then writes the icon
+# with a text that differs from the running one, as the first release that changes it will.
+$UpdateIconRewritten = {
+  param($Sandbox, $AppDir)
+  $p = Join-Path $Sandbox.Setup 'Update Mordecai.cmd'
+  $lines = [Collections.Generic.List[string]]([IO.File]::ReadAllText($p) -split "`r`n")
+  $remark = "rem A remark this release's icon lacks"
+  if ($remark.Length -ne 38) { throw "The remark must be 38 characters and CRLF: $remark" }
+  $lines.Insert(2, $remark)
+  [IO.File]::WriteAllText($p, ($lines -join "`r`n"), [Text.ASCIIEncoding]::new())
+}
 # Every ms verb an installer can reach: a run that must start nothing reaches none.
 $EveryMsVerb = @('--version', 'auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
 
@@ -350,7 +394,37 @@ $Scenarios = @{
   'update-icon' = @{
     Description = 'fresh-ps, then the Update Mordecai icon (Update Mordecai.cmd -> a copy of Get-Mordecai.cmd), local zip.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-from-1.13.1' = @{
+    Description = 'fresh-ps, then release 1.13.1''s Update icon (rebuilt from its tag) over the setup folder''s, then that icon: the update writes this release''s icon over the running one, and cmd reads on in it at byte 486, where 1.13.1''s call line ended.'
+    Expect = "red: 'is not recognized as an internal or external command', then a second update: two app deploy calls"
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = (New-ReleasedUpdateIcon 'v1.13.1' 'ps'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-from-1.13.1-node' = @{
+    Description = 'update-icon-from-1.13.1 where PowerShell is blocked (1.13.1''s icon as install-windows.mjs wrote it, the same text).'
+    Expect = "red: 'is not recognized as an internal or external command', then a second download whose update question the closed input cancels"
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = (New-ReleasedUpdateIcon 'v1.13.1' 'node'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-from-1.8.0' = @{
+    Description = 'fresh-ps, then a stand-in for the pop-up route''s Update icon from 1.8.0 to 1.13.0 (its update returns at byte 404 and it sets no folder variables), then that icon.'
+    Expect = 'red: Mordecai isn''t in "" any more ...'
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = $UpdateIconFrom180; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-rewritten' = @{
+    Description = 'fresh-ps, then the Update icon the install wrote with one 40-byte remark line more, so the update writes a different text over the running icon, as the first release that changes the icon will.'
+    Expect = "red: 'is not recognized as an internal or external command'"
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = $UpdateIconRewritten; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-rewritten-node' = @{
+    Description = 'update-icon-rewritten where PowerShell is blocked (the icon install-windows.mjs wrote).'
+    Expect = "red: 'is not recognized as an internal or external command'"
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $UpdateIconRewritten; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked by a file Windows refuses to start (the others record every start instead): Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
@@ -463,27 +537,27 @@ $Scenarios = @{
     Description = 'fresh-ps, the organization writes its Gestalt into gestalt.config.json, then the Update Mordecai icon (a newer release whose own file names no agent): the copy keeps its settings.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw; Gestalt = 'remembered'; Check = 'update' })
+      @{ Entry = 'update-icon'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'remembered'; Check = 'update' })
   }
   'update-keeps-gestalt-settings-node' = @{
     Description = 'update-keeps-gestalt-settings where PowerShell is blocked (Get-Mordecai.cmd).'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw; Gestalt = 'remembered'; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'remembered'; Check = 'update' })
   }
   'update-from-1.13.2' = @{
     Description = 'Release 1.13.2 as published (its installers, its Get-Mordecai.cmd, the setup tool installed unlocked, Copilot Studio connected, no gestalt.config.json), then the Update icon it left, which runs 1.13.2''s own Get-Mordecai.cmd against this working tree''s release: the setup tool is replaced once, from the lock, the release''s empty gestalt.config.json comes in, the connection stays, and the real build works without it.'
     Expect = 'green'
     RealBuild = $true
     Phases = @(@{ Entry = 'get-mordecai'; Release = 'v1.13.2'; Check = 'released' },
-      @{ Entry = 'update-icon'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+      @{ Entry = 'update-icon'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'kept'; Check = 'update' })
   }
   'update-from-1.13.2-node' = @{
     Description = 'update-from-1.13.2 where PowerShell is blocked (1.13.2''s install-windows.mjs, then this release''s).'
     Expect = 'green'
     RealBuild = $true
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Release = 'v1.13.2'; Check = 'released' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'kept'; Check = 'update' })
   }
   'update-from-1.13.2-get' = @{
     Description = 'update-from-1.13.2 through a newly downloaded Get-Mordecai.cmd (this working tree''s) instead of the Update icon.'
@@ -522,14 +596,14 @@ $Scenarios = @{
     Description = 'update-icon for a person whose user folder has a space and accents (C:\Users\Zoë Núñez): the icon reads the app folder back right.'
     Expect = 'green'
     Home = 'Zoë Núñez'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'fresh-node-accents' = @{
     Description = 'fresh-ps-accents where PowerShell is blocked (the Update icon install-windows.mjs wrote).'
     Expect = 'green'
     Home = 'Zoë Núñez'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'policy-allsigned' = @{
     Description = 'fresh-ps where Group Policy allows only signed scripts (AllSigned): PowerShell starts but won''t run Mordecai''s setup script, so Install-Mordecai.cmd says so in one line and sets Mordecai up on the Node.js route.'
@@ -640,7 +714,7 @@ $Scenarios = @{
     Description = 'Get-Mordecai.cmd where Group Policy allows only signed scripts (AllSigned), then the Update Mordecai icon: both say in one line that PowerShell won''t run the setup script and set Mordecai up, then update it, on the Node.js route.'
     Expect = 'green'
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine); NotSaw = @($BlockedLine); Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine) + $UpdateWordsNode; NotSaw = @($BlockedLine) + $NoFirstInstallWords; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine) + $UpdateWordsNode; NotSaw = @($BlockedLine) + $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'get-mordecai-no-probe' = @{
     Description = 'Get-Mordecai.cmd where PowerShell runs scripts, against a release cut before the probe existed (no scripts\install\probe-windows.ps1; the getter on the installer release is republished from main ahead of the next release): the first answer stands, so it takes the PowerShell route as before, with no fallback line.'
