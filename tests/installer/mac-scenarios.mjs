@@ -1322,6 +1322,7 @@ Object.assign(SCENARIOS, PROXY_SCENARIOS);
 // ---- Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate stops change no other ----
 // The Windows harness's fault-signin and fault-register, on the Mac: the stop's words with Copilot Managed Runtime, "Microsoft said:" with
 // the tool's line (never its session ID, which the Terminal shows), and nothing after the stop.
+const SAID_NO_ENVIRONMENT = "Microsoft said: Failed to resolve a developer environment\\. Could not provision a Developer environment for your tenant \\(status 403\\): Routing is off \\(fake, FAKE_MS_FAIL=init-no-environment\\)\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
 export const FAULT_SCENARIOS = {
   "fault-signin": {
     description: "Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.",
@@ -1343,6 +1344,21 @@ export const FAULT_SCENARIOS = {
         stopDialog: ["^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\nMicrosoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.\\n\\nThe Terminal window shows the details\\."],
         expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
       },
+    ],
+  },
+  // Microsoft's tool gives the Manager no developer environment (#284): with no ID typed, its two red prints; the stop's lead is still today's, and the
+  // line after "Microsoft said:" holds the status, the service's words and the way past it, never the session ID. Run again with the fault gone: one registration.
+  "fault-register-no-environment": {
+    description: "Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with today's lead sentence, the line after \"Microsoft said:\" holds the status, the service's words and the way past it (never the session ID), and nothing is connected. Run again with the fault gone: one registration.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "init-no-environment" },
+        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\n${SAID_NO_ENVIRONMENT}\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastNotSaw: ["Session ID", "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"], sawInWindow: ["Session ID: [0-9a-f-]{36}"],
+        msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
+      },
+      { entry: "package", check: "fresh" },
     ],
   },
 };

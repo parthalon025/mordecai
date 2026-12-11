@@ -510,6 +510,7 @@ jobs:
           }
           run_one fault-signin 0
           run_one fault-register 0
+          run_one fault-register-no-environment 0
           exit $status
 
       # A network that needs a proxy (spec #377, #379): every phase reads the Mac's proxy from a settings fixture (what /usr/sbin/scutil

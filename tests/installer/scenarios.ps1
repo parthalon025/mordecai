@@ -322,6 +322,10 @@ $SaidBlocked = "Microsoft said: The API 'shared_office365' is blocked by your or
 $SaidCopilotStudioBlocked = "Microsoft said: The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention \(DLP\) policy"
 $SaidInit = 'Microsoft said: The environment is not enabled for Copilot Managed Runtime \(fake, FAKE_MS_FAIL=init\)\.'
 $SaidSignIn = 'Microsoft said: AADSTS50020: User account from identity provider does not exist in tenant \(fake, FAKE_MS_FAIL=login\)\.'
+# Microsoft's tool, asked for a developer environment with no environment ID typed (FAKE_MS_FAIL=init-no-environment, #284): the stop's line holds the
+# status, the service's words and the way past it, and no session ID or GUID-shaped id.
+$SaidNoEnvironment = 'Microsoft said: Failed to resolve a developer environment\. Could not provision a Developer environment for your tenant \(status 403\): Routing is off \(fake, FAKE_MS_FAIL=init-no-environment\)\. To retry, run the same command again\. Alternatively, pass --environment-id <id> to use a known environment\.'
+$NoGuid = @('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 $NoSessionId = @('Session ID', 'Operation ID')
 $WindowShowsSessionId = @('Session ID: [0-9a-f-]{36}')
 # A made-up environment ID, and made-up people to share with.
@@ -1078,6 +1082,15 @@ Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy als
   @{ Entry = 'package'; Check = 'fresh' },
   @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
 foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
+
+# ---- Registering: what Microsoft refused and whose move it is (spec #281) ----
+# Each on both routes (fault-register-<kind> and fault-register-<kind>-node; mac-scenarios.mjs FAULT_SCENARIOS has each one's Mac twin under the
+# same name). The second phase removes the fault: the fresh check, and exactly one registration.
+$Register = @{}
+Add-RouteScenario $Register 'fault-register-no-environment' 'Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with today''s lead sentence, and the line after "Microsoft said:" holds the status, the service''s words and the way past it (never the session ID); nothing is connected. Run again with the fault gone: one registration.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-no-environment' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidNoEnvironment); LastNotSaw = $NoSessionId + $NoGuid; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Check = 'fresh' }) -BarePs
+foreach ($k in $Register.Keys) { $Scenarios[$k] = $Register[$k] }
 
 # ---- Sharing (spec #295): who can open the link, and the question an update asks only when sharing is open ----
 # Each scenario runs on the PowerShell route (-ps) and the Node.js route (-node), declared through one helper so a Mac self-test can

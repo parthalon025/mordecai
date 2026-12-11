@@ -58,7 +58,7 @@ import {
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { linePhaseProblem } from "./mac-run.mjs";
 import { readGuide } from "../lint/installer.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, FAULT_SCENARIOS, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
 import { parseMacProxy, uploadWords } from "../../scripts/install/setup-check.mjs";
@@ -745,6 +745,33 @@ expect("a scenario left off its CI step is reported, naming it", ciGroupProblems
 expect("a CI step that loops over names instead of run_one lines is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^(\\s*)run_one ${dropped} \\d+$`, "m"), `$1for s in ${dropped}; do node tests/installer/mac-run.mjs --scenario "$s"; done`), windowsScenarios).some((p) => /other than through its one run_one/.test(p)));
 expect("a scenario in no group is reported", ciGroupProblems(CI_GROUPS, { ...SCENARIOS, "left-out": { expect: "green" } }, ciText, windowsScenarios).some((p) => /left-out is in 0 groups/.test(p)));
 expect("a Windows twin with no Mac one is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, `${windowsScenarios}\nAdd-UploadScenario $Upload 'upload-new-one' 'x' @()\n`).some((p) => /upload-new-one/.test(p)));
+// Every Windows register and sign-in fault scenario has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
+// gives the Mac its twin lands. A Windows name is the scenario's key or the name a route helper is given, its route suffix (-ps, -node) dropped.
+const FAULT_WAITING = [
+  "fault-register-env-id", // #293 (the Mac's msCalls option and the typed-ID twin) clears this
+];
+function faultTwinProblems(macFaults, windowsText, waiting) {
+  const problems = [];
+  const names = new Set(
+    [...windowsText.matchAll(/^\s*(?:'([^']+)' = @\{|Add-\w+ \$\w+ '([^']+)')/gm)]
+      .map((m) => (m[1] ?? m[2]).replace(/-(?:ps|node)$/, ""))
+      .filter((n) => /^fault-(?:register|signin)/.test(n)),
+  );
+  for (const n of names) if (!(n in macFaults) && !waiting.includes(n)) problems.push(`Windows scenario ${n} has no Mac twin in FAULT_SCENARIOS and is not on the waiting list`);
+  for (const w of waiting) {
+    if (!names.has(w)) problems.push(`waiting-list name ${w} is no Windows fault-register or fault-signin scenario`);
+    if (w in macFaults) problems.push(`waiting-list name ${w} has a Mac twin: take it off the list`);
+  }
+  for (const n of Object.keys(macFaults)) if (!names.has(n)) problems.push(`Mac scenario ${n} has no Windows twin`);
+  if (!names.size) problems.push("the scan finds no Windows fault-register or fault-signin scenario");
+  return problems;
+}
+const faultProblems = faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, FAULT_WAITING);
+expect(`every Windows fault-register and fault-signin scenario has a Mac twin in FAULT_SCENARIOS or is on the waiting list${faultProblems.length ? `: ${faultProblems.join("; ")}` : ""}`, faultProblems.length === 0);
+expect("a Windows fault-register scenario with no Mac twin and no waiting-list entry is reported", faultTwinProblems(FAULT_SCENARIOS, `${windowsScenarios}\nAdd-RouteScenario $Register 'fault-register-new-one' 'x' @()\n`, FAULT_WAITING).some((p) => /fault-register-new-one/.test(p)));
+expect("a Windows fault-signin scenario with no Mac twin is reported", faultTwinProblems(FAULT_SCENARIOS, `${windowsScenarios}\n  'fault-signin-new-one' = @{\n`, FAULT_WAITING).some((p) => /fault-signin-new-one/.test(p)));
+expect("a waiting-list name that has a Mac twin is reported", faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, [...FAULT_WAITING, "fault-register"]).some((p) => /fault-register has a Mac twin/.test(p)));
+expect("a waiting-list name that is no Windows scenario is reported", faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, [...FAULT_WAITING, "fault-register-gone"]).some((p) => /fault-register-gone is no Windows/.test(p)));
 // The words come from setup-check.mjs upload-words (uploadWords), which the installer shows in a dialog as paragraphs.
 const uploadDialog = uploadWords("first", "the Terminal window").join("\n\n");
 const macInstaller = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
