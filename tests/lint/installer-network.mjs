@@ -10,7 +10,10 @@
 //     per shell, held to its form: the system's curl by full path, -q first, https only, --fail, the named connect-wait and
 //     low-speed constants, saved as node-download.zip or .tar.gz, no redirect, no weakening, no verbose or trace output, and
 //     CURL_CA_BUNDLE, SSL_CERT_FILE, SSL_CERT_DIR and CURL_HOME unset for that call alone. --ssl-revoke-best-effort only in a
-//     retry. Each fallback shell (FALLBACK_SHELLS) reads its pin from downloads.txt and holds none of its own, runs certutil and
+//     retry, and every curl.exe download in a Windows installer file has that one more try (#343, curlRetryProblems): a retry label
+//     (cmd) or function (PowerShell) reached only from the line that tests the saved exit code for 35 or 60 (CERTIFICATE_RETRY_CODES),
+//     which downloads again with the option, and repeats a lookup that comes before it. No file but the stand-in names the
+//     inspecting proxy's test certificate. Each fallback shell (FALLBACK_SHELLS) reads its pin from downloads.txt and holds none of its own, runs certutil and
 //     tar from the system folder, checks for curl and tar before the download and the hash before the unpack, and holds the hash
 //     it worked out to 64 lowercase hex characters before it compares it with the pin (#327: a failed hash and a missing pin are
 //     never two empty values that match). The two Windows shells name the same download constants.
@@ -51,6 +54,7 @@ import {
   trustsComputerCertificates,
   withTrustOption,
 } from "../../scripts/install/setup-check.mjs";
+import { PROXY_CERTIFICATE_NAME } from "../installer/fake-git.mjs";
 import { NODE_HINT, NPM_SAMPLES, npmDebugLogName, npmDebugLogText, npmErrorText } from "../installer/npm-samples.mjs";
 
 // Whether a line is only a comment, by the file's own comment syntax (as installer.mjs reads it).
@@ -323,6 +327,93 @@ export function bestEffortProblems(rel, text) {
     .filter(({ line }) => BEST_EFFORT.test(line))
     .filter(({ n }) => /\.sh$/i.test(rel) || !/retry/i.test(blockOf(rel, lines, n - 1).name))
     .map(({ n }) => `${rel}:${n}: carries --ssl-revoke-best-effort outside a retry label (cmd) or the one retry function (PowerShell). It goes only on the one retry after curl exits 35 or 60 (#343; the twenty-sixth rule).`);
+}
+
+// ---- The twenty-sixth rule, the one more try (#343): every curl.exe download in a Windows installer file has it ----
+
+/**
+ * curl's certificate exit codes (35, 60): the one rule that sends a failed download to its one more try, in the getter and the Node.js
+ * download on both routes. A later spec widens this list, and only here: the retry lines below are built from it.
+ */
+export const CERTIFICATE_RETRY_CODES = ["35", "60"];
+// The line that sends a download to its retry: cmd `for %%c in (35 60) do if "%<saved code>%"=="%%c" goto <retry label>`, after any
+// if-conditions; PowerShell `<saved code> -in 35, 60` on the line that calls the retry function.
+const CMD_RETRY_GOTO = new RegExp(String.raw`\bfor\s+%%(\w)\s+in\s+\(${CERTIFICATE_RETRY_CODES.join(String.raw`\s+`)}\)\s+do\s+if\s+"%\w+%"=="%%\1"\s+goto\s+:?(\w+)\s*$`, "i");
+const PS_RETRY_TEST = new RegExp(String.raw`\$\w+\s+-in\s+${CERTIFICATE_RETRY_CODES.join(String.raw`\s*,\s*`)}\b(?!\s*,)`, "i");
+// A curl.exe call (not a check that the file is there): curl.exe, then an option.
+const CURL_EXE_CALL = /curl\.exe"?(?=\s+-)/i;
+
+/**
+ * The problems of the one more try in one Windows installer file (`rel` .cmd or .ps1, `text`), the curl rule of #343:
+ *   - a retry is a label (cmd) or a function (PowerShell) whose name holds "retry"; only a retry carries --ssl-revoke-best-effort
+ *     (bestEffortProblems);
+ *   - every jump into a retry from outside one (cmd goto or call, a PowerShell call) is on a line that tests the saved exit code for
+ *     35 or 60, the one rule CERTIFICATE_RETRY_CODES builds;
+ *   - every first-try curl.exe download (-o to a file) has a retry: a call with --ssl-revoke-best-effort in a retry, saving to the same file;
+ *   - a lookup (-I or --head) is covered by the retry of the download that follows it: a download follows it, and a retry repeats the
+ *     lookup (the same address) with --ssl-revoke-best-effort.
+ */
+export function curlRetryProblems(rel, text) {
+  if (!/\.(cmd|ps1)$/i.test(rel)) return [];
+  const problems = [];
+  const lines = String(text).split(/\r?\n/);
+  const code = codeLinesOf(rel, text);
+  const isCmd = /\.cmd$/i.test(rel);
+  const inRetry = (n) => /retry/i.test(blockOf(rel, lines, n - 1).name);
+  const say = (n, what) => problems.push(`${rel}:${n}: ${what} (#343; the twenty-sixth rule).`);
+  // Each curl.exe call: a lookup or a download, where it saves, what it fetches, and whether it carries the option.
+  const calls = [];
+  for (const { line, n } of code) {
+    const m = CURL_EXE_CALL.exec(line);
+    if (!m) continue;
+    const args = words(line.slice(m.index + m[0].length)).map(plain);
+    const k = args.indexOf("-o");
+    const out = k >= 0 ? (args[k + 1] ?? "") : "";
+    const lookup = args.some((a) => /^-[A-Za-z]*I[A-Za-z]*$/.test(a) || a === "--head");
+    const url = args.find((a) => /^https?:\/\//i.test(a) || /^%\w+%$/.test(a) || /^\$\w+$/.test(a)) ?? "";
+    calls.push({ n, out, lookup, url, download: !lookup && out !== "" && !/^nul$/i.test(out), best: BEST_EFFORT.test(line), retry: inRetry(n) });
+  }
+  const retries = calls.filter((c) => c.retry && c.best);
+  for (const c of calls.filter((c) => !c.retry)) {
+    if (c.download && !retries.some((r) => r.download && r.out.toLowerCase() === c.out.toLowerCase())) {
+      say(c.n, `downloads ${c.out} with curl.exe and has no retry: after curl exits ${CERTIFICATE_RETRY_CODES.join(" or ")}, a retry label (cmd) or retry function (PowerShell) downloads it once more with --ssl-revoke-best-effort`);
+    }
+    if (c.lookup) {
+      if (!calls.some((d) => !d.retry && d.download && d.n > c.n)) say(c.n, "looks up with curl.exe, but no download follows it whose retry covers it");
+      if (!retries.some((r) => r.lookup && r.url === c.url)) say(c.n, `looks up ${c.url} with curl.exe and its download's retry doesn't repeat the lookup with --ssl-revoke-best-effort`);
+    }
+  }
+  // The jumps into a retry from outside one.
+  if (isCmd) {
+    const labels = new Set(lines.map((l) => /^:(\w+)/.exec(l)?.[1]?.toLowerCase()).filter((l) => l && /retry/.test(l)));
+    for (const { line, n } of code) {
+      if (inRetry(n)) continue;
+      for (const m of line.matchAll(/\b(?:goto\s+:?|call\s+:)(\w+)/gi)) {
+        if (!labels.has(m[1].toLowerCase())) continue;
+        const rule = CMD_RETRY_GOTO.exec(line);
+        if (!rule || rule[2].toLowerCase() !== m[1].toLowerCase()) say(n, `goes to the retry label ${m[1]} from a line that doesn't test the saved exit code for ${CERTIFICATE_RETRY_CODES.join(" or ")} (for %%c in (${CERTIFICATE_RETRY_CODES.join(" ")}) do if "%<saved>%"=="%%c" goto ${m[1]})`);
+      }
+    }
+  } else {
+    const names = [...String(text).matchAll(/^function\s+([\w-]*retry[\w-]*)/gim)].map((m) => m[1]);
+    for (const { line, n } of code) {
+      if (inRetry(n)) continue;
+      for (const name of names) {
+        if (new RegExp(String.raw`(?<![\w-])${name}(?![\w-])`, "i").test(line) && !PS_RETRY_TEST.test(line)) say(n, `calls the retry function ${name} from a line that doesn't test the saved exit code for ${CERTIFICATE_RETRY_CODES.join(" or ")} (<saved code> -in ${CERTIFICATE_RETRY_CODES.join(", ")})`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** The files that may name the inspecting proxy's test certificate: the stand-in that makes it. */
+export const TEST_CERTIFICATE_OWNER = "tests/installer/fake-git.mjs";
+/** The lines of one installer or harness file that name the test certificate (PROXY_CERTIFICATE_NAME), outside its stand-in. */
+export function testCertificateProblems(rel, text, name) {
+  if (rel === TEST_CERTIFICATE_OWNER) return [];
+  return String(text)
+    .split(/\r?\n/)
+    .flatMap((line, i) => (line.includes(name) ? [`${rel}:${i + 1}: names the stand-in proxy's test certificate (${name}); only ${TEST_CERTIFICATE_OWNER} does (#343).`] : []));
 }
 
 /**
@@ -1000,6 +1091,66 @@ export function networkFailures(app, files, harness) {
   effort("in another function", "function Get-Node {\n  & curl.exe -q --ssl-revoke-best-effort\n}\n", 1, "x.ps1");
   effort("in a comment", "rem never --ssl-revoke-best-effort outside the retry\r\n", 0);
 
+  // The one more try (#343): a made-up getter, its lookup and download each repeated in a retry reached from the 35/60 line.
+  const lookupCall = (more = "") => `for /f "delims=" %%u in ('%SystemRoot%\\System32\\curl.exe -fsSLI${more} -m 30 -o nul -w "%%{url_effective}" "https://github.com/%REPO%/releases/latest" 2^>nul') do set "LATEST=%%u"`;
+  const downloadCall = (more = "") => `"%SystemRoot%\\System32\\curl.exe" -fsSL${more} -o "%WORK%\\mordecai.zip" "%URL%"`;
+  const madeUpGetter = (o = {}) =>
+    [
+      ":start",
+      o.lookup ?? lookupCall(),
+      ":tag_known",
+      o.first ?? downloadCall(),
+      "if errorlevel 1 goto download_failed",
+      "goto downloaded",
+      ...(o.more ?? []),
+      ":download_failed",
+      'set "DOWNLOAD_CODE=%errorlevel%"',
+      o.entry ?? 'if not defined MORDECAI_ARCHIVE if not defined RETRIED for %%c in (35 60) do if "%DOWNLOAD_CODE%"=="%%c" goto certificate_retry',
+      "echo Setup stopped: couldn't download Mordecai.",
+      "goto done",
+      ":certificate_retry",
+      'set "RETRIED=1"',
+      "if defined TAG goto certificate_retry_download",
+      o.retryLookup ?? lookupCall(" --ssl-revoke-best-effort"),
+      ":certificate_retry_download",
+      o.retry ?? `${downloadCall(" --ssl-revoke-best-effort")} 2>"%WORK%\\curl-error.txt"`,
+      'if "%errorlevel%"=="0" goto downloaded',
+      "goto download_failed",
+      ":downloaded",
+      ":done",
+      "",
+    ].join("\r\n");
+  const retryCase = (what, text, count, rel = "x.cmd") => expect(`one more try: ${what}`, [...bestEffortProblems(rel, text), ...curlRetryProblems(rel, text)], count);
+  retryCase("the made-up getter as the rule reads it", madeUpGetter(), 0);
+  retryCase("its retry lacks the option", madeUpGetter({ retry: `${downloadCall()} 2>"%WORK%\\curl-error.txt"` }), 1);
+  retryCase("its retry is reached from another code", madeUpGetter({ entry: 'for %%c in (35 7) do if "%DOWNLOAD_CODE%"=="%%c" goto certificate_retry' }), 1);
+  retryCase("its retry is reached from any failure", madeUpGetter({ entry: "goto certificate_retry" }), 1);
+  retryCase("its retry is called from another line", madeUpGetter({ more: ["call :certificate_retry_download"] }), 1);
+  retryCase("a first-try download carries --ssl-revoke-best-effort", madeUpGetter({ first: downloadCall(" --ssl-revoke-best-effort") }), 1);
+  retryCase("a curl.exe download has no retry", madeUpGetter({ more: ['"%SystemRoot%\\System32\\curl.exe" -fsSL -o "%WORK%\\other.zip" "%OTHER%"'] }), 1);
+  retryCase("a lookup has no retry", madeUpGetter({ retryLookup: "rem no lookup again" }), 1);
+  retryCase("a lookup that no download follows", madeUpGetter({ more: [lookupCall()] }), 1);
+  const psRetry = (call) =>
+    [
+      "function Get-Thing {",
+      '  & "$env:SystemRoot\\System32\\curl.exe" -q --fail -o node-download.zip "https://nodejs.org/dist/v1/x.zip"',
+      "  $code = $LASTEXITCODE",
+      `  ${call}`,
+      "}",
+      "function Invoke-NodeDownloadRetry {",
+      '  & "$env:SystemRoot\\System32\\curl.exe" -q --fail --ssl-revoke-best-effort -o node-download.zip "https://nodejs.org/dist/v1/x.zip"',
+      "}",
+      "",
+    ].join("\n");
+  retryCase("PowerShell: the retry function called on the 35/60 line", psRetry("if ($code -in 35, 60) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 0, "x.ps1");
+  retryCase("PowerShell: the retry function called after any failure", psRetry("if ($code -ne 0) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 1, "x.ps1");
+  retryCase("PowerShell: the retry function called on a wider list", psRetry("if ($code -in 35, 60, 7) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 1, "x.ps1");
+  retryCase("PowerShell: a download with no retry", psRetry("$fetched = $false").replace(/function Invoke-NodeDownloadRetry \{[\s\S]*?\n\}\n/, ""), 1, "x.ps1");
+  // The test certificate's name: only its stand-in names it.
+  expect("test certificate: an installer file names it", testCertificateProblems("scripts/install/x.ps1", `$name = '${PROXY_CERTIFICATE_NAME}'\n`, PROXY_CERTIFICATE_NAME), 1);
+  expect("test certificate: a scenario names it", testCertificateProblems("tests/installer/scenarios.ps1", `Saw = @('${PROXY_CERTIFICATE_NAME}')\n`, PROXY_CERTIFICATE_NAME), 1);
+  expect("test certificate: its stand-in names it", testCertificateProblems(TEST_CERTIFICATE_OWNER, `export const PROXY_CERTIFICATE_NAME = "${PROXY_CERTIFICATE_NAME}";\n`, PROXY_CERTIFICATE_NAME), 0);
+
   // One fallback shell: the list read, no pin of its own, the tools by full path, the checks in order.
   const shell = [
     'set "DOWNLOADS=%~dp0downloads.txt"',
@@ -1206,7 +1357,8 @@ export function networkFailures(app, files, harness) {
 
   // The rules on this repository.
   const read = (rel) => fs.readFileSync(path.join(app, rel), "utf8");
-  for (const rel of files) failures.push(...pinnedCurlProblems(rel, read(rel)), ...bestEffortProblems(rel, read(rel)));
+  for (const rel of files) failures.push(...pinnedCurlProblems(rel, read(rel)), ...bestEffortProblems(rel, read(rel)), ...curlRetryProblems(rel, read(rel)));
+  for (const rel of [...files, ...harness]) failures.push(...testCertificateProblems(rel, read(rel), PROXY_CERTIFICATE_NAME));
   for (const rel of Object.values(FALLBACK_SHELLS)) failures.push(...fallbackShellProblems(rel, read(rel)));
   failures.push(...downloadConstantProblems({ cmd: read(DOWNLOAD_CONSTANT_SHELLS.cmd), ps: read(DOWNLOAD_CONSTANT_SHELLS.ps) }));
   for (const rel of files) {

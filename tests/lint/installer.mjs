@@ -754,7 +754,7 @@ export const WINGET_SHELLS = WINDOWS_SHELLS;
 // stop before the Git step (#325). Node.js's winget failure is a cause line of the Node.js fallback now (NODE_FALLBACK_SENTENCES).
 export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Mordecai can't be set up on this computer"];
 // The Node.js fallback's messages (#326): the question's added sentence, the cause lines, the question, the step lines, the ready line
-// and the six stops. Each is in every fallback shell (FALLBACK_SHELLS) exactly once, and the same words in each once there are two.
+// and the seven stops. Each is in every fallback shell (FALLBACK_SHELLS) exactly once, and the same words in each once there are two.
 export const NODE_FALLBACK_SENTENCES = [
   "If Windows asks for an administrator's name and password",
   "Using Node.js",
@@ -767,7 +767,10 @@ export const NODE_FALLBACK_SENTENCES = [
   "Checking the download against the checksum",
   "Unpacking Node.js into the setup folder",
   "is ready in the setup folder",
-  "Couldn't download Node.js from nodejs.org",
+  "Couldn't download Node.js from nodejs.org. Check your internet connection",
+  // The download's one more try and its certificate stop (#343).
+  "Windows didn't accept the certificate for this download",
+  "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate",
   "The Node.js download didn't match the checksum",
   "Setup couldn't check the Node.js download",
   "Couldn't unpack Node.js into the setup folder",
