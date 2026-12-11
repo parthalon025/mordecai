@@ -47,7 +47,8 @@
 //     scripts/install/proxy-reader.cmd holds the getter's reader subroutine byte for byte and both routes call it from its folder as
 //     .\proxy-reader.cmd; each route's -x calls are in its retry with the reader's address, its connection-code lists are the Module's,
 //     the retry is reached from a connection code only with a found proxy that differs, its hand-on sets the getter's four names and
-//     keeps the run's NO_PROXY, and its retry line, add-on and proxy and script stops are the Module's NODE_DOWNLOAD_PROXY_WORDS.
+//     keeps the run's NO_PROXY, and its retry line, add-on and proxy and script stops are the Module's NODE_DOWNLOAD_PROXY_WORDS;
+//     its stop is chosen in stopChoice's order (NODE_STOP_CHOICE): a connection code, the run's own proxy, then a script reading.
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
 // tests/installer/npm-samples.mjs), the trust option, retry-env, the words and npm-stop. Each rule is red on its fixture every run.
 import { spawnSync } from "node:child_process";
@@ -714,6 +715,24 @@ export const NODE_DOWNLOAD_PROXY = {
   cmd: { rel: WINDOWS_SHELLS.cmd, found: "PROXY_DIFFERS", address: "PROXY_ADDRESS", handOn: "node_proxy_hand_on", ticket: "#384", reader: String.raw`call .\proxy-reader.cmd` },
   ps: { rel: WINDOWS_SHELLS.ps, retry: "Invoke-NodeDownloadRetry", address: "ProxyAddress", found: "differs", reader: String.raw`cmd.exe /d /c '.\proxy-reader.cmd /print'` },
 };
+
+/**
+ * The Node.js download's stop choice in each Windows shell, in the setup Module's order (stopChoice): only a download that couldn't
+ * connect (one of curl's connection codes) gets a proxy sentence; then the run's own proxy (HTTPS_PROXY or ALL_PROXY, only asked about,
+ * never read) gives the proxy stop; only then does a script reading give the script stop. `lines`: those tests, one after another;
+ * `script`: the one way to the script stop. A harness run can't reach the script stop with no proxy of the run's own (the download's
+ * curl takes -q, so only the run's HTTPS_PROXY can hold its first try at a closed port), so the lint holds this order instead.
+ */
+export const NODE_STOP_CHOICE = {
+  cmd: {
+    lines: ["if not defined NODE_STOP_NETWORK goto node_download_stop_today", "if defined HTTPS_PROXY goto node_proxy_stop", "if defined ALL_PROXY goto node_proxy_stop", 'if "%PROXY_KIND%"=="script" goto node_script_stop'],
+    script: /\bgoto\s+:?node_script_stop\b/i,
+  },
+  ps: {
+    lines: ["if (-not $env:MORDECAI_DOWNLOAD_DIR -and $code -in 5, 6, 7, 28, 56) {", "if ($env:HTTPS_PROXY -or $env:ALL_PROXY) { Stop-NodeDownload 'proxy' }", "if ($reading.Kind -eq 'script') { Stop-NodeDownload 'script' }"],
+    script: /\bStop-NodeDownload\s+['"]?script\b/i,
+  },
+};
 // PowerShell's lists of codes (`-in 5, 6, 7, 28, 56`), and what comes before one.
 const PS_CODE_LIST = /(\$\w+\s+-and\s+)?(\$\w+)\s+-in\s+(\d+(?:\s*,\s*\d+)*)/gi;
 
@@ -744,6 +763,12 @@ export function nodeDownloadProxyProblems(key, text, codes = CURL_NETWORK_CODES)
     const has = key === "cmd" ? echoed.has(stop ? `Setup stopped: ${sentence}` : sentence) : code.some(({ line }) => line.includes(`"${sentence}"`));
     if (!has) say(0, `doesn't say the Node.js download's ${what} as the setup Module says it: "${sentence}"`);
   }
+  const choice = NODE_STOP_CHOICE[key];
+  const at = code.findIndex(({ line }) => line.trim() === choice.lines[0]);
+  const inOrder = at >= 0 && choice.lines.every((want, k) => code[at + k]?.line.trim() === want);
+  const ways = code.filter(({ line }, i) => choice.script.test(line) && !(inOrder && i === at + choice.lines.length - 1));
+  if (!inOrder) say(at < 0 ? 0 : code[at].n, `doesn't choose the Node.js download's stop in the setup Module's order (stopChoice), these lines one after another: ${choice.lines.join(" / ")}`);
+  else if (ways.length) say(ways[0].n, `reaches the Node.js download's script stop another way; its one way is ${choice.lines.at(-1)}`);
   if (key !== "ps") return problems;
   const inRetry = (n) => blockOf(rel, lines, n - 1).name === shape.retry;
   for (const { line, n } of code) {
@@ -1477,6 +1502,7 @@ function proxyFailures(app, same) {
     ["certificate", "certificate", "", R, "certificate"],
     ["a proxy refused", "proxy-refused", "", NO_PROXY_READING, "proxy"],
     ["network through the run's proxy", "network", PROXY, NO_PROXY_READING, "proxy"],
+    ["network through the run's proxy, a script (node-fallback-script-*)", "network", PROXY, SCRIPT, "proxy"],
     ["network, no proxy, a script", "network", "", SCRIPT, "script"],
     ["network, no proxy, no setting", "network", "", NO_PROXY_READING, ""],
     ["network, no proxy, a manual setting", "network", "", R, ""],
@@ -2362,7 +2388,8 @@ export function networkFailures(app, files, harness) {
     const shells = { cmd: own(NODE_DOWNLOAD_PROXY.cmd.rel), ps: own(NODE_DOWNLOAD_PROXY.ps.rel) };
     const nodeCase = (key, what, from, to, count = 1) => {
       const rel = NODE_DOWNLOAD_PROXY[key].rel;
-      const text = from === null ? shells[key] : shells[key].replace(from, () => to);
+      // A string is planted as written; a pattern (line ends either way) with its $1-style groups.
+      const text = from === null ? shells[key] : typeof from === "string" ? shells[key].replace(from, () => to) : shells[key].replace(from, to);
       const got = [...nodeDownloadProxyProblems(key, text), ...curlRetryProblems(rel, text), ...bestEffortProblems(rel, text), ...pinnedCurlProblems(rel, text), ...cmdProxyProblems(rel, text), ...retryVariableProblems(rel, text, RETRY_HELPERS[rel])];
       expect(`the Node.js download's proxy (${key}): ${what}`, from !== null && text === shells[key] ? ["the planted change found no place"] : got, count);
     };
@@ -2380,7 +2407,13 @@ export function networkFailures(app, files, harness) {
     nodeCase("cmd", "the script stop with a re-run clause", "for your account. Show them the curl line above.", "for your account. Show them the curl line above, then double-click Install-Mordecai again.");
     nodeCase("cmd", "the floor written out in a stop", "or it may block nodejs.org. Show them the curl line above. They can also install Node.js %NODE_FLOOR%", "or it may block nodejs.org. Show them the curl line above. They can also install Node.js 24");
     nodeCase("cmd", "the retry line worded otherwise", "echo Windows couldn't connect to nodejs.org directly.", "echo Windows couldn't reach nodejs.org directly.");
-    nodeCase("cmd", "a proxy variable expanded", "if defined HTTPS_PROXY goto node_proxy_stop", 'if not "%HTTPS_PROXY%"=="" goto node_proxy_stop');
+    // Two rules: the expansion, and the stop choice's run-proxy line that is no longer there.
+    nodeCase("cmd", "a proxy variable expanded", "if defined HTTPS_PROXY goto node_proxy_stop", 'if not "%HTTPS_PROXY%"=="" goto node_proxy_stop', 2);
+    // The stop choice (stopChoice's order): the script stop only for a connection code, and only after the run's own proxy.
+    nodeCase("cmd", "the script stop asked before the run's own proxy", /(if defined HTTPS_PROXY goto node_proxy_stop\r?\nif defined ALL_PROXY goto node_proxy_stop\r?\n)(if "%PROXY_KIND%"=="script" goto node_script_stop\r?\n)/, "$2$1");
+    nodeCase("cmd", "the script stop reached for any code", /if not defined NODE_STOP_NETWORK goto node_download_stop_today\r?\n/, "");
+    nodeCase("cmd", "the run's ALL_PROXY not asked", /if defined ALL_PROXY goto node_proxy_stop\r?\n/, "");
+    nodeCase("cmd", "a second way to the script stop", /(if defined NODE_RETRY goto node_download_stop\r?\n)/, '$1if "%PROXY_KIND%"=="script" goto node_script_stop\r\n');
     nodeCase("cmd", "the reader called by its full path", "call .\\proxy-reader.cmd", 'call "%~dp0proxy-reader.cmd"');
     // The PowerShell route.
     nodeCase("ps", "--ssl-revoke-best-effort on the first try", "--fail --show-error --progress-bar", "--fail --show-error --progress-bar --ssl-revoke-best-effort");
@@ -2392,6 +2425,10 @@ export function networkFailures(app, files, harness) {
     nodeCase("ps", "a hand-on that leaves out NODE_USE_ENV_PROXY", "      $env:NODE_USE_ENV_PROXY = '1'\r\n", "");
     nodeCase("ps", "the script stop worded otherwise", "for your account. Show them the curl line in the window behind this message.", "for your account. Show them the curl line.");
     nodeCase("ps", "the proxy add-on worded otherwise", '"It also goes through the proxy this computer is set to use, as your browser does."', '"It also goes through the proxy this computer uses."');
+    nodeCase("ps", "the script stop asked before the run's own proxy", /( *if \(\$env:HTTPS_PROXY -or \$env:ALL_PROXY\) \{ Stop-NodeDownload 'proxy' \}\r?\n)( *if \(\$reading\.Kind -eq 'script'\) \{ Stop-NodeDownload 'script' \}\r?\n)/, "$2$1");
+    nodeCase("ps", "the script stop reached for any code", "if (-not $env:MORDECAI_DOWNLOAD_DIR -and $code -in 5, 6, 7, 28, 56) {", "if (-not $env:MORDECAI_DOWNLOAD_DIR) {");
+    nodeCase("ps", "the run's ALL_PROXY not asked", "if ($env:HTTPS_PROXY -or $env:ALL_PROXY) { Stop-NodeDownload 'proxy' }", "if ($env:HTTPS_PROXY) { Stop-NodeDownload 'proxy' }");
+    nodeCase("ps", "a second way to the script stop", "Stop-NodeDownload 'download'\r\n  }", "if ($reading.Kind -eq 'script') { Stop-NodeDownload 'script' }\r\n    Stop-NodeDownload 'download'\r\n  }");
     nodeCase("ps", "the reader called another way", "cmd.exe /d /c '.\\proxy-reader.cmd /print'", "cmd.exe /d /c 'proxy-reader.cmd /print'");
   }
 
