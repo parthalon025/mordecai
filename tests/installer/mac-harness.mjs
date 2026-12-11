@@ -11,7 +11,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { FAKE_GIT, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, otherHelpers, pushRoute, tracedPushes } from "./fake-git.mjs";
-import { CHIPS, CURL_MODES, XCODE_SELECT_MODES } from "./mac-standin.mjs";
+import { CHIPS, CURL_MODES, CURL_NETWORKS, XCODE_SELECT_MODES } from "./mac-standin.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 
@@ -864,6 +864,10 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       fs.writeFileSync(path.join(sandbox.setup, "gcm-version"), `${GCM_STANDIN_VERSION.split("+")[0]}\n`);
       return;
     }
+    case "old-module":
+      // An app folder from before the Update icon's calls (#383): its setup-check.mjs knows retry-env (#379) but not curl-stop, so the
+      // Update icon asks it nothing. Were it asked anyway, its answer would show in the window ("OLD MODULE ANSWERED") and set a proxy.
+      return fs.writeFileSync(path.join(appDir, OLD_MODULE_FILE), OLD_MODULE_TEXT);
     case "second-remote":
       expired();
       changed();
@@ -873,6 +877,10 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       throw new Error(`Unknown set-up step '${before}'.`);
   }
 }
+
+/** The app folder's setup Module, and what old-module puts in its place: an older Module that knows retry-env but has no "curl-stop". */
+export const OLD_MODULE_FILE = "scripts/install/setup-check.mjs";
+export const OLD_MODULE_TEXT = '// An older setup Module: it knows retry-env (#379), not the Update icon stop call (tests/installer, old-module).\nconsole.log("HTTPS_PROXY=http://127.0.0.1:9\\nOLD MODULE ANSWERED");\n';
 
 /** The stand-in node's modes (a phase's `node`): the version it reports. */
 export const NODE_MODES = { v22: "v22.14.0" };
@@ -1360,6 +1368,8 @@ export function phaseModeProblem(phase) {
   if (phase.nodeDownload !== undefined && !DOWNLOAD_VARIANTS.includes(phase.nodeDownload)) return `Unknown nodeDownload variant '${phase.nodeDownload}' (${DOWNLOAD_VARIANTS.join(", ")}).`;
   if (phase.node !== undefined && !(phase.node in NODE_MODES)) return `Unknown stand-in node '${phase.node}' (${Object.keys(NODE_MODES).join(", ")}).`;
   if (phase.chip !== undefined && !CHIPS.includes(phase.chip)) return `Unknown chip '${phase.chip}' (${CHIPS.join(", ")}).`;
+  if (phase.curlMode !== undefined && !CURL_NETWORKS.includes(phase.curlMode)) return `Unknown stand-in curl network '${phase.curlMode}' (${CURL_NETWORKS.join(", ")}).`;
+  if (phase.curlProxied !== undefined && phase.entry !== "update-icon") return "curlProxied reads the Update icon's fetches: it needs entry update-icon.";
   if (phase.noNode && phase.node !== undefined) return "A phase with no Node.js on PATH (noNode) can't also name a stand-in node.";
   return null;
 }
@@ -1578,6 +1588,18 @@ export function pushProxyProblems({ pushes = [], hostCalls = [], phase = {} }) {
   if (phase.connects !== undefined && connects.length !== phase.connects) problems.push(`the stand-in proxy answered ${connects.length} CONNECT request(s) in this run, not ${phase.connects}`);
   if (phase.connectTo) for (const c of connects.filter((c) => c.path !== phase.connectTo)) problems.push(`a CONNECT request asked for ${c.path}, not ${phase.connectTo}`);
   return problems;
+}
+
+/**
+ * How each of the curl stand-in's calls reached the network (#383), against a phase's curlProxied ("direct"/"proxy" for each call, in
+ * order): "proxy" through `proxy` (the settings fixture's) with -x, and https_proxy that proxy too; "direct" with no -x and no
+ * https_proxy; "other" for anything between. Returns the problems; none when the phase names no curlProxied.
+ */
+export function curlProxiedProblems(want, curlCalls = [], proxy = "") {
+  if (want === undefined) return [];
+  const route = (c) => (!c.proxy && !c.httpsProxy ? "direct" : proxy && c.proxy === proxy && c.httpsProxy === proxy ? "proxy" : "other");
+  const got = curlCalls.map(route).join(",");
+  return got === want.join(",") ? [] : [`the Update icon's curl calls went [${got}], not [${want.join(",")}] ('proxy': -x ${proxy || "the fixture's proxy"} and https_proxy the same)`];
 }
 
 /**

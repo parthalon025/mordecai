@@ -44,6 +44,8 @@
 //               stale-own-node: the setup folder holds a Node.js that reports v22. own-gcm-broken | own-gcm-outdated: the setup folder holds
 //               setup's own Git Credential Manager (gcm/git-credential-manager, and the gcm-version mark) that won't start (no execute
 //               permission), or that reports another version than the downloads list pins
+//               old-module: the app folder's setup Module is an older one that knows retry-env (#379) but has no "curl-stop", as an
+//               app folder from before #383 holds; were the Update icon to ask it anyway, its answer would show "OLD MODULE ANSWERED"
 //   check       fresh | update | update-connect | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
 //               update-connect is an update that may connect a connector once more (testInstall's addsAllowed);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
@@ -113,6 +115,11 @@
 //               HTTP_PROXY the fixture's proxy, NO_PROXY and no_proxy holding loopback, NODE_USE_ENV_PROXY=1)
 //   proxyStays  true: every npm and ms call from the first one through the proxy on goes through it too
 //   noCanary    true: no file named CANARY exists anywhere in the sandbox after the run
+//   curlMode    open (default) | proxy-only: the network the curl stand-in stands for (mac-standin.mjs CURL_NETWORKS). proxy-only:
+//               every routed call fails as curl does when it can't connect (exit 7, "Failed to connect") unless it carries -x equal to the
+//               settings fixture's proxy, or https_proxy equal to it (#383). The line entry's per-address answer is another key, `curl`
+//   curlProxied "direct"/"proxy" for each of the Update icon's curl calls, in order (proxy: -x and https_proxy the fixture's proxy;
+//               mac-harness.mjs curlProxiedProblems); the icon's one address is fetched that many times. Needs entry update-icon
 //   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
 //               `git init -b`; no-tools, licence, licence-admin and licence-home = Apple's Git that won't run (`git --version` fails with
 //               Apple's no-developer-tools note, or its Xcode licence text, one of them with a line that holds the sandbox's home
@@ -191,14 +198,14 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated", "old-module"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
-  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
+  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
 ];
 /** The keys of a phase that this runner does not know. */
@@ -1343,6 +1350,69 @@ export const PROXY_SCENARIOS = {
     ],
   },
 };
+
+// ---- The Mac Update icon on a network that needs a proxy (#383) ----
+// The curl stand-in in proxy-only fails the icon's fetch of the getter as curl does when it can't connect, unless the fetch goes through
+// the settings fixture's proxy (127.0.0.1 at the stand-in Git host's port). After a failed fetch the icon asks the app folder's setup Module
+// (retry-env curl <code> update-icon), applies its answer with read, case and export, fetches once more with -x, and runs the getter, which
+// hands the variables on to the installer, npm, the setup tool and Git. Otherwise the Module's stop for the fetch, or today's words.
+const ICON_TODAY = "Couldn't download the Mordecai updater. Check your internet connection and try again.";
+const ICON_RETRY_LINE = wordsPattern("The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.");
+const ICON_PROXY_TEXT =
+  "Couldn't download the Mordecai updater. This Mac is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.";
+const ICON_SCRIPT_TEXT =
+  "Couldn't download the Mordecai updater. This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.";
+// A line of the Terminal exactly as the icon printed it (the pseudo-terminal ends each line with CR LF).
+const iconLine = (text) => `(^|\\n)${escapeWords(text)}\\r?\\n`;
+// The icon stopped after its fetch: no dialog, no publish; it printed its message and closed (mac-harness.mjs stopSymptom's words).
+const ICON_STOPPED = "the installer ended without finishing";
+// curl's own line when it can't connect (mac-standin.mjs CURL_CONNECT_LINE), shown in the Terminal above the stop.
+const CURL_FAILED_LINE = "curl: \\(7\\) Failed to connect";
+const iconStops = (more) => ({ entry: "update-icon", curlMode: "proxy-only", expectStop: ICON_STOPPED, noMsCalls: EVERY_MS_VERB, globalUnchanged: true, ...more });
+// Before #383 update-icon-proxy was red: the icon's one fetch failed and it showed today's words, and no update ran; update-icon-proxy-script
+// showed today's words in place of the script paragraph. update-icon-proxy-none and update-icon-old-folder held today's path.
+export const ICON_PROXY_SCENARIOS = {
+  "update-icon-proxy": {
+    description: "fresh with the fake build, then the Update Mordecai icon on a network that only works through the proxy this Mac is set to use (curl proxy-only, a manual proxy in its settings): the icon's fetch fails, it shows the Mac Update icon retry line, fetches once more with -x through that proxy, and the update runs with every npm and ms call through it (both letter cases, loopback left out, NODE_USE_ENV_PROXY=1); one publish, the registered app kept, nothing outside the run changed.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "update-icon", proxySettings: "manual", curlMode: "proxy-only", curlProxied: ["direct", "proxy"],
+        sawInWindow: [`${CURL_FAILED_LINE}[\\s\\S]*${ICON_RETRY_LINE}`, ICON_CLOSES], saw: UPDATE_WORDS,
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, wordsPattern(ICON_TODAY)],
+        proxyStays: true, globalUnchanged: true,
+        keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"], noMsCalls: ["app init", "app add data-source"], msCallCounts: { "^app deploy$": 1 },
+        check: "update",
+      },
+    ],
+  },
+  "update-icon-proxy-script": {
+    description: "fresh, then the Update Mordecai icon where this Mac finds its proxy through a proxy script (curl proxy-only): one fetch, no retry line, and the script paragraph after today's first sentence; no update runs.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      iconStops({ proxySettings: "script", curlProxied: ["direct"], sawInWindow: [iconLine(ICON_SCRIPT_TEXT)], notSaw: [ICON_RETRY_LINE, wordsPattern(ICON_TODAY)] }),
+    ],
+  },
+  "update-icon-proxy-none": {
+    description: "fresh, then the Update Mordecai icon with no proxy setting at all (curl proxy-only): one fetch, no retry, today's message byte for byte; no update runs. It holds today's path.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      iconStops({ curlProxied: ["direct"], sawInWindow: [iconLine(ICON_TODAY)], notSaw: [ICON_RETRY_LINE, wordsPattern(ICON_PROXY_TEXT), wordsPattern(ICON_SCRIPT_TEXT)] }),
+    ],
+  },
+  "update-icon-old-folder": {
+    description: "fresh, then the Update Mordecai icon over an app folder whose setup Module predates the icon's calls (old-module, no curl-stop), on a network that only works through this Mac's proxy: the icon asks it nothing, one fetch, today's message byte for byte. It holds today's path.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      iconStops({ before: "old-module", proxySettings: "manual", curlProxied: ["direct"], sawInWindow: [iconLine(ICON_TODAY)], notSaw: [ICON_RETRY_LINE, "OLD MODULE ANSWERED", wordsPattern(ICON_PROXY_TEXT)] }),
+    ],
+  },
+};
+Object.assign(PROXY_SCENARIOS, ICON_PROXY_SCENARIOS);
 Object.assign(SCENARIOS, PROXY_SCENARIOS);
 
 // ---- A network that needs a proxy: setup's upload on the Mac (#377, #382) ----
