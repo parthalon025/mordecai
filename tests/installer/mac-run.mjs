@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  downloadMarkProblems, platformProblem, phaseModeProblem, prepareBefore, prepareGcm, privateTextProblems, readFootprint,
+  downloadMarkProblems, globalSettingProblems, globalSettings, npmTrustProblems, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
@@ -55,6 +55,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     if (unknownCopy !== undefined) throw new Error(`Unknown copy '${unknownCopy}' in noDownloadMark (${DOWNLOAD_MARK_COPIES.join(", ")}).`);
     const modeProblem = phaseModeProblem(ph);
     if (modeProblem) throw new Error(modeProblem);
+    if (ph.npmLogs !== undefined && ph.npmLogs !== "sandbox") throw new Error(`Unknown npmLogs '${ph.npmLogs}' (sandbox).`);
   }
   const started = Date.now();
   let sandbox = null;
@@ -141,6 +142,11 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
 
       const extra = {};
       if (["get-mordecai", "update-icon"].includes(ph.entry)) extra.MORDECAI_ARCHIVE = zip;
+      // npmLogs sandbox: npm's debug logs (and the stand-in npm's) in a folder of the run's own, where the installer finds them.
+      if (ph.npmLogs === "sandbox") {
+        extra.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");
+        fs.mkdirSync(extra.npm_config_logs_dir, { recursive: true });
+      }
       Object.assign(extra, ph.env ?? {});
       setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
       // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
@@ -156,6 +162,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const msBefore = countLines(sandbox.msLog);
       const npmBefore = countLines(sandbox.npmLog);
       const offsets = recordOffsets(sandbox);
+      const settingsBefore = globalSettings(sandbox);
 
       const r = await invokeEntry({
         argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
@@ -169,6 +176,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       log(`\n### Terminal\n${r.transcript}`);
       log("\n### ms calls");
       calls.forEach((c) => log(JSON.stringify(c)));
+      log("\n### npm calls");
+      npmCalls.forEach((c) => log(JSON.stringify(c)));
       log("\n### Stand-in records");
       for (const [k, v] of Object.entries(records)) v.forEach((x) => log(`${k}: ${JSON.stringify(x)}`));
 
@@ -210,6 +219,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // lastSaw / lastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show.
           ...(ph.lastSaw ?? []).filter((re) => !new RegExp(re).test(last)).map((re) => `the last message never showed: ${re}`),
           ...(ph.lastNotSaw ?? []).filter((re) => new RegExp(re).test(last)).map((re) => `the last message showed: ${new RegExp(re).exec(last)[0].trim()}`),
+          // stopDialog: the stop dialog's own text, line breaks and all.
+          ...stopDialogProblems(ph.stopDialog, records),
           // Git reached no credential helper but the stand-in (Git's trace), in any run: a real one would sign in for real.
           ...credentialHelperProblems(sandbox),
           // gcmWindows: how many times the stand-in Git Credential Manager opened its sign-in window in this run.
@@ -224,6 +235,10 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...msCallCountProblems(ph.msCallCounts, calls),
           // xcodeInstallCalls: exactly this many `xcode-select --install` requests (the licence stops make none; the working path one).
           ...xcodeInstallCallProblems(ph.xcodeInstallCalls, records.xcodeSelect),
+          // npmInstalls, trustStays, nodeOptionsKept, noTrust: the certificate retry, from the stand-in npm's and ms's logs.
+          ...npmTrustProblems({ npmCalls, msCalls: calls, phase: ph }),
+          // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
+          ...(ph.globalUnchanged ? globalSettingProblems(settingsBefore, globalSettings(sandbox)) : []),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
           ...npmCalls.filter((c) => c.refused).map((c) => `the installer tried to install the setup tool without its lock (npm ${c.argv.join(" ")})`),
           // A call reached the setup tool with CI=true, which the stand-in refuses as the real one does.

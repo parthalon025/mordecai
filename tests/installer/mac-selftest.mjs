@@ -28,13 +28,17 @@
 //     refuses-home) answer each mode with Apple's exact text, record each call, and refuse a call or a mode they don't have; a phase that
 //     names an unknown mode is refused; xcodeInstallCalls counts the --install calls; the six Git-step scenarios are recorded red
 //   - older-update-icon leaves the setup folder an Update icon one line shorter: its remark is gone, the rest is as setup wrote it
+//   - the certificate retry (#339): npm installs that ran other than plain or trusting as a phase names them, a call after the retry
+//     without the trust option, a retry that dropped the Manager's own NODE_OPTIONS, a trusting call where none may trust, and a run
+//     that wrote the sandbox home's .npmrc, .gitconfig or a shell profile are each red; and no run gets the runner's NODE_OPTIONS,
+//     NODE_USE_SYSTEM_CA, NODE_EXTRA_CA_CERTS or SSL_CERT_FILE
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, downloadMarkProblems, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, pinnedCli, platformProblem,
+  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadMarkProblems, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, pinnedCli, platformProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, removeSandbox, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { NEVER_CLICK, XCODE_SELECT_MODES, answerDialog, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
@@ -360,10 +364,16 @@ const env = buildEnvironment({
   extra: { MORDECAI_GESTALT: "1", GONE: null },
   pathFirst: ["/sb/harness/bin/fake-build"],
   toolContract: "/sb/contract.json",
-  base: { PATH: "/opt/x:/usr/bin", USER: "runner", CI: "true", GITHUB_ACTIONS: "true", GITHUB_TOKEN: "t", RUNNER_OS: "macOS", MORDECAI_SETUP_DIR: "/real", MORDECAI_DIR: "/real", npm_config_registry: "https://x", NODE_OPTIONS: "--x", HOME: "/Users/runner" },
+  base: {
+    PATH: "/opt/x:/usr/bin", USER: "runner", CI: "true", GITHUB_ACTIONS: "true", GITHUB_TOKEN: "t", RUNNER_OS: "macOS", MORDECAI_SETUP_DIR: "/real", MORDECAI_DIR: "/real", npm_config_registry: "https://x", NODE_OPTIONS: "--x", HOME: "/Users/runner",
+    NODE_USE_SYSTEM_CA: "1", NODE_EXTRA_CA_CERTS: "/etc/root.pem", SSL_CERT_FILE: "/etc/root.pem",
+  },
   nodeExecPath: "/n/bin/node",
 });
 expect("the installer's environment holds nothing of the runner's CI, GITHUB_*, RUNNER_*, MORDECAI_* or npm_config_* settings", !("CI" in env) && !("GITHUB_ACTIONS" in env) && !("GITHUB_TOKEN" in env) && !("RUNNER_OS" in env) && !("MORDECAI_SETUP_DIR" in env) && !("MORDECAI_DIR" in env) && !("npm_config_registry" in env) && !("NODE_OPTIONS" in env));
+// A run starts as Node.js does on a Mac nobody set up for a company network: none of the runner's certificate settings (a certificate
+// scenario sets what it needs in its phase's env).
+expect("the installer's environment holds none of the runner's NODE_USE_SYSTEM_CA, NODE_EXTRA_CA_CERTS or SSL_CERT_FILE", !("NODE_USE_SYSTEM_CA" in env) && !("NODE_EXTRA_CA_CERTS" in env) && !("SSL_CERT_FILE" in env));
 expect("it holds the scenario's own variables", env.MORDECAI_GESTALT === "1" && !("GONE" in env));
 expect("HOME and TMPDIR are the sandbox's", env.HOME === "/sb/home" && env.TMPDIR === "/sb/tmp/");
 expect("PATH is the stand-ins, then Node's folder, then the system folders (the system's bash), then Git's", env.PATH === "/sb/harness/bin/fake-build:/n/bin:/usr/bin:/bin:/usr/sbin:/sbin");
@@ -557,6 +567,50 @@ expect(
   "every phase that runs the Update icon to the end is held to one app deploy",
   Object.values(SCENARIOS).every((s) => s.phases.every((p) => p.entry !== "update-icon" || p.expectStop || p.msCallCounts?.["^app deploy$"] === 1)),
 );
+
+// ---- The certificate retry (#339), from the stand-in npm's and ms's logs ----
+
+const at = (n) => new Date(Date.UTC(2026, 11, 10, 9, 0, n)).toISOString();
+const npmCall = (n, argv, nodeOptions = "") => ({ at: at(n), argv, nodeOptions });
+const msCall = (n, argv, nodeOptions = "") => ({ at: at(n), argv, nodeOptions });
+const ciTool = ["ci", "--prefix", "/sb/setup", "--no-fund", "--no-audit", "--ignore-scripts"];
+const appInstall = ["install", "--no-fund", "--no-audit"];
+const retried = {
+  npm: [npmCall(1, ciTool), npmCall(2, ["config", "get", "logs-dir"]), npmCall(3, ciTool, "--use-system-ca"), npmCall(9, appInstall, "--use-system-ca"), npmCall(10, ["run", "build"], "--use-system-ca")],
+  ms: [msCall(4, ["--version"], "--use-system-ca"), msCall(5, ["app", "deploy"], "--use-system-ca")],
+};
+const retryPhase = { npmInstalls: ["plain", "trust", "trust"], trustStays: true };
+expect("a retry seen in the logs as the phase names it passes", npmTrustProblems({ npmCalls: retried.npm, msCalls: retried.ms, phase: retryPhase }).length === 0);
+expect("npm installs in another order are red, naming both", /\[plain,plain,trust\], not \[plain,trust,trust\]/.test(npmTrustProblems({ npmCalls: [npmCall(1, ciTool), npmCall(2, ciTool), npmCall(3, appInstall, "--use-system-ca")], msCalls: [], phase: retryPhase }).join()));
+expect(
+  "a call after the retry without the trust option is red, naming it",
+  /ms app deploy/.test(npmTrustProblems({ npmCalls: retried.npm, msCalls: [...retried.ms.slice(0, 1), msCall(5, ["app", "deploy"])], phase: retryPhase }).join()),
+);
+expect("no trusting call at all is red where the trust must stay", npmTrustProblems({ npmCalls: [npmCall(1, ciTool)], msCalls: [], phase: { trustStays: true } }).length === 1);
+expect(
+  "a retry that dropped the Manager's own options is red",
+  /dropped NODE_OPTIONS' '--max-old-space-size=4096'/.test(npmTrustProblems({ npmCalls: [npmCall(1, ciTool, "--max-old-space-size=4096"), npmCall(2, ciTool, "--use-system-ca")], msCalls: [], phase: { nodeOptionsKept: "--max-old-space-size=4096" } }).join()),
+);
+expect("the Manager's own options kept beside the trust option pass", npmTrustProblems({ npmCalls: [npmCall(2, ciTool, "--max-old-space-size=4096 --use-system-ca")], msCalls: [], phase: { nodeOptionsKept: "--max-old-space-size=4096" } }).length === 0);
+expect("any trusting call where none may trust is red", npmTrustProblems({ npmCalls: [npmCall(1, appInstall)], msCalls: [msCall(2, ["app", "deploy"], "--use-system-ca")], phase: { noTrust: true } }).length === 1);
+expect("the trust option as a whole word only (a longer option is not it)", npmTrustProblems({ npmCalls: [npmCall(1, appInstall, "--use-system-ca-not")], msCalls: [], phase: { noTrust: true } }).length === 0);
+expect("a phase that names none of the keys is held to nothing", npmTrustProblems({ npmCalls: retried.npm, msCalls: retried.ms, phase: {} }).length === 0);
+
+// stopDialog: the stop dialog's own text, line breaks and all (lastSaw reads it flattened).
+const stopRecords = { dialogs: [{ text: "Next, a browser opens." }, { text: "Setup stopped.\n\nCouldn't download x. Words.\n\nnpm said: y (Z)\n\nThe Terminal window shows the details." }] };
+expect("a stop dialog with its blank lines where the pattern has them passes", stopDialogProblems(["Words\\.\\n\\nnpm said: y \\(Z\\)\\n\\n"], stopRecords).length === 0);
+expect("a stop dialog whose paragraphs run together is red", stopDialogProblems(["Words\\.\\n\\nnpm said"], { dialogs: [{ text: "Setup stopped.\n\nCouldn't download x. Words. npm said: y (Z)" }] }).length === 1);
+expect("no stop dialog is red", stopDialogProblems(["Words"], { dialogs: [{ text: "Next, a browser opens." }] }).some((p) => /no "Setup stopped\." dialog/.test(p)));
+
+// globalUnchanged: the sandbox home's npm, Git and shell profile settings, read before and after a run.
+const homeSb = { home: fresh("global-home") };
+const settingsBefore = globalSettings(homeSb);
+expect("a home with nothing in it reads unchanged", globalSettingProblems(settingsBefore, globalSettings(homeSb)).length === 0);
+for (const file of [".npmrc", ".gitconfig", ".zshrc", ".bash_profile", ".profile"]) {
+  fs.writeFileSync(path.join(homeSb.home, file), "export NODE_OPTIONS=x\n");
+  expect(`a ${file} written by the run is red, naming it`, globalSettingProblems(settingsBefore, globalSettings(homeSb)).some((p) => p.includes(file)));
+  fs.rmSync(path.join(homeSb.home, file));
+}
 
 // ---- The upstream check reads the branch the copy is on, not a branch by name ----
 

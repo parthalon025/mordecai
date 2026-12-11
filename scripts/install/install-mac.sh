@@ -16,7 +16,8 @@ SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
 MS_ERRORS="$TOOLS/ms-error.txt"   # what the last ms call printed on its error stream (ms_call)
 GIT_ERRORS="$TOOLS/git-error.txt" # what the last upload printed on its error stream (git_call)
-trap 'rm -f "$MS_ERRORS" "$GIT_ERRORS"' EXIT   # the setup folder keeps only the tool, as on Windows
+NPM_ERRORS="$TOOLS/npm-error.txt" # the error text of an npm call's last run, for its stop (npm_call)
+trap 'rm -f "$MS_ERRORS" "$GIT_ERRORS" "$NPM_ERRORS"' EXIT   # the setup folder keeps only the tool, as on Windows
 # Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
 # at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
 GIT_SETTINGS="${GIT_CONFIG_COUNT:-0}"
@@ -164,16 +165,37 @@ register_stop() {
   stop "$words$(ms_said)"
 }
 
-# npm_trouble "what": why an npm install of it failed, in plain words. Work computers often get packages
-# from the organization's own package source, which holds new versions back for about a week.
-npm_trouble() {
-  local source
-  source="$(npm config get registry 2>/dev/null | sed -E 's#^[a-z]+://([^/:]+).*#\1#')"
-  if [ -n "$source" ] && [ "$source" != registry.npmjs.org ]; then
-    printf "Couldn't download %s. Your organization's package source (%s) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with \"npm error\" in the Terminal window." "$1" "$source"
-  else
-    printf "Couldn't download %s. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong." "$1"
+# Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
+# <npm's arguments>, tool for Microsoft's setup tool ($CLI_PACKAGE), app for the parts the app is built from. npm runs exactly as
+# written, its output on the Terminal window. When it fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause
+# (npm names each log by the time it started, so the time is noted first, in whole seconds as the Mac's date gives it). A certificate
+# Node.js doesn't trust (a company network that checks secure connections) gets one more try: retry-env says what to export for the
+# rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the certificates this Mac trusts, as the browser does) and
+# the line to show, and the call runs again with its error stream through tee to npm-error.txt and on to the window as it comes.
+# Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts the computer's certificates.
+# When the call still fails, NPM_STOP holds the stop's whole words (setup-check.mjs npm-stop). The exit code is npm's.
+NPM_STOP=""
+npm_call() {
+  local kind="$1" since status retry line
+  shift
+  NPM_STOP=""
+  since="$(date +%s)000"
+  npm "$@"
+  status=$?
+  if [ "$status" -ne 0 ] && [ "$(node "$SETUP_CHECK" npm-log "$since" "$1" "$TOOLS" 2>/dev/null)" = certificate ] &&
+    retry="$(node "$SETUP_CHECK" retry-env npm 2>/dev/null)"; then
+    # retry-env prints NAME=value lines, then the lines to show.
+    while IFS= read -r line; do
+      case "${line%%=*}" in
+        "$line" | '' | [0-9]* | *[!A-Za-z0-9_]*) [ -z "$line" ] || printf '%s\n' "$line" ;;
+        *) export "$line" ;;
+      esac
+    done <<< "$retry"
+    { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   fi
+  [ "$status" -eq 0 ] || NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE")"
+  rm -f "$NPM_ERRORS"
+  return "$status"
 }
 
 # save_to_git "message": git add -A and, when something changed, git commit. A failed add or commit stops here, in plain
@@ -249,10 +271,10 @@ case "$TOOL_CHECK" in
   0) ;;
   1)
     mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
-    npm install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")"
+    npm_call tool install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$NPM_STOP"
     ;;
   2) stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again." ;;
-  3) npm ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$(npm_trouble "Microsoft's setup tool ($CLI_PACKAGE)")" ;;
+  3) npm_call tool ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$NPM_STOP" ;;
   *) stop "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed. The Terminal window says what is wrong.
 
 Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai." fresh ;;
@@ -376,7 +398,7 @@ and the setup folder:
 $TOOLS
 
 Then run the Terminal line in INSTALL.md (The quickest way) again." fresh
-npm install --no-fund --no-audit || stop "$(npm_trouble "the parts the app is built from")"
+npm_call app install --no-fund --no-audit || stop "$NPM_STOP"
 npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
 
 step "Saving your copy"
