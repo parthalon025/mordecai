@@ -49,6 +49,13 @@
 #               for one user, a stub git.exe in the sandbox's per-user Git folder (harness.psm1: Get-UserGitDir) and exit 0. On the
 #               PowerShell route every id the installers can ask for must answer a code that didn't go in (Get-PathRebuildRisk).
 #   KeepGit     $true: the bare computer keeps Git on PATH, so only Node.js is missing.
+#   NoWinget    $true: a bare computer with no winget at all (Bare = @()); the run is refused if its PATH still finds one.
+#   OldNode     $true: a Node.js 22 first on PATH (old-node-standin.cs), older than the floor (a bare computer's).
+#   NodeDownload  the stand-in for nodejs.org (harness.psm1 New-NodeDownload): ok, missing, mismatch, no-chip, short-hash or
+#               wont-run. It sets MORDECAI_DOWNLOADS and MORDECAI_DOWNLOAD_DIR (the sandbox's download folder); a yes to
+#               "Download it now?" is refused before the run, and where it is typed, unless that folder is the sandbox's.
+#   SetupHas/SetupLacks  names in the setup folder that must (not) be there afterwards ('node\node.exe', 'node-download.zip')
+#   NoLocalPath  $true: the black window and the dialogs never show the sandbox's local app-data path
 #   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
 #               `git init -b`. Every call its mode doesn't answer runs this computer's Git. Not with Bare (no Git there at all).
 #   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, FAKE_NPM_BUILD=shim, ...; a name set to $null is removed)
@@ -91,6 +98,8 @@
 #   TrustStays  $true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
 #   NodeOptionsKept  text every call with the trust option still has in NODE_OPTIONS (the Manager's own options)
 #   NoTrust     $true: no npm or ms call carries the trust option
+#   MsTrust     @{ <regex> = 'plain'/'trust' for each ms call of that kind, in order }, matched as MsCalls (trust: NODE_OPTIONS held
+#               --use-system-ca): '^auth login$' = @('plain', 'trust') signs in once without the option and once with it
 #   GlobalUnchanged  $true: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, read only; the
 #               sandbox home's .npmrc and .gitconfig)
 #   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
@@ -141,6 +150,7 @@ $ConsoleAnswers = @(
   @{ Prompt = 'Start now\? Press Y to start or N to cancel: '; Send = 'Y' }
   @{ Prompt = 'Press Y to update or N to cancel: '; Send = 'Y' }
   @{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'N'; Symptom = $true }
+  @{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'N'; Symptom = $true }
   @{ Prompt = 'Next, a browser opens\.[\s\S]*Press Enter to go on\. '; Send = "`r`n" }
   @{ Prompt = 'What should the app be called\?[^\n]*: '; Send = "`r`n" }
   @{ Prompt = 'developer environment: '; Send = "`r`n" }
@@ -835,20 +845,8 @@ $Scenarios = @{
         NoMsCalls = $EveryMsVerb
       })
   }
-  'winget-node-refused-node' = @{
-    Description = 'A computer with Git but no Node.js, PowerShell blocked: the Manager clicks No in the administrator box, so winget ends Node.js''s install with 0x8A15010C. Setup stops with the Node.js stop, which names the code and asks IT to install Node.js 24 or newer.'
-    Expect = 'green'
-    Phases = @(@{
-        Entry = 'package'; PowerShell = 'blocked'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'OpenJS.NodeJS.LTS' = $WingetCancelled }
-        Console = @(@{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
-        ExpectStop = ("Setup stopped: $NodeStop0x8A15010C" -replace ' ', '\s+')
-        Saw = @('==== Installing Node\.js[\s\S]*You cancelled the installation')
-        NotSaw = @("can't find it yet")
-        NoMsCalls = $EveryMsVerb
-      })
-  }
   'winget-node-refused' = @{
-    Description = 'winget-node-refused-node on the PowerShell route, every package id answering a code that didn''t go in: the same Node.js stop in the stop dialog.'
+    Description = 'A computer with Git but no Node.js, on the PowerShell route, every package id answering a code that didn''t go in: the Manager clicks No in the administrator box, so winget ends Node.js''s install with 0x8A15010C, and setup stops with the Node.js stop in the stop dialog (until #327 brings the download; the route without PowerShell asks it, node-fallback-node).'
     Expect = 'green'
     Phases = @(@{
         Entry = 'package'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetCancelled }
@@ -880,18 +878,6 @@ $Scenarios = @{
         LastSaw = @($Stop32Bit)
         LastNotSaw = @('picks up where it stopped')
         NotSaw = @('==== Checking for Git', 'Mordecai needs Git')
-        NoMsCalls = $EveryMsVerb
-      })
-  }
-  'windows-wow64-node' = @{
-    Description = 'winget-node-refused-node in a 32-bit window on 64-bit Windows (Window = wow64: x86, with PROCESSOR_ARCHITEW6432 = AMD64, as Windows sets them): the computer is 64-bit, so there is no 32-bit stop; the Node.js stop as today.'
-    Expect = 'green'
-    Phases = @(@{
-        Entry = 'package'; PowerShell = 'blocked'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Window = 'wow64'; Winget = @{ 'OpenJS.NodeJS.LTS' = $WingetCancelled }
-        Console = @(@{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
-        ExpectStop = ("Setup stopped: $NodeStop0x8A15010C" -replace ' ', '\s+')
-        Saw = @('==== Checking for Git[\s\S]*==== Installing Node\.js[\s\S]*You cancelled the installation')
-        NotSaw = @('32-bit', "can't find it yet")
         NoMsCalls = $EveryMsVerb
       })
   }
@@ -1256,6 +1242,39 @@ Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS al
 Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry, no certificate words, no call with the trust option, and today''s stop.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\. $NpmNetworkWords"; NotSaw = @($CertRetryLine, 'NODE_EXTRA_CA_CERTS')
     NoTrust = $true; NpmInstalls = @('plain', 'plain'); NoMsCalls = @('app deploy') }) -BarePs
+# Microsoft's setup tool on such a network (#342), with the pinned tool's own sentences (FAKE_MS_FAIL cert-login, cert-init-always,
+# cert-init-presented, offline-init): sign-in recovers with the trust option; registering that still fails names certificates or the
+# network, never Copilot Managed Runtime, and keeps "Microsoft said:". Exact counts of the tool's calls (MsCallCounts) and which ran with
+# the trust option (MsTrust).
+$ToolCertLead = Get-WordsPattern "Microsoft's setup tool doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it."
+$ToolOfflineLead = Get-WordsPattern "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below."
+$SignInAgain = Get-WordsPattern 'A browser opens again: sign in the same way.'
+$RegisterNot = "Setup stopped[.:]\s+Microsoft didn't register the app\. "
+$SaidTlsTrust = 'Microsoft said: TLS certificate trust failed\. Configure your operating system'
+$SaidTlsPresented = 'Microsoft said: The service presented a TLS certificate that could not be validated\. Try again later\.'
+$SaidOffline = 'Microsoft said: Network request failed for POST https://api\.fake-ms\.invalid/apps\. DNS lookup failed - unable to resolve hostname\.'
+# Never the session ID line, which the black window shows; the tool's "presented" sentence names a session ID in words of its own.
+$NoCmr = @('Copilot Managed Runtime', 'Session ID: ', 'Operation ID')
+# One phase that stops at registration with the setup tool's certificate stop: one retry with the trust option, the whole stop (the
+# lead, an empty line, what Microsoft said), two app init calls and nothing after them.
+function New-ToolCertStopPhase([string]$Fail, [string]$Said, [hashtable]$More = @{}) {
+  $phase = @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = $Fail }; ExpectStop = "Microsoft didn't register the app\. $ToolCertLead"; LastSaw = @("$RegisterNot$ToolCertLead\r?\n\r?\n$Said")
+    LastNotSaw = $NoCmr; SawInWindow = @($CertRetryLine); MsCallCounts = @{ '^app init' = 2; '^app add data-source' = 0 }; MsTrust = @{ '^app init' = @('plain', 'trust') }
+    NoMsCalls = $NothingAfterRegister; GlobalUnchanged = $true }
+  foreach ($k in $More.Keys) { $phase[$k] = $More[$k] }
+  return $phase
+}
+Add-RouteScenario $Cert 'cert-signin' 'Microsoft''s setup tool can''t trust the network''s certificate at sign-in (FAKE_MS_FAIL=cert-login, the tool''s "TLS certificate trust failed."): setup says it tries once more with the certificates this computer trusts and that a browser opens again, signs in once more with the trust option, keeps it for every later call, and publishes.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'cert-login' }; SawInWindow = @("$CertRetryLine[\s\S]*$SignInAgain[\s\S]*\(fake ms: window check"); NotSaw = @("Sign-in didn't finish")
+    MsTrust = @{ '^auth login$' = @('plain', 'trust') }; MsCallCounts = @{ '^auth login$' = 2 }; TrustStays = $true; GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Cert 'cert-register-always' 'Registering fails on the certificate even with the computer''s certificates (FAKE_MS_FAIL=cert-init-always): one retry, then the stop names certificates and IT, not Copilot Managed Runtime, and keeps what Microsoft said; nothing is connected. The same with an environment ID typed in.' @(
+  (New-ToolCertStopPhase 'cert-init-always' $SaidTlsTrust),
+  (New-ToolCertStopPhase 'cert-init-always' $SaidTlsTrust @{ Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ $EnvIdCall = 2; '^app add data-source' = 0 } })) -BarePs
+Add-RouteScenario $Cert 'cert-register-presented' 'Registering fails with the tool''s "The service presented a TLS certificate that could not be validated." on both tries (FAKE_MS_FAIL=cert-init-presented): one retry, then the same certificate stop with what Microsoft said.' @(
+  (New-ToolCertStopPhase 'cert-init-presented' $SaidTlsPresented)) -BarePs
+Add-RouteScenario $Cert 'offline-register' 'Microsoft''s setup tool can''t reach the service when registering (FAKE_MS_FAIL=offline-init, "Network request failed for ... DNS lookup failed"): no retry, and the stop says to check the connection, then IT, never Copilot Managed Runtime, and keeps what Microsoft said.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'offline-init' }; ExpectStop = "Microsoft didn't register the app\. $ToolOfflineLead"; LastSaw = @("$RegisterNot$ToolOfflineLead\r?\n\r?\n$SaidOffline")
+    LastNotSaw = $NoCmr; NotSaw = @($CertRetryLine); MsCallCounts = @{ '^app init' = 1; '^app add data-source' = 0 }; NoTrust = $true; NoMsCalls = $NothingAfterRegister }) -BarePs
 foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
 
 # ---- A data policy that leaves one action out of a connector (spec #317) ----
@@ -1327,6 +1346,125 @@ $UserGitPhase = @{
   LastSaw = @('Close this window and double-click Install-Mordecai again')
   NoMsCalls = $EveryMsVerb
 }
+# Setup's own Node.js (#326), route without PowerShell: when winget can't install Node.js (or isn't there), setup asks to download
+# the pinned Node.js into the setup folder. A zip of the harness's own Node.js stands in for nodejs.org (NodeDownload).
+$NodeLeverLine = 'Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\.'
+$NodeStepLines = '==== Downloading Node\.js \d+\.\d+\.\d+ from nodejs\.org[\s\S]*==== Checking the download against the checksum nodejs\.org published[\s\S]*==== Unpacking Node\.js into the setup folder[\s\S]*Node\.js \d+\.\d+\.\d+ is ready in the setup folder\. Setup uses it for Mordecai only\.'
+$NodeQuestion = 'Setup can download Node\.js \d+\.\d+\.\d+ from nodejs\.org into the setup folder and use it for Mordecai only\.\s+That\s+needs no administrator and changes nothing else on this computer\.'
+$NodeWingetCause = "Windows couldn't install Node\.js \(winget ended with code 0x8A15010C\)\."
+$NodeLeftovers = @('node-download.zip', 'node-unpack')
+$NodeStops = @{
+  missing = "Couldn't download Node\.js from nodejs\.org\. Check your internet connection and double-click Install-Mordecai again\. If it stops here again, ask your IT admin whether nodejs\.org is blocked, or ask them to install Node\.js 24 or newer \(an LTS version\) on this computer\."
+  mismatch = "The Node\.js download didn't match the checksum nodejs\.org published, so setup deleted it without running it\. Double-click Install-Mordecai again to download it once more\. If it stops here again, something on your network changes downloads: ask your IT admin to install Node\.js 24 or newer \(an LTS version\) on this computer\."
+  unchecked = "Setup couldn't check the Node\.js download against the checksum nodejs\.org published, so it kept nothing and ran nothing\. Ask your IT admin to install Node\.js 24 or newer \(an LTS version\) on this computer, then double-click Install-Mordecai again\."
+  wontRun = "Node\.js was downloaded, but Windows wouldn't run it from your user folder\. Installing Node\.js for everyone on this computer needs an administrator: ask your IT admin to install Node\.js 24 or newer \(an LTS version\), then double-click Install-Mordecai again\."
+}
+$NodeYes = @{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' }
+$DownloadYes = @{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'Y' }
+# A copy of a phase with some keys set again.
+function Join-Phase($Base, $More) { $h = @{} + $Base; foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; return $h }
+# Git kept, Node.js missing, the administrator box refused (0x8A15010C), a yes to the download: the fallback, from the stand-in.
+$NodeFallbackPhase = @{
+  Entry = 'package'; PowerShell = 'blocked'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+  NodeDownload = 'ok'; Console = @($NodeYes, $DownloadYes); NoLocalPath = $true; GlobalUnchanged = $true
+  Saw = @("If Windows asks for an administrator's name and password and you don't have them, click No: setup then offers\s+another way\.[\s\S]*$NodeLeverLine[\s\S]*$NodeWingetCause[\s\S]*$NodeQuestion[\s\S]*$NodeStepLines")
+  NotSaw = @("can't find it yet", 'download page opens now')
+  SetupHas = @('node\node.exe', 'node-version'); SetupLacks = $NodeLeftovers; Check = 'fresh'
+}
+# A download stop: the run's words, nothing left of the download, and no Node.js folder made.
+function New-NodeStopPhase([string]$Variant, [string]$Stop, [string[]]$NotSaw = @()) {
+  return Join-Phase $NodeFallbackPhase @{ NodeDownload = $Variant; ExpectStop = ("Setup stopped: $Stop" -replace ' ', '\s+'); Saw = @(); NotSaw = $NotSaw
+    SetupHas = @(); SetupLacks = $NodeLeftovers + @('node'); NoMsCalls = $EveryMsVerb; Check = $null }
+}
+# The uninstaller where PowerShell is blocked, after a fallback install: the setup folder goes, Node.js with it.
+$UninstallNodePhase = @{ Entry = 'uninstall'; PowerShell = 'blocked'; Console = @(@{ Prompt = 'Press Y to uninstall or N to cancel: '; Send = 'Y' }, @{ Prompt = 'Press any key to continue \. \. \. '; Close = $true; Done = $true }); Saw = @('Mordecai is uninstalled'); Check = 'uninstalled' }
+# A setup tool that isn't the lock's in the setup folder, so the next update replaces it (and only it) once: the installed tool
+# says it is an earlier version (setup-check.mjs toolState reads the tool's own package.json in node_modules, not the setup folder's).
+$SeedOtherTool = {
+  param($Sandbox, $AppDir)
+  $installed = Join-Path $Sandbox.Setup 'node_modules\@microsoft\cmr-cli\package.json'
+  if (-not (Test-Path -LiteralPath $installed)) { throw "No setup tool to make earlier: $installed" }
+  $text = [IO.File]::ReadAllText($installed)
+  $earlier = ([regex]'("version"\s*:\s*)"[^"]*"').Replace($text, '${1}"0.0.1"', 1)
+  if ($earlier -eq $text) { throw "The setup tool's package.json has no version to change: $installed" }
+  [IO.File]::WriteAllText($installed, $earlier)
+}
+$Scenarios['node-fallback-node'] = @{
+  Description = 'A computer with Git but no Node.js, PowerShell blocked: the Manager clicks No in the administrator box (0x8A15010C), then says yes to the download. The downloads-list line, the cause line, the three step lines and the ready line, in order; a fresh install finishes on setup''s own Node.js. The setup folder holds node and node-version, the zip and node-unpack are gone, Program Files is unchanged, winget was asked once, the saved PATH is untouched, and no line shows the local app-data path.'
+  Expect = 'green'
+  Phases = @($NodeFallbackPhase)
+}
+$Scenarios['node-fallback-no-winget-node'] = @{
+  Description = 'node-fallback-node on a computer with no winget at all: the no-winget cause line (not the download page), then the download, and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ Bare = @(); Winget = $null; NoWinget = $true; Console = @($DownloadYes)
+      Saw = @("$NodeLeverLine[\s\S]*Windows can't install Node\.js here: winget, the program Windows installs it with, isn't on this computer\.[\s\S]*$NodeQuestion[\s\S]*$NodeStepLines")
+      NotSaw = @('Mordecai needs Node', 'download page opens now', "can't find it yet") })
+}
+$Scenarios['node-fallback-older-node'] = @{
+  Description = 'node-fallback-node where Node.js 22 is on PATH: the cause lines say "This computer has Node.js 22, and Mordecai needs 24 or newer." and that winget couldn''t install it; setup''s own Node.js is used for Mordecai and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ OldNode = $true
+      Saw = @("This computer has Node\.js 22, and Mordecai needs 24 or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
+}
+$Scenarios['node-fallback-wow64-node'] = @{
+  Description = 'node-fallback-node in a 32-bit window on 64-bit Windows (Window = wow64: x86, with PROCESSOR_ARCHITEW6432 = AMD64): no 32-bit stop, the win-x64 file is fetched (the list''s win-arm64 line has no file) and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ Window = 'wow64'; NotSaw = @('32-bit', "can't find it yet") })
+}
+$Scenarios['node-fallback-update-node'] = @{
+  Description = 'node-fallback-node, then the Update Mordecai icon: no winget request, no download, the "Using Node.js" line and an update; then an update that replaces the setup tool keeps setup''s own Node.js; then the uninstaller leaves no setup folder.'
+  Expect = 'green'
+  Phases = @($NodeFallbackPhase,
+    @{ Entry = 'update-icon'; PowerShell = 'blocked'; Bare = @(); KeepGit = $true; NodeDownload = 'ok'; NoLocalPath = $true; GlobalUnchanged = $true
+      Saw = @('Using Node\.js \d+\.\d+\.\d+ from the setup folder, where setup put it earlier\.') + $UpdateWordsNode
+      NotSaw = @('==== Downloading', 'Download it now', 'Mordecai needs Node') + $NoFirstInstallWords + $UpdateIconNotShown
+      SetupHas = @('node\node.exe', 'node-version'); MsCallCounts = $OneDeploy; Check = 'update' },
+    @{ Entry = 'update-icon'; PowerShell = 'blocked'; Bare = @(); KeepGit = $true; Before = $SeedOtherTool; ToolReplaced = $true; NoLocalPath = $true
+      Saw = @('Using Node\.js \d+\.\d+\.\d+ from the setup folder') + $UpdateWordsNode; NotSaw = @('==== Downloading') + $NoFirstInstallWords + $UpdateIconNotShown
+      SetupHas = @('node\node.exe', 'node-version'); MsCallCounts = $OneDeploy; Check = 'update' },
+    $UninstallNodePhase)
+}
+$Scenarios['node-fallback-stopped-node'] = @{
+  Description = 'node-fallback-node where npm fails before the setup tool installs (FAKE_NPM_FAIL=cert-always): setup stops after its own Node.js is ready, then the uninstaller leaves no setup folder.'
+  Expect = 'green'
+  Phases = @((Join-Phase $NodeFallbackPhase @{ Env = @{ FAKE_NPM_FAIL = 'cert-always' }; ExpectStop = "Setup stopped: Couldn't download"; NoMsCalls = @('app deploy'); Check = $null }),
+    $UninstallNodePhase)
+}
+$Scenarios['node-fallback-stale-node'] = @{
+  Description = 'node-fallback-node where the setup folder already holds a node folder whose node.exe reports v22 (a stale copy): it isn''t used, and the fallback replaces it and finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ Before = { param($Sandbox, $AppDir) Add-StaleSetupNode $Sandbox }; NotSaw = @('Using Node\.js', "can't find it yet") })
+}
+$Scenarios['node-fallback-cancel-node'] = @{
+  Description = 'node-fallback-node where the Manager answers N to the download: "Setup cancelled. Nothing more was changed." and nothing is downloaded or marked.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ Console = @($NodeYes, @{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'N' })
+      ExpectStop = 'Setup cancelled\. Nothing more was changed\.'; Saw = @("$NodeWingetCause[\s\S]*$NodeQuestion"); NotSaw = @('==== Downloading')
+      SetupHas = @(); SetupLacks = $NodeLeftovers + @('node', 'node-version'); NoMsCalls = $EveryMsVerb; Check = $null })
+}
+$Scenarios['node-download-missing-node'] = @{
+  Description = 'node-fallback-node where the download fails (the stand-in folder has no zip): the download stop, and nothing of the download is left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhase 'missing' $NodeStops.missing @('==== Checking the download'))
+}
+$Scenarios['node-download-mismatch-node'] = @{
+  Description = 'node-fallback-node where the zip doesn''t match the pinned checksum: the mismatch stop, nothing unpacked or left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhase 'mismatch' $NodeStops.mismatch @('==== Unpacking'))
+}
+$Scenarios['node-download-unchecked-node'] = @{
+  Description = 'node-fallback-node where the downloads list has no line for this chip, then where its hash has 63 characters: the couldn''t-check stop before the question, nothing copied, unpacked or left.'
+  Expect = 'green'
+  Phases = @((New-NodeStopPhase 'no-chip' $NodeStops.unchecked @('Download it now', '==== Downloading', '==== Unpacking')),
+    (New-NodeStopPhase 'short-hash' $NodeStops.unchecked @('Download it now', '==== Downloading', '==== Unpacking')))
+}
+$Scenarios['node-download-wont-run-node'] = @{
+  Description = 'node-fallback-node where the zip''s node.exe isn''t a program: the wouldn''t-run stop, and nothing of the download is left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhase 'wont-run' $NodeStops.wontRun)
+}
+
 $Scenarios['git-per-user-node'] = @{
   Description = 'bare-computer where winget installs Git for one user (the user-Git answer: a stub git.exe in the per-user Git folder, exit 0), PowerShell blocked: setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
   Expect = 'green'

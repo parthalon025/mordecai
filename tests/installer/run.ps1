@@ -108,6 +108,8 @@ try {
   $oldReleases = @{}
   # A phase with LeaveOut installs from this working tree's release without those files (a release cut before they existed).
   $releasesWithout = @{}
+  # The app folder the last phase ran in, for an uninstall after a stop that came before the icons (below).
+  $lastAppDir = $null
 
   $phases = @($def.Phases)
   for ($i = 0; $i -lt $phases.Count; $i++) {
@@ -126,12 +128,16 @@ try {
     # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else. Bare = @() is a
     # bare computer whose run must ask winget for nothing (a stop before any winget request).
     $bare = if ($null -ne $ph.Bare) { New-BareComputer $sandbox } else { $null }
-    if (($ph.Winget -or $ph.KeepGit) -and -not $bare) { throw 'Winget and KeepGit are for a bare computer (Bare = <package ids>).' }
+    if (($ph.Winget -or $ph.KeepGit -or $ph.NoWinget -or $ph.OldNode) -and -not $bare) { throw 'Winget, KeepGit, NoWinget and OldNode are for a bare computer (Bare = <package ids>).' }
+    if ($ph.NoWinget -and (@($ph.Bare).Count -or $ph.Winget)) { throw 'A phase with NoWinget has no winget to ask: Bare = @() and no Winget answers.' }
     $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare) -Git "$($ph.Git)"
     # Gcm: this phase's Git Credential Manager (harness.psm1 Set-GcmPhase), its folder ahead of the computer's own Git.
     $gcm = if ($ph.Gcm) { "$($ph.Gcm)" } else { 'set-up' }
     $pathFirst = @($pathFirst) + @(Set-GcmPhase $sandbox $gcm)
-    if ($bare) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
+    # NoWinget: a bare computer with no winget at all, so the stand-in isn't on PATH either (the run must find none, below).
+    if ($bare -and -not $ph.NoWinget) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
+    # OldNode: a Node.js 22 first on PATH (old-node-standin.cs), older than the floor.
+    if ($ph.OldNode) { $pathFirst = @(Split-Path -Parent (New-OldNodeStandIn (Join-Path $sandbox.Harness 'shim-old-node'))) + @($pathFirst) }
     $recorded = Read-Setting $sandbox 'app-dir'
     $phaseZip = $zip
     $phaseVersion = $version
@@ -172,11 +178,15 @@ try {
       'app-getter' { $appDir = $recorded; $file = if ($recorded) { Join-Path $recorded 'Get-Mordecai.cmd' } else { '' } }
       'uninstall' {
         $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Uninstall Mordecai.cmd'
+        # Setup stopped before it left the icon and recorded the app folder (node-fallback-stopped-node): the Manager double-clicks
+        # Uninstall-Mordecai.cmd in the folder they unzipped, the one the last phase ran in.
+        if (-not $recorded -and -not (Test-Path -LiteralPath $file) -and $lastAppDir) { $appDir = $lastAppDir; $file = Join-Path $lastAppDir 'Uninstall-Mordecai.cmd' }
         $titles = @('Uninstall Mordecai'); $dialogs = $UninstallDialogs
       }
       default { throw "Unknown entry '$($ph.Entry)'." }
     }
     if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
+    $lastAppDir = $appDir
     # Network: the installer starts from the folder's network form, \\<this computer>\<drive>$\..., and MORDECAI_DIR is it too. A computer
     # that can't open that share, or an elevated run, is a harness failure (exit code 2), never a verdict.
     if ($ph.WindowsFolder) { $problem = Get-ElevatedRunProblem -Why 'the installer is expected to lose its working folder and stay in a Windows folder'; if ($problem) { throw "Windows: $problem" } }
@@ -232,6 +242,16 @@ try {
       }
     }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
+    # NodeDownload: the stand-in for nodejs.org (New-NodeDownload), through the two levers; a yes to "Download it now?" is typed,
+    # and Download clicked, only while MORDECAI_DOWNLOAD_DIR is the sandbox's folder.
+    $downloadDir = ''
+    if ($ph.NodeDownload) {
+      $dl = New-NodeDownload $sandbox "$($ph.NodeDownload)"
+      $extra['MORDECAI_DOWNLOADS'] = $dl.List
+      $extra['MORDECAI_DOWNLOAD_DIR'] = $dl.Dir
+      $downloadDir = Get-DownloadDir $sandbox
+      Log "Node.js download stand-in ($($ph.NodeDownload)): $($dl.File) in $($dl.Dir), list $($dl.List)"
+    }
     # NpmLogs = 'sandbox': npm's debug logs (and the stand-in npm's) in a folder of the run's own, where the installers find them.
     if ($ph.NpmLogs -eq 'sandbox') {
       $extra['npm_config_logs_dir'] = Join-Path $sandbox.Dir 'npm-logs'
@@ -247,6 +267,10 @@ try {
     # unless the winget this run finds first is the stand-in.
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    # A yes to "Download it now?" downloads from nodejs.org unless MORDECAI_DOWNLOAD_DIR is the sandbox's folder.
+    $unsafe = Get-UnsafeDownloadAnswer $console "$($childEnv['MORDECAI_DOWNLOAD_DIR'])" (Get-DownloadDir $sandbox)
+    if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    if ($ph.NoWinget -and ($found = Resolve-OnPath 'winget' $childEnv['Path'])) { throw "Refusing to run $($ph.Entry) with no winget: the run's PATH still finds $found." }
 
     $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($gcm -ne 'set-up') { ", Git Credential Manager $gcm" })$(if ($ph.Entry -ne 'uninstall') { ", $(@{ ps = 'PowerShell route'; node = 'Node.js route'; none = 'no route' }[$route])" })"
     Write-Host ''
@@ -267,7 +291,7 @@ try {
     }
     $turn = Enter-ClipboardTurn
     try {
-      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) `
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
         -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64')
     } finally { Exit-ClipboardTurn $turn }
@@ -363,6 +387,9 @@ try {
       $windows = @($gcmCalls | Where-Object { $_.window }).Count
       if ($windows -ne $ph.GcmWindows) { $seen = @($seen) + @("Git Credential Manager opened its sign-in window $windows time(s) in this run, not $($ph.GcmWindows)") }
     }
+    # SetupHas / SetupLacks: what the setup folder holds afterwards; NoLocalPath: nothing shown names the local app-data path.
+    $seen = @($seen) + @(Test-SetupFolder $sandbox $ph.SetupHas $ph.SetupLacks)
+    if ($ph.NoLocalPath) { $seen = @($seen) + @(Test-NoLocalPath $shown $sandbox) }
     # NoPrivateText: the last message holds no address of the Git host, no id and no user folder.
     if ($ph.NoPrivateText) { $seen = @($seen) + @(Test-NoPrivateText $last $sandbox) }
     # Upstream: the remote the copy's branch tracks afterwards (the branch it is on, as the installers' own upload rule reads it).
@@ -372,7 +399,7 @@ try {
       if (-not $branch) { $seen = @($seen) + @("the copy is on no branch, so it tracks no remote (not '$($ph.Upstream)')") }
       elseif ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch $branch tracks '$tracks', not '$($ph.Upstream)'") }
     }
-    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
+    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
     $seen = @($seen) + @(Test-NpmTrust -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
     # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
     if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }
