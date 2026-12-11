@@ -204,6 +204,7 @@ import {
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
 import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
+import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-sixth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
 
@@ -4624,6 +4625,8 @@ function lint() {
     failures.push(...folderGuideProblems(readGuide()));
   }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
+  // The sharing words and the link test (spec #295): the Module's fixtures, in tests/lint/installer-sharing.mjs.
+  failures.push(...sharingFailures());
   // ---- Twenty-sixth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
@@ -4781,7 +4784,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route
