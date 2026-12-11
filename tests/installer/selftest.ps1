@@ -258,7 +258,7 @@ try {
   $cmdText = [IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\install\install-windows.cmd'))
   Expect 'install-windows.cmd still asks "Install it now? Press Y to install or N to cancel: "' ($cmdText.Contains('choice /c YN /n /m "Install it now? Press Y to install or N to cancel: "'))
   Expect 'install-windows.cmd still says "Mordecai needs %~1. Windows may ask for permission; click Yes."' ($cmdText.Contains('echo Mordecai needs %~1. Windows may ask for permission; click Yes.'))
-  Expect 'install-windows.cmd still installs Git and Node.js through :install_program with these names' ($cmdText.Contains('echo ==== Checking for Git') -and $cmdText.Contains('echo ==== Checking for Node.js') -and $cmdText.Contains('call :install_program "Git" "Git.Git"') -and $cmdText.Contains('call :install_program "Node.js (version 24 or newer)"'))
+  Expect 'install-windows.cmd still installs Git and Node.js through :install_program with these names' ($cmdText.Contains('echo ==== Checking for Git') -and $cmdText.Contains('echo ==== Checking for Node.js') -and $cmdText.Contains('call :install_program "Git" "Git.Git"') -and $cmdText.Contains('call :install_program "Node.js (version %NODE_FLOOR% or newer)"'))
   # Where the answer is typed, the same test runs on the run's real PATH.
   Expect 'Get-WingetRisk: a yes with the real winget first is refused' ($null -ne (Get-WingetRisk 'Y' $realFirst $standIn))
   Expect 'Get-WingetRisk: a yes with the stand-in first is allowed' ($null -eq (Get-WingetRisk 'y' $standInFirst $standIn))
@@ -347,6 +347,62 @@ Expect 'a stop with every private detail hidden passes' (@(Test-NoPrivateText $c
 foreach ($leak in @("fatal: Authentication failed for 'http://127.0.0.1:61234/a.git/'", 'the repository 5a1c7e6b-2f3d-4c8a-9b1e-0d2c3b4a5f6e',
     "could not open 'C:\Temp\mordecai-harness\upload-blocked-ps-1\home\Documents'", "could not open 'C:/Temp/mordecai-harness/upload-blocked-ps-1/home/Documents'")) {
   Expect "a stop showing '$leak' is red" (@(Test-NoPrivateText "$cleanStop $leak" $privateSandbox).Count -eq 1)
+}
+
+# ---- A refused icon folder (spec #280): the deny hook, the key that names the folders expected empty, the sandbox's removal ----
+
+$iconScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-icons-$PID"
+$iconBox = [pscustomobject]@{ Dir = (Join-Path $iconScratch 'sandbox'); Icons = (Join-Path $iconScratch 'sandbox\icons'); Denied = [Collections.Generic.List[string]]::new() }
+foreach ($d in 'Desktop', 'Programs') { New-Item -ItemType Directory -Force -Path (Join-Path $iconBox.Icons $d) | Out-Null }
+try {
+  # The hook denies the current user the right to create files in the named sandbox folders, and refuses any other folder.
+  Set-IconFolderDenied $iconBox @('Desktop')
+  $made = $true
+  try { [IO.File]::WriteAllText((Join-Path $iconBox.Icons 'Desktop\a.txt'), 'x') } catch { $made = $false }
+  Expect 'a denied icon folder refuses a new file' (-not $made)
+  $made = $true
+  try { [IO.File]::WriteAllText((Join-Path $iconBox.Icons 'Programs\a.txt'), 'x') } catch { $made = $false }
+  Expect 'the other icon folder still takes a new file' $made
+  $outside = Join-Path $iconScratch 'elsewhere'
+  New-Item -ItemType Directory -Force -Path $outside | Out-Null
+  foreach ($bad in @($outside, (Join-Path $iconBox.Icons '..\..\elsewhere'), 'C:\Windows\Temp\made-up', $iconBox.Dir)) {
+    $refused = $false
+    try { Set-IconFolderDenied $iconBox @($bad) } catch { $refused = $true }
+    Expect "the deny hook refuses a folder outside the sandbox's icon folders ($bad)" $refused
+  }
+  $made = $true
+  try { [IO.File]::WriteAllText((Join-Path $outside 'a.txt'), 'x') } catch { $made = $false }
+  Expect 'a folder the hook refused was left alone' $made
+  Set-IconFolderDenied $iconBox @('Programs')
+  Expect 'the hook records each folder it denied, once' ($iconBox.Denied.Count -eq 2)
+  # The sandbox's removal resets the rule first, then deletes.
+  Expect 'the sandbox is removed with the rule reset first' (Remove-Sandbox $iconBox)
+  Expect 'no folder is left after the removal' (-not (Test-Path -LiteralPath $iconBox.Dir))
+  # The key: the icon folders the install check expects to hold no icons. An unknown name is refused.
+  foreach ($bad in @('Documents', 'desktop2', '', 'Start menu', '..')) {
+    $refused = $false
+    try { [void](Assert-IconFolders @($bad)) } catch { $refused = $true }
+    Expect "the key refuses an unknown icon folder name '$bad'" $refused
+  }
+  Expect 'the key takes Desktop and Programs' ((Assert-IconFolders @('Desktop', 'Programs')) -join ',' -eq 'Desktop,Programs')
+  # The icon check: the other folder is still required; a listed folder must hold none.
+  $checkBox = [pscustomobject]@{ Icons = (Join-Path $iconScratch 'check'); Setup = (Join-Path $iconScratch 'check-setup') }
+  foreach ($d in 'Desktop', 'Programs') { New-Item -ItemType Directory -Force -Path (Join-Path $checkBox.Icons $d) | Out-Null }
+  foreach ($n in 'Update Mordecai', 'Uninstall Mordecai') { [IO.File]::WriteAllText((Join-Path $checkBox.Icons "Programs\$n.cmd"), 'x') }
+  $none = @(Test-InstallIcons -Sandbox $checkBox -Route node -NoIcons @('Desktop'))
+  Expect "icons only in Programs pass when the Desktop is expected empty (got: $none)" ($none.Count -eq 0)
+  $both = @(Test-InstallIcons -Sandbox $checkBox -Route node)
+  Expect "icons only in Programs fail when the Desktop is required (got: $both)" ($both.Count -eq 2 -and $both[0] -match 'no .Update Mordecai. icon in Desktop')
+  [IO.File]::WriteAllText((Join-Path $checkBox.Icons 'Desktop\Update Mordecai.cmd'), 'x')
+  $stray = @(Test-InstallIcons -Sandbox $checkBox -Route node -NoIcons @('Desktop'))
+  Expect "an icon in a folder expected empty fails (got: $stray)" ($stray.Count -eq 1 -and $stray[0] -match 'Desktop')
+  $missing = @(Test-InstallIcons -Sandbox $checkBox -Route node -NoIcons @('Programs', 'Desktop'))
+  Expect "icons in a folder expected empty fail for each (got: $missing)" ($missing.Count -eq 3)
+} finally {
+  if (Test-Path -LiteralPath $iconScratch) {
+    foreach ($d in 'Desktop', 'Programs') { $p = Join-Path $iconBox.Icons $d; if (Test-Path -LiteralPath $p) { Reset-IconFolderDenied $p } }
+    Remove-Item -LiteralPath $iconScratch -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
