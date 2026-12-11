@@ -639,19 +639,33 @@ function Get-WingetCodeProblem([string]$Text) {
   return $null
 }
 
-# Writes the stand-in winget's answers (scenarios.ps1, Winget: id -> @{ Code = '0x<8 hex digits>'; Says = '<line>' }) as the
-# file HARNESS_WINGET_ANSWERS names (winget-standin.cs reads it). Returns its path.
+# Writes the stand-in winget's answers (scenarios.ps1, Winget: id -> @{ Code = '0x<8 hex digits>'; Says = '<line>' }, or
+# @{ UserGit = $true }) as the file HARNESS_WINGET_ANSWERS names (winget-standin.cs reads it). Returns its path.
 function Write-WingetAnswers([string]$Dir, [hashtable]$Answers) {
   New-Item -ItemType Directory -Force -Path $Dir | Out-Null
   $file = Join-Path $Dir 'winget-answers.txt'
   $lines = foreach ($id in ($Answers.Keys | Sort-Object)) {
     $a = $Answers[$id]
-    if ($a.UserGit) { throw "The stand-in winget has no user-Git answer yet ($id)." }
+    if ($a.UserGit) { "$id user-git"; continue }
     if ($a.Code -notmatch '^0x[0-9A-Fa-f]{8}$') { throw "The stand-in winget's answer for $id needs Code = '0x<8 hex digits>' (got '$($a.Code)')." }
     "$id $($a.Code) $($a.Says)"
   }
   [IO.File]::WriteAllText($file, (@($lines) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
   return $file
+}
+
+# The per-user folder Git for Windows installs into for a standard user, under a sandbox's local app-data folder: where the
+# stand-in winget's user-Git answer writes its stub git.exe (HARNESS_WINGET_USER_GIT), and Add-UserGitStub puts one.
+function Get-UserGitDir($Sandbox) { Join-Path $Sandbox.Local 'Programs\Git\cmd' }
+
+# A Git already installed for one user: the stub git.exe (the stand-in winget under that name, winget-standin.cs) in the
+# sandbox's per-user Git folder. For a scenario's Before on a bare computer, whose stand-in winget is built.
+function Add-UserGitStub($Sandbox) {
+  $standIn = Join-Path $Sandbox.Harness 'shim-winget\winget.exe'
+  if (-not (Test-Path -LiteralPath $standIn)) { throw "Add-UserGitStub needs the bare computer's stand-in winget ($standIn)." }
+  $dir = Get-UserGitDir $Sandbox
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  Copy-Item -LiteralPath $standIn -Destination (Join-Path $dir 'git.exe')
 }
 
 # Builds the stand-in winget (winget-standin.cs) as winget.exe in $Dir. Returns its folder, program and log.
@@ -724,9 +738,14 @@ function Get-RealFootprint {
     $item = Get-Item -LiteralPath (Join-Path $env:ProgramFiles $_) -ErrorAction SilentlyContinue
     if ($item) { "$_|$($item.Length)|$($item.LastWriteTimeUtc.Ticks)" } else { "$_|" }
   }) -join ';'
+  # Git in the real per-user Git folder, where Git for Windows installs for a standard user (and the stand-in winget's user-Git
+  # answer would write, given the real local app-data folder): size and stamp, '' when missing.
+  $userGitExe = Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd\git.exe') -ErrorAction SilentlyContinue
+  $userGit = if ($userGitExe) { "git.exe|$($userGitExe.Length)|$($userGitExe.LastWriteTimeUtc.Ticks)" } else { '' }
   & schtasks.exe /Query /TN $script:TaskName *> $null
   return [pscustomobject]@{
     ProgramFiles = $programFiles
+    UserGit = $userGit
     Files = $files
     Task = ($LASTEXITCODE -eq 0)
     Setup = $setupState
@@ -756,6 +775,7 @@ function Compare-RealFootprint($Before, $After = $null) {
     $problems += "registered the real scheduled task '$($script:TaskName)' (removed)"
   }
   if ("$($after.ProgramFiles)" -ne "$($Before.ProgramFiles)") { $problems += "changed Git or Node.js in the real Program Files folder (before: $($Before.ProgramFiles); after: $($after.ProgramFiles)): a real winget ran" }
+  if ("$($after.UserGit)" -ne "$($Before.UserGit)") { $problems += "changed Git in the real per-user Git folder $env:LOCALAPPDATA\Programs\Git\cmd (before: '$($Before.UserGit)'; after: '$($after.UserGit)')" }
   if ($after.Setup -ne $Before.Setup) { $problems += "changed the real setup folder $env:LOCALAPPDATA\MordecaiSetup" }
   if ($after.AppDir -and -not $Before.AppDir) { $problems += "made $env:USERPROFILE\Mordecai on the real computer" }
   return $problems

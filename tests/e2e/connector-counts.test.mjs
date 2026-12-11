@@ -107,9 +107,12 @@ try {
 
 // A baseline holds only for the main it was captured from: the commit where this branch meets main must be that commit.
 // Pinned on a real repository, since it is git's answer that matters: main A, then B; a branch from A.
+// Git runs with none of the caller's GIT_* variables: a gate run from the Git hook has GIT_DIR and GIT_INDEX_FILE set,
+// and they would send these commands to the real repository (issue #400; tests/tools/git-env.test.mjs holds it).
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
 const repo = fs.mkdtempSync(path.join(os.tmpdir(), "connector-counts-git-"));
 try {
-  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = (...a) => execFileSync("git", a, { cwd: repo, env: cleanEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const commit = (name) => { fs.writeFileSync(path.join(repo, name), name); git("add", name); git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", name); return git("rev-parse", "HEAD"); };
   git("init", "-q", "-b", "main");
   const A = commit("a");
