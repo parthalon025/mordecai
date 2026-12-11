@@ -1734,6 +1734,19 @@ export function nodeDownloadStop(choice, route, floor = "<floor>") {
   return `${w.lead} ${sentence} ${w.also.replace("<floor>", floor)}`;
 }
 
+/**
+ * The Node.js download's stop on `route` (ps or node) after its last try ended with curl's exit code `code` (#384): the stop choice
+ * (stopChoice) with a connection code (CURL_NETWORK_CODES) as the network cause, curl's proxy from the run's variables `env`
+ * (usedProxy) and the computer's proxy `reading`; the proxy or script stop (nodeDownloadStop, the floor written `floor`), or "" for
+ * the download's own words. Both Windows routes run before Node.js exists and hold their own copy of this choice, which the installer
+ * lint holds to this order (NODE_STOP_CHOICE).
+ */
+export function nodeDownloadProxyStop(route, code, { env = {}, reading = NO_PROXY_SETTING, floor = "<floor>" } = {}) {
+  const cause = CURL_NETWORK_CODES.includes(String(code)) ? "network" : "";
+  const choice = stopChoice(cause, { used: usedProxy("curl", env), reading });
+  return choice === "proxy" || choice === "script" ? nodeDownloadStop(choice, route, floor) : "";
+}
+
 /** The reader's answer on one line, as the print command shows it: "none", "script", or "proxy <address>[ <list,to,leave,out>]". */
 export const proxyLine = (reading) => [reading.kind, reading.address, reading.leaveOut.join(",")].filter(Boolean).join(" ");
 

@@ -73,6 +73,7 @@ import {
   INSTALLER_RETRY_LINE,
   LEAVE_OUT_LINE,
   NODE_DOWNLOAD_PROXY_WORDS,
+  nodeDownloadProxyStop,
   nodeDownloadStop,
   npmStop,
   parseMacProxy,
@@ -724,7 +725,8 @@ export const NODE_DOWNLOAD_PROXY = {
  * connect (one of curl's connection codes) gets a proxy sentence; then the run's own proxy (HTTPS_PROXY or ALL_PROXY, only asked about,
  * never read) gives the proxy stop; only then does a script reading give the script stop. `lines`: those tests, one after another;
  * `script`: the one way to the script stop. A harness run can't reach the script stop with no proxy of the run's own (the download's
- * curl takes -q, so only the run's HTTPS_PROXY can hold its first try at a closed port), so the lint holds this order instead.
+ * curl takes -q, so only the run's HTTPS_PROXY can hold its first try at a closed port): the setup Module proves the choice
+ * (nodeDownloadProxyStop, below) and this holds each route's copy of it to the Module's order.
  */
 export const NODE_STOP_CHOICE = {
   cmd: {
@@ -1570,6 +1572,25 @@ function proxyFailures(app, same) {
     ["network, no proxy, a manual setting", "network", "", R, ""],
     ["unknown, through a proxy", "unknown", PROXY, SCRIPT, ""],
   ]) same(`stopChoice: ${what}`, stopChoice(cause, { used: runProxy(used), reading: read }), want);
+
+  // The Node.js download's stop and retry at the Module seam (#384): no harness run can reach its script stop (that needs a first try
+  // with no proxy of the run's own, which would reach nodejs.org), so the Module proves it here, on both routes. A reader that says
+  // script gives no retry and the script stop; the run's own proxy (node-fallback-script-*'s held port) the proxy stop; a code that
+  // isn't a connection code, or no proxy setting, the download's own words ("").
+  const HELD = { HTTPS_PROXY: "http://127.0.0.1:9" };
+  for (const route of ["ps", "node"]) {
+    for (const [what, code, env, read, want] of [
+      ["a connection code, no proxy of the run's own, a script", "7", {}, SCRIPT, nodeDownloadStop("script", route, "24")],
+      ["a connection code through the run's own proxy, a script", "7", HELD, SCRIPT, nodeDownloadStop("proxy", route, "24")],
+      ["a connection code through the run's ALL_PROXY, a script", "28", { ALL_PROXY: PROXY }, SCRIPT, nodeDownloadStop("proxy", route, "24")],
+      ["a connection code, no proxy, no setting", "7", {}, NO_PROXY_READING, ""],
+      ["a connection code, no proxy, a manual setting", "56", {}, R, ""],
+      ["an HTTP failure, a script", "22", {}, SCRIPT, ""],
+      ["a certificate code, a script", "60", {}, SCRIPT, ""],
+    ]) same(`the Node.js download's stop (${route}): ${what}`, nodeDownloadProxyStop(route, code, { env, reading: read, floor: "24" }), want);
+  }
+  same("the Node.js download's stop: the script stop is NODE_DOWNLOAD_PROXY_WORDS' with the script sentence", nodeDownloadProxyStop("ps", "7", { reading: SCRIPT, floor: "24" }), `${NODE_DOWNLOAD_PROXY_WORDS.lead} ${scriptSentence(NODE_DOWNLOAD_PROXY_WORDS.detail.ps)} ${NODE_DOWNLOAD_PROXY_WORDS.also.replace("<floor>", "24")}`);
+  same("the Node.js download's retry: none when the reader says script", retryEnv("curl", {}, { cause: "network", reading: SCRIPT }), null);
 
   // npm's stop: "Couldn't download <what>. " then the sentence with npm's package source and the route's window word; with no proxy
   // situation, today's words byte for byte.
