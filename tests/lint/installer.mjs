@@ -96,8 +96,8 @@
 // Seventeenth rule: the downloads list (scripts/install/downloads.txt, docs/adr/0021), the programs setup may download into the
 // setup folder when the computer's own installer can't, pinned with their SHA-256. Its format is one cmd, PowerShell and the
 // Mac's bash 3.2 can all read before Node.js exists: five fields separated by single spaces, a known program and chip, a
-// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per Windows chip, and one Git
-// Credential Manager line per Mac chip (darwin-arm64, darwin-x64; gcm-osx-<chip>-<version>.tar.gz) and none for Windows. Each Windows
+// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per chip (the Windows zips and
+// the Mac's per-user tar.gz archives, all at one version), and one Git Credential Manager line per Mac chip (darwin-arm64, darwin-x64; gcm-osx-<chip>-<version>.tar.gz) and none for Windows. Each Windows
 // shell names the Node.js floor once (NODE_FLOOR, $NodeFloor), both the same; the pinned Node.js is at or above it, and every
 // "Node.js <n> or newer" and "needs <n> or newer" in the Windows shells and the setup Module equals it. Proven on fixtures every run.
 // Nineteenth rule: the Mac installer writes the Update icon only by moving a new file into place. bash also keeps its place in a running
@@ -994,13 +994,15 @@ export const DOWNLOAD_CHIPS = ["win-x64", "win-arm64", "darwin-arm64", "darwin-x
 // The lines a shell reads, exactly one per program and chip, and who reads them.
 const ONE_LINE_EACH = [
   { program: "node", chips: ["win-x64", "win-arm64"], reader: "the Windows shells read" },
+  { program: "node", chips: ["darwin-arm64", "darwin-x64"], reader: "the Mac installer reads" },
   { program: "git-credential-manager", chips: ["darwin-arm64", "darwin-x64"], reader: "the Mac installer reads" },
 ];
 
-/** The downloads list's problems: each line's format, one Node.js line per Windows chip, one Git Credential Manager line per Mac chip, and each Node.js major at or above `floor` (when known). */
+/** The downloads list's problems: each line's format, one Node.js line per Windows and per Mac chip, one Node.js version across them, one Git Credential Manager line per Mac chip, and each Node.js major at or above `floor` (when known). */
 export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
   const problems = [];
   const seen = {};
+  const nodeVersions = new Set();
   text.split(/\r?\n/).forEach((line, i) => {
     if (line === "" || line.startsWith("#")) return;
     const at = `${rel}:${i + 1}`;
@@ -1018,11 +1020,18 @@ export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
     if (!/^\d+\.\d+\.\d+$/.test(version)) problems.push(`${at}: the version "${version}" isn't three dot-separated numbers.`);
     if (/^[0-9a-fA-F]{64}$/.test(hash) && hash !== hash.toLowerCase()) problems.push(`${at}: the SHA-256 is in uppercase; write its 64 hex characters in lowercase.`);
     else if (!/^[0-9a-f]{64}$/.test(hash)) problems.push(`${at}: the SHA-256 isn't 64 lowercase hex characters (it has ${hash.length}).`);
-    if (program === "node" && chip.startsWith("win-")) {
-      const want = `node-v${version}-${chip}.zip`;
-      if (file !== want) problems.push(`${at}: a Windows Node.js file is named ${want} on nodejs.org, not ${file}.`);
-      const major = Number(version.split(".")[0]);
-      if (floor !== null && major < floor) problems.push(`${at}: Node.js ${version} is below the floor the Windows shells name (${floor}).`);
+    if (program === "node") {
+      // nodejs.org names each build after its version and chip: a zip for Windows, a tar.gz for the Mac (the per-user archive).
+      const windows = chip.startsWith("win-");
+      if (windows || chip.startsWith("darwin-")) {
+        const want = `node-v${version}-${chip}.${windows ? "zip" : "tar.gz"}`;
+        if (file !== want) problems.push(`${at}: a ${windows ? "Windows" : "Mac"} Node.js file is named ${want} on nodejs.org, not ${file}.`);
+      }
+      if (/^\d+\.\d+\.\d+$/.test(version)) {
+        nodeVersions.add(version);
+        const major = Number(version.split(".")[0]);
+        if (floor !== null && major < floor) problems.push(`${at}: Node.js ${version} is below the floor the Windows shells name (${floor}).`);
+      }
     }
     // Git Credential Manager is a Mac fallback only (Windows has it with Git for Windows); the publisher's archive names its chip.
     if (program === "git-credential-manager") {
@@ -1033,6 +1042,8 @@ export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
       }
     }
   });
+  // One Node.js version across every chip, so a version bump is one edit and the Mac and Windows builds agree.
+  if (nodeVersions.size > 1) problems.push(`${rel}: the Node.js lines name ${nodeVersions.size} versions (${[...nodeVersions].join(", ")}); every Node.js line is at one version.`);
   const counted = new Set();
   for (const { program, chips, reader } of ONE_LINE_EACH) {
     for (const chip of chips) {
@@ -2773,15 +2784,28 @@ function lint() {
     const nodeLine = (version, chip, hash = hex("0"), file = `node-v${version}-${chip}.zip`) => `node ${version} ${chip} ${hash} ${file}`;
     const x64 = nodeLine("24.24.0", "win-x64", hex("a"));
     const arm = nodeLine("24.24.0", "win-arm64", hex("9"));
+    const macNodeLine = (version, chip, hash = hex("0"), file = `node-v${version}-${chip}.tar.gz`) => nodeLine(version, chip, hash, file);
+    const macArm = macNodeLine("24.24.0", "darwin-arm64", hex("8"));
+    const macX64 = macNodeLine("24.24.0", "darwin-x64", hex("7"));
     const gcmLine = (version, chip, hash = hex("0"), file = `gcm-osx-${chip.replace("darwin-", "")}-${version}.tar.gz`) =>
       `git-credential-manager ${version} ${chip} ${hash} ${file}`;
     const gcmArm = gcmLine("3.0.2", "darwin-arm64", hex("b"));
     const gcmX64 = gcmLine("3.0.2", "darwin-x64", hex("c"));
     const lines = (...ls) => ["# program version platform-chip sha256 file-name", "", ...ls, ""].join("\n");
-    // Node.js fixtures keep the Mac's Git Credential Manager lines as pinned; Mac fixtures keep the Node.js lines as pinned.
-    const list = (...nodeLines) => lines(...nodeLines, gcmArm, gcmX64);
-    const macList = (...gcmLines) => lines(x64, arm, ...gcmLines);
+    // Windows fixtures keep the Mac's Node.js and Git Credential Manager lines as pinned; Mac fixtures keep the Windows Node.js lines as pinned.
+    const list = (...nodeLines) => lines(...nodeLines, macArm, macX64, gcmArm, gcmX64);
+    const macList = (...gcmLines) => lines(x64, arm, macArm, macX64, ...gcmLines);
+    const macNode = (...macNodeLines) => lines(x64, arm, ...macNodeLines, gcmArm, gcmX64);
     const listed = (what, text, count, floor = 24) => expectProblems(`downloads list: ${what}`, downloadsProblems(text, floor, "fixture.txt"), count);
+    listed("one Node.js line per Mac chip", macNode(macArm, macX64), 0);
+    listed("a Mac Node.js file name for the other chip", macNode(macNodeLine("24.24.0", "darwin-arm64", hex("8"), "node-v24.24.0-darwin-x64.tar.gz"), macX64), 1);
+    listed("a Mac Node.js file name whose version differs", macNode(macNodeLine("24.24.0", "darwin-arm64", hex("8"), "node-v24.23.0-darwin-arm64.tar.gz"), macX64), 1);
+    listed("a Windows file name on a Mac Node.js line", macNode(macNodeLine("24.24.0", "darwin-arm64", hex("8"), "node-v24.24.0-win-arm64.zip"), macX64), 1);
+    listed("no darwin-x64 Node.js line", macNode(macArm), 1);
+    listed("two darwin-arm64 Node.js lines", macNode(macArm, macX64, macNodeLine("24.24.0", "darwin-arm64", hex("6"))), 1);
+    listed("a Mac Node.js line at another version than the Windows lines", macNode(macArm, macNodeLine("24.23.0", "darwin-x64", hex("7"))), 1);
+    listed("a Windows Node.js line at another version than the Mac lines", lines(nodeLine("24.23.0", "win-x64", hex("a")), arm, macArm, macX64, gcmArm, gcmX64), 1);
+    listed("a 63-character Mac Node.js hash", macNode(macNodeLine("24.24.0", "darwin-arm64", "8".repeat(63)), macX64), 1);
     listed("one Git Credential Manager line per Mac chip", macList(gcmArm, gcmX64), 0);
     listed("a Git Credential Manager file name for the other chip", macList(gcmLine("3.0.2", "darwin-arm64", hex("b"), "gcm-osx-x64-3.0.2.tar.gz"), gcmX64), 1);
     listed("a Git Credential Manager file name whose version differs", macList(gcmLine("3.0.2", "darwin-arm64", hex("b"), "gcm-osx-arm64-3.0.1.tar.gz"), gcmX64), 1);
@@ -2801,10 +2825,12 @@ function lint() {
     listed("a version that isn't three numbers", list(nodeLine("24.24", "win-x64"), arm), 1);
     listed("a file name that doesn't match the version", list(nodeLine("24.24.0", "win-x64", hex("0"), "node-v24.23.0-win-x64.zip"), arm), 1);
     listed("a file name that doesn't match the chip", list(nodeLine("24.24.0", "win-x64", hex("0"), "node-v24.24.0-win-arm64.zip"), arm), 1);
-    listed("two lines for one chip", list(x64, arm, nodeLine("24.23.0", "win-x64")), 1);
+    listed("two lines for one chip", list(x64, arm, nodeLine("24.24.0", "win-x64", hex("1"))), 1);
     listed("no line for win-arm64", list(x64), 1);
-    listed("Node.js 22", list(nodeLine("22.21.1", "win-x64"), arm), 1);
-    listed("a floor raised above the pins", list(x64, arm), 2, 26);
+    // Every Node.js line (all four chips) is held to the floor, so a list at Node.js 22, or a floor raised above the pins, is one problem per line.
+    const at22 = lines(nodeLine("22.21.1", "win-x64"), nodeLine("22.21.1", "win-arm64"), macNodeLine("22.21.1", "darwin-arm64"), macNodeLine("22.21.1", "darwin-x64"), gcmArm, gcmX64);
+    listed("Node.js 22", at22, 4);
+    listed("a floor raised above the pins", list(x64, arm), 4, 26);
 
     const cmdShell = (def = 'set "NODE_FLOOR=24"') => `@echo off\n${def}\nif %NODE_MAJOR% GEQ %NODE_FLOOR% goto have_node\n`;
     const psShell = (def = "$NodeFloor = 24") => `${def}\nif ((Get-NodeMajor) -lt $NodeFloor) { }\n`;
