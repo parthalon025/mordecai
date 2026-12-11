@@ -34,7 +34,8 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link. A failure is printed the way the real tool prints
+//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link. version-blocked is Windows' own refusal to
+//                       start the tool (#278): "This program is blocked by group policy. ..." as plain text, no session line, exit 1. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
 //                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
 //                       init-gcm-start fail "app init --repo native" with the tool's Git Credential Manager sentence for not
@@ -391,6 +392,9 @@ function applyPolicy(connector, entries) {
 const verb = words.join(" ");
 
 if (flags.version === true || verb === "version") {
+  // Windows' refusal when AppLocker blocks the tool's start (#278): cmd.exe's own words as plain text on the error stream, no colour and no
+  // session line, as the real refusal has none; the tool never ran, so exit 1.
+  if (fails.has("version-blocked")) finish(1, "This program is blocked by group policy. For more information, contact your system administrator.");
   if (fails.has("version")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=version).");
   finish(0, `${self.version} (mordecai-fake-ms)`);
 }
