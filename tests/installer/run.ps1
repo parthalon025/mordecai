@@ -300,11 +300,21 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "proxy-samples.mjs couldn't write the settings fixtures to $settingsDir." }
     $extra['MORDECAI_PROXY_SETTINGS'] = Join-Path $settingsDir "harness-$proxySettings.txt"
     $extra['FAKE_NPM_PROXY'] = $fixtureProxy
-    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'credential', 'canary') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture, credential or canary)." }
+    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'credential', 'canary', 'held', 'stand-in') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture, credential, canary, held or stand-in)." }
     if ($ph.RunProxy -eq 'fixture' -or $ph.HandOn) { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
     # RunProxy = credential (#381): the run's own HTTPS_PROXY and HTTP_PROXY are the held port behind a made-up user name and password,
     # which setup must never send, show or write (NotLogged holds the harness's logs to it).
     if ($ph.RunProxy -eq 'credential') { $extra['HTTPS_PROXY'] = "http://user:secret@127.0.0.1:$($heldPort.Port)"; $extra['HTTP_PROXY'] = $extra['HTTPS_PROXY'] }
+    # RunProxy = held | stand-in (#382): the run's own HTTPS_PROXY and HTTP_PROXY are the closed port the phase holds (the first push fails
+    # at once with "Failed to connect"), or the stand-in Git host's proxy (ProxyAnswer says how it answers). GitProxy = held: Git's own
+    # proxy setting for this run (GIT_CONFIG_COUNT, never a settings file) is the held port, so a push to a .invalid host reaches nothing
+    # while the run has no proxy variable at all.
+    if ($ph.RunProxy -eq 'held') { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
+    if ($ph.RunProxy -eq 'stand-in') { $extra['HTTPS_PROXY'] = $sandbox.GitHost; $extra['HTTP_PROXY'] = $sandbox.GitHost }
+    if ($ph.GitProxy) {
+      if ($ph.GitProxy -ne 'held') { throw "Unknown Git proxy '$($ph.GitProxy)' (held)." }
+      $extra['GIT_CONFIG_COUNT'] = '1'; $extra['GIT_CONFIG_KEY_0'] = 'http.proxy'; $extra['GIT_CONFIG_VALUE_0'] = $fixtureProxy
+    }
     # FirstTry = held (#380): a getter runs with no MORDECAI_ARCHIVE, and its first try goes to the closed port the phase holds, so it
     # fails at once (curl exit 7) without reaching the network: through the sandbox's curl settings (proxy = the held port, in its home,
     # which curl reads), or, with RunProxy = canary, through the run's own HTTPS_PROXY, the held port behind a user name and a password
@@ -366,6 +376,7 @@ try {
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
     $gcmBefore = (Read-JsonLines $sandbox.GcmLog).Count
     $hostBefore = (Read-JsonLines $sandbox.GitHostLog).Count
+    $pushesBefore = @(Get-PushRoutes $sandbox.GitTrace2 $fixtureProxy $sandbox.GitHost).Count
     $wingetBefore = if ($bare) { (Read-JsonLines $bare.Winget.Log).Count } else { 0 }
     # The uninstaller asks Task Scheduler about the weekly check by name; its copy in the setup folder must take the
     # harness's throwaway name (MORDECAI_TASK_NAME), or it would find, list and delete the real task.
@@ -382,6 +393,8 @@ try {
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
     $gcmCalls = @(Read-JsonLines $sandbox.GcmLog | Select-Object -Skip $gcmBefore)
     $hostCalls = @(Read-JsonLines $sandbox.GitHostLog | Select-Object -Skip $hostBefore)
+    # Git's event trace holds the run's own proxy variables; a user name and password in them is written <credentials> (#381, #382).
+    Hide-TraceCredentials $sandbox
     # Every start of PowerShell this phase made on the blocked route, and the ones that weren't the route check.
     $ps = Get-PowerShellStartsVerdict (Get-PowerShellStartsDir $sandbox) $psStartsBefore
     $psStarts = @($ps.Starts)
@@ -498,6 +511,13 @@ try {
     # ConnectTo: the host:port every CONNECT request of this run asked for (#380: github.com:443).
     if ($ph.ConnectTo) {
       foreach ($c in @($hostCalls | Where-Object { $_.method -eq 'CONNECT' -and $_.path -ne $ph.ConnectTo })) { $seen = @($seen) + @("a CONNECT request asked for $($c.path), not $($ph.ConnectTo)") }
+    }
+    # PushProxied (#382): how each git push of this run went, in order, from Git's event trace: 'direct' (no HTTPS_PROXY), 'held' (the
+    # closed port the phase holds), 'stand-in' (the stand-in Git host's proxy), 'stand-in+loopback' (that, with loopback in NO_PROXY).
+    if ($ph.PushProxied) {
+      $pushes = @(Get-PushRoutes $sandbox.GitTrace2 $fixtureProxy $sandbox.GitHost -Skip $pushesBefore)
+      Log "`n### Git pushes (Git's event trace)`n$($pushes -join "`n")"
+      if (($pushes -join ',') -ne (@($ph.PushProxied) -join ',')) { $seen = @($seen) + @("the pushes went [$($pushes -join ', ')], not [$(@($ph.PushProxied) -join ', ')]") }
     }
     # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
     if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }

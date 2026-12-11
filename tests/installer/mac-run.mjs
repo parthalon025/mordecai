@@ -20,13 +20,14 @@ import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
-  canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, withoutCredentials,
+  canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
   LINE_ROUTES, LINE_SHELLS, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
 } from "./mac-harness.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { XCODE_SELECT_DEFAULT } from "./mac-standin.mjs";
+import { hideTraceCredentials } from "./fake-git.mjs";
 import { readGuide } from "../lint/installer.mjs";
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
@@ -216,7 +217,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       }
       Object.assign(more, proxied.extra);
       const extra = phaseExtra({ sandbox, phase: ph, zip, more });
-      setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
+      // proxyAnswer: how the stand-in Git host's inspecting proxy answers each CONNECT of this run (#382).
+      setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "", ph.proxyAnswer ?? "");
       // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
       const gcm = ph.gcm ?? "set-up";
       const env = buildEnvironment({ sandbox, extra, pathFirst: [bin, ...prepareGcm(sandbox, gcm)], toolContract, noNode: ph.noNode === true });
@@ -238,6 +240,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const npmBefore = countLines(sandbox.npmLog);
       const offsets = recordOffsets(sandbox);
       const settingsBefore = globalSettings(sandbox);
+      const pushesBefore = pushRoutes(sandbox, proxied.standIn).length;
 
       const r = await invokeEntry({
         argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
@@ -249,9 +252,14 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const calls = readJsonLines(sandbox.msLog, msBefore);
       const npmCalls = readJsonLines(sandbox.npmLog, npmBefore);
       const records = readRecords(sandbox, offsets);
+      // Git's event trace holds the run's own proxy variables; a user name and password in them is written <credentials> (#381, #382).
+      hideTraceCredentials(sandbox.gitTrace2);
+      const pushes = pushRoutes(sandbox, proxied.standIn, pushesBefore);
+      const hostCalls = readJsonLines(sandbox.gitHostLog).filter((c) => c.run === i + 1);
       log(`\n### What happened (${r.seconds} s, exit code ${r.exitCode})`);
       r.events.forEach(log);
       log(`\n### Terminal\n${r.transcript}`);
+      if (ph.pushProxied) log(`\n### Git pushes (Git's event trace)\n${pushes.join("\n")}`);
       log("\n### ms calls");
       calls.forEach((c) => log(JSON.stringify(c)));
       log("\n### npm calls");
@@ -342,6 +350,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...trustRetryProblems({ npmCalls, msCalls: calls, phase: ph }),
           // npmProxied, proxyStays: the proxy retry, from the same logs (#379); noCanary: no value setup handed on ran as a command.
           ...npmProxyProblems({ npmCalls, msCalls: calls, phase: ph, proxy: proxied.proxy }),
+          // pushProxied, connects, connectTo: the upload through a proxy (#382), from Git's event trace and the stand-in host's log.
+          ...pushProxyProblems({ pushes, hostCalls, phase: ph }),
           ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),
           // curlProxied: each of the Update icon's fetches went direct or through the fixture's proxy (#383).
           ...curlProxiedProblems(ph.curlProxied, records.curl, proxied.proxy),

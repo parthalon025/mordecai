@@ -125,7 +125,12 @@
 #               harness holds for the phase. A phase whose fixture or HTTPS_PROXY/HTTP_PROXY names anything but 127.0.0.1 is refused.
 #   RunProxy    fixture: the run's own HTTPS_PROXY and HTTP_PROXY are the fixture's proxy (the held port, with any ProxySettings);
 #               credential (#381): the same behind a made-up user:secret@; canary (with FirstTry held): the run's HTTPS_PROXY is the
-#               held port with a user name holding & and echo (it must never run as a command or show)
+#               held port with a user name holding & and echo (it must never run as a command or show); held (#382): they are the closed port the phase holds; stand-in (#382): they are the stand-in Git host's proxy (ProxyAnswer)
+#   GitProxy    held (#382): Git's own proxy setting for the run (GIT_CONFIG_COUNT, no settings file) is the held closed port, and the
+#               run has no proxy variable
+#   PushProxied 'direct'/'held'/'stand-in'/'stand-in+loopback' for each git push of the run, in order, from Git's event trace
+#               (GIT_TRACE2_EVENT with the proxy variables, fake-git.mjs pushes): no HTTPS_PROXY, the held port, the stand-in proxy, or
+#               the stand-in proxy with localhost, 127.0.0.1 and ::1 in NO_PROXY (as setup's retry sets it)
 #   HandOn      $true: the run starts with the getter's hand-on (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1)
 #   NpmProxied  'direct'/'proxy' for each npm install and npm ci of the run, in order (proxy: through the fixture's proxy, loopback
 #               left out, NODE_USE_ENV_PROXY=1)
@@ -1533,6 +1538,38 @@ Add-RouteScenario $ProxyNet 'proxy-init-fails' 'Registering fails even through t
     LastNotSaw = $NoCmr + @('secret', 'proxy\.fake-ms\.invalid', '10\.0\.0\.5'); SawInWindow = @($ProxyRetried); MsCallCounts = @{ '^app init' = 2; '^app add data-source' = 0 }
     MsProxied = @{ '^app init' = @('direct', 'proxy') }; NoMsCalls = $NothingAfterRegister; GlobalUnchanged = $true }) -BarePs
 foreach ($k in $ProxyNet.Keys) { $Scenarios[$k] = $ProxyNet[$k] }
+
+# ---- A network that needs a proxy: setup's upload (#377, #382) ----
+# The stand-in setup tool links the copy to an https:// address on a .invalid host (FAKE_MS_FAIL=init-remote-proxy), so the push goes
+# to the run's proxy and nowhere else: the closed port the phase holds (RunProxy held: "Failed to connect", at once), or the stand-in Git
+# host's proxy, which refuses (403) or asks for a sign-in (407) and counts each CONNECT (ProxySettings stand-in, ProxyAnswer). Setup asks
+# the network retry first (retry-env git), tries once more through the computer's proxy, and stops with the upload's proxy sentence;
+# PushProxied reads each push's proxy variables from Git's event trace. Each was recorded red on today's code first; proxy-upload-none
+# was green there (it holds today's path: Git's own proxy setting, GitProxy held, which setup never reads, and no proxy variable).
+$UploadProxyStop = Get-WordsPattern "Couldn't upload your copy to Microsoft. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Git's upload to Microsoft. Show them the line below. Running setup again asks no question it already asked: it builds the app again, then uploads. Git said:"
+$UploadTodayStop = Get-WordsPattern "Couldn't upload your copy to Microsoft. This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft. Running setup again asks no question it already asked: it builds the app again, then uploads. Git said: fatal: unable to access '<address>': Failed to connect to <address> port"
+$PushFailedHeld = 'Failed to connect to 127\.0\.0\.1 port \d+'
+$ProxyUpload = @{}
+# The first push to the held port fails at once; the retry goes through the stand-in proxy, which answers $Answer ($Code), once.
+function New-UploadThroughProxy([string]$Answer, [string]$Code) {
+  @{ Entry = 'package'; ProxySettings = 'stand-in'; ProxyAnswer = $Answer; RunProxy = 'held'; Env = @{ FAKE_MS_FAIL = 'init-remote-proxy' }; ExpectStop = $UploadProxyStop
+    SawInWindow = @("$PushFailedHeld[\s\S]*$ProxyRetried"); LastSaw = @("Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response $Code") + $UploadStopWords
+    LastNotSaw = @('127\.0\.0\.1', 'fake-ms\.invalid'); NoPrivateText = $true; PushProxied = @('held', 'stand-in+loopback'); Connects = 1; ConnectTo = 'git.fake-ms.invalid:443'
+    NoMsCalls = $NothingAfterUpload; GlobalUnchanged = $true }
+}
+Add-RouteScenario $ProxyUpload 'proxy-upload-sign-in' 'The run''s own HTTPS_PROXY is a closed port and the computer is set to use the stand-in proxy, which asks for a sign-in (407): the first push fails with "Failed to connect", setup says it tries once more through the computer''s proxy, the second push goes through it with loopback left out (one CONNECT to the .invalid host), and the stop is the upload''s proxy sentence with "Git said:" and no address. Nothing is published.' @(
+  (New-UploadThroughProxy 'sign-in' '407')) -BarePs
+Add-RouteScenario $ProxyUpload 'proxy-upload-refuse' 'As proxy-upload-sign-in, where the stand-in proxy refuses (403): one retry through the computer''s proxy, then the upload''s proxy sentence.' @(
+  (New-UploadThroughProxy 'refuse' '403')) -BarePs
+Add-RouteScenario $ProxyUpload 'proxy-upload-direct' 'The run''s own HTTPS_PROXY is the stand-in proxy, which asks for a sign-in (407), and the computer is set to use the same one: one push, no retry, and the upload''s proxy sentence (today it said the cause was unknown).' @(
+  @{ Entry = 'package'; ProxySettings = 'stand-in'; ProxyAnswer = 'sign-in'; RunProxy = 'stand-in'; Env = @{ FAKE_MS_FAIL = 'init-remote-proxy' }; ExpectStop = $UploadProxyStop
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); LastSaw = @("Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 407") + $UploadStopWords
+    LastNotSaw = @('127\.0\.0\.1'); NoPrivateText = $true; PushProxied = @('stand-in'); Connects = 1; ConnectTo = 'git.fake-ms.invalid:443'; NoMsCalls = $NothingAfterUpload; GlobalUnchanged = $true }) -BarePs
+Add-RouteScenario $ProxyUpload 'proxy-upload-none' 'No proxy setting (the default fixture) and no proxy variable; Git''s own proxy setting is a closed port, so the push can''t connect: one push, no retry, today''s unreachable words byte for byte. It holds today''s path.' @(
+  @{ Entry = 'package'; GitProxy = 'held'; Env = @{ FAKE_MS_FAIL = 'init-remote-proxy' }; ExpectStop = $UploadTodayStop
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine, (Get-WordsPattern 'This computer is set to use a proxy')); LastSaw = $UploadStopWords; NoPrivateText = $true
+    PushProxied = @('direct'); Connects = 0; NoMsCalls = $NothingAfterUpload; GlobalUnchanged = $true }) -BarePs
+foreach ($k in $ProxyUpload.Keys) { $Scenarios[$k] = $ProxyUpload[$k] }
 
 # ---- A data policy that leaves one action out of a connector (spec #317) ----
 # The stand-in setup tool (FAKE_MS_SKIP, tests/installer/fake-ms/bin/ms.mjs) does what a data policy does: an add for office365 leaves the
