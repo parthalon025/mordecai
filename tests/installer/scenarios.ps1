@@ -54,6 +54,12 @@
 #   NodeDownload  the stand-in for nodejs.org (harness.psm1 New-NodeDownload): ok, missing, mismatch, no-chip, short-hash or
 #               wont-run. It sets MORDECAI_DOWNLOADS and MORDECAI_DOWNLOAD_DIR (the sandbox's download folder); a yes to
 #               "Download it now?" is refused before the run, and where it is typed, unless that folder is the sandbox's.
+#   Proxy       cert | reset: the stand-in Git host's inspecting proxy (fake-git.mjs) answers every curl call of the run: HTTPS_PROXY
+#               (and https_proxy) is its 127.0.0.1 address, and a getter entry runs with no MORDECAI_ARCHIVE. The run is refused unless
+#               NO_PROXY, ALL_PROXY and CURL_HOME are absent (harness.psm1 Get-ProxyGuardRisk, Get-GetterArchiveRisk); a yes to
+#               "Download it now?" with no MORDECAI_DOWNLOAD_DIR, or Download, is allowed only under that guard (#343)
+#   Connects    how many CONNECT requests the stand-in proxy answered in this run
+#   Archive     broken: the getter's MORDECAI_ARCHIVE is a file that isn't a zip (tar fails)
 #   SetupHas/SetupLacks  names in the setup folder that must (not) be there afterwards ('node\node.exe', 'node-download.zip')
 #   NoLocalPath  $true: the black window and the dialogs never show the sandbox's local app-data path
 #   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
@@ -378,8 +384,10 @@ $WingetWentInAnswers = [ordered]@{
 # 32-bit Windows (#325): the chip the installer reads is the processor architecture (x86), unless Windows names a 64-bit one for a
 # 32-bit window (PROCESSOR_ARCHITEW6432, which Windows sets in a Window = 'wow64' phase). Node.js comes only for 64-bit Windows, so
 # setup stops there before any winget request.
+# The Node.js floor the stops name, read from install-windows.cmd (Get-NodePin), so a bump of NODE_FLOOR moves these words with it.
+$NodeFloor = (Get-NodePin).Floor
 $X86 = @{ PROCESSOR_ARCHITECTURE = 'x86'; PROCESSOR_ARCHITEW6432 = $null }
-$Stop32Bit = "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node\.js 24, which Mordecai needs, comes only for 64-bit Windows\. Set Mordecai up on a 64-bit Windows computer or a Mac\."
+$Stop32Bit = "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node\.js $NodeFloor, which Mordecai needs, comes only for 64-bit Windows\. Set Mordecai up on a 64-bit Windows computer or a Mac\."
 
 $Scenarios = @{
   'fresh-ps' = @{
@@ -774,12 +782,12 @@ $Scenarios = @{
   'git-too-old' = @{
     Description = 'fresh-ps on a computer whose Git is 2.20.1 (the stand-in Git, old): git init -b main fails, and setup stops naming the Git found and the 2.28 Mordecai needs, and says to update Git or ask IT. Git is on PATH, so winget is never asked. Nothing is registered, connected or published.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
+    Phases = @(@{ Entry = 'package'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NotSaw = $PicksUpWhereItStopped; NoMsCalls = $NothingAfterAFailedSave })
   }
   'git-too-old-node' = @{
     Description = 'git-too-old where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NotSaw = $PicksUpWhereItStopped; NoMsCalls = $NothingAfterAFailedSave })
   }
   'cli-lock-missing' = @{
     Description = 'fresh-ps where the release''s setup tool lock (scripts\install\cli\package-lock.json) is missing: setup stops before installing anything, says which file, and says to get Mordecai again, not that running again picks up.'
@@ -1396,10 +1404,10 @@ $NodeQuestion = 'Setup can download Node\.js \d+\.\d+\.\d+ from nodejs\.org into
 $NodeWingetCause = "Windows couldn't install Node\.js \(winget ended with code 0x8A15010C\)\."
 $NodeLeftovers = @('node-download.zip', 'node-unpack')
 $NodeStops = @{
-  missing = "Couldn't download Node\.js from nodejs\.org\. Check your internet connection and double-click Install-Mordecai again\. If it stops here again, ask your IT admin whether nodejs\.org is blocked, or ask them to install Node\.js 24 or newer \(an LTS version\) on this computer\."
-  mismatch = "The Node\.js download didn't match the checksum nodejs\.org published, so setup deleted it without running it\. Double-click Install-Mordecai again to download it once more\. If it stops here again, something on your network changes downloads: ask your IT admin to install Node\.js 24 or newer \(an LTS version\) on this computer\."
-  unchecked = "Setup couldn't check the Node\.js download against the checksum nodejs\.org published, so it kept nothing and ran nothing\. Ask your IT admin to install Node\.js 24 or newer \(an LTS version\) on this computer, then double-click Install-Mordecai again\."
-  wontRun = "Node\.js was downloaded, but Windows wouldn't run it from your user folder\. Installing Node\.js for everyone on this computer needs an administrator: ask your IT admin to install Node\.js 24 or newer \(an LTS version\), then double-click Install-Mordecai again\."
+  missing = "Couldn't download Node\.js from nodejs\.org\. Check your internet connection and double-click Install-Mordecai again\. If it stops here again, ask your IT admin whether nodejs\.org is blocked, or ask them to install Node\.js $NodeFloor or newer \(an LTS version\) on this computer\."
+  mismatch = "The Node\.js download didn't match the checksum nodejs\.org published, so setup deleted it without running it\. Double-click Install-Mordecai again to download it once more\. If it stops here again, something on your network changes downloads: ask your IT admin to install Node\.js $NodeFloor or newer \(an LTS version\) on this computer\."
+  unchecked = "Setup couldn't check the Node\.js download against the checksum nodejs\.org published, so it kept nothing and ran nothing\. Ask your IT admin to install Node\.js $NodeFloor or newer \(an LTS version\) on this computer, then double-click Install-Mordecai again\."
+  wontRun = "Node\.js was downloaded, but Windows wouldn't run it from your user folder\. Installing Node\.js for everyone on this computer needs an administrator: ask your IT admin to install Node\.js $NodeFloor or newer \(an LTS version\), then double-click Install-Mordecai again\."
 }
 $NodeYes = @{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' }
 $DownloadYes = @{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'Y' }
@@ -1447,7 +1455,7 @@ $Scenarios['node-fallback-older-node'] = @{
   Description = 'node-fallback-node where Node.js 22 is on PATH: the cause lines say "This computer has Node.js 22, and Mordecai needs 24 or newer." and that winget couldn''t install it; setup''s own Node.js is used for Mordecai and the install finishes.'
   Expect = 'green'
   Phases = @(Join-Phase $NodeFallbackPhase @{ OldNode = $true
-      Saw = @("This computer has Node\.js 22, and Mordecai needs 24 or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
+      Saw = @("This computer has Node\.js 22, and Mordecai needs $NodeFloor or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
 }
 $Scenarios['node-fallback-wow64-node'] = @{
   Description = 'node-fallback-node in a 32-bit window on 64-bit Windows (Window = wow64: x86, with PROCESSOR_ARCHITEW6432 = AMD64): no 32-bit stop, the win-x64 file is fetched (the list''s win-arm64 line has no file) and the install finishes.'
@@ -1540,7 +1548,7 @@ $Scenarios['node-fallback-older'] = @{
   Description = 'node-fallback where Node.js 22 is on PATH: the cause lines say "This computer has Node.js 22, and Mordecai needs 24 or newer." and that winget couldn''t install it; setup''s own Node.js is used for Mordecai and the install finishes.'
   Expect = 'green'
   Phases = @(Join-Phase $NodeFallbackPhasePs @{ OldNode = $true
-      Saw = @("This computer has Node\.js 22, and Mordecai needs 24 or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
+      Saw = @("This computer has Node\.js 22, and Mordecai needs $NodeFloor or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
 }
 $Scenarios['node-fallback-update'] = @{
   Description = 'node-fallback, then the Update Mordecai icon: no winget request, no download, the "Using Node.js" line and an update; then an update that replaces the setup tool keeps setup''s own Node.js; then the uninstaller leaves no setup folder.'
@@ -1589,6 +1597,65 @@ $Scenarios['git-per-user-already-node'] = @{
       Before = { param($Sandbox, $AppDir) Add-UserGitStub $Sandbox }
       Winget = @{ 'Git.Git' = @{ Code = '0x8A15002B'; Says = $WingetWentInAnswers['0x8A15002B'] } }
     })
+}
+
+
+# Behind a network that checks secure connections (#343): the stand-in host's inspecting proxy (fake-git.mjs, Proxy) answers every
+# curl call. In cert it shows a certificate Windows doesn't accept (curl exits 60); in reset it closes the connection during the
+# handshake (curl exits 35, and its line names no certificate). The getter and the Node.js download each try once more with curl's
+# best-effort revocation option; a certificate failure on both tries ends in the certificate stop, anything else in today's stop.
+$GetterRetryLine = "Windows didn't accept the certificate for this download\. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused\."
+$GetterTodayStop = "Setup stopped: couldn't download Mordecai\.\r?\nCheck your internet connection and try again\.\r?\n"
+$GetterCertStop = "Setup stopped: couldn't download Mordecai\.\r?\n" +
+  "Windows didn't accept the certificate this network showed for the download\. On a company network, this is for your IT admin: show them the curl line above\. On any other network, don't download Mordecai over it\.\r?\n" +
+  "Until then, you can download https://github\.com/parthalon025/mordecai/releases/latest/download/Mordecai\.zip in your browser and do what INSTALL\.md says for this message \(under If something goes wrong\)\. If your browser warns that the connection isn't private, stop there and don't go past the warning\.\r?\n"
+# The getter with no archive behind the proxy: it stops before either route starts, with no setup tool or npm call.
+$GetterProxyPhase = @{ Entry = 'get-mordecai'; Route = 'none'; Connects = 4; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; GlobalUnchanged = $true; Check = $null }
+$Scenarios['get-mordecai-cert'] = @{
+  Description = 'Get-Mordecai.cmd with no archive behind the stand-in inspecting proxy in cert mode (a certificate Windows does not accept): the lookup and the download fail with curl exit 60, the getter says in one line that it tries once more the way the browser does, the lookup and the download fail again, and it stops with the certificate stop (IT''s move, the curl line, the Mordecai.zip way and never past a browser warning). Four CONNECT requests; no route starts.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Proxy = 'cert'; ExpectStop = "Setup stopped: couldn't download Mordecai\.\r?\nWindows didn't accept the certificate"
+      SawInWindow = @("$GetterRetryLine\r?\ncurl: \(60\) [^\r\n]*[\s\S]*\r?\n$GetterCertStop") })
+}
+$Scenarios['get-mordecai-cert-node'] = @{
+  Description = 'get-mordecai-cert where PowerShell is blocked.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Proxy = 'cert'; PowerShell = 'blocked'; ExpectStop = "Setup stopped: couldn't download Mordecai\.\r?\nWindows didn't accept the certificate"
+      SawInWindow = @("$GetterRetryLine\r?\ncurl: \(60\) [^\r\n]*[\s\S]*\r?\n$GetterCertStop") })
+}
+$Scenarios['get-mordecai-reset'] = @{
+  Description = 'Get-Mordecai.cmd with no archive behind the stand-in proxy in reset mode (it closes the connection during the handshake, curl exit 35, a line that names no certificate): one more try, then today''s stop, byte for byte. Four CONNECT requests; no route starts.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Proxy = 'reset'; ExpectStop = $GetterTodayStop
+      SawInWindow = @("$GetterRetryLine\r?\ncurl: \(35\) [^\r\n]*\r?\n\r?\n$GetterTodayStop"); NotSaw = @("Windows didn't accept the certificate this network showed") })
+}
+$Scenarios['get-mordecai-reset-node'] = @{
+  Description = 'get-mordecai-reset where PowerShell is blocked.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Proxy = 'reset'; PowerShell = 'blocked'; ExpectStop = $GetterTodayStop
+      SawInWindow = @("$GetterRetryLine\r?\ncurl: \(35\) [^\r\n]*\r?\n\r?\n$GetterTodayStop"); NotSaw = @("Windows didn't accept the certificate this network showed") })
+}
+$Scenarios['get-mordecai-broken-archive'] = @{
+  Description = 'Get-Mordecai.cmd whose archive is not a zip, so tar fails: no retry line, today''s stop, and no CONNECT request.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Archive = 'broken'; Connects = 0; ExpectStop = $GetterTodayStop; SawInWindow = @("\r?\n$GetterTodayStop"); NotSaw = @($GetterRetryLine) })
+}
+# The Node.js download behind the proxy in cert mode, with no download folder (the answer guard allows the yes only under the proxy guard):
+# the download fails with exit 60, the retry line, the retry fails, and the Node.js certificate stop; nothing is kept.
+$NodeCertStop = "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Node.js over it. They can also install Node.js 24 or newer (an LTS version) on this computer."
+$NodeCertStopRe = [regex]::Escape($NodeCertStop) -replace '\\ ', '\s+'
+$NodeCertMore = @{ NodeDownload = $null; Proxy = 'cert'; Connects = 2; Saw = @(); NotSaw = @('==== Checking the download', 'Check your internet connection and double-click')
+  SawInWindow = @("==== Downloading Node\.js[^\r\n]*\r?\n[\s\S]*$GetterRetryLine\r?\ncurl: \(60\) [^\r\n]*")
+  SetupHas = @(); SetupLacks = $NodeLeftovers + @('node', 'node-download-error.txt'); NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; Check = $null }
+$Scenarios['node-download-cert-node'] = @{
+  Description = 'node-fallback-node behind the stand-in inspecting proxy in cert mode, with no download folder: the download fails (curl exit 60), the retry line, the retry fails, and the Node.js certificate stop. Two CONNECT requests; nothing unpacked or left.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase ($NodeCertMore + @{ ExpectStop = "Setup stopped: $NodeCertStopRe" }))
+}
+$Scenarios['node-download-cert'] = @{
+  Description = 'node-download-cert-node on the PowerShell route: the Node.js certificate stop in the stop dialog.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhasePs ($NodeCertMore + @{ ExpectStop = "Setup stopped: $NodeCertStopRe"; LastSaw = @($NodeCertStopRe) }))
 }
 
 $Scenarios

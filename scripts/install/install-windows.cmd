@@ -164,6 +164,7 @@ echo.
 echo ==== Downloading Node.js %PIN_VERSION% from nodejs.org
 if defined MORDECAI_DOWNLOAD_DIR (copy /y "%MORDECAI_DOWNLOAD_DIR%\%PIN_FILE%" node-download.zip >nul 2>&1) else (call :node_curl)
 if errorlevel 1 goto node_download_failed
+:node_downloaded
 if not exist node-download.zip goto node_download_failed
 echo.
 echo ==== Checking the download against the checksum nodejs.org published
@@ -216,10 +217,39 @@ goto finished
 
 rem ---- The Node.js download's stops: each removes what this run left (the download and the unpack folder) ----
 :node_download_failed
+rem The step's exit code, kept first: in a .cmd file set resets it, but the value is read before that.
+set "NODE_DOWNLOAD_CODE=%errorlevel%"
+rem One more try, once a run, only for a download from nodejs.org (no MORDECAI_DOWNLOAD_DIR) that ended with curl's
+rem certificate exit codes, 35 or 60 (Get-Mordecai.cmd's rule; tests/lint/installer-network.mjs holds it).
+if not defined MORDECAI_DOWNLOAD_DIR if not defined NODE_CERTIFICATE_RETRY for %%c in (35 60) do if "%NODE_DOWNLOAD_CODE%"=="%%c" goto node_certificate_retry
 call :node_stop
 echo Setup stopped: Couldn't download Node.js from nodejs.org. Check your internet connection and double-click
 echo Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install
 echo Node.js %NODE_FLOOR% or newer (an LTS version) on this computer.
+goto finished
+
+rem The Node.js download's one more try, as Get-Mordecai.cmd's: it accepts a certificate whose list of withdrawn certificates
+rem can't be reached, as the browser does, and still refuses a withdrawn one (--ssl-revoke-best-effort, in :node_curl_retry).
+:node_certificate_retry
+set "NODE_CERTIFICATE_RETRY=%NODE_DOWNLOAD_CODE%"
+echo Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused.
+call :node_curl_retry
+set "NODE_RETRY_CODE=%errorlevel%"
+if exist node-download-error.txt type node-download-error.txt
+if "%NODE_RETRY_CODE%"=="0" del /f /q node-download-error.txt >nul 2>&1
+if "%NODE_RETRY_CODE%"=="0" goto node_downloaded
+rem The certificate stop: the retry ended with 60; or with 35 and curl's line names a certificate; or curl is older than 7.70
+rem and refused the option (2) after a first try that ended with 60. Anything else is the download stop above.
+set "NODE_CERTIFICATE_STOP="
+if "%NODE_RETRY_CODE%"=="60" set "NODE_CERTIFICATE_STOP=1"
+if "%NODE_RETRY_CODE%"=="2" if "%NODE_CERTIFICATE_RETRY%"=="60" set "NODE_CERTIFICATE_STOP=1"
+if "%NODE_RETRY_CODE%"=="35" findstr /i /c:"CRYPT_E_" /c:"SEC_E_UNTRUSTED_ROOT" /c:"SEC_E_CERT" /c:"CERT_E_" /c:"certificate" node-download-error.txt >nul 2>&1 && set "NODE_CERTIFICATE_STOP=1"
+if not defined NODE_CERTIFICATE_STOP goto node_download_failed
+call :node_stop
+echo Setup stopped: Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed
+echo for the download. On a company network, this is for your IT admin: show them the curl line above. On any other
+echo network, don't download Node.js over it. They can also install Node.js %NODE_FLOOR% or newer (an LTS version) on this
+echo computer.
 goto finished
 
 :node_mismatch
@@ -343,9 +373,21 @@ set "CURL_HOME="
 "%SystemRoot%\System32\curl.exe" -q --proto =https --fail --show-error --progress-bar --connect-timeout %DOWNLOAD_CONNECT_WAIT% --speed-limit %DOWNLOAD_LOW_SPEED% --speed-time %DOWNLOAD_LOW_SPEED_TIME% -o node-download.zip https://nodejs.org/dist/v%PIN_VERSION%/%PIN_FILE%
 endlocal & exit /b %ERRORLEVEL%
 
-rem Removes an earlier run's download and unpack folder from the setup folder (the working folder).
+rem The download's one more try (:node_certificate_retry): the same call with --ssl-revoke-best-effort, silent but for curl's
+rem error, which goes to node-download-error.txt for the window. Run in the setup folder.
+:node_curl_retry
+setlocal
+set "CURL_CA_BUNDLE="
+set "SSL_CERT_FILE="
+set "SSL_CERT_DIR="
+set "CURL_HOME="
+"%SystemRoot%\System32\curl.exe" -q --proto =https --fail --silent --show-error --ssl-revoke-best-effort --connect-timeout %DOWNLOAD_CONNECT_WAIT% --speed-limit %DOWNLOAD_LOW_SPEED% --speed-time %DOWNLOAD_LOW_SPEED_TIME% -o node-download.zip https://nodejs.org/dist/v%PIN_VERSION%/%PIN_FILE% 2>node-download-error.txt
+endlocal & exit /b %ERRORLEVEL%
+
+rem Removes an earlier run's download, its error file and unpack folder from the setup folder (the working folder).
 :node_leftovers
 if exist node-download.zip del /f /q node-download.zip >nul 2>&1
+if exist node-download-error.txt del /f /q node-download-error.txt >nul 2>&1
 if exist node-unpack\ rd /s /q node-unpack >nul 2>&1
 exit /b 0
 

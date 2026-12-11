@@ -504,19 +504,21 @@ function Read-NodePin {
   return @{ Version = $f[1]; Hash = $f[3]; File = $f[4] }
 }
 
-# Removes an earlier run's download and unpack folder from the setup folder.
+# Removes an earlier run's download, its error file and unpack folder from the setup folder.
 function Remove-NodeLeftovers {
   Remove-Item -LiteralPath (Join-Path $Tools 'node-download.zip') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $Tools 'node-download-error.txt') -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath (Join-Path $Tools 'node-unpack') -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# The Node.js download's six stops, through the stop dialog: each removes what this run left (the download and the unpack folder)
+# The Node.js download's seven stops, through the stop dialog: each removes what this run left (the download and the unpack folder)
 # and leaves the setup folder first. Nothing curl, tar or Get-FileHash printed goes into the dialog.
-function Stop-NodeDownload([ValidateSet('download', 'mismatch', 'unchecked', 'unpack', 'no-tools', 'wont-run')][string]$Kind) {
+function Stop-NodeDownload([ValidateSet('download', 'certificate', 'mismatch', 'unchecked', 'unpack', 'no-tools', 'wont-run')][string]$Kind) {
   Remove-NodeLeftovers
   if ($script:InTools) { Pop-Location; $script:InTools = $false }
   $text = switch ($Kind) {
     'download' { "Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'certificate' { "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Node.js over it. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'mismatch' { "The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'unchecked' { "Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
     'unpack' { "Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
@@ -567,7 +569,10 @@ function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
     $env:CURL_HOME = $null
     & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --show-error --progress-bar --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime -o node-download.zip "https://nodejs.org/dist/v$($pin.Version)/$($pin.File)"
     $fetched = ($LASTEXITCODE -eq 0)
+    $code = $LASTEXITCODE
     foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name], 'Process') }
+    # One more try, once, only after curl's certificate exit codes, 35 or 60 (the one rule; tests/lint/installer-network.mjs holds it).
+    if ($code -in 35, 60) { $fetched = Invoke-NodeDownloadRetry $pin $code }
   }
   if (-not $fetched -or -not (Test-Path -LiteralPath 'node-download.zip' -PathType Leaf)) { Stop-NodeDownload 'download' }
   Write-Step "Checking the download against the checksum nodejs.org published"
@@ -595,6 +600,34 @@ function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
   $env:Path = (Join-Path $Tools 'node') + ';' + $env:Path
   Write-Host ''
   Write-Host "Node.js $($pin.Version) is ready in the setup folder. Setup uses it for Mordecai only."
+}
+
+# The Node.js download's one more try (#343), as Get-Mordecai.cmd's: after the first call ended with curl's certificate exit code
+# $FirstCode (35 or 60), the same call with --ssl-revoke-best-effort, which accepts a certificate whose list of withdrawn certificates
+# can't be reached, as the browser does, and still refuses a withdrawn one. Silent but for curl's error, which the window shows.
+# Returns $true when the download worked; stops with the certificate stop when the retry ended with 60, or with 35 and curl's line
+# names a certificate, or with 2 (curl older than 7.70 refused the option) after a first try that ended with 60; $false otherwise.
+# Runs in the setup folder, with curl's certificate and settings variables unset for the call alone. --ssl-revoke-best-effort is
+# written nowhere else in this file (tests/lint/installer-network.mjs).
+function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode) {
+  Write-Host "Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused."
+  $kept = @{}
+  foreach ($name in 'CURL_CA_BUNDLE', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_HOME') { $kept[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+  $env:CURL_CA_BUNDLE = $null
+  $env:SSL_CERT_FILE = $null
+  $env:SSL_CERT_DIR = $null
+  $env:CURL_HOME = $null
+  & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error --ssl-revoke-best-effort --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
+  $code = $LASTEXITCODE
+  foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name], 'Process') }
+  # curl's own error lines, as it wrote them (--stderr: PowerShell would wrap each line it reads from the error stream).
+  $said = @(Get-Content -LiteralPath 'node-download-error.txt' -ErrorAction SilentlyContinue)
+  Remove-Item -LiteralPath 'node-download-error.txt' -Force -ErrorAction SilentlyContinue
+  foreach ($line in $said) { Write-Host $line }
+  if ($code -eq 0) { return $true }
+  $named = ($said -join "`n") -match 'CRYPT_E_|SEC_E_UNTRUSTED_ROOT|SEC_E_CERT|CERT_E_|certificate'
+  if ($code -eq 60 -or ($code -eq 35 -and $named) -or ($code -eq 2 -and $FirstCode -eq 60)) { Stop-NodeDownload 'certificate' }
+  return $false
 }
 
 # ---- 1. Welcome ----
@@ -732,9 +765,10 @@ if (-not (Test-Path '.git')) {
   & git init -q -b main
   if ($LASTEXITCODE -ne 0) {
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words.
+    # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
+    # takes no second re-run line (-FreshStart).
     $tooOld = "$(& git --version 2>$null | & node $SetupCheck git-floor)".Trim()
-    if ($LASTEXITCODE -eq 0 -and $tooOld) { Stop-Setup $tooOld }
+    if ($LASTEXITCODE -eq 0 -and $tooOld) { Stop-Setup -FreshStart $tooOld }
     Stop-Setup "Couldn't prepare this folder with Git."
   }
 }

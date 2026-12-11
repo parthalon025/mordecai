@@ -398,8 +398,11 @@ if (readConfig().includes(originalAppId)) fs.rmSync("ms.config.json"); // regist
 if (!fs.existsSync(".git")) {
   step("Preparing this folder");
   if (!git(["init", "-q", "-b", "main"]).ok) {
-    // A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (gitFloorStop).
-    stopSetup(gitFloorStop(git(["--version"], "capture").out) || "Couldn't prepare this folder with Git.");
+    // A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (gitFloorStop). It already
+    // ends "then run setup again", so it takes no second re-run line (freshStart); the plain words keep theirs.
+    const tooOld = gitFloorStop(git(["--version"], "capture").out);
+    if (tooOld) stopSetup(tooOld, { freshStart: true });
+    stopSetup("Couldn't prepare this folder with Git.");
   }
 }
 if (!git(["config", "user.email"], "capture").out.trim()) {
