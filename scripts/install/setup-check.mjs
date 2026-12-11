@@ -59,7 +59,8 @@
 //        a line (none for several and logout-failed); 2  usage (an unknown kind)
 //   node scripts/install/setup-check.mjs account-tail connect [<account>]
 //     0  the connector stop's account sentence is printed (accountTail below), for after the shell's connector sentence; 2  usage
-//        (an unknown step, or none). ms-stop takes --account <account> for the register and sign-in stops' account sentences.
+//        (an unknown step, or none). ms-stop takes --account <account> for the register stop's account sentence (the sign-in stop's names
+//     no account).
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs git-retry [<kinds already tried>]
 //     0  setup uploads once more (uploadRetry below): "<kind> <seconds to wait> <line to show>" is printed, the kind "sign-in"
 //        (the host refused a sign-in and no sign-in window was closed) or "check-timeout" (a check on Microsoft's side timed
@@ -3323,7 +3324,8 @@ function main([command, ...args]) {
     // ms-stop register with-id|no-id [windows|mac [<fallback clause>]], the tool's error text on standard input. An unknown step or path is
     // usage, exit 2. Any other error is exit 1 with nothing printed: the shell keeps its fallback clause and the "Microsoft said:" line.
     // ms-stop sign-in [windows|mac [<fallback clause>]]: the sign-in step has no path word. --account <account> (#359), anywhere among the
-    // words: the account accountState read, which the account sentence names ("" or none: the unnamed form).
+    // words, is for the register stop's account sentence: the account accountState read ("" or none: the unnamed form). The sign-in
+    // stop's account sentence names no account, so the sign-in step ignores it.
     const at = args.indexOf("--account");
     if (at >= 0 && at + 1 >= args.length) {
       console.log("Usage: --account needs the account after it (\"\" for none)");
