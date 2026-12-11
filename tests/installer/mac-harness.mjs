@@ -787,6 +787,20 @@ export function downloadMarkProblems({ sandbox, copies }, xattr = macXattr) {
   return failures;
 }
 
+// The made-up accounts the account set-up steps seed (#358), the Windows scenarios' $OtherAccount and $SeedNoneActive.
+export const FAKE_MS_OTHER_ACCOUNT = "other.person@fabrikam.example";
+export const FAKE_MS_SEVERAL_ACCOUNTS = ["ana@contoso.example", "ben@fabrikam.example"];
+
+/**
+ * The accounts the stand-in setup tool holds before a phase (#358): fake-ms-accounts.json in its state folder (FAKE_MS_STATE, the sandbox's
+ * harness folder), in the shape tests/installer/fake-ms/bin/ms.mjs reads. `active` is one of `accounts`, or null for none active.
+ */
+export function holdFakeMsAccounts(sandbox, accounts, active) {
+  if (active !== null && !accounts.includes(active)) throw new Error(`The active account ${active} is not one of the accounts held.`);
+  fs.mkdirSync(sandbox.harness, { recursive: true });
+  fs.writeFileSync(path.join(sandbox.harness, "fake-ms-accounts.json"), `${JSON.stringify({ accounts, active })}\n`);
+}
+
 /**
  * The set-up steps a phase may name (`before`), done just before its entry runs. The stand-in Git Credential Manager's state
  * (fake-gcm.json) holds a stored sign-in that expired since the last run, which it can renew silently as Credential Manager keeps a
@@ -799,7 +813,8 @@ export function downloadMarkProblems({ sandbox, copies }, xattr = macXattr) {
  * to macOS's "would like to access files in your Desktop folder". quarantined: Apple's download mark (the quarantine attribute, as Safari
  * writes it) goes on the sandbox copy of the Mac uninstaller inside the unzipped release (entry package), and on an Uninstall Mordecai
  * icon already on the Desktop; each is read back first, and a mark the file will not give back is an error, so a badly formed one cannot
- * make a green. `tools.xattr` stands in for macOS's xattr in the runner's self-test.
+ * make a green. `tools.xattr` stands in for macOS's xattr in the runner's self-test. other-account and accounts-none-active (#358) seed
+ * the accounts the stand-in setup tool holds (holdFakeMsAccounts).
  */
 export function prepareBefore(before, sandbox, appDir, tools = {}) {
   const expired = () => fs.writeFileSync(path.join(sandbox.harness, "fake-gcm.json"), '{"token":"expired-1","renewable":true,"next":1}');
@@ -861,6 +876,12 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       // An app folder from before the Update icon's calls (#383): its setup-check.mjs knows retry-env (#379) but not curl-stop, so the
       // Update icon asks it nothing. Were it asked anyway, its answer would show in the window ("OLD MODULE ANSWERED") and set a proxy.
       return fs.writeFileSync(path.join(appDir, OLD_MODULE_FILE), OLD_MODULE_TEXT);
+    case "other-account":
+      // The stand-in setup tool holds one made-up account of another organization, active (#358; the Windows harness's Set-FakeMsAccounts).
+      return holdFakeMsAccounts(sandbox, [FAKE_MS_OTHER_ACCOUNT], FAKE_MS_OTHER_ACCOUNT);
+    case "accounts-none-active":
+      // It holds two made-up accounts and none is active (#358): every call that needs a token fails then.
+      return holdFakeMsAccounts(sandbox, FAKE_MS_SEVERAL_ACCOUNTS, null);
     case "second-remote":
       expired();
       changed();
@@ -1406,6 +1427,21 @@ export function lockKeptProblems({ appDir, msCalls = [], release }) {
  */
 export function msCallProblems(patterns, calls) {
   return (patterns ?? []).flatMap((re) => (calls.some((c) => new RegExp(re).test(c.argv.join(" "))) ? [] : [`ms was never asked for /${re}/`]));
+}
+
+/**
+ * msOrder (#358; the Windows harness's MsOrder): regexes, matched as msCalls, whose first matching calls this run made in this order
+ * (["^auth logout$", "^auth login$"]: the sign-out comes before the new sign-in). Each must have been made. The first problem only.
+ */
+export function msOrderProblems(order, calls) {
+  if (!order?.length) return [];
+  const asked = calls.map((c) => c.argv.join(" "));
+  const at = order.map((re) => asked.findIndex((a) => new RegExp(re).test(a)));
+  for (let i = 0; i < order.length; i++) {
+    if (at[i] < 0) return [`ms was never asked for /${order[i]}/ (it was asked: ${asked.join(" | ")})`];
+    if (i > 0 && at[i] < at[i - 1]) return [`ms was asked /${order[i]}/ before /${order[i - 1]}/ (it was asked: ${asked.join(" | ")})`];
+  }
+  return [];
 }
 
 /**
