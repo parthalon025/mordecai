@@ -1090,9 +1090,9 @@ export function blockedToolStop(text, folderShown) {
 const GCM_NAMES = ["git-credential-manager", "git-credential-manager-core"];
 // A helper entry that names the program by file name (after the start or a slash; with or without .exe; then a quote, a space or the
 // end), or is exactly manager or manager-core.
-const GCM_HELPER = /(?:^|[\\/])git-credential-manager(?:-core)?(?:\.exe)?(?:["']|\s|$)/i;
+const GCM_HELPER_ENTRY = /(?:^|[\\/])git-credential-manager(?:-core)?(?:\.exe)?(?:["']|\s|$)/i;
 const GCM_BARE_HELPER = /^(?:manager|manager-core)$/i;
-const GCM_WORDS = ["ready", "missing", "wont-start"];
+const GCM_STATE_WORDS = ["ready", "missing", "wont-start"];
 
 /** One start of a program with --version, its output ignored: { success } or { success: false, error }. */
 function startVersion(file) {
@@ -1160,7 +1160,7 @@ export function gcmState({ platform = process.platform, start = startVersion, gi
     return [first, found].every((r) => notFound(r.error)) ? "missing" : "wont-start";
   }
   const helpers = git(["config", "--get-all", "credential.helper"]);
-  const setUp = helpers.success && helpers.stdout.split(/\r?\n/).some((line) => GCM_HELPER.test(line.trim()) || GCM_BARE_HELPER.test(line.trim()));
+  const setUp = helpers.success && helpers.stdout.split(/\r?\n/).some((line) => GCM_HELPER_ENTRY.test(line.trim()) || GCM_BARE_HELPER.test(line.trim()));
   if (setUp) return "ready";
   return `not-set-up ${gcmHelper(found.file || programOnPath(found.name, platform, env, isExecutable))}`;
 }
@@ -1195,7 +1195,7 @@ export function gcmStateAnswer(options) {
 export function gcmReading(status, text) {
   if (status !== 0) return null;
   const answer = String(text ?? "").replace(/\r?\n$/, "");
-  if (GCM_WORDS.includes(answer)) return { kind: answer, helper: "" };
+  if (GCM_STATE_WORDS.includes(answer)) return { kind: answer, helper: "" };
   const unset = /^not-set-up (!'.+)$/.exec(answer);
   return unset ? { kind: "not-set-up", helper: unset[1] } : null;
 }
@@ -2218,7 +2218,7 @@ function main([command, ...args]) {
   if (command === "gcm-macos") {
     const stop = gcmMacosStop(args[0]);
     if (stop) console.log(stop);
-    process.exit(stop ? 0 : 1);
+    return stop ? 0 : 1;
   }
   if (command === "gcm-ask") {
     const ask = gcmAsk(args[0], args[1]);
