@@ -133,7 +133,7 @@
       "positional": false
     },
     "app clone": {
-      "help": "(Written by hand for ticket #349, not by the maker: replace it with the CI contract job artifact.)\n\nUsage: ms app clone [options] <directory>\n\nClone an app repository into a new directory.\n\nOptions:\n  --non-interactive                 Run in non-interactive mode\n  --json                            Format output as JSON\n  --no-color                        Disable colored output\n  --cloud <cloud>                   [optional] Cloud environment to target\n  --app <app>                       The app to clone\n  --environment-id <environmentId>  [optional] The environment the app is in\n  -h, --help                        display help for command\n",
+      "help": "ms v1.1.0\n\n\nUsage: ms app clone [directory] [options]\n\nClone an existing app with a platform-managed repository into an empty target\ndirectory, which defaults to the app display name, and configure Git Credential\nManager. To use the current directory, specify a single period. Apps bound to\nexternal repositories or without source control are not supported.\n\nOptions:\n  --non-interactive                      Run in non-interactive mode (no prompts, all parameters must be provided via flags or environment variables)\n  --json                                 Format output as JSON\n  --no-color                             Disable colored output\n  --cloud <cloud>                        [optional] Cloud environment to target. Valid values include: public, usgov, usgovhigh, usgovdod, china. Defaults to public.\n  --app <app>                            App ID (GUID) of the app to clone.\n  -e, --environment-id <environment-id>  [optional] Environment ID containing the app (optional).\n  -h, --help                             display help for command\n\nExamples:\n  $ ms app clone --app <app-id>\n  $ ms app clone ./my-app --app <app-id>\n  $ ms app clone --app <app-id> .\n",
       "options": [
         {
           "flags": "--non-interactive",
@@ -166,9 +166,9 @@
           "value": true
         },
         {
-          "flags": "--environment-id <environmentId>",
+          "flags": "-e, --environment-id <environment-id>",
           "long": "environment-id",
-          "alias": "",
+          "alias": "e",
           "value": true
         },
         {
@@ -361,7 +361,7 @@
       "positional": false
     },
     "app list": {
-      "help": "(Written by hand for ticket #349, not by the maker: replace it with the CI contract job artifact.)\n\nUsage: ms app list [options]\n\nList apps.\n\nOptions:\n  --non-interactive                 Run in non-interactive mode\n  --json                            Format output as JSON\n  --no-color                        Disable colored output\n  --cloud <cloud>                   [optional] Cloud environment to target\n  --environment-id <environmentId>  [optional] The environment to list\n  --permission <permission>         [optional] Only apps with this permission\n  -h, --help                        display help for command\n",
+      "help": "ms v1.1.0\n\n\nUsage: ms app list [options]\n\nList all apps you have access to with play URLs. Interactive text output shows\nedit access; non-interactive and JSON output include clone URL details when\navailable for edit access. By default returns both edit and play access apps\nacross the tenant; pass --environment-id to filter to a single environment.\n\nOptions:\n  --non-interactive                      Run in non-interactive mode (no prompts, all parameters must be provided via flags or environment variables)\n  --json                                 Format output as JSON\n  --no-color                             Disable colored output\n  --cloud <cloud>                        [optional] Cloud environment to target. Valid values include: public, usgov, usgovhigh, usgovdod, china. Defaults to public.\n  -e, --environment-id <environment-id>  Optional environment ID to scope the listing to. When omitted, searches apps the user can access across the tenant.\n  -p, --permission <permission>          Optional permission filter. Use `edit` for apps the user can contribute to, or `play` for apps the user can play/view. Omit to return both. Case-insensitive.\n  -h, --help                             display help for command\n\nExamples:\n  $ ms app list\n  $ ms app list --json\n  $ ms app list --environment-id <id>\n  $ ms app list --permission play\n",
       "options": [
         {
           "flags": "--non-interactive",
@@ -388,15 +388,15 @@
           "value": true
         },
         {
-          "flags": "--environment-id <environmentId>",
+          "flags": "-e, --environment-id <environment-id>",
           "long": "environment-id",
-          "alias": "",
+          "alias": "e",
           "value": true
         },
         {
-          "flags": "--permission <permission>",
+          "flags": "-p, --permission <permission>",
           "long": "permission",
-          "alias": "",
+          "alias": "p",
           "value": true
         },
         {

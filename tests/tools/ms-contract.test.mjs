@@ -49,6 +49,8 @@ assert.deepEqual(parseOptions(HELP), [
 assert.deepEqual(parseOptions("Usage: ms deploy\n\nNo options here.\n"), []);
 assert.equal(takesPositional(HELP, "app share"), true);
 assert.equal(takesPositional("Usage: ms app deploy [options]\n", "app deploy"), false);
+assert.equal(takesPositional("Usage: ms app clone [directory] [options]\n", "app clone"), true, "an optional positional argument ([directory]) is one too (#349)");
+assert.equal(takesPositional("Usage: ms app add <type> [flags]\n", "app add"), false, "[flags] are the options, not a positional argument");
 assert.equal(takesPositional("Usage: ms [options] [command]\n", ""), false, "the tool itself takes a command, not a positional argument");
 assert.equal(takesPositional("Usage: ms app add [options] <type>\n", "app add"), false, "a group takes a type, not a positional argument");
 assert.deepEqual(parseTypes("Usage: ms app add <type>\n\nTypes:\n  data-source   Add a connector\n  link create   Make a link\n\nOptions:\n  -h, --help\n"), ["data-source", "link create"]);

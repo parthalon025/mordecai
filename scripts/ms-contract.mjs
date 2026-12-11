@@ -68,12 +68,14 @@ function section(help, heading) {
   const end = lines.findIndex((l, i) => i > start && !l.trim());
   return lines.slice(start + 1, end < 0 ? undefined : end);
 }
-// Whether the usage line takes positional arguments after the command path (`ms app share <principal...>`). The tool itself
+// Whether the usage line takes positional arguments after the command path (`ms app share <principal...>`, `ms app clone [directory]`). The tool itself
 // takes a command there ([command]), a group a type (<type>), and neither counts.
 export function takesPositional(help, commandPath) {
   const usage = /^Usage: ms(.*)$/m.exec(help)?.[1] ?? "";
   const rest = usage.replace(` ${commandPath}`, "");
-  return !/\[command\]/.test(rest) && !/<type>/.test(rest) && /<[^>]+>/.test(rest);
+  if (/\[command\]/.test(rest) || /<type>/.test(rest)) return false;
+  // A required argument (<principal...>), or an optional one ([directory], #349); [options] and [flags] are the options.
+  return /<[^>]+>/.test(rest) || /\[(?!options\]|option\]|flags\])[^\]<]+\]/.test(rest);
 }
 
 /**
