@@ -170,23 +170,33 @@ const MISREAD_WORDS = ["syntax error", "unexpected EOF", "command not found"];
 // The Update icon's closing line: the icon read its own text to the end.
 const ICON_CLOSES = "Press Return to close this window\\.";
 const NO_COPILOT_STUDIO_WORDS = ["Copilot Studio", "Gestalt"];
+// What a Mac whose Git already uses Git Credential Manager (the default gcm set-up) never shows on fresh and update (spec #369, #374):
+// no line or question about Git Credential Manager and no downloads list read. The upload's "small window named Git Credential
+// Manager" words are not here: they belong to the upload, not to this check.
+export const NO_GCM_WORDS = [
+  "Git Credential Manager is on this Mac",
+  "Using Git Credential Manager",
+  "Microsoft's setup tool needs Git Credential Manager",
+  "==== Downloading Git Credential Manager",
+  "Setup is using the downloads list named by MORDECAI_DOWNLOADS",
+];
 
 export const SCENARIOS = {
   fresh: {
     description: "First install with the Terminal line (get-mordecai.sh to bash -c), the release zip of this working tree, the real npm install and build on this Mac.",
     expect: "green",
     realBuild: true,
-    phases: [{ entry: "get-mordecai", notSaw: NO_COPILOT_STUDIO_WORDS, check: "fresh" }],
+    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS], check: "fresh" }],
   },
   update: {
     description: "fresh with the fake build, then the Update Mordecai icon (Update Mordecai.command, which fetches the getter through the curl stand-in): an update that keeps the registered app.",
     expect: "green",
     phases: [
-      { entry: "get-mordecai", check: "fresh" },
+      { entry: "get-mordecai", notSaw: NO_GCM_WORDS, check: "fresh" },
       {
         entry: "update-icon",
         saw: UPDATE_WORDS,
-        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION],
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...NO_GCM_WORDS],
         keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"],
         noMsCalls: ["app init", "app add data-source"],
         msCallCounts: { "^app deploy$": 1 },
@@ -203,7 +213,7 @@ export const SCENARIOS = {
         entry: "update-icon",
         before: "older-update-icon",
         saw: UPDATE_WORDS,
-        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...MISREAD_WORDS],
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...MISREAD_WORDS, ...NO_GCM_WORDS],
         sawInWindow: [ICON_CLOSES],
         msCallCounts: { "^app deploy$": 1 },
         check: "update",
@@ -475,7 +485,7 @@ const NOTHING_AFTER_REGISTER = ["app add data-source", "app deploy", "app play",
 const gcmStop = (description, stop, phase, said = []) => ({
   description,
   expect: "green",
-  phases: [{ entry: "package", expectStop: stop, lastSaw: said, lastNotSaw: ["Copilot Managed Runtime"], noMsCalls: NOTHING_AFTER_REGISTER, ...phase }],
+  phases: [{ entry: "package", expectStop: stop, lastSaw: said, lastNotSaw: ["Copilot Managed Runtime"], noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true, gcmStep: true, noPrivateText: true, ...phase }],
 });
 
 // The check before the sign-in (#374): a Mac where it won't start stops before any setup-tool call, with no question and nothing
@@ -520,7 +530,6 @@ const GCM_USING = `Using Git Credential Manager ${GCM_VERSION} ${words("from the
 // The names setup keeps in its folder for its own copy: the mark (written before the download), the program's folder, the unpack folder, the file.
 const GCM_SETUP_NAMES = ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"];
 const GCM_FINISHED = { setupHas: ["gcm/git-credential-manager", "gcm-version"], setupLacks: ["gcm-unpack", "gcm-download.tar.gz"], setupGcm: "listed" };
-// What the code before #375 showed: the missing stop, before any question.
 // A phase on a Mac with no Git Credential Manager: the sandbox's Git settings file stays absent, and nothing shows the home folder or a helper value.
 const gcmNonePhase = (more) => ({ entry: "package", gcm: "none", globalUnchanged: true, gcmStep: true, ...more });
 const GCM_DOWNLOADED = gcmNonePhase({
@@ -620,6 +629,7 @@ export const GCM_SCENARIOS = {
         msCallCounts: { "^app init": 1 },
         gcmLauncher: "gcm launcher",
         globalUnchanged: true,
+        gcmStep: true,
       },
     ],
   },
