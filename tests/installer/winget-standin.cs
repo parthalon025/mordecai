@@ -6,9 +6,14 @@
 // Its answer per package id (scenarios.ps1, Winget): HARNESS_WINGET_ANSWERS names a file of lines "<id> 0x<8 hex digits> <line>",
 // and a request for that id prints the line, as real winget prints its error, and exits with that code (winget's codes are
 // negative 32-bit numbers). An id with no line, or no file, gets today's answer: exit 0, install nothing.
+// A line "<id> user-git" is the user-Git answer: Git for Windows installed for a standard user. It writes a stub git.exe into
+// the per-user Git folder HARNESS_WINGET_USER_GIT names (the sandbox's Programs\Git\cmd under its local app-data folder) and
+// exits 0. It refuses without that folder, and never writes over a git.exe already there.
+// The stub is this program under the name git.exe: so named, it answers --version as a Windows Git and runs nothing else.
 using System;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 
 static class WingetStandIn
@@ -33,8 +38,42 @@ static class WingetStandIn
         return "";
     }
 
+    // The stub Git the user-Git answer writes: this program, named git.exe.
+    static int StubGit(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--version")
+        {
+            Console.WriteLine("git version 2.47.1.windows.1");
+            return 0;
+        }
+        Console.Error.WriteLine("The stub Git (tests/installer) answers only --version: it ran nothing.");
+        return 1;
+    }
+
+    // The user-Git answer: a stub git.exe in the per-user Git folder the harness names, exit 0.
+    static int InstallUserGit()
+    {
+        string dir = Environment.GetEnvironmentVariable("HARNESS_WINGET_USER_GIT");
+        if (string.IsNullOrEmpty(dir))
+        {
+            Console.Error.WriteLine("The stand-in winget (tests/installer) needs HARNESS_WINGET_USER_GIT for its user-Git answer: it refuses to guess a folder.");
+            return 2;
+        }
+        string exe = Path.Combine(dir, "git.exe");
+        if (File.Exists(exe))
+        {
+            Console.Error.WriteLine("The stand-in winget (tests/installer) won't write over the git.exe already in " + dir + ".");
+            return 2;
+        }
+        Directory.CreateDirectory(dir);
+        File.Copy(Assembly.GetEntryAssembly().Location, exe);
+        Console.WriteLine("Successfully installed");
+        return 0;
+    }
+
     static int Main(string[] args)
     {
+        if (string.Equals(Path.GetFileName(Assembly.GetEntryAssembly().Location), "git.exe", StringComparison.OrdinalIgnoreCase)) return StubGit(args);
         string log = Environment.GetEnvironmentVariable("HARNESS_WINGET_LOG");
         if (string.IsNullOrEmpty(log))
         {
@@ -52,6 +91,7 @@ static class WingetStandIn
             {
                 string[] parts = line.Split(new[] { ' ' }, 3);
                 if (parts.Length < 2 || parts[0] != id) continue;
+                if (parts[1] == "user-git") return InstallUserGit();
                 if (!parts[1].StartsWith("0x") || parts[1].Length != 10)
                 {
                     Console.Error.WriteLine("The stand-in winget (tests/installer) can't read its answer for " + id + ": " + line);

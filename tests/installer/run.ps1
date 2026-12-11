@@ -203,6 +203,8 @@ try {
       # The Program Files folder install-windows.cmd looks in for Git and Node.js after an install is the run's own.
       foreach ($k in 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)') { $extra[$k] = $bare.ProgramFiles }
       $extra['HARNESS_WINGET_LOG'] = $bare.Winget.Log
+      # Where a user-Git answer writes its stub git.exe: the sandbox's per-user Git folder, never the real one.
+      $extra['HARNESS_WINGET_USER_GIT'] = Get-UserGitDir $sandbox
       # Winget: the stand-in's answer per package id (an id without one exits 0 and installs nothing).
       if ($ph.Winget) { $extra['HARNESS_WINGET_ANSWERS'] = Write-WingetAnswers (Join-Path $sandbox.Harness "winget-answers-$($i + 1)") $ph.Winget }
       # On the PowerShell route a code that went in rebuilds PATH from this computer's saved PATH: refused before the run.
@@ -315,6 +317,12 @@ try {
       Log "`n### winget calls (the stand-in; nothing was installed)"
       $wingetCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
       $seen = @($seen) + @(Test-BareComputer -WingetCalls $wingetCalls -WingetIds @($ph.Bare) -ProgramFilesBefore $bare.Before -ProgramFilesAfter (Get-FolderListing $bare.ProgramFiles))
+      # A user-Git answer that was asked for left its stub in the sandbox's per-user Git folder.
+      $userGitIds = @(if ($ph.Winget) { $ph.Winget.Keys | Where-Object { $ph.Winget[$_].UserGit } })
+      $askedUserGit = @($userGitIds | Where-Object { $id = $_; @($wingetCalls | Where-Object { $_.argv -contains $id }).Count })
+      if ($askedUserGit.Count -and -not (Test-Path -LiteralPath (Join-Path (Get-UserGitDir $sandbox) 'git.exe'))) {
+        $seen = @($seen) + @("the stand-in winget's user-Git answer left no git.exe in the sandbox's per-user Git folder $(Get-UserGitDir $sandbox)")
+      }
     }
     # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
     $notOnWindow = Test-MsConsole $calls

@@ -37,6 +37,12 @@ $found = @(Compare-RealFootprint $withGit $upgraded)
 Expect "a git.exe in the real Program Files folder with a new stamp is reported (got: $found)" ($found.Count -eq 1 -and $found[0] -match 'real Program Files')
 $installed = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = 'Git\cmd\git.exe|100|1;nodejs\node.exe|5|9' }
 Expect 'a node.exe that appeared in the real Program Files folder is reported' (@(Compare-RealFootprint $withGit $installed).Count -eq 1)
+# The real per-user Git folder, where the stand-in winget's user-Git answer would land if a run's local app-data folder were the real one.
+$userGitBefore = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = $git; UserGit = '' }
+$userGitAfter = [pscustomobject]@{ Files = @{}; Task = $false; Setup = ''; AppDir = $false; ProgramFiles = $git; UserGit = 'git.exe|4096|7' }
+$found = @(Compare-RealFootprint $userGitBefore $userGitAfter)
+Expect "a git.exe that appeared in the real per-user Git folder is reported (got: $found)" ($found.Count -eq 1 -and $found[0] -match 'per-user Git folder')
+Expect 'the real per-user Git folder as it was: no problem' (@(Compare-RealFootprint $userGitAfter $userGitAfter).Count -eq 0)
 $live = Get-RealFootprint
 Expect 'the real footprint reads the real Program Files folder (two entries)' (@("$($live.ProgramFiles)" -split ';').Count -eq 2)
 
@@ -363,6 +369,41 @@ function Install-Program([string]$name, [string]$wingetId, [string]$page) {
   Expect "the stand-in winget answers Git.Git with 0x8A15003A (got: $('0x{0:X8}' -f $blocked.ExitCode))" (('{0:X8}' -f $blocked.ExitCode) -eq '8A15003A')
   Expect 'the stand-in winget prints the answer''s line' ((Get-Content -Raw (Join-Path $scratch 'winget-blocked.txt')).Trim() -eq 'Operation is blocked by Group Policy')
   Expect "the stand-in winget answers an id with no answer as today (got: $($other.ExitCode))" ($other.ExitCode -eq 0)
+  # Its user-Git answer: a stub git.exe in the per-user Git folder HARNESS_WINGET_USER_GIT names (the sandbox's), exit 0, as
+  # Git for Windows installs for a standard user. Nothing in Program Files; never over a git.exe already there; never without the folder.
+  $userGitDir = Join-Path $scratch 'local\Programs\Git\cmd'
+  $userGitAnswers = Write-WingetAnswers (Join-Path $scratch 'answers-user-git') @{ 'Git.Git' = @{ UserGit = $true } }
+  $runUserGit = {
+    param([string]$Dir, [string]$Out)
+    $env:HARNESS_WINGET_LOG = $built.Log
+    $env:HARNESS_WINGET_ANSWERS = $userGitAnswers
+    if ($Dir) { $env:HARNESS_WINGET_USER_GIT = $Dir }
+    $env:ProgramFiles = $programFiles
+    try { Start-Process -FilePath $built.Exe -ArgumentList 'install --id Git.Git -e --silent' -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $scratch $Out) -RedirectStandardError (Join-Path $scratch "$Out.err") }
+    finally { Remove-Item Env:HARNESS_WINGET_LOG, Env:HARNESS_WINGET_ANSWERS, Env:HARNESS_WINGET_USER_GIT -ErrorAction SilentlyContinue; $env:ProgramFiles = $realProgramFiles }
+  }
+  $noDir = & $runUserGit '' 'winget-user-git-nodir.txt'
+  Expect "the stand-in winget's user-Git answer refuses to run without HARNESS_WINGET_USER_GIT (got: $($noDir.ExitCode))" ($noDir.ExitCode -eq 2)
+  $userGit = & $runUserGit $userGitDir 'winget-user-git.txt'
+  $stub = Join-Path $userGitDir 'git.exe'
+  Expect "the stand-in winget's user-Git answer exits 0 (got: $($userGit.ExitCode))" ($userGit.ExitCode -eq 0)
+  Expect 'the stand-in winget''s user-Git answer writes git.exe into the per-user Git folder it is given' (Test-Path -LiteralPath $stub)
+  Expect 'the stand-in winget''s user-Git answer leaves the sandbox Program Files folder as it was' (((Get-FolderListing $programFiles) -join "`n") -eq ($listing -join "`n"))
+  if (Test-Path -LiteralPath $stub) {
+    $version = "$(& $stub --version)".Trim()
+    Expect "the stub Git answers --version as a Windows Git (got: $version)" ($version -match '^git version 2\.\d+\.\d+\.windows\.\d+$')
+    & $stub status 2>$null | Out-Null
+    Expect "the stub Git runs nothing else (exit 1, got: $LASTEXITCODE)" ($LASTEXITCODE -eq 1)
+    $stamp = (Get-Item -LiteralPath $stub).LastWriteTimeUtc
+    $again = & $runUserGit $userGitDir 'winget-user-git-again.txt'
+    Expect "the stand-in winget's user-Git answer refuses to write over a git.exe already there (got: $($again.ExitCode))" ($again.ExitCode -eq 2 -and (Get-Item -LiteralPath $stub).LastWriteTimeUtc -eq $stamp)
+  }
+  # The per-user Git folder of a sandbox, where the user-Git answer and a Git already there (Add-UserGitStub) both go.
+  $stubSandbox = [pscustomobject]@{ Dir = Join-Path $scratch 'stub-sandbox'; Local = Join-Path $scratch 'stub-sandbox\home\AppData\Local'; Harness = Join-Path $scratch 'stub-sandbox\harness' }
+  Expect "a sandbox's per-user Git folder is Programs\Git\cmd under its local app-data folder (got: $(Get-UserGitDir $stubSandbox))" ((Get-UserGitDir $stubSandbox) -eq (Join-Path $stubSandbox.Local 'Programs\Git\cmd'))
+  New-StandInWinget (Join-Path $stubSandbox.Harness 'shim-winget') | Out-Null
+  Add-UserGitStub $stubSandbox
+  Expect 'Add-UserGitStub puts the stub Git in the sandbox''s per-user Git folder' (Test-Path -LiteralPath (Join-Path (Get-UserGitDir $stubSandbox) 'git.exe'))
 
   # The checks after a bare run: one install request for the ids the scenario names, and Program Files as it was.
   $install = { param($id) [pscustomobject]@{ argv = @('install', '--id', $id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements') } }
