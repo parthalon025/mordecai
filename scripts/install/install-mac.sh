@@ -172,9 +172,18 @@ first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
 # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
 # service principal", and then refuses every call but --version with a service-principal error. The unset is in the tool's
 # own subshell, so the rest of setup (Git, npm, Node.js) keeps CI.
+# The sign-in (auth login) runs under the sign-in's time limit (spec #354, #357): in the same subshell, the setup Module's runner
+# (setup-check.mjs tee-errors) starts the tool itself, with no shell and this environment unchanged, keeps its error stream in
+# ms-error.txt and shows it on the window as it comes (without colour). When the browser never comes back, the runner ends the tool and
+# every program it started, writes its marker to ms-error.txt only and exits 124: sign_in_stop then gives the time-limit stop, and no retry
+# follows. The call stays in setup's process group, so Ctrl+C and closing the window end it as before.
 # GitHub Actions runs this function by itself under bash 3.2 (.github/workflows/ci.yml): keep its name and keep it to one function.
 ms_call() {
   local status
+  if [ "${1:-} ${2:-}" = "auth login" ]; then
+    ( unset CI; FORCE_COLOR=1 exec node "$SETUP_CHECK" tee-errors "$MS_ERRORS" "$MS" "$@" )
+    return $?
+  fi
   { ( unset CI; FORCE_COLOR=1 exec "$MS" "$@" ) 2>&1 1>&3 3>&- | tee "$MS_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   return "$status"
 }
@@ -724,7 +733,7 @@ if [ "$SIGNED_OUT" = no ]; then
   [ $? -ne 1 ] || SIGNED_OUT=yes
 fi
 if [ "$SIGNED_OUT" = yes ]; then
-  info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
+  info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says \"You can close this window now\". Then come back here."
   ms_with_retry auth login || sign_in_stop
   AUTH_TEXT="$(ms_read auth status --json)"
 fi

@@ -208,8 +208,8 @@
 //     0  the path is fine: the words file is empty
 //     3  setup stops: the words file holds the stop (folderStop below). A route stops only on exit 3 with a words file that isn't empty;
 //        any other result (a crash, 1, 2, a missing file or argument) goes on in silence, so a broken check never blocks an install.
-//   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
-//     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
+//   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows; the Mac's sign-in, #357)
+//     Runs the program through cmd.exe (elsewhere: the program itself, with no shell) with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
 //     program's. When the two words right after the program are exactly auth and login, the call runs under the sign-in's time
 //     limit (runWithLimit, #355): when the limit (SIGN_IN_LIMIT_SECONDS; MORDECAI_SIGN_IN_SECONDS may shorten it) is up, the call
@@ -1933,15 +1933,26 @@ function programsUnder(pid, pgrep = (id) => spawnSync(PGREP, ["-P", String(id)],
   return found;
 }
 
+/** Whether a process id still runs (signal 0 asks without signalling; EPERM: it runs, as someone else). */
+function stillRuns(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
 /**
- * Ends a call and every program it started: on Windows %SystemRoot%\System32\taskkill.exe /T /F /PID <pid> (it collects the tree, then ends
- * it); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and the call get a polite signal and,
- * after KILL_GRACE_SECONDS, a forced one, through Node.js's own process.kill, never a kill command.
+ * Ends a call and every program it started, and resolves when that is done: on Windows %SystemRoot%\System32\taskkill.exe /T /F /PID <pid>
+ * (it collects the tree, then ends it); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and
+ * the call get a polite signal and, when any still runs after KILL_GRACE_SECONDS, a forced one, through Node.js's own process.kill, never a
+ * kill command. It resolves once all are gone or the forced signal went, so a program that ignores the polite one never outlives setup (#357).
  */
 function endTree(pid, { platform = process.platform, env = process.env } = {}) {
   if (platform === "win32") {
     spawnSync(taskkillExe(env), ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
-    return;
+    return Promise.resolve();
   }
   const all = [...programsUnder(pid), pid];
   const signal = (name) => {
@@ -1954,7 +1965,18 @@ function endTree(pid, { platform = process.platform, env = process.env } = {}) {
     }
   };
   signal("SIGTERM");
-  setTimeout(() => signal("SIGKILL"), KILL_GRACE_SECONDS * 1000).unref();
+  const forcedAt = Date.now() + KILL_GRACE_SECONDS * 1000;
+  return new Promise((resolve) => {
+    const look = () => {
+      if (!all.some(stillRuns)) return resolve();
+      if (Date.now() >= forcedAt) {
+        signal("SIGKILL");
+        return resolve();
+      }
+      setTimeout(look, 100);
+    };
+    look();
+  });
 }
 
 /**
@@ -1972,6 +1994,7 @@ export function runWithLimit(file, args, { seconds = signInSeconds(), options = 
     let out = "";
     let exited = false;
     let timedOut = false;
+    let ended = Promise.resolve();
     if (capture) {
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => (out += chunk));
@@ -1980,18 +2003,19 @@ export function runWithLimit(file, args, { seconds = signInSeconds(), options = 
     const timer = setTimeout(() => {
       if (exited || child.exitCode !== null || child.signalCode !== null) return;
       timedOut = true;
-      endTree(child.pid, { platform, env });
+      ended = endTree(child.pid, { platform, env });
       if (marker) marker(`${SIGN_IN_MARKER}\n`);
     }, seconds * 1000);
     child.on("error", (error) => {
       clearTimeout(timer);
       reject(error);
     });
-    // A program the call started that escaped the tree may still hold its streams open: after a time-limit end the call's own exit is enough.
+    // A program the call started that escaped the tree may still hold its streams open: after a time-limit end the call's own exit, and the
+    // end of the programs found under it (endTree), is enough.
     child.on("exit", () => {
       exited = true;
       clearTimeout(timer);
-      if (timedOut) resolve({ code: SIGN_IN_TIMED_OUT, timedOut, stdout: out });
+      if (timedOut) ended.then(() => resolve({ code: SIGN_IN_TIMED_OUT, timedOut, stdout: out }));
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -2896,7 +2920,8 @@ function readStdin() {
  * are exactly auth and login, the call runs under the sign-in's time limit (runWithLimit, #355): the marker goes to the errors file
  * only, and the exit code is SIGN_IN_TIMED_OUT. Every other call, Git's upload among them, runs as it always did.
  */
-function teeErrors([file, ...words]) {
+function teeErrors([file, program, ...rest]) {
+  const words = [program, ...rest];
   const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
   const out = fs.openSync(file, "w");
   let pending = "";
@@ -2918,10 +2943,12 @@ function teeErrors([file, ...words]) {
       }
     });
   };
-  // cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word).
-  const shell = process.env.ComSpec || "cmd.exe";
-  const shellArgs = ["/d", "/s", "/c", `"${line}"`];
-  const options = { stdio: ["inherit", "inherit", "pipe"], windowsVerbatimArguments: true };
+  // Windows: cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word). Elsewhere (the
+  // Mac's sign-in, #357) the program starts itself with its words as they are, with no shell, so no word is ever read as shell code.
+  const direct = process.platform !== "win32";
+  const shell = direct ? program : process.env.ComSpec || "cmd.exe";
+  const shellArgs = direct ? rest : ["/d", "/s", "/c", `"${line}"`];
+  const options = direct ? { stdio: ["inherit", "inherit", "pipe"] } : { stdio: ["inherit", "inherit", "pipe"], windowsVerbatimArguments: true };
   if (words[1] === "auth" && words[2] === "login") {
     runWithLimit(shell, shellArgs, { options, started: relay, marker: (text) => fs.writeSync(out, text) }).then(
       ({ code }) => finish(code),
