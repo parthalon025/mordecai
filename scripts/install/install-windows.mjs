@@ -71,8 +71,6 @@ const tools = env.MORDECAI_SETUP_DIR || path.join(env.LOCALAPPDATA || appDir, "M
 // the words, with the Mordecai folder's path in double quotes). Install-Mordecai sets no entry: its words are "double-click
 // Install-Mordecai again", as before. Every stop's last sentence takes it.
 const again = rerunWords("windows", env.MORDECAI_ENTRY, appDir);
-// Whether the entry named a way in of its own: the Module's stop that ends "then run setup again" (the Git floor) takes the phrase then.
-const entryNamed = again !== rerunWords("windows", "", appDir);
 // Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
 // (tests/lint/installer.mjs checks all three installers name the same one, and that it is the version
 // package.json lists, so the tool's own package.json edit during registering changes nothing).
@@ -526,10 +524,9 @@ if (!fs.existsSync(".git")) {
   step("Preparing this folder");
   if (!git(["init", "-q", "-b", "main"]).ok) {
     // A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (gitFloorStop). It already
-    // ends "then run setup again", so it takes no second re-run line (freshStart): where the entry named a way in, that last
-    // sentence takes the entry's phrase; the plain words (Install-Mordecai, or no entry) keep theirs.
-    const tooOld = gitFloorStop(git(["--version"], "capture").out);
-    if (tooOld) stopSetup(entryNamed ? tooOld.replace(/run setup again\.$/, () => `${again}.`) : tooOld, { freshStart: true });
+    // ends with how to run setup again (the entry's phrase, or "run setup again"), so it takes no second re-run line (freshStart).
+    const tooOld = gitFloorStop(git(["--version"], "capture").out, { platform: "windows", entry: env.MORDECAI_ENTRY, folder: appDir });
+    if (tooOld) stopSetup(tooOld, { freshStart: true });
     stopSetup("Couldn't prepare this folder with Git.");
   }
 }

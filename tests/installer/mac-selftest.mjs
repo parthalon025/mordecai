@@ -56,7 +56,7 @@ import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msOrderProblems, holdFakeMsAccounts, FAKE_MS_OTHER_ACCOUNT, FAKE_MS_SEVERAL_ACCOUNTS, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
-  HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
+  HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, msSameEnvProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
   appBuildProblems, lockKeptProblems, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, CURL_NETWORKS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, curlArgsLogged, curlGetsThrough, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
@@ -1784,6 +1784,16 @@ function echoedStop(line) {
   expect("npm installs that went another way are red, naming both", /\[direct,direct,proxy\], not \[direct,proxy,proxy\]/.test(npmProxyProblems({ npmCalls: [recovered[0], via(2, ci, ""), recovered[2]], msCalls: [], phase: { npmProxied: phase.npmProxied }, proxy }).join()));
   expect("a call after the retry off the proxy is red, naming it", /ms app deploy/.test(npmProxyProblems({ npmCalls: recovered, msCalls: [msThrough[0], via(5, ["app", "deploy"], "")], phase: { proxyStays: true }, proxy }).join()));
   expect("no call through the proxy at all is red where it must stay", npmProxyProblems({ npmCalls: [recovered[0]], msCalls: [], phase: { proxyStays: true }, proxy }).length === 1);
+  // msSameEnv (#357): the sign-in got the same proxy record and NODE_OPTIONS as registering; a different NO_PROXY, a missing trust option or a
+  // pattern no call matched is red.
+  const trusted = (call, nodeOptions = "--use-system-ca") => ({ ...call, nodeOptions });
+  const sameEnv = { msSameEnv: { "^auth login$": "^app init" } };
+  const init = trusted(via(6, ["app", "init", "--display-name", "Mordecai"], proxy));
+  expect("a sign-in with registering's proxy and trust settings passes msSameEnv", msSameEnvProblems([trusted(via(3, ["auth", "login"], proxy)), init], sameEnv).length === 0);
+  expect("a sign-in whose NO_PROXY differs from registering's is red", msSameEnvProblems([trusted(via(3, ["auth", "login"], proxy, { noProxy: ".local" })), init], sameEnv).length === 1);
+  expect("a sign-in without registering's trust option is red", msSameEnvProblems([trusted(via(3, ["auth", "login"], proxy), ""), init], sameEnv).length === 1);
+  expect("a sign-in off the proxy is red", msSameEnvProblems([trusted(via(3, ["auth", "login"], "")), init], sameEnv).length === 1);
+  expect("msSameEnv with no sign-in logged is red", /no ms call matched \^auth login\$/.test(msSameEnvProblems([init], sameEnv).join()));
   // noCanary: a file named CANARY anywhere in the sandbox is red.
   const sandboxDir = fs.mkdtempSync(path.join(scratch, "canary-"));
   fs.mkdirSync(path.join(sandboxDir, "home", "Documents"), { recursive: true });

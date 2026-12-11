@@ -175,6 +175,76 @@ export function signInFailures() {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  } else {
+    failures.push(...directRunnerFailures());
+  }
+  return failures;
+}
+
+/**
+ * The runner's direct path on a system that isn't Windows (#357; the gate in CI runs it): tee-errors starts the tool itself, with no shell,
+ * as the Mac's ms_call does for the sign-in. The stand-in is an executable script that starts Node.js on a script that starts a child and
+ * waits. As `<that script> auth login` with the limit at 2 seconds it must end within the limit and the grace, with its child (one that
+ * ignores the polite signal too: the forced one ends it), write the marker to the errors file only, and exit 124. With other words it is not
+ * ended, and a word holding a quote and $(...) reaches it unchanged.
+ */
+function directRunnerFailures() {
+  const failures = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-sign-in-limit-"));
+  const idsIn = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split(" ").filter(Boolean).map(Number) : []);
+  const endLeft = (file) => {
+    for (const pid of idsIn(file)) if (running(pid)) process.kill(pid, "SIGKILL");
+  };
+  try {
+    const pids = path.join(dir, "pids.txt");
+    const words = path.join(dir, "words.json");
+    const script = path.join(dir, "stand-in.mjs");
+    fs.writeFileSync(
+      script,
+      [
+        'import { spawn } from "node:child_process";',
+        'import fs from "node:fs";',
+        "const argv = process.argv.slice(2);",
+        `if (argv[0] === "words") { fs.writeFileSync(${JSON.stringify(words)}, JSON.stringify(argv)); process.exit(0); }`,
+        // The child ignores the polite signal: only the forced one, after the grace, ends it.
+        'const child = spawn(process.execPath, ["-e", "process.on(\\"SIGTERM\\", () => {}); setInterval(() => {}, 1 << 30)"], { stdio: "ignore" });',
+        `fs.writeFileSync(${JSON.stringify(pids)}, \`\${process.pid} \${child.pid}\`);`,
+        'process.stderr.write("stand-in started\\n");',
+        'if (argv.join(" ") !== "auth login") setTimeout(() => { child.kill("SIGKILL"); process.exit(0); }, 3000);',
+        "else setInterval(() => {}, 1 << 30);",
+        "",
+      ].join("\n"),
+    );
+    const tool = path.join(dir, "stand-in");
+    fs.writeFileSync(tool, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+    const errors = path.join(dir, "errors.txt");
+    const env = { ...process.env, MORDECAI_SIGN_IN_SECONDS: "2" };
+    const startedAt = Date.now();
+    const run = spawnSync(process.execPath, [CHECK, "tee-errors", errors, tool, "auth", "login"], { encoding: "utf8", env, timeout: 30_000 });
+    const took = (Date.now() - startedAt) / 1000;
+    const kept = fs.existsSync(errors) ? fs.readFileSync(errors, "utf8") : "";
+    const ids = idsIn(pids);
+    const left = ids.filter((pid) => running(pid));
+    endLeft(pids);
+    if (run.status !== SIGN_IN_TIMED_OUT || took > 2 + KILL_GRACE_SECONDS + 2 || ids.length !== 2 || left.length || !kept.trimEnd().endsWith(SIGN_IN_MARKER) || !kept.includes("stand-in started")) {
+      failures.push(`self-test: tee-errors (direct) on "<stand-in> auth login" with the limit at 2 seconds gave exit ${run.status} after ${took.toFixed(1)} s (expected ${SIGN_IN_TIMED_OUT} within ${2 + KILL_GRACE_SECONDS} s and the grace), left ${left.length} of ${ids.length} programs running, errors file ${JSON.stringify(kept)}, error stream ${JSON.stringify(run.stderr)}`);
+    }
+    if (run.stderr.includes(SIGN_IN_MARKER)) failures.push("self-test: tee-errors (direct) showed the marker in the window: it goes to the errors file only");
+    fs.rmSync(pids, { force: true });
+    const other = spawnSync(process.execPath, [CHECK, "tee-errors", errors, tool, "app", "list"], { encoding: "utf8", env, timeout: 30_000 });
+    const otherKept = fs.existsSync(errors) ? fs.readFileSync(errors, "utf8") : "";
+    endLeft(pids);
+    if (other.status !== 0 || otherKept.includes(SIGN_IN_MARKER)) failures.push(`self-test: tee-errors (direct) on "<stand-in> app list" with the limit at 2 seconds gave exit ${other.status} and errors file ${JSON.stringify(otherKept)}: only auth login has the limit`);
+    const canary = path.join(dir, "CANARY");
+    const odd = ["words", `it's "quoted"`, `$(touch ${canary})`, "`touch " + canary + "`", "a b"];
+    const quoted = spawnSync(process.execPath, [CHECK, "tee-errors", errors, tool, ...odd], { encoding: "utf8", env, timeout: 30_000 });
+    const got = fs.existsSync(words) ? JSON.parse(fs.readFileSync(words, "utf8")) : null;
+    if (quoted.status !== 0 || JSON.stringify(got) !== JSON.stringify(odd) || fs.existsSync(canary)) {
+      failures.push(`self-test: tee-errors (direct) gave the stand-in ${JSON.stringify(got)} (exit ${quoted.status}${fs.existsSync(canary) ? ", and a shell ran the $(...)" : ""}), not the words unchanged ${JSON.stringify(odd)}`);
+    }
+  } finally {
+    endLeft(path.join(dir, "pids.txt"));
+    fs.rmSync(dir, { recursive: true, force: true });
   }
   return failures;
 }

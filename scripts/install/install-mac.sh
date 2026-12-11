@@ -119,15 +119,26 @@ step() { printf '\n==== %s\n' "$1"; }
 # can't run it. The stops and pauses before Node.js is known to work (the Git stops, the Node.js question and its stops) use the copy
 # directly: tests/lint/installer-rerun.mjs runs it against the table for every entry. Nothing else in this file says how to run setup again.
 rerun_words() {
-  node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$APP_DIR" 2>/dev/null || rerun_copy
+  node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$(shown_folder)" 2>/dev/null || rerun_copy
 }
 # rerun-copy-begin
+# shown_folder: the Mordecai folder as a sentence shows it. No sentence of the Node.js or Git step may show the home folder (spec #361, so a
+# screenshot is safe), so a folder under it is written with a literal ~ (Finder's Go to Folder, Shift-Command-G, takes ~/Mordecai). The
+# tilde sits in a variable so bash can't expand it back to the home folder.
+shown_folder() {
+  local tilde='~'
+  case "$APP_DIR" in
+    "${HOME:-/nonexistent}") printf '%s' "$tilde" ;;
+    "${HOME:-/nonexistent}"/*) printf '%s' "$tilde${APP_DIR#"$HOME"}" ;;
+    *) printf '%s' "$APP_DIR" ;;
+  esac
+}
 rerun_copy() {
   local entry
   entry="$(printf '%s' "${MORDECAI_ENTRY:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   case "$entry" in
-    terminal-line) printf 'paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
-    update-icon) printf 'double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
+    terminal-line) printf 'paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("%s")' "$(shown_folder)" ;;
+    update-icon) printf 'double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("%s")' "$(shown_folder)" ;;
     *) printf 'double-click Install-Mordecai again' ;;
   esac
 }
@@ -176,9 +187,18 @@ first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
 # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
 # service principal", and then refuses every call but --version with a service-principal error. The unset is in the tool's
 # own subshell, so the rest of setup (Git, npm, Node.js) keeps CI.
+# The sign-in (auth login) runs under the sign-in's time limit (spec #354, #357): in the same subshell, the setup Module's runner
+# (setup-check.mjs tee-errors) starts the tool itself, with no shell and this environment unchanged, keeps its error stream in
+# ms-error.txt and shows it on the window as it comes (without colour). When the browser never comes back, the runner ends the tool and
+# every program it started, writes its marker to ms-error.txt only and exits 124: sign_in_stop then gives the time-limit stop, and no retry
+# follows. The call stays in setup's process group, so Ctrl+C and closing the window end it as before.
 # GitHub Actions runs this function by itself under bash 3.2 (.github/workflows/ci.yml): keep its name and keep it to one function.
 ms_call() {
   local status
+  if [ "${1:-} ${2:-}" = "auth login" ]; then
+    ( unset CI; FORCE_COLOR=1 exec node "$SETUP_CHECK" tee-errors "$MS_ERRORS" "$MS" "$@" )
+    return $?
+  fi
   { ( unset CI; FORCE_COLOR=1 exec "$MS" "$@" ) 2>&1 1>&3 3>&- | tee "$MS_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   return "$status"
 }
@@ -730,7 +750,7 @@ fi
 # sign_in: the words before the browser opens, then the tool's own sign-in, and what the tool says afterwards. A failed one stops with
 # the sign-in stop.
 sign_in() {
-  info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
+  info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says \"You can close this window now\". Then come back here."
   ms_with_retry auth login || sign_in_stop
   AUTH_TEXT="$(ms_read auth status --json)"
 }
@@ -789,9 +809,9 @@ if [ ! -d .git ]; then
   step "Preparing this folder"
   if ! git init -q -b main; then
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words. That stop already says to run setup again, so it
-    # takes no second re-run line (stop's second argument).
-    TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)" || TOO_OLD=""
+    # Anything else, a failure of that check included, keeps the plain words. That stop already ends with how to run setup again
+    # (the entry's phrase, from the Module), so it takes no second re-run line (stop's second argument).
+    TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor mac "${MORDECAI_ENTRY:-}" "$(shown_folder)" 2>/dev/null)" || TOO_OLD=""
     [ -z "$TOO_OLD" ] || stop "$TOO_OLD" fresh
     stop "Couldn't prepare this folder with Git."
   fi

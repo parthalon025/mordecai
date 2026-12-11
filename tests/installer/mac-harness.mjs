@@ -1688,6 +1688,24 @@ export function npmProxyProblems({ npmCalls = [], msCalls = [], phase = {}, prox
 }
 
 /**
+ * msSameEnv { <regex>: <regex> } (#357): the last ms call matching each key reached the stand-in with the same proxy record (every spelling
+ * of HTTPS_PROXY and HTTP_PROXY, NO_PROXY and no_proxy, NODE_USE_ENV_PROXY) and the same NODE_OPTIONS (the trust option) as the last one
+ * matching its value: { "^auth login$": "^app init" } holds that the sign-in, which the Mac runs through the setup Module's runner, gets
+ * exactly what registering gets. A pattern no call matched is a problem too. Returns the problems.
+ */
+export function msSameEnvProblems(msCalls = [], phase = {}) {
+  const problems = [];
+  const last = (re) => msCalls.filter((c) => new RegExp(re).test(c.argv.join(" "))).at(-1);
+  const settings = (c) => JSON.stringify({ proxy: c.proxy ?? null, nodeOptions: c.nodeOptions ?? "" });
+  for (const [re, as] of Object.entries(phase.msSameEnv ?? {})) {
+    const [a, b] = [last(re), last(as)];
+    if (!a || !b) problems.push(`msSameEnv: no ms call matched ${!a ? re : as}`);
+    else if (settings(a) !== settings(b)) problems.push(`the ms call matching ${re} had ${settings(a)}, not what the one matching ${as} had: ${settings(b)}`);
+  }
+  return problems;
+}
+
+/**
  * How each git push of a run went, in order, from Git's event trace (fake-git.mjs tracedPushes, pushRoute): "direct" (no HTTPS_PROXY),
  * "held" (HELD_PROXY), "stand-in" (the stand-in Git host's proxy, `standIn`) or "stand-in+loopback" (that, with loopback in NO_PROXY).
  * `skip`: the pushes of earlier phases.

@@ -603,7 +603,7 @@ jobs:
           }
           run_one fault-signin 0
           run_one fault-signin-plain 0
-          run_one fault-signin-hang 1
+          run_one fault-signin-hang 0
           run_one fault-register 0
           run_one fault-register-no-environment 0
           run_one fault-register-timeout 0
@@ -663,6 +663,7 @@ jobs:
             fi
           }
           run_one proxy-npm 0
+          run_one proxy-signin-env 0
           run_one proxy-npm-fails 0
           run_one proxy-npm-script 0
           run_one proxy-npm-none 0
@@ -906,6 +907,7 @@ jobs:
           run_one entry-words-update-icon 0
           run_one entry-words-terminal-git 0
           run_one entry-words-terminal-node 0
+          run_one entry-words-terminal-git-old 0
           run_one entry-words-package 0
           run_one entry-words-held-back 0
           exit $status
