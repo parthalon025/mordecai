@@ -423,6 +423,11 @@ expect("the stand-in host's address in the stop is red", privateTextProblems("Gi
 expect("an id shaped like a GUID in the stop is red", privateTextProblems("Git said: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b", privateHome).length === 1);
 expect("the sandbox's home folder in the stop is red", privateTextProblems(`Git said: fatal: ${privateHome.home}/Documents/x`, privateHome).length === 1);
 expect("a clean stop passes", privateTextProblems("Couldn't upload your copy to Microsoft. Git said: fatal: Authentication failed for '<address>'", privateHome).length === 0);
+// A run that finishes ends on the closing message, whose link to the published app carries the app's id by design (copied for the Manager to share).
+const closing = (more = "") => `Mordecai is published. Its link is copied, so you can paste it into an email or chat: https://apps.fake-ms.invalid/play/bcf66016-6397-4580-b0ee-f756f7f7e861${more} The first time you open it, Mordecai asks where your company file is.`;
+expect("the published app's link in the closing message passes", privateTextProblems(closing(), privateHome).length === 0);
+expect("another id next to the published app's link is red", privateTextProblems(closing(" Operation 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b"), privateHome).length === 1);
+expect("the home folder next to the published app's link is red", privateTextProblems(closing(` ${privateHome.home}/Documents`), privateHome).length === 1);
 const stopText = "Setup stopped.\n\nCouldn't upload your copy to Microsoft. Git said: x\n\nThe Terminal window shows the details. You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped.";
 expect("the last message is the stop dialog, whole", lastMessage({ transcript: "Setup stopped: Couldn't upload your copy to Microsoft.\n" }, { dialogs: [{ text: "Next, setup uploads your copy to Microsoft." }, { text: stopText }] }) === stopText.replace(/\s+/g, " "));
 expect("with no stop dialog it is the Terminal from its last stop", lastMessage({ transcript: "a\nSetup stopped: b\n" }, { dialogs: [] }) === "Setup stopped: b");

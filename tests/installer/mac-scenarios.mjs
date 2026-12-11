@@ -496,10 +496,15 @@ export const GCM_SCENARIOS = {
         gcm: "not-set-up",
         check: "fresh",
         sawInWindow: [GCM_NOT_SET_UP_LINE],
-        notSaw: ["Copilot Managed Runtime"],
+        // No question: the default dialogs would answer the download question, so neither it nor a stop that says the tool needs Git
+        // Credential Manager may show.
+        notSaw: [words("Microsoft's setup tool needs Git Credential Manager")],
+        // Not the registration stop: only the last message, since the welcome dialog names Copilot Managed Runtime on every run.
+        lastNotSaw: ["Copilot Managed Runtime"],
         msCallCounts: { "^app init": 1 },
         gcmLauncher: "gcm launcher",
         globalUnchanged: true,
+        // The closing message: no Git host address, no home folder, and no id but the published app's own link.
         noPrivateText: true,
       },
     ],

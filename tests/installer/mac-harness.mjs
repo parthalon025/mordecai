@@ -688,11 +688,17 @@ export function downloadLeftProblems(curlCalls, fileNames) {
     .map((c) => `curl was asked to download ${c.url.split("/").pop()} (${c.url}): a download left the runner, where MORDECAI_DOWNLOAD_DIR must feed it`);
 }
 
-/** What a stop must never show: the stand-in host's address, an id shaped like a GUID (the repository's, the app's) or the sandbox's home folder. */
+/**
+ * What the last message must never show: the stand-in host's address, an id shaped like a GUID (the repository's, the app's) or the
+ * sandbox's home folder. A run that finishes ends on the closing message, whose link to the published app (".../play/<id>", copied for
+ * the Manager to share) carries the app's id by design: that one id is not private; any other is.
+ */
 export function privateTextProblems(last, sandbox) {
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return ["127\\.0\\.0\\.1", "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", escape(sandbox.home)]
-    .map((p) => new RegExp(p).exec(last ?? "")?.[0])
+  const guid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+  const shown = (last ?? "").replace(new RegExp(`(https://\\S+/play/)${guid}`, "g"), "$1<app id>");
+  return ["127\\.0\\.0\\.1", guid, escape(sandbox.home)]
+    .map((p) => new RegExp(p).exec(shown)?.[0])
     .filter(Boolean)
     .map((m) => `the last message shows private text: ${m}`);
 }
