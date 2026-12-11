@@ -11,6 +11,8 @@
 //   - the stand-in osascript reads the dialogs the installers really make (their functions, run in bash with osascript recorded)
 //   - the verdict and exit codes of a scenario that must come out red
 //   - Git runs cut off from the Mac's own Git settings, and a run where Git asked any credential helper but the stand-in is red
+//   - every Git run's proxy variables in Git's event trace (GIT_TRACE2_EVENT, GIT_TRACE2_ENV_VARS: a real traced push reads back as
+//     held, stand-in or direct, and one traced without the list is red), and the upload's proxies, pushProxied, connects and connectTo (#382)
 //   - an upload stop that shows the stand-in host's address, an id or the home folder is red
 //   - the one Mac listing (CI_GROUPS): every scenario in exactly one group, every Mac CI step exactly its group's run_one lines, every
 //     group tied to its Windows twins
@@ -52,13 +54,13 @@ import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
-  PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
+  HELD_PROXY, PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
-import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
+import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
 import { parseMacProxy, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
@@ -423,6 +425,11 @@ const gitEnv = buildEnvironment({
   pathFirst: [],
   base: { PATH: "/usr/bin", GIT_CONFIG_GLOBAL: "/Users/runner/.gitconfig", GIT_ASKPASS: "/x", GCM_CREDENTIAL_STORE: "keychain" },
 });
+// Git's event trace (#382): every Git run records its proxy variables, by fake-git.mjs's list, to the sandbox's trace file.
+expect(`every run's GIT_TRACE2_ENV_VARS is fake-git.mjs's list, with the proxy variables (got: ${env.GIT_TRACE2_ENV_VARS})`, env.GIT_TRACE2_ENV_VARS === GIT_TRACE2_ENV_VARS && /(^|,)HTTPS_PROXY(,|$)/.test(env.GIT_TRACE2_ENV_VARS) && /(^|,)https_proxy(,|$)/.test(env.GIT_TRACE2_ENV_VARS) && /(^|,)NO_PROXY(,|$)/.test(env.GIT_TRACE2_ENV_VARS));
+expect("a sandbox with no event trace file sets no GIT_TRACE2_EVENT", !("GIT_TRACE2_EVENT" in env));
+const trace2Env = buildEnvironment({ sandbox: { home: "/sb/home", tmp: "/sb/tmp", harness: "/sb/harness", gitTrace2: "/sb/harness/git-trace2.jsonl" }, pathFirst: [], base: { PATH: "/usr/bin", GIT_TRACE2_EVENT: "/Users/runner/t.json", GIT_TRACE2_ENV_VARS: "HOME" } });
+expect("GIT_TRACE2_EVENT is the sandbox's event trace file, and the runner's GIT_TRACE2_* stay out", trace2Env.GIT_TRACE2_EVENT === "/sb/harness/git-trace2.jsonl" && trace2Env.GIT_TRACE2_ENV_VARS === GIT_TRACE2_ENV_VARS);
 expect("the trace file and the stand-in host's address are the sandbox's, and the runner's GIT_* and GCM_* settings stay out", gitEnv.GIT_TRACE === "/sb/harness/git-trace.txt" && gitEnv.FAKE_GIT_HOST === "http://127.0.0.1:5" && !("GIT_CONFIG_GLOBAL" in gitEnv) && !("GIT_ASKPASS" in gitEnv) && !("GCM_CREDENTIAL_STORE" in gitEnv));
 
 // ---- Git asked no credential helper but the stand-in ----
@@ -1370,6 +1377,53 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   }
   expect("an unknown fixture is refused", /Unknown proxySettings 'pac'/.test(proxyPhaseProblem({ proxySettings: "pac" }) ?? ""));
   expect("runProxy without the manual fixture is refused", /needs proxySettings manual/.test(proxyPhaseProblem({ runProxy: "fixture" }) ?? ""));
+  // The upload's proxies (#382): held is port 1 on loopback, stand-in the stand-in Git host's proxy, each in both letter cases and with no
+  // fixture needed; gitProxy held is Git's own http.proxy for this run only; proxyAnswer says how the stand-in host answers a CONNECT.
+  const held = proxyPhase({ dir, phase: { entry: "package", runProxy: "held" }, index: 4, port });
+  expect("runProxy held sets the run's proxy in both letter cases to port 1 on loopback", HELD_PROXY === "http://127.0.0.1:1" && ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => held.extra?.[n] === HELD_PROXY));
+  const standIn = proxyPhase({ dir, phase: { entry: "package", proxySettings: "manual", runProxy: "stand-in" }, index: 5, port });
+  expect("runProxy stand-in sets the run's proxy to the stand-in Git host's, the manual fixture's proxy", standIn.standIn === proxy && ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => standIn.extra?.[n] === proxy));
+  const gitHeld = proxyPhase({ dir, phase: { entry: "package", gitProxy: "held" }, index: 6, port });
+  expect("gitProxy held is Git's own http.proxy for this run, and no proxy variable", gitHeld.extra?.GIT_CONFIG_COUNT === "1" && gitHeld.extra.GIT_CONFIG_KEY_0 === "http.proxy" && gitHeld.extra.GIT_CONFIG_VALUE_0 === HELD_PROXY && !("HTTPS_PROXY" in gitHeld.extra) && envProxyProblems(gitHeld.extra).length === 0);
+  expect("an unknown runProxy is refused", /Unknown runProxy 'corporate'/.test(proxyPhaseProblem({ runProxy: "corporate" }) ?? ""));
+  expect("an unknown gitProxy is refused", /Unknown gitProxy 'fixture'/.test(proxyPhaseProblem({ gitProxy: "fixture" }) ?? ""));
+  expect("an unknown proxyAnswer is refused", /Unknown proxyAnswer 'cert'/.test(proxyPhaseProblem({ proxyAnswer: "cert" }) ?? ""));
+  const hostDir = fs.mkdtempSync(path.join(scratch, "host-"));
+  setFakeGitHostRun({ harness: hostDir }, 2, "init-remote-proxy", "sign-in");
+  expect("the stand-in Git host's run file holds the run, its FAKE_MS_FAIL words and the proxy answer, a line each", fs.readFileSync(path.join(hostDir, "fake-git-host.txt"), "utf8") === "2\ninit-remote-proxy\nsign-in\n");
+  // pushProxied, connects, connectTo: what Git's event trace and the stand-in host's log show, against a phase's keys.
+  const upload = { pushProxied: ["held", "stand-in+loopback"], connects: 1, connectTo: "git.fake-ms.invalid:443" };
+  const connect = (where) => ({ run: 1, method: "CONNECT", path: where, status: 407 });
+  expect("pushes and a CONNECT as the phase names them pass", pushProxyProblems({ pushes: ["held", "stand-in+loopback"], hostCalls: [connect("git.fake-ms.invalid:443")], phase: upload }).length === 0);
+  expect("pushes that went another way are red, naming both", /\[direct\], not \[held, stand-in\+loopback\]/.test(pushProxyProblems({ pushes: ["direct"], hostCalls: [connect("git.fake-ms.invalid:443")], phase: upload }).join()));
+  expect("a second CONNECT is red", /answered 2 CONNECT/.test(pushProxyProblems({ pushes: upload.pushProxied, hostCalls: [connect("git.fake-ms.invalid:443"), connect("git.fake-ms.invalid:443")], phase: upload }).join()));
+  expect("a CONNECT to another host is red, naming it", /asked for github\.com:443/.test(pushProxyProblems({ pushes: upload.pushProxied, hostCalls: [connect("github.com:443")], phase: upload }).join()));
+  expect("connects 0 holds no CONNECT", pushProxyProblems({ pushes: ["direct"], hostCalls: [{ run: 1, method: "GET", path: "/x.git/info/refs" }], phase: { pushProxied: ["direct"], connects: 0 } }).length === 0);
+  // A traced Git run records its proxy variables (#382): three pushes to a folder on this machine, run with the harness's
+  // GIT_TRACE2_EVENT and GIT_TRACE2_ENV_VARS, read back as held, stand-in with loopback left out, and direct. The red fixture: the same
+  // push with HTTPS_PROXY set but no GIT_TRACE2_ENV_VARS reads as direct, so a harness that lost the list fails pushProxied.
+  const gitDir = fs.mkdtempSync(path.join(scratch, "trace2-"));
+  const emptyConfig = path.join(gitDir, "gitconfig");
+  fs.writeFileSync(emptyConfig, "");
+  const quiet = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(GIT_|GCM_)/i.test(k) && !PROXY_ENV_NAMES.includes(k.toUpperCase())));
+  const gitRun = (args, more = {}) => spawnSync("git", args, { env: { ...quiet, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: emptyConfig, GIT_TERMINAL_PROMPT: "0", ...more }, encoding: "utf8" });
+  const bare = path.join(gitDir, "remote.git");
+  const work = path.join(gitDir, "work");
+  gitRun(["init", "-q", "--bare", bare]);
+  gitRun(["init", "-q", work]);
+  gitRun(["-C", work, "-c", "user.name=selftest", "-c", "user.email=selftest@example.invalid", "commit", "-q", "--allow-empty", "-m", "one"]);
+  const sandbox = { gitTrace2: path.join(gitDir, "git-trace2.jsonl") };
+  const push = (branch, more) => gitRun(["-C", work, "push", "-q", bare, `HEAD:refs/heads/${branch}`], { GIT_TRACE2_EVENT: sandbox.gitTrace2, GIT_TRACE2_ENV_VARS, ...more });
+  push("a", { HTTPS_PROXY: HELD_PROXY, https_proxy: HELD_PROXY });
+  push("b", { HTTPS_PROXY: proxy, https_proxy: proxy, NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1" });
+  push("c", {});
+  const routes = pushRoutes(sandbox, proxy);
+  expect(`a traced Git run records its proxy variables: want held, stand-in+loopback, direct; got ${routes.join(", ")}`, routes.join(",") === "held,stand-in+loopback,direct");
+  expect("reading the trace skips the pushes of earlier phases", pushRoutes(sandbox, proxy, 2).join(",") === "direct");
+  const unlisted = { gitTrace2: path.join(gitDir, "git-trace2-unlisted.jsonl") };
+  gitRun(["-C", work, "push", "-q", bare, "HEAD:refs/heads/d"], { GIT_TRACE2_EVENT: unlisted.gitTrace2, HTTPS_PROXY: HELD_PROXY, https_proxy: HELD_PROXY });
+  expect(`a Git run traced without GIT_TRACE2_ENV_VARS records no proxy variable (red fixture): want direct, got ${pushRoutes(unlisted, proxy).join(", ")}`, pushRoutes(unlisted, proxy).join(",") === "direct");
+  expect("no trace file reads as no pushes", pushRoutes({ gitTrace2: path.join(gitDir, "none.jsonl") }, proxy).length === 0);
   // A fixture or a phase proxy off 127.0.0.1 is refused.
   for (const [what, text] of [
     ["a made-up proxy host", HARNESS_MAC_PROXY_SETTINGS.manual.replaceAll("127.0.0.1", "proxy.fabrikam.example")],

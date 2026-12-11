@@ -734,11 +734,53 @@ $kept = Select-RunVariables $registryLike
 Expect "the run's variables keep the others (got: $($kept.Keys -join ', '))" ($kept.Contains('ComSpec'))
 foreach ($name in $certificateVariables) { Expect "the run's variables drop $name, in any case" (-not $kept.Contains($name)) }
 $envSandbox = [pscustomobject]@{ Home = 'C:\h\home'; Local = 'C:\h\l'; Roaming = 'C:\h\r'; Temp = 'C:\h\t'; Setup = 'C:\h\s'; OneDrive = 'C:\h\o'; Icons = 'C:\h\i'
-  Harness = 'C:\h\x'; MsLog = 'C:\h\m'; NpmLog = 'C:\h\n'; Window = 'C:\h\w'; GitTrace = 'C:\h\g'; GitHost = ''; Dir = 'C:\h' }
+  Harness = 'C:\h\x'; MsLog = 'C:\h\m'; NpmLog = 'C:\h\n'; Window = 'C:\h\w'; GitTrace = 'C:\h\g'; GitTrace2 = 'C:\h\g2'; GitHost = ''; Dir = 'C:\h' }
 $runEnv = New-ChildEnvironment $envSandbox @{} @() 'C:\h\cache'
 foreach ($name in $certificateVariables) { Expect "a run's environment carries no $name (got: $($runEnv[$name]))" (-not $runEnv.ContainsKey($name)) }
 $withOptions = New-ChildEnvironment $envSandbox @{ NODE_OPTIONS = '--max-old-space-size=4096' } @() 'C:\h\cache'
 Expect "a phase's Env still sets NODE_OPTIONS for its run" ($withOptions['NODE_OPTIONS'] -eq '--max-old-space-size=4096')
+# Git's event trace (#382): every run records each Git run's proxy variables, the list fake-git.mjs reads them by.
+Expect "a run's environment sets GIT_TRACE2_EVENT to the sandbox's trace file (got: $($runEnv['GIT_TRACE2_EVENT']))" ($runEnv['GIT_TRACE2_EVENT'] -eq 'C:\h\g2')
+$fakeGitVars = & node --input-type=module -e "import { GIT_TRACE2_ENV_VARS } from '$(([Uri](Join-Path $PSScriptRoot 'fake-git.mjs')).AbsoluteUri)'; console.log(GIT_TRACE2_ENV_VARS)"
+Expect "a run's GIT_TRACE2_ENV_VARS is fake-git.mjs's list (got: $($runEnv['GIT_TRACE2_ENV_VARS']), fake-git.mjs: $fakeGitVars)" ($runEnv['GIT_TRACE2_ENV_VARS'] -ceq $fakeGitVars -and $fakeGitVars -match 'HTTPS_PROXY' -and $fakeGitVars -match 'NO_PROXY')
+# A traced Git run records the proxy variables (#382): three pushes to a folder on this computer, run as the harness runs Git (its
+# GIT_TRACE2_EVENT and GIT_TRACE2_ENV_VARS), read back as the held port, the stand-in with loopback left out, and direct. The red
+# fixture: the same push with HTTPS_PROXY set but no GIT_TRACE2_ENV_VARS reads as direct, so a harness that lost the list fails PushProxied.
+$traceScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-trace2-$PID"
+New-Item -ItemType Directory -Force -Path $traceScratch | Out-Null
+$traceNames = 'GIT_TRACE2_EVENT', 'GIT_TRACE2_ENV_VARS', 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL', 'GIT_TERMINAL_PROMPT'
+$traceSaved = @{}; foreach ($n in $traceNames) { $traceSaved[$n] = [Environment]::GetEnvironmentVariable($n) }
+try {
+  $heldAt = 'http://127.0.0.1:1'; $standInAt = 'http://127.0.0.1:2'
+  $bare = Join-Path $traceScratch 'remote.git'; $work = Join-Path $traceScratch 'work'
+  $emptyConfig = Join-Path $traceScratch 'gitconfig'; [IO.File]::WriteAllText($emptyConfig, '')
+  foreach ($n in $traceNames) { [Environment]::SetEnvironmentVariable($n, $null) }
+  $env:GIT_CONFIG_NOSYSTEM = '1'; $env:GIT_CONFIG_GLOBAL = $emptyConfig; $env:GIT_TERMINAL_PROMPT = '0'
+  & git init -q --bare $bare 2>&1 | Out-Null
+  & git init -q $work 2>&1 | Out-Null
+  & git -C $work -c user.name=selftest -c user.email=selftest@example.invalid commit -q --allow-empty -m one 2>&1 | Out-Null
+  $pushWith = {
+    param([string]$Trace, [hashtable]$Vars, [string]$Branch)
+    foreach ($n in 'GIT_TRACE2_EVENT', 'GIT_TRACE2_ENV_VARS', 'HTTPS_PROXY', 'NO_PROXY') { [Environment]::SetEnvironmentVariable($n, $Vars[$n]) }
+    $env:GIT_TRACE2_EVENT = $Trace
+    & git -C $work push -q $bare "HEAD:refs/heads/$Branch" 2>&1 | Out-Null
+  }
+  $trace = Join-Path $traceScratch 'git-trace2.jsonl'
+  & $pushWith $trace @{ GIT_TRACE2_ENV_VARS = $runEnv['GIT_TRACE2_ENV_VARS']; HTTPS_PROXY = $heldAt } 'a'
+  & $pushWith $trace @{ GIT_TRACE2_ENV_VARS = $runEnv['GIT_TRACE2_ENV_VARS']; HTTPS_PROXY = $standInAt; NO_PROXY = 'localhost,127.0.0.1,::1' } 'b'
+  & $pushWith $trace @{ GIT_TRACE2_ENV_VARS = $runEnv['GIT_TRACE2_ENV_VARS'] } 'c'
+  $routes = @(Get-PushRoutes $trace $heldAt $standInAt)
+  Expect "a traced Git run records its proxy variables: want held, stand-in+loopback, direct; got $($routes -join ', ')" (($routes -join ',') -eq 'held,stand-in+loopback,direct')
+  Expect 'reading the trace skips the pushes of earlier phases' ((@(Get-PushRoutes $trace $heldAt $standInAt -Skip 2) -join ',') -eq 'direct')
+  $unlisted = Join-Path $traceScratch 'git-trace2-unlisted.jsonl'
+  & $pushWith $unlisted @{ HTTPS_PROXY = $heldAt } 'd'
+  $routes = @(Get-PushRoutes $unlisted $heldAt $standInAt)
+  Expect "a Git run traced without GIT_TRACE2_ENV_VARS records no proxy variable (red fixture): want direct, got $($routes -join ', ')" (($routes -join ',') -eq 'direct')
+  Expect 'no trace file reads as no pushes' (@(Get-PushRoutes (Join-Path $traceScratch 'none.jsonl') $heldAt $standInAt).Count -eq 0)
+} finally {
+  foreach ($n in $traceNames) { [Environment]::SetEnvironmentVariable($n, $traceSaved[$n]) }
+  Remove-Item -LiteralPath $traceScratch -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 # Nor do the computer's proxy variables or CURL_HOME, in any case (#343): no curl call of a run goes through a real proxy.
 $proxyVariables = @{ HTTP_PROXY = 'http://proxy.example:8080'; https_proxy = 'http://proxy.example:8080'; All_Proxy = 'socks5://proxy.example'; no_proxy = '*'; CURL_HOME = 'C:\curl'; ComSpec = 'C:\Windows\system32\cmd.exe' }

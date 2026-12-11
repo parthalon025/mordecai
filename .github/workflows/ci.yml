@@ -538,6 +538,32 @@ jobs:
           run_one proxy-npm-canary 0
           exit $status
 
+      # Setup's upload on a network that needs a proxy (spec #377, #382): the copy's remote is on a .invalid host, so the push goes only
+      # to the run's proxy (port 1 on loopback, or the stand-in Git host's inspecting proxy, which refuses or asks for a sign-in); setup
+      # tries once more through the Mac's proxy, and its stop names the proxy. proxy-upload-none holds today's words.
+      - name: The proxy upload scenarios (#382)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one proxy-upload-sign-in 0
+          run_one proxy-upload-refuse 0
+          run_one proxy-upload-direct 0
+          run_one proxy-upload-none 0
+          exit $status
+
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are
       # green (exit 0): setup names the blocked action (#336), and an update connects the connector once more (#334).
       - name: The connector action scenarios (#318)

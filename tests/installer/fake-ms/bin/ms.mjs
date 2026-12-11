@@ -49,6 +49,10 @@
 //                       cert-init-always fails "app init" with the trust sentence even with the option; offline-init fails "app init" as the tool
 //                       does when it can't reach the service ("Network request failed for POST <made-up address>. DNS lookup failed
 //                       - unable to resolve hostname."), with or without the option.
+//                       init-remote-proxy (#377, #382) is not a failure: "app init" links the copy to an https:// address on a .invalid
+//                       host (https://git.fake-ms.invalid/<app id>.git) instead of the stand-in Git host, so the upload goes to the run's
+//                       proxy, the only way it can get anywhere: through a closed port the harness holds it reaches nothing, and
+//                       through the stand-in host's proxy (refuse, sign-in) it is one CONNECT that is answered there.
 //                       The link call's two silent failures (#295): link-no-url makes "app share link create" exit 0 and print one line with no web
 //                       address ("Share link created for '<name>'."); link-url-fail makes it print its usual share address on standard output,
 //                       one red line on the error stream ("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail)."), and exit 1. link fails
@@ -111,6 +115,8 @@ const authStyle = env.FAKE_MS_AUTH_STYLE || "cmr-1.1.0";
 const interactive = env.FAKE_MS_INTERACTIVE !== "0" && !argv.includes("--non-interactive");
 const CONFIG = "ms.config.json";
 const URL_BASE = "https://apps.fake-ms.invalid";
+// The Git host init-remote-proxy links a copy to: a .invalid name no resolver answers, reached only through the run's proxy.
+const PROXY_ONLY_HOST = "https://git.fake-ms.invalid";
 const checkOnly = env.FAKE_MS_CHECK_ONLY === "1";
 // This package's own name and version, as the harness packed it.
 const self = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -469,7 +475,7 @@ if (verb === "app init") {
   git(["init", "--bare", "-q", bare], remotesDir);
   if (!fs.existsSync(".git")) git(["init", "-q"]);
   const host = (env.FAKE_GIT_HOST || "").replace(/\/+$/, "");
-  const remote = host ? `${host}/${appId}.git` : bare;
+  const remote = fails.has("init-remote-proxy") ? `${PROXY_ONLY_HOST}/${appId}.git` : host ? `${host}/${appId}.git` : bare;
   if (git(["remote", "get-url", "origin"]).status === 0) git(["remote", "set-url", "origin", remote]);
   else git(["remote", "add", "origin", remote]);
   if (host && env.FAKE_GIT) {

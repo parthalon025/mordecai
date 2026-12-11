@@ -59,7 +59,8 @@
 //        out). The kinds already tried come as words or as one list; each kind runs once a run
 //     1  it doesn't: stop
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs upload-stop [<account>]
-//     0  the stop's words are printed: why the upload stopped, whose move it is, and "Git said:" with the line (uploadStop)
+//     0  the stop's words are printed: why the upload stopped, whose move it is, and "Git said:" with the line (uploadStop); the
+//        proxy or script sentence by the stop choice, from this run's proxy variables and, only when it needs them, the computer's
 //   node scripts/install/setup-check.mjs upload-words <first|update> <window> [<account>]
 //     0  the words before the upload are printed, one paragraph a line (uploadWords): <window> as the advice names it ("the
 //        black window", "the Terminal window"), <account> the one setup signed in with
@@ -137,9 +138,11 @@
 //     through a script (the stop choice, stopChoice); else today's words, also when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
 //     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog; mac: the Terminal window's). Exit 0; 2 for
 //     other arguments.
-//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in]
-//     After a call failed with that cause (certificate when none is named). It reads this computer's proxy (readProxy) only when
-//     the rule needs it.
+//   node scripts/install/setup-check.mjs retry-env <npm|tool|curl> [certificate|network|proxy-refused] [sign-in]
+//   <what git push printed on its error stream> | node scripts/install/setup-check.mjs retry-env git
+//     After a call failed with that cause (certificate when none is named; for git, the cause Git's lines name, gitNetworkCause:
+//     network or proxy-refused, and any other cause gives no retry). It reads this computer's proxy (readProxy) only when the rule
+//     needs it.
 //     0  setup's one retry applies to the program (retryEnv): NAME=value lines, only names of RETRY_NAMES (RETRY_NAMES_MAC on a Mac, the proxy variables in both letter cases; the environment to set
 //        for the rest of the run), then the lines the window shows. sign-in: the tool's call is auth login, and the sign-in line
 //        (SIGN_IN_AGAIN_LINE) comes last
@@ -810,6 +813,8 @@ const CUT_OFF = /RPC failed|unexpected disconnect|remote end hung up|early EOF|C
 const PUSH_REFUSED = /^! \[(?:rejected|remote rejected|remote failure)\] .*\(.+\)$/;
 const CLOSING = /failed to push some refs|^To \S+$/;
 const UNREACHABLE = /Could not resolve (?:host|proxy)|Failed to connect to|Could(?:n't| not) connect to server|Connection refused/i;
+// A proxy answered and refused the tunnel, or asked for a sign-in (#377): curl's words through Git, today's and an older curl's.
+const PROXY_REFUSED = /CONNECT tunnel failed, response|from proxy after CONNECT|Proxy CONNECT aborted/i;
 
 // Private details out of one line of what Git said: trace and correlation ids dropped; in a Microsoft error sentence every
 // value in single quotes (account, identity provider, organization, application) hidden; then every web address, GUID-shaped
@@ -832,7 +837,8 @@ function cleanGitLine(line) {
  * (private details hidden; "" when no line names the cause), whether a check that rejected the upload timed out, and whether
  * setup uploads once more ("sign-in" when Git says "Authentication failed for" and no sign-in window was closed before it: a
  * stored sign-in that expired, or a fresh one refused on first use; "check-timeout" when a check on Microsoft's side timed out).
- * Causes: window-closed, blocked, browser-refused, refused, rejected, behind, cut-off, unreachable, unknown. A Microsoft error
+ * Causes: window-closed, blocked, browser-refused, refused, rejected, behind, proxy-refused (a proxy refused the tunnel or asked for a
+ * sign-in, #377), cut-off, unreachable, unknown. A Microsoft error
  * code is "blocked" (the IT admin's move) unless it is one of REFUSED_CODE (the Manager's: another account, an expired grant).
  */
 export function gitSaid(text) {
@@ -859,6 +865,7 @@ export function gitSaid(text) {
   }
   if (find(BEHIND)) return said("behind", find(BEHIND));
   if (find(REFUSED)) return said("refused", find(SIGN_IN_REFUSED) ?? find(REFUSED), { retry: retrySignIn });
+  if (find(PROXY_REFUSED)) return said("proxy-refused", find(PROXY_REFUSED));
   if (find(CUT_OFF)) return said("cut-off", find(/RPC failed/) ?? find(CUT_OFF));
   if (find(UNREACHABLE)) return said("unreachable", find(UNREACHABLE));
   if (find(PUSH_REFUSED)) return said("unknown", find(PUSH_REFUSED));
@@ -884,25 +891,44 @@ const UPLOAD_CAUSE = {
     "Microsoft's copy of this app already has changes this computer doesn't have, and setup never replaces them. Ask whoever supports Mordecai to bring those changes into this copy first.",
   "cut-off": () => "The upload started but couldn't finish sending: the network cut it off. If it happens again, give your IT admin the line below.",
   unreachable: () => "This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft.",
+  "proxy-refused": () => "",
   unknown: () => "",
 };
 
 /**
+ * The cause setup's network retry reads in what Git said (#377, #382): "network" when Git couldn't connect (gitSaid's unreachable),
+ * "proxy-refused" when a proxy refused the tunnel or asked for a sign-in, "" for any other cause (today's git-retry reads those).
+ */
+export function gitNetworkCause(text) {
+  return { unreachable: "network", "proxy-refused": "proxy-refused" }[gitSaid(text).cause] ?? "";
+}
+
+/**
  * The stop a failed upload ends in, for the black window and the dialog alike: "Couldn't upload your copy to Microsoft.",
  * whose move it is, that running setup again asks nothing it already asked and builds the app before it uploads, then
- * "Git said:" and the line (left out when Git named no cause).
+ * "Git said:" and the line (left out when Git named no cause). The stop choice (stopChoice, #382) comes first: a proxy that refused,
+ * or a connection that failed while Git used a proxy (`env`: the run's variables after any retry; Git uses HTTPS_PROXY, else
+ * ALL_PROXY), says the proxy sentence; one that failed with no proxy where the computer finds its proxy through a script (`reading`:
+ * readProxy's answer, or a function that reads it, called only then) the script sentence; each in place of the cause's own words.
  */
-export function uploadStop(text, account = "") {
+export function uploadStop(text, account = "", { env = {}, reading = NO_PROXY_SETTING } = {}) {
   const { cause, line, timedOut } = gitSaid(text);
+  const network = gitNetworkCause(text);
+  const choice = network ? stopChoice(network, { used: usedProxy("git", env), reading }) : "";
+  const sentence = { proxy: () => proxySentence(UPLOAD_SITE, UPLOAD_DETAIL), script: () => scriptSentence(UPLOAD_DETAIL) }[choice];
   return [
     "Couldn't upload your copy to Microsoft.",
-    UPLOAD_CAUSE[cause](accountName(account), timedOut),
+    sentence ? sentence() : UPLOAD_CAUSE[cause](accountName(account), timedOut),
     "Running setup again asks no question it already asked: it builds the app again, then uploads.",
     line ? `Git said: ${line}` : "",
   ]
     .filter(Boolean)
     .join(" ");
 }
+
+// The upload's row of the stop choice's sentences (#377): the site a proxy may block and what to show IT.
+const UPLOAD_SITE = "Git's upload to Microsoft";
+const UPLOAD_DETAIL = "the line below";
 
 /** How long setup waits before it uploads once more after a check on Microsoft's side timed out, in seconds. */
 export const UPLOAD_RETRY_WAIT_SECONDS = 10;
@@ -2261,7 +2287,7 @@ function main([command, ...args]) {
   }
   if (command === "upload-stop") {
     const [account = ""] = args;
-    console.log(uploadStop(readStdin(), account));
+    console.log(uploadStop(readStdin(), account, { env: process.env, reading: () => readProxy() }));
     return 0;
   }
   if (command === "upload-words" && ["first", "update"].includes(args[0]) && args[1]) {
@@ -2315,7 +2341,8 @@ function main([command, ...args]) {
   }
   if (command === "retry-env" && args[0]) {
     // The cause and the sign-in flag in either order after the program; a call with no cause asks about a certificate (#339's).
-    const cause = args.slice(1).find((word) => ["certificate", "network", "proxy-refused"].includes(word)) ?? "certificate";
+    // For git (#382) the cause is Git's, from what it printed on its error stream on standard input (gitNetworkCause).
+    const cause = args[0] === "git" ? gitNetworkCause(readStdin()) : (args.slice(1).find((word) => ["certificate", "network", "proxy-refused"].includes(word)) ?? "certificate");
     const retry = retryEnv(args[0], process.env, { signIn: args.slice(1).includes("sign-in"), cause });
     if (!retry) return 1;
     for (const [name, value] of Object.entries(retry.vars)) console.log(`${name}=${value}`);
@@ -2323,7 +2350,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in] | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|curl> [certificate|network|proxy-refused] [sign-in] | retry-env git (reads what git push printed on its error stream) | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

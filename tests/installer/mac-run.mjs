@@ -20,7 +20,7 @@ import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
   downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
-  canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
+  canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
   UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, macUninstallLine, uninstallLineProblems, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
@@ -178,7 +178,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       if (proxied.problem) throw new Error(proxied.problem);
       Object.assign(more, proxied.extra);
       const extra = phaseExtra({ sandbox, phase: ph, zip, more });
-      setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
+      // proxyAnswer: how the stand-in Git host's inspecting proxy answers each CONNECT of this run (#382).
+      setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "", ph.proxyAnswer ?? "");
       // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
       const gcm = ph.gcm ?? "set-up";
       const env = buildEnvironment({ sandbox, extra, pathFirst: [bin, ...prepareGcm(sandbox, gcm)], toolContract, noNode: ph.noNode === true });
@@ -200,6 +201,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const npmBefore = countLines(sandbox.npmLog);
       const offsets = recordOffsets(sandbox);
       const settingsBefore = globalSettings(sandbox);
+      const pushesBefore = pushRoutes(sandbox, proxied.standIn).length;
 
       const r = await invokeEntry({
         argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
@@ -208,9 +210,12 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const calls = readJsonLines(sandbox.msLog, msBefore);
       const npmCalls = readJsonLines(sandbox.npmLog, npmBefore);
       const records = readRecords(sandbox, offsets);
+      const pushes = pushRoutes(sandbox, proxied.standIn, pushesBefore);
+      const hostCalls = readJsonLines(sandbox.gitHostLog).filter((c) => c.run === i + 1);
       log(`\n### What happened (${r.seconds} s, exit code ${r.exitCode})`);
       r.events.forEach(log);
       log(`\n### Terminal\n${r.transcript}`);
+      if (ph.pushProxied) log(`\n### Git pushes (Git's event trace)\n${pushes.join("\n")}`);
       log("\n### ms calls");
       calls.forEach((c) => log(JSON.stringify(c)));
       log("\n### npm calls");
@@ -292,6 +297,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...trustRetryProblems({ npmCalls, msCalls: calls, phase: ph }),
           // npmProxied, proxyStays: the proxy retry, from the same logs (#379); noCanary: no value setup handed on ran as a command.
           ...npmProxyProblems({ npmCalls, msCalls: calls, phase: ph, proxy: proxied.proxy }),
+          // pushProxied, connects, connectTo: the upload through a proxy (#382), from Git's event trace and the stand-in host's log.
+          ...pushProxyProblems({ pushes, hostCalls, phase: ph }),
           ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),
           // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
           ...(ph.globalUnchanged ? globalSettingProblems(settingsBefore, globalSettings(sandbox)) : []),

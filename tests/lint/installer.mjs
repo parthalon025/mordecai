@@ -2683,6 +2683,19 @@ function lint() {
       { cause: "unreachable", line: "fatal: unable to access '<address>': Could not resolve host: <address>", retry: "" }],
     ["couldn't connect", `fatal: unable to access '${REPO_URL}/': Failed to connect to contoso-dev.crm.dynamics.com port 443 after 21045 ms: Could not connect to server\n`,
       { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> port 443 after 21045 ms: Could not connect to server", retry: "" }],
+    // The run's proxy is a closed port (Git 2.51 against the harness's held port): still couldn't reach Microsoft.
+    ["couldn't connect to the run's proxy", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': Failed to connect to 127.0.0.1 port 1 after 2012 ms: Could not connect to server\n",
+      { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> port 1 after 2012 ms: Could not connect to server", retry: "" }],
+    // A proxy answered and refused, or asked for a sign-in (#377, #382): Git 2.51's lines against the stand-in Git host's proxy in
+    // sign-in (407) and refuse (403), and the older curl's and the aborted tunnel's wording.
+    ["a proxy asked for a sign-in", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 407\n",
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': CONNECT tunnel failed, response 407", retry: "" }],
+    ["a proxy refused", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 403\n",
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': CONNECT tunnel failed, response 403", retry: "" }],
+    ["a proxy asked for a sign-in (an older curl)", `fatal: unable to access '${REPO_URL}/': Received HTTP code 407 from proxy after CONNECT\n`,
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': Received HTTP code 407 from proxy after CONNECT", retry: "" }],
+    ["a proxy aborted the tunnel", `fatal: unable to access '${REPO_URL}/': Proxy CONNECT aborted\n`,
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': Proxy CONNECT aborted", retry: "" }],
     // Anything else: the line Git named the cause on, never the closing "failed to push" line; paths under a user folder and
     // email addresses hidden.
     ["unknown", `error: src refspec main does not match any\nerror: failed to push some refs to '${REPO_URL}'\n`, { cause: "unknown", line: "error: src refspec main does not match any", retry: "" }],
@@ -2722,6 +2735,9 @@ function lint() {
     ["Microsoft's copy has changes", "", /Microsoft's copy of this app already has changes this computer doesn't have[\s\S]*Git said: ! \[rejected\] HEAD -> main \(fetch first\)$/],
     ["cut off", "", /couldn't finish sending[\s\S]*IT admin[\s\S]*Git said: error: RPC failed/],
     ["couldn't reach Microsoft", "", /couldn't reach Microsoft[\s\S]*IT admin/],
+    // A proxy that refused or asked for a sign-in: the proxy sentence (IT's move), whatever the run's proxy variables (#382).
+    ["a proxy asked for a sign-in", "", /^Couldn't upload your copy to Microsoft\. This computer is set to use a proxy, and the connection through it failed\.[\s\S]*block Git's upload to Microsoft\. Show them the line below\. Running setup again[\s\S]*Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 407$/],
+    ["a proxy refused", "", /^Couldn't upload your copy to Microsoft\. This computer is set to use a proxy[\s\S]*Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 403$/],
     ["unknown", "", /^Couldn't upload your copy to Microsoft\.[\s\S]*Git said: error: src refspec main does not match any$/],
     ["unknown, the remote failed to report", "", /Git said: ! \[remote failure\] HEAD -> main \(remote failed to report status\)$/, /failed to push/],
     ["only the helper's quit line", "", /sign-in window was closed(?![\s\S]*Git said)/],

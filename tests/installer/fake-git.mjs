@@ -51,6 +51,8 @@
 //     store keeps the password Git hands it; erase forgets it (the way to renew stays). State: <FAKE_MS_STATE>/fake-gcm.json; every call
 //     is logged to <FAKE_MS_STATE>/fake-gcm.jsonl, with whether a window opened.
 //
+//   node fake-git.mjs pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address>
+//     Each git push the event trace records, one a line, by the proxy it ran with (pushRoute): direct, held, stand-in, stand-in+loopback or other (#382).
 //   node fake-git.mjs other-helpers <GIT_TRACE file> [<sandbox folder> ...]
 //     Prints every credential helper Git ran that isn't this stand-in, one per line; exit 1 when there is one, 0 when none. A launcher the
 //     harness wrote under a sandbox folder named here (git-credential-manager, tests/README.md) counts as the stand-in.
@@ -85,6 +87,58 @@ const appendJson = (file, record) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...record })}\n`);
 };
+
+/**
+ * The proxy variables both harnesses have Git's event trace record for every Git run (#377, #382): GIT_TRACE2_EVENT names a file in the
+ * sandbox and GIT_TRACE2_ENV_VARS this list, next to GIT_TRACE. Git writes each one it was started with as a def_param event.
+ */
+export const GIT_TRACE2_ENV_VARS = "HTTPS_PROXY,HTTP_PROXY,NO_PROXY,NODE_USE_ENV_PROXY,https_proxy,http_proxy,no_proxy";
+
+/**
+ * Each `git push` Git's event trace (GIT_TRACE2_EVENT, JSON lines) records, in order: { sid, env }, env the proxy variables it ran with
+ * (GIT_TRACE2_ENV_VARS' def_param events of that process; a variable it didn't have is absent). Only the push itself: the programs it
+ * starts (remote-https) are left out. A line that isn't JSON is skipped.
+ */
+export function tracedPushes(trace) {
+  const events = String(trace ?? "")
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      try {
+        return line.trim() ? [JSON.parse(line)] : [];
+      } catch {
+        return [];
+      }
+    });
+  // The command word: the first argument after the program that isn't an option or an option's value (-c name=value, -C folder).
+  const commandOf = (argv) => {
+    for (let i = 1; i < argv.length; i++) {
+      if (argv[i] === "-c" || argv[i] === "-C") i++;
+      else if (!argv[i].startsWith("-")) return argv[i];
+    }
+    return "";
+  };
+  const pushes = events.filter((e) => e.event === "start" && Array.isArray(e.argv) && commandOf(e.argv) === "push").map((e) => ({ sid: e.sid, env: {} }));
+  for (const e of events) {
+    const push = e.event === "def_param" && pushes.find((p) => p.sid === e.sid);
+    if (push && GIT_TRACE2_ENV_VARS.split(",").includes(e.param) && !(e.param in push.env)) push.env[e.param] = String(e.value ?? "");
+  }
+  return pushes;
+}
+
+/**
+ * How one traced push (tracedPushes) went: "direct" with no HTTPS_PROXY; "held" through `held` (the closed port the phase holds); "stand-in"
+ * through `standIn` (the stand-in Git host's proxy), and "stand-in+loopback" when NO_PROXY also holds localhost, 127.0.0.1 and ::1 (as
+ * setup's retry sets it); else "other <its HTTPS_PROXY>". Addresses are compared without a trailing slash.
+ */
+export function pushRoute(push, { held = "", standIn = "" } = {}) {
+  const bare = (v) => String(v ?? "").replace(/\/+$/, "");
+  const https = bare(push.env.HTTPS_PROXY ?? push.env.https_proxy);
+  const noProxy = String(push.env.NO_PROXY ?? push.env.no_proxy ?? "").split(",").map((e) => e.trim().toLowerCase());
+  if (!https) return "direct";
+  if (held && https === bare(held)) return "held";
+  if (standIn && https === bare(standIn)) return ["localhost", "127.0.0.1", "::1"].every((e) => noProxy.includes(e)) ? "stand-in+loopback" : "stand-in";
+  return `other ${https}`;
+}
 
 /**
  * The credential helpers a GIT_TRACE file shows Git ran that aren't this stand-in: what each was started as. Git starts a helper with
@@ -544,12 +598,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === FAKE_GIT) {
   if (command === "path-git" && process.argv.length >= 5) pathGit(process.argv.slice(3));
   else if (command === "credential") credential(arg);
   else if (command === "host" && arg) hostMain(path.resolve(arg));
-  else if (command === "other-helpers" && arg) {
+  else if (command === "pushes" && arg) {
+    // Each traced push's route (pushRoute), one a line: pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address>.
+    const trace = fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "";
+    for (const push of tracedPushes(trace)) console.log(pushRoute(push, { held: process.argv[4] ?? "", standIn: process.argv[5] ?? "" }));
+  } else if (command === "other-helpers" && arg) {
     const found = otherHelpers(fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "", process.argv.slice(4));
     for (const h of found) console.log(h);
     process.exit(found.length ? 1 : 0);
   } else {
-    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...] | path-git <mode> <real git> [<argument> ...]");
+    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...] | pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address> | path-git <mode> <real git> [<argument> ...]");
     process.exit(2);
   }
 }
