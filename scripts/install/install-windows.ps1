@@ -212,10 +212,12 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
 # colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
 # printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid).
-# A call (not -Read) that failed on a certificate Node.js doesn't trust (setup-check.mjs tool-cause reads $MsSaid) gets one more
-# try, as Invoke-Npm's does: retry-env tool says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the
-# lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while this copy has no
-# ms.config.json. No retry applies to any other line, or when the run already trusts the computer's certificates.
+# A call (not -Read) that failed on a certificate Node.js doesn't trust, or couldn't reach the service (setup-check.mjs tool-cause reads
+# $MsSaid: certificate or unreachable, asked as the cause network), gets one more try, as Invoke-Npm's does: retry-env tool <cause> says
+# what to set for the rest of this run (NODE_OPTIONS with the trust option; the proxy this computer is set to use, or the run's own
+# HTTPS_PROXY for the tool, with NO_PROXY and NODE_USE_ENV_PROXY) and the lines to show, the sign-in line too before a repeated auth
+# login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any other line, or when retry-env
+# finds nothing the run doesn't have yet.
 # A retry sets only the names in $RetryNames (setup-check.mjs RETRY_NAMES; tests/lint/installer-network.mjs holds the two lists equal),
 # in this process for the rest of the run: the npm and tool calls, Git and Node.js after it inherit them. Nothing is saved.
 $RetryNames = @('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_OPTIONS')
@@ -271,8 +273,9 @@ function Invoke-Ms {
     if ($code -eq 0 -or $Read -or $try -gt 1 -or -not $script:MsSaid) { break }
     $verb = "$($callArgs[0]) $($callArgs[1])"
     if ($verb -eq 'app init' -and (Test-Path 'ms.config.json')) { break }
-    if ((Read-ToolLine tool-cause $script:MsSaid) -ne 'certificate') { break }
-    $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool sign-in } else { Read-SetupCheck retry-env tool }
+    $cause = switch (Read-ToolLine tool-cause $script:MsSaid) { 'certificate' { 'certificate' } 'unreachable' { 'network' } default { '' } }
+    if (-not $cause) { break }
+    $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool $cause sign-in } else { Read-SetupCheck retry-env tool $cause }
     if ($LASTEXITCODE -ne 0) { break }
     Set-RunVariables $retry
   }

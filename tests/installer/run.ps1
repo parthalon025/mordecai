@@ -300,8 +300,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "proxy-samples.mjs couldn't write the settings fixtures to $settingsDir." }
     $extra['MORDECAI_PROXY_SETTINGS'] = Join-Path $settingsDir "harness-$proxySettings.txt"
     $extra['FAKE_NPM_PROXY'] = $fixtureProxy
-    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'canary') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture or canary)." }
+    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'credential', 'canary') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture, credential or canary)." }
     if ($ph.RunProxy -eq 'fixture' -or $ph.HandOn) { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
+    # RunProxy = credential (#381): the run's own HTTPS_PROXY and HTTP_PROXY are the held port behind a made-up user name and password,
+    # which setup must never send, show or write (NotLogged holds the harness's logs to it).
+    if ($ph.RunProxy -eq 'credential') { $extra['HTTPS_PROXY'] = "http://user:secret@127.0.0.1:$($heldPort.Port)"; $extra['HTTP_PROXY'] = $extra['HTTPS_PROXY'] }
     # FirstTry = held (#380): a getter runs with no MORDECAI_ARCHIVE, and its first try goes to the closed port the phase holds, so it
     # fails at once (curl exit 7) without reaching the network: through the sandbox's curl settings (proxy = the held port, in its home,
     # which curl reads), or, with RunProxy = canary, through the run's own HTTPS_PROXY, the held port behind a user name and a password
@@ -348,7 +351,8 @@ try {
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
-    Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
+    # A proxy address's user name and password are logged as <credentials> (#381: NotLogged), as the stand-ins log them.
+    Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$("$($extra[$_])" -replace '^([a-z][a-z0-9+.-]*://)?[^@/]*@', '$1<credentials>@')" }) -join '; ')"
     $globalBefore = Get-GlobalSettings $sandbox
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
     $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
@@ -475,8 +479,10 @@ try {
     }
     # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-TrustRetry).
     $seen = @($seen) + @(Test-TrustRetry -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
-    # NpmProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
+    # NpmProxied, MsProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
     $seen = @($seen) + @(Test-NpmProxy -NpmCalls $npmCalls -MsCalls $calls -Phase $ph -Proxy $fixtureProxy)
+    # NotLogged (#381): text no harness log of this run holds (the stand-ins' logs, Git's trace, this run's log so far).
+    if ($ph.NotLogged) { $seen = @($seen) + @(Test-NotLogged $sandbox @($ph.NotLogged)) }
     # Connects: how many CONNECT requests the stand-in host's inspecting proxy answered in this run (each curl call through it is one).
     if ($null -ne $ph.Connects) {
       $connects = @($hostCalls | Where-Object { $_.method -eq 'CONNECT' }).Count

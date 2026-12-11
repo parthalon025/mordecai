@@ -52,7 +52,7 @@ import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
-  PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
+  PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, withoutCredentials,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
@@ -1410,6 +1410,22 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("no CANARY file passes", canaryProblems(sandboxDir).length === 0);
   fs.writeFileSync(path.join(sandboxDir, "home", "Documents", "CANARY"), "");
   expect("a CANARY file anywhere in the sandbox is red", canaryProblems(sandboxDir).length === 1);
+  // The setup tool's proxy retry (#381): the run's own proxy whatever the fixture, the same behind a user name, msProxied and notLogged.
+  const own = proxyPhase({ dir, phase: { entry: "package", runProxy: "own" }, index: 4, port });
+  expect("runProxy own sets the run's proxy in both letter cases with the no-proxy fixture, and checks calls against it", !own.problem && ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => own.extra[n] === proxy) && own.proxy === proxy && own.extra.FAKE_NPM_PROXY === "");
+  const credential = proxyPhase({ dir, phase: { entry: "package", runProxy: "credential" }, index: 5, port });
+  expect("runProxy credential puts a made-up user name and password before the run's proxy, which the 127.0.0.1 guard allows", credential.extra.HTTPS_PROXY === `http://user:secret@127.0.0.1:${port}` && envProxyProblems(credential.extra).length === 0);
+  expect("an unknown runProxy is refused", /Unknown runProxy 'pac'/.test(proxyPhaseProblem({ runProxy: "pac" }) ?? ""));
+  const logins = [via(1, ["auth", "login"], ""), via(2, ["auth", "login"], proxy)];
+  expect("a sign-in tried once more through the proxy passes msProxied", npmProxyProblems({ msCalls: logins, phase: { msProxied: { "^auth login$": ["direct", "proxy"] } }, proxy }).length === 0);
+  expect("a second sign-in off the proxy is red, naming the kind", /auth login\$ went \[direct,direct\]/.test(npmProxyProblems({ msCalls: [logins[0], via(2, ["auth", "login"], "")], phase: { msProxied: { "^auth login$": ["direct", "proxy"] } }, proxy }).join()));
+  const logged = fs.mkdtempSync(path.join(scratch, "logged-"));
+  fs.mkdirSync(path.join(logged, "harness"));
+  fs.writeFileSync(path.join(logged, "harness", "fake-ms.jsonl"), `{"proxy":{"https":"${withoutCredentials("http://user:secret@127.0.0.1:1")}"}}\n`);
+  fs.writeFileSync(path.join(logged, "run.log"), "Extra environment: HTTPS_PROXY=http://<credentials>@127.0.0.1:1\n");
+  expect("logs that write the user name and password as <credentials> pass notLogged", notLoggedProblems({ harness: path.join(logged, "harness"), log: path.join(logged, "run.log"), texts: ["secret"] }).length === 0);
+  fs.appendFileSync(path.join(logged, "harness", "fake-ms.jsonl"), '{"proxy":{"https":"http://user:SECRET@127.0.0.1:1"}}\n');
+  expect("a harness log that holds the password, in any letter case, is red, naming the file", /fake-ms\.jsonl holds 'secret'/.test(notLoggedProblems({ harness: path.join(logged, "harness"), texts: ["secret"] }).join()));
   // The proxy scenarios: the unknown-key guard knows their keys, and no phase sets a proxy in env.
   expect("every scenario's phases pass the proxy guard", Object.values(SCENARIOS).every((def) => def.phases.every((p) => proxyPhaseProblem(p) === null)));
 }

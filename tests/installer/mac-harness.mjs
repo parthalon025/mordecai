@@ -1322,8 +1322,12 @@ export function trustRetryProblems({ npmCalls = [], msCalls = [], phase = {} }) 
 
 /** The settings fixtures a phase may name (proxySettings): none (every phase's default), manual, script (proxy-samples.mjs). */
 export const PROXY_SETTINGS = Object.keys(HARNESS_MAC_PROXY_SETTINGS);
-/** The run proxies a phase may name (runProxy): fixture, the settings fixture's own proxy as the run's HTTPS_PROXY and HTTP_PROXY. */
-export const RUN_PROXIES = ["fixture"];
+/**
+ * The run proxies a phase may name (runProxy): fixture, the settings fixture's own proxy as the run's HTTPS_PROXY and HTTP_PROXY; own
+ * (#381), the stand-in Git host's port as the run's own proxy whatever the fixture; credential (#381), the same behind a made-up
+ * user name and password, which setup must never send, show or write.
+ */
+export const RUN_PROXIES = ["fixture", "own", "credential"];
 /** The variables no phase sets through env, in any letter case: a phase proxy is a named option, and the lever is the harness's. */
 export const PROXY_ENV_NAMES = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "MORDECAI_PROXY_SETTINGS"];
 // The variables that name a proxy, in any letter case.
@@ -1345,7 +1349,7 @@ export function proxyPhaseProblem(phase) {
   if (named.length) return `A phase sets ${named.join(", ")} in env: a phase proxy is a named option (proxySettings, runProxy), never env.`;
   if (phase.proxySettings !== undefined && !PROXY_SETTINGS.includes(phase.proxySettings)) return `Unknown proxySettings '${phase.proxySettings}' (${PROXY_SETTINGS.join(", ")}).`;
   if (phase.runProxy !== undefined && !RUN_PROXIES.includes(phase.runProxy)) return `Unknown runProxy '${phase.runProxy}' (${RUN_PROXIES.join(", ")}).`;
-  if (phase.runProxy !== undefined && phase.proxySettings !== "manual") return "runProxy fixture names the settings fixture's proxy: it needs proxySettings manual.";
+  if (phase.runProxy === "fixture" && phase.proxySettings !== "manual") return "runProxy fixture names the settings fixture's proxy: it needs proxySettings manual.";
   return null;
 }
 
@@ -1365,10 +1369,12 @@ export function proxyPhase({ dir, phase, index = 0, port, settings = HARNESS_MAC
   if (off.length) return { problem: `The settings fixture '${kind}' names ${off.join(", ")}: a settings fixture names 127.0.0.1 only.` };
   const file = path.join(dir, `proxy-settings-${index + 1}.txt`);
   fs.writeFileSync(file, text);
-  const proxy = kind === "manual" ? `http://127.0.0.1:${port}` : "";
-  const extra = { MORDECAI_PROXY_SETTINGS: file, FAKE_NPM_PROXY: proxy };
-  if (phase.runProxy === "fixture") for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]) extra[name] = proxy;
-  return { extra, proxy };
+  const fixture = kind === "manual" ? `http://127.0.0.1:${port}` : "";
+  const extra = { MORDECAI_PROXY_SETTINGS: file, FAKE_NPM_PROXY: fixture };
+  // The proxy a call through it names: the fixture's, or the run's own (runProxy own and credential, its address without the user name).
+  const own = { fixture, own: `http://127.0.0.1:${port}`, credential: `http://user:secret@127.0.0.1:${port}` }[phase.runProxy] ?? "";
+  for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]) if (own) extra[name] = own;
+  return { extra, proxy: phase.runProxy ? `http://127.0.0.1:${port}` : fixture };
 }
 
 /** The installer environment's proxy variables that name a host other than 127.0.0.1, in any letter case: the harness refuses the phase. */
@@ -1399,10 +1405,15 @@ export function callRoute(call, proxy) {
  * The proxy retry as the stand-in npm's and ms's logs show it, against a phase's keys (the Windows harness's NpmProxied, ProxyStays):
  *   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (callRoute, through the fixture's `proxy`)
  *   proxyStays  every npm and ms call from the first one through the proxy on goes through it too (the rest of the run)
+ *   msProxied   { <regex>: "direct"/"proxy" for each ms call of that kind, in order } (#381): direct is any call not through the proxy
  * Returns the problems.
  */
 export function npmProxyProblems({ npmCalls = [], msCalls = [], phase = {}, proxy = "" }) {
   const problems = [];
+  for (const [re, want] of Object.entries(phase.msProxied ?? {})) {
+    const got = msCalls.filter((c) => new RegExp(re).test(c.argv.join(" "))).map((c) => (callRoute(c, proxy) === "proxy" ? "proxy" : "direct")).join(",");
+    if (got !== want.join(",")) problems.push(`ms calls matching ${re} went [${got}], not [${want.join(",")}] ('proxy': through ${proxy || "the fixture's proxy"} with every spelling, loopback left out and NODE_USE_ENV_PROXY=1)`);
+  }
   if (phase.npmProxied !== undefined) {
     const installs = npmCalls.filter((c) => ["install", "i", "ci"].includes(c.argv?.[0]));
     const got = installs.map((c) => callRoute(c, proxy)).join(",");
@@ -1422,6 +1433,30 @@ export function npmProxyProblems({ npmCalls = [], msCalls = [], phase = {}, prox
   }
   return problems;
 }
+
+/**
+ * notLogged (#381): each text no harness log of the run holds, in any letter case: every file under the sandbox's harness folder (the
+ * stand-ins' logs, Git's trace) and the run's own log so far. A hit names the text and the file, never the line around it.
+ */
+export function notLoggedProblems({ harness, log, texts = [] }) {
+  const files = [];
+  const walk = (folder) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) walk(full);
+      else if (entry.isFile()) files.push(full);
+    }
+  };
+  if (harness && fs.existsSync(harness)) walk(harness);
+  if (log && fs.existsSync(log)) files.push(log);
+  return files.flatMap((file) => {
+    const text = fs.readFileSync(file, "latin1").toLowerCase();
+    return texts.filter((t) => text.includes(t.toLowerCase())).map((t) => `the harness log ${file} holds '${t}'`);
+  });
+}
+
+/** A proxy address with any user name and password written <credentials>, as the stand-ins and the run's log write it (#381). */
+export const withoutCredentials = (value) => String(value ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@");
 
 /** noCanary: the files named CANARY anywhere under `dir` (a value the retry handed on that a shell ran as a command would leave one). */
 export function canaryProblems(dir) {
@@ -1540,8 +1575,10 @@ export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, ve
     if (inits.length) failures.push(`an update ran 'ms app init' ${inits.length} time(s); it must keep the app it registered`);
     if (adds.length && !addsAllowed) failures.push(`an update added data sources again: ${adds.join(", ")}`);
   } else {
-    if (inits.length !== 1) failures.push(`'ms app init' ran ${inits.length} times, not once`);
-    else if (!inits[0].argv.includes(expectName)) failures.push(`'ms app init' got the name '${inits[0].argv[inits[0].argv.indexOf("--display-name") + 1]}', not '${expectName}'`);
+    // Registered once: a registration that failed and was tried once more (#381's retry through a proxy) counts once.
+    const registered = inits.filter((c) => c.exit === 0);
+    if (registered.length !== 1) failures.push(`'ms app init' registered ${registered.length} times, not once (${inits.length} call(s))`);
+    else if (!registered[0].argv.includes(expectName)) failures.push(`'ms app init' got the name '${registered[0].argv[registered[0].argv.indexOf("--display-name") + 1]}', not '${expectName}'`);
     const missing = CONNECTORS.filter((c) => !adds.includes(c));
     if (missing.length) failures.push(`data sources not added: ${missing.join(", ")}`);
   }

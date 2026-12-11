@@ -19,7 +19,8 @@
 //   FAKE_MS_CHECK_ONLY  1: only check the call against the snapshot, then exit 0, or print the refusal and exit 1.
 //   FAKE_MS_LOG         JSON lines, one per call: { at, argv, cwd, exit, nodeOptions, proxy, ...what it did } (nodeOptions: NODE_OPTIONS
 //                       as the call got it, so the harness sees a certificate retry's trust option reach every later call; proxy:
-//                       { https, http, noProxy, useEnvProxy }, the call's proxy variables, so it sees a proxy retry's do too)
+//                       { https, http, noProxy, useEnvProxy }, the call's proxy variables, so it sees a proxy retry's do too; a user
+//                       name and password in an address are written <credentials>)
 //   FAKE_MS_STATE       folder for the sign-in flag (default: the log's folder)
 //   FAKE_MS_REMOTES     folder for the bare git repositories "app init" links (default: <state>\remotes)
 //   FAKE_GIT_HOST       the stand-in platform Git host's address (tests/installer/fake-git.mjs host, which serves FAKE_MS_REMOTES).
@@ -46,9 +47,12 @@
 //                       trust option (--use-system-ca as a word of NODE_OPTIONS, as Node.js then trusts the computer's certificates);
 //                       cert-init-presented fails "app init" with "The service presented a TLS certificate that could not be validated.
 //                       ...", with or without the option (an incomplete chain the computer's certificates don't mend either);
-//                       cert-init-always fails "app init" with the trust sentence even with the option; offline-init fails "app init" as the tool
-//                       does when it can't reach the service ("Network request failed for POST <made-up address>. DNS lookup failed
-//                       - unable to resolve hostname."), with or without the option.
+//                       cert-init-always fails "app init" with the trust sentence even with the option; offline-init and offline-login fail
+//                       "app init" and "auth login" as the tool does when it can't reach the service ("Network request failed for POST
+//                       <made-up address>. DNS lookup failed - unable to resolve hostname."), with or without the option, until the call
+//                       runs with NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY, as Node.js 24 then goes through the proxy (#381);
+//                       offline-init-always fails "app init" whatever the call carries, with the same sentence naming a made-up proxy
+//                       address and a made-up user:secret@, so a stop that shows it uncleaned goes red.
 //                       The link call's two silent failures (#295): link-no-url makes "app share link create" exit 0 and print one line with no web
 //                       address ("Share link created for '<name>'."); link-url-fail makes it print its usual share address on standard output,
 //                       one red line on the error stream ("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail)."), and exit 1. link fails
@@ -92,12 +96,15 @@ import { styleText } from "node:util";
 import { GCM_SENTENCES, gcmCheck } from "./gcm-check.mjs";
 
 const env = process.env;
-// HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as this call had them, in any letter case (FAKE_MS_LOG's proxy, #377).
+// A proxy variable's value with any user name and password written <credentials> (#381): no harness log ever holds one.
+const withoutCredentials = (value) => String(value ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@");
+// HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as this call had them, in any letter case (FAKE_MS_LOG's proxy, #377), any
+// user name and password left out.
 const proxyVariables = () => {
-  const of = (name) => String(env[Object.keys(env).find((k) => k.toUpperCase() === name) ?? name] ?? "");
+  const of = (name) => withoutCredentials(env[Object.keys(env).find((k) => k.toUpperCase() === name) ?? name]);
   // exact: each letter case as it is, which a Mac keeps apart, in two objects with the same keys (fake-npm.mjs proxyOf's): never
   // HTTPS_PROXY beside https_proxy in one object, which the Windows harness's ConvertFrom-Json refuses.
-  const spelled = (spell) => ({ https: String(env[spell("HTTPS_PROXY")] ?? ""), http: String(env[spell("HTTP_PROXY")] ?? ""), noProxy: String(env[spell("NO_PROXY")] ?? "") });
+  const spelled = (spell) => ({ https: withoutCredentials(env[spell("HTTPS_PROXY")]), http: withoutCredentials(env[spell("HTTP_PROXY")]), noProxy: String(env[spell("NO_PROXY")] ?? "") });
   const exact = { upper: spelled((n) => n), lower: spelled((n) => n.toLowerCase()) };
   return { https: of("HTTPS_PROXY"), http: of("HTTP_PROXY"), noProxy: of("NO_PROXY"), useEnvProxy: of("NODE_USE_ENV_PROXY"), exact };
 };
@@ -149,14 +156,22 @@ const TLS_TRUST_FAILED =
 const TLS_PRESENTED =
   "The service presented a TLS certificate that could not be validated. Try again later. If the problem continues, contact Microsoft support and include the CLI session ID.";
 const OFFLINE = "Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.";
+// The same sentence naming a made-up proxy address and a made-up user name and password (offline-<call>-always, #381), so a stop that
+// shows the tool's line without cleaning it goes red.
+const OFFLINE_PROXY =
+  "Network request failed for POST https://api.fake-ms.invalid/apps. Proxy http://user:secret@proxy.fake-ms.invalid:8080 refused the tunnel - connect ECONNREFUSED 10.0.0.5:8080.";
 // Whether this call runs with Node.js trusting the computer's certificates: the trust option as a word of NODE_OPTIONS.
 const trustsComputer = () => String(env.NODE_OPTIONS ?? "").split(/\s+/).includes("--use-system-ca");
-// A call that fails on the network the way the FAKE_MS_FAIL words for it say (cert-<call> until the trust option, cert-<call>-presented,
-// cert-<call>-always and offline-<call> with or without it), or goes on.
+// Whether this call goes through a proxy the way Node.js 24 does (#377): NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY, in any letter case.
+const usesEnvProxy = () => proxyVariables().useEnvProxy === "1" && proxyVariables().https !== "";
+// A call that fails on the network the way the FAKE_MS_FAIL words for it say (cert-<call> until the trust option, cert-<call>-presented
+// and cert-<call>-always with or without it; offline-<call> until the call goes through a proxy, offline-<call>-always whether or not),
+// or goes on.
 function networkFails(call) {
   if (fails.has(`cert-${call}-always`)) fail(TLS_TRUST_FAILED);
   if (fails.has(`cert-${call}-presented`)) fail(TLS_PRESENTED);
-  if (fails.has(`offline-${call}`)) fail(OFFLINE);
+  if (fails.has(`offline-${call}-always`)) fail(OFFLINE_PROXY);
+  if (fails.has(`offline-${call}`) && !usesEnvProxy()) fail(OFFLINE);
   if (fails.has(`cert-${call}`) && !trustsComputer()) fail(TLS_TRUST_FAILED);
 }
 

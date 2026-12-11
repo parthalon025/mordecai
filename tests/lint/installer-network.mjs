@@ -56,7 +56,9 @@ import path from "node:path";
 import {
   CERTIFICATE_CODES,
   CURL_NETWORK_CODES,
+  errorLine,
   GETTER_PROXY_WORDS,
+  hidePrivate,
   keepNpmLog,
   NPM_CAUSES,
   NPM_CERTIFICATE_WORDS,
@@ -1687,6 +1689,59 @@ export function networkFailures(app, files, harness) {
     const leadRun = piped(["tool-lead"], `${line}\r\n`);
     same(`setup-check.mjs tool-lead for ${cause || "another line"}`, [leadRun.status, leadRun.stdout], lead ? [0, `${lead}\n`] : [1, ""]);
   }
+
+  // The setup tool on a network that needs a proxy (#381): the one cleaning function, the tool's unreachable line cleaned before a stop
+  // shows it, and the stop choice in place of the unreachable lead.
+  for (const [what, line, want] of [
+    ["a proxy address with a user name and a password", "Proxy http://user:secret@proxy.example:8080 refused the tunnel.", "Proxy <address> refused the tunnel."],
+    ["an IP and port after connect", "connect ECONNREFUSED 10.0.0.5:8080", "connect ECONNREFUSED <address>"],
+    ["a host and port after a proxy", "Proxy connection to proxy.example:8080 timed out.", "Proxy connection to <address> timed out."],
+    ["a host and port after tunnel", "Could not open a tunnel through http://proxy.example:3128/", "Could not open a tunnel through <address>"],
+    ["an address after ETIMEDOUT", "ETIMEDOUT 10.0.0.5:443", "ETIMEDOUT <address>"],
+    ["an address after ENOTFOUND", "getaddrinfo ENOTFOUND proxy.example:8080", "getaddrinfo ENOTFOUND <address>"],
+    ["a web address alone (no user name, no network word)", "Network request failed for POST https://api.example.invalid/apps. DNS lookup failed - unable to resolve hostname.", "Network request failed for POST https://api.example.invalid/apps. DNS lookup failed - unable to resolve hostname."],
+    ["an email address", "Signed in as megan@contoso.example.", "Signed in as <email>."],
+  ]) same(`hidePrivate (${what})`, hidePrivate(line), want);
+  const toolProxyLine =
+    "Network request failed for POST https://api.fake-ms.invalid/apps. Proxy http://user:secret@proxy.example:8080 refused the tunnel - connect ECONNREFUSED 10.0.0.5:8080.";
+  const cleanedToolLine = errorLine(`\u001b[31m${toolProxyLine}\u001b[39m\n\u001b[31mSession ID: 0\u001b[39m\n`);
+  same("errorLine of the tool's unreachable line naming a proxy", cleanedToolLine, "Network request failed for POST https://api.fake-ms.invalid/apps. Proxy <address> refused the tunnel - connect ECONNREFUSED <address>.");
+  for (const secret of ["user", "secret", "proxy.example", "10.0.0.5", "8080"]) {
+    if (cleanedToolLine.includes(secret)) failures.push(`self-test: the cleaned tool line still holds ${secret}`);
+  }
+  same("errorLine of a certificate line is not cleaned", errorLine(`${TOOL_SENTENCES.certificate[0]}\n`), TOOL_SENTENCES.certificate[0]);
+  const scriptReading = { kind: "script", address: "", leaveOut: [] };
+  const toolProxy = proxySentence("Microsoft's setup service", "the line below");
+  const toolScript = scriptSentence("the line below");
+  for (const [what, env, reading, want] of [
+    ["no proxy anywhere", {}, NO_PROXY_READING, TOOL_UNREACHABLE_LEAD],
+    ["the tool went through the run's proxy", { HTTPS_PROXY: "http://127.0.0.1:9", NODE_USE_ENV_PROXY: "1" }, NO_PROXY_READING, toolProxy],
+    ["the run's proxy carries a user name, so the tool was never told to use it", { HTTPS_PROXY: "http://user:secret@127.0.0.1:9" }, NO_PROXY_READING, toolProxy],
+    ["no proxy, and the computer finds its proxy through a script", {}, scriptReading, toolScript],
+  ]) same(`toolLead of an unreachable line (${what})`, toolLead(TOOL_SENTENCES.unreachable[0], { env, reading }), want);
+  same("toolLead of a certificate line with a proxy", toolLead(TOOL_SENTENCES.certificate[0], { env: { HTTPS_PROXY: "http://127.0.0.1:9" } }), TOOL_CERTIFICATE_LEAD);
+  same(
+    "toolStop, register, through the proxy",
+    toolStop("Microsoft didn't register the app.", "Ask your IT admin whether Copilot Managed Runtime is turned on for you.", TOOL_SENTENCES.unreachable[1], { env: { HTTPS_PROXY: "http://127.0.0.1:9", NODE_USE_ENV_PROXY: "1" } }),
+    `Microsoft didn't register the app. ${toolProxy}`,
+  );
+  const proxyLead = spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), "tool-lead"], {
+    encoding: "utf8",
+    input: `${TOOL_SENTENCES.unreachable[0]}\n`,
+    env: { ...process.env, HTTPS_PROXY: "http://127.0.0.1:9", NODE_USE_ENV_PROXY: "1", MORDECAI_PROXY_SETTINGS: path.join(app, "no-such-settings-file") },
+  });
+  same("setup-check.mjs tool-lead through the run's proxy", [proxyLead.status, proxyLead.stdout], [0, `${toolProxy}\n`]);
+  // retry-env tool for an unreachable line (the shells ask with the cause network): the computer's proxy, or the run's own HTTPS_PROXY.
+  const manualReading = { kind: "proxy", address: "http://127.0.0.1:9", leaveOut: [] };
+  same("retry-env tool network, the computer's proxy, before a sign-in", retryEnv("tool", {}, { cause: "network", signIn: true, reading: manualReading, platform: "win32" }), {
+    vars: { HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "localhost,127.0.0.1,::1", NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: TRUST_OPTION },
+    says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON, SIGN_IN_AGAIN_LINE],
+  });
+  same("retry-env tool network, the run's own HTTPS_PROXY", retryEnv("tool", { HTTPS_PROXY: "http://127.0.0.1:9" }, { cause: "network", reading: NO_PROXY_READING, platform: "win32" }), {
+    vars: { NO_PROXY: "localhost,127.0.0.1,::1", NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: TRUST_OPTION },
+    says: [TOOL_PROXY_LINE, TRUST_ADD_ON],
+  });
+  same("retry-env tool network, the run's HTTPS_PROXY with a user name", retryEnv("tool", { HTTPS_PROXY: "http://user:secret@127.0.0.1:9" }, { cause: "network", reading: NO_PROXY_READING, platform: "win32" }), null);
 
   failures.push(...proxyFailures(app, same));
 
