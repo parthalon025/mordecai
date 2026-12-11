@@ -219,9 +219,10 @@ const utcTime = (d) => der(0x17, `${d.toISOString().slice(2, 19).replace(/[-T:]/
 /**
  * The test certificate the proxy shows in `cert` mode, made fresh each time: { key, cert } in PEM. One self-signed leaf for
  * PROXY_CERTIFICATE_NAME alone (subject and subject alternative name), basic constraints CA:FALSE (marked critical), for servers
- * only, valid from ten minutes ago for two hours, on a P-256 key that exists only in this process.
+ * only, valid from ten minutes ago for two hours, on a P-256 key that exists only in this process. `serial`: the 16 random bytes its
+ * serial number is made from (the self-test names them).
  */
-export function testCertificate(now = new Date()) {
+export function testCertificate(now = new Date(), { serial: given = crypto.randomBytes(16) } = {}) {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
   const ecdsaSha256 = seq(oid("1.2.840.10045.4.3.2"));
   const name = seq(der(0x31, seq(oid("2.5.4.3"), der(0x0c, PROXY_CERTIFICATE_NAME))));
@@ -235,8 +236,10 @@ export function testCertificate(now = new Date()) {
       extension("2.5.29.17", false, seq(der(0x82, PROXY_CERTIFICATE_NAME))), // subject alternative name: the .invalid name
     ),
   );
-  const serial = crypto.randomBytes(16);
-  serial[0] &= 0x7f;
+  // DER's INTEGER is minimal and signed: a first byte from 40 to 7f is never a leading zero (which OpenSSL refuses as "illegal
+  // padding") and never negative.
+  const serial = Buffer.from(given);
+  serial[0] = (serial[0] & 0x3f) | 0x40;
   const tbs = seq(
     der(0xa0, der(0x02, Buffer.from([2]))),
     der(0x02, serial),

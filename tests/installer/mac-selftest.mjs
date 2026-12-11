@@ -36,11 +36,15 @@
 //     without the trust option, a retry that dropped the Manager's own NODE_OPTIONS, a trusting call where none may trust, and a run
 //     that wrote the sandbox home's .npmrc, .gitconfig or a shell profile are each red; and no run gets the runner's NODE_OPTIONS,
 //     NODE_USE_SYSTEM_CA, NODE_EXTRA_CA_CERTS or SSL_CERT_FILE
+//   - the stand-in Git host's test certificate loads whatever its random serial (DER's minimal form), so no host start ends as a
+//     harness error
 import { execFileSync, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
@@ -49,7 +53,7 @@ import {
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
-import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
+import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
 import { uploadWords } from "../../scripts/install/setup-check.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 
@@ -301,6 +305,19 @@ const printed = runStandin("launchctl", ["print", "gui/501/com.mordecai.update-c
 expect("launchctl answers a print of the weekly check's job as not loaded", printed.status === 113);
 const noDialog = runStandin("osascript", ["-e", "on run argv", "-e", 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"Cancel", item 2 of argv} default button 2 cancel button 1', "-e", "end run", "A new question?", "Go", "Mordecai setup"], { dialogs: [], curl: {} });
 expect("the osascript stand-in cancels a dialog no rule answers and records the problem", noDialog.status === 1 && readJsonLines(path.join(standinHome, "problems.jsonl")).some((p) => p.kind === "dialog" && p.text.includes("A new question?")));
+
+// ---- The stand-in Git host's test certificate loads, whatever its random serial (fake-git.mjs testCertificate) ----
+// The host makes one at every start, Mac and Windows. A serial whose bytes begin 00 then below 80 is not in DER's minimal form, and
+// OpenSSL refuses the certificate ("illegal padding"): about one host start in 256 ended as a harness error.
+for (const start of ["0050", "0000", "007f", "8000", "ff7f", "7fff"]) {
+  let loads = true;
+  try {
+    tls.createSecureContext(testCertificate(new Date(), { serial: Buffer.concat([Buffer.from(start, "hex"), crypto.randomBytes(14)]) }));
+  } catch {
+    loads = false;
+  }
+  expect(`the stand-in Git host's test certificate loads with a serial that begins ${start}`, loads);
+}
 
 // ---- The setup tool's standard output must stay on the Terminal ----
 
