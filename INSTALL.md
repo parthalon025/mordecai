@@ -106,7 +106,8 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
 
    | It asks | What to answer |
    |---|---|
-   | Install Git or Node.js? (only if they're missing) | Click **Install** (Windows) or follow the download link (Mac), then start the installer again |
+   | Install Git or Node.js? (only if they're missing) | Click **Install** (Windows) or follow the download link (Mac), then start the installer again. On Windows, if a box then asks for an administrator's name and password and you don't have them, click **No**: setup then offers another way |
+   | Download Node.js now? (Windows without PowerShell, only when Windows couldn't install it) | Press **Y**. Setup downloads Node.js from nodejs.org into its own setup folder, checks it against the checksum nodejs.org published, and uses it for Mordecai only. It needs no administrator and changes nothing else on the computer. **N** cancels |
    | Sign in | Your work or school account, in the browser that opens |
    | What should the app be called? | Keep **Mordecai**, or type another name |
    | Did IT give you an environment ID? | Paste it if they did; otherwise leave it empty |
@@ -137,6 +138,17 @@ scripts, for example where Group Policy lets it run only signed ones. To find ou
 to run a small script that sits beside the setup script, the same way it would run the setup script,
 and takes the Node.js route when PowerShell refuses it. Setup never removes the downloaded mark from a
 file and never hands a script's text to PowerShell as a command, so it doesn't work around your policy.
+
+On that route, when Windows can't install Node.js (the computer has no winget, or the Manager has no
+administrator to approve it), setup offers to download Node.js itself. It downloads the official ZIP
+from `https://nodejs.org/dist/` with Windows' own curl, at the version and SHA-256 checksum the
+release pins in `downloads.txt`, checks it with Windows' certutil before it unpacks anything, and
+unpacks it into its setup folder, `%OSDRIVE%\Users\*\AppData\Local\MordecaiSetup\*`. That copy is
+first on PATH for that one run: nothing is installed for the computer, no saved setting changes, and
+the Uninstall icon removes it. To allow it, let `https://nodejs.org/dist/` through your proxy and let
+programs run from the setup folder (an AppLocker or App Control rule for that path), or install
+Node.js 24 or newer yourself. Git must already be installed ([Step 1](#step-1-install-the-tools)):
+setup downloads only Node.js.
 
 The installer does exactly the steps below. Follow them by hand instead if you'd rather type the
 commands yourself.
@@ -481,7 +493,13 @@ What stays:
 | Setup stopped while building or saving, and a Manager's Mordecai folder is inside OneDrive | OneDrive syncs a build's tens of thousands of files, and an `&`, `^` or `;` in the OneDrive folder's name stops the build. Move the whole Mordecai folder to your user folder (`C:\Users\<you>` on Windows, the folder with your name under Users on a Mac), then double-click `Install-Mordecai` there: it finishes from where it stopped. |
 | "Mordecai can't be set up on this computer: it runs 32-bit Windows ..." on Windows | Yours. Node.js, which Mordecai needs, comes only for 64-bit Windows, so setup stopped before it installed anything. Set Mordecai up on a 64-bit Windows computer or a Mac. (To see which Windows you have: **Settings** > **System** > **About**, **System type**.) |
 | "Windows couldn't install Git (winget ended with code 0x...)" on Windows | Windows' installer (winget) said Git didn't go in, for example because your organization turned winget off (code 0x8A15003A). Yours or your IT admin's: install Git for Windows yourself from [git-scm.com](https://git-scm.com/download/win) (it needs no administrator), or ask your IT admin to install it, then double-click Install-Mordecai again. Give IT the code. |
-| "Windows couldn't install Node.js (winget ended with code 0x...)" on Windows | Windows' installer (winget) said Node.js didn't go in. Node.js installs for everyone on the computer, so it needs an administrator: clicking No in the administrator box gives code 0x8A15010C. Your IT admin's: ask them to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again. |
+| "Windows couldn't install Node.js (winget ended with code 0x...)" on Windows | Windows' installer (winget) said Node.js didn't go in. Node.js installs for everyone on the computer, so it needs an administrator: clicking No in the administrator box gives code 0x8A15010C. Without PowerShell, setup then offers to download Node.js into its setup folder (answer **Y**). Where setup stops here instead, it's your IT admin's: ask them to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again. |
+| "Couldn't download Node.js from nodejs.org" on Windows | Yours first: check your internet connection and double-click Install-Mordecai again. If it stops here again, it's your IT admin's: nodejs.org may be blocked (see [For your IT admin](#the-easy-way-double-click-the-installer)), or they can install Node.js 24 or newer for you. |
+| "The Node.js download didn't match the checksum nodejs.org published" on Windows | Setup deleted the download without running it. Yours first: double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: that's your IT admin's, so ask them to install Node.js 24 or newer for you. |
+| "Setup couldn't check the Node.js download against the checksum nodejs.org published" on Windows | Setup kept nothing and ran nothing, because the release's list of downloads (`downloads.txt`) or Windows' checksum tool gave no usable checksum. Your IT admin's: ask them to install Node.js 24 or newer, then double-click Install-Mordecai again. If you can, [open an issue](../../issues/new/choose) too. |
+| "Couldn't unpack Node.js into the setup folder" on Windows | Yours: another window is probably using the setup folder (another Install-Mordecai or Update Mordecai). Close it and double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js 24 or newer. |
+| "This version of Windows has no built-in curl and tar" on Windows | Windows 10 before version 1803 has neither, and setup downloads Node.js with them. Your IT admin's: ask them to install Node.js 24 or newer, then double-click Install-Mordecai again. |
+| "Node.js was downloaded, but Windows wouldn't run it from your user folder" on Windows | Your organization lets programs run only from approved folders (AppLocker or App Control), so the copy setup downloaded can't run. Your IT admin's: they can allow the setup folder (see [For your IT admin](#the-easy-way-double-click-the-installer)) or install Node.js 24 or newer for everyone on the computer. Then double-click Install-Mordecai again. |
 | "Access is denied" on Windows, then "Press any key to continue" | This is an older copy of Get-Mordecai.cmd or of the **Update Mordecai** icon: Microsoft Defender blocks the way they started PowerShell. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it. It also replaces the **Update Mordecai** icon with one that works. If your organization blocks PowerShell, it installs without it; if Git or Node.js can't be installed either, ask IT to install them. |
 | "File ...install-windows.ps1 cannot be loaded ... is not digitally signed" on Windows, then "Press any key to continue" | Your organization lets PowerShell run only signed scripts, and this copy of Mordecai is from before setup checked for that. Download the newest [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip) and extract it (right-click it, then Extract All), then double-click `Install-Mordecai.cmd` in the new folder, or download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it: setup then runs on Node.js in the black window (see [If your organization blocks PowerShell](#the-easy-way-double-click-the-installer)). If the **Update Mordecai** icon stops this way, double-click it once more: the run that stopped already brought in the newest copy. |
 | The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |

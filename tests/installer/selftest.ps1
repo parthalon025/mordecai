@@ -275,6 +275,34 @@ try {
   Expect 'install-windows.cmd still asks "Install it now? Press Y to install or N to cancel: "' ($cmdText.Contains('choice /c YN /n /m "Install it now? Press Y to install or N to cancel: "'))
   Expect 'install-windows.cmd still says "Mordecai needs %~1. Windows may ask for permission; click Yes."' ($cmdText.Contains('echo Mordecai needs %~1. Windows may ask for permission; click Yes.'))
   Expect 'install-windows.cmd still installs Git and Node.js through :install_program with these names' ($cmdText.Contains('echo ==== Checking for Git') -and $cmdText.Contains('echo ==== Checking for Node.js') -and $cmdText.Contains('call :install_program "Git" "Git.Git"') -and $cmdText.Contains('call :install_program "Node.js (version %NODE_FLOOR% or newer)"'))
+  # Node.js's question and the download question (#326): Get-InstallPrompts holds the lines install-windows.cmd prints.
+  $prompts = @(Get-InstallPrompts)
+  foreach ($line in @("echo If Windows asks for an administrator's name and password and you don't have them, click No: setup then offers", 'echo another way.',
+      'echo Setup can download Node.js %PIN_VERSION% from nodejs.org into the setup folder and use it for Mordecai only. That',
+      'echo needs no administrator and changes nothing else on this computer.', 'choice /c YN /n /m "Download it now? Press Y to download or N to cancel: "')) {
+    Expect "install-windows.cmd still prints: $line" ($cmdText.Contains($line))
+    $words = ($line -replace '^echo ', '' -replace '^choice /c YN /n /m "|"$', '') -replace '%PIN_VERSION%', '24.24.0'
+    Expect "Get-InstallPrompts holds the line install-windows.cmd prints: $words" (@($prompts | Where-Object { $_.Contains($words) }).Count -eq 1)
+  }
+  Expect 'Get-InstallPrompts: Node.js''s question ends with the admin note, then "Install it now?"' (@($prompts | Where-Object { $_ -match 'Mordecai needs Node\.js[\s\S]*another way\.\r\nInstall it now\?' }).Count -eq 1)
+  # The download answer guard: a yes to "Download it now?" only with the sandbox's download folder as MORDECAI_DOWNLOAD_DIR.
+  $sandboxDownloads = Join-Path $scratch 'sandbox\harness\downloads'
+  $downloadYes = @(@{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'Y' })
+  $downloadNo = @(@{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'N' })
+  $refused = Get-UnsafeDownloadAnswer $downloadYes '' $sandboxDownloads
+  Expect "a yes to the download without MORDECAI_DOWNLOAD_DIR is refused (got: $refused)" ($refused -match 'for real')
+  Expect 'a yes to the download with another folder is refused' ($null -ne (Get-UnsafeDownloadAnswer $downloadYes (Join-Path $scratch 'elsewhere') $sandboxDownloads))
+  Expect 'a yes to the download with the sandbox''s folder is allowed' ($null -eq (Get-UnsafeDownloadAnswer $downloadYes $sandboxDownloads $sandboxDownloads))
+  Expect 'a yes to the download with the sandbox''s folder, written with a trailing \, is allowed' ($null -eq (Get-UnsafeDownloadAnswer $downloadYes "$sandboxDownloads\" $sandboxDownloads))
+  Expect 'a no to the download without MORDECAI_DOWNLOAD_DIR is allowed' ($null -eq (Get-UnsafeDownloadAnswer $downloadNo '' $sandboxDownloads))
+  Expect 'a catch-all yes reaches the download question: refused without the folder' ($null -ne (Get-UnsafeDownloadAnswer $catchAllYes '' $sandboxDownloads))
+  Expect 'a yes to "Install it now?" is not an answer to the download question' ($null -eq (Get-UnsafeDownloadAnswer $yes '' $sandboxDownloads))
+  Expect 'a yes to the download is not an answer to "Install it now?"' ($null -eq (Get-UnsafeWingetAnswer $downloadYes $realFirst $standIn))
+  Expect 'Get-DownloadRisk: a yes without the folder is refused where it is typed' ($null -ne (Get-DownloadRisk 'Y' '' $sandboxDownloads))
+  Expect 'Get-DownloadRisk: a yes with the folder is allowed where it is typed' ($null -eq (Get-DownloadRisk 'y' $sandboxDownloads $sandboxDownloads))
+  Expect 'Get-DownloadRisk: a yes in a run that passes no sandbox folder is refused' ($null -ne (Get-DownloadRisk 'Y' $sandboxDownloads ''))
+  Expect 'Download in a dialog without the sandbox''s folder is refused' ($null -ne (Get-ClickRisk 'Download' $standInFirst $standIn 0 ''))
+  Expect 'Download in a dialog with the sandbox''s folder is allowed' ($null -eq (Get-ClickRisk 'Download' $standInFirst $standIn 0 $sandboxDownloads))
   # Where the answer is typed, the same test runs on the run's real PATH.
   Expect 'Get-WingetRisk: a yes with the real winget first is refused' ($null -ne (Get-WingetRisk 'Y' $realFirst $standIn))
   Expect 'Get-WingetRisk: a yes with the stand-in first is allowed' ($null -eq (Get-WingetRisk 'y' $standInFirst $standIn))

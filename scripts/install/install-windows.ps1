@@ -33,6 +33,13 @@ $GestaltConnector = 'microsoftcopilotstudio'
 # version is already installed. Exit 0 and these run today's path; any other code means the install didn't happen.
 # install-windows.cmd lists the same codes (WINGET_WENT_IN); the installer lint holds the two lists equal.
 $WingetWentIn = @(0x8A15002B, 0x8A150061, 0x8A150109, 0x8A15010D)
+# The Node.js download when winget can't install it (docs/adr/0021): curl gives up when it can't connect within this many seconds,
+# or when the transfer stays below $DownloadLowSpeed bytes a second for $DownloadLowSpeedTime seconds. install-windows.cmd names
+# the same three (DOWNLOAD_CONNECT_WAIT, DOWNLOAD_LOW_SPEED, DOWNLOAD_LOW_SPEED_TIME); the installer lint holds them equal. This
+# route's download comes with #327.
+$DownloadConnectWait = 30
+$DownloadLowSpeed = 1000
+$DownloadLowSpeedTime = 60
 $Title = 'Mordecai setup'
 # The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and install-windows.cmd
 # names the same floor (the gate's installer lint holds them equal).

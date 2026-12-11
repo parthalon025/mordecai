@@ -53,8 +53,9 @@ if defined MORDECAI_SHORTCUT_DIR set "PROGRAMS=%MORDECAI_SHORTCUT_DIR%\Programs"
 set ICON_NAMES="Update Mordecai.lnk" "Update Mordecai.cmd" "Uninstall Mordecai.lnk" "Uninstall Mordecai.cmd"
 
 rem What the installers put in the setup folder. Only these are removed from it.
-set SETUP_FILES="app-dir" "installed-version" "repo" "branch" "gestalt" "check-updates" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "package.json" "package-lock.json" "ms-error.txt"
-set SETUP_MARKS="app-dir" "installed-version" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "node_modules\@microsoft\cmr-cli" "node_modules\@microsoft\managed-apps-cli"
+set SETUP_FILES="app-dir" "installed-version" "repo" "branch" "gestalt" "check-updates" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "package.json" "package-lock.json" "ms-error.txt" "npm-error.txt" "git-error.txt" "node-version" "node-download.zip"
+set SETUP_FOLDERS="node_modules" "node" "node-unpack"
+set SETUP_MARKS="app-dir" "installed-version" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "node_modules\@microsoft\cmr-cli" "node_modules\@microsoft\managed-apps-cli" "node-version" "node\node.exe"
 
 set "HAS_TASK="
 schtasks /Query /TN "%TASK%" >nul 2>&1 && set "HAS_TASK=1"
@@ -118,11 +119,12 @@ rem The setup folder goes only once it's empty: anything else in it stays.
 set "KEPT="
 if not defined SETUP_OK goto setup_done
 for %%n in (%SETUP_FILES%) do if exist "%TOOLS%\%%~n" del /f /q "%TOOLS%\%%~n" >nul 2>&1
-if exist "%TOOLS%\node_modules\" rd /s /q "%TOOLS%\node_modules" >nul 2>&1
+rem The folders setup fills: its packages, and the Node.js it downloaded when Windows couldn't install one (#326).
+for %%n in (%SETUP_FOLDERS%) do if exist "%TOOLS%\%%~n\" rd /s /q "%TOOLS%\%%~n" >nul 2>&1
 rd "%TOOLS%" >nul 2>&1
 if not exist "%TOOLS%\" goto setup_done
 set "BUSY="
-for %%n in (%SETUP_FILES% "node_modules") do if exist "%TOOLS%\%%~n" set "BUSY=1"
+for %%n in (%SETUP_FILES% %SETUP_FOLDERS%) do if exist "%TOOLS%\%%~n" set "BUSY=1"
 if defined BUSY (set "F=%TOOLS%" & call :left) else (set "KEPT=%TOOLS%")
 :setup_done
 

@@ -6,6 +6,13 @@
 //   Twenty-fifth rule, retry only: the trust option (--use-system-ca) is written only in the setup Module's constant (TRUST_OPTION in
 //     scripts/install/setup-check.mjs); each installer sets NODE_OPTIONS only inside its route's retrying helpers (RETRY_HELPERS);
 //     and every npm install and npm ci in the Windows installers runs through the route's npm helper (Invoke-Npm, npmCall).
+//   Twenty-sixth rule, the pinned download (#326, docs/adr/0021): setup's own Node.js comes from nodejs.org by one curl call
+//     per shell, held to its form: the system's curl by full path, -q first, https only, --fail, the named connect-wait and
+//     low-speed constants, saved as node-download.zip or .tar.gz, no redirect, no weakening, no verbose or trace output, and
+//     CURL_CA_BUNDLE, SSL_CERT_FILE, SSL_CERT_DIR and CURL_HOME unset for that call alone. --ssl-revoke-best-effort only in a
+//     retry. Each fallback shell (FALLBACK_SHELLS) reads its pin from downloads.txt and holds none of its own, runs certutil and
+//     tar from the system folder, checks for curl and tar before the download and the hash before the unpack. The two Windows
+//     shells name the same download constants.
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
 // tests/installer/npm-samples.mjs), the trust option, retry-env, the words and npm-stop. Each rule is red on its fixture every run.
 import { spawnSync } from "node:child_process";
@@ -88,6 +95,8 @@ const SHELL_PROFILES = String.raw`\.(?:bashrc|bash_profile|bash_login|profile|zs
 export const GLOBAL_CHANGES = [
   ["setx", /(^|[\s&|;(])setx(\.exe)?\s/i],
   ["SetEnvironmentVariable with User or Machine scope for a certificate or proxy variable", new RegExp(String.raw`SetEnvironmentVariable\(\s*['"](${NETWORK_VARIABLES})['"][^)]*\b(User|Machine)\b`, "i")],
+  // The Node.js download (#326) puts its folder first on PATH for the run only: any variable saved for the user or the computer.
+  ["SetEnvironmentVariable with User or Machine scope", /SetEnvironmentVariable\([^\n]*\b(User|Machine)\b/i],
   ["npm config set", /\bnpm(\.cmd)?\s+config\s+set\b/i],
   ["git config --global or --system", /\bgit(\.exe)?\s+(-c\s+\S+\s+)*config\b[^\n]*--(global|system)\b/i],
   ["Import-Certificate", /\bImport-Certificate\b/i],
@@ -166,6 +175,170 @@ export function npmHelperProblems(rel, text, helper) {
   return codeLinesOf(rel, text)
     .filter(({ line, n }) => RUNS_NPM_INSTALL.test(line) && !inside.has(n))
     .map(({ n }) => `${rel}:${n}: runs npm install or npm ci outside ${helper}. Every npm install goes through the route's npm helper, which tries once more after a certificate failure (the twenty-fifth rule).`);
+}
+
+// ---- Twenty-sixth rule: the pinned download (#326, docs/adr/0021) ----
+
+/** The shells that download setup's own Node.js when winget can't install it (#326; #327 adds the PowerShell route). */
+export const FALLBACK_SHELLS = { cmd: "scripts/install/install-windows.cmd" };
+/** The Windows shells, each naming the download's connect wait and low-speed limit once, the same values (cmd name, PowerShell name). */
+export const DOWNLOAD_CONSTANTS = [
+  ["DOWNLOAD_CONNECT_WAIT", "$DownloadConnectWait"],
+  ["DOWNLOAD_LOW_SPEED", "$DownloadLowSpeed"],
+  ["DOWNLOAD_LOW_SPEED_TIME", "$DownloadLowSpeedTime"],
+];
+export const DOWNLOAD_CONSTANT_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
+// The variables curl reads its certificates and settings from: each unset for the pinned download's call.
+export const CURL_VARIABLES = ["CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_HOME"];
+// curl by full path: the system folder's on Windows, the Mac's own.
+const CURL_PROGRAM = /"%SystemRoot%\\System32\\curl\.exe"|"?\$env:SystemRoot\\System32\\curl\.exe"?|\/usr\/bin\/curl\b/i;
+const ANY_CURL = /(?<![\w.-])curl(\.exe)?(?![\w-])/i;
+// A pinned download saves under setup's own fixed name (ADR 0021): node-download.zip on Windows, node-download.tar.gz on the Mac.
+const PINNED_NAME = /(?<![\w.-])node-download\.(zip|tar\.gz)(?![\w.])/;
+// The options a pinned download never carries: a redirect followed, certificate checking weakened, or curl's own reports, which can
+// print a proxy's credential.
+const BANNED_LONG = ["--location", "--location-trusted", "--insecure", "--proxy-insecure", "--ssl-no-revoke", "--verbose", "--trace", "--trace-ascii"];
+const BANNED_SHORT = /^-[A-Za-z]*[Lkv][A-Za-z]*$/;
+const BEST_EFFORT = /--ssl-revoke-best-effort\b/;
+
+// The words of a command line, quotes kept (a word in quotes stays one word).
+const words = (text) => text.match(/"[^"]*"|'[^']*'|[^\s"']+(?:"[^"]*"|'[^']*'|[^\s"']*)*/g) ?? [];
+const plain = (word) => word.replace(/^(["'])(.*)\1$/, "$2");
+const constantKey = (name) => name.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+
+// The block a line is in: for cmd the nearest ":label" above it, for PowerShell the "function" it is inside; as { name, start }.
+function blockOf(rel, lines, i) {
+  if (/\.cmd$/i.test(rel)) {
+    for (let j = i; j >= 0; j--) {
+      const m = /^:(\w+)/.exec(lines[j]);
+      if (m) return { name: m[1], start: j };
+    }
+    return { name: "", start: 0 };
+  }
+  if (/\.ps1$/i.test(rel)) {
+    for (let j = i; j >= 0; j--) {
+      const m = /^function\s+([\w-]+)/.exec(lines[j]);
+      if (m) return { name: m[1], start: j };
+      if (j < i && /^\}/.test(lines[j])) break;
+    }
+  }
+  return { name: "", start: 0 };
+}
+
+/** The problems of each pinned-download curl call in one installer file: a curl line that saves under setup's fixed name. */
+export function pinnedCurlProblems(rel, text) {
+  const problems = [];
+  const lines = String(text).split(/\r?\n/);
+  const at = (n) => `${rel}:${n}`;
+  for (const { line, n } of codeLinesOf(rel, text)) {
+    if (!ANY_CURL.test(line) || !PINNED_NAME.test(line) || /^\s*(if\s+not\s+exist|Test-Path)\b/i.test(line)) continue;
+    const say = (what) => problems.push(`${at(n)}: the pinned download ${what} (the twenty-sixth rule, docs/adr/0021).`);
+    const program = CURL_PROGRAM.exec(line);
+    if (!program) {
+      say("runs curl by name; it runs the system folder's curl by its full path (\"%SystemRoot%\\System32\\curl.exe\"; on the Mac /usr/bin/curl)");
+      continue;
+    }
+    const before = line.slice(0, program.index);
+    const args = words(line.slice(program.index + program[0].length)).map(plain);
+    if (args[0] !== "-q") say(`doesn't take -q as curl's first argument (it has ${args[0] ?? "none"}): without it curl reads a personal settings file (.curlrc, _curlrc) first`);
+    const value = (flag) => {
+      const k = args.indexOf(flag);
+      return k >= 0 ? (args[k + 1] ?? "") : null;
+    };
+    if (value("--proto") !== "=https") say("doesn't carry --proto =https: it fetches over HTTPS only");
+    if (!args.includes("--fail")) say("doesn't carry --fail: a failed HTTP answer is a failure");
+    for (const [flag, cmdName, psName] of [
+      ["--connect-timeout", ...DOWNLOAD_CONSTANTS[0]],
+      ["--speed-limit", ...DOWNLOAD_CONSTANTS[1]],
+      ["--speed-time", ...DOWNLOAD_CONSTANTS[2]],
+    ]) {
+      const v = value(flag);
+      if (v === null) say(`doesn't carry ${flag}: the connect wait and the low-speed limit end a download that can't connect or stalls`);
+      else if (!/\.sh$/i.test(rel) && ![cmdName, psName].some((name) => constantKey(v) === constantKey(name))) say(`gives ${flag} ${v}, not the named constant (${cmdName}, ${psName})`);
+    }
+    const out = value("-o");
+    if (out === null || !PINNED_NAME.test(out) || out.replace(PINNED_NAME, "") !== "") say(`saves as ${out ?? "nothing"}; it saves in the setup folder as node-download.zip (node-download.tar.gz on the Mac), by that bare name`);
+    const urls = args.filter((a) => /^[a-z]+:\/\//i.test(a));
+    if (urls.length !== 1 || !urls[0].startsWith("https://nodejs.org/dist/v")) say(`fetches ${urls.join(", ") || "no address"}; it fetches from nodejs.org's release folder, https://nodejs.org/dist/v<version>/<file name>`);
+    for (const a of args) {
+      if (BANNED_LONG.includes(a.split("=")[0]) || BANNED_SHORT.test(a)) say(`carries ${a}: no redirect is followed, no certificate check is weakened, and no -v, --verbose, --trace or --trace-ascii`);
+    }
+    // The four variables, unset for this call: on the Mac by env -u on the line; in cmd by set "NAME=" after a setlocal in the call's
+    // block; in PowerShell by $env:NAME = $null (or Remove-Item Env:NAME) in the call's function.
+    const block = blockOf(rel, lines, n - 1);
+    const above = lines.slice(block.start, n - 1).filter((l) => !/^\s*(rem\b|::|#)/i.test(l));
+    for (const name of CURL_VARIABLES) {
+      const unset = /\.sh$/i.test(rel)
+        ? new RegExp(String.raw`/usr/bin/env\b[^\n]*\s-u\s+${name}\b`).test(before)
+        : /\.cmd$/i.test(rel)
+          ? above.some((l) => /^\s*setlocal\b/i.test(l)) && above.some((l) => new RegExp(String.raw`^\s*set\s+"?${name}="?\s*$`, "i").test(l))
+          : above.some((l) => new RegExp(String.raw`\$env:${name}\s*=\s*\$null\b|Remove-Item\s+(-Path\s+)?Env:\\?${name}\b`, "i").test(l));
+      if (!unset) say(`keeps ${name} for curl; it is unset for the call (cmd: setlocal and set "${name}=" before it; the Mac: /usr/bin/env -u ${name})`);
+    }
+  }
+  return problems;
+}
+
+/** --ssl-revoke-best-effort anywhere in one installer file but a retry label (cmd) or a retry function (PowerShell): #343's one retry. */
+export function bestEffortProblems(rel, text) {
+  const lines = String(text).split(/\r?\n/);
+  return codeLinesOf(rel, text)
+    .filter(({ line }) => BEST_EFFORT.test(line))
+    .filter(({ n }) => /\.sh$/i.test(rel) || !/retry/i.test(blockOf(rel, lines, n - 1).name))
+    .map(({ n }) => `${rel}:${n}: carries --ssl-revoke-best-effort outside a retry label (cmd) or the one retry function (PowerShell). It goes only on the one retry after curl exits 35 or 60 (#343; the twenty-sixth rule).`);
+}
+
+/**
+ * One fallback shell's order and tools (`rel`, `text`): it reads the downloads list and holds no 64-hex literal or Node.js version of its
+ * own; it has a pinned download; certutil and tar run from the system folder by full path; the check for curl and tar comes before the
+ * first download, and the hash check before the unpack.
+ */
+export function fallbackShellProblems(rel, text) {
+  const problems = [];
+  const code = codeLinesOf(rel, text);
+  const say = (what) => problems.push(`${rel}: ${what} (the twenty-sixth rule, docs/adr/0021).`);
+  // What a line runs, not the words it shows: an echo's text is left out.
+  const runs = (line) => line.replace(/(^|\s)echo(\s.*)?$/i, "$1").replace(/Write-(Host|Step)\b.*$/i, "");
+  if (!code.some(({ line }) => /downloads\.txt\b/i.test(line))) say("doesn't read the downloads list (downloads.txt): the pin comes from that one file");
+  for (const { line, n } of code) {
+    if (/(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/i.test(line)) problems.push(`${rel}:${n}: holds a 64-hex literal; the checksum comes from the downloads list only (the twenty-sixth rule).`);
+    if (/(?<![\w.])v?\d+\.\d+\.\d+(?![\w.])/.test(runs(line))) problems.push(`${rel}:${n}: holds a version literal; the Node.js version comes from the downloads list only (the twenty-sixth rule).`);
+    for (const m of runs(line).matchAll(/(?<![\w-])(certutil|tar)(\.exe)?(?![\w-])/gi)) {
+      if (!/System32\\$/i.test(runs(line).slice(0, m.index))) problems.push(`${rel}:${n}: runs ${m[1]} by name; it runs the system folder's ${m[1]}.exe by its full path (the twenty-sixth rule).`);
+    }
+  }
+  const first = (re) => code.find(({ line }) => re.test(runs(line)))?.n ?? -1;
+  const curl = first(/curl(\.exe)?"?\s[^\n]*node-download\./i);
+  if (curl < 0) say("has no pinned download (a curl call that saves node-download.zip)");
+  for (const tool of ["curl", "tar"]) {
+    const check = first(new RegExp(String.raw`(exist|Test-Path)\b[^\n]*System32\\${tool}\.exe`, "i"));
+    if (check < 0) say(`never checks that ${tool}.exe is there: the "no built-in curl and tar" stop comes before the first download`);
+    else if (curl >= 0 && check > curl) say(`checks for ${tool}.exe at line ${check}, after the first download (line ${curl})`);
+  }
+  const hash = first(/certutil(\.exe)?"?\s[^\n]*-hashfile\b|\bGet-FileHash\b/i);
+  const unpack = first(/tar(\.exe)?"?\s+-x/i);
+  if (hash < 0) say("never checks the download's hash");
+  if (unpack < 0) say("never unpacks the download");
+  if (hash >= 0 && unpack >= 0 && hash > unpack) say(`checks the hash at line ${hash}, after the unpack at line ${unpack}: nothing is unpacked before its hash matches`);
+  return problems;
+}
+
+/** The Windows shells' download constants (`texts`: { cmd, ps }): each named once, a whole number, the same in both. */
+export function downloadConstantProblems(texts) {
+  const problems = [];
+  for (const [cmdName, psName] of DOWNLOAD_CONSTANTS) {
+    const found = {};
+    for (const [shell, name] of [["cmd", cmdName], ["ps", psName]]) {
+      const rel = DOWNLOAD_CONSTANT_SHELLS[shell];
+      const re = shell === "cmd" ? new RegExp(String.raw`^\s*set\s+"${name}=([^"]*)"\s*$`, "i") : new RegExp(String.raw`^\s*\$` + name.slice(1) + String.raw`\s*=\s*(.*?)\s*$`);
+      const defs = codeLinesOf(rel, texts[shell] ?? "").flatMap(({ line }) => (re.exec(line) ? [re.exec(line)[1]] : []));
+      if (defs.length !== 1) problems.push(`${rel}: names ${name} ${defs.length} times; it names it exactly once (the twenty-sixth rule).`);
+      else if (!/^\d+$/.test(defs[0])) problems.push(`${rel}: ${name} is ${defs[0]}; it is a whole number, written plainly (the twenty-sixth rule).`);
+      else found[shell] = defs[0];
+    }
+    if (found.cmd && found.ps && found.cmd !== found.ps) problems.push(`${cmdName} (${found.cmd}) and ${psName} (${found.ps}) differ; the two Windows shells name the same values (the twenty-sixth rule).`);
+  }
+  return problems;
 }
 
 // ---- The rules, and the setup Module's npm pieces, proven every run ----
@@ -398,8 +571,88 @@ export function networkFailures(app, files, harness) {
   expect("a bare npm install outside npmCall", npmHelperProblems("x.mjs", 'function npmCall(kind, args) {\n  return npm(args);\n}\nnpm(["install", "--no-fund"]);\n', "npmCall"), 1);
   expect("npm config get is not an install", npmHelperProblems("x.ps1", "& npm config get registry\n", "Invoke-Npm"), 0);
 
+  // Twenty-sixth rule: the pinned download. Each fixture is one curl call in a made-up installer file; the good one passes.
+  const unset = ["setlocal", ...CURL_VARIABLES.map((name) => `set "${name}="`)];
+  const goodCurl = '"%SystemRoot%\\System32\\curl.exe" -q --proto =https --fail --show-error --progress-bar --connect-timeout %DOWNLOAD_CONNECT_WAIT% --speed-limit %DOWNLOAD_LOW_SPEED% --speed-time %DOWNLOAD_LOW_SPEED_TIME% -o node-download.zip https://nodejs.org/dist/v%PIN_VERSION%/%PIN_FILE%';
+  const cmdCall = (call, before = unset, label = ":node_curl") => [label, ...before, call, "endlocal & exit /b %ERRORLEVEL%", ""].join("\r\n");
+  const curlCase = (what, text, count, rel = "x.cmd") => expect(`pinned download: ${what}`, pinnedCurlProblems(rel, text), count);
+  curlCase("the call as the rule reads it", cmdCall(goodCurl), 0);
+  curlCase("no -q", cmdCall(goodCurl.replace(" -q", "")), 1);
+  curlCase("-q later in the line", cmdCall(goodCurl.replace(" -q --proto =https", " --proto =https -q")), 1);
+  curlCase("CURL_CA_BUNDLE kept", cmdCall(goodCurl, unset.filter((l) => !l.includes("CURL_CA_BUNDLE"))), 1);
+  curlCase("the four variables unset with no setlocal, so for the rest of the run", cmdCall(goodCurl, unset.slice(1)), 4);
+  curlCase("the variables unset in another label", [":other", ...unset, ":node_curl", goodCurl, ""].join("\r\n"), 4);
+  for (const flag of ["-v", "--verbose", "--trace curl.log", "--trace-ascii curl.log", "-L", "--location", "-k", "--insecure", "--ssl-no-revoke", "-sSL"]) {
+    curlCase(`carries ${flag}`, cmdCall(goodCurl.replace(" --fail", ` ${flag} --fail`)), 1);
+  }
+  curlCase("no --proto =https", cmdCall(goodCurl.replace(" --proto =https", "")), 1);
+  curlCase("no --fail", cmdCall(goodCurl.replace(" --fail", "")), 1);
+  curlCase("no connect wait", cmdCall(goodCurl.replace(" --connect-timeout %DOWNLOAD_CONNECT_WAIT%", "")), 1);
+  curlCase("no low-speed limit", cmdCall(goodCurl.replace(" --speed-limit %DOWNLOAD_LOW_SPEED% --speed-time %DOWNLOAD_LOW_SPEED_TIME%", "")), 2);
+  curlCase("a connect wait written as a number, not the constant", cmdCall(goodCurl.replace("%DOWNLOAD_CONNECT_WAIT%", "30")), 1);
+  curlCase("saved under another name", cmdCall(goodCurl.replace("-o node-download.zip", "-o node-download.zip.part -O").replace("node-download.zip.part", "%PIN_FILE% node-download.zip")), 1);
+  curlCase("saved into a path", cmdCall(goodCurl.replace("-o node-download.zip", '-o "%TOOLS%\\node-download.zip"')), 1);
+  curlCase("from another host", cmdCall(goodCurl.replace("https://nodejs.org/dist/", "https://mirror.example/dist/")), 1);
+  curlCase("over http", cmdCall(goodCurl.replace("https://nodejs.org", "http://nodejs.org")), 1);
+  curlCase("curl by name", cmdCall(goodCurl.replace('"%SystemRoot%\\System32\\curl.exe"', "curl.exe")), 1);
+  curlCase("the Mac's call form", "/usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q --proto =https --fail --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o node-download.tar.gz \"https://nodejs.org/dist/v$version/$file\"\n", 0, "x.sh");
+  curlCase("the Mac's call keeping CURL_HOME", "/usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR /usr/bin/curl -q --proto =https --fail --connect-timeout 30 --speed-limit 1000 --speed-time 60 -o node-download.tar.gz \"https://nodejs.org/dist/v$version/$file\"\n", 1, "x.sh");
+  curlCase("another curl that saves another file is not the pinned download", 'curl.exe -fsSL -o "%WORK%\\mordecai.zip" "%URL%"\r\n', 0);
+  const effort = (what, text, count, rel = "x.cmd") => expect(`best-effort revocation: ${what}`, bestEffortProblems(rel, text), count);
+  effort("on the pinned download", cmdCall(goodCurl.replace(" -q", " -q --ssl-revoke-best-effort")), 1);
+  effort("in a retry label", cmdCall(goodCurl.replace(" -q", " -q --ssl-revoke-best-effort"), unset, ":node_curl_retry"), 0);
+  effort("in the retry function", "function Invoke-NodeDownloadRetry {\n  & curl.exe -q --ssl-revoke-best-effort\n}\n", 0, "x.ps1");
+  effort("in another function", "function Get-Node {\n  & curl.exe -q --ssl-revoke-best-effort\n}\n", 1, "x.ps1");
+  effort("in a comment", "rem never --ssl-revoke-best-effort outside the retry\r\n", 0);
+
+  // One fallback shell: the list read, no pin of its own, the tools by full path, the checks in order.
+  const shell = [
+    'set "DOWNLOADS=%~dp0downloads.txt"',
+    'if not exist "%SystemRoot%\\System32\\curl.exe" goto node_no_tools',
+    'if not exist "%SystemRoot%\\System32\\tar.exe" goto node_no_tools',
+    cmdCall(goodCurl),
+    `for /f "skip=1 delims=" %%h in ('"%SystemRoot%\\System32\\certutil.exe" -hashfile node-download.zip SHA256 2^>nul') do set "GOT_HASH=%%h"`,
+    '"%SystemRoot%\\System32\\tar.exe" -xf node-download.zip -C node-unpack --strip-components=1 >nul 2>&1',
+    "echo This version of Windows has no built-in curl and tar, which setup downloads Node.js with.",
+    "",
+  ].join("\r\n");
+  const order = (what, text, count) => expect(`fallback shell: ${what}`, fallbackShellProblems("x.cmd", text), count);
+  order("the shell as the rule reads it", shell, 0);
+  order("no downloads list read", shell.replace("downloads.txt", "pins.txt"), 1);
+  order("a 64-hex pin of its own", `${shell}set "PIN_HASH=${"a".repeat(64)}"\r\n`, 1);
+  order("a Node.js version of its own", `${shell}set "PIN_VERSION=24.24.0"\r\n`, 1);
+  order("certutil by name", shell.replace('"%SystemRoot%\\System32\\certutil.exe"', "certutil"), 1);
+  order("tar by name", shell.replace('"%SystemRoot%\\System32\\tar.exe" -xf', "tar -xf"), 1);
+  order("the hash checked after the unpack", shell.replace(/^(for \/f .*)\r\n(".*tar\.exe" -xf.*)$/m, "$2\r\n$1"), 1);
+  order("no check for curl", shell.replace(/^if not exist .*curl\.exe.*\r\n/m, ""), 1);
+  order("the check for tar after the download", shell.replace(/^(if not exist .*tar\.exe.*)\r\n([\s\S]*?endlocal[^\r\n]*)\r\n/m, "$2\r\n$1\r\n"), 1);
+  order("no pinned download", shell.replace(goodCurl, "rem no download"), 1);
+
+  // The download constants: once each, whole numbers, the same in both Windows shells.
+  const constCmd = 'set "DOWNLOAD_CONNECT_WAIT=30"\r\nset "DOWNLOAD_LOW_SPEED=1000"\r\nset "DOWNLOAD_LOW_SPEED_TIME=60"\r\n';
+  const constPs = "$DownloadConnectWait = 30\r\n$DownloadLowSpeed = 1000\r\n$DownloadLowSpeedTime = 60\r\n";
+  expect("download constants the same", downloadConstantProblems({ cmd: constCmd, ps: constPs }), 0);
+  expect("download constants that differ", downloadConstantProblems({ cmd: constCmd, ps: constPs.replace("= 30", "= 20") }), 1);
+  expect("a download constant missing", downloadConstantProblems({ cmd: constCmd.replace(/^set "DOWNLOAD_LOW_SPEED=.*\r\n/m, ""), ps: constPs }), 1);
+  expect("a download constant named twice", downloadConstantProblems({ cmd: constCmd + 'set "DOWNLOAD_CONNECT_WAIT=30"\r\n', ps: constPs }), 1);
+  expect("a download constant that isn't a number", downloadConstantProblems({ cmd: constCmd, ps: constPs.replace("= 1000", "= '1000'") }), 1);
+
+  // The global-change forms of the download (#326): any User or Machine SetEnvironmentVariable, reg add on an Environment key.
+  for (const [rel, line] of [
+    ["x.ps1", "[Environment]::SetEnvironmentVariable('Path', \"$node;$path\", 'User')"],
+    ["x.ps1", "[Environment]::SetEnvironmentVariable('MORDECAI_NODE', $dir, [EnvironmentVariableTarget]::Machine)"],
+    ["x.cmd", 'reg add "HKCU\\Environment" /v Path /t REG_EXPAND_SZ /d "%TOOLS%\\node;%PATH%" /f'],
+  ]) {
+    expect(`no global change: ${line}`, globalChangeProblems(rel, `${line}\n`), 1);
+  }
+  expect("no global change, allowed: PATH for the run", globalChangeProblems("x.cmd", 'set "PATH=%TOOLS%\\node;%PATH%"\n'), 0);
+  expect("no global change, allowed: a Process-scope variable", globalChangeProblems("x.ps1", "[Environment]::SetEnvironmentVariable('Path', $p, 'Process')\n"), 0);
+
   // The rules on this repository.
   const read = (rel) => fs.readFileSync(path.join(app, rel), "utf8");
+  for (const rel of files) failures.push(...pinnedCurlProblems(rel, read(rel)), ...bestEffortProblems(rel, read(rel)));
+  for (const rel of Object.values(FALLBACK_SHELLS)) failures.push(...fallbackShellProblems(rel, read(rel)));
+  failures.push(...downloadConstantProblems({ cmd: read(DOWNLOAD_CONSTANT_SHELLS.cmd), ps: read(DOWNLOAD_CONSTANT_SHELLS.ps) }));
   for (const rel of files) {
     const text = read(rel);
     failures.push(...weakeningProblems(rel, text), ...globalChangeProblems(rel, text), ...trustOptionProblems(rel, text));
