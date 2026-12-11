@@ -283,6 +283,28 @@ ok(
     !/\bteams?\b|Microsoft|Copilot/i.test(v1155.name + v1155.summary),
   "1.15.5 wording",
 );
+// 1.15.6: the second part of the failure hunt's installer fixes (#274), grouped by what a Manager notices: the sign-in (the account
+// question, the time limit, the stops that name the account), company networks (the proxy retries), the stops' words (npm's own
+// words, the way back in) and sharing. The note never names the product or Microsoft, and never shows a proxy's address.
+const v1156 = RELEASES.find((r) => r.version === "1.15.6")!;
+ok(!!v1156 && RELEASES[RELEASES.indexOf(v1156) + 1] === v1155, `release 1.15.6 follows 1.15.5 (got ${RELEASES[RELEASES.indexOf(v1156) + 1]?.version})`);
+ok(
+  v1156?.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    "Sign in with the right account /handbook; Set up on more company networks /handbook; Stops say what happened and how to start again /handbook; Sharing says only what was made /handbook",
+  `1.15.6 items (got ${v1156?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(/already signed in to/.test(v1156?.summary ?? "") && /proxy/.test(v1156?.summary ?? "") && /whose move it is/.test(v1156?.summary ?? ""), "1.15.6's summary names the account question, the proxy and whose move a stop is");
+ok(
+  /continue as that account or use a different one/.test(v1156?.items[0]?.text ?? "") && /10 minutes/.test(v1156?.items[0]?.text ?? "") && /names the account setup used/.test(v1156?.items[0]?.text ?? ""),
+  "1.15.6 says setup asks which account, ends a sign-in after 10 minutes and names the account in its stops",
+);
+ok(/try once more through your computer's proxy/.test(v1156?.items[1]?.text ?? "") && /without showing its address/.test(v1156?.items[1]?.text ?? ""), "1.15.6 says setup retries through the proxy and never shows its address");
+ok(/what npm reported/.test(v1156?.items[2]?.text ?? "") && /the way you started it/.test(v1156?.items[2]?.text ?? ""), "1.15.6 says the npm stop quotes npm and every stop says how to start again");
+ok(/counts only when one was made/.test(v1156?.items[3]?.text ?? "") && /who can open the link/.test(v1156?.items[3]?.text ?? ""), "1.15.6 says a link counts only when made and the Mac names who can open it");
+ok(
+  !!v1156 && !v1156.items.some((i) => /\bteams?\b|Microsoft|Copilot|AADSTS|Conditional Access/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|Copilot/i.test(v1156.name + v1156.summary),
+  "1.15.6 wording",
+);
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

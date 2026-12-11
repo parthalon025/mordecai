@@ -83,8 +83,10 @@ set "SRC="
 for /d %%d in ("%WORK%\x\*") do if not defined SRC set "SRC=%%d"
 if not defined SRC goto download_failed
 
+set "GET_FIRST_INSTALL="
 if exist "%DEST%\" goto update_copy
 echo Putting Mordecai in "%DEST%"
+set "GET_FIRST_INSTALL=1"
 robocopy "%SRC%" "%DEST%" /E /NFL /NDL /NJH /NJS /NP >nul
 goto copied
 :update_copy
@@ -100,8 +102,13 @@ if errorlevel 8 goto copy_failed
 if not exist "%DEST%\scripts\install\install-windows.cmd" goto copy_failed
 rd /s /q "%WORK%" 2>nul
 
+rem How this run started, for the stops that tell the Manager to run setup again (MORDECAI_ENTRY; the setup Module's table names the words). Kept when set already.
+rem A first install until a finished one wrote installed-version in the setup folder (the test the installers use for an update), so a first install that
+rem stopped and is run again still names no Update Mordecai icon: it isn't made until an install finishes.
+if not exist "%TOOLS%\installed-version" set "GET_FIRST_INSTALL=1"
 set "MORDECAI_REPO=%REPO%"
 set "MORDECAI_BRANCH=%BRANCH%"
+if not defined MORDECAI_ENTRY if defined GET_FIRST_INSTALL (set "MORDECAI_ENTRY=get-mordecai") else (set "MORDECAI_ENTRY=get-mordecai-update")
 if not "%PS_OK%"=="ok" goto install_without_powershell
 rem The second question, asked with the real thing: execution policy doesn't govern a command, so PowerShell can answer the
 rem first and then refuse the script file. PowerShell runs probe-windows.ps1, beside install-windows.ps1 in the copy it is
@@ -182,7 +189,7 @@ goto done
 echo Check your internet connection and try again.
 goto done
 :proxy_stop_code
-echo This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.
+echo This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.
 echo Tell them curl ended with code %STOP_CODE%.
 goto done
 :script_stop
@@ -243,7 +250,7 @@ rem proxy and still couldn't get through: the proxy refused or asked for a sign-
 rem requested URL returned error: 403" or 407; older curl with 56), or couldn't be reached. Anything else (a 35 that names no
 rem certificate: a firewall or proxy that resets the handshake) is a stop below, chosen by the retry's code.
 rem The installer lint holds these codes and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES
-rem (tests/lint/installer-network.mjs), the same in every shell.
+rem (tests/lint/installer-network.mjs), the same in every shell, and the proxy stop's codes to CURL_PROXY_STOP_CODES (setup-check.mjs).
 set "CERTIFICATE_STOP="
 if "%RETRY_CODE%"=="60" set "CERTIFICATE_STOP=1"
 if "%RETRY_CODE%"=="2" if "%GETTER_RETRY%"=="60" set "CERTIFICATE_STOP=1"
@@ -257,7 +264,7 @@ goto download_stop_code
 rd /s /q "%WORK%" 2>nul
 echo.
 echo Setup stopped: couldn't download Mordecai.
-echo This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.
+echo This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.
 echo Show them the curl line above.
 goto done
 :certificate_stop

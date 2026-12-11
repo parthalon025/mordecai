@@ -1,6 +1,6 @@
 #!/bin/bash
 # Mac: downloads the newest Mordecai release and starts its installer. Paste this line into Terminal:
-#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"
+#   for u in https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh https://github.com/parthalon025/mordecai/releases/download/installer/get-mordecai.sh; do s="$(curl -fsSL "$u")" || s=""; case "$s" in '#!'*) break;; esac; done; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Setup stopped: couldn't download Mordecai's setup program. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address). Or download Mordecai.zip in your browser from https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong)."; (exit 1);; esac
 # (bash -c, not a pipe into bash, so the installer can still ask its questions in Terminal.)
 # First run: puts Mordecai in a Mordecai folder in your home folder. Later runs: update that folder,
 # keeping what makes the app yours (ms.config.json, gestalt.config.json, generated, the Git history), then publish.
@@ -9,6 +9,17 @@
 # by hand (for testing) always downloads that branch. MORDECAI_ARCHIVE set by the installer harness (tests/installer)
 # names a Mordecai zip on this computer to use instead of any lookup or download; a Manager never sets it.
 set -euo pipefail
+
+# How setup started, for the words of its stops (spec #305, MORDECAI_ENTRY, frozen in docs/adr/0016): the Update Mordecai icon exports
+# MORDECAI_DIR, MORDECAI_SETUP_DIR and MORDECAI_REPO together, so all three set means update-icon; anything else is the pasted Terminal line.
+# A marker the caller already set (even empty) is kept.
+# entry-begin
+[ -n "${MORDECAI_ENTRY+x}" ] || if [ -n "${MORDECAI_DIR:-}" ] && [ -n "${MORDECAI_SETUP_DIR:-}" ] && [ -n "${MORDECAI_REPO:-}" ]; then
+  MORDECAI_ENTRY=update-icon
+else
+  MORDECAI_ENTRY=terminal-line
+fi
+# entry-end
 
 # The installer records where it put the app and where updates come from, so every way of
 # updating finds the same copy instead of making a second app.
@@ -67,4 +78,4 @@ else
     || { echo "Setup stopped: couldn't copy the new version into $DEST."; exit 1; }
 fi
 
-MORDECAI_REPO="$REPO" MORDECAI_BRANCH="$BRANCH" bash "$DEST/scripts/install/install-mac.sh"
+MORDECAI_ENTRY="$MORDECAI_ENTRY" MORDECAI_REPO="$REPO" MORDECAI_BRANCH="$BRANCH" bash "$DEST/scripts/install/install-mac.sh"

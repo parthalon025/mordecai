@@ -47,6 +47,34 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.15.6",
+    date: "2026-12-11",
+    name: "Setup shows the account it signs in with",
+    summary: "Setup now asks before it uses the account it is already signed in to, ends a sign-in that never comes back, tries once more through your computer's proxy, and says what was refused and whose move it is.",
+    items: [
+      {
+        title: "Sign in with the right account",
+        text: "Before it registers your copy, setup now shows the account it is already signed in to and asks whether to continue as that account or use a different one. A sign-in whose browser never comes back ends after 10 minutes instead of waiting for ever, and before the browser opens setup says to leave its tab open until it says you can close the window. When registering or signing in is refused, the stop names the account setup used, says what was refused and whose move it is, and quotes the reason it was given with private details hidden. When an environment ID from IT is refused, the stop names the setting IT must check. The install guide's note for IT says what setup does when a sign-in never comes back, and its uninstall steps say the setup tool's sign-in stays, so installing again shows that account and offers a different one.",
+        to: "/handbook",
+      },
+      {
+        title: "Set up on more company networks",
+        text: "On a network that needs a proxy, the setup tool, the upload of your copy and the Windows download of Node.js now try once more through your computer's proxy, and so does the Mac's Update icon, also when it runs with the Node.js setup downloaded for you. If they still fail, the stop names the proxy without showing its address, also when the proxy refuses or asks for a sign-in. On a Mac, when the line you paste into Terminal gets no script from its first address, it tries the release download on github.com.",
+        to: "/handbook",
+      },
+      {
+        title: "Stops say what happened and how to start again",
+        text: "When npm fails, setup runs it once more to read what npm reported and says that, instead of guessing from the address it downloads from. Every stop you can recover from now says how to run setup again the way you started it: the installer you double-clicked, the Update icon or the line you pasted into Terminal. On a Mac, the pasted lines say when their download failed.",
+        to: "/handbook",
+      },
+      {
+        title: "Sharing says only what was made",
+        text: "On Windows, a link for everyone in your organization counts only when one was made; otherwise setup says so and offers to share with specific people. On a Mac, setup's closing words now say who can open the link, an update asks about sharing again when you chose to share later, and a refused share repeats the reason it was given and asks again at the next update.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.15.5",
     date: "2026-12-11",
     name: "Setup works on more company computers",

@@ -279,6 +279,8 @@ try {
       $extra['npm_config_logs_dir'] = Join-Path $sandbox.Dir 'npm-logs'
       New-Item -ItemType Directory -Force -Path $extra['npm_config_logs_dir'] | Out-Null
     }
+    # FAKE_NPM_STATE: a folder of the phase's own (not made until used) for the stand-in npm's :once markers (FAKE_NPM_FAIL=install:EBUSY:once).
+    $extra['FAKE_NPM_STATE'] = Join-Path $sandbox.Dir "npm-state-$($i + 1)"
     # Pristine (the scenario's field): the working tree's generated folder, which the stand-in setup tool puts back into a connector file it
     # trimmed for a data policy (FAKE_MS_SKIP) when a later add comes without the policy.
     if ($def.Pristine) { $extra['FAKE_MS_PRISTINE'] = Join-Path $RepoRoot 'generated' }
@@ -300,16 +302,34 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "proxy-samples.mjs couldn't write the settings fixtures to $settingsDir." }
     $extra['MORDECAI_PROXY_SETTINGS'] = Join-Path $settingsDir "harness-$proxySettings.txt"
     $extra['FAKE_NPM_PROXY'] = $fixtureProxy
-    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'canary') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture or canary)." }
+    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'credential', 'canary', 'held', 'stand-in') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture, credential, canary, held or stand-in)." }
     if ($ph.RunProxy -eq 'fixture' -or $ph.HandOn) { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
+    # RunProxy = credential (#381): the run's own HTTPS_PROXY and HTTP_PROXY are the held port behind a made-up user name and password,
+    # which setup must never send, show or write (NotLogged holds the harness's logs to it).
+    if ($ph.RunProxy -eq 'credential') { $extra['HTTPS_PROXY'] = "http://user:secret@127.0.0.1:$($heldPort.Port)"; $extra['HTTP_PROXY'] = $extra['HTTPS_PROXY'] }
+    # RunProxy = held | stand-in (#382): the run's own HTTPS_PROXY and HTTP_PROXY are the closed port the phase holds (the first push fails
+    # at once with "Failed to connect"), or the stand-in Git host's proxy (ProxyAnswer says how it answers). GitProxy = held: Git's own
+    # proxy setting for this run (GIT_CONFIG_COUNT, never a settings file) is the held port, so a push to a .invalid host reaches nothing
+    # while the run has no proxy variable at all.
+    if ($ph.RunProxy -eq 'held') { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
+    if ($ph.RunProxy -eq 'stand-in') { $extra['HTTPS_PROXY'] = $sandbox.GitHost; $extra['HTTP_PROXY'] = $sandbox.GitHost }
+    if ($ph.GitProxy) {
+      if ($ph.GitProxy -ne 'held') { throw "Unknown Git proxy '$($ph.GitProxy)' (held)." }
+      $extra['GIT_CONFIG_COUNT'] = '1'; $extra['GIT_CONFIG_KEY_0'] = 'http.proxy'; $extra['GIT_CONFIG_VALUE_0'] = $fixtureProxy
+    }
     # FirstTry = held (#380): a getter runs with no MORDECAI_ARCHIVE, and its first try goes to the closed port the phase holds, so it
     # fails at once (curl exit 7) without reaching the network: through the sandbox's curl settings (proxy = the held port, in its home,
     # which curl reads), or, with RunProxy = canary, through the run's own HTTPS_PROXY, the held port behind a user name and a password
     # that would run as a command if cmd ever expanded it (http://user:secret&echo&CANARY@127.0.0.1:<port>).
     $curlSettings = ''
-    if ($ph.FirstTry) {
+    # On any other entry (#384) it is the Node.js download's first try, which reads no curl settings (curl -q): through the run's own
+    # HTTPS_PROXY, the held port, with no download folder (NodeDownload unset), so the Download answer is allowed only under that guard.
+    if ($ph.FirstTry -and $ph.Entry -notin 'get-mordecai', 'update-icon', 'app-getter') {
       if ($ph.FirstTry -ne 'held') { throw "Unknown first try '$($ph.FirstTry)' (held)." }
-      if ($ph.Entry -notin 'get-mordecai', 'update-icon', 'app-getter') { throw "FirstTry is for a getter entry, not '$($ph.Entry)'." }
+      if ($ph.RunProxy -or $ph.NodeDownload -or $ph.Proxy) { throw 'FirstTry = held on an installer entry is the Node.js download''s first try: no RunProxy, NodeDownload or Proxy.' }
+      $extra['HTTPS_PROXY'] = $fixtureProxy
+    } elseif ($ph.FirstTry) {
+      if ($ph.FirstTry -ne 'held') { throw "Unknown first try '$($ph.FirstTry)' (held)." }
       $extra['MORDECAI_ARCHIVE'] = $null
       if ($ph.RunProxy -eq 'canary') { $extra['HTTPS_PROXY'] = "http://user:secret&echo&CANARY@127.0.0.1:$($heldPort.Port)" }
       elseif ($ph.RunProxy) { throw 'FirstTry = held takes RunProxy canary or none.' }
@@ -327,8 +347,10 @@ try {
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     # A yes to "Download it now?" downloads from nodejs.org unless MORDECAI_DOWNLOAD_DIR is the sandbox's folder.
-    # A yes with no MORDECAI_DOWNLOAD_DIR is allowed only when the run's curl reaches nothing but the stand-in host's proxy (#343).
-    $proxyGuarded = -not (Get-ProxyGuardRisk $childEnv $sandbox.GitHost)
+    # A yes with no MORDECAI_DOWNLOAD_DIR is allowed only when the run's curl reaches nothing but the stand-in host's proxy (#343), or its
+    # first try goes to the held port through the run's own HTTPS_PROXY (#384).
+    $heldAddress = if ($ph.FirstTry) { $fixtureProxy } else { '' }
+    $proxyGuarded = Test-DownloadProxyGuard $childEnv $sandbox.GitHost $heldAddress
     $unsafe = Get-UnsafeDownloadAnswer $console "$($childEnv['MORDECAI_DOWNLOAD_DIR'])" (Get-DownloadDir $sandbox) -ProxyGuarded:$proxyGuarded
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     # A getter with no MORDECAI_ARCHIVE downloads with curl: only under the same guard.
@@ -348,29 +370,36 @@ try {
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
-    Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
+    # A proxy address's user name and password are logged as <credentials> (#381: NotLogged), as the stand-ins log them.
+    Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$("$($extra[$_])" -replace '^([a-z][a-z0-9+.-]*://)?[^@/]*@', '$1<credentials>@')" }) -join '; ')"
     $globalBefore = Get-GlobalSettings $sandbox
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
     $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
     $gcmBefore = (Read-JsonLines $sandbox.GcmLog).Count
     $hostBefore = (Read-JsonLines $sandbox.GitHostLog).Count
+    $pushesBefore = @(Get-PushRoutes $sandbox.GitTrace2 $fixtureProxy $sandbox.GitHost).Count
     $wingetBefore = if ($bare) { (Read-JsonLines $bare.Winget.Log).Count } else { 0 }
     # The uninstaller asks Task Scheduler about the weekly check by name; its copy in the setup folder must take the
     # harness's throwaway name (MORDECAI_TASK_NAME), or it would find, list and delete the real task.
     if ($ph.Entry -eq 'uninstall' -and $before.Task -and (Get-Content -LiteralPath $file -Raw) -notmatch 'MORDECAI_TASK_NAME') {
       throw "This computer has the real scheduled task 'Mordecai update check' and $file doesn't take its task name from MORDECAI_TASK_NAME: running it would delete the real task."
     }
+    # ChildrenEnded (#355): what the stand-in recorded before this phase; the check runs inside Invoke-Installer, before its clean-up.
+    $hangsBefore = @(Read-JsonLines (Join-Path $sandbox.Harness 'fake-ms-hang.jsonl')).Count
+    $beforeCleanUp = if ($ph.ChildrenEnded) { { param($since) Test-ChildrenEnded $sandbox $hangsBefore $since } } else { $null }
     $turn = Enter-ClipboardTurn
     try {
-      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir -ProxyAddress $sandbox.GitHost `
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir -ProxyAddress $sandbox.GitHost -HeldAddress $heldAddress `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
-        -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64')
+        -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64') -BeforeCleanUp $beforeCleanUp
     } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
     $gcmCalls = @(Read-JsonLines $sandbox.GcmLog | Select-Object -Skip $gcmBefore)
     $hostCalls = @(Read-JsonLines $sandbox.GitHostLog | Select-Object -Skip $hostBefore)
+    # Git's event trace holds the run's own proxy variables; a user name and password in them is written <credentials> (#381, #382).
+    Hide-TraceCredentials $sandbox
     # Every start of PowerShell this phase made on the blocked route, and the ones that weren't the route check.
     $ps = Get-PowerShellStartsVerdict (Get-PowerShellStartsDir $sandbox) $psStartsBefore
     $psStarts = @($ps.Starts)
@@ -426,6 +455,14 @@ try {
       ForEach-Object { "ms was never asked: $_ (it was asked: $(($calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" })
     # MsCallCounts: the exact number of calls of each kind (a second update publishes twice: '^app deploy$' = 1).
     $seen = @($seen) + @(Test-MsCallCounts $calls $ph.MsCallCounts)
+    # MsOrder: calls this run made in that order (the sign-out before the new sign-in, #356).
+    $seen = @($seen) + @(Test-MsOrder $calls @($ph.MsOrder | Where-Object { $_ }))
+    # The guard by the phase's last app install (#386): one npm run build after a good one; no upload (git push, from Git's event
+    # trace, read only for a phase that stopped) and no publish after a failed one that ended in a stop.
+    $pushCount = if ($stopped) { @(Get-PushRoutes $sandbox.GitTrace2 $fixtureProxy $sandbox.GitHost -Skip $pushesBefore).Count } else { 0 }
+    $seen = @($seen) + @(Test-AppBuild -NpmCalls $npmCalls -MsCalls $calls -Pushes $pushCount -Stopped:$stopped)
+    # LockKept: the uploaded commit carries the release's package-lock.json.
+    if ($ph.LockKept) { $seen = @($seen) + @(Test-LockKept -AppDir $appDir -MsCalls $calls -Release ([IO.File]::ReadAllText((Join-Path $RepoRoot 'package-lock.json')))) }
     # LastSaw / LastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show, apart from
     # what the setup tool itself printed in the black window above it.
     $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +
@@ -475,8 +512,12 @@ try {
     }
     # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-TrustRetry).
     $seen = @($seen) + @(Test-TrustRetry -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
-    # NpmProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
+    # NpmProxied, MsProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
     $seen = @($seen) + @(Test-NpmProxy -NpmCalls $npmCalls -MsCalls $calls -Phase $ph -Proxy $fixtureProxy)
+    # ChildrenEnded (#355): right after the stop, before the harness stopped anything of the run, no process the stand-in recorded still ran.
+    if ($ph.ChildrenEnded) { $seen = @($seen) + @($r.BeforeCleanUp) }
+    # NotLogged (#381): text no harness log of this run holds (the stand-ins' logs, Git's trace, this run's log so far).
+    if ($ph.NotLogged) { $seen = @($seen) + @(Test-NotLogged $sandbox @($ph.NotLogged)) }
     # Connects: how many CONNECT requests the stand-in host's inspecting proxy answered in this run (each curl call through it is one).
     if ($null -ne $ph.Connects) {
       $connects = @($hostCalls | Where-Object { $_.method -eq 'CONNECT' }).Count
@@ -485,6 +526,13 @@ try {
     # ConnectTo: the host:port every CONNECT request of this run asked for (#380: github.com:443).
     if ($ph.ConnectTo) {
       foreach ($c in @($hostCalls | Where-Object { $_.method -eq 'CONNECT' -and $_.path -ne $ph.ConnectTo })) { $seen = @($seen) + @("a CONNECT request asked for $($c.path), not $($ph.ConnectTo)") }
+    }
+    # PushProxied (#382): how each git push of this run went, in order, from Git's event trace: 'direct' (no HTTPS_PROXY), 'held' (the
+    # closed port the phase holds), 'stand-in' (the stand-in Git host's proxy), 'stand-in+loopback' (that, with loopback in NO_PROXY).
+    if ($ph.PushProxied) {
+      $pushes = @(Get-PushRoutes $sandbox.GitTrace2 $fixtureProxy $sandbox.GitHost -Skip $pushesBefore)
+      Log "`n### Git pushes (Git's event trace)`n$($pushes -join "`n")"
+      if (($pushes -join ',') -ne (@($ph.PushProxied) -join ',')) { $seen = @($seen) + @("the pushes went [$($pushes -join ', ')], not [$(@($ph.PushProxied) -join ', ')]") }
     }
     # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
     if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }

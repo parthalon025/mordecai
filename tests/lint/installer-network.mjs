@@ -35,18 +35,33 @@
 //     Its source (macGcmSourceProblems, spec #369 decision 10): GCM_RELEASES, GCM_REDIRECT_HOST and GCM_MOST_REDIRECTS named once with
 //     GCM_SOURCE's values (the publisher's release, its redirect host, at most one redirect), the git-credential-manager branch's
 //     url built from them, every curl call in the routine fetching "$url" alone with --max-redirs "$most", and the call handing both on.
+//     Its Node.js source (macNodeSourceProblems, spec #361 decision 9): NODE_RELEASES named once as https://nodejs.org/dist, the node
+//     branch's url built from it, and every node call handing on nodejs.org and 0 as its redirect host and most (macFetchProblems).
 //   Thirty-first rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
 //     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
-//     retryVariableProblems; the getter's hand-on is its cmd label, and the Node.js download's retry comes later); each Windows helper
+//     retryVariableProblems; the getter's hand-on and the Node.js download's are cmd labels), and each route's one reader of
+//     retry-env's answer is called only inside them (RETRY_READERS, retryReaderProblems: the upload's network step, #382, is a helper
+//     of its own on each route); each Windows helper
 //     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag. The Mac (#379) reads
 //     the answer with IFS='=' read -r, checks each name with a case on RETRY_NAMES_MAC and exports it (macAppliedNamesProblems), and no
 //     Mac installer file runs eval, source or "." (macEvalProblems); scutil runs only as /usr/sbin/scutil --proxy (GLOBAL_CHANGES).
+//     The Mac's curl (#383, macProxyFetchProblems): -x only on the one retry fetch, after retry-env curl in the same function (the
+//     Update icon's text, and setup's Git Credential Manager download), through "$HTTPS_PROXY" alone; the Update icon's first fetch
+//     stays today's line (macIconFirstFetchProblems).
 //     The getter (#380, getterProxyProblems): no cmd file %-expands HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or NO_PROXY; every curl.exe
 //     call with -x is in a retry label and goes through the reader's address; its lists of curl's connection codes are the Module's CURL_NETWORK_CODES;
 //     the retry is reached from 35 or 60, or from a connection code with a found proxy; the hand-on comes only after a retry through
-//     the proxy worked, sets exactly HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY and keeps the run's own NO_PROXY; its
+//     the proxy worked, sets exactly HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY and keeps the run's own NO_PROXY
+//     (with loopback only: a narrower rule than retryEnv's on purpose, since the computer's leave-out list comes from a later
+//     LEAVE_OUT_LINE retry); after a retry through the proxy, the codes that give the proxy stop are the Module's
+//     CURL_PROXY_STOP_CODES in the getter and the Node.js download on both routes (proxyStopCodeProblems); its
 //     words are the Module's GETTER_PROXY_WORDS; and "set <name> | findstr" never has a space before the pipe (cmd keeps it, and the
-//     set then lists nothing).
+//     set then lists nothing). The Node.js download (#384, nodeDownloadProxyProblems, sharedReaderProblems): the shared reader
+//     scripts/install/proxy-reader.cmd holds the getter's reader subroutine byte for byte and both routes call it from its folder as
+//     .\proxy-reader.cmd; each route's -x calls are in its retry with the reader's address, its connection-code lists are the Module's,
+//     the retry is reached from a connection code only with a found proxy that differs, its hand-on sets the getter's four names and
+//     keeps the run's NO_PROXY, and its retry line, add-on and proxy and script stops are the Module's NODE_DOWNLOAD_PROXY_WORDS;
+//     its stop is chosen in stopChoice's order (NODE_STOP_CHOICE): a connection code, the run's own proxy, then a script reading.
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
 // tests/installer/npm-samples.mjs), the trust option, retry-env, the words and npm-stop. Each rule is red on its fixture every run.
 import { spawnSync } from "node:child_process";
@@ -56,7 +71,15 @@ import path from "node:path";
 import {
   CERTIFICATE_CODES,
   CURL_NETWORK_CODES,
+  CURL_PROXY_STOP_CODES,
+  curlCause,
+  curlStopCause,
+  errorLine,
+  gcmDownloadStop,
+  gcmStop,
   GETTER_PROXY_WORDS,
+  gitNetworkCause,
+  hidePrivate,
   keepNpmLog,
   NPM_CAUSES,
   NPM_CERTIFICATE_WORDS,
@@ -67,7 +90,11 @@ import {
   npmLogSaid,
   INSTALLER_RETRY_LINE,
   LEAVE_OUT_LINE,
-  npmStop,
+  NODE_DOWNLOAD_PROXY_WORDS,
+  nodeDownloadProxyStop,
+  nodeDownloadStop,
+  npmStop as npmStopParagraphs,
+  npmStopText,
   parseMacProxy,
   parseWindowsProxy,
   PROXY_ADD_ON,
@@ -92,6 +119,9 @@ import {
   toolStop,
   TRUST_OPTION,
   trustsComputerCertificates,
+  uploadStop,
+  UPDATE_ICON_WORDS,
+  updateIconStop,
   withTrustOption,
 } from "../../scripts/install/setup-check.mjs";
 import { PROXY_CERTIFICATE_NAME } from "../installer/fake-git.mjs";
@@ -216,11 +246,14 @@ export function trustOptionProblems(rel, text) {
 /** Each installer's retrying helpers, the only places that set NODE_OPTIONS: its npm helper, its setup tool helper, and the one reader
  * of retry-env's output they share (a shell's; the Node.js route sets it in each helper). */
 export const RETRY_HELPERS = {
-  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms", "Set-RunVariables"],
-  "scripts/install/install-windows.mjs": ["npmCall", "msCall"],
-  "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry", "use_retry_env"],
+  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms", "Use-UploadProxy", "Set-RunVariables", "Invoke-NodeDownloadRetry"],
+  "scripts/install/install-windows.mjs": ["npmCall", "msCall", "uploadThroughProxy"],
+  // fetch_pinned: Git Credential Manager's download, which tries once more through the Mac's proxy (#383).
+  "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry", "upload_through_proxy", "fetch_pinned", "use_retry_env"],
   // The getter's hand-on (#380): a cmd label, read as its block (blockOf).
   "Get-Mordecai.cmd": ["proxy_hand_on"],
+  // The Node.js download's hand-on (#384): a cmd label on the route without PowerShell; the retry function on the PowerShell route.
+  "scripts/install/install-windows.cmd": ["node_proxy_hand_on"],
 };
 /** Each installer's npm helper, which every npm install and npm ci runs through. */
 export const NPM_HELPERS = { "scripts/install/install-windows.ps1": "Invoke-Npm", "scripts/install/install-windows.mjs": "npmCall", "scripts/install/install-mac.sh": "npm_call" };
@@ -253,7 +286,8 @@ const SETS_RETRY_VARIABLE = new RegExp(
     String.raw`\[\s*["'](${RETRY_VARIABLES})["']\s*\]\s*=(?!=)`,
     String.raw`\bset\s+"?(${RETRY_VARIABLES})=`,
     String.raw`\bexport\s+(${RETRY_VARIABLES})\b`,
-    String.raw`(?<![\w$])(HTTPS_PROXY|HTTP_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)["']?\s*:(?!:)`,
+    // An object key, not a shell's read of the value (${HTTPS_PROXY:-}).
+    String.raw`(?<![\w$])(?<!\$\{)(HTTPS_PROXY|HTTP_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)["']?\s*:(?!:)`,
   ].join("|"),
   "i",
 );
@@ -269,6 +303,27 @@ export function retryVariableProblems(rel, text, helpers = []) {
   return codeLinesOf(rel, text)
     .filter(({ line, n }) => sets(line) && !inside.has(n))
     .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS, a proxy variable or NODE_USE_ENV_PROXY outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a failure sets them, for the rest of the run (the twenty-fifth and thirty-first rules).`);
+}
+
+/**
+ * Each installer's one reader of retry-env's answer (#382): the function that shows a retry's lines and sets its variables. It is called
+ * only inside the route's retrying helpers (RETRY_HELPERS: the npm helper, the setup tool helper, a download's retry and the upload's
+ * network step), so a retry's proxy variables are set nowhere else, the upload's included.
+ */
+export const RETRY_READERS = {
+  "scripts/install/install-windows.ps1": "Set-RunVariables",
+  "scripts/install/install-windows.mjs": "applyRetry",
+  "scripts/install/install-mac.sh": "use_retry_env",
+};
+/** The lines of one installer that call its retry-env reader (`reader`) outside its retrying helpers (`helpers`). */
+export function retryReaderProblems(rel, text, reader, helpers = []) {
+  if (!reader) return [];
+  const inside = insideFunctions(text, helpers);
+  const calls = new RegExp(String.raw`(?<![\w-])${reader}(?![\w-])`);
+  const defines = new RegExp(String.raw`^\s*(function\s+${reader}\b|${reader}\s*\(\)\s*\{)`);
+  return codeLinesOf(rel, text)
+    .filter(({ line, n }) => calls.test(line) && !defines.test(line) && !inside.has(n))
+    .map(({ n }) => `${rel}:${n}: calls ${reader}, which sets a retry's proxy variables, outside the retrying helpers (${helpers.join(", ")}). Only the retrying helpers (npm's, the setup tool's, a download's, the upload's network step) apply a retry (the thirty-first rule, #382).`);
 }
 
 // ---- Thirty-first rule: the proxy (#377, #378) ----
@@ -350,6 +405,42 @@ export function macEvalProblems(rel, text) {
     .map(({ n }) => `${rel}:${n}: runs eval, source or "." in a Mac installer. Nothing setup reads (the setup Module's answers, a settings file) runs as shell code (the thirty-first rule).`);
 }
 
+/**
+ * The Mac's curl through a proxy (#383): the lines of a Mac installer file (*.sh, *.command) that call curl with -x or --proxy other
+ * than on the one retry fetch. Such a call comes after a line that asks `retry-env curl` in the same top-level function (the Update
+ * icon's text is written inside write_setup_files, so its retry counts there), and its proxy is "$HTTPS_PROXY", the address the
+ * applied answer set, never a literal or a variable of its own. A line that only shows text (printf, echo) calls nothing.
+ */
+export function macProxyFetchProblems(rel, text) {
+  if (!/\.(sh|command)$/.test(rel)) return [];
+  const problems = [];
+  const lines = bashLines(rel, text);
+  let asked = false;
+  for (const { line, n } of lines) {
+    if (/^\s*(?:function\s+)?[A-Za-z_][\w-]*\s*\(\)\s*\{\s*$/.test(line) || /^}/.test(line)) asked = false;
+    if (/(?<![\w-])retry-env\s+curl(?![\w-])/.test(line)) asked = true;
+    const curl = CURL_COMMAND.exec(line);
+    if (!curl || SAYS_ONLY.test(line)) continue;
+    const args = words(line.slice(curl.index + curl[0].length));
+    const k = args.findIndex((a) => a === "-x" || a === "--proxy" || a.startsWith("--proxy="));
+    if (k < 0) continue;
+    const value = plain(args[k].startsWith("--proxy=") ? args[k].slice("--proxy=".length) : (args[k + 1] ?? "")).replace(/[{}]/g, "");
+    if (!asked) problems.push(`${rel}:${n}: calls curl through a proxy outside the one retry: -x comes only after retry-env curl in the same function (the thirty-first rule, #383).`);
+    if (value !== "$HTTPS_PROXY") problems.push(`${rel}:${n}: calls curl through ${value || "nothing"}, not "$HTTPS_PROXY", the address the retry's answer set (the thirty-first rule, #383).`);
+  }
+  return problems;
+}
+
+/** The Mac Update icon's first fetch of the getter, as install-mac.sh writes it: today's line, byte for byte (#383 changes only what follows a failure). */
+export const MAC_ICON_FIRST_FETCH =
+  `printf 'if script="$(curl -fsSL %q)"; then\\n  /bin/bash -c "$script"\\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh"`;
+/** The Mac installer's problems with the Update icon's first fetch: it writes MAC_ICON_FIRST_FETCH exactly once. */
+export function macIconFirstFetchProblems(rel, text) {
+  if (!MAC_INSTALLER_ONLY.test(rel)) return [];
+  const found = String(text).split(/\r?\n/).filter((line) => line.trim() === MAC_ICON_FIRST_FETCH).length;
+  return found === 1 ? [] : [`${rel}: writes the Update icon's first fetch ${found} times as today's line (${MAC_ICON_FIRST_FETCH}); it writes it once, unchanged, and only what follows a failed fetch is new (the thirty-first rule, #383).`];
+}
+
 /** The lines of an installer that run npm install or npm ci outside its npm helper. */
 export function npmHelperProblems(rel, text, helper) {
   const inside = insideFunctions(text, [helper]);
@@ -370,6 +461,88 @@ export function npmStopProblems(rel, text) {
     .filter(({ line }) => /^\s*Invoke-Npm\s/.test(line))
     .filter(({ n }) => code.find((c) => c.n > n)?.line.trim() !== NPM_STOP_LINE)
     .map(({ n }) => `${rel}:${n}: runs Invoke-Npm without the next line stopping on npm's exit code (${NPM_STOP_LINE}). A failed install stops on the failure itself, never on whether the stop's words came (the twenty-fifth rule).`);
+}
+
+/**
+ * The installers' npm helper (#331 for the two Windows routes, #333 for the Mac, the twenty-fifth rule's extension): it runs npm at most
+ * twice, the first run as today's call, the second through the relay (the Windows routes' tee-errors, the Mac's own tee), which keeps
+ * npm's error text; it never deletes that text on a failure (the one failure exit does, after the stop is made); and the app's install
+ * is one helper call.
+ */
+export const WINDOWS_NPM_FILES = /^scripts\/install\/install-windows\.(ps1|mjs)$/;
+export const MAC_NPM_FILE = /^scripts\/install\/install-mac\.sh$/;
+const NPM_FIRST_RUN = /(^|[\s&;(|])npm(\.cmd)?\s+@|\bnpm\(\s*args\b/;
+const NPM_RELAY_RUN = /\btee-errors\b/;
+const ERRORS_DELETE = /(Remove-Item[^\n]*\$NpmErrors|rmSync\(\s*errorsFile|unlinkSync\(\s*errorsFile)/;
+// The Mac's helper is bash: npm "$@" is the first run, the same call with its error stream through tee "$NPM_ERRORS" the relay.
+const MAC_NPM_FIRST_RUN = /(^|[\s&;({])npm\s+"\$@"/;
+const MAC_NPM_RELAY_RUN = /\|\s*tee\s+"\$NPM_ERRORS"/;
+const MAC_ERRORS_DELETE = /\brm\s+(-\w+\s+)*"?\$\{?NPM_ERRORS\}?"?/;
+export function npmRunProblems(rel, text, helper) {
+  const mac = MAC_NPM_FILE.test(rel);
+  if (!WINDOWS_NPM_FILES.test(rel) && !mac) return [];
+  const inside = insideFunctions(text, [helper]);
+  const code = codeLinesOf(rel, text).filter(({ n }) => inside.has(n));
+  const problems = [];
+  const isRelay = (line) => (mac ? MAC_NPM_RELAY_RUN : NPM_RELAY_RUN).test(line);
+  const first = code.filter(({ line }) => (mac ? MAC_NPM_FIRST_RUN : NPM_FIRST_RUN).test(line) && !isRelay(line));
+  const relay = code.filter(({ line }) => isRelay(line));
+  if (first.length !== 1) problems.push(`${rel}: ${helper} runs npm itself ${first.length} times; it runs it once, as the call always did (the twenty-fifth rule, #331).`);
+  if (relay.length !== 1) problems.push(`${rel}: ${helper} runs npm through the relay ${relay.length} times; it runs it once more, through the relay, never a third time (the twenty-fifth rule, #331).`);
+  // A delete of npm's error text is allowed before the first run (a clean start) or in the branch where the call finished.
+  code.forEach(({ line, n }, at) => {
+    if (!(mac ? MAC_ERRORS_DELETE : ERRORS_DELETE).test(line)) return;
+    const before = first.length ? first[0].n : Infinity;
+    if (n < before) return;
+    if (mac) {
+      // A one-line delete that runs only when the call finished ([ "$status" -ne 0 ] || rm -f ...), or one inside an if that tests it finished.
+      const guard = code.slice(0, at).reverse().find(({ line: other }) => /^\s*(if|elif|else)\b/.test(other));
+      if (/\[\s*"\$status"\s+-ne\s+0\s*\]\s*\|\|/.test(line) || (guard && /"\$status"\s+-eq\s+0/.test(guard.line) && !/^\s*else\b/.test(guard.line))) return;
+      problems.push(`${rel}:${n}: ${helper} deletes npm's error text where the call may have failed; only the stop's exit does that, after the stop is made (the twenty-fifth rule, #333).`);
+      return;
+    }
+    const guard = code.slice(0, at).reverse().find(({ line: other }) => /^\s*(if|else|\}\s*else)\b|^\s*\}\s*else\b/.test(other));
+    if (!guard || !/(\$code\s+-eq\s+0|\bif\s*\(\s*ok\s*\))/.test(guard.line)) problems.push(`${rel}:${n}: ${helper} deletes npm's error text where the call may have failed; only the stop's exit does that, after the stop is made (the twenty-fifth rule, #331).`);
+  });
+  const calls = codeLinesOf(rel, text).filter(({ line, n }) => !inside.has(n) && /\b(Invoke-Npm\s+app|npmCall\(\s*["']app["']|npm_call\s+app\b)/.test(line));
+  if (calls.length !== 1) problems.push(`${rel}: runs the app's npm install through ${helper} ${calls.length} times; it is one call, with one failure exit (the twenty-fifth rule, #331).`);
+  return problems;
+}
+
+/** The relay (setup-check.mjs tee-errors) keeps npm's error text: it never deletes the file it writes. */
+export function relayKeepsTextProblems(rel, text) {
+  if (!/setup-check\.mjs$/.test(rel)) return [];
+  const lines = String(text).split(/\r?\n/);
+  const start = lines.findIndex((line) => /^function teeErrors\b/.test(line));
+  if (start < 0) return [`${rel}: has no teeErrors, the relay that keeps npm's error text (#331).`];
+  const end = lines.findIndex((line, i) => i > start && /^}/.test(line));
+  return lines
+    .slice(start, end < 0 ? lines.length : end)
+    .map((line, i) => ({ line, n: start + i + 1 }))
+    .filter(({ line }) => /\b(rmSync|unlinkSync|rm)\(/.test(line) && !/^\s*\/\//.test(line))
+    .map(({ n }) => `${rel}:${n}: the relay deletes a file; npm's error text stays until the stop's exit removes it (#331).`);
+}
+
+/** The words the installers used to hold for npm's stops: the Module makes them now, so no installer carries them. */
+export const OLD_NPM_WORDS = [
+  /Check your internet connection, or ask your IT admin whether a proxy is in the way/,
+  /Such sources often hold new versions back/,
+  /Couldn't download (Microsoft's setup tool|the parts the app is built from)/,
+  /Get-Mordecai\.cmd and run it again/,
+];
+/** The three copies of the host-based npm wording (#329) are gone for good: their names appear in no installer file, comments included. */
+export const OLD_NPM_NAMES = /\b(Get-NpmTrouble|npmTrouble|npm_trouble)\b/;
+export function oldNpmWordsProblems(rel, text) {
+  if (!WINDOWS_NPM_FILES.test(rel) && !MAC_NPM_FILE.test(rel)) return [];
+  const names = String(text)
+    .split(/\r?\n/)
+    .flatMap((line, i) => (OLD_NPM_NAMES.test(line) ? [`${rel}:${i + 1}: names ${OLD_NPM_NAMES.exec(line)[0]}, the host-based npm wording that is gone: the setup Module's npmStop makes the stop's words (#329).`] : []));
+  return [
+    ...names,
+    ...codeLinesOf(rel, text)
+      .filter(({ line }) => OLD_NPM_WORDS.some((words) => words.test(line)))
+      .map(({ n }) => `${rel}:${n}: holds npm stop wording; the setup Module's npmStop makes the stop's words, and the installer's own fallback names no cause (#331).`),
+  ];
 }
 
 // ---- Twenty-sixth rule: the pinned download (#326, docs/adr/0021) ----
@@ -455,7 +628,7 @@ export function pinnedCurlProblems(rel, text) {
     }
     const out = value("-o");
     if (out === null || !PINNED_NAME.test(out) || out.replace(PINNED_NAME, "") !== "") say(`saves as ${out ?? "nothing"}; it saves in the setup folder as node-download.zip (node-download.tar.gz on the Mac), by that bare name`);
-    const urls = args.filter((a) => /^[a-z]+:\/\//i.test(a));
+    const urls = args.filter((a, j) => /^[a-z]+:\/\//i.test(a) && !OPTION_WITH_VALUE.test(args[j - 1] ?? ""));
     if (urls.length !== 1 || !urls[0].startsWith("https://nodejs.org/dist/v")) say(`fetches ${urls.join(", ") || "no address"}; it fetches from nodejs.org's release folder, https://nodejs.org/dist/v<version>/<file name>`);
     for (const a of args) {
       if (BANNED_LONG.includes(a.split("=")[0]) || BANNED_SHORT.test(a)) say(`carries ${a}: no redirect is followed, no certificate check is weakened, and no -v, --verbose, --trace or --trace-ascii`);
@@ -508,7 +681,8 @@ const CMD_NETWORK_GOTO = new RegExp(String.raw`\bif\s+defined\s+PROXY_DIFFERS\s+
 /**
  * The problems of the one more try in one Windows installer file (`rel` .cmd or .ps1, `text`), the curl rule of #343:
  *   - a retry is a label (cmd) or a function (PowerShell) whose name holds "retry"; only a retry carries --ssl-revoke-best-effort
- *     (bestEffortProblems);
+ *     (bestEffortProblems); a PowerShell function is held to the call rule below only when it also calls curl.exe with
+ *     --ssl-revoke-best-effort or -x, so a helper whose name holds "retry" for what it sets isn't taken for a curl retry;
  *   - every jump into a retry from outside one (cmd goto or call, a PowerShell call) is on a line that tests the saved exit code for
  *     35 or 60, the one rule CERTIFICATE_RETRY_CODES builds;
  *   - every first-try curl.exe download (-o to a file) has a retry: a call with --ssl-revoke-best-effort in a retry, saving to the same file;
@@ -534,7 +708,7 @@ export function curlRetryProblems(rel, text) {
     const lookup = args.some((a) => /^-[A-Za-z]*I[A-Za-z]*$/.test(a) || a === "--head");
     // What it fetches: the first address or variable that isn't an option's value (the proxy after -x, a wait, a file).
     const url = args.find((a, j) => !OPTION_WITH_VALUE.test(args[j - 1] ?? "") && (/^https?:\/\//i.test(a) || /^%\w+%$/.test(a) || /^\$\w+$/.test(a))) ?? "";
-    calls.push({ n, out, lookup, url, download: !lookup && out !== "" && !/^nul$/i.test(out), best: BEST_EFFORT.test(line), retry: inRetry(n) });
+    calls.push({ n, out, lookup, url, download: !lookup && out !== "" && !/^nul$/i.test(out), best: BEST_EFFORT.test(line), proxy: args.includes("-x") || args.includes("--proxy"), retry: inRetry(n) });
   }
   const retries = calls.filter((c) => c.retry && c.best);
   for (const c of calls.filter((c) => !c.retry)) {
@@ -558,7 +732,10 @@ export function curlRetryProblems(rel, text) {
       }
     }
   } else {
-    const names = [...String(text).matchAll(/^function\s+([\w-]*retry[\w-]*)/gim)].map((m) => m[1]);
+    // A retry function by what it holds, not by its name alone: a function whose name holds "retry" and that calls curl.exe with
+    // --ssl-revoke-best-effort or -x (a helper named for what it sets, such as the run's variables, is not a curl retry).
+    const curlRetry = new Set(calls.filter((c) => c.retry && (c.best || c.proxy)).map((c) => blockOf(rel, lines, c.n - 1).name.toLowerCase()));
+    const names = [...String(text).matchAll(/^function\s+([\w-]*retry[\w-]*)/gim)].map((m) => m[1]).filter((name) => curlRetry.has(name.toLowerCase()));
     for (const { line, n } of code) {
       if (inRetry(n)) continue;
       for (const name of names) {
@@ -605,12 +782,35 @@ export function cmdProxyProblems(rel, text) {
  *   - each of the getter's proxy words is echoed as the Module says it (<N>: %STOP_CODE%), and is plain ASCII.
  */
 export function getterProxyProblems(rel, text, codes = CURL_NETWORK_CODES, sayings = GETTER_PROXY_WORDS) {
-  const problems = [];
+  const problems = cmdProxyRetryProblems(rel, text, codes, GETTER_PROXY);
   const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the thirty-first rule, #380).`);
+  const code = codeLinesOf(rel, text);
+  // The words, as the Module says them, plain ASCII.
+  const echoed = new Set(code.map(({ line }) => /^\s*(?:if\b.*?\s)?echo\s(.*)$/i.exec(line)?.[1]?.trimEnd()).filter(Boolean));
+  for (const [key, sentence] of Object.entries(sayings)) {
+    if (!/^[\x20-\x7e]+$/.test(sentence)) say(0, `the getter's ${key} words aren't plain ASCII`);
+    const want = sentence.replaceAll("<N>", "%STOP_CODE%");
+    if (!echoed.has(want)) say(0, `doesn't echo the getter's ${key} words as the setup Module's GETTER_PROXY_WORDS say them: "${want}"`);
+  }
+  return problems;
+}
+
+/**
+ * The proxy checks of a cmd file's retry (`shape`: { found, address, handOn, ticket }, GETTER_PROXY or NODE_DOWNLOAD_PROXY.cmd):
+ *   - every curl.exe call with -x or --proxy is in a retry label, and its proxy is "http://%<address>%", the reader's;
+ *   - every list of curl codes (a for list with 7 in it) holds the connection codes, and one without 35 is exactly them;
+ *   - the hand-on label sets exactly HAND_ON_NAMES; it keeps the run's NO_PROXY (a for /f over "set NO_PROXY" that sets
+ *     NO_PROXY=%%<v>,localhost,127.0.0.1,::1, and the loopback list alone only under "if not defined"); it is reached only by a line in a
+ *     retry label that tests a 0 exit code and the found proxy (if "%<code>%"=="0" if defined <found> goto <handOn>), and never by
+ *     falling into it.
+ */
+export function cmdProxyRetryProblems(rel, text, codes, shape) {
+  const problems = [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the thirty-first rule, ${shape.ticket ?? "#380"}).`);
   const lines = String(text).split(/\r?\n/);
   const code = codeLinesOf(rel, text);
   const block = (n) => blockOf(rel, lines, n - 1).name;
-  const { found, address, handOn } = GETTER_PROXY;
+  const { found, address, handOn } = shape;
   for (const { line, n } of code) {
     const m = CURL_EXE_CALL.exec(line);
     if (m) {
@@ -621,9 +821,10 @@ export function getterProxyProblems(rel, text, codes = CURL_NETWORK_CODES, sayin
         if (args[j + 1] !== `http://%${address}%`) say(n, `calls curl.exe with -x ${args[j + 1] ?? ""}, not the reader's address (-x "http://%${address}%")`);
       });
     }
-    for (const list of line.matchAll(/\bfor\s+%%\w\s+in\s+\(([\d\s]+)\)/gi)) {
-      const listed = list[1].trim().split(/\s+/);
-      if (!listed.includes("7")) continue;
+    for (const list of line.matchAll(/\bfor\s+%%(\w)\s+in\s+\(([\d\s]+)\)/gi)) {
+      const listed = list[2].trim().split(/\s+/);
+      // A list of curl codes: tested against a saved code (if "%<...>CODE%"=="%%c"); a counting loop (1 to 8) is not one.
+      if (!listed.includes("7") || !new RegExp(String.raw`"%\w*CODE%"=="%%${list[1]}"`, "i").test(line)) continue;
       const missing = codes.filter((c) => !listed.includes(c));
       if (missing.length) say(n, `lists curl's connection codes without ${missing.join(", ")}: the setup Module's CURL_NETWORK_CODES are ${codes.join(" ")}`);
       else if (!listed.includes("35") && listed.length !== codes.length) say(n, `lists curl's connection codes as ${listed.join(" ")}, not the setup Module's CURL_NETWORK_CODES (${codes.join(" ")})`);
@@ -650,13 +851,149 @@ export function getterProxyProblems(rel, text, codes = CURL_NETWORK_CODES, sayin
       if (!tested || !/retry/i.test(block(n))) say(n, `goes to :${handOn} from a line that isn't a retry's 0 exit code with the found proxy (if "%<code>%"=="0" if defined ${found} goto ${handOn})`);
     }
   }
-  // The words, as the Module says them, plain ASCII.
+  return problems;
+}
+
+// ---- The thirty-first rule, the Node.js download's proxy (#377, #384) ----
+
+/** The shared reader beside the installers (#384): the getter's reader subroutine byte for byte, which both Windows routes call. */
+export const SHARED_READER = { rel: "scripts/install/proxy-reader.cmd", getter: "Get-Mordecai.cmd" };
+const READER_START = "\r\n:proxy_reader\r\n";
+const READER_END = "rem ---- The proxy reader ends ----";
+/** A cmd file's proxy reader subroutine: its text from the ":proxy_reader" line up to "rem ---- The proxy reader ends ----"; null without one. */
+export function readerSubroutine(text) {
+  const t = String(text);
+  const at = t.indexOf(READER_START);
+  const end = t.indexOf(READER_END);
+  return at >= 0 && end > at ? t.slice(at + 2, end) : null;
+}
+/** The shared reader's problems: it and the getter each hold a reader subroutine, and the two are the same, byte for byte. */
+export function sharedReaderProblems(getterText, sharedText, { getter, rel } = SHARED_READER) {
+  const mine = readerSubroutine(sharedText);
+  const theirs = readerSubroutine(getterText);
+  const say = (what) => `${rel}: ${what} (the thirty-first rule, #384).`;
+  if (theirs === null) return [say(`${getter} has no reader subroutine (:proxy_reader ... "${READER_END}") to hold it to`)];
+  if (mine === null) return [say(`has no reader subroutine (:proxy_reader ... "${READER_END}", CRLF line ends)`)];
+  if (mine === theirs) return [];
+  const a = mine.split("\r\n");
+  const b = theirs.split("\r\n");
+  const k = a.findIndex((line, i) => line !== b[i]);
+  return [say(`its reader subroutine differs from ${getter}'s at its line ${(k < 0 ? a.length : k) + 1}: the two are the same, byte for byte`)];
+}
+
+/** The Node.js download's retry through the computer's proxy in each Windows shell: cmd's reader variables and hand-on label, PowerShell's retry function, its proxy parameter and the found-proxy variable. */
+export const NODE_DOWNLOAD_PROXY = {
+  cmd: { rel: WINDOWS_SHELLS.cmd, found: "PROXY_DIFFERS", address: "PROXY_ADDRESS", handOn: "node_proxy_hand_on", ticket: "#384", reader: String.raw`call .\proxy-reader.cmd` },
+  ps: { rel: WINDOWS_SHELLS.ps, retry: "Invoke-NodeDownloadRetry", address: "ProxyAddress", found: "differs", reader: String.raw`cmd.exe /d /c '.\proxy-reader.cmd /print'` },
+};
+
+/**
+ * The Node.js download's stop choice in each Windows shell, in the setup Module's order (stopChoice): only a download that couldn't
+ * connect (one of curl's connection codes) gets a proxy sentence; then the run's own proxy (HTTPS_PROXY or ALL_PROXY, only asked about,
+ * never read) gives the proxy stop; only then does a script reading give the script stop. `lines`: those tests, one after another;
+ * `script`: the one way to the script stop. A harness run can't reach the script stop with no proxy of the run's own (the download's
+ * curl takes -q, so only the run's HTTPS_PROXY can hold its first try at a closed port): the setup Module proves the choice
+ * (nodeDownloadProxyStop, below) and this holds each route's copy of it to the Module's order.
+ */
+export const NODE_STOP_CHOICE = {
+  cmd: {
+    lines: ["if not defined NODE_STOP_NETWORK goto node_download_stop_today", "if defined HTTPS_PROXY goto node_proxy_stop", "if defined ALL_PROXY goto node_proxy_stop", 'if "%PROXY_KIND%"=="script" goto node_script_stop'],
+    script: /\bgoto\s+:?node_script_stop\b/i,
+  },
+  ps: {
+    lines: ["if (-not $env:MORDECAI_DOWNLOAD_DIR -and $code -in 5, 6, 7, 28, 56) {", "if ($env:HTTPS_PROXY -or $env:ALL_PROXY) { Stop-NodeDownload 'proxy' }", "if ($reading.Kind -eq 'script') { Stop-NodeDownload 'script' }"],
+    script: /\bStop-NodeDownload\s+['"]?script\b/i,
+  },
+};
+// PowerShell's lists of codes (`-in 5, 6, 7, 28, 56`), and what comes before one.
+const PS_CODE_LIST = /(\$\w+\s+-and\s+)?(\$\w+)\s+-in\s+(\d+(?:\s*,\s*\d+)*)/gi;
+
+/**
+ * The Node.js download's proxy problems in one Windows shell (`key`: cmd or ps; `text`): the cmd retry's proxy checks
+ * (cmdProxyRetryProblems); in PowerShell, every curl.exe call with -x is in the retry function and goes through its proxy parameter
+ * ("http://$ProxyAddress"), every list of curl's codes with 7 and without 35 is exactly CURL_NETWORK_CODES and comes after the
+ * found-proxy test ($differs -and), and the hand-on in the retry function sets exactly HAND_ON_NAMES and keeps the run's NO_PROXY. Both:
+ * the reader is proxy-reader.cmd, called as each route calls it, and the retry line, the proxy add-on and the proxy and script stops
+ * are the setup Module's (NODE_DOWNLOAD_PROXY_WORDS, PROXY_ADD_ON, nodeDownloadStop), the floor written as the shell's constant.
+ */
+export function nodeDownloadProxyProblems(key, text, codes = CURL_NETWORK_CODES) {
+  const shape = NODE_DOWNLOAD_PROXY[key];
+  const rel = shape.rel;
+  const problems = key === "cmd" ? cmdProxyRetryProblems(rel, text, codes, shape) : [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the thirty-first rule, #384).`);
+  const lines = String(text).split(/\r?\n/);
+  const code = codeLinesOf(rel, text);
+  if (!code.some(({ line }) => line.includes(shape.reader))) say(0, `doesn't read the computer's proxy with the shared reader as this route calls it (${shape.reader})`);
+  const w = NODE_DOWNLOAD_PROXY_WORDS;
+  const floor = key === "cmd" ? "%NODE_FLOOR%" : "$NodeFloor";
+  const route = key === "cmd" ? "node" : "ps";
+  const wants = { retry: w.retry, "proxy add-on": PROXY_ADD_ON, "proxy stop": nodeDownloadStop("proxy", route, floor), "script stop": nodeDownloadStop("script", route, floor) };
   const echoed = new Set(code.map(({ line }) => /^\s*(?:if\b.*?\s)?echo\s(.*)$/i.exec(line)?.[1]?.trimEnd()).filter(Boolean));
-  for (const [key, sentence] of Object.entries(sayings)) {
-    if (!/^[\x20-\x7e]+$/.test(sentence)) say(0, `the getter's ${key} words aren't plain ASCII`);
-    const want = sentence.replaceAll("<N>", "%STOP_CODE%");
-    if (!echoed.has(want)) say(0, `doesn't echo the getter's ${key} words as the setup Module's GETTER_PROXY_WORDS say them: "${want}"`);
+  for (const [what, sentence] of Object.entries(wants)) {
+    if (!/^[\x20-\x7e]+$/.test(sentence)) say(0, `the Node.js download's ${what} isn't plain ASCII`);
+    const stop = what.endsWith("stop");
+    const has = key === "cmd" ? echoed.has(stop ? `Setup stopped: ${sentence}` : sentence) : code.some(({ line }) => line.includes(`"${sentence}"`));
+    if (!has) say(0, `doesn't say the Node.js download's ${what} as the setup Module says it: "${sentence}"`);
   }
+  const choice = NODE_STOP_CHOICE[key];
+  const at = code.findIndex(({ line }) => line.trim() === choice.lines[0]);
+  const inOrder = at >= 0 && choice.lines.every((want, k) => code[at + k]?.line.trim() === want);
+  const ways = code.filter(({ line }, i) => choice.script.test(line) && !(inOrder && i === at + choice.lines.length - 1));
+  if (!inOrder) say(at < 0 ? 0 : code[at].n, `doesn't choose the Node.js download's stop in the setup Module's order (stopChoice), these lines one after another: ${choice.lines.join(" / ")}`);
+  else if (ways.length) say(ways[0].n, `reaches the Node.js download's script stop another way; its one way is ${choice.lines.at(-1)}`);
+  if (key !== "ps") return problems;
+  const inRetry = (n) => blockOf(rel, lines, n - 1).name === shape.retry;
+  for (const { line, n } of code) {
+    const m = CURL_EXE_CALL.exec(line);
+    if (m) {
+      const args = words(line.slice(m.index + m[0].length)).map(plain);
+      args.forEach((a, j) => {
+        if (a !== "-x" && a !== "--proxy") return;
+        if (!inRetry(n)) say(n, `calls curl.exe with -x outside ${shape.retry}: only the one retry goes through the computer's proxy`);
+        if (args[j + 1] !== `http://$${shape.address}`) say(n, `calls curl.exe with -x ${args[j + 1] ?? ""}, not the reader's address (-x "http://$${shape.address}")`);
+      });
+    }
+    for (const list of line.matchAll(PS_CODE_LIST)) {
+      const listed = list[3].split(/\s*,\s*/);
+      if (!listed.includes("7") || listed.includes("35")) continue;
+      if (JSON.stringify(listed) !== JSON.stringify([...codes])) say(n, `lists curl's connection codes as ${listed.join(", ")}, not the setup Module's CURL_NETWORK_CODES (${codes.join(", ")})`);
+      else if (new RegExp(String.raw`(?<![\w-])${shape.retry}(?![\w-])`, "i").test(line) && !new RegExp(String.raw`^\$${shape.found}\s+-and\s+$`, "i").test(list[1] ?? "")) say(n, `tests curl's connection codes without the found proxy first ($${shape.found} -and ${list[2]} -in ${codes.join(", ")})`);
+    }
+  }
+  const handOn = code.filter(({ n }) => inRetry(n));
+  const setNames = new Set(handOn.flatMap(({ line }) => [...line.matchAll(/\$env:(\w+)\s*=(?!=)/gi)].map((x) => x[1].toUpperCase())));
+  const retryNames = [...setNames].filter((name) => new RegExp(String.raw`^(${RETRY_VARIABLES})$`, "i").test(name)).sort();
+  if (JSON.stringify(retryNames) !== JSON.stringify([...HAND_ON_NAMES].sort())) say(0, `${shape.retry}'s hand-on sets ${retryNames.join(", ") || "nothing"}, not exactly ${HAND_ON_NAMES.join(", ")}`);
+  const keeps = String.raw`$env:NO_PROXY = if ($env:NO_PROXY) { "$($env:NO_PROXY),localhost,127.0.0.1,::1" } else { 'localhost,127.0.0.1,::1' }`;
+  if (!handOn.some(({ line }) => line.trim() === keeps)) say(0, `${shape.retry}'s hand-on doesn't keep the run's own NO_PROXY: ${keeps}`);
+  return problems;
+}
+
+/**
+ * After a retry through the computer's proxy, the proxy stop (#377): the three Windows shells that download before Node.js exists
+ * (the getter's retry, the Node.js download's on both routes) each list curl's codes that give it, and each list is the setup Module's
+ * CURL_PROXY_STOP_CODES, in its order. A list of them is one on a line that goes to the proxy stop, tested against a saved code:
+ * cmd's `for %%c in (...) do if "%<...>CODE%"=="%%c" goto <...>proxy_stop<...>`, PowerShell's `$code -in ... { Stop-NodeDownload 'proxy' }`.
+ * Each shell has at least one.
+ */
+export const PROXY_STOP_SHELLS = Object.freeze([GETTER_PROXY.rel, WINDOWS_SHELLS.cmd, WINDOWS_SHELLS.ps]);
+export function proxyStopCodeProblems(rel, text, codes = CURL_PROXY_STOP_CODES) {
+  const problems = [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the thirty-first rule, #377).`);
+  const isCmd = /\.cmd$/i.test(rel);
+  let lists = 0;
+  const toStop = isCmd ? /\bgoto\s+:?\w*proxy_stop\w*\s*$/i : /\bStop-NodeDownload\s+['"]?proxy['"]?/i;
+  for (const { line, n } of codeLinesOf(rel, text)) {
+    if (!toStop.test(line)) continue;
+    const found = isCmd
+      ? [...line.matchAll(/\bfor\s+%%(\w)\s+in\s+\(([\d\s]+)\)/gi)].filter((m) => new RegExp(String.raw`"%\w*CODE%"=="%%${m[1]}"`, "i").test(line)).map((m) => m[2].trim().split(/\s+/))
+      : [...line.matchAll(PS_CODE_LIST)].map((m) => m[3].split(/\s*,\s*/));
+    for (const listed of found) {
+      lists++;
+      if (JSON.stringify(listed) !== JSON.stringify([...codes])) say(n, `lists the codes that give the proxy stop after a retry through the proxy as ${listed.join(" ")}, not the setup Module's CURL_PROXY_STOP_CODES (${codes.join(" ")})`);
+    }
+  }
+  if (!lists) say(0, `has no list of the codes that give the proxy stop after its retry through the proxy: the setup Module's CURL_PROXY_STOP_CODES (${codes.join(" ")})`);
   return problems;
 }
 
@@ -908,25 +1245,36 @@ function bashLines(rel, text) {
   return out;
 }
 
-// The routines of one file named fetch_pinned, as { lines } (the logical lines between the definition and its closing brace).
-function fetchRoutines(lines) {
-  const routines = [];
-  lines.forEach(({ line }, i) => {
-    const m = /^(\s*)(?:function\s+)?fetch_pinned\w*\s*(?:\(\s*\))?\s*\{\s*$/.exec(line);
+/**
+ * The one reader of a bash function's body, shared by the network rules and the sentence rules: `lines` are strings (a line each),
+ * `name` a regex source for the function's name. Returns { start, end } for each definition: the index of its `name() {` line and of
+ * the closing `}` that stands alone at the definition's own indent (lines.length when it never closes). The body is start + 1 .. end.
+ */
+export function bashFunctionRanges(lines, name) {
+  const definition = new RegExp(String.raw`^(\s*)(?:function\s+)?(?:${name})\s*(?:\(\s*\))?\s*\{\s*$`);
+  const found = [];
+  lines.forEach((line, i) => {
+    const m = definition.exec(line);
     if (!m) return;
     let end = lines.length;
     for (let j = i + 1; j < lines.length; j++) {
-      if (lines[j].line === `${m[1]}}`) {
+      if (lines[j] === `${m[1]}}`) {
         end = j;
         break;
       }
     }
-    routines.push({ start: i, lines: lines.slice(i + 1, end) });
+    found.push({ start: i, end });
   });
-  return routines;
+  return found;
 }
 
-const CURL_COMMAND = /(?<![\w$.-])(\/usr\/bin\/)?curl(?![\w.-])/;
+// The routines of one file named fetch_pinned, as { lines } (the logical lines between the definition and its closing brace).
+function fetchRoutines(lines) {
+  return bashFunctionRanges(lines.map(({ line }) => line), String.raw`fetch_pinned\w*`).map(({ start, end }) => ({ start, lines: lines.slice(start + 1, end) }));
+}
+
+// curl as a program, not the word that names it to the setup Module (retry-env curl).
+const CURL_COMMAND = /(?<![\w$.-])(?<!retry-env\s+)(\/usr\/bin\/)?curl(?![\w.-])/;
 const SAYS_ONLY = /^\s*(printf|echo)\b/;
 // A call of the routine: fetch_pinned followed by its arguments (not its definition).
 const FETCH_CALL = /(?:^|[\s;&|(!]|\$\()fetch_pinned\s+(?!\(|\{)/;
@@ -988,7 +1336,7 @@ export function macFetchProblems(rel, text, presence = false) {
     else if (!node && urls.some((u) => !u.startsWith(NODE_RELEASE_FOLDER) && !u.startsWith("https://github.com/"))) say(n, `fetches ${urls.join(", ")}; a pinned program comes from nodejs.org's release folder or its GitHub release, over https`);
   }
 
-  // Each call of the routine: the nodejs.org call grants no redirect and names only nodejs.org's release folder.
+  // Each call of the routine: the nodejs.org call grants no redirect (redirect host nodejs.org, most 0) and names only nodejs.org's release folder.
   for (const { line, n } of lines) {
     if (!FETCH_CALL.test(line) || SAYS_ONLY.test(line)) continue;
     const call = FETCH_CALL.exec(line);
@@ -997,6 +1345,9 @@ export function macFetchProblems(rel, text, presence = false) {
     const node = /nodejs\.org/.test(line) || args[0] === "node";
     if (!node) continue;
     if (args.some((a) => a === "-L" || a === "--location" || a === "--proto-redir" || a === "--max-redirs")) say(n, "the nodejs.org call grants a redirect; it follows none");
+    // The routine's one curl line follows -L up to its most; the node call's redirect host and most (its 8th and 9th arguments) are what hold that at none.
+    const redirectWord = (a) => (a ?? "").replace(/[{}]/g, "").replace(/[);]+$/, "");
+    if (args[0] === "node" && (redirectWord(args[7]) !== "nodejs.org" || redirectWord(args[8]) !== "0")) say(n, "the nodejs.org call grants a redirect (its redirect host must be nodejs.org and its most redirects 0); it follows none");
     if (urls.length && (urls.length !== 1 || !urls[0].startsWith(NODE_RELEASE_FOLDER))) say(n, `the Node.js fetch names ${urls.join(", ")}; it names nodejs.org's release folder only, ${NODE_RELEASE_FOLDER}<version>/<file name>`);
   }
 
@@ -1183,7 +1534,7 @@ export function macGcmFloorProblems(rel, text) {
 
 // ---- The Mac's own Node.js (#367, spec #361): the second caller of fetch_pinned ----
 
-/** The names setup's own Node.js keeps in the setup folder (the same as the Windows shells'): the mark, the program's folder, the unpack folder, the file. */
+/** The names setup's own Node.js keeps in the setup folder (the Windows shells' names, with the Mac's file node-download.tar.gz for their node-download.zip): the mark, the program's folder, the unpack folder, the file. */
 export const NODE_SETUP_NAMES = ["node-version", "node", "node-unpack", "node-download.tar.gz"];
 
 /**
@@ -1203,6 +1554,34 @@ export function macNodeFetchProblems(rel, text) {
     const wrong = NODE_SETUP_NAMES.filter((name) => given[name] !== name);
     if (wrong.length) say(n, `the Node.js fetch doesn't name ${wrong.join(", ")} where the routine takes it; it uses the setup folder's names ${NODE_SETUP_NAMES.join(", ")}`);
   }
+  return problems;
+}
+
+/** Where the Mac's own Node.js comes from (spec #361 decision 9): nodejs.org's release folder, over https. */
+export const NODE_SOURCE = { NODE_RELEASES: "https://nodejs.org/dist" };
+// fetch_pinned's node branch: the address it builds, from the constant and the pin alone.
+const NODE_URL_LINE = /^\s*node\)\s*url="\$NODE_RELEASES\/v\$PIN_VERSION\/\$PIN_FILE"(?:\s|;|$)/;
+
+/**
+ * The Mac's Node.js source (`rel`, `text`; the twenty-seventh rule): NODE_RELEASES named once with NODE_SOURCE's value, and
+ * fetch_pinned's node branch builds url="$NODE_RELEASES/v$PIN_VERSION/$PIN_FILE". That every curl call of the routine fetches "$url"
+ * alone is macGcmSourceProblems'; that every node call hands on nodejs.org and 0 is macFetchProblems'. macFetchProblems reads only
+ * literal addresses on the curl line, so without this rule the real address is never checked.
+ */
+export function macNodeSourceProblems(rel, text) {
+  const problems = [];
+  const lines = bashLines(rel, text);
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the twenty-seventh rule, spec #361 decision 9).`);
+  for (const [name, want] of Object.entries(NODE_SOURCE)) {
+    const defs = lines.flatMap(({ line, n }) => {
+      const m = new RegExp(String.raw`^\s*(?:readonly\s+)?${name}=(.*)$`).exec(line);
+      return m ? [{ n, value: plain(m[1].trim()) }] : [];
+    });
+    if (defs.length !== 1) say(defs[0]?.n ?? 0, `names ${name} ${defs.length} times; it names it exactly once`);
+    else if (defs[0].value !== want) say(defs[0].n, `${name} is ${defs[0].value}; it is ${want}, nodejs.org's own`);
+  }
+  const routines = fetchRoutines(lines);
+  if (routines.length && !routines.some((r) => r.lines.some(({ line }) => NODE_URL_LINE.test(line)))) say(0, 'fetch_pinned\'s node branch doesn\'t build url="$NODE_RELEASES/v$PIN_VERSION/$PIN_FILE"');
   return problems;
 }
 
@@ -1306,11 +1685,11 @@ function proxyFailures(app, same) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 
-  // The causes: npm's network codes (and EPERM or EACCES on connect or getaddrinfo) are network, E407 proxy-refused, E403 unknown.
+  // The causes: npm's network codes (and EPERM or EACCES on connect or getaddrinfo) are network, E407 proxy-refused, E403 refused (#331 gave the other codes their causes).
   for (const code of ["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "ERR_SOCKET_TIMEOUT", "EAI_FAIL", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ECONNABORTED", "FETCH_ERROR"]) {
     same(`npmCause(${code})`, npmCause(code), "network");
   }
-  for (const [code, syscall, cause] of [["EPERM", "connect", "network"], ["EACCES", "getaddrinfo", "network"], ["EPERM", "open", "unknown"], ["EACCES", "", "unknown"], ["E407", "", "proxy-refused"], ["E403", "", "unknown"]]) {
+  for (const [code, syscall, cause] of [["EPERM", "connect", "network"], ["EACCES", "getaddrinfo", "network"], ["EPERM", "open", "files"], ["EACCES", "", "files"], ["E407", "", "proxy-refused"], ["E403", "", "refused"]]) {
     same(`npmCause(${code}, ${syscall || "no syscall"})`, npmCause(code, syscall), cause);
   }
   const ci = ["ci", "--prefix", "C:\\Users\\ana\\AppData\\Local\\MordecaiSetup", "--no-fund", "--no-audit", "--ignore-scripts"];
@@ -1318,7 +1697,7 @@ function proxyFailures(app, same) {
     same(`npm 11 log for ${name}`, npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES[name])).cause, cause);
     same(`npm's error text for ${name}`, npmLogSaid(npmErrorText(NPM_SAMPLES[name])).cause, cause);
   }
-  same("NPM_CAUSES' rows", Object.keys(NPM_CAUSES), ["certificate", "network", "proxy-refused"]);
+  same("NPM_CAUSES' rows", Object.keys(NPM_CAUSES), ["certificate", "network", "proxy-refused", "held-back", "sign-in", "refused", "files", "blocked", "disk", "source-error", "integrity"]);
 
   // The run's own proxy: only the host and port; a user name and password are dropped when the value is parsed.
   for (const [value, want] of [
@@ -1402,6 +1781,65 @@ function proxyFailures(app, same) {
     }
   }
   same("the names a Mac shell applies", [...RETRY_NAMES_MAC], ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
+
+  // The Mac's curl fetches (#383): the Update icon's fetch of the getter and setup's Git Credential Manager download. curl's exit code
+  // is the cause (a connection code is network, any other none), the retry says the icon's own line for the icon and the installer's
+  // for the download, and each stop follows the stop choice: the proxy paragraph through a proxy, the script one with a script, else
+  // today's words.
+  for (const [code, want] of [["5", "network"], ["6", "network"], ["7", "network"], ["28", "network"], ["56", "network"], ["22", ""], ["35", ""], ["60", ""], ["0", ""], ["", ""], ["7x", ""], [" 7 ", "network"]]) {
+    same(`curlCause(${JSON.stringify(code)})`, curlCause(code), want);
+  }
+  // Through a proxy, curl 8 with --fail ends a proxy's refusal of the tunnel (403, 407) with 22, and an inspecting proxy's broken
+  // handshake or empty answer with 35 or 52: each is the proxy stop, as the three Windows shells say it after their retry.
+  same("CURL_PROXY_STOP_CODES", [...CURL_PROXY_STOP_CODES], ["5", "6", "7", "22", "28", "35", "52", "56"]);
+  for (const [code, proxy, want] of [["22", PROXY, "network"], ["35", PROXY, "network"], ["52", PROXY, "network"], ["7", PROXY, "network"], ["60", PROXY, ""], ["0", PROXY, ""], ["22", "", ""], ["7", "", "network"], [" 22 ", PROXY, "network"]]) {
+    same(`curlStopCause(${JSON.stringify(code)}, ${proxy ? "through a proxy" : "no proxy"})`, curlStopCause(code, runProxy(proxy)), want);
+  }
+  same("retry-env curl for the Mac Update icon: its own line, then the trust add-on", retryEnv("curl", {}, { cause: "network", reading: R, platform: "darwin", updateIcon: true }),
+    { vars: { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [UPDATE_ICON_WORDS.retry, TRUST_ADD_ON] });
+  same("retry-env curl for the Mac's Git Credential Manager download: the installer's line", retryEnv("curl", {}, { cause: "network", reading: R, platform: "darwin" }),
+    { vars: { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON] });
+  same("retry-env curl for the Mac Update icon, no proxy setting: no retry", retryEnv("curl", {}, { cause: "network", reading: NO_PROXY_READING, platform: "darwin", updateIcon: true }), null);
+  same("retry-env curl for the Mac Update icon, a proxy script: no retry", retryEnv("curl", {}, { cause: "network", reading: SCRIPT, platform: "darwin", updateIcon: true }), null);
+  same("retry-env curl for the Mac Update icon, already through the Mac's proxy: no retry", retryEnv("curl", { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, { cause: "network", reading: R, platform: "darwin", updateIcon: true }), null);
+  same("retry-env npm with the update-icon word keeps the installer's line", retryEnv("npm", {}, { cause: "network", reading: R, platform: "darwin", updateIcon: true })?.says, [INSTALLER_RETRY_LINE, TRUST_ADD_ON]);
+  const ICON_WORDS = {
+    retry: "The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.",
+    first: "Couldn't download the Mordecai updater.",
+    connection: "Check your internet connection and try again.",
+    proxy: "This Mac is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.",
+    script: "This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.",
+  };
+  same("UPDATE_ICON_WORDS", { ...UPDATE_ICON_WORDS }, ICON_WORDS);
+  for (const [name, text] of Object.entries(UPDATE_ICON_WORDS)) if (!/^[\x20-\x7e]*$/.test(text)) failures.push(`self-test: UPDATE_ICON_WORDS.${name} must be plain ASCII`);
+  const TODAY_ICON = "Couldn't download the Mordecai updater. Check your internet connection and try again.";
+  const MAC_RUN_PROXY = { HTTPS_PROXY: PROXY, https_proxy: PROXY };
+  for (const [what, code, env, read, want] of [
+    ["no proxy setting: today's words byte for byte", "7", {}, NO_PROXY_READING, TODAY_ICON],
+    ["a proxy script", "7", {}, SCRIPT, `${ICON_WORDS.first} ${ICON_WORDS.script}`],
+    ["through the Mac's proxy, after the retry", "7", MAC_RUN_PROXY, R, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
+    ["the run's own lower-case proxy, a broken connection", "56", { https_proxy: PROXY }, NO_PROXY_READING, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
+    ["the run's ALL_PROXY (curl uses it)", "28", { ALL_PROXY: PROXY }, NO_PROXY_READING, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
+    ["a proxy that refused the tunnel (22), through the Mac's proxy", "22", MAC_RUN_PROXY, R, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
+    ["a certificate code, through a proxy", "60", MAC_RUN_PROXY, R, TODAY_ICON],
+    ["an HTTP failure (22), no proxy, a proxy script", "22", {}, SCRIPT, TODAY_ICON],
+    ["not a connection code, a proxy script", "35", {}, SCRIPT, TODAY_ICON],
+    ["no code", "", {}, SCRIPT, TODAY_ICON],
+  ]) same(`updateIconStop: ${what}`, updateIconStop(code, { env, reading: read }), want);
+  const GCM_FIRST = "Couldn't download Git Credential Manager from GitHub.";
+  const GCM_DETAIL = "the curl line in the Terminal window";
+  for (const [what, code, env, read, want] of [
+    ["no proxy setting: today's download stop", "7", {}, NO_PROXY_READING, gcmStop("mac", "download")],
+    ["a proxy script", "6", {}, SCRIPT, `${GCM_FIRST} ${scriptSentence(GCM_DETAIL)}`],
+    ["through the Mac's proxy, after the retry", "7", MAC_RUN_PROXY, R, `${GCM_FIRST} ${proxySentence("GitHub", GCM_DETAIL)}`],
+    ["a proxy that refused the tunnel (22), through the Mac's proxy", "22", MAC_RUN_PROXY, R, `${GCM_FIRST} ${proxySentence("GitHub", GCM_DETAIL)}`],
+    ["a certificate code, through a proxy", "60", MAC_RUN_PROXY, R, gcmStop("mac", "download")],
+    ["no code, a proxy script", "", {}, SCRIPT, gcmStop("mac", "download")],
+  ]) same(`gcmDownloadStop: ${what}`, gcmDownloadStop(code, { env, reading: read }), want);
+  same("the Mac download stop today starts with the proxy stops' first sentence", gcmStop("mac", "download").startsWith(`${GCM_FIRST} `), true);
+  for (const stop of [updateIconStop("7", { env: { HTTPS_PROXY: CREDENTIALS }, reading: NO_PROXY_READING }), gcmDownloadStop("7", { env: { HTTPS_PROXY: CREDENTIALS }, reading: NO_PROXY_READING })]) {
+    for (const secret of ["user", "secret", "proxy.example", "8080"]) if (stop.includes(secret)) failures.push(`self-test: a Mac curl stop shows ${secret}: ${stop}`);
+  }
   // The words, exactly, in plain ASCII.
   const WORDS = {
     INSTALLER_RETRY_LINE: [INSTALLER_RETRY_LINE, "Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run."],
@@ -1424,11 +1862,31 @@ function proxyFailures(app, same) {
     ["certificate", "certificate", "", R, "certificate"],
     ["a proxy refused", "proxy-refused", "", NO_PROXY_READING, "proxy"],
     ["network through the run's proxy", "network", PROXY, NO_PROXY_READING, "proxy"],
+    ["network through the run's proxy, a script (node-fallback-script-*)", "network", PROXY, SCRIPT, "proxy"],
     ["network, no proxy, a script", "network", "", SCRIPT, "script"],
     ["network, no proxy, no setting", "network", "", NO_PROXY_READING, ""],
     ["network, no proxy, a manual setting", "network", "", R, ""],
     ["unknown, through a proxy", "unknown", PROXY, SCRIPT, ""],
   ]) same(`stopChoice: ${what}`, stopChoice(cause, { used: runProxy(used), reading: read }), want);
+
+  // The Node.js download's stop and retry at the Module seam (#384): no harness run can reach its script stop (that needs a first try
+  // with no proxy of the run's own, which would reach nodejs.org), so the Module proves it here, on both routes. A reader that says
+  // script gives no retry and the script stop; the run's own proxy (node-fallback-script-*'s held port) the proxy stop; a code that
+  // isn't a connection code, or no proxy setting, the download's own words ("").
+  const HELD = { HTTPS_PROXY: "http://127.0.0.1:9" };
+  for (const route of ["ps", "node"]) {
+    for (const [what, code, env, read, want] of [
+      ["a connection code, no proxy of the run's own, a script", "7", {}, SCRIPT, nodeDownloadStop("script", route, "24")],
+      ["a connection code through the run's own proxy, a script", "7", HELD, SCRIPT, nodeDownloadStop("proxy", route, "24")],
+      ["a connection code through the run's ALL_PROXY, a script", "28", { ALL_PROXY: PROXY }, SCRIPT, nodeDownloadStop("proxy", route, "24")],
+      ["a connection code, no proxy, no setting", "7", {}, NO_PROXY_READING, ""],
+      ["a connection code, no proxy, a manual setting", "56", {}, R, ""],
+      ["an HTTP failure, a script", "22", {}, SCRIPT, ""],
+      ["a certificate code, a script", "60", {}, SCRIPT, ""],
+    ]) same(`the Node.js download's stop (${route}): ${what}`, nodeDownloadProxyStop(route, code, { env, reading: read, floor: "24" }), want);
+  }
+  same("the Node.js download's stop: the script stop is NODE_DOWNLOAD_PROXY_WORDS' with the script sentence", nodeDownloadProxyStop("ps", "7", { reading: SCRIPT, floor: "24" }), `${NODE_DOWNLOAD_PROXY_WORDS.lead} ${scriptSentence(NODE_DOWNLOAD_PROXY_WORDS.detail.ps)} ${NODE_DOWNLOAD_PROXY_WORDS.also.replace("<floor>", "24")}`);
+  same("the Node.js download's retry: none when the reader says script", retryEnv("curl", {}, { cause: "network", reading: SCRIPT }), null);
 
   // npm's stop: "Couldn't download <what>. " then the sentence with npm's package source and the route's window word; with no proxy
   // situation, today's words byte for byte.
@@ -1436,22 +1894,54 @@ function proxyFailures(app, same) {
   const npmDetail = (route) => `the lines starting with "npm error" in ${ROUTE_WORDS[route]}`;
   const offline = npmErrorText(NPM_SAMPLES.ENOTFOUND);
   same("npm-stop ps, network through the run's proxy", npmStop("ps", "tool", { spec: "@microsoft/cmr-cli@1.1.0", errors: offline, env: { HTTPS_PROXY: PROXY }, reading: R }),
-    `Couldn't download ${toolWhat}. ${proxySentence("npm's package source", npmDetail("ps"))}`);
+    `Couldn't download ${toolWhat}. ${proxySentence("npm's package source", npmDetail("ps"))}\r\n\r\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
   same("npm-stop node, a proxy that asks for a sign-in", npmStop("node", "app", { errors: npmErrorText(NPM_SAMPLES.E407), env: {}, reading: NO_PROXY_READING }),
-    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("node"))}`);
+    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("node"))}\n\nnpm said: E407`);
   same("npm-stop mac, network through the run's proxy", npmStop("mac", "app", { errors: offline, env: { https_proxy: PROXY }, reading: NO_PROXY_READING }),
-    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("mac"))}`);
+    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("mac"))}\n\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
   same("npm-stop ps, network, a proxy script", npmStop("ps", "app", { errors: offline, env: {}, reading: SCRIPT }),
-    `Couldn't download the parts the app is built from. ${scriptSentence(npmDetail("ps"))}`);
+    `Couldn't download the parts the app is built from. ${scriptSentence(npmDetail("ps"))}\r\n\r\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
   same("npm-stop ps, network, no proxy setting: today's words", npmStop("ps", "app", { errors: offline, env: {}, reading: NO_PROXY_READING }),
-    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.`);
-  same("npm-stop node, a company source, network, no proxy: today's words", npmStop("node", "tool", { spec: "x@1.0.0", errors: offline, env: {}, reading: NO_PROXY_READING, ask: () => "https://npm.fabrikam.example/feed/" }),
-    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`);
+    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.\r\n\r\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
+  same("npm-stop node, a company source, network, no proxy: the source named", npmStop("node", "tool", { spec: "x@1.0.0", errors: offline, env: {}, reading: NO_PROXY_READING, ask: () => "https://npm.fabrikam.example/feed/" }),
+    `Couldn't download Microsoft's setup tool (x@1.0.0). This computer couldn't reach your organization's package source (npm.fabrikam.example).\nCheck your internet connection or VPN, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.\n\nnpm said: getaddrinfo ENOTFOUND <address> (ENOTFOUND)`);
   same("npm-stop ps, certificate through a proxy stays the certificate stop", npmStop("ps", "app", { errors: npmErrorText(NPM_SAMPLES.SELF_SIGNED_CERT_IN_CHAIN), env: { HTTPS_PROXY: PROXY }, reading: R }).includes("NODE_EXTRA_CA_CERTS"), true);
   // No stop holds the proxy's address, a user name or a password.
   const withUser = npmStop("ps", "app", { errors: offline, env: { HTTPS_PROXY: CREDENTIALS }, reading: NO_PROXY_READING });
   for (const secret of ["user", "secret", "proxy.example", "8080", "127.0.0.1"]) if (withUser.includes(secret)) failures.push(`self-test: npm's proxy stop shows ${secret}: ${withUser}`);
 
+  // Setup's upload (#382): Git's cause as the retry reads it (gitNetworkCause: unreachable is network, a proxy that refused or asked for
+  // a sign-in proxy-refused, anything else none), and the upload's stop by the stop choice: "Couldn't upload your copy to Microsoft. ",
+  // the proxy or script sentence with Git's upload and "the line below", the rerun sentence, then "Git said:" and the cleaned line.
+  // Git uses HTTPS_PROXY, else ALL_PROXY. With no proxy situation, today's words byte for byte. The lines are Git 2.51's.
+  const GIT_UNREACHABLE = "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': Failed to connect to 127.0.0.1 port 1 after 2012 ms: Could not connect to server\n";
+  const GIT_407 = "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 407\n";
+  const GIT_OTHER = "fatal: Authentication failed for 'https://git.fake-ms.invalid/abc.git/'\n";
+  same("gitNetworkCause: couldn't connect", gitNetworkCause(GIT_UNREACHABLE), "network");
+  same("gitNetworkCause: a proxy asked for a sign-in", gitNetworkCause(GIT_407), "proxy-refused");
+  same("gitNetworkCause: a refused sign-in", gitNetworkCause(GIT_OTHER), "");
+  same("gitNetworkCause: nothing", gitNetworkCause(""), "");
+  const UPLOAD_STOPPED = "Couldn't upload your copy to Microsoft.";
+  const RERUN = "Running setup again asks no question it already asked: it builds the app again, then uploads.";
+  const SAID_UNREACHABLE = "Git said: fatal: unable to access '<address>': Failed to connect to <address> port 1 after 2012 ms: Could not connect to server";
+  const SAID_407 = "Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 407";
+  const UPLOAD_PROXY = proxySentence("Git's upload to Microsoft", "the line below");
+  const UPLOAD_TODAY = "This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft.";
+  const noScriptRead = () => {
+    throw new Error("the stop read the computer's proxy when the run already used one");
+  };
+  for (const [what, text, env, read, want] of [
+    ["a proxy asked for a sign-in", GIT_407, {}, NO_PROXY_READING, `${UPLOAD_STOPPED} ${UPLOAD_PROXY} ${RERUN} ${SAID_407}`],
+    ["couldn't connect through the run's HTTPS_PROXY", GIT_UNREACHABLE, { HTTPS_PROXY: PROXY }, noScriptRead, `${UPLOAD_STOPPED} ${UPLOAD_PROXY} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect through the run's ALL_PROXY", GIT_UNREACHABLE, { ALL_PROXY: PROXY }, noScriptRead, `${UPLOAD_STOPPED} ${UPLOAD_PROXY} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect, no proxy, a proxy script", GIT_UNREACHABLE, {}, SCRIPT, `${UPLOAD_STOPPED} ${scriptSentence("the line below")} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect, no proxy, a manual setting no retry used", GIT_UNREACHABLE, {}, R, `${UPLOAD_STOPPED} ${UPLOAD_TODAY} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect, no proxy setting: today's words", GIT_UNREACHABLE, {}, NO_PROXY_READING, `${UPLOAD_STOPPED} ${UPLOAD_TODAY} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect, a user name in HTTPS_PROXY", GIT_UNREACHABLE, { HTTPS_PROXY: CREDENTIALS }, noScriptRead, `${UPLOAD_STOPPED} ${UPLOAD_PROXY} ${RERUN} ${SAID_UNREACHABLE}`],
+  ]) same(`uploadStop: ${what}`, uploadStop(text, "", { env, reading: read }), want);
+  // Without a run environment and with no proxy setting (the lint's other fixtures), the stop is today's. Every fixture names its
+  // reading: the default reads the real computer's proxy.
+  same("uploadStop: no run environment", uploadStop(GIT_UNREACHABLE, "", { reading: NO_PROXY_READING }), `${UPLOAD_STOPPED} ${UPLOAD_TODAY} ${RERUN} ${SAID_UNREACHABLE}`);
   same("the names a shell applies", [...RETRY_NAMES], ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
   // The command: the cause as a word, the lever's settings.
   const leverDir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-retry-"));
@@ -1462,6 +1952,29 @@ function proxyFailures(app, same) {
     const run = spawnSync(process.execPath, [module, "retry-env", "npm", "network"], { encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever } });
     const want = retryEnv("npm", {}, { cause: "network", reading: hostReading(sample) });
     same("setup-check.mjs retry-env npm network", [run.status, run.stdout], want ? [0, [...Object.entries(want.vars).map(([n, v]) => `${n}=${v}`), ...want.says, ""].join("\n")] : [1, ""]);
+    // retry-env git reads Git's error stream on standard input for the cause (gitNetworkCause): the run's proxy a closed port, the
+    // computer's another, so the upload tries once more through the computer's; a proxy that refused through the computer's own proxy,
+    // or any cause but a network one, gives no retry (nothing printed, exit 1).
+    const gitRun = (input, env) => spawnSync(process.execPath, [module, "retry-env", "git"], { input, encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever, ...env } });
+    const held = "http://127.0.0.1:1";
+    const gitWant = retryEnv("git", { HTTPS_PROXY: held, HTTP_PROXY: held }, { cause: "network", reading: hostReading(sample) });
+    const viaHeld = gitRun(GIT_UNREACHABLE, { HTTPS_PROXY: held, HTTP_PROXY: held });
+    same("setup-check.mjs retry-env git, couldn't connect", [viaHeld.status, viaHeld.stdout], gitWant ? [0, [...Object.entries(gitWant.vars).map(([n, v]) => `${n}=${v}`), ...gitWant.says, ""].join("\n")] : [1, ""]);
+    if (process.platform === "win32") {
+      same("setup-check.mjs retry-env git, couldn't connect, on Windows", viaHeld.stdout,
+        `HTTPS_PROXY=http://proxy.fabrikam.example:8080\nHTTP_PROXY=http://proxy.fabrikam.example:8080\nNO_PROXY=${LOOPBACK}\nNODE_USE_ENV_PROXY=1\nNODE_OPTIONS=${TRUST_OPTION}\n${INSTALLER_RETRY_LINE}\n${TRUST_ADD_ON}\n`);
+    }
+    const computers = hostReading(sample).address;
+    const already = gitRun(GIT_407, computers ? { HTTPS_PROXY: computers, HTTP_PROXY: computers, NO_PROXY: LOOPBACK, NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: TRUST_OPTION } : {});
+    same("setup-check.mjs retry-env git, refused through the computer's proxy", [already.status, already.stdout], [1, ""]);
+    const signIn = gitRun(GIT_OTHER, { HTTPS_PROXY: held });
+    same("setup-check.mjs retry-env git, a refused sign-in", [signIn.status, signIn.stdout], [1, ""]);
+    // curl names its exit code (#383): a connection code asks the rule, any other code is no retry; update-icon says the icon's line.
+    const curlRun = (...args) => spawnSync(process.execPath, [module, ...args], { encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever } });
+    const iconWant = retryEnv("curl", {}, { cause: "network", reading: hostReading(sample), updateIcon: true });
+    same("setup-check.mjs retry-env curl 7 update-icon", [curlRun("retry-env", "curl", "7", "update-icon").status, curlRun("retry-env", "curl", "7", "update-icon").stdout], iconWant ? [0, [...Object.entries(iconWant.vars).map(([n, v]) => `${n}=${v}`), ...iconWant.says, ""].join("\n")] : [1, ""]);
+    same("setup-check.mjs retry-env curl 22 update-icon: not a connection code, no retry", [curlRun("retry-env", "curl", "22", "update-icon").status, curlRun("retry-env", "curl", "22", "update-icon").stdout], [1, ""]);
+    same("setup-check.mjs curl-stop update-icon 22: today's words", curlRun("curl-stop", "update-icon", "22").stdout, "Couldn't download the Mordecai updater. Check your internet connection and try again.\n");
     if (process.platform === "win32") {
       same("setup-check.mjs retry-env npm network, on Windows", run.stdout,
         `HTTPS_PROXY=http://proxy.fabrikam.example:8080\nHTTP_PROXY=http://proxy.fabrikam.example:8080\nNO_PROXY=${LOOPBACK}\nNODE_USE_ENV_PROXY=1\nNODE_OPTIONS=${TRUST_OPTION}\n${INSTALLER_RETRY_LINE}\n${TRUST_ADD_ON}\n`);
@@ -1473,6 +1986,9 @@ function proxyFailures(app, same) {
 }
 
 // ---- The rules, and the setup Module's npm pieces, proven every run ----
+
+// npm's stop as a route's window or dialog shows it: the Module returns the paragraphs, npmStopText joins them for the route.
+const npmStop = (route, kind, options) => npmStopText(route, npmStopParagraphs(route, kind, options));
 
 /** The failures of the network rules on this repository (`files`: the installer files; `harness`: the harness files), and of their fixtures. */
 export function networkFailures(app, files, harness) {
@@ -1490,21 +2006,21 @@ export function networkFailures(app, files, harness) {
   // The cause table: the six trust codes are its certificate row, every other code is unknown.
   same("the certificate trust codes", [...CERTIFICATE_CODES], ["SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "CERT_UNTRUSTED"]);
   same("NPM_CAUSES' certificate row is the trust codes", NPM_CAUSES.certificate, CERTIFICATE_CODES);
-  for (const code of ["E404", "ETARGET", "CERT_HAS_EXPIRED", "E403", "EPERM", ""]) same(`npmCause(${code || "no code"})`, npmCause(code), "unknown");
+  for (const code of ["CERT_HAS_EXPIRED", "ERR_TLS_CERT_ALTNAME_INVALID", ""]) same(`npmCause(${code || "no code"})`, npmCause(code), "unknown");
 
   // Reading npm's log: npm 11's lines for each trust code, with Node.js's hint and without it, give the same line; other codes and
   // a log with no code give unknown. The error text (the relay's) reads the same.
   const ci = ["ci", "--prefix", "C:\\Users\\ana\\AppData\\Local\\MordecaiSetup", "--no-fund", "--no-audit", "--ignore-scripts"];
   for (const code of CERTIFICATE_CODES) {
     const sample = NPM_SAMPLES[code];
-    const want = { cause: "certificate", code, line: `${sample.reason} (${code})` };
+    const want = { cause: "certificate", code, line: `${sample.reason} (${code})`, program: "", cacheOwner: false };
     same(`npm 11 log for ${code}, with Node.js's hint`, npmLogSaid(npmDebugLogText(ci, sample)), want);
     same(`npm 11 log for ${code}, without the hint`, npmLogSaid(npmDebugLogText(ci, sample, { hint: false })), want);
     same(`npm's error text for ${code}`, npmLogSaid(npmErrorText(sample)), want);
   }
   same("the stop's line for SELF_SIGNED_CERT_IN_CHAIN", npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES.SELF_SIGNED_CERT_IN_CHAIN)).line, "self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)");
-  for (const name of ["E404", "ETARGET", "none"]) same(`npm 11 log for ${name}`, npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES[name])).cause, "unknown");
-  same("a log with no failure", npmLogSaid(npmDebugLogText(ci)), { cause: "unknown", code: "", line: "" });
+  for (const [name, cause] of [["E404", "held-back"], ["ETARGET", "held-back"], ["none", "unknown"]]) same(`npm 11 log for ${name}`, npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES[name])).cause, cause);
+  same("a log with no failure", npmLogSaid(npmDebugLogText(ci)), { cause: "unknown", code: "", line: "", program: "", cacheOwner: false });
 
   // A log that names a made-up company registry with a user, a token-like query and a proxy address: the line holds none of them.
   const company = [
@@ -1602,23 +2118,23 @@ export function networkFailures(app, files, harness) {
     `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\r\n\r\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
   same("npm-stop node, certificate", npmStop("node", "app", { errors: certText }),
     `Couldn't download the parts the app is built from. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
-  same("npm-stop ps, a dropped connection", npmStop("ps", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET) }),
-    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.`);
-  same("npm-stop node, no kept text, company source with a port", npmStop("node", "tool", { spec: "x@1.0.0", ask: () => "https://npm.fabrikam.example:8443/feed/" }),
-    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example:8443) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`);
+  same("npm-stop ps, a dropped connection", npmStop("ps", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET), reading: NO_PROXY_READING }),
+    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.\r\n\r\nnpm said: read ECONNRESET (ECONNRESET)`);
+  same("npm-stop node, no kept text, company source with a port: the host without the port", npmStop("node", "tool", { spec: "x@1.0.0", ask: () => "https://npm.fabrikam.example:8443/feed/" }),
+    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`);
   same("npm-stop ps, E404 from a company source", npmStop("ps", "tool", { spec: "x@1.0.0", errors: npmErrorText(NPM_SAMPLES.E404), ask: () => "https://npm.fabrikam.example:8443/feed/" }),
-    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\r\n\r\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in the black window.`);
+    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\r\n\r\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in the black window.\r\n\r\nnpm said: E404`);
   same("npm-stop node, npm's own registry", npmStop("node", "app", { ask: () => "https://registry.npmjs.org/" }),
     `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.`);
   // The Mac route (install-mac.sh npm_call): the Terminal window's words, byte for byte as the Mac said them before; its feed names
   // the host without the port, as its sed did.
   same("npm-stop mac, certificate, company source", npmStop("mac", "tool", { spec: "@microsoft/cmr-cli@1.1.0", errors: certText, ask: feed }),
     `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
-  same("npm-stop mac, a dropped connection", npmStop("mac", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET), ask: () => "https://registry.npmjs.org/" }),
-    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`);
+  same("npm-stop mac, a dropped connection", npmStop("mac", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET), ask: () => "https://registry.npmjs.org/", reading: NO_PROXY_READING }),
+    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.\n\nnpm said: read ECONNRESET (ECONNRESET)`);
   same("npm-stop mac, E404 from a company source", npmStop("mac", "tool", { spec: "x@1.0.0", errors: npmErrorText(NPM_SAMPLES.E404), ask: () => "https://npm.fabrikam.example:8443/feed/" }),
-    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.`);
-  // The command: the kept text from the setup folder, the PowerShell route's paragraph break as it is.
+    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.\n\nnpm said: E404`);
+  // The command: the kept text from the setup folder, the paragraphs joined as the route joins them (npmStopText).
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-npm-stop-"));
   try {
     fs.writeFileSync(path.join(folder, NPM_ERRORS), certText);
@@ -1664,11 +2180,11 @@ export function networkFailures(app, files, harness) {
     if (!/^[\x20-\x7e]*$/.test(words)) failures.push(`self-test: ${what} must be plain ASCII (the Windows scripts show them)`);
   }
   same("toolLead of a certificate line", toolLead(TOOL_SENTENCES.certificate[1]), TOOL_CERTIFICATE_LEAD);
-  same("toolLead of an unreachable line", toolLead(TOOL_SENTENCES.unreachable[0]), TOOL_UNREACHABLE_LEAD);
+  same("toolLead of an unreachable line", toolLead(TOOL_SENTENCES.unreachable[0], { reading: NO_PROXY_READING }), TOOL_UNREACHABLE_LEAD);
   // A stop: its first sentence, then the lead in place of its advice; any other line keeps the first sentence and the advice.
   const signIn = ["Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."];
   same("toolStop, certificate", toolStop(...signIn, TOOL_SENTENCES.certificate[0]), `Sign-in didn't finish. ${TOOL_CERTIFICATE_LEAD}`);
-  same("toolStop, unreachable, no advice", toolStop("Publishing didn't finish.", "", TOOL_SENTENCES.unreachable[2]), `Publishing didn't finish. ${TOOL_UNREACHABLE_LEAD}`);
+  same("toolStop, unreachable, no advice", toolStop("Publishing didn't finish.", "", TOOL_SENTENCES.unreachable[2], { reading: NO_PROXY_READING }), `Publishing didn't finish. ${TOOL_UNREACHABLE_LEAD}`);
   same("toolStop, another line", toolStop(...signIn, "AADSTS50020: User account from identity provider does not exist in tenant."), signIn.join(" "));
   same("toolStop, no line, no advice", toolStop("Microsoft's setup tool didn't start.", "", ""), "Microsoft's setup tool didn't start.");
   // retry-env tool before a repeated sign-in: the retry line, then the sign-in line; nothing when the run already trusts.
@@ -1676,7 +2192,9 @@ export function networkFailures(app, files, harness) {
   same("retry-env tool before a sign-in, already trusting", retryEnv("tool", { NODE_OPTIONS: TRUST_OPTION }, { signIn: true, reading: NO_PROXY_READING }), null);
   const signInRun = command(["retry-env", "tool", "sign-in"], { NODE_OPTIONS: "" });
   same("setup-check.mjs retry-env tool sign-in", [signInRun.status, signInRun.stdout], [0, `NODE_OPTIONS=${TRUST_OPTION}\n${RETRY_LINE}\n${SIGN_IN_AGAIN_LINE}\n`]);
-  const piped = (args, input) => spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), ...args], { encoding: "utf8", input });
+  // The lever names no file, so the command reads no proxy setting and never the real computer's.
+  const piped = (args, input) =>
+    spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), ...args], { encoding: "utf8", input, env: { ...process.env, MORDECAI_PROXY_SETTINGS: path.join(app, "no-such-settings-file") } });
   for (const [line, cause, lead] of [
     [TOOL_SENTENCES.certificate[2], "certificate", TOOL_CERTIFICATE_LEAD],
     [TOOL_SENTENCES.unreachable[1], "unreachable", TOOL_UNREACHABLE_LEAD],
@@ -1687,6 +2205,59 @@ export function networkFailures(app, files, harness) {
     const leadRun = piped(["tool-lead"], `${line}\r\n`);
     same(`setup-check.mjs tool-lead for ${cause || "another line"}`, [leadRun.status, leadRun.stdout], lead ? [0, `${lead}\n`] : [1, ""]);
   }
+
+  // The setup tool on a network that needs a proxy (#381): the one cleaning function, the tool's unreachable line cleaned before a stop
+  // shows it, and the stop choice in place of the unreachable lead.
+  for (const [what, line, want] of [
+    ["a proxy address with a user name and a password", "Proxy http://user:secret@proxy.example:8080 refused the tunnel.", "Proxy <address> refused the tunnel."],
+    ["an IP and port after connect", "connect ECONNREFUSED 10.0.0.5:8080", "connect ECONNREFUSED <address>"],
+    ["a host and port after a proxy", "Proxy connection to proxy.example:8080 timed out.", "Proxy connection to <address> timed out."],
+    ["a host and port after tunnel", "Could not open a tunnel through http://proxy.example:3128/", "Could not open a tunnel through <address>"],
+    ["an address after ETIMEDOUT", "ETIMEDOUT 10.0.0.5:443", "ETIMEDOUT <address>"],
+    ["an address after ENOTFOUND", "getaddrinfo ENOTFOUND proxy.example:8080", "getaddrinfo ENOTFOUND <address>"],
+    ["a web address alone (no user name, no network word)", "Network request failed for POST https://api.example.invalid/apps. DNS lookup failed - unable to resolve hostname.", "Network request failed for POST https://api.example.invalid/apps. DNS lookup failed - unable to resolve hostname."],
+    ["an email address", "Signed in as megan@contoso.example.", "Signed in as <email>."],
+  ]) same(`hidePrivate (${what})`, hidePrivate(line), want);
+  const toolProxyLine =
+    "Network request failed for POST https://api.fake-ms.invalid/apps. Proxy http://user:secret@proxy.example:8080 refused the tunnel - connect ECONNREFUSED 10.0.0.5:8080.";
+  const cleanedToolLine = errorLine(`\u001b[31m${toolProxyLine}\u001b[39m\n\u001b[31mSession ID: 0\u001b[39m\n`);
+  same("errorLine of the tool's unreachable line naming a proxy", cleanedToolLine, "Network request failed for POST https://api.fake-ms.invalid/apps. Proxy <address> refused the tunnel - connect ECONNREFUSED <address>.");
+  for (const secret of ["user", "secret", "proxy.example", "10.0.0.5", "8080"]) {
+    if (cleanedToolLine.includes(secret)) failures.push(`self-test: the cleaned tool line still holds ${secret}`);
+  }
+  same("errorLine of a certificate line is not cleaned", errorLine(`${TOOL_SENTENCES.certificate[0]}\n`), TOOL_SENTENCES.certificate[0]);
+  const scriptReading = { kind: "script", address: "", leaveOut: [] };
+  const toolProxy = proxySentence("Microsoft's setup service", "the line below");
+  const toolScript = scriptSentence("the line below");
+  for (const [what, env, reading, want] of [
+    ["no proxy anywhere", {}, NO_PROXY_READING, TOOL_UNREACHABLE_LEAD],
+    ["the tool went through the run's proxy", { HTTPS_PROXY: "http://127.0.0.1:9", NODE_USE_ENV_PROXY: "1" }, NO_PROXY_READING, toolProxy],
+    ["the run's proxy carries a user name, so the tool was never told to use it", { HTTPS_PROXY: "http://user:secret@127.0.0.1:9" }, NO_PROXY_READING, toolProxy],
+    ["no proxy, and the computer finds its proxy through a script", {}, scriptReading, toolScript],
+  ]) same(`toolLead of an unreachable line (${what})`, toolLead(TOOL_SENTENCES.unreachable[0], { env, reading }), want);
+  same("toolLead of a certificate line with a proxy", toolLead(TOOL_SENTENCES.certificate[0], { env: { HTTPS_PROXY: "http://127.0.0.1:9" } }), TOOL_CERTIFICATE_LEAD);
+  same(
+    "toolStop, register, through the proxy",
+    toolStop("Microsoft didn't register the app.", "Ask your IT admin whether Copilot Managed Runtime is turned on for you.", TOOL_SENTENCES.unreachable[1], { env: { HTTPS_PROXY: "http://127.0.0.1:9", NODE_USE_ENV_PROXY: "1" } }),
+    `Microsoft didn't register the app. ${toolProxy}`,
+  );
+  const proxyLead = spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), "tool-lead"], {
+    encoding: "utf8",
+    input: `${TOOL_SENTENCES.unreachable[0]}\n`,
+    env: { ...process.env, HTTPS_PROXY: "http://127.0.0.1:9", NODE_USE_ENV_PROXY: "1", MORDECAI_PROXY_SETTINGS: path.join(app, "no-such-settings-file") },
+  });
+  same("setup-check.mjs tool-lead through the run's proxy", [proxyLead.status, proxyLead.stdout], [0, `${toolProxy}\n`]);
+  // retry-env tool for an unreachable line (the shells ask with the cause network): the computer's proxy, or the run's own HTTPS_PROXY.
+  const manualReading = { kind: "proxy", address: "http://127.0.0.1:9", leaveOut: [] };
+  same("retry-env tool network, the computer's proxy, before a sign-in", retryEnv("tool", {}, { cause: "network", signIn: true, reading: manualReading, platform: "win32" }), {
+    vars: { HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9", NO_PROXY: "localhost,127.0.0.1,::1", NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: TRUST_OPTION },
+    says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON, SIGN_IN_AGAIN_LINE],
+  });
+  same("retry-env tool network, the run's own HTTPS_PROXY", retryEnv("tool", { HTTPS_PROXY: "http://127.0.0.1:9" }, { cause: "network", reading: NO_PROXY_READING, platform: "win32" }), {
+    vars: { NO_PROXY: "localhost,127.0.0.1,::1", NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: TRUST_OPTION },
+    says: [TOOL_PROXY_LINE, TRUST_ADD_ON],
+  });
+  same("retry-env tool network, the run's HTTPS_PROXY with a user name", retryEnv("tool", { HTTPS_PROXY: "http://user:secret@127.0.0.1:9" }, { cause: "network", reading: NO_PROXY_READING, platform: "win32" }), null);
 
   failures.push(...proxyFailures(app, same));
 
@@ -1777,6 +2348,20 @@ export function networkFailures(app, files, harness) {
   expect("NODE_OPTIONS set in another function", retryVariableProblems("x.ps1", `${helperPs}function Get-Ready {\n  Set-Item -Path Env:NODE_OPTIONS -Value x\n}\n`, psHelpers), 1);
   expect("NODE_OPTIONS set at top level (Node.js route)", retryVariableProblems("x.mjs", "env.NODE_OPTIONS = withTrustOption(env.NODE_OPTIONS);\n", RETRY_HELPERS["scripts/install/install-windows.mjs"]), 1);
   expect("NODE_OPTIONS read, not set", retryVariableProblems("x.mjs", "const now = env.NODE_OPTIONS ?? '';\nif (env.NODE_OPTIONS === x) {}\n", []), 0);
+  // The reader of retry-env's answer is called only inside the retrying helpers (#382): the upload's network step is one; a call at the
+  // upload loop's own level, or in another function, is red. Its own definition is not a call.
+  for (const [rel, body, count] of [
+    ["x.ps1", "function Use-UploadProxy {\n  $answer = Read-GitSaid @('retry-env', 'git')\n  Set-RunVariables $answer\n}\nif (Use-UploadProxy) { }\n", 0],
+    ["x.ps1", "function Set-RunVariables([string]$Retry) {\n}\nwhile ($true) {\n  Set-RunVariables (Read-GitSaid @('retry-env', 'git'))\n}\n", 1],
+    ["x.ps1", "function Get-Ready {\n  Set-RunVariables $x\n}\n", 1],
+    ["x.mjs", "function uploadThroughProxy(said) {\n  applyRetry(retry);\n}\n", 0],
+    ["x.mjs", "for (;;) {\n  applyRetry(retryEnv(\"git\", env, { cause }));\n}\n", 1],
+    ["x.sh", "upload_through_proxy() {\n  use_retry_env \"$answer\"\n}\n", 0],
+    ["x.sh", "use_retry_env() {\n  :\n}\nuntil git_call push; do\n  use_retry_env \"$(node \"$SETUP_CHECK\" retry-env git < \"$GIT_ERRORS\")\"\ndone\n", 1],
+  ]) {
+    const route = { ps1: "scripts/install/install-windows.ps1", mjs: "scripts/install/install-windows.mjs", sh: "scripts/install/install-mac.sh" }[rel.split(".").pop()];
+    expect(`the retry-env reader (${rel}): ${body.split("\n").find((l) => /Set-RunVariables|applyRetry|use_retry_env/.test(l) && !/^(function|use_retry_env\(\))/.test(l))?.trim() ?? "none"}`, retryReaderProblems(rel, body, RETRY_READERS[route], RETRY_HELPERS[route]), count);
+  }
   // The proxy variables and NODE_USE_ENV_PROXY: only inside the retrying helpers, in every form.
   for (const [rel, line] of [
     ["x.ps1", "$env:HTTPS_PROXY = 'http://127.0.0.1:8080'"],
@@ -1793,6 +2378,7 @@ export function networkFailures(app, files, harness) {
     ["x.ps1", "if ($env:HTTPS_PROXY) { $x = 1 }"],
     ["x.mjs", 'const used = envValue(env, "HTTPS_PROXY");'],
     ["x.mjs", "const NO_PROXY_SETTING = Object.freeze({});"],
+    ["x.sh", 'if [ -n "${HTTPS_PROXY:-}" ]; then curl -fsSL -x "$HTTPS_PROXY" "$url"; fi'],
   ]) expect(`a proxy variable read, not set: ${line}`, retryVariableProblems(rel, `${line}\n`, []), 0);
   expect("a proxy variable set inside Invoke-Npm", retryVariableProblems("x.ps1", "function Invoke-Npm([string]$Kind) {\n  $env:HTTPS_PROXY = $p\n}\n", psHelpers), 0);
   // reg.exe and scutil only by full path.
@@ -1838,6 +2424,27 @@ export function networkFailures(app, files, harness) {
     expect(`eval or source not run on the Mac: ${line}`, macEvalProblems("scripts/install/install-mac.sh", `${line}\n`), 0);
   }
   expect("eval read only in Mac files", macEvalProblems("x.ps1", "eval x\n"), 0);
+  // The Mac's curl through a proxy (#383): -x only on the one retry fetch, after retry-env curl in the same function (or the same icon
+  // text), and only through the address the retry applied ("$HTTPS_PROXY"), never a literal. The icon's first fetch is today's line.
+  const ask = '  retry="$(node "$SETUP_CHECK" retry-env curl "$code")" || return 1\n  use_retry_env "$retry"\n';
+  const fn = (body) => `fetch_it() {\n${body}}\n`;
+  expect("a Mac curl with -x after retry-env curl in its function", macProxyFetchProblems(MAC, fn(`${ask}  curl -fsSL -x "$HTTPS_PROXY" "$url"\n`)), 0);
+  expect("a Mac curl with -x and no retry-env curl before it", macProxyFetchProblems(MAC, fn('  curl -fsSL -x "$HTTPS_PROXY" "$url"\n')), 1);
+  expect("a Mac curl with -x before the retry-env curl", macProxyFetchProblems(MAC, fn(`  curl -fsSL -x "$HTTPS_PROXY" "$url"\n${ask}`)), 1);
+  expect("a Mac curl with -x whose retry-env curl is another function's", macProxyFetchProblems(MAC, `${fn(ask)}other() {\n  curl -fsSL -x "$HTTPS_PROXY" "$url"\n}\n`), 1);
+  expect("a Mac curl with a literal proxy", macProxyFetchProblems(MAC, fn(`${ask}  curl -fsSL -x http://127.0.0.1:8080 "$url"\n`)), 1);
+  expect("a Mac curl with --proxy and a variable of its own", macProxyFetchProblems(MAC, fn(`${ask}  curl -fsSL --proxy "$proxy" "$url"\n`)), 1);
+  expect("a Mac curl with --proxy= and a literal", macProxyFetchProblems(MAC, fn(`${ask}  curl -fsSL --proxy=http://127.0.0.1:8080 "$url"\n`)), 1);
+  expect("a Mac curl with -x from retry-env npm", macProxyFetchProblems(MAC, fn('  x="$(node "$SETUP_CHECK" retry-env npm network)"\n  curl -fsSL -x "$HTTPS_PROXY" "$url"\n')), 1);
+  expect("the icon text's retry fetch, in the function that writes it", macProxyFetchProblems(MAC, fn(`  cat <<'ICON'\n  if answer="$("$node" "$module" retry-env curl "$code" update-icon 2>/dev/null)"; then\n    script="$(curl -fsSL -x "$HTTPS_PROXY" "$url")"\n  fi\nICON\n`)), 0);
+  expect("a Mac curl with no proxy needs no retry-env", macProxyFetchProblems(MAC, fn('  curl -fsSL "$url"\n')), 0);
+  expect("a curl line only shown is not a call", macProxyFetchProblems(MAC, fn("  printf 'curl -x \"$p\" %q\\n' \"$url\"\n")), 0);
+  expect("-x read only in Mac files", macProxyFetchProblems("x.ps1", 'curl.exe -x "$p" $u\n'), 0);
+  const firstFetch = `write_setup_files() {\n  {\n    ${MAC_ICON_FIRST_FETCH}\n  } > "$next"\n}\n`;
+  expect("the Mac Update icon's first fetch is today's line", macIconFirstFetchProblems(MAC, firstFetch), 0);
+  expect("the Mac Update icon's first fetch changed", macIconFirstFetchProblems(MAC, firstFetch.replace("curl -fsSL", "curl -fsSL --retry 2")), 1);
+  expect("the Mac Update icon's first fetch through a proxy", macIconFirstFetchProblems(MAC, firstFetch.replace("curl -fsSL", 'curl -fsSL -x \\"$HTTPS_PROXY\\"')), 1);
+  expect("the first fetch is read only in the Mac installer", macIconFirstFetchProblems("scripts/install/uninstall-mac.sh", "echo\n"), 0);
   expect("npm install through Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}Invoke-Npm 'app' install --no-fund --no-audit\n`, "Invoke-Npm"), 0);
   expect("a bare npm install outside Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}& npm install --no-fund --no-audit\n`, "Invoke-Npm"), 1);
   expect("a bare npm ci outside Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}& npm ci --prefix $Tools --no-fund\n`, "Invoke-Npm"), 1);
@@ -1854,6 +2461,61 @@ export function networkFailures(app, files, harness) {
   expect("Invoke-Npm, then the stop on npm's exit code", npmStopProblems("x.ps1", `Invoke-Npm app install --no-fund\r\n${NPM_STOP_LINE}\r\n`), 0);
   expect("Invoke-Npm, then a stop keyed on the stop's words", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nif ($NpmStop) { Stop-Setup $NpmStop }\r\n"), 1);
   expect("Invoke-Npm with no stop after it", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nWrite-Host 'done'\r\n"), 1);
+  // #331: the helper runs npm once and once more through the relay, keeps the error text on a failure, and the app's install is one call.
+  const goodPs = ["function Invoke-Npm([string]$Kind) {", "  & npm @npmArgs", "  if ($code -ne 0) {", "    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs", "  }", "  if ($code -eq 0) {", "    Remove-Item -LiteralPath $NpmErrors -Force", "  }", "}", "Invoke-Npm app install --no-fund", ""].join("\n");
+  const WIN = "scripts/install/install-windows.ps1";
+  expect("the helper: one run, one relay run, the delete on success", npmRunProblems(WIN, goodPs, "Invoke-Npm"), 0);
+  expect("the helper: a third run", npmRunProblems(WIN, goodPs.replace("  }\n  if ($code -eq 0)", "  }\n  & npm @npmArgs\n  if ($code -eq 0)"), "Invoke-Npm"), 1);
+  expect("the helper: a second relay run", npmRunProblems(WIN, goodPs.replace("  }\n  if ($code -eq 0)", "    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs\n  }\n  if ($code -eq 0)"), "Invoke-Npm"), 1);
+  expect("the helper: no relay run", npmRunProblems(WIN, goodPs.replace("    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs\n", ""), "Invoke-Npm"), 1);
+  const deletedOnFailure = ["function Invoke-Npm([string]$Kind) {", "  & npm @npmArgs", "  if ($code -ne 0) {", "    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs", "    Remove-Item -LiteralPath $NpmErrors -Force", "  }", "}", "Invoke-Npm app install --no-fund", ""].join("\n");
+  expect("the helper: the error text deleted where the call failed", npmRunProblems(WIN, deletedOnFailure, "Invoke-Npm"), 1);
+  expect("the helper: the app's install twice", npmRunProblems(WIN, `${goodPs}Invoke-Npm app install --no-fund\n`, "Invoke-Npm"), 1);
+  const goodMjs = ["function npmCall(kind, args) {", "  const relay = () => spawnSync(node, [file, \"tee-errors\", errorsFile, \"npm\", ...args]).status === 0;", "  let ok = npm(args).ok;", "  if (!ok) ok = relay();", "  if (ok) {", "    fs.rmSync(errorsFile, { force: true });", "  }", "}", "const appStop = npmCall(\"app\", [\"install\"]);", ""].join("\n");
+  const WINMJS = "scripts/install/install-windows.mjs";
+  expect("the Node.js helper: one run, one relay run, the delete on success", npmRunProblems(WINMJS, goodMjs, "npmCall"), 0);
+  expect("the Node.js helper: the error text deleted after any call", npmRunProblems(WINMJS, goodMjs.replace("  if (ok) {\n    fs.rmSync(errorsFile, { force: true });\n  }", "  fs.rmSync(errorsFile, { force: true });"), "npmCall"), 1);
+  expect("the Node.js helper: a third run", npmRunProblems(WINMJS, goodMjs.replace("  if (ok) {", "  ok = npm(args).ok;\n  if (ok) {"), "npmCall"), 1);
+  // #333: the Mac's helper is read the same way: the first run as today's call, one more through tee "$NPM_ERRORS", the delete only where the call finished.
+  const MACSH = "scripts/install/install-mac.sh";
+  const goodSh = [
+    "npm_call() {",
+    '  local kind="$1" status',
+    '  rm -f "$NPM_ERRORS"',
+    '  npm "$@"',
+    "  status=$?",
+    '  if [ "$status" -ne 0 ]; then',
+    '    { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1',
+    "  fi",
+    '  [ "$status" -ne 0 ] || rm -f "$NPM_ERRORS"',
+    '  return "$status"',
+    "}",
+    'npm_call app install --no-fund --no-audit || stop "$NPM_STOP"',
+    "",
+  ].join("\n");
+  expect("the Mac helper: one run, one relay run, the delete on success", npmRunProblems(MACSH, goodSh, "npm_call"), 0);
+  expect("the Mac helper: a third run", npmRunProblems(MACSH, goodSh.replace("  fi\n", '  fi\n  npm "$@"\n'), "npm_call"), 1);
+  expect("the Mac helper: a second relay run", npmRunProblems(MACSH, goodSh.replace("  fi\n", '  fi\n  { npm "$@" 2>&1 | tee "$NPM_ERRORS" >&2; } 3>&1\n'), "npm_call"), 1);
+  expect("the Mac helper: no relay run", npmRunProblems(MACSH, goodSh.replace(/^ {4}\{ npm .*\n/m, "    :\n"), "npm_call"), 1);
+  expect("the Mac helper: the error text deleted after any call", npmRunProblems(MACSH, goodSh.replace('  [ "$status" -ne 0 ] || rm -f "$NPM_ERRORS"\n', '  rm -f "$NPM_ERRORS"\n'), "npm_call"), 1);
+  expect("the Mac helper: a delete planted in the failure branch", npmRunProblems(MACSH, goodSh.replace("3>&1\n", '3>&1\n    rm -f "$NPM_ERRORS"\n'), "npm_call"), 1);
+  expect("the Mac helper: the delete inside an if that tests the call finished", npmRunProblems(MACSH, goodSh.replace('  [ "$status" -ne 0 ] || rm -f "$NPM_ERRORS"\n', '  if [ "$status" -eq 0 ]; then\n    rm -f "$NPM_ERRORS"\n  fi\n'), "npm_call"), 0);
+  expect("the Mac helper: the app's install twice", npmRunProblems(MACSH, `${goodSh}npm_call app install --no-fund\n`, "npm_call"), 1);
+  expect("the Mac helper: a comment that names npm does not count", npmRunProblems(MACSH, goodSh.replace("  status=$?\n", '  status=$?\n  # npm "$@" once more, through tee "$NPM_ERRORS"\n'), "npm_call"), 0);
+  const relayText = "function teeErrors([file]) {\n  const out = fs.openSync(file, \"w\");\n  process.exit(0);\n}\n";
+  expect("the relay keeps the file", relayKeepsTextProblems("scripts/install/setup-check.mjs", relayText), 0);
+  expect("the relay deletes the file", relayKeepsTextProblems("scripts/install/setup-check.mjs", relayText.replace("  process.exit(0);", "  fs.rmSync(file, { force: true });\n  process.exit(0);")), 1);
+  expect("old npm wording in the PowerShell installer", oldNpmWordsProblems(WIN, 'Stop-Setup "Couldn\'t download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way."\n'), 1);
+  expect("old npm wording in the Node.js installer", oldNpmWordsProblems(WINMJS, 'return "Such sources often hold new versions back for about a week.";\n'), 1);
+  expect("the Node.js download's own words are not npm wording", oldNpmWordsProblems(WIN, 'Stop-Setup "Couldn\'t download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again."\n'), 0);
+  expect("old npm wording in the Mac installer (#333)", oldNpmWordsProblems(MACSH, 'echo "Such sources often hold new versions back"\n'), 1);
+  expect("the Mac installer's old public words as its fallback", oldNpmWordsProblems(MACSH, 'NPM_STOP="Couldn\'t download $x. Check your internet connection, or ask your IT admin whether a proxy is in the way."\n'), 1);
+  expect("the Mac's own fixed sentence names no cause", oldNpmWordsProblems(MACSH, 'NPM_STOP="Couldn\'t install $x. The lines starting with \\"npm error\\" in the Terminal window say what went wrong."\n'), 0);
+  expect("npm_trouble named in the Mac installer", oldNpmWordsProblems(MACSH, "npm_trouble() {\n  :\n}\n"), 1);
+  expect("npm_trouble named in a comment", oldNpmWordsProblems(MACSH, "# npm_trouble is gone\n"), 1);
+  expect("Get-NpmTrouble named in the PowerShell installer", oldNpmWordsProblems(WIN, "function Get-NpmTrouble {\n}\n"), 1);
+  expect("npmTrouble named in the Node.js installer", oldNpmWordsProblems(WINMJS, "function npmTrouble() {}\n"), 1);
+  expect("old npm wording is read in the installers only", oldNpmWordsProblems("scripts/install/uninstall-mac.sh", 'echo "Such sources often hold new versions back"\n'), 0);
   expect("a bare npm install outside npm_call", npmHelperProblems("x.sh", `${helperSh}npm install --no-fund --no-audit || stop "x"\n`, "npm_call"), 1);
   expect("a bare npm ci outside npm_call", npmHelperProblems("x.sh", `${helperSh}  3) npm ci --prefix "$TOOLS" --no-fund ;;\n`, "npm_call"), 1);
 
@@ -2001,7 +2663,18 @@ export function networkFailures(app, files, harness) {
   retryCase("PowerShell: the retry function called on the 35/60 line", psRetry("if ($code -in 35, 60) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 0, "x.ps1");
   retryCase("PowerShell: the retry function called after any failure", psRetry("if ($code -ne 0) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 1, "x.ps1");
   retryCase("PowerShell: the retry function called on a wider list", psRetry("if ($code -in 35, 60, 7) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 1, "x.ps1");
+  retryCase("PowerShell: a function whose name holds retry but that calls no curl.exe isn't a curl retry", psRetry("if ($code -in 35, 60) { $fetched = Invoke-NodeDownloadRetry $pin $code }") + "function Set-RetryVariables([string]$Retry) {\n  $env:X = $Retry\n}\nSet-RetryVariables 'x'\n", 0, "x.ps1");
   retryCase("PowerShell: a download with no retry", psRetry("$fetched = $false").replace(/function Invoke-NodeDownloadRetry \{[\s\S]*?\n\}\n/, ""), 1, "x.ps1");
+  // The proxy stop after a retry through the proxy (#377): each Windows shell's list is CURL_PROXY_STOP_CODES, in its order.
+  const stopList = (codes) => `for %%c in (${codes}) do if "%RETRY_CODE%"=="%%c" goto proxy_stop_retried`;
+  const psStopList = (codes) => `  if ($ProxyAddress -and $code -in ${codes}) { Stop-NodeDownload 'proxy' }`;
+  expect("the proxy stop codes: the getter's list as the Module's", proxyStopCodeProblems("x.cmd", stopList("5 6 7 22 28 35 52 56")), 0);
+  expect("the proxy stop codes: PowerShell's list as the Module's", proxyStopCodeProblems("x.ps1", psStopList("5, 6, 7, 22, 28, 35, 52, 56")), 0);
+  expect("the proxy stop codes: a cmd list without 22", proxyStopCodeProblems("x.cmd", stopList("5 6 7 28 35 52 56")), 1);
+  expect("the proxy stop codes: a PowerShell list with another code", proxyStopCodeProblems("x.ps1", psStopList("5, 6, 7, 22, 28, 35, 52, 56, 60")), 1);
+  expect("the proxy stop codes: in another order", proxyStopCodeProblems("x.cmd", stopList("7 5 6 22 28 35 52 56")), 1);
+  expect("the proxy stop codes: no list at all", proxyStopCodeProblems("x.cmd", 'for %%c in (35 60 5 6 7 28 56) do if "%RETRY_CODE%"=="%%c" goto retry'), 1);
+  expect("the proxy stop codes: a list in a comment isn't one", proxyStopCodeProblems("x.ps1", `# ${psStopList("5, 6, 7, 35")}`), 1);
   // The certificate stop after the retry: the same codes and names in every shell (CERTIFICATE_STOP_CODES, CERTIFICATE_STOP_NAMES).
   const findNames = (names = CERTIFICATE_STOP_NAMES) => names.map((name) => `/c:"${name}"`).join(" ");
   const cmdStop = (o = {}) =>
@@ -2138,13 +2811,15 @@ export function networkFailures(app, files, harness) {
     const tarLine = '  /usr/bin/tar -xzf "$FILE" -C "$UNPACK" --strip-components=1 || return 5';
     const constants = ["NODE_FLOOR=24", "DOWNLOAD_CONNECT_WAIT=30", "DOWNLOAD_LOW_SPEED=1000", "DOWNLOAD_LOW_SPEED_TIME=60"].join("\n");
     const routine = (curl = curlLine, sha = shaLine, check = hexCheck, cmp = compare, tar = tarLine) => ["fetch_pinned() {", '  step "Downloading $1"', curl, sha, check, cmp, tar, "}"].join("\n");
-    const installer = (r = routine(), tail = 'fetch_pinned node node-unpack --version "Node.js" 0') => [constants, "DOWNLOADS=\"$APP_DIR/scripts/install/downloads.txt\"", r, tail, ""].join("\n");
+    const fullNodeCall = 'fetch_pinned node node-unpack --version "Node.js" node-version node node-download.tar.gz nodejs.org 0';
+    const installer = (r = routine(), tail = fullNodeCall) => [constants, "DOWNLOADS=\"$APP_DIR/scripts/install/downloads.txt\"", r, tail, ""].join("\n");
     const fetchCase = (what, text, count, presence = false) => expect(`Mac fetch: ${what}`, macFetchProblems(MAC, text, presence), count);
     const withCurl = (change) => installer(routine(curlLine.replace(...change)));
 
     fetchCase("the fetch as the rules read it", installer(), 0);
     fetchCase("no routine yet, nothing to read (vacuous)", "echo hello\n", 0);
     fetchCase("the guide's printf of a curl line is not a fetch", "printf 'if script=\"$(curl -fsSL %q)\"; then' \"$url\"\n", 0);
+    fetchCase("the Module asked about curl (retry-env curl) is not a fetch", installer(routine(`${curlLine}\n  retry="$(node "$SETUP_CHECK" retry-env curl "$FETCH_CODE")" || return 1`)), 0);
     // The curl call's form.
     fetchCase("a bare curl", withCurl(["/usr/bin/curl", "curl"]), 1);
     fetchCase("a fetch without -q", withCurl([" -q ", " "]), 1);
@@ -2177,11 +2852,14 @@ export function networkFailures(app, files, harness) {
     fetchCase("the nodejs.org call from another host", withCurl(["https://nodejs.org/dist/", "https://mirror.example/dist/"]), 1);
     fetchCase("the nodejs.org call over http", withCurl(["https://nodejs.org/dist/", "http://nodejs.org/dist/"]), 1);
     fetchCase("the nodejs.org call that names a download page", withCurl(["https://nodejs.org/dist/v$VERSION/$NAME", "https://nodejs.org/en/download"]), 1);
-    fetchCase("a call of the routine for nodejs.org", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" 0'), 0);
-    fetchCase("a call of the routine in a command substitution", installer(routine(), 'kind="$(fetch_pinned node node-unpack --version "Node.js" 0)"'), 0);
-    fetchCase("a redirect flag on the nodejs.org call of the routine", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" -L'), 1);
-    fetchCase("a redirect allowance on the nodejs.org call of the routine", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" --max-redirs 5'), 1);
-    fetchCase("the nodejs.org call of the routine naming another host", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" https://mirror.example/dist/v$VERSION/x.tar.gz'), 1);
+    fetchCase("a call of the routine for nodejs.org", installer(routine(), fullNodeCall), 0);
+    fetchCase("a call of the routine in a command substitution", installer(routine(), `kind="$(${fullNodeCall})"`), 0);
+    fetchCase("a node call that grants 5 redirects", installer(routine(), fullNodeCall.replace("nodejs.org 0", "nodejs.org 5")), 1);
+    fetchCase("a node call with another redirect host", installer(routine(), fullNodeCall.replace("nodejs.org 0", "github.com 3")), 1);
+    fetchCase("a node call that hands on no redirect host or most", installer(routine(), fullNodeCall.replace(" nodejs.org 0", "")), 1);
+    fetchCase("a redirect flag on the nodejs.org call of the routine", installer(routine(), `${fullNodeCall} -L`), 1);
+    fetchCase("a redirect allowance on the nodejs.org call of the routine", installer(routine(), `${fullNodeCall} --max-redirs 5`), 1);
+    fetchCase("the nodejs.org call of the routine naming another host", installer(routine(), `${fullNodeCall} https://mirror.example/dist/v$VERSION/x.tar.gz`), 1);
     // The hash check and the unpack.
     fetchCase("shasum by name", installer(routine(curlLine, shaLine.replace("/usr/bin/shasum", "shasum"))), 1);
     fetchCase("shasum without -a 256", installer(routine(curlLine, shaLine.replace(" -a 256", ""))), 1);
@@ -2214,7 +2892,7 @@ export function networkFailures(app, files, harness) {
     gcmCase("the fetch as the rules read it", gcmInstaller(), 0);
     gcmCase("a Mac installer with no routine, no list and no call", 'echo "hello"\n', 3);
     gcmCase("no list read", gcmInstaller().replace("downloads.txt", "pins.txt"), 1);
-    gcmCase("no call for git-credential-manager", gcmInstaller(gcmRoutine(), 'fetch_pinned node node-unpack --version "Node.js" 0'), 1);
+    gcmCase("no call for git-credential-manager", gcmInstaller(gcmRoutine(), fullNodeCall), 1);
     gcmCase("a call that names another download file", gcmInstaller(gcmRoutine(), gcmCall.replace("gcm-download.tar.gz", "gcm.tar.gz")), 1);
     gcmCase("a call that names another mark", gcmInstaller(gcmRoutine(), gcmCall.replace("gcm-version", "gcm-pin")), 1);
     gcmCase("the mark after the download", gcmInstaller(["fetch_pinned() {", curlLine, markLine, shaLine, hexCheck, compare, tarLine, "}"].join("\n")), 1);
@@ -2260,6 +2938,17 @@ export function networkFailures(app, files, harness) {
     sourceCase("a curl line with a most of its own", { curl: sourceCurl.replace('--max-redirs "$most"', "--max-redirs 5") }, 1);
     sourceCase("a call that hands on another most", { call: gcmCall.replace('"$GCM_MOST_REDIRECTS"', "5") }, 1);
     sourceCase("a call that hands on another host", { call: gcmCall.replace('"$GCM_REDIRECT_HOST"', "evil.example") }, 1);
+    // The Node.js source (spec #361 decision 9): nodejs.org's release folder, built into "$url".
+    const nodeConstant = 'NODE_RELEASES="https://nodejs.org/dist"';
+    const nodeBranch = '    node) url="$NODE_RELEASES/v$PIN_VERSION/$PIN_FILE" source=nodejs.org ;;';
+    const nodeSourceText = ({ consts = [nodeConstant], branch = nodeBranch } = {}) => [...consts, "fetch_pinned() {", '  local host="$8" most="$9" url', '  case "$1" in', branch, "    *) return 1 ;;", "  esac", sourceCurl, "}", fullNodeCall, ""].join("\n");
+    const nodeSourceCase = (what, change, count) => expect(`Mac Node.js source: ${what}`, macNodeSourceProblems(MAC, nodeSourceText(change)), count);
+    nodeSourceCase("nodejs.org's release folder", {}, 0);
+    nodeSourceCase("another host", { consts: ['NODE_RELEASES="https://mirror.example/dist"'] }, 1);
+    nodeSourceCase("over http", { consts: ['NODE_RELEASES="http://nodejs.org/dist"'] }, 1);
+    nodeSourceCase("never named", { consts: [] }, 1);
+    nodeSourceCase("named twice", { consts: [nodeConstant, 'NODE_RELEASES="https://mirror.example/dist"'] }, 1);
+    nodeSourceCase("a branch that builds another address", { branch: nodeBranch.replace("$NODE_RELEASES/", "https://mirror.example/") }, 1);
     // The macOS floor (#376): the Mac installer asks gcm-macos before the download question (gcm-ask) and before any download.
     const floorLine = '  old="$(node "$SETUP_CHECK" gcm-macos "$(sw_vers -productVersion 2>/dev/null)" 2>/dev/null)" && [ -n "$old" ] && stop "$old"';
     const askLine = '  ask="$(node "$SETUP_CHECK" gcm-ask mac "$cause" 2>/dev/null)" || ask=""';
@@ -2318,6 +3007,65 @@ export function networkFailures(app, files, harness) {
     }
   }
 
+  // The Node.js download's proxy (#384): the shared reader held to the getter's, byte for byte; then each Windows shell as it is in
+  // this repository, and with one thing planted wrong (a planted change that finds no place is red as that).
+  {
+    const own = (rel) => fs.readFileSync(path.join(app, rel), "utf8");
+    const reader = ':proxy_reader\r\nset "PROXY_KIND=none"\r\nexit /b\r\n';
+    const getterOf = (r) => `@echo off\r\nrem ...\r\n${r}rem ---- The proxy reader ends ----\r\n`;
+    const sharedOf = (r) => `@echo off\r\ncall :proxy_reader\r\nexit /b 0\r\n${r}rem ---- The proxy reader ends ----\r\n`;
+    expect("the shared reader: the same subroutine as the getter's", sharedReaderProblems(getterOf(reader), sharedOf(reader)), 0);
+    expect("the shared reader: one byte differs", sharedReaderProblems(getterOf(reader), sharedOf(reader.replace("none", "nonE"))), 1);
+    expect("the shared reader: a line more", sharedReaderProblems(getterOf(reader), sharedOf(reader.replace("exit /b", 'set "PROXY_ADDRESS="\r\nexit /b'))), 1);
+    expect("the shared reader: LF line ends", sharedReaderProblems(getterOf(reader), sharedOf(reader).replaceAll("\r\n", "\n")), 1);
+    expect("the shared reader: no subroutine", sharedReaderProblems(getterOf(reader), "@echo off\r\nexit /b 0\r\n"), 1);
+    const shells = { cmd: own(NODE_DOWNLOAD_PROXY.cmd.rel), ps: own(NODE_DOWNLOAD_PROXY.ps.rel) };
+    const nodeCase = (key, what, from, to, count = 1) => {
+      const rel = NODE_DOWNLOAD_PROXY[key].rel;
+      // A string is planted as written; a pattern (line ends either way) with its $1-style groups.
+      const text = from === null ? shells[key] : typeof from === "string" ? shells[key].replace(from, () => to) : shells[key].replace(from, to);
+      const got = [...nodeDownloadProxyProblems(key, text), ...curlRetryProblems(rel, text), ...bestEffortProblems(rel, text), ...pinnedCurlProblems(rel, text), ...cmdProxyProblems(rel, text), ...retryVariableProblems(rel, text, RETRY_HELPERS[rel])];
+      expect(`the Node.js download's proxy (${key}): ${what}`, from !== null && text === shells[key] ? ["the planted change found no place"] : got, count);
+    };
+    nodeCase("cmd", "as it is", null, null, 0);
+    nodeCase("ps", "as it is", null, null, 0);
+    // The route without PowerShell.
+    nodeCase("cmd", "--ssl-revoke-best-effort on the first try", "--fail --show-error --progress-bar", "--fail --show-error --progress-bar --ssl-revoke-best-effort");
+    nodeCase("cmd", "-x on the first try", "--fail --show-error --progress-bar", '--fail --show-error --progress-bar -x "http://%PROXY_ADDRESS%"');
+    nodeCase("cmd", "-x with a written-out proxy in the retry", '-x "http://%PROXY_ADDRESS%" --ssl-revoke-best-effort', '-x "http://127.0.0.1:8080" --ssl-revoke-best-effort');
+    nodeCase("cmd", "the retry reached from a connection code without a found proxy", 'if defined PROXY_DIFFERS for %%c in (5 6 7 28 56) do if "%NODE_DOWNLOAD_CODE%"=="%%c" goto node_download_retry', 'for %%c in (5 6 7 28 56) do if "%NODE_DOWNLOAD_CODE%"=="%%c" goto node_download_retry');
+    nodeCase("cmd", "connection codes that leave one out", 'for %%c in (5 6 7 28 56) do if "%NODE_STOP_CODE%"=="%%c" set "NODE_STOP_NETWORK=1"', 'for %%c in (5 6 7 56) do if "%NODE_STOP_CODE%"=="%%c" set "NODE_STOP_NETWORK=1"');
+    nodeCase("cmd", "a hand-on that overwrites NO_PROXY", 'if not defined HAND_ON_KEPT set "NO_PROXY=localhost,127.0.0.1,::1"', 'set "NO_PROXY=localhost,127.0.0.1,::1"');
+    nodeCase("cmd", "a hand-on reached without a found proxy", 'if "%NODE_RETRY_CODE%"=="0" if defined PROXY_DIFFERS goto node_proxy_hand_on', 'if "%NODE_RETRY_CODE%"=="0" goto node_proxy_hand_on');
+    nodeCase("cmd", "the proxy stop worded otherwise", "or it may block nodejs.org. Show them the curl line above.", "or it may block nodejs.org. Show them the line above.");
+    nodeCase("cmd", "the script stop with a re-run clause", "for your account. Show them the curl line above.", "for your account. Show them the curl line above, then double-click Install-Mordecai again.");
+    nodeCase("cmd", "the floor written out in a stop", "or it may block nodejs.org. Show them the curl line above. They can also install Node.js %NODE_FLOOR%", "or it may block nodejs.org. Show them the curl line above. They can also install Node.js 24");
+    nodeCase("cmd", "the retry line worded otherwise", "echo Windows couldn't connect to nodejs.org directly.", "echo Windows couldn't reach nodejs.org directly.");
+    // Two rules: the expansion, and the stop choice's run-proxy line that is no longer there.
+    nodeCase("cmd", "a proxy variable expanded", "if defined HTTPS_PROXY goto node_proxy_stop", 'if not "%HTTPS_PROXY%"=="" goto node_proxy_stop', 2);
+    // The stop choice (stopChoice's order): the script stop only for a connection code, and only after the run's own proxy.
+    nodeCase("cmd", "the script stop asked before the run's own proxy", /(if defined HTTPS_PROXY goto node_proxy_stop\r?\nif defined ALL_PROXY goto node_proxy_stop\r?\n)(if "%PROXY_KIND%"=="script" goto node_script_stop\r?\n)/, "$2$1");
+    nodeCase("cmd", "the script stop reached for any code", /if not defined NODE_STOP_NETWORK goto node_download_stop_today\r?\n/, "");
+    nodeCase("cmd", "the run's ALL_PROXY not asked", /if defined ALL_PROXY goto node_proxy_stop\r?\n/, "");
+    nodeCase("cmd", "a second way to the script stop", /(if defined NODE_RETRY goto node_download_stop\r?\n)/, '$1if "%PROXY_KIND%"=="script" goto node_script_stop\r\n');
+    nodeCase("cmd", "the reader called by its full path", "call .\\proxy-reader.cmd", 'call "%~dp0proxy-reader.cmd"');
+    // The PowerShell route.
+    nodeCase("ps", "--ssl-revoke-best-effort on the first try", "--fail --show-error --progress-bar", "--fail --show-error --progress-bar --ssl-revoke-best-effort");
+    nodeCase("ps", "-x on the first try", "--fail --show-error --progress-bar", '--fail --show-error --progress-bar -x "http://$ProxyAddress"');
+    nodeCase("ps", "-x with another variable in the retry", '-x "http://$ProxyAddress" --ssl-revoke-best-effort', '-x "$env:HTTPS_PROXY" --ssl-revoke-best-effort');
+    nodeCase("ps", "the retry reached from a connection code without a found proxy", "if ($code -in 35, 60 -or ($differs -and $code -in 5, 6, 7, 28, 56)) { $code = Invoke-NodeDownloadRetry", "if ($code -in 35, 60 -or ($code -in 5, 6, 7, 28, 56)) { $code = Invoke-NodeDownloadRetry");
+    nodeCase("ps", "connection codes that leave one out", "($differs -and $code -in 5, 6, 7, 28, 56)) { $code = Invoke-NodeDownloadRetry", "($differs -and $code -in 5, 6, 7, 56)) { $code = Invoke-NodeDownloadRetry");
+    nodeCase("ps", "a hand-on that overwrites NO_PROXY", "$env:NO_PROXY = if ($env:NO_PROXY) { \"$($env:NO_PROXY),localhost,127.0.0.1,::1\" } else { 'localhost,127.0.0.1,::1' }", "$env:NO_PROXY = 'localhost,127.0.0.1,::1'");
+    nodeCase("ps", "a hand-on that leaves out NODE_USE_ENV_PROXY", "      $env:NODE_USE_ENV_PROXY = '1'\r\n", "");
+    nodeCase("ps", "the script stop worded otherwise", "for your account. Show them the curl line in the window behind this message.", "for your account. Show them the curl line.");
+    nodeCase("ps", "the proxy add-on worded otherwise", '"It also goes through the proxy this computer is set to use, as your browser does."', '"It also goes through the proxy this computer uses."');
+    nodeCase("ps", "the script stop asked before the run's own proxy", /( *if \(\$env:HTTPS_PROXY -or \$env:ALL_PROXY\) \{ Stop-NodeDownload 'proxy' \}\r?\n)( *if \(\$reading\.Kind -eq 'script'\) \{ Stop-NodeDownload 'script' \}\r?\n)/, "$2$1");
+    nodeCase("ps", "the script stop reached for any code", "if (-not $env:MORDECAI_DOWNLOAD_DIR -and $code -in 5, 6, 7, 28, 56) {", "if (-not $env:MORDECAI_DOWNLOAD_DIR) {");
+    nodeCase("ps", "the run's ALL_PROXY not asked", "if ($env:HTTPS_PROXY -or $env:ALL_PROXY) { Stop-NodeDownload 'proxy' }", "if ($env:HTTPS_PROXY) { Stop-NodeDownload 'proxy' }");
+    nodeCase("ps", "a second way to the script stop", "Stop-NodeDownload 'download'\r\n  }", "if ($reading.Kind -eq 'script') { Stop-NodeDownload 'script' }\r\n    Stop-NodeDownload 'download'\r\n  }");
+    nodeCase("ps", "the reader called another way", "cmd.exe /d /c '.\\proxy-reader.cmd /print'", "cmd.exe /d /c 'proxy-reader.cmd /print'");
+  }
+
   // The rules on this repository.
   const read = (rel) => fs.readFileSync(path.join(app, rel), "utf8");
   for (const rel of files) failures.push(...pinnedCurlProblems(rel, read(rel)), ...bestEffortProblems(rel, read(rel)), ...curlRetryProblems(rel, read(rel)), ...certificateStopProblems(rel, read(rel)));
@@ -2339,19 +3087,30 @@ export function networkFailures(app, files, harness) {
   failures.push(...macGcmSourceProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   failures.push(...macGcmFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, true, MAC_DOWNLOAD_CONSTANTS));
   // The Node.js download (#367) is on: its call names the setup folder's four names.
-  failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
+  failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macNodeSourceProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   // Every installer file: a file outside RETRY_HELPERS has no helper, so any retry variable it sets is red.
-  for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES), ...macEvalProblems(rel, read(rel)));
+  for (const rel of files) failures.push(...retryReaderProblems(rel, read(rel), RETRY_READERS[rel], RETRY_HELPERS[rel] ?? []), ...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES), ...macEvalProblems(rel, read(rel)));
   for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);
   failures.push(...macAppliedNamesProblems(MAC_INSTALLER, read(MAC_INSTALLER), RETRY_NAMES_MAC));
+  // The Mac's curl through a proxy (#383): -x only on the one retry fetch; the Update icon's first fetch is today's line.
+  for (const rel of files) failures.push(...macProxyFetchProblems(rel, read(rel)));
+  failures.push(...macIconFirstFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   for (const rel of files) failures.push(...cmdProxyProblems(rel, read(rel)));
   if (files.includes(GETTER_PROXY.rel)) failures.push(...getterProxyProblems(GETTER_PROXY.rel, read(GETTER_PROXY.rel)));
   else failures.push(`${GETTER_PROXY.rel}: the thirty-first rule reads the getter, and it is not among the installer files.`);
+  if (files.includes(SHARED_READER.rel)) failures.push(...sharedReaderProblems(read(SHARED_READER.getter), read(SHARED_READER.rel)));
+  else failures.push(`${SHARED_READER.rel}: the thirty-first rule reads the shared proxy reader, and it is not among the installer files.`);
+  for (const key of Object.keys(NODE_DOWNLOAD_PROXY)) failures.push(...nodeDownloadProxyProblems(key, read(NODE_DOWNLOAD_PROXY[key].rel)));
+  for (const rel of PROXY_STOP_SHELLS) {
+    if (files.includes(rel)) failures.push(...proxyStopCodeProblems(rel, read(rel)));
+    else failures.push(`${rel}: the thirty-first rule reads its proxy stop codes, and it is not among the installer files.`);
+  }
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
-    failures.push(...npmHelperProblems(rel, text, helper), ...npmStopProblems(rel, text));
+    failures.push(...npmHelperProblems(rel, text, helper), ...npmStopProblems(rel, text), ...npmRunProblems(rel, text, helper), ...oldNpmWordsProblems(rel, text));
     if (!insideFunctions(text, [helper]).size) failures.push(`${rel}: has no ${helper}, the npm helper every npm install goes through (the twenty-fifth rule).`);
   }
+  failures.push(...relayKeepsTextProblems("scripts/install/setup-check.mjs", read("scripts/install/setup-check.mjs")));
   if (!read(TRUST_CONSTANT.rel).split(/\r?\n/).some((line) => line.trim() === TRUST_CONSTANT.line)) failures.push(`${TRUST_CONSTANT.rel}: the trust option's constant must read ${TRUST_CONSTANT.line}`);
   networkFailures.fixtures = fixtures;
   return failures;

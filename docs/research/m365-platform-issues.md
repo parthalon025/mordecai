@@ -448,6 +448,8 @@ Eligible commercial tenants get the runtime without any action, so `INSTALL.md` 
 
 In `INSTALL.md` item 1 and the failure messages of the three installers, name the setting and where it lives, and say it matters only for a shared environment IT supplies. Separate the init failure causes in the message. Do not say "turn on Copilot Managed Runtime".
 
+**Done (#274, spec #281):** the installers' stops and `INSTALL.md` item 1 now name this setting and where it lives, say it matters for an environment ID IT supplies, and keep "ask IT whether Copilot Managed Runtime is available" only for a refusal setup can't place. One troubleshooting row per stop, checked by the gate.
+
 <a id="i11"></a>
 ### 11. A pinned SDK with an unpinned CLI, from a feed that holds versions back, drifts out of step
 
@@ -692,6 +694,8 @@ The default personal environment comes from routing rules. If no rule matches a 
 **What to do**
 
 Add the routing case to `INSTALL.md` "Before you start" and to the init failure message: IT adds the person to a security group named in a routing rule, or adds an Everyone rule. Do not claim an explicit `--environment-id` avoids routing; Microsoft does not say so.
+
+**Done (#274, spec #281):** `INSTALL.md` items 1 and 3 and the no-developer-environment stop name routing and the environment ID way past; the stop offers the ID and the routing group together and never promises that an ID gets an unmatched Manager past routing. A hand run on a tenant with routing rules still has to record what Microsoft prints.
 
 <a id="i18"></a>
 ### 18. Policy-blocked actions are silently dropped from `generated/`

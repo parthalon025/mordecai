@@ -10,8 +10,8 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
-import { FAKE_GIT, PATH_GIT_MODES, otherHelpers } from "./fake-git.mjs";
-import { CHIPS, XCODE_SELECT_MODES } from "./mac-standin.mjs";
+import { FAKE_GIT, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, otherHelpers, pushRoute, tracedPushes } from "./fake-git.mjs";
+import { CHIPS, CURL_MODES, CURL_NETWORKS, XCODE_SELECT_MODES } from "./mac-standin.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 
@@ -127,6 +127,8 @@ export function newSandbox(scenario, root = harnessRoot()) {
     gcmLog: path.join(harness, "fake-gcm.jsonl"),
     gitHostLog: path.join(harness, "fake-git-host.jsonl"),
     gitTrace: path.join(harness, "git-trace.txt"),
+    // Git's event trace (GIT_TRACE2_EVENT): which proxy variables each push ran with (#382, pushProxyProblems).
+    gitTrace2: path.join(harness, "git-trace2.jsonl"),
     gitHost: null,
     // The download stand-in (prepareDownloads): the folder MORDECAI_DOWNLOAD_DIR names, and the list MORDECAI_DOWNLOADS names.
     downloads: path.join(dir, "downloads"),
@@ -309,7 +311,8 @@ function findGitDir(base = process.env) {
  * GIT_*, GCM_*. Git runs cut off from this Mac's own Git settings, as on Windows (harness.psm1 New-ChildEnvironment): no system
  * settings (Apple's Git keeps its keychain helper there; the user's are the sandbox's, through HOME), Git Credential Manager's prompts
  * off as a backstop, and every program Git starts traced, so a run that reached any credential helper but the stand-in is red
- * (credentialHelperProblems). The stand-in setup tool links the copy to the stand-in Git host and writes the stand-in helper into the
+ * (credentialHelperProblems); Git's event trace records every Git run's proxy variables (GIT_TRACE2_EVENT, GIT_TRACE2_ENV_VARS: #382,
+ * pushProxyProblems). The stand-in setup tool links the copy to the stand-in Git host and writes the stand-in helper into the
  * copy's own settings (fake-git.mjs). A null value in `extra` removes the variable. `noNode` (a Mac with no Node.js, spec #361): neither
  * the runner's Node.js folder nor the folder of the runner's Git (which may sit beside a Node.js) is on PATH; the phase's Git comes
  * from the stand-in Git wrapper in `pathFirst`, which runs the runner's own by its full path.
@@ -339,6 +342,8 @@ export function buildEnvironment({ sandbox, extra = {}, pathFirst, toolContract,
     FAKE_GIT,
   };
   if (sandbox.gitTrace) env.GIT_TRACE = sandbox.gitTrace;
+  if (sandbox.gitTrace2) env.GIT_TRACE2_EVENT = sandbox.gitTrace2;
+  env.GIT_TRACE2_ENV_VARS = GIT_TRACE2_ENV_VARS;
   if (sandbox.gitHost) env.FAKE_GIT_HOST = sandbox.gitHost;
   for (const [k, v] of Object.entries(extra)) {
     if (v === null || v === undefined) delete env[k];
@@ -371,9 +376,12 @@ export function stopFakeGitHost(child) {
   if (child && child.exitCode === null && !child.killed) child.kill();
 }
 
-/** What the stand-in Git host does in this run of the scenario: the run's number and its FAKE_MS_FAIL words (upload-401, upload-check, ...). */
-export function setFakeGitHostRun(sandbox, run, fail = "") {
-  fs.writeFileSync(path.join(sandbox.harness, "fake-git-host.txt"), `${run}\n${fail}\n`);
+/**
+ * What the stand-in Git host does in this run of the scenario: the run's number, its FAKE_MS_FAIL words (upload-401, upload-check, ...),
+ * and how its inspecting proxy answers each CONNECT (the phase's proxyAnswer: refuse or sign-in; "" refuses, as it always did).
+ */
+export function setFakeGitHostRun(sandbox, run, fail = "", proxy = "") {
+  fs.writeFileSync(path.join(sandbox.harness, "fake-git-host.txt"), `${run}\n${fail}\n${proxy}\n`);
 }
 
 /**
@@ -587,14 +595,7 @@ export const NODE_TOP = (file) => file.replace(/\.tar\.gz$/, "");
 export function nodeArchive({ runs = true, version, file, npm, realNode = process.execPath }) {
   const top = NODE_TOP(file);
   const q = (t) => `'${t.replaceAll("'", "'\\''")}'`;
-  const node = [
-    "#!/bin/bash",
-    "# The stand-in Node.js (tests/installer, mac-harness.mjs nodeArchive).",
-    `case "\${1:-}" in --version | -v) echo v${version}; exit 0 ;; esac`,
-    "[ -z \"${MAC_HARNESS_DIR:-}\" ] || printf '{\"argv0\":\"%s\"}\\n' \"$(printf '%s' \"${1:-}\" | tr -d '\"\\\\' | cut -c1-80)\" >> \"$MAC_HARNESS_DIR/own-node.jsonl\"",
-    `exec ${q(realNode)} "$@"`,
-    "",
-  ].join("\n");
+  const node = `#!/bin/bash\n# The stand-in Node.js (tests/installer, mac-harness.mjs nodeArchive).\n${nodeStandinLines(`v${version}`, realNode, { note: true })}\n`;
   const npmText = ["#!/bin/bash", "# The stand-in npm of the stand-in Node.js (tests/installer, mac-harness.mjs nodeArchive).", `exec ${q(npm)} "$@"`, ""].join("\n");
   return tarGz([
     { name: `${top}/bin/node`, mode: runs ? 0o755 : 0o644, body: runs ? node : "This is not a program (the Mac installer harness's not-a-program variant).\n" },
@@ -680,7 +681,7 @@ export const phaseChip = (chip) => ({ arm64: "darwin-arm64", x64: "darwin-x64" }
  */
 export function phaseExtra({ sandbox, phase, zip = null, more = {} }) {
   const extra = { MORDECAI_DOWNLOADS: sandbox.downloadsList, MORDECAI_DOWNLOAD_DIR: sandbox.downloads };
-  if (["get-mordecai", "update-icon"].includes(phase.entry)) extra.MORDECAI_ARCHIVE = zip;
+  if (["get-mordecai", "update-icon", "line"].includes(phase.entry)) extra.MORDECAI_ARCHIVE = zip;
   return Object.assign(extra, more, phase.env ?? {});
 }
 
@@ -786,6 +787,20 @@ export function downloadMarkProblems({ sandbox, copies }, xattr = macXattr) {
   return failures;
 }
 
+// The made-up accounts the account set-up steps seed (#358), the Windows scenarios' $OtherAccount and $SeedNoneActive.
+export const FAKE_MS_OTHER_ACCOUNT = "other.person@fabrikam.example";
+export const FAKE_MS_SEVERAL_ACCOUNTS = ["ana@contoso.example", "ben@fabrikam.example"];
+
+/**
+ * The accounts the stand-in setup tool holds before a phase (#358): fake-ms-accounts.json in its state folder (FAKE_MS_STATE, the sandbox's
+ * harness folder), in the shape tests/installer/fake-ms/bin/ms.mjs reads. `active` is one of `accounts`, or null for none active.
+ */
+export function holdFakeMsAccounts(sandbox, accounts, active) {
+  if (active !== null && !accounts.includes(active)) throw new Error(`The active account ${active} is not one of the accounts held.`);
+  fs.mkdirSync(sandbox.harness, { recursive: true });
+  fs.writeFileSync(path.join(sandbox.harness, "fake-ms-accounts.json"), `${JSON.stringify({ accounts, active })}\n`);
+}
+
 /**
  * The set-up steps a phase may name (`before`), done just before its entry runs. The stand-in Git Credential Manager's state
  * (fake-gcm.json) holds a stored sign-in that expired since the last run, which it can renew silently as Credential Manager keeps a
@@ -798,7 +813,8 @@ export function downloadMarkProblems({ sandbox, copies }, xattr = macXattr) {
  * to macOS's "would like to access files in your Desktop folder". quarantined: Apple's download mark (the quarantine attribute, as Safari
  * writes it) goes on the sandbox copy of the Mac uninstaller inside the unzipped release (entry package), and on an Uninstall Mordecai
  * icon already on the Desktop; each is read back first, and a mark the file will not give back is an error, so a badly formed one cannot
- * make a green. `tools.xattr` stands in for macOS's xattr in the runner's self-test.
+ * make a green. `tools.xattr` stands in for macOS's xattr in the runner's self-test. other-account and accounts-none-active (#358) seed
+ * the accounts the stand-in setup tool holds (holdFakeMsAccounts).
  */
 export function prepareBefore(before, sandbox, appDir, tools = {}) {
   const expired = () => fs.writeFileSync(path.join(sandbox.harness, "fake-gcm.json"), '{"token":"expired-1","renewable":true,"next":1}');
@@ -837,6 +853,10 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       if (fs.existsSync(onDesktop)) markDownload(onDesktop, tools.xattr);
       return;
     }
+    case "share-later":
+      // What INSTALL.md's Mac line writes (echo yes > ~/.mordecai-setup/share-later): the word and a line break, made before the phase.
+      fs.mkdirSync(sandbox.setup, { recursive: true });
+      return fs.writeFileSync(path.join(sandbox.setup, "share-later"), "yes\n");
     case "stale-own-node": {
       // An earlier setup left a Node.js in the setup folder that reports v22: older than the floor, so setup must not use it.
       const bin = path.join(sandbox.setup, "node", "bin");
@@ -852,6 +872,16 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       fs.writeFileSync(path.join(sandbox.setup, "gcm-version"), `${GCM_STANDIN_VERSION.split("+")[0]}\n`);
       return;
     }
+    case "old-module":
+      // An app folder from before the Update icon's calls (#383): its setup-check.mjs knows retry-env (#379) but not curl-stop, so the
+      // Update icon asks it nothing. Were it asked anyway, its answer would show in the window ("OLD MODULE ANSWERED") and set a proxy.
+      return fs.writeFileSync(path.join(appDir, OLD_MODULE_FILE), OLD_MODULE_TEXT);
+    case "other-account":
+      // The stand-in setup tool holds one made-up account of another organization, active (#358; the Windows harness's Set-FakeMsAccounts).
+      return holdFakeMsAccounts(sandbox, [FAKE_MS_OTHER_ACCOUNT], FAKE_MS_OTHER_ACCOUNT);
+    case "accounts-none-active":
+      // It holds two made-up accounts and none is active (#358): every call that needs a token fails then.
+      return holdFakeMsAccounts(sandbox, FAKE_MS_SEVERAL_ACCOUNTS, null);
     case "second-remote":
       expired();
       changed();
@@ -862,11 +892,22 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
   }
 }
 
+/** The app folder's setup Module, and what old-module puts in its place: an older Module that knows retry-env but has no "curl-stop". */
+export const OLD_MODULE_FILE = "scripts/install/setup-check.mjs";
+export const OLD_MODULE_TEXT = '// An older setup Module: it knows retry-env (#379), not the Update icon stop call (tests/installer, old-module).\nconsole.log("HTTPS_PROXY=http://127.0.0.1:9\\nOLD MODULE ANSWERED");\n';
+
 /** The stand-in node's modes (a phase's `node`): the version it reports. */
 export const NODE_MODES = { v22: "v22.14.0" };
 
-/** A `node` wrapper's text after its first line: `--version` answers `version`, every other call runs `realNode`. */
-export const nodeStandinLines = (version, realNode) => `case "\${1:-}" in --version | -v) echo '${version}'; exit 0 ;; esac\nexec '${realNode}' "$@"`;
+/**
+ * A `node` wrapper's text after its first line: `--version` answers `version`, every other call runs `realNode`. With `note`, each
+ * such call is first noted in the harness folder's own-node.jsonl (so a run shows setup used its own Node.js).
+ */
+export const nodeStandinLines = (version, realNode, { note = false } = {}) => {
+  const q = (t) => `'${t.replaceAll("'", "'\\''")}'`;
+  const noteLine = '[ -z "${MAC_HARNESS_DIR:-}" ] || printf \'{"argv0":"%s"}\\n\' "$(printf \'%s\' "${1:-}" | tr -d \'"\\\\\' | cut -c1-80)" >> "$MAC_HARNESS_DIR/own-node.jsonl"';
+  return [`case "\${1:-}" in --version | -v) echo ${q(version)}; exit 0 ;; esac`, ...(note ? [noteLine] : []), `exec ${q(realNode)} "$@"`].join("\n");
+};
 
 /**
  * The programs first on the installer's PATH: osascript, pbcopy, open, launchctl, curl and xcode-select (mac-standin.mjs), and npm
@@ -984,12 +1025,18 @@ function openInput(mode) {
  * printed since the last answer. A run with no output and no dialog for `idleSeconds`, or running past `timeoutSeconds`, is killed
  * and ends red, naming where it stood.
  */
-export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSeconds = 120, timeoutSeconds = 600, pty = macPty, stdin = "ignore", harnessDir, say = () => {}, quietMs = 400, unansweredSeconds = 15 }) {
+export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSeconds = 120, timeoutSeconds = 600, pty = macPty, stdin = "ignore", harnessDir, say = () => {}, quietMs = 400, unansweredSeconds = 15, beforeCleanUp = null }) {
   const [cmd, args] = pty(argv);
   const start = Date.now();
   const input = openInput(stdin);
   const child = spawn(cmd, args, { cwd, env, stdio: [input.stdio, "pipe", "pipe"], detached: true });
-  const result = { done: false, symptom: null, events: [], transcript: "", exitCode: null, seconds: 0, killed: false };
+  const result = { done: false, symptom: null, events: [], transcript: "", exitCode: null, seconds: 0, killed: false, beforeCleanUp: null };
+  // beforeCleanUp (childrenEnded, #355): read once, right after the run ended or before the harness kills what is left of it.
+  let read = false;
+  const readBeforeCleanUp = () => {
+    if (beforeCleanUp && !read) result.beforeCleanUp = beforeCleanUp();
+    read = true;
+  };
   const stamp = () => {
     const s = Math.floor((Date.now() - start) / 1000);
     return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
@@ -1063,6 +1110,7 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
           if (!result.symptom) result.symptom = `unanswered question in the Terminal: ${lastLine}`;
           note(`console (no rule): ${lastLine}`);
           result.killed = true;
+          readBeforeCleanUp();
           killTree(child.pid);
           return;
         }
@@ -1074,6 +1122,7 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
         if (!result.symptom) result.symptom = `stuck: nothing happened for ${Math.round(idle)} s after '${last}'${lastLine ? `; the Terminal's last line: ${lastLine}` : ""}`;
         note("timeout; killing the run");
         result.killed = true;
+        readBeforeCleanUp();
         killTree(child.pid);
         return;
       }
@@ -1082,10 +1131,29 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
   };
   await poll();
   result.exitCode = await closed;
+  readBeforeCleanUp();
   flush();
   result.transcript = clean();
   result.seconds = Math.round((Date.now() - start) / 1000);
   return result;
+}
+
+/**
+ * childrenEnded (#355): the processes the stand-in setup tool recorded in this phase (its login-hang mode: itself and the child it started,
+ * a line of fake-ms-hang.jsonl in the harness folder each; `skip` lines were there before the phase) that still run. The problems: none
+ * recorded at all, or each one still running. Read before the harness kills anything of the run (invokeEntry's beforeCleanUp).
+ */
+export function childrenEndedProblems(harnessDir, skip = 0, alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}) {
+  const hangs = readJsonLines(path.join(harnessDir, "fake-ms-hang.jsonl"), skip);
+  if (!hangs.length) return ["the stand-in setup tool recorded no process in this run (childrenEnded needs its login-hang mode)"];
+  return hangs.flatMap((h) => h.pids).filter((pid) => alive(pid)).map((pid) => `a program the setup tool started for the sign-in still runs after the stop: process ${pid}`);
 }
 
 // ---- What a phase recorded ----
@@ -1188,6 +1256,30 @@ export function setupFolderProblems({ setup, has = [], lacks = [] }) {
   ];
 }
 
+/**
+ * A phase's `shareLater` (`yes` or `absent`): the setup folder's 'share-later' setting after the phase, read as setup reads it (first line,
+ * trimmed, any letter case; yes asks the sharing question at the next update). Returns the problems.
+ */
+export function shareLaterProblems(setup, want) {
+  if (want === undefined) return [];
+  if (!["yes", "absent"].includes(want)) return [`shareLater is 'yes' or 'absent', not '${want}'`];
+  const file = path.join(setup, "share-later");
+  const first = fs.existsSync(file) ? (fs.readFileSync(file, "utf8").split(/\r?\n/)[0] ?? "").trim() : null;
+  const got = first === null ? "absent" : first.toLowerCase() === "yes" ? "yes" : `'${first}'`;
+  return got === want ? [] : [`the setup folder's 'share-later' reads ${got}, not ${want}`];
+}
+
+/**
+ * A phase's `clipboard`: a regex (its source) the last text copied must match, so a share link (/share/) can be told from the app's own
+ * link (/play/), which the install check's pattern for both cannot. Returns the problems.
+ */
+export function clipboardProblems(pattern, records) {
+  if (pattern === undefined) return [];
+  const copied = records.clipboard.at(-1)?.text ?? null;
+  if (copied === null) return [`nothing reached the clipboard, which must match ${pattern}`];
+  return new RegExp(pattern).test(copied) ? [] : [`the clipboard got '${copied}', which doesn't match ${pattern}`];
+}
+
 /** A phase's `opened`: exactly the addresses the open stand-in was asked for, in order (a page choice records one, nothing else any). */
 export function openedProblems(want, calls) {
   if (want === undefined) return [];
@@ -1208,31 +1300,101 @@ export function setupNodeProblems(want, setup, version = pinnedDownloads("node")
   return said === `v${version}` ? [] : [`the setup folder's node reports '${said || r.error?.message || `exit ${r.status}`}', not v${version}`];
 }
 
-/** The one address the Mac's no-icon uninstall line fetches, and the file of the working tree the curl stand-in serves for it. */
-export const UNINSTALL_LINE_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh";
-export const UNINSTALL_LINE_FILE = "scripts/install/uninstall-mac.sh";
+// ---- The Mac's pasted lines, read from the guide (#315) ----
+// The `line` entry runs the documented line of a kind as text, in an interactive shell (bash or zsh), with the curl stand-in answering its one
+// address as the phase's mode says. Every address the line asks curl for must be one the stand-in routes; every other address in its text
+// (the stop's Mordecai.zip) must be one it knows.
+
+/**
+ * The addresses each kind's line asks curl for, in order, and the file of the working tree the stand-in serves for both (#316): `address` is the
+ * raw host's, `second` the release download on github.com, asked only when the first gave no script.
+ */
+export const LINE_ROUTES = {
+  install: { address: "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh", second: "https://github.com/parthalon025/mordecai/releases/download/installer/get-mordecai.sh", file: "scripts/install/get-mordecai.sh" },
+  gestalt: { address: "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh", second: "https://github.com/parthalon025/mordecai/releases/download/installer/get-mordecai.sh", file: "scripts/install/get-mordecai.sh" },
+  uninstall: { address: "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh", second: "https://github.com/parthalon025/mordecai/releases/download/installer/uninstall-mac.sh", file: "scripts/install/uninstall-mac.sh" },
+};
+export const LINE_KINDS = Object.keys(LINE_ROUTES);
+/** Addresses a line's text may hold that curl is never asked for: Mordecai.zip in the install stops (the Manager's browser opens it). */
+export const LINE_KNOWN_ADDRESSES = ["https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip"];
+/** The first address the Mac's no-icon uninstall line fetches (the second is LINE_ROUTES.uninstall.second), and the file of the working tree the curl stand-in serves for it. */
+export const UNINSTALL_LINE_ADDRESS = LINE_ROUTES.uninstall.address;
+export const UNINSTALL_LINE_FILE = LINE_ROUTES.uninstall.file;
+/** The shells a line may run under, with the flags of an interactive shell that runs one command and reads no start-up file. */
+export const LINE_SHELLS = { bash: ["/bin/bash", "--norc", "-i", "-c"], zsh: ["/bin/zsh", "-f", "-i", "-c"] };
+/** What an interactive shell says when it has no terminal of its own to control: noise the checks ignore. */
+export const JOB_CONTROL_NOISE = /^(?:\S+: )?(?:no job control in this shell|cannot set terminal process group \(-?\d+\): Inappropriate ioctl for device|can't set tty process group.*)$/;
+/** A transcript without the job-control noise lines. */
+export const withoutJobControlNoise = (text) => text.split("\n").filter((l) => !JOB_CONTROL_NOISE.test(l.trim())).join("\n");
 
 /** The addresses in a text. */
-export const addressesIn = (text) => [...text.matchAll(/https?:\/\/[^\s"')]+/g)].map((m) => m[0]);
+export const addressesIn = (text) => [...text.matchAll(/https?:\/\/[^\s"');]+/g)].map((m) => m[0]);
 
-/** INSTALL.md's Mac uninstall line (the /bin/bash -c line that fetches uninstall-mac.sh), or null. */
-export function macUninstallLine(guide = fs.readFileSync(path.join(REPO_ROOT, "INSTALL.md"), "utf8")) {
-  const lines = guide.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("/bin/bash -c") && l.includes("uninstall-mac.sh"));
-  return lines.length === 1 ? lines[0] : null;
+/**
+ * The guide's Mac line of a kind, from the guide as the guide's one reader (readGuide, tests/lint/installer.mjs) returns it (the caller passes it:
+ * the lint imports this harness's stand-ins, so this file never imports the lint): the code lines that fetch from
+ * raw.githubusercontent.com. install is the first one under "The quickest way" that is not the Gestalt line; gestalt holds MORDECAI_GESTALT=1;
+ * uninstall fetches uninstall-mac.sh. null when the guide holds none, or not exactly one of a kind other than install.
+ */
+export function macGuideLine(kind, guide) {
+  if (!LINE_KINDS.includes(kind)) throw new Error(`No Mac line of kind '${kind}' (${LINE_KINDS.join(", ")}).`);
+  const lines = guide.text.replace(/\r\n/g, "\n").split("\n");
+  const quickest = lines.findIndex((l) => /^##\s+The quickest way\s*$/.test(l));
+  const fetching = lines.map((text, at) => ({ text: text.trim(), at })).filter((l) => /(?:curl -fsSL|for u in) https:\/\/raw\.githubusercontent\.com\//.test(l.text));
+  const isGestalt = (l) => l.text.includes("MORDECAI_GESTALT=1");
+  if (kind === "install") return fetching.find((l) => l.at > quickest && !isGestalt(l) && l.text.includes("get-mordecai.sh"))?.text ?? null;
+  const of = fetching.filter((l) => (kind === "gestalt" ? isGestalt(l) : l.text.includes("uninstall-mac.sh")));
+  return of.length === 1 ? of[0].text : null;
 }
 
-/** Every address in the guide's Mac uninstall line must be one the curl stand-in routes (`routes`' keys): the problems. */
-export function uninstallLineProblems(line, routes = { [UNINSTALL_LINE_ADDRESS]: UNINSTALL_LINE_FILE }) {
-  if (!line) return ["INSTALL.md has no single Mac uninstall line (a /bin/bash -c line that fetches uninstall-mac.sh)"];
-  const urls = addressesIn(line);
-  return [...(urls.length ? [] : ["the Mac uninstall line holds no address"]), ...urls.filter((u) => !(u in routes)).map((u) => `the Mac uninstall line fetches ${u}, which the curl stand-in neither routes nor knows`)];
+/**
+ * Every address a line asks curl for (the list after `for u in`, or an address after a bare `curl`) must be one the stand-in routes (`routes`' keys:
+ * both of the kind's addresses, #316), and every other address in its text one it knows (`known`): the problems.
+ */
+export function lineAddressProblems(line, kind, routes = { [LINE_ROUTES[kind]?.address]: LINE_ROUTES[kind]?.file, [LINE_ROUTES[kind]?.second]: LINE_ROUTES[kind]?.file }, known = LINE_KNOWN_ADDRESSES) {
+  if (!line) return [`INSTALL.md has no single Mac ${kind} line`];
+  const listed = /\bfor u in ([^;]*);/.exec(line)?.[1].split(/\s+/).filter((u) => /^https?:\/\//.test(u)) ?? [];
+  const asked = [...listed, ...[...line.matchAll(/curl\s+(?:-\S+\s+)*(https?:\/\/[^\s"')]+)/g)].map((m) => m[1])];
+  return [
+    ...(asked.length ? [] : [`the Mac ${kind} line asks curl for no address`]),
+    ...asked.filter((u) => !(u in routes)).map((u) => `the Mac ${kind} line fetches ${u}, which the curl stand-in neither routes nor knows`),
+    ...addressesIn(line).filter((u) => !asked.includes(u) && !known.includes(u)).map((u) => `the Mac ${kind} line holds ${u}, which the curl stand-in neither routes nor knows`),
+  ];
+}
+
+/**
+ * The route value for a phase's `curl` answer (CURL_MODES; serve by default; `curlSecond` answers the second address the same way): the file alone to serve it, else { mode, file }.
+ */
+export function lineRoute(mode = "serve", file) {
+  if (!CURL_MODES.includes(mode)) throw new Error(`Unknown curl mode '${mode}' (${CURL_MODES.join(", ")}).`);
+  return mode === "serve" ? file : { mode, file };
+}
+
+/** exitStatus: zero | nonzero. The problems when the line's own exit status (read from the file the runner's wrapper wrote) is not that. */
+export function exitStatusProblems(want, got) {
+  if (want === undefined) return [];
+  if (!["zero", "nonzero"].includes(want)) return [`Unknown exitStatus '${want}' (zero, nonzero).`];
+  if (got === null || got === undefined || !Number.isInteger(got)) return ["the line's exit status was never recorded"];
+  return want === "zero" ? (got === 0 ? [] : [`the line ended with status ${got}, not 0`]) : got !== 0 ? [] : ["the line ended with status 0, not a failure"];
+}
+
+/** noAppFolder: no Mordecai folder was made (the problems). */
+export function noAppFolderProblems(want, appDir) {
+  return want === true && fs.existsSync(appDir) ? [`a Mordecai folder was made (${appDir})`] : [];
+}
+
+/** curlAsked: the addresses the line must have asked, in order (the problems); the curl stand-in's calls are what it recorded. */
+export function curlAskedProblems(want, calls) {
+  if (want === undefined) return [];
+  const got = calls.map((c) => c.url);
+  return got.length === want.length && got.every((u, n) => u === want[n]) ? [] : [`curl was asked for ${got.length ? got.join(", ") : "nothing"}, not ${want.length ? want.join(", ") : "nothing"}`];
 }
 
 // ---- The checks ----
 
 /**
  * msCallCounts: a map from a call pattern (a regex, matched against each call's arguments joined by spaces, as the Windows harness's
- * MsCalls) to the exact number of calls this run must have made that match it, beside the presence-only noMsCalls. A different count
+ * MsCalls) to the exact number of calls this run must have made that match it, beside the presence-only msCalls. A different count
  * fails, naming it: one `^app deploy$` catches an update that ran twice.
  */
 export function msCallCountProblems(counts, calls) {
@@ -1240,6 +1402,73 @@ export function msCallCountProblems(counts, calls) {
     const got = calls.filter((c) => new RegExp(re).test(c.argv.join(" "))).length;
     return got === want ? [] : [`ms was asked ${got} time(s) for /${re}/, not ${want}`];
   });
+}
+
+// The app's own install (npm install, i or ci in the app folder, never the setup tool's with --prefix) and its build.
+const isAppInstall = (call) => ["install", "i", "ci"].includes(call.argv?.[0]) && !call.argv.includes("--prefix");
+const isBuild = (call) => call.argv?.[0] === "run" && call.argv?.[1] === "build";
+
+/**
+ * The guard by a phase's last app install (#386; the Windows harness's Test-AppBuild), which the stand-in setup tool's local-build refusal
+ * was until a Git-backed deploy stopped needing a build folder: if that install exited 0, exactly one `npm run build` followed it; if
+ * it failed and a stop ended the phase (`stopped`), no git push (`pushes`, this phase's count from Git's event trace) and no
+ * `ms app deploy` ran after it. A phase with no app install has nothing to hold. The skip's half (a failed install, the skip words, no
+ * build) arrives with the installer tickets.
+ */
+export function appBuildProblems({ npmCalls = [], msCalls = [], pushes = 0, stopped = false }) {
+  const at = npmCalls.findLastIndex(isAppInstall);
+  if (at < 0) return [];
+  const last = npmCalls[at];
+  if (last.exit === 0) {
+    const builds = npmCalls.slice(at + 1).filter(isBuild).length;
+    return builds === 1 ? [] : [`the app's install worked, but ${builds} npm run build followed it, not one`];
+  }
+  if (!stopped) return [];
+  const since = Date.parse(last.at);
+  const deploys = msCalls.filter((c) => msVerb(c) === "app deploy" && !(Date.parse(c.at) < since));
+  return [
+    ...(pushes ? [`the app's install failed and setup stopped, but it uploaded the copy anyway (${pushes} git push)`] : []),
+    ...(deploys.length ? ["the app's install failed and setup stopped, but 'ms app deploy' ran after it"] : []),
+  ];
+}
+
+/**
+ * lockKept (#386; the Windows harness's LockKept): the uploaded commit (the last `ms app deploy` that found its commit pushed) carries the
+ * release's package-lock.json (`release`, its text), line endings aside. Read from the app folder's Git, which holds the same commit.
+ */
+export function lockKeptProblems({ appDir, msCalls = [], release }) {
+  const uploaded = msCalls.filter((c) => msVerb(c) === "app deploy" && c.pushed && c.head).at(-1);
+  if (!uploaded) return ["lockKept: no commit was uploaded and deployed, so there is no uploaded package-lock.json to compare"];
+  // None of the run's GIT_ variables: GIT_DIR would point Git at another repository than the app folder's (#400).
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const shown = spawnSync("git", ["-C", appDir, "show", `${uploaded.head}:package-lock.json`], { encoding: "utf8", env });
+  if (shown.status !== 0) return [`the uploaded commit ${uploaded.head.slice(0, 7)} holds no package-lock.json`];
+  const lf = (text) => String(text).replace(/\r\n/g, "\n");
+  return lf(shown.stdout) === lf(release) ? [] : [`the uploaded commit's package-lock.json is not the release's (commit ${uploaded.head.slice(0, 7)})`];
+}
+
+/**
+ * msCalls (#293): regexes, each matched against the arguments of the setup-tool calls the run recorded, joined by spaces (the Windows
+ * harness's MsCalls). Each must match at least one call; a pattern no call matched is reported, naming it. Presence only: how many is
+ * msCallCounts' question, which of the tool's verbs must never be reached is noMsCalls'.
+ */
+export function msCallProblems(patterns, calls) {
+  return (patterns ?? []).flatMap((re) => (calls.some((c) => new RegExp(re).test(c.argv.join(" "))) ? [] : [`ms was never asked for /${re}/`]));
+}
+
+/**
+ * msOrder (#358; the Windows harness's MsOrder): regexes, matched as msCalls, whose first matching calls this run made in this order
+ * (["^auth logout$", "^auth login$"]: the sign-out comes before the new sign-in). Each must have been made. The first problem only.
+ */
+export function msOrderProblems(order, calls) {
+  if (!order?.length) return [];
+  const asked = calls.map((c) => c.argv.join(" "));
+  const at = order.map((re) => asked.findIndex((a) => new RegExp(re).test(a)));
+  for (let i = 0; i < order.length; i++) {
+    if (at[i] < 0) return [`ms was never asked for /${order[i]}/ (it was asked: ${asked.join(" | ")})`];
+    if (i > 0 && at[i] < at[i - 1]) return [`ms was asked /${order[i]}/ before /${order[i - 1]}/ (it was asked: ${asked.join(" | ")})`];
+  }
+  return [];
 }
 
 /**
@@ -1254,6 +1483,8 @@ export function phaseModeProblem(phase) {
   if (phase.nodeDownload !== undefined && !DOWNLOAD_VARIANTS.includes(phase.nodeDownload)) return `Unknown nodeDownload variant '${phase.nodeDownload}' (${DOWNLOAD_VARIANTS.join(", ")}).`;
   if (phase.node !== undefined && !(phase.node in NODE_MODES)) return `Unknown stand-in node '${phase.node}' (${Object.keys(NODE_MODES).join(", ")}).`;
   if (phase.chip !== undefined && !CHIPS.includes(phase.chip)) return `Unknown chip '${phase.chip}' (${CHIPS.join(", ")}).`;
+  if (phase.curlMode !== undefined && !CURL_NETWORKS.includes(phase.curlMode)) return `Unknown stand-in curl network '${phase.curlMode}' (${CURL_NETWORKS.join(", ")}).`;
+  if (phase.curlProxied !== undefined && phase.entry !== "update-icon") return "curlProxied reads the Update icon's fetches: it needs entry update-icon.";
   if (phase.noNode && phase.node !== undefined) return "A phase with no Node.js on PATH (noNode) can't also name a stand-in node.";
   return null;
 }
@@ -1322,8 +1553,19 @@ export function trustRetryProblems({ npmCalls = [], msCalls = [], phase = {} }) 
 
 /** The settings fixtures a phase may name (proxySettings): none (every phase's default), manual, script (proxy-samples.mjs). */
 export const PROXY_SETTINGS = Object.keys(HARNESS_MAC_PROXY_SETTINGS);
-/** The run proxies a phase may name (runProxy): fixture, the settings fixture's own proxy as the run's HTTPS_PROXY and HTTP_PROXY. */
-export const RUN_PROXIES = ["fixture"];
+/**
+ * The run proxies a phase may name (runProxy), each the run's own HTTPS_PROXY, HTTP_PROXY and their lower-case spellings: fixture,
+ * the settings fixture's own proxy; own (#381), the stand-in Git host's port whatever the fixture (its inspecting proxy, which
+ * proxyAnswer says how to answer, #382); credential (#381), the same behind a made-up user name and password, which setup must never
+ * send, show or write; held (#382), HELD_PROXY, a port nothing listens on, so Git fails at once with "Failed to connect".
+ */
+export const RUN_PROXIES = ["fixture", "own", "credential", "held"];
+/** The closed port a phase's held proxy names: port 1 on loopback, where nothing listens on a Mac or in the Docker job. */
+export const HELD_PROXY = "http://127.0.0.1:1";
+/** Git's own proxy setting a phase may name (gitProxy): held, http.proxy = HELD_PROXY for this run's Git only (GIT_CONFIG_COUNT). */
+export const GIT_PROXIES = ["held"];
+/** How the stand-in Git host's inspecting proxy answers each CONNECT (proxyAnswer, #382): refuse (403) or sign-in (407). */
+export const PROXY_ANSWERS = ["refuse", "sign-in"];
 /** The variables no phase sets through env, in any letter case: a phase proxy is a named option, and the lever is the harness's. */
 export const PROXY_ENV_NAMES = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "MORDECAI_PROXY_SETTINGS"];
 // The variables that name a proxy, in any letter case.
@@ -1345,7 +1587,9 @@ export function proxyPhaseProblem(phase) {
   if (named.length) return `A phase sets ${named.join(", ")} in env: a phase proxy is a named option (proxySettings, runProxy), never env.`;
   if (phase.proxySettings !== undefined && !PROXY_SETTINGS.includes(phase.proxySettings)) return `Unknown proxySettings '${phase.proxySettings}' (${PROXY_SETTINGS.join(", ")}).`;
   if (phase.runProxy !== undefined && !RUN_PROXIES.includes(phase.runProxy)) return `Unknown runProxy '${phase.runProxy}' (${RUN_PROXIES.join(", ")}).`;
-  if (phase.runProxy !== undefined && phase.proxySettings !== "manual") return "runProxy fixture names the settings fixture's proxy: it needs proxySettings manual.";
+  if (phase.runProxy === "fixture" && phase.proxySettings !== "manual") return "runProxy fixture names the settings fixture's proxy: it needs proxySettings manual.";
+  if (phase.gitProxy !== undefined && !GIT_PROXIES.includes(phase.gitProxy)) return `Unknown gitProxy '${phase.gitProxy}' (${GIT_PROXIES.join(", ")}).`;
+  if (phase.proxyAnswer !== undefined && !PROXY_ANSWERS.includes(phase.proxyAnswer)) return `Unknown proxyAnswer '${phase.proxyAnswer}' (${PROXY_ANSWERS.join(", ")}).`;
   return null;
 }
 
@@ -1353,7 +1597,10 @@ export function proxyPhaseProblem(phase) {
  * A phase's proxy environment (#379 owns the Mac harness's): { extra, proxy } or { problem }. Every phase gets MORDECAI_PROXY_SETTINGS,
  * the settings fixture it names (proxySettings, none by default) written to the harness folder with `port` (the stand-in Git host's, so
  * nothing that goes through the proxy reaches the network), and FAKE_NPM_PROXY, the fixture's proxy ("" for none and script), which the
- * stand-in npm's offline modes wait for. runProxy fixture sets the run's HTTPS_PROXY, HTTP_PROXY and their lower-case spellings to it.
+ * stand-in npm's offline modes wait for. runProxy sets the run's HTTPS_PROXY, HTTP_PROXY and their lower-case spellings: fixture to it,
+ * own to the stand-in Git host's proxy (the manual fixture's, as the port is the host's), credential to that behind a made-up user name,
+ * held to HELD_PROXY. gitProxy held sets Git's own http.proxy to HELD_PROXY for this run (GIT_CONFIG_COUNT, which setup adds to, never
+ * reads). `standIn` is the stand-in host's proxy.
  * Refused: proxyPhaseProblem's, and a fixture that names any host but 127.0.0.1 (`settings` is the fixtures, for the self-test).
  */
 export function proxyPhase({ dir, phase, index = 0, port, settings = HARNESS_MAC_PROXY_SETTINGS }) {
@@ -1365,10 +1612,15 @@ export function proxyPhase({ dir, phase, index = 0, port, settings = HARNESS_MAC
   if (off.length) return { problem: `The settings fixture '${kind}' names ${off.join(", ")}: a settings fixture names 127.0.0.1 only.` };
   const file = path.join(dir, `proxy-settings-${index + 1}.txt`);
   fs.writeFileSync(file, text);
-  const proxy = kind === "manual" ? `http://127.0.0.1:${port}` : "";
-  const extra = { MORDECAI_PROXY_SETTINGS: file, FAKE_NPM_PROXY: proxy };
-  if (phase.runProxy === "fixture") for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]) extra[name] = proxy;
-  return { extra, proxy };
+  const fixture = kind === "manual" ? `http://127.0.0.1:${port}` : "";
+  const standIn = `http://127.0.0.1:${port}`;
+  const extra = { MORDECAI_PROXY_SETTINGS: file, FAKE_NPM_PROXY: fixture };
+  // The run's own proxy: the fixture's, the stand-in host's (own; credential with a made-up user name), or the held port.
+  const own = { fixture, own: standIn, credential: `http://user:secret@127.0.0.1:${port}`, held: HELD_PROXY }[phase.runProxy] ?? "";
+  for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]) if (own) extra[name] = own;
+  if (phase.gitProxy === "held") Object.assign(extra, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.proxy", GIT_CONFIG_VALUE_0: HELD_PROXY });
+  // The proxy a call through it names (npmProxied, msProxied): the stand-in host's for own and credential (without the user name).
+  return { extra, proxy: ["own", "credential"].includes(phase.runProxy) ? standIn : fixture, standIn };
 }
 
 /** The installer environment's proxy variables that name a host other than 127.0.0.1, in any letter case: the harness refuses the phase. */
@@ -1399,10 +1651,15 @@ export function callRoute(call, proxy) {
  * The proxy retry as the stand-in npm's and ms's logs show it, against a phase's keys (the Windows harness's NpmProxied, ProxyStays):
  *   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (callRoute, through the fixture's `proxy`)
  *   proxyStays  every npm and ms call from the first one through the proxy on goes through it too (the rest of the run)
+ *   msProxied   { <regex>: "direct"/"proxy" for each ms call of that kind, in order } (#381): direct is any call not through the proxy
  * Returns the problems.
  */
 export function npmProxyProblems({ npmCalls = [], msCalls = [], phase = {}, proxy = "" }) {
   const problems = [];
+  for (const [re, want] of Object.entries(phase.msProxied ?? {})) {
+    const got = msCalls.filter((c) => new RegExp(re).test(c.argv.join(" "))).map((c) => (callRoute(c, proxy) === "proxy" ? "proxy" : "direct")).join(",");
+    if (got !== want.join(",")) problems.push(`ms calls matching ${re} went [${got}], not [${want.join(",")}] ('proxy': through ${proxy || "the fixture's proxy"} with every spelling, loopback left out and NODE_USE_ENV_PROXY=1)`);
+  }
   if (phase.npmProxied !== undefined) {
     const installs = npmCalls.filter((c) => ["install", "i", "ci"].includes(c.argv?.[0]));
     const got = installs.map((c) => callRoute(c, proxy)).join(",");
@@ -1422,6 +1679,85 @@ export function npmProxyProblems({ npmCalls = [], msCalls = [], phase = {}, prox
   }
   return problems;
 }
+
+/**
+ * msSameEnv { <regex>: <regex> } (#357): the last ms call matching each key reached the stand-in with the same proxy record (every spelling
+ * of HTTPS_PROXY and HTTP_PROXY, NO_PROXY and no_proxy, NODE_USE_ENV_PROXY) and the same NODE_OPTIONS (the trust option) as the last one
+ * matching its value: { "^auth login$": "^app init" } holds that the sign-in, which the Mac runs through the setup Module's runner, gets
+ * exactly what registering gets. A pattern no call matched is a problem too. Returns the problems.
+ */
+export function msSameEnvProblems(msCalls = [], phase = {}) {
+  const problems = [];
+  const last = (re) => msCalls.filter((c) => new RegExp(re).test(c.argv.join(" "))).at(-1);
+  const settings = (c) => JSON.stringify({ proxy: c.proxy ?? null, nodeOptions: c.nodeOptions ?? "" });
+  for (const [re, as] of Object.entries(phase.msSameEnv ?? {})) {
+    const [a, b] = [last(re), last(as)];
+    if (!a || !b) problems.push(`msSameEnv: no ms call matched ${!a ? re : as}`);
+    else if (settings(a) !== settings(b)) problems.push(`the ms call matching ${re} had ${settings(a)}, not what the one matching ${as} had: ${settings(b)}`);
+  }
+  return problems;
+}
+
+/**
+ * How each git push of a run went, in order, from Git's event trace (fake-git.mjs tracedPushes, pushRoute): "direct" (no HTTPS_PROXY),
+ * "held" (HELD_PROXY), "stand-in" (the stand-in Git host's proxy, `standIn`) or "stand-in+loopback" (that, with loopback in NO_PROXY).
+ * `skip`: the pushes of earlier phases.
+ */
+export function pushRoutes(sandbox, standIn, skip = 0) {
+  const trace = read(sandbox.gitTrace2);
+  return trace === null ? [] : tracedPushes(trace).slice(skip).map((p) => pushRoute(p, { held: HELD_PROXY, standIn }));
+}
+
+/**
+ * The upload through a proxy (#382) against a phase's keys (the Windows harness's PushProxied, Connects, ConnectTo):
+ *   pushProxied  how each git push of the run went, in order (pushRoutes)
+ *   connects     how many CONNECT requests the stand-in host's inspecting proxy answered in this run (`hostCalls`, its log's lines)
+ *   connectTo    the host:port every CONNECT request of this run asked for
+ */
+export function pushProxyProblems({ pushes = [], hostCalls = [], phase = {} }) {
+  const problems = [];
+  if (phase.pushProxied && pushes.join(",") !== phase.pushProxied.join(",")) problems.push(`the pushes went [${pushes.join(", ")}], not [${phase.pushProxied.join(", ")}]`);
+  const connects = hostCalls.filter((c) => c.method === "CONNECT");
+  if (phase.connects !== undefined && connects.length !== phase.connects) problems.push(`the stand-in proxy answered ${connects.length} CONNECT request(s) in this run, not ${phase.connects}`);
+  if (phase.connectTo) for (const c of connects.filter((c) => c.path !== phase.connectTo)) problems.push(`a CONNECT request asked for ${c.path}, not ${phase.connectTo}`);
+  return problems;
+}
+
+/**
+ * How each of the curl stand-in's calls reached the network (#383), against a phase's curlProxied ("direct"/"proxy" for each call, in
+ * order): "proxy" through `proxy` (the settings fixture's) with -x, and https_proxy that proxy too; "direct" with no -x and no
+ * https_proxy; "other" for anything between. Returns the problems; none when the phase names no curlProxied.
+ */
+export function curlProxiedProblems(want, curlCalls = [], proxy = "") {
+  if (want === undefined) return [];
+  const route = (c) => (!c.proxy && !c.httpsProxy ? "direct" : proxy && c.proxy === proxy && c.httpsProxy === proxy ? "proxy" : "other");
+  const got = curlCalls.map(route).join(",");
+  return got === want.join(",") ? [] : [`the Update icon's curl calls went [${got}], not [${want.join(",")}] ('proxy': -x ${proxy || "the fixture's proxy"} and https_proxy the same)`];
+}
+
+/**
+ * notLogged (#381): each text no harness log of the run holds, in any letter case: every file under the sandbox's harness folder (the
+ * stand-ins' logs, Git's trace) and the run's own log so far. A hit names the text and the file, never the line around it.
+ */
+export function notLoggedProblems({ harness, log, texts = [] }) {
+  const files = [];
+  const walk = (folder) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) walk(full);
+      else if (entry.isFile()) files.push(full);
+    }
+  };
+  if (harness && fs.existsSync(harness)) walk(harness);
+  if (log && fs.existsSync(log)) files.push(log);
+  return files.flatMap((file) => {
+    const text = fs.readFileSync(file, "latin1").toLowerCase();
+    return texts.filter((t) => text.includes(t.toLowerCase())).map((t) => `the harness log ${file} holds '${t}'`);
+  });
+}
+
+/** A proxy address with any user name and password written <credentials>, as the stand-ins and the run's log write it (#381). */
+export const withoutCredentials = (value) => String(value ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@");
 
 /** noCanary: the files named CANARY anywhere under `dir` (a value the retry handed on that a shell ran as a command would leave one). */
 export function canaryProblems(dir) {
@@ -1540,8 +1876,10 @@ export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, ve
     if (inits.length) failures.push(`an update ran 'ms app init' ${inits.length} time(s); it must keep the app it registered`);
     if (adds.length && !addsAllowed) failures.push(`an update added data sources again: ${adds.join(", ")}`);
   } else {
-    if (inits.length !== 1) failures.push(`'ms app init' ran ${inits.length} times, not once`);
-    else if (!inits[0].argv.includes(expectName)) failures.push(`'ms app init' got the name '${inits[0].argv[inits[0].argv.indexOf("--display-name") + 1]}', not '${expectName}'`);
+    // Registered once: a registration that failed and was tried once more (#381's retry through a proxy) counts once.
+    const registered = inits.filter((c) => c.exit === 0);
+    if (registered.length !== 1) failures.push(`'ms app init' registered ${registered.length} times, not once (${inits.length} call(s))`);
+    else if (!registered[0].argv.includes(expectName)) failures.push(`'ms app init' got the name '${registered[0].argv[registered[0].argv.indexOf("--display-name") + 1]}', not '${expectName}'`);
     const missing = CONNECTORS.filter((c) => !adds.includes(c));
     if (missing.length) failures.push(`data sources not added: ${missing.join(", ")}`);
   }

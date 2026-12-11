@@ -160,6 +160,9 @@ import { gzipSync } from "node:zlib";
 import {
   actionsCheck,
   BLOCKED_ACTIONS_SHOWN,
+  ACCOUNT_TAILS,
+  accountState,
+  accountWords,
   activeAccount,
   blockedToolStop,
   CODEGEN_PARTNER,
@@ -185,10 +188,15 @@ import {
   gitFloorStop,
   gitSaid,
   GETTER_PROXY_WORDS,
+  UPDATE_ICON_WORDS,
   iconWhere,
   IT_ADMIN_HEAD,
   joinSentences,
+  MAC_LINE_KINDS,
+  macLine,
   microsoftImports,
+  msStop,
+  msStopText,
   parseSpec,
   prepareSdk,
   prepareTool,
@@ -200,6 +208,7 @@ import {
   SDK_RENAMES,
   setupFolderShown,
   signedOut,
+  TOOL_CERTIFICATE_LEAD,
   toolState,
   treeDrift,
   updatesWords,
@@ -210,12 +219,23 @@ import {
   uploadWords,
   wantedTool,
   writeFileWhole,
+  NPM_MAC_PHRASES,
+  NPM_PHRASES,
+  REGISTER_NOTHING,
+  REGISTER_TABLE,
+  SIGN_IN_LIMIT_SECONDS,
+  SIGN_IN_NOTHING,
+  SIGN_IN_TABLE,
+  limitWords,
 } from "../../scripts/install/setup-check.mjs";
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
 import { proxyOf } from "../installer/fake-npm.mjs";
-import { FALLBACK_SHELLS, GCM_SETUP_NAMES, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
+import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
+import { npmFailures } from "./installer-npm.mjs";
+import { rerunFailures, rerunMacFailures, rerunShellFailures } from "./installer-rerun.mjs";
+import { accountTailFailures, signInFailures } from "./installer-signin.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -509,8 +529,13 @@ export const FROZEN_ENV = {
   // Mac installer reads both since its own Git Credential Manager (#375).
   MORDECAI_DOWNLOADS: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
   MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
-  // The proxy reader's lever (#377): a file holding what reg.exe prints, read instead of the computer's settings (the harness's only).
-  MORDECAI_PROXY_SETTINGS: ["scripts/install/setup-check.mjs"],
+  // The proxy reader's lever (#377): a file holding what reg.exe (Windows) or scutil --proxy (a Mac) prints, read instead of the
+  // computer's settings (the harness's only). The setup Module's reader, the getter's own reader (#380) and the shared reader the
+  // Node.js download calls on both Windows routes (#384) read it.
+  MORDECAI_PROXY_SETTINGS: ["Get-Mordecai.cmd", "scripts/install/proxy-reader.cmd", "scripts/install/setup-check.mjs"],
+  // The sign-in's time limit (#355, docs/adr/0016): a whole number from 1 to 600 shortens it (the harness's 20 seconds); the setup Module
+  // reads it, for its runner and for the time-limit stop's words.
+  MORDECAI_SIGN_IN_SECONDS: ["scripts/install/setup-check.mjs"],
   MORDECAI_DIR: [
     "Get-Mordecai.cmd",
     "Uninstall-Mordecai.cmd",
@@ -518,6 +543,17 @@ export const FROZEN_ENV = {
     "scripts/install/get-mordecai.sh",
     "scripts/install/install-mac.sh",
     "scripts/install/uninstall-mac.sh",
+  ],
+  // How this run of setup started (spec #305; #312, #313, #314): Get-Mordecai.cmd sets it for the black-window route's batch file and Node.js
+  // script and for the PowerShell route's script, and the Mac getter sets it from the Terminal line or the Update icon's exports for the Mac
+  // installer's stops and pauses.
+  MORDECAI_ENTRY: [
+    "Get-Mordecai.cmd",
+    "scripts/install/get-mordecai.sh",
+    "scripts/install/install-mac.sh",
+    "scripts/install/install-windows.cmd",
+    "scripts/install/install-windows.mjs",
+    "scripts/install/install-windows.ps1",
   ],
   MORDECAI_GESTALT: [
     "scripts/install/install-mac.sh",
@@ -677,6 +713,41 @@ export function gcmLiteralProblems(rel, text) {
   return codeLines(rel, text)
     .filter(({ line }) => GCM_WORDS.some((re) => re.test(line)))
     .map(({ n }) => `${rel}:${n}: holds a Git Credential Manager stop's words. Take them from the Module (setup-check.mjs gcm-stop or gcm-said; install-windows.mjs imports gcmStop and gcmSaid), so every route says the same.`);
+}
+
+// The registration and sign-in stops' words rule (spec #281, tickets #291, #293 and #294): the stop sentences of the register step (both
+// paths) and of the sign-in step are the Module's (setup-check.mjs msStop, the command ms-stop), so every route says the same words and a
+// new Microsoft wording is one change. A shell holds only the fallback clauses ("Microsoft didn't register the app.", "Sign-in didn't
+// finish.") for when the Module cannot run. The words are the guide key of every stop in the Module's tables (MS_STOP_KEYS, so a row added
+// later is held to the rule with no edit here), and these pieces the stops hold: the old ID-path advice ("turned on for that environment"
+// sent IT the wrong way) and the creation-refused setting's name. Comments are exempt, and so is the Module itself.
+const MS_STOP_EXTRA_WORDS = [
+  /Ask your IT admin whether Copilot Managed Runtime is turned on for you/,
+  /ask them for an environment ID for Mordecai/,
+  /couldn't give you a developer environment/,
+  /more than one account is signed in/,
+  /Microsoft refused the request/,
+  /took too long to set up your developer environment/,
+  /If your account was refused/,
+  /Sign-in didn't finish: Microsoft refused it/,
+  /show them this message/,
+  /turned on for that environment/,
+  /Check the environment ID, or ask your IT admin/,
+  /Allow app creation with the Copilot Managed Runtime command line interface/,
+  /Check that you signed in with your Microsoft 365 work or school account/,
+  // The account sentences (#359): their keys are in MS_STOP_KEYS; the sign-in one has no guide row, so its words are here.
+  /the browser asks which account to use/,
+  /Setup used the account Microsoft's setup tool is signed in to/,
+];
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const msStopWords = () => [...MS_STOP_KEYS().map(([key]) => new RegExp(escapeRegExp(key))), ...MS_STOP_EXTRA_WORDS];
+/** The code lines of an installer file (not the Module) that hold a registration or sign-in stop's words, as one problem each. */
+export function msStopLiteralProblems(rel, text) {
+  if (rel === "scripts/install/setup-check.mjs") return [];
+  const words = msStopWords();
+  return codeLines(rel, text)
+    .filter(({ line }) => words.some((re) => re.test(line)))
+    .map(({ n }) => `${rel}:${n}: holds a registration or sign-in stop's words. Take them from the Module (setup-check.mjs ms-stop; install-windows.mjs imports msStop), so every route says the same; the shell keeps only the fallback clause.`);
 }
 
 // The Git Credential Manager check's place (spec #369 decision 10, #374): on every route it comes after the Node.js check, at its place
@@ -1220,14 +1291,13 @@ export function bashStrings(code) {
   return strings;
 }
 
-/** The text of each bash function in `names` (from `name() {` to the `}` that stands alone), joined; "" for one that isn't there. */
+/** The text of each bash function in `names` (found by installer-network.mjs's bashFunctionRanges, the one reader), joined; "" for one that isn't there. */
 function bashFunctionBodies(text, names) {
   const lines = String(text).split(/\r?\n/);
   const found = [];
   for (const name of names) {
-    const start = lines.findIndex((l) => new RegExp(String.raw`^${name}\(\)\s*\{\s*$`).test(l));
-    const end = start < 0 ? -1 : lines.findIndex((l, i) => i > start && l === "}");
-    if (end > 0) found.push(lines.slice(start + 1, end).join("\n"));
+    const [range] = bashFunctionRanges(lines, name);
+    if (range && range.end < lines.length) found.push(lines.slice(range.start + 1, range.end).join("\n"));
   }
   return found.join("\n");
 }
@@ -1772,6 +1842,10 @@ export const PROXY_GUIDE_ROWS = [leadOf(proxySentence("", "")), leadOf(scriptSen
 // the row for its certificate stop opens. They share the script sentence's lead, so the rows above leave them out.
 export const GETTER_GUIDE_STOP = `"${GETTER_PROXY_WORDS.stopped}" then "`;
 export const GETTER_GUIDE_ROWS = [GETTER_PROXY_WORDS.proxy, GETTER_PROXY_WORDS.script, GETTER_PROXY_WORDS.connection].map((s) => `${GETTER_GUIDE_STOP}${s.slice(0, s.indexOf("."))}"`);
+// The Mac Update icon's rows (#383): "On a Mac:", its stop's first sentence, then the first sentence of its proxy or script paragraph
+// (UPDATE_ICON_WORDS). Its connection stop is today's words and keeps no row of its own.
+export const MAC_ICON_GUIDE_STOP = `On a Mac: "${UPDATE_ICON_WORDS.first}" then "`;
+export const MAC_ICON_GUIDE_ROWS = [UPDATE_ICON_WORDS.proxy, UPDATE_ICON_WORDS.script].map((s) => `${MAC_ICON_GUIDE_STOP}${s.slice(0, s.indexOf("."))}"`);
 export const PROXY_GUIDE_CLAUSES = [
   "connects the way it always has first",
   "after a connection fails",
@@ -1795,7 +1869,12 @@ export const PROXY_GUIDE_CLAUSES = [
 // The row's first cell opens with TERMINAL_LINE_ROW. Its first-install half sends the Manager to Mordecai.zip in the browser and
 // Install-Mordecai.command; its update half is a link to "Without the icon" under Updating, never a copy of its steps (a freshly
 // unzipped folder run on its own becomes a second copy). #315 reuses this row and adds none.
-export const TERMINAL_LINE_ROW = "On a Mac: the Terminal line stops with a `curl:` line";
+export const TERMINAL_LINE_ROW = 'On a Mac: the Terminal line stops with "Setup stopped: couldn\'t download Mordecai\'s setup program"';
+// #316: the row names the hosts a Mac needs (the first address is the raw host alone; the second, a release download on github.com, redirects
+// to the release-asset host) and says what a Mac that installed through the second address does to update. It never says the host count
+// went down: the second address swaps one host for another.
+export const MAC_HOSTS_SENTENCE = "The line asks `raw.githubusercontent.com` first and, only when that gives no script, a release download on `github.com`; this Mac needs `github.com`, `release-assets.githubusercontent.com` and `codeload.github.com` for the downloads, and `raw.githubusercontent.com` for the first address only.";
+export const MAC_SECOND_UPDATE_SENTENCE = "A Mac that installed through the second address updates by pasting the Terminal line again, until the **Update Mordecai** icon tries the second address too.";
 export const TERMINAL_LINE_HALVES = [
   "[Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip)",
   "`Install-Mordecai.command`",
@@ -1806,8 +1885,270 @@ export function terminalLineGuideProblems(guide) {
   if (rows.length !== 1) return [`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${TERMINAL_LINE_ROW}", expected one (#379).`];
   const [row] = rows;
   const problems = TERMINAL_LINE_HALVES.filter((half) => !row.whole.includes(half)).map((half) => `${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say ${half}.`);
+  // #315: the row holds the stop's own words (its first cell opens with them), the proxy clause, and whose move it is (the Manager's first, else IT's).
+  if (!row.first.includes(MAC_STOP_LEADS.install)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't open with the stop's words "${MAC_STOP_LEADS.install}".`);
+  for (const clause of MAC_STOP_CLAUSES) if (!row.whole.includes(clause)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say "${clause}".`);
+  if (!row.whole.includes("Yours first") || !/\bIT admin/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say whose move it is ("Yours first", then your IT admin's).`);
   if (/copy everything into your app folder/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row copies the steps of "Without the icon": link to them instead.`);
   if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row says "team": the guide says "Manager".`);
+  for (const [name, sentence] of [["the hosts", MAC_HOSTS_SENTENCE], ["a Mac that installed through the second address", MAC_SECOND_UPDATE_SENTENCE]]) {
+    if (!squash(row.whole).includes(squash(sentence))) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say ${name}: "${sentence}"`);
+  }
+  if (/\b(?:fewer|less|one fewer)\b[^.|]{0,40}\bhosts?\b|\bhosts?\b[^.|]{0,40}\b(?:fewer|reduced|went down)\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row says the host count went down: the second address swaps one host for another.`);
+  return problems;
+}
+
+// ---- The Mac's pasted lines (#315): every published copy is the setup Module's generator's text ----
+// scripts/install/setup-check.mjs macLine({ repo, kind }) writes the three lines (install, gestalt, uninstall); the guide (all three, the
+// install line first, each after a sentence that says what its stop looks like), the README, and the header comments of the Mac getter and
+// uninstaller hold copies, and the release notes get theirs from the release workflow's call to `mac-line`, printed as a `%s` argument.
+export const MAC_LINE_REPO = "parthalon025/mordecai";
+export const MAC_LINE_PLACES = {
+  guide: { rel: GUIDE_REL, kinds: ["install", "gestalt", "uninstall"] },
+  readme: { rel: "README.md", kinds: ["install"] },
+  getter: { rel: "scripts/install/get-mordecai.sh", kinds: ["install"] },
+  uninstaller: { rel: "scripts/install/uninstall-mac.sh", kinds: ["uninstall"] },
+};
+export const MAC_LINE_WORKFLOW = ".github/workflows/release.yml";
+export const MAC_LINE_NOTES_CALL = 'node scripts/install/setup-check.mjs mac-line "$GITHUB_REPOSITORY" install';
+// The Terminal line's stop, as the generator writes it: its first sentence, and the clauses its row in the guide must repeat.
+const macStopOf = (kind) => /echo "([^"]*)"/.exec(macLine({ repo: MAC_LINE_REPO, kind }))[1];
+export const MAC_STOP_LEADS = { install: macStopOf("install").split(/[.,] /)[0], uninstall: macStopOf("uninstall").split(/[.,] /)[0] };
+export const MAC_STOP_CLAUSES = ["may be blocking GitHub", "may need a proxy"];
+
+/** The index of the first `!` that is not inside single quotes (double quotes do not protect it from history expansion), or -1. */
+export function bangOutsideSingleQuotes(line) {
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote === "'") quote = ch === "'" ? "" : quote;
+    else if (quote === '"') {
+      if (ch === "\\") i++;
+      else if (ch === '"') quote = "";
+      else if (ch === "!") return i;
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "!") return i;
+  }
+  return -1;
+}
+
+// The lines of a text that ask curl for a script from the raw host, as { text, line }: a header comment's "#" and a README's backticks taken off.
+function macFetchingLines(text) {
+  return text.replace(/\r\n/g, "\n").split("\n").map((raw, at) => ({ raw, line: at + 1 }))
+    .filter(({ raw }) => /(?:curl -fsSL|for u in) https:\/\/raw\.githubusercontent\.com\//.test(raw))
+    .map(({ raw, line }) => ({ line, text: raw.trim().replace(/^#\s*/, "").replace(/^`(.*)`$/, "$1").trim() }));
+}
+
+/** One published place's problems: each Mac line in `text` equals the generator's line of one of the place's kinds, each kind exactly once. */
+export function macLinePlaceProblems({ rel, text, kinds, repo = MAC_LINE_REPO }) {
+  const want = Object.fromEntries(kinds.map((k) => [k, macLine({ repo, kind: k })]));
+  const found = macFetchingLines(text);
+  const problems = [];
+  for (const f of found) {
+    if (Object.values(want).includes(f.text)) continue;
+    const old = /^(?:MORDECAI_GESTALT=1 )?\/bin\/bash -c "\$\(curl /.test(f.text);
+    const oneAddress = /^s="\$\(curl -fsSL https:/.test(f.text);
+    problems.push(`${rel}:${f.line}: the Mac line ${old ? 'is today\'s /bin/bash -c "$(curl ...)" form, which prints one curl line and ends with status 0 when the download fails' : oneAddress ? "asks one address only: the release download on github.com is tried when the raw address gives no script" : "isn't the setup Module's"}: it must equal \`node scripts/install/setup-check.mjs mac-line ${repo} <${kinds.join("|")}>\`.`);
+  }
+  for (const [kind, line] of Object.entries(want)) {
+    const n = found.filter((f) => f.text === line).length;
+    if (n !== 1) problems.push(`${rel}: holds the ${kind} line ${n} times, expected once (node scripts/install/setup-check.mjs mac-line ${repo} ${kind}).`);
+  }
+  return problems;
+}
+
+/** The guide's three lines: the install line comes first, and each follows words that say what its stop looks like. */
+export function macLineGuideProblems(guide, repo = MAC_LINE_REPO) {
+  const problems = macLinePlaceProblems({ rel: GUIDE_REL, text: guide.text, kinds: MAC_LINE_PLACES.guide.kinds, repo });
+  const found = macFetchingLines(guide.text);
+  if (found.length && found[0].text !== macLine({ repo, kind: "install" })) problems.push(`${GUIDE_REL}:${found[0].line}: the first Mac line of the guide (under "The quickest way") isn't the install line.`);
+  const lines = guide.text.replace(/\r\n/g, "\n").split("\n");
+  for (const [kind, lead] of [["install", MAC_STOP_LEADS.install], ["gestalt", MAC_STOP_LEADS.install], ["uninstall", MAC_STOP_LEADS.uninstall]]) {
+    const at = found.find((f) => f.text === macLine({ repo, kind }));
+    if (!at) continue;
+    // The words just above the line: up to eight lines, stopping at a heading or the end of an earlier code block.
+    const above = [];
+    for (let i = at.line - 2; i >= 0 && above.length < 8; i--) {
+      if (/^\s*#{1,6}\s/.test(lines[i]) || (above.length && /^\s*```\s*$/.test(lines[i]))) break;
+      above.unshift(lines[i]);
+    }
+    if (!squash(above.join(" ")).includes(lead)) problems.push(`${GUIDE_REL}:${at.line}: the words before the ${kind} line don't say what its stop looks like ("${lead}").`);
+  }
+  return problems;
+}
+
+/**
+ * The generator's own rules on its output: no `!` outside single quotes, no `exit` of its own (it would close the Terminal window), the `|| s=""`
+ * guard, and (#316) the two addresses in order: the raw address first, then the same file as a download of the "installer" release, the second
+ * asked only when the first gave no script (the loop breaks on the first answer that starts with `#!`). `lineOf` is the generator (a fixture's own).
+ */
+export function macLineShapeProblems(repo = MAC_LINE_REPO, lineOf = macLine) {
+  const problems = [];
+  for (const kind of MAC_LINE_KINDS) {
+    const line = lineOf({ repo, kind });
+    const file = kind === "uninstall" ? "uninstall-mac.sh" : "get-mordecai.sh";
+    const addresses = `for u in https://raw.githubusercontent.com/${repo}/main/scripts/install/${file} https://github.com/${repo}/releases/download/installer/${file}; do `;
+    if (!line.startsWith(addresses)) problems.push(`macLine(${kind}) doesn't start with \`${addresses}\`: the raw address first, then the release download (#316).`);
+    if (!line.includes(`case "$s" in '#!'*) break;; esac; done; `)) problems.push(`macLine(${kind}) doesn't stop at the first answer that starts with #! (the second address is asked only when the first gives no script).`);
+    const bang = bangOutsideSingleQuotes(line);
+    if (bang >= 0) problems.push(`macLine(${kind}) holds a "!" outside single quotes at ${bang}: the shell a paste reaches expands history.`);
+    if (/(^|[^(])\bexit\b(?! 1\))/.test(line)) problems.push(`macLine(${kind}) calls exit: it would close the Terminal window; use (exit 1).`);
+    if (!line.includes('|| s=""')) problems.push(`macLine(${kind}) doesn't take curl's own exit status (|| s="") into account.`);
+    if (!line.includes("'#!'*)")) problems.push(`macLine(${kind}) doesn't test that the download starts with #!.`);
+    if (line.includes("\n")) problems.push(`macLine(${kind}) is more than one line.`);
+  }
+  return problems;
+}
+
+// ---- The installer release keeps the Mac scripts too (#316): they are the second address of the lines ----
+export const INSTALLER_WORKFLOW = ".github/workflows/installer.yml";
+export const MAC_RELEASE_SCRIPTS = ["scripts/install/get-mordecai.sh", "scripts/install/uninstall-mac.sh"];
+
+/**
+ * installer.yml publishes the files the lines' second address names, from the generator's own addresses: both Mac scripts are in its path
+ * filter (a change to either republishes), its upload line names both, and its release notes say what they are for.
+ */
+export function installerWorkflowProblems(text, repo = MAC_LINE_REPO, lineOf = macLine) {
+  const problems = [];
+  const paths = /^\s*paths:\s*\[([^\]]*)\]/m.exec(text)?.[1].split(",").map((p) => p.trim()) ?? [];
+  const upload = text.split("\n").filter((l) => /\bgh release upload installer\b/.test(l)).join(" ");
+  const notes = /NOTES="([^"]*)"/.exec(text)?.[1] ?? "";
+  for (const kind of ["install", "uninstall"]) {
+    const second = /https:\/\/github\.com\/[^\s;]+\/releases\/download\/installer\/([^\s;]+)/.exec(lineOf({ repo, kind }))?.[1];
+    const rel = MAC_RELEASE_SCRIPTS.find((r) => r.endsWith(`/${second}`));
+    if (!rel) { problems.push(`${INSTALLER_WORKFLOW}: the ${kind} line's second address names ${second ?? "no file"}, which isn't one of ${MAC_RELEASE_SCRIPTS.join(", ")}.`); continue; }
+    if (!paths.includes(rel)) problems.push(`${INSTALLER_WORKFLOW}: the path filter doesn't name ${rel}, so a change to it wouldn't republish the second address of the ${kind} line.`);
+    if (!upload.split(/\s+/).includes(rel)) problems.push(`${INSTALLER_WORKFLOW}: the \`gh release upload installer\` line doesn't name ${rel}, the file the ${kind} line's second address downloads.`);
+    if (!notes.includes(second ?? "?")) problems.push(`${INSTALLER_WORKFLOW}: the release notes don't say what ${second} is for (the second address of the Mac ${kind} line).`);
+  }
+  return problems;
+}
+
+/**
+ * The release workflow's side: it calls `mac-line` for the install line and prints it as a `%s` argument (the line holds single quotes, so it
+ * is never part of a printf format), holds no copy of the line, and the notes it renders for a made-up repository carry the generator's line.
+ * `render(text, repo)` runs the notes block and returns what it prints (bash).
+ */
+export function macLineWorkflowProblems(text, render = renderReleaseNotes) {
+  const problems = [];
+  const call = /MAC_LINE="\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)" \|\| \{[^}\n]*exit 1;? \}\s*\n\s*printf\s+(?:--\s+)?'([^']*)'\s*"\$MAC_LINE"/.exec(text);
+  if (!call) problems.push(`${MAC_LINE_WORKFLOW}: doesn't make the line first (MAC_LINE="$(${MAC_LINE_NOTES_CALL})" || { ...; exit 1; }, so a failure stops the release) and print "$MAC_LINE" as a %s argument of printf (the line holds single quotes: never inside a printf format).`);
+  else if (!call[1].includes("%s")) problems.push(`${MAC_LINE_WORKFLOW}: the printf that prints the Mac line has no %s in its format.`);
+  if (/curl -fsSL/.test(text)) problems.push(`${MAC_LINE_WORKFLOW}: holds a copy of the Mac line (a curl -fsSL): print the generator's instead.`);
+  if (call) {
+    const repo = "example-owner/example-repo";
+    let notes;
+    try {
+      notes = render(text, repo);
+    } catch (error) {
+      problems.push(`${MAC_LINE_WORKFLOW}: the notes block didn't render: ${error.message}`);
+    }
+    if (notes !== undefined) {
+      const printed = /\*\*Mac:\*\*[^\n]*\n\s*`([^`\n]*)`/.exec(notes)?.[1];
+      const want = macLine({ repo, kind: "install" });
+      if (printed !== want) problems.push(`${MAC_LINE_WORKFLOW}: the release notes' Mac line for ${repo} is ${printed === undefined ? "missing" : JSON.stringify(printed)}, not the generator's.`);
+    }
+  }
+  return problems;
+}
+
+/** The workflow's notes block (the `{ ... } >> "$NOTES"` of its "Cut the release" step), run in bash for `repo`: what it prints. */
+export function renderReleaseNotes(text, repo) {
+  const block = /^( *)\{\n([\s\S]*?)\n\1\} >> "\$NOTES"$/m.exec(text);
+  if (!block) throw new Error('no { ... } >> "$NOTES" block');
+  const script = `{\n${block[2].split("\n").map((l) => l.slice(block[1].length)).join("\n")}\n}`;
+  const run = spawnSync("bash", ["-c", script], { cwd: APP, encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: repo, VERSION: "9.9.9" } });
+  if (run.error) throw run.error;
+  if (run.status !== 0) throw new Error(`bash ended with ${run.status}: ${run.stderr.trim().split("\n").pop()}`);
+  return run.stdout;
+}
+
+/** Every place at once, read from the repository (`files` replaces one or more by path, for a fixture). */
+export function macLineProblems(files = {}) {
+  const read = (rel) => files[rel] ?? fs.readFileSync(path.join(APP, rel), "utf8");
+  const problems = [...macLineShapeProblems(), ...macLineGuideProblems(readGuide(read(GUIDE_REL)))];
+  for (const [name, place] of Object.entries(MAC_LINE_PLACES)) if (name !== "guide") problems.push(...macLinePlaceProblems({ rel: place.rel, text: read(place.rel), kinds: place.kinds }));
+  problems.push(...macLineWorkflowProblems(read(MAC_LINE_WORKFLOW)), ...installerWorkflowProblems(read(INSTALLER_WORKFLOW)));
+  return problems;
+}
+
+/**
+ * The guide's rows for npm's stops (#331): one row in "If something goes wrong" for each cause a stop names (the certificate and proxy
+ * rows are the proxy guide check's), keyed on the stop's own phrase (NPM_PHRASES), and the rows that are IT's move say so.
+ */
+export const NPM_GUIDE_CAUSES = ["held-back", "network", "sign-in", "refused", "public-refused", "files", "blocked", "disk", "source-error", "integrity", "unknown"];
+/** The eighth rule, for one installer file: it hands the tool's lock folder to setup-check.mjs tool and installs the tool from it with npm ci --prefix ... --ignore-scripts (the route's helper call form `ci`). */
+export function toolInstallProblems(file, text, lockDir, ci, rel) {
+  return lockDir.test(text) && ci.test(text) ? [] : [`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`];
+}
+export const NPM_GUIDE_IT = ["sign-in", "refused", "public-refused", "blocked", "cache-owner"];
+// The two stops only the Mac makes (#333, NPM_MAC_PHRASES): a row each, keyed on the stop's own phrase like the causes above.
+export const NPM_GUIDE_MAC_CAUSES = ["files", "cache-owner"];
+export function npmGuideProblems(guide) {
+  const problems = [];
+  const stops = [...NPM_GUIDE_CAUSES.map((cause) => [cause, NPM_PHRASES[cause], `the ${cause} stop`]), ...NPM_GUIDE_MAC_CAUSES.map((cause) => [cause, NPM_MAC_PHRASES[cause], `the Mac's ${cause} stop`])];
+  for (const [cause, phrase, name] of stops) {
+    const rows = findGuideRow(guide, { contains: phrase }).filter((row) => row.first.includes(phrase));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${phrase}" (${name}), expected one (#331, #333).`);
+    for (const row of rows) {
+      if (NPM_GUIDE_IT.includes(cause) && !row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} says "team": the guide says "Manager".`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * The guide's rows for the registration and sign-in stops (spec #281, ticket #296): one row in "If something goes wrong" for each
+ * stop of the Module's tables (REGISTER_TABLE, REGISTER_NOTHING, SIGN_IN_TABLE, SIGN_IN_NOTHING), written `... <key>` with the stop's own
+ * key in its first cell, found through findGuideRow; no row holds the keys of two stops, and each row says whose move it is.
+ * `stops` is the list [key, name] (the real tables by default), so a later ticket's row in a table is a row here with no edit. The two
+ * account sentences (ACCOUNT_TAILS, spec #354, ticket #359: the register stops' and the connector stop's) have a row each the same way.
+ */
+export const MS_STOP_KEYS = () => [
+  ...REGISTER_TABLE.map((row) => [row.key, `the register stop for ${row.cause}`]),
+  ...Object.entries(REGISTER_NOTHING).map(([path, row]) => [row.key, `the register stop for nothing placed (${path})`]),
+  ...SIGN_IN_TABLE.map((row) => [row.key, `the sign-in stop for ${row.cause}`]),
+  [SIGN_IN_NOTHING.key, "the sign-in stop for nothing placed"],
+  ...Object.entries(ACCOUNT_TAILS).map(([step, tail]) => [tail.key, `the ${step} stop's account sentence`]),
+];
+export function msStopGuideProblems(guide, stops = MS_STOP_KEYS()) {
+  const problems = [];
+  for (const [key, name] of stops) {
+    const rows = findGuideRow(guide, { contains: key }).filter((row) => row.first.includes(key));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${key}" (${name}), expected one (#296).`);
+    for (const row of rows) {
+      const others = stops.filter(([other]) => other !== key && row.first.includes(other)).map(([, otherName]) => otherName);
+      if (others.length) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} also holds the key of ${others.join(" and ")}: one row per cause.`);
+      if (!/\b(Your IT admin's|Yours)\b/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} doesn't say whose move it is ("Yours" or "Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} says "team": the guide says "Manager".`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * "Before you start" item 1 and item 3 agree with the stops (spec #281, ticket #296): item 1 leads with Copilot Managed Runtime being
+ * available (on already in an eligible commercial tenant, nothing for IT to turn on) and names what IT checks; item 3 says an empty ID needs
+ * routing to match the Manager and that IT may give an ID instead. No sentence of the guide tells IT to turn on Copilot Managed Runtime
+ * outside the troubleshooting table (whose "nothing placed" rows ask the question for a tenant that is not eligible).
+ */
+export const MS_ITEM_ONE_CLAUSES = ["is available to your organization", "nothing to turn on", "environment routing", "Allow app creation with the Copilot Managed Runtime command line interface (CLI)", "Copilot > Settings > Managed apps"];
+export const MS_ITEM_THREE_CLAUSES = ["routing", "give you an environment ID"];
+export function msGuideItemProblems(guide) {
+  const problems = [];
+  const item = (lead) => guide.items.find((it) => it.text.replace(/\s+/g, " ").startsWith(lead));
+  const one = item("1. **Copilot Managed Runtime is available to your organization");
+  if (!one) problems.push(`${GUIDE_REL}: item 1 of "Before you start" doesn't lead with "Copilot Managed Runtime is available to your organization" (#296).`);
+  else for (const clause of MS_ITEM_ONE_CLAUSES) if (!one.text.replace(/\s+/g, " ").includes(clause)) problems.push(`${GUIDE_REL}:${one.line}: item 1 doesn't say "${clause}" (#296).`);
+  const three = item("3. **Which environment to use");
+  if (!three) problems.push(`${GUIDE_REL}: item 3 of "Before you start" is missing (#296).`);
+  else for (const clause of MS_ITEM_THREE_CLAUSES) if (!three.text.replace(/\s+/g, " ").includes(clause)) problems.push(`${GUIDE_REL}:${three.line}: item 3 doesn't say "${clause}" (#296).`);
+  const table = guide.text.indexOf(`## ${GUIDE_TROUBLE}`);
+  guide.text.slice(0, table < 0 ? undefined : table).split(/(?<=[.!?]\*{0,2})\s+/).forEach((sentence) => {
+    if (/\b(turned on|turn on|enable[ds]?)\b[^.]{0,40}Copilot Managed Runtime|Copilot Managed Runtime (is|be) (turned on|enabled)/i.test(sentence) && !/nothing to turn on|no action/i.test(sentence))
+      problems.push(`${GUIDE_REL}: a sentence tells IT to turn on Copilot Managed Runtime, which an eligible commercial tenant has already: "${sentence.replace(/\s+/g, " ").slice(0, 80)}" (#296).`);
+  });
   return problems;
 }
 
@@ -1829,6 +2170,14 @@ export function proxyGuideProblems(guide) {
       if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} says "team": the guide says "Manager".`);
     }
   }
+  for (const lead of MAC_ICON_GUIDE_ROWS) {
+    const rows = guide.rows.filter((row) => row.first.startsWith(lead));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell opens ${lead}, expected one (the Mac Update icon's stops, #383).`);
+    for (const row of rows) {
+      if (!row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} says "team": the guide says "Manager".`);
+    }
+  }
   const paragraphs = findGuideRow(guide, { paragraphStart: PROXY_GUIDE_HEAD });
   if (paragraphs.length !== 1) return [...problems, `${GUIDE_REL}: ${paragraphs.length} paragraphs start with "${PROXY_GUIDE_HEAD}", expected one, under "Before you start".`];
   const paragraph = squash(paragraphs[0].text);
@@ -1836,6 +2185,68 @@ export function proxyGuideProblems(guide) {
     if (!paragraph.includes(clause)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${PROXY_GUIDE_HEAD}" doesn't say "${clause}".`);
   }
   if (/\bteam\b/i.test(paragraph)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${PROXY_GUIDE_HEAD}" says "team": the guide says "Manager".`);
+  return problems;
+}
+
+// ---- The sign-in's other guide words (spec #354, ticket #360) ----
+// The three routes say the same words before the browser opens (SIGN_IN_NEXT_WORDS; each shell keeps its own copy, as the spec says),
+// and Step 2 of the manual way holds their tab clause. The IT paragraph "setup signs in twice" says that a Conditional Access policy
+// needing a compliant or joined device covers the first sign-in, and which browsers pass it. The uninstall section's "What stays" says
+// the setup tool's own sign-in stays, and that installing again shows that account and offers "Use a different account".
+export const SIGN_IN_TAB_CLAUSE = 'leave the browser tab open until it says "You can close this window now"';
+export const SIGN_IN_NEXT_WORDS = `Next, a browser opens. Sign in with your Microsoft 365 work or school account, and ${SIGN_IN_TAB_CLAUSE}. Then come back here.`;
+export const SIGN_IN_GUIDE_HEAD = "For your IT admin: setup signs in twice.";
+export const SIGN_IN_GUIDE_CLAUSES = ["compliant or joined device", "first sign-in", "default browser", "Microsoft Edge signed in to the work profile", "Chrome with the Microsoft Single Sign On extension"];
+export const SIGN_IN_STAYS_CLAUSES = ["setup tool's own sign-in", "shows that account", '"Use a different account"'];
+// The time-limit row's guide key (SIGN_IN_TABLE's time-limit row). That row and the IT paragraph name the limit in force, which comes from
+// one constant (SIGN_IN_LIMIT_SECONDS, worded by limitWords): every duration either names is that one, so a new limit can't leave the
+// guide behind.
+const SIGN_IN_LIMIT_KEY = SIGN_IN_TABLE.find((row) => row.cause === "time-limit").key;
+const DURATION = /\b\d+\s+(?:second|minute|hour)s?\b/g;
+function limitProblems(text, where) {
+  const want = limitWords(SIGN_IN_LIMIT_SECONDS);
+  const found = squash(text).match(DURATION) ?? [];
+  if (!found.length) return [`${where} names no time limit: it says the limit, ${want} (SIGN_IN_LIMIT_SECONDS, #355).`];
+  return found.filter((words) => words !== want).map((words) => `${where} says "${words}": the sign-in's limit is ${want} (SIGN_IN_LIMIT_SECONDS, #355).`);
+}
+const SIGN_IN_ROUTES = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
+const readSignInRoutes = () => Object.fromEntries(SIGN_IN_ROUTES.map((rel) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]));
+export function signInGuideProblems(guide, routes = readSignInRoutes()) {
+  const problems = [];
+  for (const [rel, text] of Object.entries(routes)) {
+    // The Mac's words sit in a double-quoted bash string, its quotes written \".
+    const said = rel.endsWith(".sh") ? text.replace(/\\"/g, '"') : text;
+    if (!said.includes(SIGN_IN_NEXT_WORDS)) problems.push(`${rel}: the words before the browser opens aren't the three routes' shared words: ${JSON.stringify(SIGN_IN_NEXT_WORDS)} (#360).`);
+  }
+  const lines = guide.text.replace(/\r\n/g, "\n").split("\n");
+  // The [first, end) line numbers (1-based) of the "## <heading>" section, or null.
+  const section = (heading) => {
+    const at = lines.findIndex((line) => line.trim() === `## ${heading}`);
+    if (at < 0) return null;
+    const next = lines.findIndex((line, i) => i > at && /^##\s/.test(line));
+    return [at + 1, next < 0 ? lines.length + 1 : next + 1];
+  };
+  const within = ([first, end], item) => item.line > first && item.line < end;
+  const step2 = section("Step 2: Sign in");
+  if (!step2) problems.push(`${GUIDE_REL}: no "## Step 2: Sign in" section (#360).`);
+  else if (!guide.items.some((item) => within(step2, item) && squash(item.text).includes(SIGN_IN_TAB_CLAUSE))) problems.push(`${GUIDE_REL}:${step2[0]}: Step 2 doesn't say to ${SIGN_IN_TAB_CLAUSE} (#360).`);
+  const paragraphs = findGuideRow(guide, { paragraphStart: SIGN_IN_GUIDE_HEAD });
+  if (paragraphs.length !== 1) problems.push(`${GUIDE_REL}: ${paragraphs.length} paragraphs start with "${SIGN_IN_GUIDE_HEAD}", expected one, under "Before you start".`);
+  else {
+    for (const clause of SIGN_IN_GUIDE_CLAUSES) if (!squash(paragraphs[0].text).includes(clause)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${SIGN_IN_GUIDE_HEAD}" doesn't say "${clause}" (#360).`);
+    problems.push(...limitProblems(paragraphs[0].text, `${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${SIGN_IN_GUIDE_HEAD}"`));
+  }
+  const limitRows = guide.rows.filter((row) => row.first.includes(SIGN_IN_LIMIT_KEY));
+  if (limitRows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${limitRows.length} rows keyed "${SIGN_IN_LIMIT_KEY}", expected one (#355).`);
+  else problems.push(...limitProblems(limitRows[0].whole, `${GUIDE_REL}:${limitRows[0].line}: the row keyed "${SIGN_IN_LIMIT_KEY}"`));
+  const uninstall = section("Uninstalling Mordecai");
+  const staysAt = uninstall ? guide.items.find((item) => within(uninstall, item) && item.text.trim() === "What stays:") : null;
+  if (!staysAt) problems.push(`${GUIDE_REL}: no "What stays:" list under "## Uninstalling Mordecai" (#360).`);
+  else {
+    const stays = guide.items.filter((item) => within(uninstall, item) && item.line > staysAt.line && /^\s*-\s/.test(item.text));
+    if (!stays.some((item) => SIGN_IN_STAYS_CLAUSES.every((clause) => squash(item.text).includes(clause))))
+      problems.push(`${GUIDE_REL}:${staysAt.line}: "What stays" has no item that says ${SIGN_IN_STAYS_CLAUSES.map((c) => JSON.stringify(c)).join(", ")} (#360).`);
+  }
   return problems;
 }
 
@@ -2572,6 +2983,39 @@ function lint() {
   const red = (text) => `\x1b[31m${text}\x1b[39m\n`;
   const yellow = (text) => `\x1b[33m${text}\x1b[39m\n`;
   const SESSION = red("Session ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b");
+  // The "Microsoft said:" line keeps the reason of a multi-line print and hides private details (#284): the print's non-blank lines joined
+  // in order with single spaces, stack frames dropped, hidePrivate's and the Git cleaner's rules applied, then cut at 300 (an AADSTS code the
+  // cut would drop or split kept whole). The first is the tool's real two-print shape for "no developer environment" (made-up words).
+  const NO_ENVIRONMENT =
+    red("Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): Routing is off (fake).\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.") +
+    red("Command failed: app init.") + SESSION;
+  const NO_ENVIRONMENT_SAID =
+    "Failed to resolve a developer environment. Could not provision a Developer environment for your tenant (status 403): Routing is off (fake). To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.";
+  const LONG_SERVICE_MESSAGE = "The service said no, and it said so at some length so that the line is long (fake). ".repeat(2).slice(0, 150);
+  const LONG_PRINT = red(`Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): ${LONG_SERVICE_MESSAGE}\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.`) + SESSION;
+  const AADSTS_LATE = `${"A long first part of Microsoft's sentence. ".repeat(7).trim()} Details follow here: AADSTS50076 asks for more. ${"More words follow it. ".repeat(4).trim()}`;
+  const MULTI_LINE_TESTS = [
+    // the tool's real shape: the whole first print, the second print and the session line left out
+    [NO_ENVIRONMENT, NO_ENVIRONMENT_SAID],
+    // the same with a 150-character service message: at most 300, the first words first
+    [LONG_PRINT, `${`Failed to resolve a developer environment. Could not provision a Developer environment for your tenant (status 403): ${LONG_SERVICE_MESSAGE} To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.`.slice(0, 297)}...`],
+    // a stack frame in a print is dropped, a sentence that begins "at least" is kept
+    [red("Couldn't run the step (fake).\n    at Object.run (C:\\fake\\cli.js:10:5)\n    at C:\\fake\\cli.js:11:7\nat least one connector was refused (fake).") + SESSION, "Couldn't run the step (fake). at least one connector was refused (fake)."],
+    // one line holding an email and a web address
+    [red("Couldn't sign megan@contoso.example in at https://login.fake-ms.invalid/authorize (fake).") + SESSION, "Couldn't sign <email> in at <address> (fake)."],
+    // one AADSTS sentence with a made-up address and quoted account, provider and organization names: the names hidden, the code kept
+    [red("AADSTS50020: User account 'megan@contoso.example' from identity provider 'https://sts.fake-ms.invalid/abc' does not exist in tenant 'Contoso' and cannot access the application 'Mordecai' (fake).") + SESSION,
+      "AADSTS50020: User account '<name>' from identity provider '<name>' does not exist in tenant '<name>' and cannot access the application '<name>' (fake)."],
+    // an apostrophe inside a word is no quote: only the quoted name is hidden
+    [red("AADSTS700016: Microsoft's sign-in can't find the application 'Mordecai' in the directory (fake).") + SESSION, "AADSTS700016: Microsoft's sign-in can't find the application '<name>' in the directory (fake)."],
+    // an AADSTS code after character 300 of a 400-character print is kept whole
+    [red(AADSTS_LATE) + SESSION, `${AADSTS_LATE.slice(0, 300 - "... AADSTS50076".length).trimEnd()}... AADSTS50076`],
+    // a made-up two-line Copilot Studio refusal (the closing message Ask Gestalt off shows)
+    [red("The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention (DLP) policy (fake).\n  Ask your admin to allow it (fake).") + SESSION,
+      "The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention (DLP) policy (fake). Ask your admin to allow it (fake)."],
+    // no red print: the one line setup picks, cleaned
+    ["Error: Cannot reach https://api.fake-ms.invalid/apps as megan@contoso.example (fake).\n", "Error: Cannot reach <address> as <email> (fake)."],
+  ];
   const ERROR_LINE_TESTS = [
     // a warning before the message
     [yellow("A newer version of the CLI is available (fake).") + red("Couldn't reach the environment (fake).") + SESSION, "Couldn't reach the environment (fake)."],
@@ -2602,6 +3046,7 @@ function lint() {
     // colour codes, control characters and a spinner's carriage returns out; at most 300 characters on one line
     [red("\x1b[1mBold\x1b[22m and \x07plain (fake)."), "Bold and plain (fake)."],
     [red("x".repeat(400)), `${"x".repeat(297)}...`],
+    ...MULTI_LINE_TESTS,
   ];
   for (const [text, want] of ERROR_LINE_TESTS) {
     const got = errorLine(text);
@@ -2684,6 +3129,22 @@ function lint() {
       { cause: "unreachable", line: "fatal: unable to access '<address>': Could not resolve host: <address>", retry: "" }],
     ["couldn't connect", `fatal: unable to access '${REPO_URL}/': Failed to connect to contoso-dev.crm.dynamics.com port 443 after 21045 ms: Could not connect to server\n`,
       { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> port 443 after 21045 ms: Could not connect to server", retry: "" }],
+    // The run's proxy is a closed port (Git 2.51 against the harness's held port): still couldn't reach Microsoft.
+    ["couldn't connect to the run's proxy", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': Failed to connect to 127.0.0.1 port 1 after 2012 ms: Could not connect to server\n",
+      { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> port 1 after 2012 ms: Could not connect to server", retry: "" }],
+    // The same with a newer curl (GitHub's hosted machines): it names the host and the proxy, the proxy without a port. Both are hidden.
+    ["couldn't connect through the run's proxy, a newer curl", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': Failed to connect to git.fake-ms.invalid:443 over proxy 127.0.0.1 after 0 ms: Could not connect to server\n",
+      { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> over proxy <address> after 0 ms: Could not connect to server", retry: "" }],
+    // A proxy answered and refused, or asked for a sign-in (#377, #382): Git 2.51's lines against the stand-in Git host's proxy in
+    // sign-in (407) and refuse (403), and the older curl's and the aborted tunnel's wording.
+    ["a proxy asked for a sign-in", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 407\n",
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': CONNECT tunnel failed, response 407", retry: "" }],
+    ["a proxy refused", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 403\n",
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': CONNECT tunnel failed, response 403", retry: "" }],
+    ["a proxy asked for a sign-in (an older curl)", `fatal: unable to access '${REPO_URL}/': Received HTTP code 407 from proxy after CONNECT\n`,
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': Received HTTP code 407 from proxy after CONNECT", retry: "" }],
+    ["a proxy aborted the tunnel", `fatal: unable to access '${REPO_URL}/': Proxy CONNECT aborted\n`,
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': Proxy CONNECT aborted", retry: "" }],
     // Anything else: the line Git named the cause on, never the closing "failed to push" line; paths under a user folder and
     // email addresses hidden.
     ["unknown", `error: src refspec main does not match any\nerror: failed to push some refs to '${REPO_URL}'\n`, { cause: "unknown", line: "error: src refspec main does not match any", retry: "" }],
@@ -2710,7 +3171,8 @@ function lint() {
   }
   // The stop a failed upload ends in: whose move it is in plain words, then "Git said:" and the line. The refused stop names the
   // account setup signed in with, or says which account to use when setup doesn't know it; Microsoft's copy never says to force.
-  const stopFor = (n, account = "") => uploadStop(GIT_SAID_TESTS.find(([what]) => what === n)[1], account);
+  // No proxy setting: the default reading reads the real computer's proxy.
+  const stopFor = (n, account = "") => uploadStop(GIT_SAID_TESTS.find(([what]) => what === n)[1], account, { reading: { kind: "none", address: "", leaveOut: [] } });
   const STOP_TESTS = [
     ["window closed (Credential Manager 3)", "", /^Couldn't upload your copy to Microsoft\. The Git Credential Manager sign-in window was closed[\s\S]*asks you to sign in once more[\s\S]*Git said: info: user cancelled the credential request\.$/],
     // A Conditional Access block is the IT admin's move; an account of another organization (AADSTS50020) is the Manager's.
@@ -2723,6 +3185,9 @@ function lint() {
     ["Microsoft's copy has changes", "", /Microsoft's copy of this app already has changes this computer doesn't have[\s\S]*Git said: ! \[rejected\] HEAD -> main \(fetch first\)$/],
     ["cut off", "", /couldn't finish sending[\s\S]*IT admin[\s\S]*Git said: error: RPC failed/],
     ["couldn't reach Microsoft", "", /couldn't reach Microsoft[\s\S]*IT admin/],
+    // A proxy that refused or asked for a sign-in: the proxy sentence (IT's move), whatever the run's proxy variables (#382).
+    ["a proxy asked for a sign-in", "", /^Couldn't upload your copy to Microsoft\. This computer is set to use a proxy, and the connection through it failed\.[\s\S]*block Git's upload to Microsoft\. Show them the line below\. Running setup again[\s\S]*Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 407$/],
+    ["a proxy refused", "", /^Couldn't upload your copy to Microsoft\. This computer is set to use a proxy[\s\S]*Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 403$/],
     ["unknown", "", /^Couldn't upload your copy to Microsoft\.[\s\S]*Git said: error: src refspec main does not match any$/],
     ["unknown, the remote failed to report", "", /Git said: ! \[remote failure\] HEAD -> main \(remote failed to report status\)$/, /failed to push/],
     ["only the helper's quit line", "", /sign-in window was closed(?![\s\S]*Git said)/],
@@ -3035,6 +3500,84 @@ function lint() {
     const none = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account"], { input: ACCOUNT_TESTS[2][0], encoding: "utf8" });
     if (none.status !== 1 || none.stdout !== "") failures.push(`self-test: setup-check.mjs account (signed out) gave exit ${none.status} and ${JSON.stringify(none.stdout)}`);
   }
+  // The account state before registering (spec #354, ticket #356): accountState reads `ms auth status --json` as signed out, named (the
+  // active account's plain name), unnamed (signed in, no name setup can use) or several (more than one account, none active). The
+  // account command wraps it: exit 0 prints the name, 1 names none (signed out or unnamed), 3 is several with none chosen.
+  const statusOf = (accounts, active) =>
+    JSON.stringify({ success: true, signedIn: accounts.length > 0, activeAccount: active ? { username: active, homeAccountId: "x" } : null, accounts: accounts.map((u) => ({ username: u, homeAccountId: "x", isActive: u === active })) });
+  const STATE_TESTS = [
+    ["one active account", statusOf(["ana@contoso.example"], "ana@contoso.example"), { state: "named", account: "ana@contoso.example" }, 0, "ana@contoso.example\n"],
+    ["several, one active", statusOf(["ana@contoso.example", "ben@fabrikam.example"], "ben@fabrikam.example"), { state: "named", account: "ben@fabrikam.example" }, 0, "ben@fabrikam.example\n"],
+    ["several, none active", statusOf(["ana@contoso.example", "ben@fabrikam.example"], null), { state: "several", account: "" }, 3, ""],
+    ["signed out", statusOf([], null), { state: "signed-out", account: "" }, 1, ""],
+    ["a name that isn't a plain account name", statusOf(['x" & del %TEMP%'], 'x" & del %TEMP%'), { state: "unnamed", account: "" }, 1, ""],
+    ["signed in, no account listed", '{"success":true,"signedIn":true,"activeAccount":null,"accounts":[]}', { state: "unnamed", account: "" }, 1, ""],
+    // One account held but none marked active: no account is named (spec #354: named is the active account's plain name), so the account
+    // command, the upload words and the stops name the same account on all three routes (none here).
+    ["one account held, none active", statusOf(["ana@contoso.example"], null), { state: "unnamed", account: "" }, 1, ""],
+    ["nothing", "", { state: "signed-out", account: "" }, 1, ""],
+  ];
+  for (const [what, text, want, exit, stdout] of STATE_TESTS) {
+    const got = accountState(text);
+    if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: accountState (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account"], { input: text, encoding: "utf8" });
+    if (run.status !== exit || run.stdout !== stdout) failures.push(`self-test: setup-check.mjs account (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}, expected ${exit} and ${JSON.stringify(stdout)}`);
+  }
+  // One account reading for every route: activeAccount (#214's name) is accountState's account for every status above, and the
+  // no-PowerShell route reads the account it names in the upload words and the stops only through accountState, as the account command
+  // the PowerShell and Mac routes call does.
+  for (const text of [...ACCOUNT_TESTS.map(([t]) => t), ...STATE_TESTS.map(([, t]) => t)]) {
+    if (activeAccount(text) !== accountState(text).account) failures.push(`self-test: activeAccount gave ${JSON.stringify(activeAccount(text))} but accountState named ${JSON.stringify(accountState(text).account)}, for: ${JSON.stringify(text)}`);
+  }
+  {
+    const route = fs.readFileSync(path.join(APP, "scripts/install/install-windows.mjs"), "utf8");
+    if (/\bactiveAccount\(/.test(route)) failures.push("scripts/install/install-windows.mjs: read the account with accountState(...).account, as the account command does, not activeAccount");
+  }
+  // The question's words (accountWords, account-words): the paragraphs, then the options; the command prints the paragraphs one a line,
+  // an empty line, then the options one a line. A named question with no plain name gives the unnamed words; an unknown kind exits 2.
+  const USE_OTHER = '"Use a different account" signs Microsoft\'s setup tool on this computer out of every account it holds, then opens a browser for you to sign in.';
+  const WORDS_OF = {
+    named: {
+      question: ["Microsoft's setup tool on this computer is signed in as ana@contoso.example. Setup registers Mordecai with this account. Is this your Microsoft 365 work or school account?", USE_OTHER],
+      options: ["Continue as ana@contoso.example", "Use a different account"],
+    },
+    unnamed: {
+      question: ["Microsoft's setup tool on this computer is already signed in. Setup registers Mordecai with that account. Is it your Microsoft 365 work or school account?", USE_OTHER],
+      options: ["Continue with that account", "Use a different account"],
+    },
+    several: {
+      question: [
+        "More than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. Setup signs Microsoft's setup tool out of every account it holds. Then a browser opens for you to sign in with your Microsoft 365 work or school account. Sign them out and sign in again?",
+      ],
+      options: [],
+    },
+    "logout-failed": { question: ["Microsoft's setup tool couldn't sign out. The account you sign in with next is the one setup uses."], options: [] },
+  };
+  const ACCOUNT_WORDS_TESTS = [
+    [["named", "ana@contoso.example"], WORDS_OF.named],
+    [["named", 'x" & del %TEMP%'], WORDS_OF.unnamed],
+    [["named"], WORDS_OF.unnamed],
+    [["unnamed"], WORDS_OF.unnamed],
+    [["unnamed", "ana@contoso.example"], WORDS_OF.unnamed],
+    [["several"], WORDS_OF.several],
+    [["logout-failed"], WORDS_OF["logout-failed"]],
+  ];
+  for (const [args, want] of ACCOUNT_WORDS_TESTS) {
+    let got;
+    try {
+      got = accountWords(...args);
+    } catch (error) {
+      got = `threw ${error.message}`;
+    }
+    if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: accountWords(${args.map((a) => JSON.stringify(a)).join(", ")}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account-words", ...args], { encoding: "utf8" });
+    const printed = `${[...want.question, "", ...want.options].join("\n")}\n`;
+    if (run.status !== 0 || run.stdout !== printed) failures.push(`self-test: setup-check.mjs account-words ${args.join(" ")} gave exit ${run.status} and ${JSON.stringify(run.stdout)}, expected ${JSON.stringify(printed)}`);
+  }
+  for (const args of [["later"], []]) {
+    const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account-words", ...args], { encoding: "utf8" });
+    if (run.status !== 2) failures.push(`self-test: setup-check.mjs account-words ${args.join(" ")} gave exit ${run.status}, not 2 (usage)`);
+  }
   // The Git floor (setup-check.mjs gitFloorStop, git-floor): after `git init -b main` failed, what `git --version` said gives the stop
   // that names the version found and the one needed, or nothing (the stop keeps its own words) when Git meets the floor or the text
   // names no version. The "2.28" in the sentence is the constant's.
@@ -3059,7 +3602,40 @@ function lint() {
       const got = gitFloorStop(text);
       if (got !== want) failures.push(`self-test: gitFloorStop(${JSON.stringify(text)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
     }
-    const floor = (input) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "git-floor"], { input, encoding: "utf8" });
+    // With the way the Manager came in (gitFloorStop's options, the command's <platform> <entry> <folder>): the sentence ends with the
+    // entry's row of the re-run table, and with the default words for no entry, an unknown one or the other platform's.
+    const WIN_FOLDER = "C:\\Users\\example\\Mordecai";
+    const MAC_FOLDER = "~/Mordecai";
+    const withEntry = (found, again) => tooOld(found).replace(/run setup again\.$/, () => `${again}.`);
+    for (const [platform, entry, folder, again] of [
+      ["windows", "get-mordecai", WIN_FOLDER, `double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder ("${WIN_FOLDER}")`],
+      ["windows", "get-mordecai-update", WIN_FOLDER, `double-click Get-Mordecai (or Update Mordecai) again, or Install-Mordecai in your Mordecai folder ("${WIN_FOLDER}")`],
+      ["windows", " GET-MORDECAI ", WIN_FOLDER, `double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder ("${WIN_FOLDER}")`],
+      ["mac", "terminal-line", MAC_FOLDER, `paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("${MAC_FOLDER}")`],
+      ["mac", "update-icon", MAC_FOLDER, `double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("${MAC_FOLDER}")`],
+      ["windows", "", WIN_FOLDER, "run setup again"],
+      ["windows", undefined, WIN_FOLDER, "run setup again"],
+      ["windows", "bogus", WIN_FOLDER, "run setup again"],
+      ["windows", "terminal-line", WIN_FOLDER, "run setup again"],
+      ["mac", "get-mordecai", MAC_FOLDER, "run setup again"],
+      ["mac", "", MAC_FOLDER, "run setup again"],
+    ]) {
+      const got = gitFloorStop("git version 2.20.1.windows.1\n", { platform, entry, folder });
+      const want = withEntry("2.20.1", again);
+      if (got !== want) failures.push(`self-test: gitFloorStop for ${platform} ${JSON.stringify(entry)} gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    for (const [text, want] of [["git version 2.39.5 (Apple Git-154)\n", ""], ["", ""]]) {
+      const got = gitFloorStop(text, { platform: "mac", entry: "terminal-line", folder: MAC_FOLDER });
+      if (got !== want) failures.push(`self-test: gitFloorStop(${JSON.stringify(text)}) with an entry gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    const floor = (input, ...args) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "git-floor", ...args], { input, encoding: "utf8" });
+    {
+      const run = floor("git version 2.20.1\n", "mac", "terminal-line", MAC_FOLDER);
+      const want = `${withEntry("2.20.1", `paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("${MAC_FOLDER}")`)}\n`;
+      if (run.status !== 0 || run.stdout !== want) failures.push(`self-test: setup-check.mjs git-floor mac terminal-line gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+      const none = floor("git version 2.20.1\n", "mac", "", MAC_FOLDER);
+      if (none.status !== 0 || none.stdout !== `${tooOld("2.20.1")}\n`) failures.push(`self-test: setup-check.mjs git-floor mac with an empty entry gave exit ${none.status} and ${JSON.stringify(none.stdout)}`);
+    }
     for (const [text, want] of [FLOOR_TESTS[0], FLOOR_TESTS[4], FLOOR_TESTS[9]]) {
       const run = floor(text);
       const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
@@ -3222,6 +3798,209 @@ function lint() {
     literal("a comment that names the sentence", "scripts/install/install-mac.sh", `# the stop says "${STOPS.mac.missing}"\n`, 0);
     literal("the Module itself", "scripts/install/setup-check.mjs", `const S = "${STOPS.windows.missing}";\n`, 0);
     for (const rel of files) failures.push(...gcmLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+  }
+  // The registration stop (setup-check.mjs msStop, msStopText, the command ms-stop; spec #281, ticket #291): one table reads what the
+  // setup tool printed on its error stream after a failed `app init` and picks the stop; the first row that matches the reason wins. The
+  // sentences are written out here in full, as the spec has them: a change to the words is a change to these fixtures too. All the text is made up.
+  {
+    const FALLBACK = "Microsoft didn't register the app.";
+    // The computer's proxy settings as no proxy: every fixture says so itself, so none reads this computer's own settings.
+    const NO_READING = { kind: "none", address: "", leaveOut: [] };
+    const SCRIPT_READING = { kind: "script", address: "", leaveOut: [] };
+    const SETTING = '"Allow app creation with the Copilot Managed Runtime command line interface (CLI)"';
+    const WHERE = "(in the admin center, under Copilot > Settings > Managed apps)";
+    const SENTENCE = {
+      accounts:
+        "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. It is your move: run setup again. It offers to sign those accounts out, and then you sign in with your Microsoft 365 work or school account.",
+      aadsts:
+        "Microsoft didn't register the app: Microsoft refused the request. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
+      timeout:
+        "Microsoft didn't register the app: it took too long to set up your developer environment. It is your move: wait a few minutes, then run setup again. If it stops here again, this is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks.",
+      noEnvironment:
+        "Microsoft didn't register the app: it couldn't give you a developer environment. This is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks. If your organization uses environment routing, they can also add you to a group that a routing rule covers, so that you get an environment of your own.",
+      creation: `Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool. This is for your IT admin: ask them to turn on ${SETTING} for that environment ${WHERE}, or to make you an admin of that environment.`,
+      nothingId: `Microsoft didn't register the app. Check the environment ID first. If it is right, this is for your IT admin: ask them to check that ${SETTING} is on for that environment ${WHERE}, and that Copilot Managed Runtime is available to your organization.`,
+      nothingNoId:
+        "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you. If it is, ask them for an environment ID for Mordecai, then run setup again and paste it when it asks. This is for your IT admin: show them this message.",
+    };
+    const ACCOUNTS = red("Multiple accounts are cached and no active account is selected.\n  ana@contoso.example\n  ben@fabrikam.example\nRun `ms auth switch` to choose the account to use.") + SESSION;
+    const ACCOUNTS_SAID = "Multiple accounts are cached and no active account is selected. <email> <email> Run `ms auth switch` to choose the account to use.";
+    const AADSTS_53003 =
+      "AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z";
+    const AADSTS_53003_SAID = "AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Timestamp: 2026-12-10 09:41:07Z";
+    const TIMEOUT =
+      red("Failed to resolve a developer environment.\n  Timed out waiting for a Developer environment to provision. Try again.\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.") +
+      red("Command failed: app init.") + SESSION;
+    const NOT_PLACED = red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION;
+    const CREATION = red("App creation with the Copilot Managed Runtime command line interface (CLI) is disabled for this environment (assumed wording).") + SESSION;
+    const stopWith = (sentence, line) => (line ? `${sentence}\n\nMicrosoft said: ${line}` : sentence);
+    const REGISTER_TESTS = [
+      // one per row, on text of that wording
+      ["several cached accounts, no ID", ACCOUNTS, false, "accounts", SENTENCE.accounts, ACCOUNTS_SAID],
+      ["several cached accounts, with an ID", ACCOUNTS, true, "accounts", SENTENCE.accounts, ACCOUNTS_SAID],
+      ["an AADSTS code, no ID", red(AADSTS_53003) + SESSION, false, "aadsts", SENTENCE.aadsts, AADSTS_53003_SAID],
+      ["an AADSTS code, with an ID", red(AADSTS_53003) + SESSION, true, "aadsts", SENTENCE.aadsts, AADSTS_53003_SAID],
+      ["too slow, no ID", TIMEOUT, false, "timeout", SENTENCE.timeout, "Failed to resolve a developer environment. Timed out waiting for a Developer environment to provision. Try again. To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment."],
+      ["no developer environment, no ID", NO_ENVIRONMENT, false, "no-environment", SENTENCE.noEnvironment, NO_ENVIRONMENT_SAID],
+      ["app creation refused (assumed wording), with an ID", CREATION, true, "creation-refused", SENTENCE.creation, "App creation with the Copilot Managed Runtime command line interface (CLI) is disabled for this environment (assumed wording)."],
+      ["nothing placed, no ID", NOT_PLACED, false, "nothing", SENTENCE.nothingNoId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      ["nothing placed, with an ID", NOT_PLACED, true, "nothing", SENTENCE.nothingId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      // the order: accounts, then AADSTS, then too slow, then no environment
+      ["accounts text that also says developer environment", red("Multiple accounts are cached and no active account is selected. Could not provision a Developer environment (status 400).") + SESSION, false, "accounts", SENTENCE.accounts,
+        "Multiple accounts are cached and no active account is selected. Could not provision a Developer environment (status 400)."],
+      ["AADSTS text that also says developer environment", red("AADSTS50076: Could not provision a developer environment (fake).") + SESSION, false, "aadsts", SENTENCE.aadsts, "AADSTS50076: Could not provision a developer environment (fake)."],
+      // the capital D alone is the no-environment row (matched ignoring case)
+      ["only a capital D developer environment", red("Could not provision a Developer environment for your tenant (status 400).") + SESSION, false, "no-environment", SENTENCE.noEnvironment, "Could not provision a Developer environment for your tenant (status 400)."],
+      // the path limits: with an ID the tool skips the lookup, so these words cannot be the cause there
+      ["too slow text, with an ID", TIMEOUT, true, "nothing", SENTENCE.nothingId, "Failed to resolve a developer environment. Timed out waiting for a Developer environment to provision. Try again. To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment."],
+      ["no developer environment text, with an ID", NO_ENVIRONMENT, true, "nothing", SENTENCE.nothingId, NO_ENVIRONMENT_SAID],
+      ["the creation-refused text, no ID", CREATION, false, "nothing", SENTENCE.nothingNoId, "App creation with the Copilot Managed Runtime command line interface (CLI) is disabled for this environment (assumed wording)."],
+      // a code in an earlier print or a warning is not the reason
+      ["an AADSTS code only in an earlier print", red("AADSTS50020: an earlier problem (fake).") + "Retrying\n" + red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION, false, "nothing", SENTENCE.nothingNoId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      ["an AADSTS code only in a yellow warning", yellow("AADSTS50076 asks for more (fake).") + red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION, false, "nothing", SENTENCE.nothingNoId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      // a 400-character print with the code after character 300: the AADSTS stop, the code whole in the line
+      ["an AADSTS code after character 300", red(AADSTS_LATE) + SESSION, false, "aadsts", SENTENCE.aadsts, `${AADSTS_LATE.slice(0, 300 - "... AADSTS50076".length).trimEnd()}... AADSTS50076`],
+      // nothing the tool said: the sentence for the path, no "Microsoft said" part
+      ["no text, no ID", "", false, "nothing", SENTENCE.nothingNoId, ""],
+      ["no text, with an ID", "", true, "nothing", SENTENCE.nothingId, ""],
+      ["only a session line", SESSION, false, "nothing", SENTENCE.nothingNoId, ""],
+    ];
+    // Every row but several accounts ends with the account sentence (#359); with no account given, its unnamed form.
+    const REGISTER_ACCOUNT_UNNAMED =
+      'Setup used the account Microsoft\'s setup tool is signed in to. If that isn\'t your Microsoft 365 work or school account, it is your move: run setup again and choose "Use a different account".';
+    for (const [what, text, withId, cause, rowSentence, line] of REGISTER_TESTS) {
+      const sentence = cause === "accounts" ? rowSentence : `${rowSentence} ${REGISTER_ACCOUNT_UNNAMED}`;
+      const got = msStop("register", text, { withId, platform: "windows", reading: NO_READING });
+      const want = { cause, sentence, line };
+      if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: msStop register (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      // the command prints the sentence, then a blank line and "Microsoft said: <line>" when there is a line
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "register", withId ? "with-id" : "no-id", "windows", FALLBACK], { input: text, encoding: "utf8" });
+      if (run.status !== 0 || run.stdout !== `${stopWith(sentence, line)}\n`) failures.push(`self-test: setup-check.mjs ms-stop register (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+      if (msStopText(got) !== stopWith(sentence, line)) failures.push(`self-test: msStopText (${what}) gave ${JSON.stringify(msStopText(got))}`);
+    }
+    // a 150-character service message: the cut drops "--environment-id" from the line, and the stop's own sentence still says what to ask for
+    {
+      const got = msStop("register", LONG_PRINT, { withId: false, platform: "windows", reading: NO_READING });
+      if (got.line.includes("--environment-id")) failures.push("self-test: msStop register (a 150-character service message) kept --environment-id in the line");
+      if (got.cause !== "no-environment" || !msStopText(got).includes("environment ID for Mordecai")) failures.push(`self-test: msStop register (a 150-character service message) gave ${JSON.stringify(got)}`);
+    }
+    // the first row's readings come first and stay theirs: Git Credential Manager (each platform's stop alone, as gcm-said gives it), and a certificate
+    {
+      const gcmText = red("Git Credential Manager is required for the native app flow but was not found. Install Git Credential Manager, then run `git-credential-manager configure` and retry.") + SESSION;
+      for (const platform of ["windows", "mac"]) {
+        const got = msStop("register", gcmText, { withId: false, platform, reading: NO_READING });
+        if (got.cause !== "gcm" || got.sentence !== gcmSaid(gcmText, platform)) failures.push(`self-test: msStop register (Git Credential Manager, ${platform}) gave ${JSON.stringify(got)}`);
+      }
+      const certificate = red("TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again.") + SESSION;
+      const got = msStop("register", certificate, { withId: false, platform: "windows", fallback: FALLBACK, reading: NO_READING });
+      if (got.cause !== "tool" || got.sentence !== `${FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push(`self-test: msStop register (a certificate the network showed) gave ${JSON.stringify(got)}`);
+      // an unreachable service with a run that carries a proxy: the proxy sentence (package 4), in the Module's order
+      const offline = red("Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.") + SESSION;
+      const viaProxy = msStop("register", offline, { withId: false, platform: "windows", fallback: FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" }, reading: NO_READING });
+      if (viaProxy.cause !== "tool" || viaProxy.sentence !== `${FALLBACK} ${proxySentence("Microsoft's setup service", "the line below")}`) failures.push(`self-test: msStop register (unreachable through a proxy) gave ${JSON.stringify(viaProxy)}`);
+      // a computer that finds its proxy through a script: the script sentence, with the run's own variables empty (#281 review)
+      const viaScript = msStop("register", offline, { withId: false, platform: "windows", fallback: FALLBACK, env: {}, reading: SCRIPT_READING });
+      if (viaScript.cause !== "tool" || viaScript.sentence !== `${FALLBACK} ${scriptSentence("the line below")}`) failures.push(`self-test: msStop register (unreachable through a proxy script) gave ${JSON.stringify(viaScript)}`);
+      // the default reading is the computer's own, read once for the stop (as toolLead's), and it is the one the route without PowerShell passes
+      for (const [platform, settings] of [["win32", "    AutoConfigURL    REG_SZ    http://wpad.fake-ms.invalid/wpad.dat\n"], ["darwin", "<dictionary> {\n  ProxyAutoConfigEnable : 1\n}\n"]]) {
+        if (process.platform !== platform) continue;
+        const settingsFile = path.join(os.tmpdir(), `mordecai-ms-stop-proxy-${process.pid}.txt`);
+        fs.writeFileSync(settingsFile, settings);
+        try {
+          for (const [step, stopFallback] of [["register", FALLBACK], ["sign-in", "Sign-in didn't finish."]]) {
+            const got = msStop(step, offline, { fallback: stopFallback, env: { MORDECAI_PROXY_SETTINGS: settingsFile } });
+            if (got.cause !== "tool" || got.sentence !== `${stopFallback} ${scriptSentence("the line below")}`) failures.push(`self-test: msStop ${step} with no reading, on a computer whose proxy is a script, gave ${JSON.stringify(got)}`);
+          }
+        } finally {
+          fs.rmSync(settingsFile, { force: true });
+        }
+      }
+    }
+    // The sign-in stop (spec #281, ticket #294): the same Module, the step "sign-in". The readings of the packages before come first, then
+    // an AADSTS code, then nothing placed, which is today's sentence byte for byte. The several-accounts text never comes from `auth login`.
+    {
+      const SIGN_IN_FALLBACK = "Sign-in didn't finish.";
+      const SIGN_IN = {
+        aadsts:
+          "Sign-in didn't finish: Microsoft refused it. Check that you signed in with your Microsoft 365 work or school account. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
+        nothing: "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.",
+      };
+      const AADSTS_50020 = "AADSTS50020: User account from identity provider does not exist in tenant (fake, FAKE_MS_FAIL=login).";
+      const AADSTS_QUOTED = "AADSTS50020: User account 'ana@contoso.example' from identity provider 'https://sts.fake-ms.invalid/' does not exist in tenant 'Contoso Ltd'.";
+      const AADSTS_QUOTED_SAID = "AADSTS50020: User account '<name>' from identity provider '<name>' does not exist in tenant '<name>'.";
+      const PLAIN = "Sign-in failed (fake, FAKE_MS_FAIL=login-plain).";
+      const SIGN_IN_TESTS = [
+        ["an AADSTS code", red(AADSTS_50020) + SESSION, "aadsts", SIGN_IN.aadsts, AADSTS_50020],
+        ["an AADSTS code with quoted names", red(AADSTS_QUOTED) + SESSION, "aadsts", SIGN_IN.aadsts, AADSTS_QUOTED_SAID],
+        ["a plain failure", red(PLAIN) + SESSION, "nothing", SIGN_IN.nothing, PLAIN],
+        ["a plain failure in the tool's own words about the environment", red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION, "nothing", SIGN_IN.nothing, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+        ["an AADSTS code only in an earlier print", red("AADSTS50020: an earlier problem (fake).") + "Retrying\n" + red(PLAIN) + SESSION, "nothing", SIGN_IN.nothing, PLAIN],
+        ["an AADSTS code only in a yellow warning", yellow("AADSTS50076 asks for more (fake).") + red(PLAIN) + SESSION, "nothing", SIGN_IN.nothing, PLAIN],
+        ["an empty text", "", "nothing", SIGN_IN.nothing, ""],
+        ["only a session line", SESSION, "nothing", SIGN_IN.nothing, ""],
+        // the register-only rows never read a sign-in
+        ["several cached accounts text", ACCOUNTS, "nothing", SIGN_IN.nothing, ACCOUNTS_SAID],
+        ["no developer environment text", NO_ENVIRONMENT, "nothing", SIGN_IN.nothing, NO_ENVIRONMENT_SAID],
+      ];
+      // Each row ends with the sign-in account sentence (#359).
+      const SIGN_IN_ACCOUNT = "When you run setup again, the browser asks which account to use: choose your Microsoft 365 work or school account.";
+      for (const [what, text, cause, rowSentence, line] of SIGN_IN_TESTS) {
+        const sentence = `${rowSentence} ${SIGN_IN_ACCOUNT}`;
+        const got = msStop("sign-in", text, { platform: "windows", reading: NO_READING });
+        if (JSON.stringify(got) !== JSON.stringify({ cause, sentence, line })) failures.push(`self-test: msStop sign-in (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify({ cause, sentence, line })}`);
+        const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "sign-in", "windows", SIGN_IN_FALLBACK], { input: text, encoding: "utf8" });
+        if (run.status !== 0 || run.stdout !== `${stopWith(sentence, line)}\n`) failures.push(`self-test: setup-check.mjs ms-stop sign-in (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+      }
+      // the readings of packages 2, 3 and 4 stay ahead of the rows, with the sign-in clause in front
+      const certificate = red("TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again.") + SESSION;
+      const cert = msStop("sign-in", certificate, { platform: "windows", fallback: SIGN_IN_FALLBACK, reading: NO_READING });
+      if (cert.cause !== "tool" || cert.sentence !== `${SIGN_IN_FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push(`self-test: msStop sign-in (a certificate the network showed) gave ${JSON.stringify(cert)}`);
+      const offline = red("Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.") + SESSION;
+      const viaProxy = msStop("sign-in", offline, { platform: "windows", fallback: SIGN_IN_FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" }, reading: NO_READING });
+      if (viaProxy.cause !== "tool" || viaProxy.sentence !== `${SIGN_IN_FALLBACK} ${proxySentence("Microsoft's setup service", "the line below")}`) failures.push(`self-test: msStop sign-in (unreachable through a proxy) gave ${JSON.stringify(viaProxy)}`);
+      const viaScript = msStop("sign-in", offline, { platform: "windows", fallback: SIGN_IN_FALLBACK, env: {}, reading: SCRIPT_READING });
+      if (viaScript.cause !== "tool" || viaScript.sentence !== `${SIGN_IN_FALLBACK} ${scriptSentence("the line below")}`) failures.push(`self-test: msStop sign-in (unreachable through a proxy script) gave ${JSON.stringify(viaScript)}`);
+      // the fallback clause is the shell's: with none given, the Module's own clause is used
+      if (msStop("sign-in", certificate, { platform: "windows", reading: NO_READING }).sentence !== `${SIGN_IN_FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push("self-test: msStop sign-in with no fallback clause did not use \"Sign-in didn't finish.\"");
+      // the command: no path word, and a platform that is neither windows nor mac is usage
+      for (const args of [["sign-in", "no-id", "windows"], ["sign-in", "linux"]]) {
+        const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", ...args], { input: "", encoding: "utf8" });
+        if (run.status !== 2) failures.push(`self-test: setup-check.mjs ms-stop ${args.join(" ")} gave exit ${run.status}, expected 2 (usage)`);
+      }
+      const bare = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "sign-in"], { input: "", encoding: "utf8" });
+      if (bare.status !== 0 || bare.stdout !== `${SIGN_IN.nothing} ${SIGN_IN_ACCOUNT}\n`) failures.push(`self-test: setup-check.mjs ms-stop sign-in gave exit ${bare.status} and ${JSON.stringify(bare.stdout)}`);
+    }
+    // an unknown step, or a path that is neither with-id nor no-id: null, and exit 2 from the command
+    if (msStop("frobnicate", "", { withId: false }) !== null) failures.push("self-test: msStop for an unknown step gave something");
+    for (const args of [["frobnicate", "no-id", "windows"], ["register", "maybe-id", "windows"], ["register"]]) {
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", ...args], { input: "", encoding: "utf8" });
+      if (run.status !== 2) failures.push(`self-test: setup-check.mjs ms-stop ${args.join(" ")} gave exit ${run.status}, expected 2 (usage)`);
+    }
+    // The registration words rule: red on a fixture that puts a no-ID stop sentence back in a shell, then the installers on the repository.
+    const registerLiteral = (what, rel, text, count) => {
+      const got = msStopLiteralProblems(rel, text);
+      if (got.length !== count) failures.push(`self-test: registration words rule, ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+    };
+    registerLiteral("a PowerShell stop that holds the no-ID sentence", "scripts/install/install-windows.ps1", `Stop-Setup "${SENTENCE.nothingNoId}"\n`, 1);
+    registerLiteral("a Mac stop that holds the no-ID advice", "scripts/install/install-mac.sh", `register_stop "Microsoft didn't register the app." "Ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 1);
+    registerLiteral("a Node.js stop that holds the no-developer-environment words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft couldn\'t give you a developer environment.");\n', 1);
+    registerLiteral("a Node.js stop that holds the too-slow words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft didn\'t register the app: it took too long to set up your developer environment.");\n', 1);
+    registerLiteral("a stop that is the fallback clause alone", "scripts/install/install-windows.ps1", `Stop-Setup "${FALLBACK}" -Said $MsSaid\n`, 0);
+    registerLiteral("the ID path's old advice (#293)", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 1);
+    registerLiteral("the ID path's old advice, as a Node.js stop's words", "scripts/install/install-windows.mjs", `stopSetup("Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.");\n`, 1);
+    registerLiteral("the old ID advice inside the Module itself is exempt", "scripts/install/setup-check.mjs", `const S = "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.";\n`, 0);
+    // The sign-in stop (ticket #294): its sentences are the Module's too; a shell holds only "Sign-in didn't finish."
+    registerLiteral("a Mac sign-in stop that holds today's sentence", "scripts/install/install-mac.sh", `ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 1);
+    registerLiteral("a PowerShell sign-in stop that holds today's sentence", "scripts/install/install-windows.ps1", `Stop-Setup (Get-MsStop "Sign-in didn't finish." 'If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid\n`, 1);
+    registerLiteral("a Node.js sign-in stop that holds the AADSTS sentence", "scripts/install/install-windows.mjs", 'stopSetup("Sign-in didn\'t finish: Microsoft refused it.");\n', 1);
+    registerLiteral("a sign-in stop that holds the account advice", "scripts/install/install-mac.sh", 'stop "Check that you signed in with your Microsoft 365 work or school account."\n', 1);
+    registerLiteral("a sign-in stop that is the fallback clause alone", "scripts/install/install-windows.mjs", 'stopSetup("Sign-in didn\'t finish.", { said: login.said });\n', 0);
+    registerLiteral("a Mac stop that holds the ID path's nothing-placed key", "scripts/install/install-mac.sh", 'stop "Microsoft didn\'t register the app. Check the environment ID first."\n', 1);
+    registerLiteral("a Node.js stop that holds the creation-refused sentence", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft didn\'t register the app: that environment doesn\'t let people create apps with the setup tool.");\n', 1);
+    registerLiteral("a PowerShell stop that holds the creation-refused setting", "scripts/install/install-windows.ps1", `Stop-Setup 'Turn on "Allow app creation with the Copilot Managed Runtime command line interface (CLI)"'\n`, 1);
+    registerLiteral("a comment that names the sentence", "scripts/install/install-windows.ps1", `# the stop says "${SENTENCE.accounts}"\n`, 0);
+    registerLiteral("the Module itself", "scripts/install/setup-check.mjs", `const S = "${SENTENCE.accounts}";\n`, 0);
+    for (const rel of files) failures.push(...msStopLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
   }
   // The stop for a blocked setup tool (setup-check.mjs blockedToolStop, setupFolderShown, the command blocked-tool; spec #275, ticket #278):
   // Windows' refusal "This program is blocked by group policy" on the tool's error stream gives the stop that says Windows blocked it and
@@ -3947,15 +4726,38 @@ function lint() {
     const read = readToolLock(path.join(APP, rel), wantedTool(pin));
     if (read.problem) failures.push(`${rel}: ${read.problem} The installers install the tool from this lock (${pin}): regenerate it, as its package.json says.`);
     else failures.push(...lockAddressProblems(`${rel}/package-lock.json`, read.lock));
+    // The Windows installers run it through their npm helper (Invoke-Npm, npmCall: the twenty-fifth rule), the Mac's through npm_call.
+    const psHands = /Join-Path \$PSScriptRoot 'cli'/;
+    const psCi = /Invoke-Npm tool ci --prefix \$Tools\b[^\n]*--ignore-scripts/;
+    const nodeHands = /path\.join\(here, "cli"\)/;
+    const nodeCi = /npmCall\("tool", \["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/;
+    const macHands = /"\$APP_DIR\/scripts\/install\/cli"/;
+    const macCi = /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/;
     for (const [file, lockDir, ci] of [
-      // The Windows installers run it through their npm helper (Invoke-Npm, npmCall: the twenty-fifth rule).
-      ["scripts/install/install-windows.ps1", /Join-Path \$PSScriptRoot 'cli'/, /Invoke-Npm tool ci --prefix \$Tools\b[^\n]*--ignore-scripts/],
-      ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npmCall\("tool", \["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/],
-      ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
+      ["scripts/install/install-windows.ps1", psHands, psCi],
+      ["scripts/install/install-windows.mjs", nodeHands, nodeCi],
+      ["scripts/install/install-mac.sh", macHands, macCi],
     ]) {
-      const text = fs.readFileSync(path.join(APP, file), "utf8");
-      if (!lockDir.test(text) || !ci.test(text)) failures.push(`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`);
+      failures.push(...toolInstallProblems(file, fs.readFileSync(path.join(APP, file), "utf8"), lockDir, ci, rel));
     }
+    // The rule shown red on made-up installer text (#331, #333): each route's relay form holds --ignore-scripts, and none without it passes.
+    const eighth = (what, got, want) => {
+      if (got.length !== want) failures.push(`self-test: ${what}: expected ${want} problem(s), got ${got.length}`);
+    };
+    const handsOver = macHands;
+    const macText = '  SETUP_LOCK="$APP_DIR/scripts/install/cli"\n  3) npm_call tool ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$NPM_STOP" ;;\n';
+    eighth("the eighth rule: the Mac's relay form with --ignore-scripts", toolInstallProblems("x.sh", macText, handsOver, macCi, rel), 0);
+    eighth("the eighth rule: the Mac's relay form without --ignore-scripts", toolInstallProblems("x.sh", macText.replace(" --ignore-scripts", ""), handsOver, macCi, rel), 1);
+    eighth("the eighth rule: a bare npm ci on the Mac is not the relay form", toolInstallProblems("x.sh", macText.replace("npm_call tool ci", "npm ci"), handsOver, macCi, rel), 1);
+    const psText = "$SetupLock = Join-Path $PSScriptRoot 'cli'\nInvoke-Npm tool ci --prefix $Tools --no-fund --no-audit --ignore-scripts\n";
+    eighth("the eighth rule: the PowerShell route's relay form with --ignore-scripts", toolInstallProblems("x.ps1", psText, psHands, psCi, rel), 0);
+    eighth("the eighth rule: the PowerShell route's relay form without --ignore-scripts", toolInstallProblems("x.ps1", psText.replace(" --ignore-scripts", ""), psHands, psCi, rel), 1);
+    eighth("the eighth rule: a bare npm ci on the PowerShell route is not the relay form", toolInstallProblems("x.ps1", psText.replace("Invoke-Npm tool ci", "npm ci"), psHands, psCi, rel), 1);
+    const nodeText = 'const lock = path.join(here, "cli");\n  npmCall("tool", ["ci", "--prefix", tools, "--no-fund", "--no-audit", "--ignore-scripts"]);\n';
+    eighth("the eighth rule: the Node.js route's relay form with --ignore-scripts", toolInstallProblems("x.mjs", nodeText, nodeHands, nodeCi, rel), 0);
+    eighth("the eighth rule: the Node.js route's relay form without --ignore-scripts", toolInstallProblems("x.mjs", nodeText.replace(', "--ignore-scripts"', ""), nodeHands, nodeCi, rel), 1);
+    eighth("the eighth rule: a bare npm ci on the Node.js route is not the relay form", toolInstallProblems("x.mjs", nodeText.replace('npmCall("tool", ["ci"', 'spawnSync("npm", ["ci"'), nodeHands, nodeCi, rel), 1);
+    eighth("the eighth rule: the lock not handed over", toolInstallProblems("x.sh", macText.replace("$APP_DIR/scripts/install/cli", "$APP_DIR"), handsOver, macCi, rel), 1);
   }
 
   // ---- Ninth rule: every call to Microsoft's setup tool goes through its helper, written out, and fits the contract ----
@@ -3968,17 +4770,20 @@ function lint() {
   const EXTRACT_TESTS = [
     [PS, `${PS_HELPER}Invoke-Ms --version\n$a = Invoke-Ms -Read auth status --json\nInvoke-Ms app init --display-name "$name" --repo native\n# Invoke-Ms app deploy (a comment)\nif ($u) { Start-Process $u } else { Invoke-Ms app add data-source --connector "shared_$c" --as action }\nShow-Info "later: ms app share their@email"`, ["", "app add data-source", "app init", "auth status"], 0],
     [PS, `${PS_HELPER}Invoke-Ms --version\n& $Ms app deploy`, [""], 1], // the tool run without the helper
+    [PS, `${PS_HELPER}Invoke-Ms auth logout\nif ($LASTEXITCODE -ne 0) { Write-Host 'x' }\nInvoke-Ms auth login`, ["auth login", "auth logout"], 0], // the sign-out before a new sign-in (#356)
     [PS, `${PS_HELPER}Invoke-Ms --version\n& ms.cmd app deploy`, [""], 1],
     [PS, `${PS_HELPER}Invoke-Ms app share @people`, [], 2], // a splat (and so no call found)
     [PS, `${PS_HELPER}Invoke-Ms app share $emails`, [], 2], // an unquoted variable, which may hold an array
     [JS, `${JS_HELPER}ms("--version");\nconst a = ms.read("auth", "status", "--json");\nms("app", "init", "--display-name", name, "--repo", "native");\n// ms("app", "deploy") in a comment\nms("app", "add", "data-source", "--connector", \`shared_\${c}\`, "--as", "action");`, ["", "app add data-source", "app init", "auth status"], 0],
     [JS, `${JS_HELPER}ms("--version");\nms("app", ...rest);`, [""], 1], // a spread
+    [JS, `${JS_HELPER}if (!ms("auth", "logout").ok) console.log("x");\nms("auth", "login");`, ["auth login", "auth logout"], 0], // the sign-out before a new sign-in (#356)
     [JS, `${JS_HELPER}ms("--version");\nconst people = ["a@example.com", "b@example.com"];\nms("app", "share", people);`, [""], 1], // an array variable
     [JS, `${JS_HELPER}ms("--version");\nms("app", "share", who);`, [""], 1], // a variable not declared here: it may be a list
     [JS, `${JS_HELPER}ms("--version");\nms("app", "share", list.join(","));`, [""], 1], // an expression
     [JS, `${JS_HELPER}ms("--version");\nmsCall(false, ["app", "deploy"]);`, [""], 1], // the helper's inside, with a list
     [JS, `${JS_HELPER}ms("--version");\nspawnSync("ms", ["app", "deploy"]);`, [""], 1],
     [SH, `${SH_HELPER}ms_with_retry --version || stop "x"\nA="$(ms_read auth status --json)" || B=yes\nms_with_retry app init --display-name "$NAME" --repo native || stop "y"\nif ! ms_with_retry app add data-source --connector "shared_$c" --as action; then\n  info "later: ms app share their@email"\nfi`, ["", "app add data-source", "app init", "auth status"], 0],
+    [SH, `${SH_HELPER}if ! ms_with_retry auth logout; then\n  printf 'x\\n'\nfi\nms_with_retry auth login || stop "y"`, ["auth login", "auth logout"], 0], // the sign-out before a new sign-in (#358)
     [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry "$@"`, [""], 1], // every argument of the caller, unseen
     [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry app share $EMAILS`, [""], 1], // unquoted
     [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry app share "\${PEOPLE[@]}"`, [""], 1], // an array
@@ -4359,8 +5164,8 @@ function lint() {
       return realMac.mac.replace(from, to);
     };
     macCase("the real files, every Mac Node.js sentence the Windows twin's after the substitution table", realMac.mac, 0);
-    const unpackStop = "Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer";
-    const downloadStop = "Check your internet connection and double-click Install-Mordecai again.";
+    const unpackStop = "Mordecai setup, then $(rerun_copy). If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer";
+    const downloadStop = "Check your internet connection and $(rerun_copy).";
     const inFolder = ', or Install-Mordecai in your Mordecai folder (\\"/Users/example/Mordecai\\")';
     macCase("a Mac sentence one word different from its twin", macEdit("Setup uses it for Mordecai only.", "Setup runs it for Mordecai only."), 1);
     macCase("a Mac sentence with Windows left in it", macEdit("but this Mac wouldn't run it from your home folder", "but Windows wouldn't run it from your home folder"), 1);
@@ -4756,6 +5561,43 @@ function lint() {
     failures.push(...guideSmartAppControlProblems(readGuide()));
   }
 
+  // ---- The registration and sign-in stops' guide rows, and items 1 and 3 (#296) ----
+  {
+    const real = readGuide().text;
+    const keys = MS_STOP_KEYS();
+    const [firstKey] = keys[0];
+    const [secondKey] = keys[1];
+    expectProblems("the guide's registration and sign-in rows as they are", msStopGuideProblems(readGuide(real)), 0);
+    expectProblems("there is a key for each of the ten stops (the time limit's, #355, among them) and the two account sentences (#359)", keys.length === 12 ? [] : ["not twelve"], 0);
+    for (const [key, name] of keys) expectProblems(`a guide that drops ${name}'s row while the other rows stay`, msStopGuideProblems(readGuide(real.replace(key, "something else"))), 1);
+    expectProblems("two stops' keys in one row", msStopGuideProblems(readGuide(real.replace(firstKey, "unrelated").replace(`"... ${secondKey}`, `"... ${firstKey}" or "... ${secondKey}`))), 2);
+    expectProblems("a row that says no one's move", msStopGuideProblems(readGuide(real.replace(/\| ("\.\.\. )?(Yours|Your IT admin's)/, "| Ask someone"))), 1);
+    expectProblems("a row that says team", msStopGuideProblems(readGuide(real.replace("Your IT admin's. Microsoft refused the registration and gave", "Your IT admin's. The team's Microsoft refused the registration and gave"))), 1);
+    failures.push(...msStopGuideProblems(readGuide()));
+    expectProblems("the guide's items 1 and 3 as they are", msGuideItemProblems(readGuide(real)), 0);
+    expectProblems("item 1 that leads with turning it on", msGuideItemProblems(readGuide(real.replace("1. **Copilot Managed Runtime is available to your organization", "1. **Copilot Managed Runtime is turned on for your organization"))), 2);
+    expectProblems("item 1 without the setting's name", msGuideItemProblems(readGuide(real.replace(/Allow app creation\s+with the Copilot Managed Runtime command line interface \(CLI\)/, "the creation setting"))), 1);
+    expectProblems("item 3 without routing", msGuideItemProblems(readGuide(real.replace("environment routing to match you", "something to match you"))), 1);
+    expectProblems("a sentence that tells IT to turn it on", msGuideItemProblems(readGuide(real.replace("Mordecai runs on Microsoft's", "Ask IT to turn on Copilot Managed Runtime. Mordecai runs on Microsoft's"))), 1);
+    failures.push(...msGuideItemProblems(readGuide()));
+  }
+
+  // ---- The npm stops' guide rows (#331) ----
+  {
+    const real = readGuide().text;
+    expectProblems("the guide's npm rows as they are", npmGuideProblems(readGuide(real)), 0);
+    expectProblems("no row for the sign-in stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES["sign-in"], "refused the login"))), 1);
+    expectProblems("no row for the files stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES.files, "holding a thing"))), 1);
+    expectProblems("no row for the Mac's files stop", npmGuideProblems(readGuide(real.replace(NPM_MAC_PHRASES.files, "wouldn't let a thing change"))), 1);
+    expectProblems("no row for the Mac's root-owned cache stop", npmGuideProblems(readGuide(real.replace(NPM_MAC_PHRASES["cache-owner"], "belongs to someone"))), 1);
+    expectProblems("the cache row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. An earlier `sudo npm`", "An earlier `sudo npm`"))), 1);
+    expectProblems("the Windows files row, which no longer holds the Mac's phrase, is not the Mac's row", npmGuideProblems(readGuide(real.replace(`"... ${NPM_MAC_PHRASES.files}" (on a Mac)`, `"... a program on this computer is ${NPM_PHRASES.files}"`))), 2);
+    expectProblems("no row for the public package source's refusal", npmGuideProblems(readGuide(real.replace(NPM_PHRASES["public-refused"], "turned this computer away"))), 1);
+    expectProblems("a sign-in row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. The package source wants a sign-in", "The package source wants a sign-in"))), 1);
+    expectProblems("two rows for the disk stop", npmGuideProblems(readGuide(real.replace(`| "... this computer's ${NPM_PHRASES.disk}"`, `| "... this computer's ${NPM_PHRASES.disk}" | x |\n| "... this computer's ${NPM_PHRASES.disk}"`))), 1);
+    failures.push(...npmGuideProblems(readGuide()));
+  }
+
   // ---- The proxy guide check (#377, #378) ----
   {
     const real = readGuide().text;
@@ -4769,6 +5611,8 @@ function lint() {
     expectProblems("no row for the getter's connection stop", proxyGuideProblems(readGuide(real.replace(GETTER_GUIDE_ROWS[2], `${GETTER_GUIDE_STOP}Check your network"`))), 1);
     expectProblems("two rows for the getter's proxy stop", proxyGuideProblems(readGuide(real.replace(`| ${GETTER_GUIDE_ROWS[0]}`, `| ${GETTER_GUIDE_ROWS[0]} | Your IT admin's. |\n| ${GETTER_GUIDE_ROWS[0]}`))), 1);
     expectProblems("a getter row that says no one's move", proxyGuideProblems(readGuide(real.replace("Your IT admin's. Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and", "Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and"))), 1);
+    expectProblems("no row for the Mac Update icon's script stop", proxyGuideProblems(readGuide(real.replace(MAC_ICON_GUIDE_ROWS[1], `${MAC_ICON_GUIDE_STOP}A proxy script"`))), 1);
+    expectProblems("a Mac Update icon row that says no one's move", proxyGuideProblems(readGuide(real.replace(`${MAC_ICON_GUIDE_ROWS[0]} | Your IT admin's.`, `${MAC_ICON_GUIDE_ROWS[0]} | Ask someone.`))), 1);
     failures.push(...proxyGuideProblems(readGuide()));
     // The Mac's Terminal-line row (#379).
     const row = real.split("\n").find((line) => line.includes(TERMINAL_LINE_ROW)) ?? "";
@@ -4777,8 +5621,112 @@ function lint() {
     expectProblems("two Terminal line rows", terminalLineGuideProblems(readGuide(real.replace(row, `${row}\n${row}`))), 1);
     expectProblems("an update half that copies the steps", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(TERMINAL_LINE_HALVES[2], "download the newest Mordecai.zip, unzip it, copy everything into your app folder except ms.config.json")))), 2);
     expectProblems("a row without Install-Mordecai.command", terminalLineGuideProblems(readGuide(real.replace(row, row.replaceAll(TERMINAL_LINE_HALVES[1], "the installer")))), 1);
+    expectProblems("a row without the proxy clause", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_STOP_CLAUSES[1], "may need something")))), 1);
+    expectProblems("a row without the stop's blocking clause", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_STOP_CLAUSES[0], "may be in the way")))), 1);
+    expectProblems("a row that doesn't say whose move it is", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("Yours first", "Check")))), 1);
+    expectProblems("a row that opens with today's words only (a curl: line)", terminalLineGuideProblems(readGuide(real.replace(TERMINAL_LINE_ROW, "On a Mac: the Terminal line stops with a `curl:` line"))), 1);
+    expectProblems("the row's words are the generator's stop", [TERMINAL_LINE_ROW].filter((w) => !w.includes(MAC_STOP_LEADS.install)), 0);
+    expectProblems("a row without the hosts sentence", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_HOSTS_SENTENCE, "")))), 1);
+    expectProblems("a row without the second-address update sentence", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_SECOND_UPDATE_SENTENCE, "")))), 1);
+    expectProblems("a row that says the host count went down", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_HOSTS_SENTENCE, `${MAC_HOSTS_SENTENCE} That is one fewer host.`)))), 1);
     expectProblems("a row that says team", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("|", "| team")))), 1);
     failures.push(...terminalLineGuideProblems(readGuide()));
+    // The Mac's pasted lines (#315): each published copy equals the generator, and each rule is red on a fixture of today's text.
+    {
+      const guideReal = readGuide().text;
+      const install = macLine({ repo: MAC_LINE_REPO, kind: "install" });
+      const gestalt = macLine({ repo: MAC_LINE_REPO, kind: "gestalt" });
+      const uninstall = macLine({ repo: MAC_LINE_REPO, kind: "uninstall" });
+      const addr = (file) => `https://raw.githubusercontent.com/${MAC_LINE_REPO}/main/scripts/install/${file}`;
+      const todays = (file, gest = "") => `${gest}/bin/bash -c "$(curl -fsSL ${addr(file)})"`;
+      const sameLine = (rel) => fs.readFileSync(path.join(APP, rel), "utf8");
+      // The line the ticket quotes as the product's published text, exactly.
+      expectProblems("the generator's install line is the line the ticket quotes", [install].filter((l) => l !== `for u in ${addr("get-mordecai.sh")} https://github.com/${MAC_LINE_REPO}/releases/download/installer/get-mordecai.sh; do s="$(curl -fsSL "$u")" || s=""; case "$s" in '#!'*) break;; esac; done; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Setup stopped: couldn't download Mordecai's setup program. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address). Or download Mordecai.zip in your browser from https://github.com/${MAC_LINE_REPO}/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong)."; (exit 1);; esac`), 0);
+      expectProblems("the generator's Gestalt line writes MORDECAI_GESTALT=1 before bash", [gestalt].filter((l) => l !== install.replace('/bin/bash -c "$s";;', 'MORDECAI_GESTALT=1 /bin/bash -c "$s";;')), 0);
+      expectProblems("the generator's uninstall line has its own stop", [uninstall].filter((l) => !l.includes("Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address).\"; (exit 1);;")), 0);
+      expectProblems("the generator's lines pass their own shape rules", macLineShapeProblems(), 0);
+      expectProblems("the generator refuses a repository or a kind it doesn't know", [["x", "install"], ["a/b", "sideways"]].filter(([repo, kind]) => { try { macLine({ repo, kind }); return true; } catch { return false; } }), 0);
+      // The "!" rule.
+      expectProblems("a ! inside single quotes ('#!')", ["echo '#!'"].filter((l) => bangOutsideSingleQuotes(l) >= 0), 0);
+      expectProblems("a ! in double quotes", ['echo "Setup stopped!"'].filter((l) => bangOutsideSingleQuotes(l) < 0), 0);
+      expectProblems("a ! bare", ["echo hi!"].filter((l) => bangOutsideSingleQuotes(l) < 0), 0);
+      expectProblems("a ' inside double quotes doesn't start a quote", ['echo "couldn\'t" !'].filter((l) => bangOutsideSingleQuotes(l) < 0), 0);
+      // Each place, as it is, and then today's form in each.
+      expectProblems("the guide's three lines, as they are", macLineGuideProblems(readGuide()), 0);
+      expectProblems("the README's line, as it is", macLinePlaceProblems({ rel: "README.md", text: sameLine("README.md"), kinds: ["install"] }), 0);
+      expectProblems("the getter's header, as it is", macLinePlaceProblems({ rel: "get-mordecai.sh", text: sameLine("scripts/install/get-mordecai.sh"), kinds: ["install"] }), 0);
+      expectProblems("the uninstaller's header, as it is", macLinePlaceProblems({ rel: "uninstall-mac.sh", text: sameLine("scripts/install/uninstall-mac.sh"), kinds: ["uninstall"] }), 0);
+      expectProblems("the workflow, as it is", macLineWorkflowProblems(sameLine(MAC_LINE_WORKFLOW)), 0);
+      expectProblems("the guide's install line in today's form", macLineGuideProblems(readGuide(guideReal.replace(install, todays("get-mordecai.sh")))), 3);
+      expectProblems("the guide's Gestalt line in today's form", macLineGuideProblems(readGuide(guideReal.replace(gestalt, todays("get-mordecai.sh", "MORDECAI_GESTALT=1 ")))), 2);
+      expectProblems("the guide's uninstall line in today's form", macLineGuideProblems(readGuide(guideReal.replace(uninstall, todays("uninstall-mac.sh")))), 2);
+      expectProblems("the guide's install line changed by one word", macLineGuideProblems(readGuide(guideReal.replace("Check that this Mac is online", "Check that this computer is online"))), 3);
+      expectProblems("the README's line in today's form", macLinePlaceProblems({ rel: "README.md", text: sameLine("README.md").replace(install, todays("get-mordecai.sh")), kinds: ["install"] }), 2);
+      expectProblems("the README with no line", macLinePlaceProblems({ rel: "README.md", text: "Nothing.", kinds: ["install"] }), 1);
+      expectProblems("the getter's header in today's form", macLinePlaceProblems({ rel: "get-mordecai.sh", text: sameLine("scripts/install/get-mordecai.sh").replace(install, todays("get-mordecai.sh")), kinds: ["install"] }), 2);
+      expectProblems("the uninstaller's header in today's form", macLinePlaceProblems({ rel: "uninstall-mac.sh", text: sameLine("scripts/install/uninstall-mac.sh").replace(uninstall, todays("uninstall-mac.sh")), kinds: ["uninstall"] }), 2);
+      expectProblems("the guide's install line twice", macLineGuideProblems(readGuide(guideReal.replace(install, `${install}\n${install}`))), 1);
+      expectProblems("the guide's install line without words before it that name its stop", macLineGuideProblems(readGuide(guideReal.replace(/it stops with "Setup stopped: couldn't download\s+Mordecai's setup program" and/, "it stops and"))), 1);
+      expectProblems("the guide's uninstall line without words before it that name its stop", macLineGuideProblems(readGuide(guideReal.replace(/it stops with "Uninstall\s+stopped: couldn't download Mordecai's uninstaller" and/, "it stops and"))), 1);
+      expectProblems("the guide's Gestalt line without words before it that name its stop", macLineGuideProblems(readGuide(guideReal.replace(/it stops with the same "Setup stopped: couldn't\s+download Mordecai's setup program" words/, "it stops"))), 1);
+      // The release workflow.
+      const workflow = sameLine(MAC_LINE_WORKFLOW);
+      const oldNotes = `printf -- '- **Mac:** paste this into Terminal and press Return:\\n  \`/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install/get-mordecai.sh)"\`\\n' \\\n              "$GITHUB_REPOSITORY"`;
+      const callPrinted = /MAC_LINE="\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)" \|\| \{[^}\n]*\}\n\s*printf -- '- \*\*Mac:\*\*[^\n]*"\$MAC_LINE"/.exec(workflow)?.[0];
+      expectProblems("the workflow's notes line in today's form (a curl copy and no call)", macLineWorkflowProblems(callPrinted ? workflow.replace(callPrinted, oldNotes) : workflow), 2);
+      expectProblems("the workflow's line printed inside the printf format", macLineWorkflowProblems(callPrinted ? workflow.replace(callPrinted, "printf \"- **Mac:** paste this into Terminal and press Return:\\n  `$(node scripts/install/setup-check.mjs mac-line \"$GITHUB_REPOSITORY\" install)`\\n\"") : workflow), 1);
+      expectProblems("the workflow's line made with no stop on failure", macLineWorkflowProblems(workflow.replace(/ \|\| \{ echo "::error::mac-line failed"; exit 1; \}/, "")), 1);
+      expectProblems("the workflow's call for another kind", macLineWorkflowProblems(workflow.replace('mac-line "$GITHUB_REPOSITORY" install', 'mac-line "$GITHUB_REPOSITORY" gestalt')), 1);
+      expectProblems("the workflow's notes with another repository than the one the line is made for", macLineWorkflowProblems(workflow, () => `- **Mac:** paste this into Terminal and press Return:\n  \`${macLine({ repo: "other/repo", kind: "install" })}\`\n`), 1);
+      expectProblems("the workflow's notes that print no Mac line", macLineWorkflowProblems(workflow, () => "- **Windows:** nothing\n"), 1);
+      expectProblems("the workflow's notes line rendered (bash) for a made-up repository", macLineWorkflowProblems(workflow, renderReleaseNotes), 0);
+      // The second address (#316): the shape, the guide, and the installer release's workflow, each red on #315's one-address text.
+      const oneAddressOf = ({ repo, kind }) => {
+        return macLine({ repo, kind }).replace(/^for u in (\S+) \S+; do s="\$\(curl -fsSL "\$u"\)" \|\| s=""; case "\$s" in '#!'\*\) break;; esac; done; /, `s="$(curl -fsSL $1)" || s=""; `);
+      };
+      expectProblems("the one-address line fixture is #315's text (the fixture holds)", [oneAddressOf({ repo: MAC_LINE_REPO, kind: "install" })].filter((l) => !l.startsWith(`s="$(curl -fsSL ${addr("get-mordecai.sh")})" || s=""; case "$s" in`)), 0);
+      expectProblems("the one-address form of each line against the shape rules", macLineShapeProblems(MAC_LINE_REPO, oneAddressOf), 6);
+      expectProblems("the guide's install line with one address only", macLineGuideProblems(readGuide(guideReal.replace(install, oneAddressOf({ repo: MAC_LINE_REPO, kind: "install" })))), 3);
+      expectProblems("the README's line with one address only", macLinePlaceProblems({ rel: "README.md", text: sameLine("README.md").replace(install, oneAddressOf({ repo: MAC_LINE_REPO, kind: "install" })), kinds: ["install"] }), 2);
+      expectProblems("the second address is the release download of the same file", [install, uninstall].filter((l, n) => !l.includes(` https://github.com/${MAC_LINE_REPO}/releases/download/installer/${["get-mordecai.sh", "uninstall-mac.sh"][n]}; do `)), 0);
+      const installerYml = sameLine(INSTALLER_WORKFLOW);
+      const notesOf = /NOTES="[^"]*"/.exec(installerYml)?.[0] ?? "";
+      expectProblems("the installer workflow, as it is", installerWorkflowProblems(installerYml), 0);
+      expectProblems("the installer workflow in today's form (Windows files only)", installerWorkflowProblems(installerYml
+        .replace(/paths: \[[^\]]*\]/, "paths: [Get-Mordecai.cmd, Uninstall-Mordecai.cmd, .github/workflows/installer.yml]")
+        .replace(/gh release upload installer [^\n]*/, "gh release upload installer Get-Mordecai.cmd Uninstall-Mordecai.cmd --clobber")
+        .replace(notesOf, 'NOTES="Windows: download Get-Mordecai.cmd and double-click it to install or update Mordecai. Mac and the full guide: see INSTALL.md."')), 6);
+      expectProblems("the path filter without the getter", installerWorkflowProblems(installerYml.replace(/(paths: \[[^\]]*?)scripts\/install\/get-mordecai\.sh,?\s*/, "$1")), 1);
+      expectProblems("the path filter without the uninstaller", installerWorkflowProblems(installerYml.replace(/(paths: \[[^\]]*?),?\s*scripts\/install\/uninstall-mac\.sh/, "$1")), 1);
+      expectProblems("the upload line without the uninstaller", installerWorkflowProblems(installerYml.replace(/(gh release upload installer [^\n]*?)\s*scripts\/install\/uninstall-mac\.sh/, "$1")), 1);
+      expectProblems("the upload line without the getter", installerWorkflowProblems(installerYml.replace(/(gh release upload installer [^\n]*?) scripts\/install\/get-mordecai\.sh/, "$1")), 1);
+      expectProblems("the release notes without the getter's name", installerWorkflowProblems(installerYml.replace(notesOf, notesOf.replaceAll("get-mordecai.sh", "the getter"))), 1);
+      expectProblems("a workflow with no path filter or upload line", installerWorkflowProblems("name: x\n"), 6);
+      failures.push(...macLineProblems());
+    }
+  }
+
+  // ---- The sign-in's other guide words (#360): the routes' shared words, Step 2's tab clause, the IT note, what stays ----
+  {
+    const real = readGuide().text;
+    const routes = readSignInRoutes();
+    const step2 = real.slice(real.indexOf("## Step 2: Sign in"), real.indexOf("## Step 3"));
+    const stays = real.slice(real.indexOf("What stays:"), real.indexOf(`## ${GUIDE_TROUBLE}`));
+    // A clause as the guide may wrap it: any run of spaces, line breaks and indentation between its words.
+    const loose = (clause) => new RegExp(clause.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"), "g");
+    expectProblems("the guide and the three routes as they are", signInGuideProblems(readGuide(real), routes), 0);
+    expectProblems("Step 2 without the tab clause", signInGuideProblems(readGuide(real.replace(step2, step2.replace(loose(SIGN_IN_TAB_CLAUSE), "come back here"))), routes), 1);
+    expectProblems("the tab clause wrapped over two lines in Step 2 still counts", signInGuideProblems(readGuide(real.replace(step2, step2.replace(loose(SIGN_IN_TAB_CLAUSE), SIGN_IN_TAB_CLAUSE.replace("browser tab", "browser\n  tab")))), routes), 0);
+    expectProblems("the tab clause only outside Step 2", signInGuideProblems(readGuide(real.replace(step2, step2.replace(loose(SIGN_IN_TAB_CLAUSE), "come back here")).replace("## Step 2: Sign in", `Also ${SIGN_IN_TAB_CLAUSE}.\n\n## Step 2: Sign in`)), routes), 1);
+    expectProblems("an IT paragraph that names another limit", signInGuideProblems(readGuide(real.replace(/after\s+10\s+minutes/, "after 5 minutes")), routes), 1);
+    expectProblems("a time-limit row that names another limit", signInGuideProblems(readGuide(real.replace("waited 10 minutes", "waited 5 minutes")), routes), 1);
+    expectProblems("a time-limit row that names no limit", signInGuideProblems(readGuide(real.replace("waited 10 minutes", "waited")), routes), 1);
+    expectProblems("an IT paragraph without the Edge clause", signInGuideProblems(readGuide(real.replace(loose(SIGN_IN_GUIDE_CLAUSES[3]), "a browser")), routes), 1);
+    expectProblems("no IT sign-in paragraph", signInGuideProblems(readGuide(real.replace(`**${SIGN_IN_GUIDE_HEAD}**`, "**For IT.**")), routes), 1);
+    expectProblems("What stays without the sign-in item", signInGuideProblems(readGuide(real.replace(stays, stays.replace(loose('"Use a different account"'), "another way"))), routes), 1);
+    expectProblems("a route whose words before the browser lose the tab clause", signInGuideProblems(readGuide(real), { ...routes, "scripts/install/install-windows.mjs": routes["scripts/install/install-windows.mjs"].replace(SIGN_IN_TAB_CLAUSE, "wait") }), 1);
+    expectProblems("the Mac's words, quotes written \\\", match", signInGuideProblems(readGuide(real), { "scripts/install/install-mac.sh": `info "${SIGN_IN_NEXT_WORDS.replaceAll('"', '\\"')}"` }), 0);
+    failures.push(...signInGuideProblems(readGuide()));
   }
 
   // ---- The AppLocker start-places rule: the guide's IT paragraph names every place the installers start something from ----
@@ -5206,7 +6154,19 @@ function lint() {
   }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
   // The sharing words and the link test (spec #295): the Module's fixtures, in tests/lint/installer-sharing.mjs.
-  failures.push(...sharingFailures());
+  failures.push(...sharingFailures({ codeLines, readGuide, files, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
+  // What npm reported and what each stop says about it (spec #329, ticket #331): the Module's fixtures, in tests/lint/installer-npm.mjs.
+  failures.push(...npmFailures());
+  // The re-run words and the Module half of the re-run rule (spec #305, ticket #311): the table's fixtures, in tests/lint/installer-rerun.mjs.
+  failures.push(...rerunFailures());
+  // The Mac shells' half of the rule (ticket #314): the installer's copy of the phrases, its stops, the getter's entry and the ban.
+  failures.push(...rerunMacFailures());
+  // The sign-in's time limit (spec #354, ticket #355): the Module's runner, its words and the full-path rule, in tests/lint/installer-signin.mjs.
+  failures.push(...signInFailures());
+  // The account sentences of the register, sign-in and connector stops (spec #354, ticket #359): in tests/lint/installer-signin.mjs too.
+  failures.push(...accountTailFailures());
+  // The shells' half of the re-run rule on the black-window route (spec #305, ticket #312): Get-Mordecai's marker, the batch file's copy of the phrases, the Node.js script's reading.
+  failures.push(...rerunShellFailures({ codeLines, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
@@ -5364,7 +6324,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures + rerunMacFailures.fixtures + rerunShellFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route

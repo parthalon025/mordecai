@@ -113,8 +113,12 @@ jobs:
             printf '\n## Install or update\n\n'
             printf -- '- **Windows:** download [Get-Mordecai.cmd](https://github.com/%s/releases/download/installer/Get-Mordecai.cmd) and double-click it.\n' \
               "$GITHUB_REPOSITORY"
-            printf -- '- **Mac:** paste this into Terminal and press Return:\n  `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install/get-mordecai.sh)"`\n' \
-              "$GITHUB_REPOSITORY"
+            # The Mac line is the setup Module's, printed as an argument: it holds single quotes, so it never goes inside a printf format.
+            # It is made first, so a failure stops the release instead of publishing notes with an empty code span (a failed command
+            # substitution inside an argument doesn't trip bash -e). (Node.js is set up above.) tests/lint/installer.mjs renders this
+            # block for a made-up repository and compares the line.
+            MAC_LINE="$(node scripts/install/setup-check.mjs mac-line "$GITHUB_REPOSITORY" install)" || { echo "::error::mac-line failed"; exit 1; }
+            printf -- '- **Mac:** paste this into Terminal and press Return:\n  `%s`\n' "$MAC_LINE"
             printf -- '- **Or unzip it:** download [Mordecai.zip](https://github.com/%s/releases/download/v%s/Mordecai.zip), unzip it, and double-click `Install-Mordecai.cmd` (Windows) or `Install-Mordecai.command` (Mac) in the folder.\n' \
               "$GITHUB_REPOSITORY" "$VERSION"
             printf '\nThe installer always installs the newest release, and running it again updates Mordecai. '

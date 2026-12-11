@@ -13,14 +13,25 @@
 // else with the real tool's wording and a non-zero exit before it does anything (checkCall below). The installer lint asks it
 // about every call the installers make, in its check-only mode.
 //
+// Microsoft builds the uploaded commit (#386): "app init" records the repo type it was given in ms.config.json (repoType: native,
+// none or github, as the real tool writes it), and "app deploy" of a Git-backed app (native or github) prints "Build queued; waiting for
+// completion..." and needs no build folder, as cmr-cli 1.1.0 asks Microsoft to build the pushed commit; its log entry still records
+// whether a build folder was there (built). An app registered with repo type none, or with no repo type recorded, keeps the refusal
+// without a build folder ("Build output 'dist' not found. Run your build first.").
+//
 // Environment (the harness sets these):
 //   FAKE_MS_CONTRACT    the contract snapshot (required). The harness packs a copy into this package and names it; the
 //                       installer lint names the repository's.
 //   FAKE_MS_CHECK_ONLY  1: only check the call against the snapshot, then exit 0, or print the refusal and exit 1.
 //   FAKE_MS_LOG         JSON lines, one per call: { at, argv, cwd, exit, nodeOptions, proxy, ...what it did } (nodeOptions: NODE_OPTIONS
 //                       as the call got it, so the harness sees a certificate retry's trust option reach every later call; proxy:
-//                       { https, http, noProxy, useEnvProxy }, the call's proxy variables, so it sees a proxy retry's do too)
-//   FAKE_MS_STATE       folder for the sign-in flag (default: the log's folder)
+//                       { https, http, noProxy, useEnvProxy }, the call's proxy variables, so it sees a proxy retry's do too; a user
+//                       name and password in an address are written <credentials>)
+//   FAKE_MS_STATE       folder for the sign-in state (default: the log's folder): fake-ms-accounts.json, the accounts the tool holds and
+//                       which is active ({ "accounts": ["<name>", ...], "active": "<name>" or null }, #356), which a phase's preparation
+//                       may seed (harness.psm1 Set-FakeMsAccounts). Without it the older fake-ms-signed-in flag (or FAKE_MS_SIGNED_IN)
+//                       means the harness account alone, active. "auth login" signs in as the harness account and makes it active, as
+//                       the real tool does; "auth logout" clears every account ("logout" in FAKE_MS_FAIL makes it fail instead).
 //   FAKE_MS_REMOTES     folder for the bare git repositories "app init" links (default: <state>\remotes)
 //   FAKE_GIT_HOST       the stand-in platform Git host's address (tests/installer/fake-git.mjs host, which serves FAKE_MS_REMOTES).
 //                       "app init" links the copy to <host>/<app id>.git there, and writes the stand-in credential helper (FAKE_GIT,
@@ -35,7 +46,7 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link, link-no-url, link-url-fail. version-blocked is Windows' own refusal to
+//                       data-source:<connector>, data-source-late:<connector>, deploy, deploy-build, play, share, link, link-no-url, link-url-fail, login-hang. version-blocked is Windows' own refusal to
 //                       start the tool (#278): "This program is blocked by group policy. ..." as plain text, no session line, exit 1. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
 //                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
@@ -46,11 +57,43 @@
 //                       trust option (--use-system-ca as a word of NODE_OPTIONS, as Node.js then trusts the computer's certificates);
 //                       cert-init-presented fails "app init" with "The service presented a TLS certificate that could not be validated.
 //                       ...", with or without the option (an incomplete chain the computer's certificates don't mend either);
-//                       cert-init-always fails "app init" with the trust sentence even with the option; offline-init fails "app init" as the tool
-//                       does when it can't reach the service ("Network request failed for POST <made-up address>. DNS lookup failed
-//                       - unable to resolve hostname."), with or without the option.
+//                       cert-init-always fails "app init" with the trust sentence even with the option; offline-init and offline-login fail
+//                       "app init" and "auth login" as the tool does when it can't reach the service ("Network request failed for POST
+//                       <made-up address>. DNS lookup failed - unable to resolve hostname."), with or without the option, until the call
+//                       runs with NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY, as Node.js 24 then goes through the proxy (#381);
+//                       offline-init-always fails "app init" whatever the call carries, with the same sentence naming a made-up proxy
+//                       address and a made-up user:secret@, so a stop that shows it uncleaned goes red.
+//                       init-no-environment fails "app init" as the tool does when it can't give the Manager a developer environment (#284),
+//                       only when no --environment-id is passed (with one, "app init" registers as usual): a first red print of three parts
+//                       (the message, the service's reason on an indented line, the retry sentence), a second red print, and the session line.
+//                       The kind follows the call, hyphenated; a colon marks a target only.
+//                       deploy-build (#386) plays Microsoft's build of the pushed commit failing, for a Git-backed app only: after the
+//                       "Build queued" line, a made-up build output on standard output, then (fail() below) "Build failed: <reason> (fake,
+//                       FAKE_MS_FAIL=deploy-build). Commit SHA: <the commit>." in red on the error stream, a "Session ID" line, exit 1.
+//                       init-timeout (#291) fails "app init" the same way when the Developer environment took too long ("Timed out waiting for a
+//                       Developer environment to provision. Try again."), only with no --environment-id. init-aadsts fails "app init" with a made-up
+//                       AADSTS53003 Conditional Access sentence (made-up trace and correlation ids and a timestamp), one red print and the session
+//                       line. init-accounts fails "app init", with or without an ID, as the tool does when more than one account is cached and none
+//                       is chosen: two made-up addresses on indented lines, then the tool's "Run `ms auth switch` ..." line, in one red print.
+//                       init-other-account (#356) fails "app init" unless the harness account is active: with another account active, Microsoft's
+//                       refusal naming a made-up second address and a made-up tenant GUID; with several accounts and none active, the
+//                       init-accounts text. logout fails "auth logout" (the accounts stay as they were).
+//                       login-plain (#294) fails "auth login" with a sentence that has no cause in it ("Sign-in failed (fake, FAKE_MS_FAIL=login-plain)."):
+//                       no Microsoft error code, so the sign-in stop keeps today's sentence. login keeps its AADSTS50020 text.
+//                       login-hang (#355) never fails: "auth login" does its window check, prints the real tool's "Opening your browser to sign
+//                       in \u2014 complete the sign-in there to continue..." (em dash), starts one child program, records both process ids in the
+//                       state folder (fake-ms-hang.jsonl) and waits for ever (hang() below).
+//                       init-creation-off (#293) fails "app init" as the tool is assumed to when app creation with the command line is off
+//                       for the environment, only when an --environment-id is passed (with none the tool goes its own way and registers as
+//                       usual): one red print, "App creation with the command line interface is not allowed in the environment", marked as
+//                       assumed wording (Microsoft's real text is not documented; spec #281, Further Notes 1), and the session line.
+//                       init-remote-proxy (#377, #382) is not a failure: "app init" links the copy to an https:// address on a .invalid
+//                       host (https://git.fake-ms.invalid/<app id>.git) instead of the stand-in Git host, so the upload goes to the run's
+//                       proxy, the only way it can get anywhere: through a closed port the harness holds it reaches nothing, and
+//                       through the stand-in host's proxy (refuse, sign-in) it is one CONNECT that is answered there.
 //                       The link call's two silent failures (#295): link-no-url makes "app share link create" exit 0 and print one line with no web
-//                       address ("Share link created for '<name>'."); link-url-fail makes it print its usual share address on standard output,
+//                       address ("Share link created for '<name>'.") and one red warning line on the error stream ("Warning: no link was returned
+//                       (FAKE_MS_FAIL=link-no-url)."), which a route must not say after "Microsoft said:" because the call exited 0; link-url-fail makes it print its usual share address on standard output,
 //                       one red line on the error stream ("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail)."), and exit 1. link fails
 //                       the call as the other words do (red, a session line, exit 1, no address).
 //                       data-source-late:<connector> fails the add for that connector as data-source does, but only after it changed
@@ -82,7 +125,7 @@
 //                       it does anything else: the service-principal sentence (serviceOnly below) and a "Session ID" line,
 //                       printed as fail() prints a failure, then exit 4. Check-only mode ignores CI: the installer lint runs
 //                       there in GitHub Actions, where CI=true, and only asks whether a call fits the snapshot.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -92,12 +135,15 @@ import { styleText } from "node:util";
 import { GCM_SENTENCES, gcmCheck } from "./gcm-check.mjs";
 
 const env = process.env;
-// HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as this call had them, in any letter case (FAKE_MS_LOG's proxy, #377).
+// A proxy variable's value with any user name and password written <credentials> (#381): no harness log ever holds one.
+const withoutCredentials = (value) => String(value ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@");
+// HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as this call had them, in any letter case (FAKE_MS_LOG's proxy, #377), any
+// user name and password left out.
 const proxyVariables = () => {
-  const of = (name) => String(env[Object.keys(env).find((k) => k.toUpperCase() === name) ?? name] ?? "");
+  const of = (name) => withoutCredentials(env[Object.keys(env).find((k) => k.toUpperCase() === name) ?? name]);
   // exact: each letter case as it is, which a Mac keeps apart, in two objects with the same keys (fake-npm.mjs proxyOf's): never
   // HTTPS_PROXY beside https_proxy in one object, which the Windows harness's ConvertFrom-Json refuses.
-  const spelled = (spell) => ({ https: String(env[spell("HTTPS_PROXY")] ?? ""), http: String(env[spell("HTTP_PROXY")] ?? ""), noProxy: String(env[spell("NO_PROXY")] ?? "") });
+  const spelled = (spell) => ({ https: withoutCredentials(env[spell("HTTPS_PROXY")]), http: withoutCredentials(env[spell("HTTP_PROXY")]), noProxy: String(env[spell("NO_PROXY")] ?? "") });
   const exact = { upper: spelled((n) => n), lower: spelled((n) => n.toLowerCase()) };
   return { https: of("HTTPS_PROXY"), http: of("HTTP_PROXY"), noProxy: of("NO_PROXY"), useEnvProxy: of("NODE_USE_ENV_PROXY"), exact };
 };
@@ -106,11 +152,16 @@ const logFile = env.FAKE_MS_LOG || path.join(os.tmpdir(), "mordecai-fake-ms.log"
 const stateDir = env.FAKE_MS_STATE || path.dirname(logFile);
 const remotesDir = env.FAKE_MS_REMOTES || path.join(stateDir, "remotes");
 const signedInFile = path.join(stateDir, "fake-ms-signed-in");
+const accountsFile = path.join(stateDir, "fake-ms-accounts.json");
+// The account "auth login" signs in as: the harness's own.
+const HARNESS_ACCOUNT = "harness@contoso.example";
 const fails = new Set((env.FAKE_MS_FAIL || "").split(",").map((s) => s.trim()).filter(Boolean));
 const authStyle = env.FAKE_MS_AUTH_STYLE || "cmr-1.1.0";
 const interactive = env.FAKE_MS_INTERACTIVE !== "0" && !argv.includes("--non-interactive");
 const CONFIG = "ms.config.json";
 const URL_BASE = "https://apps.fake-ms.invalid";
+// The Git host init-remote-proxy links a copy to: a .invalid name no resolver answers, reached only through the run's proxy.
+const PROXY_ONLY_HOST = "https://git.fake-ms.invalid";
 const checkOnly = env.FAKE_MS_CHECK_ONLY === "1";
 // This package's own name and version, as the harness packed it.
 const self = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -119,10 +170,14 @@ const self = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.u
 const SDK = self.name === "@microsoft/managed-apps-cli" ? "@microsoft/managed-apps" : "@microsoft/cmr-apps";
 
 const extra = {};
-function finish(code, ...lines) {
-  for (const line of lines) (code === 0 ? process.stdout : process.stderr).write(`${line}\n`);
+// One line of FAKE_MS_LOG for this call (exit null: a call still running, login-hang's).
+function logCall(code) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   fs.appendFileSync(logFile, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), exit: code, nodeOptions: env.NODE_OPTIONS ?? "", proxy: proxyVariables(), ...extra })}\n`);
+}
+function finish(code, ...lines) {
+  for (const line of lines) (code === 0 ? process.stdout : process.stderr).write(`${line}\n`);
+  logCall(code);
   process.exit(code);
 }
 
@@ -140,6 +195,43 @@ function fail(message, details = "", exit = 1) {
   finish(exit);
 }
 
+// Microsoft's build of the pushed commit failing (FAKE_MS_FAIL=deploy-build): the build output the tool shows before its failure. Made up.
+const DEPLOY_BUILD_LOG = [
+  "[build] Fake build log (FAKE_MS_FAIL=deploy-build): installing the app's parts from package-lock.json",
+  "[build] > mordecai@0.0.0 build",
+  "[build] > vite build",
+  "[build] error during build: [vite]: Rollup failed to resolve import (fake)",
+];
+
+// What "app init" prints with no environment ID when the service gives the Manager no developer environment (#284): the tool's own
+// wrapper text (the message, the reason after the status on an indented line, the retry sentence), then its top-level print. The service's
+// words and the status are made up.
+const NO_ENVIRONMENT = [
+  "Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): Routing is off (fake, FAKE_MS_FAIL=init-no-environment).\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.",
+  "Command failed: app init.",
+];
+
+// The same two prints when the Developer environment took too long (#291): the reason after the wrapper message is the tool's timeout sentence.
+const NO_ENVIRONMENT_TIMEOUT = [
+  "Failed to resolve a developer environment.\n  Timed out waiting for a Developer environment to provision. Try again.\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.",
+  "Command failed: app init.",
+];
+// A made-up Conditional Access refusal with an AADSTS code (#291), as the Microsoft sign-in library words one; the ids are made up.
+const AADSTS_REFUSED =
+  "AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z (fake, FAKE_MS_FAIL=init-aadsts)";
+// More than one account cached and none chosen (#291): the tool's message, the two made-up addresses on indented lines, then its next step.
+const accountsCached = (word) =>
+  `Multiple accounts are cached and no active account is selected.\n  ana@contoso.example\n  ben@fabrikam.example\nRun \`ms auth switch\` to choose the account to use (fake, FAKE_MS_FAIL=${word}).`;
+const ACCOUNTS_CACHED = accountsCached("init-accounts");
+// Another organization's account active when registering (#356): Microsoft's refusal, naming a made-up second address and a made-up
+// tenant GUID, so a stop that shows the line uncleaned goes red.
+const OTHER_ACCOUNT_REFUSED =
+  "AADSTS50020: User account 'guest.person@northwind.example' from identity provider 'https://sts.windows.net/7d3c2b1a-0f9e-4d8c-b7a6-5e4f3d2c1b0a/' does not exist in tenant 'Contoso' and cannot access the application in that tenant (fake, FAKE_MS_FAIL=init-other-account).";
+
+// App creation with the command line is off for the environment an ID names (#293). The wording is assumed: Microsoft documents the setting,
+// not the text the tool prints when it is off, so the sentence says so.
+const CREATION_OFF = "App creation with the command line interface is not allowed in the environment (assumed wording, fake, FAKE_MS_FAIL=init-creation-off).";
+
 // CI=true makes the real 1.1.0 sign in as a service principal, and without its three credentials every call but --version
 // fails with this sentence, exit 4 (checked on 2026-12-10 with an empty profile). See CI in the environment list above.
 // The pinned tool's sentences (cmr-cli 1.1.0, Cli-*.js) for a certificate Node.js doesn't trust, one the service presented that couldn't
@@ -149,14 +241,22 @@ const TLS_TRUST_FAILED =
 const TLS_PRESENTED =
   "The service presented a TLS certificate that could not be validated. Try again later. If the problem continues, contact Microsoft support and include the CLI session ID.";
 const OFFLINE = "Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.";
+// The same sentence naming a made-up proxy address and a made-up user name and password (offline-<call>-always, #381), so a stop that
+// shows the tool's line without cleaning it goes red.
+const OFFLINE_PROXY =
+  "Network request failed for POST https://api.fake-ms.invalid/apps. Proxy http://user:secret@proxy.fake-ms.invalid:8080 refused the tunnel - connect ECONNREFUSED 10.0.0.5:8080.";
 // Whether this call runs with Node.js trusting the computer's certificates: the trust option as a word of NODE_OPTIONS.
 const trustsComputer = () => String(env.NODE_OPTIONS ?? "").split(/\s+/).includes("--use-system-ca");
-// A call that fails on the network the way the FAKE_MS_FAIL words for it say (cert-<call> until the trust option, cert-<call>-presented,
-// cert-<call>-always and offline-<call> with or without it), or goes on.
+// Whether this call goes through a proxy the way Node.js 24 does (#377): NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY, in any letter case.
+const usesEnvProxy = () => proxyVariables().useEnvProxy === "1" && proxyVariables().https !== "";
+// A call that fails on the network the way the FAKE_MS_FAIL words for it say (cert-<call> until the trust option, cert-<call>-presented
+// and cert-<call>-always with or without it; offline-<call> until the call goes through a proxy, offline-<call>-always whether or not),
+// or goes on.
 function networkFails(call) {
   if (fails.has(`cert-${call}-always`)) fail(TLS_TRUST_FAILED);
   if (fails.has(`cert-${call}-presented`)) fail(TLS_PRESENTED);
-  if (fails.has(`offline-${call}`)) fail(OFFLINE);
+  if (fails.has(`offline-${call}-always`)) fail(OFFLINE_PROXY);
+  if (fails.has(`offline-${call}`) && !usesEnvProxy()) fail(OFFLINE);
   if (fails.has(`cert-${call}`) && !trustsComputer()) fail(TLS_TRUST_FAILED);
 }
 
@@ -276,10 +376,24 @@ function stdoutIs() {
 
 const readConfig = () => (fs.existsSync(CONFIG) ? JSON.parse(fs.readFileSync(CONFIG, "utf8")) : null);
 const writeConfig = (config) => fs.writeFileSync(CONFIG, `${JSON.stringify(config, null, 2)}\n`);
-const isSignedIn = () => env.FAKE_MS_SIGNED_IN === "1" || fs.existsSync(signedInFile);
-const signIn = () => {
+// The accounts the tool holds and which is active (FAKE_MS_STATE above): { accounts: [names], active: name or null }.
+function accountsHeld() {
+  if (fs.existsSync(accountsFile)) {
+    const held = JSON.parse(fs.readFileSync(accountsFile, "utf8"));
+    return { accounts: Array.isArray(held.accounts) ? held.accounts : [], active: held.active ?? null };
+  }
+  if (env.FAKE_MS_SIGNED_IN === "1" || fs.existsSync(signedInFile)) return { accounts: [HARNESS_ACCOUNT], active: HARNESS_ACCOUNT };
+  return { accounts: [], active: null };
+}
+const holdAccounts = (held) => {
   fs.mkdirSync(stateDir, { recursive: true });
-  fs.writeFileSync(signedInFile, "harness@contoso.example\n");
+  fs.writeFileSync(accountsFile, `${JSON.stringify(held)}\n`);
+};
+const isSignedIn = () => accountsHeld().accounts.length > 0;
+// Signs in as the harness account and makes it the active one, keeping any other account the tool holds.
+const signIn = () => {
+  const { accounts } = accountsHeld();
+  holdAccounts({ accounts: accounts.includes(HARNESS_ACCOUNT) ? accounts : [...accounts, HARNESS_ACCOUNT], active: HARNESS_ACCOUNT });
 };
 const git = (args, cwd = process.cwd()) => spawnSync("git", args, { cwd, encoding: "utf8" });
 
@@ -414,26 +528,65 @@ if (flags.version === true || verb === "version") {
 }
 
 if (flags.help === true || words.length === 0) {
-  finish(0, "ms (mordecai-fake-ms): a stand-in for Microsoft's CLI, used by tests/installer. Commands: auth status|login, app init|add data-source|deploy|play|share.");
+  finish(0, "ms (mordecai-fake-ms): a stand-in for Microsoft's CLI, used by tests/installer. Commands: auth status|login|logout, app init|add data-source|deploy|play|share.");
+}
+
+// A sign-in whose browser never comes back (#355): the real tool's line, with its em dash (it prints it only on a console; this prints it
+// always), one child program standing in for what the real tool starts for the browser, both process ids recorded in the state folder
+// (fake-ms-hang.jsonl, one line a hang: { at, pids: [this, the child] }, read by the harness's ChildrenEnded check), the call logged
+// (exit null: it never ends by itself), then a wait for ever. Only setup's time limit, or the harness's idle limit, ends it.
+function hang() {
+  process.stdout.write("Opening your browser to sign in \u2014 complete the sign-in there to continue...\n");
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1 << 30)"], { stdio: "ignore" });
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.appendFileSync(path.join(stateDir, "fake-ms-hang.jsonl"), `${JSON.stringify({ at: new Date().toISOString(), pids: [process.pid, child.pid] })}\n`);
+  extra.hang = true;
+  logCall(null);
+  // Blocks here for ever, so nothing after the call (a sign-in, an exit) ever runs.
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) Atomics.wait(pause, 0, 0, 60_000);
 }
 
 if (verb === "auth status") {
   if (fails.has("auth-status")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=auth-status).");
-  const account = { username: "harness@contoso.example", homeAccountId: "fake-home-account" };
-  extra.signedIn = isSignedIn();
+  // In the real tool's shape: every account it holds, the active one marked; activeAccount null when none is active.
+  const held = accountsHeld();
+  const accountOf = (username) => ({ username, homeAccountId: `fake-home-account-${held.accounts.indexOf(username) + 1}` });
+  extra.signedIn = held.accounts.length > 0;
+  extra.accounts = held.accounts;
+  extra.active = held.active;
   if (authStyle === "cmr-1.1.0" && flags.json === true) {
-    finish(0, JSON.stringify({ success: true, signedIn: extra.signedIn, activeAccount: extra.signedIn ? account : null, accounts: extra.signedIn ? [{ ...account, isActive: true }] : [] }));
+    const activeAccount = held.active ? accountOf(held.active) : null;
+    finish(0, JSON.stringify({ success: true, signedIn: extra.signedIn, activeAccount, accounts: held.accounts.map((u) => ({ ...accountOf(u), isActive: u === held.active })) }));
   }
-  if (extra.signedIn) finish(0, `Signed in as ${account.username} (account ID: ${account.homeAccountId})`);
+  if (held.active) finish(0, `Signed in as ${held.active} (account ID: ${accountOf(held.active).homeAccountId})`);
   finish(authStyle === "cmr-1.1.0" ? 0 : 1, "Not signed in. Run `ms auth login` to authenticate.");
 }
 
 if (verb === "auth login") {
   extra.stdout = stdoutIs();
   networkFails("login");
+  if (fails.has("login-hang")) hang();
   if (fails.has("login")) fail("AADSTS50020: User account from identity provider does not exist in tenant (fake, FAKE_MS_FAIL=login).");
+  // A failure with no cause in it (#294): no AADSTS code, no certificate or network sentence.
+  if (fails.has("login-plain")) fail("Sign-in failed (fake, FAKE_MS_FAIL=login-plain).");
   signIn();
-  finish(0, "Signed in as harness@contoso.example");
+  finish(0, `Signed in as ${HARNESS_ACCOUNT}`);
+}
+
+if (verb === "auth logout") {
+  extra.before = accountsHeld().accounts;
+  if (fails.has("logout")) fail("Sign-out failed (fake, FAKE_MS_FAIL=logout).");
+  holdAccounts({ accounts: [], active: null });
+  fs.rmSync(signedInFile, { force: true });
+  finish(0, "Successfully logged out. All cached credentials have been cleared.");
+}
+
+// The repo type "app init" writes into ms.config.json, as the real tool does: native (a platform-managed repository; also when --repo is
+// left out, as this stand-in always provisions one), none (the build-your-own flow) or github (--repo <repository address>).
+function repoTypeOf(repo) {
+  if (repo === "none") return "none";
+  return typeof repo === "string" && repo !== "native" ? "github" : "native";
 }
 
 if (verb === "app init") {
@@ -448,6 +601,24 @@ if (verb === "app init") {
   }
   networkFails("init");
   needToken();
+  if (fails.has("init-no-environment") && typeof flags["environment-id"] !== "string") {
+    for (const print of NO_ENVIRONMENT) red(print);
+    red(`Session ID: ${crypto.randomUUID()}`);
+    finish(1);
+  }
+  if (fails.has("init-timeout") && typeof flags["environment-id"] !== "string") {
+    for (const print of NO_ENVIRONMENT_TIMEOUT) red(print);
+    red(`Session ID: ${crypto.randomUUID()}`);
+    finish(1);
+  }
+  if (fails.has("init-aadsts")) fail(AADSTS_REFUSED);
+  if (fails.has("init-accounts")) fail(ACCOUNTS_CACHED);
+  if (fails.has("init-other-account")) {
+    const held = accountsHeld();
+    if (!held.active && held.accounts.length > 1) fail(accountsCached("init-other-account"));
+    if (held.active !== HARNESS_ACCOUNT) fail(OTHER_ACCOUNT_REFUSED);
+  }
+  if (fails.has("init-creation-off") && typeof flags["environment-id"] === "string") fail(CREATION_OFF);
   if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
   if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
   const appId = crypto.randomUUID();
@@ -459,6 +630,7 @@ if (verb === "app init") {
     buildPath: "dist",
     connectionReferences: {},
     environmentId,
+    repoType: repoTypeOf(flags.repo),
     repositoryId: crypto.randomUUID(),
     version: "0.0",
   });
@@ -469,7 +641,7 @@ if (verb === "app init") {
   git(["init", "--bare", "-q", bare], remotesDir);
   if (!fs.existsSync(".git")) git(["init", "-q"]);
   const host = (env.FAKE_GIT_HOST || "").replace(/\/+$/, "");
-  const remote = host ? `${host}/${appId}.git` : bare;
+  const remote = fails.has("init-remote-proxy") ? `${PROXY_ONLY_HOST}/${appId}.git` : host ? `${host}/${appId}.git` : bare;
   if (git(["remote", "get-url", "origin"]).status === 0) git(["remote", "set-url", "origin", remote]);
   else git(["remote", "add", "origin", remote]);
   if (host && env.FAKE_GIT) {
@@ -543,7 +715,15 @@ if (verb === "app deploy") {
   if (fails.has("deploy")) {
     fail("Deployment failed: the service returned 500 Internal Server Error (fake, FAKE_MS_FAIL=deploy).", "The app package was refused by the service (fake).");
   }
-  if (!built) fail(`Build output '${config.buildPath || "dist"}' not found. Run your build first.`);
+  // A Git-backed app (native or github): Microsoft builds the pushed commit, so no build folder is needed (cmr-cli 1.1.0). An app
+  // registered with repo type none, or with none recorded (a registration from an earlier tool), packs a local build: it needs one.
+  if (["native", "github"].includes(config.repoType)) {
+    process.stdout.write("Build queued; waiting for completion...\n");
+    if (fails.has("deploy-build")) {
+      process.stdout.write(`${DEPLOY_BUILD_LOG.join("\n")}\n`);
+      fail(`Build failed: npm run build exited with code 1 (fake, FAKE_MS_FAIL=deploy-build). Commit SHA: ${head}.`);
+    }
+  } else if (!built) fail(`Build output '${config.buildPath || "dist"}' not found. Run your build first.`);
   finish(0, `Deployed ${config.appDisplayName}.`, `Play URL: ${URL_BASE}/play/${config.appId}`);
 }
 
@@ -560,7 +740,11 @@ if (verb === "app share link create") {
   const config = needConfig();
   if (fails.has("link")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=link).");
   // The two ways a link call can lie (#295): it exits 0 and prints no web address, and it prints its share address and still exits 1.
-  if (fails.has("link-no-url")) finish(0, `Share link created for '${config.appDisplayName}'.`);
+  // link-no-url also writes one red warning line to the error stream and still exits 0: a route that said it after "Microsoft said:" would be caught.
+  if (fails.has("link-no-url")) {
+    red("Warning: no link was returned (FAKE_MS_FAIL=link-no-url).");
+    finish(0, `Share link created for '${config.appDisplayName}'.`);
+  }
   if (fails.has("link-url-fail")) {
     process.stdout.write(`Share link created for '${config.appDisplayName}'. Share URL:\n${URL_BASE}/share/${config.appId}\n`);
     red("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail).");

@@ -11,6 +11,8 @@
 //   - the stand-in osascript reads the dialogs the installers really make (their functions, run in bash with osascript recorded)
 //   - the verdict and exit codes of a scenario that must come out red
 //   - Git runs cut off from the Mac's own Git settings, and a run where Git asked any credential helper but the stand-in is red
+//   - every Git run's proxy variables in Git's event trace (GIT_TRACE2_EVENT, GIT_TRACE2_ENV_VARS: a real traced push reads back as
+//     held, stand-in or direct, and one traced without the list is red), and the upload's proxies, pushProxied, connects and connectTo (#382)
 //   - an upload stop that shows the stand-in host's address, an id or the home folder is red
 //   - the one Mac listing (CI_GROUPS): every scenario in exactly one group, every Mac CI step exactly its group's run_one lines, every
 //     group tied to its Windows twins
@@ -42,6 +44,8 @@
 //     a phase names them, a call after the retry off the proxy, and a CANARY file are each red
 //   - the stand-in Git host's test certificate loads whatever its random serial (DER's minimal form), so no host start ends as a
 //     harness error
+//   - the curl stand-in's proxy-only mode (#383) lets a call through only with -x or https_proxy the fixture's proxy, fails the rest
+//     with curl's exit 7 and its line, and records each call's proxy; curlProxied reads them; old-module leaves an older setup Module
 import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -50,18 +54,22 @@ import path from "node:path";
 import process from "node:process";
 import tls from "node:tls";
 import {
-  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
-  writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
-  PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
-  phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
+  NODE_MODES, prepareDownloads, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
+  writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msOrderProblems, holdFakeMsAccounts, FAKE_MS_OTHER_ACCOUNT, FAKE_MS_SEVERAL_ACCOUNTS, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, msSameEnvProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
+  appBuildProblems, lockKeptProblems, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
-import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { CHIPS, CURL_NETWORKS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, curlArgsLogged, curlGetsThrough, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
+import { linePhaseProblem } from "./mac-run.mjs";
+import { readGuide } from "../lint/installer.mjs";
+import { ACCOUNT_QUESTION_NOT_SAW, ACCOUNT_SCENARIOS, BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, FAULT_SCENARIOS, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
-import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
-import { parseMacProxy, uploadWords } from "../../scripts/install/setup-check.mjs";
+import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, hideTraceCredentials, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
+import { accountState, accountWords, parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
+import { npmAnswer } from "./fake-npm.mjs";
+import { NPM_SAMPLES, npmErrorText } from "./npm-samples.mjs";
 
 const failures = [];
 const expect = (what, ok) => {
@@ -130,7 +138,7 @@ expect("the uninstaller's note reads as OK-only", unNote?.buttons.join() === "OK
 // The scenarios' own rules: each compiles, and none clicks a button the plan may not.
 const everyRule = [...SETUP_DIALOGS, ...UNINSTALL_DIALOGS, ...Object.values(SCENARIOS).flatMap((s) => s.phases.flatMap((p) => p.dialogs ?? []))];
 expect("every dialog rule compiles and avoids the buttons the plan may not click", everyRule.every((r) => new RegExp(r.match).source === r.match && !NEVER_CLICK.includes(r.click)));
-expect("every scenario phase names an entry, a check (or a stop it expects) and a set-up step this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => ENTRIES.includes(p.entry) && (p.check === undefined ? Boolean(p.expectStop) : CHECKS.includes(p.check)) && (p.before === undefined || BEFORES.includes(p.before)))));
+expect("every scenario phase names an entry, a check (or a stop it expects, or a line that must fail) and a set-up step this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => ENTRIES.includes(p.entry) && (p.check === undefined ? Boolean(p.expectStop) || (p.entry === "line" && p.exitStatus === "nonzero") : CHECKS.includes(p.check)) && (p.before === undefined || BEFORES.includes(p.before)))));
 expect("every phase's stand-in Git is a mode fake-git.mjs path-git has", Object.values(SCENARIOS).every((s) => s.phases.every((p) => p.git === undefined || p.git in PATH_GIT_MODES)));
 // The stand-in Git (fake-git.mjs path-git, old): Git 2.20.1 refuses init with a branch name, as every Git before 2.28 does, and leaves
 // every other call to the real Git.
@@ -235,7 +243,8 @@ expect("xcodeSelect and xcodeInstallCalls are phase keys", PHASE_KEYS.includes("
   const sentences = working.phases[0].lastSaw.join("\n");
   expect("tools-install-window states today's two sentences and the added one", /A window to install them should be open now; click Install there/.test(sentences) && /double-click Install-Mordecai again/.test(sentences) && /If Apple's window says it can't install them, close it and ask your IT admin to install them/.test(sentences));
   // The installer (install-mac.sh) holds every sentence of tools-install-window, and the two stops' words exactly as the spec has them.
-  const today = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").replace(/\s+/g, " ");
+  // The way-in phrase (#314) is a call in the installer; with no marker it is today's words, which is what these scenarios (entry package) show.
+  const today = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").replaceAll("$(rerun_copy)", "double-click Install-Mordecai again").replaceAll("$(rerun_first)", "Double-click Install-Mordecai again").replace(/\s+/g, " ");
   const missing = working.phases[0].lastSaw.filter((re) => !new RegExp(re).test(today));
   expect("the installer holds every sentence of tools-install-window", missing.length === 0);
   const stopWords = ["git-licence-window", "tools-refused"].map((n) => TOOLS_SCENARIOS[n].phases[0].expectStop.replace(/\\(.)/g, "$1").replace(/ (Git|Apple) said: [\s\S]*$/, ""));
@@ -303,6 +312,79 @@ expect("curl refuses any other address, exit 22", no.status === 22);
 expect("a refused request is recorded as a problem naming the address", problems.some((p) => p.kind === "curl" && p.text.includes("https://github.com/x/y/releases/latest")));
 expect("the run is red with that address as the reason", stopSymptom({ symptom: null, transcript: "Downloading the latest Mordecai...\n" }, { dialogs: [], problems: problems.map((p) => ({ ...p })) }).includes("https://github.com/x/y/releases/latest"));
 expect("routeCurl finds the address among the flags", routeCurl(["-fsSL", "-o", "z", "https://a.example/b"], { "https://a.example/b": "f" }).serve === "f");
+// proxy-only (#383): a call gets through only with -x the fixture's proxy, or https_proxy the same; the proxy's address is never the request's.
+const ICON_URL = "https://raw.githubusercontent.com/x/y/main/scripts/install/get-mordecai.sh";
+const FIXTURE_PROXY = "http://127.0.0.1:8080";
+const viaX = routeCurl(["-fsSL", "-x", FIXTURE_PROXY, ICON_URL], { [ICON_URL]: "f" });
+expect("routeCurl takes the address after -x as the proxy, not the request", viaX.url === ICON_URL && viaX.proxy === FIXTURE_PROXY && viaX.serve === "f");
+expect("routeCurl reads --proxy= too", routeCurl([`--proxy=${FIXTURE_PROXY}`, ICON_URL], {}).proxy === FIXTURE_PROXY);
+expect("the curl stand-in's networks", CURL_NETWORKS.join() === "open,proxy-only");
+expect("proxy-only: direct is refused", !curlGetsThrough("proxy-only", { want: FIXTURE_PROXY }));
+expect("proxy-only: -x the fixture's proxy gets through", curlGetsThrough("proxy-only", { proxy: FIXTURE_PROXY, want: FIXTURE_PROXY }));
+expect("proxy-only: https_proxy the fixture's proxy gets through", curlGetsThrough("proxy-only", { httpsProxy: FIXTURE_PROXY, want: FIXTURE_PROXY }));
+expect("proxy-only: another proxy is refused", !curlGetsThrough("proxy-only", { proxy: "http://127.0.0.1:9", httpsProxy: "http://127.0.0.1:9", want: FIXTURE_PROXY }));
+expect("proxy-only: with no fixture proxy, nothing gets through", !curlGetsThrough("proxy-only", { proxy: "", httpsProxy: "", want: "" }));
+expect("open: every call gets through", curlGetsThrough("open", {}) && curlGetsThrough(undefined, {}));
+const proxyOnlyRules = { dialogs: [], curl: { [ICON_URL]: served }, curlMode: "proxy-only", curlProxy: FIXTURE_PROXY };
+const runCurl = (args, httpsProxy) => {
+  fs.writeFileSync(path.join(standinHome, "rules.json"), JSON.stringify(proxyOnlyRules));
+  const env = { ...process.env, MAC_HARNESS_DIR: standinHome };
+  for (const name of Object.keys(env)) if (/^https?_proxy$|^all_proxy$/i.test(name)) delete env[name];
+  if (httpsProxy) env.https_proxy = httpsProxy;
+  return spawnSync(process.execPath, [STANDIN, "curl", ...args], { env, encoding: "utf8" });
+};
+const curlBefore = readJsonLines(path.join(standinHome, "curl.jsonl")).length;
+const problemsBefore = readJsonLines(path.join(standinHome, "problems.jsonl")).length;
+const direct = runCurl(["-fsSL", ICON_URL]);
+expect("proxy-only, run as a program: a direct call fails with curl's exit 7 and its Failed to connect line", direct.status === 7 && direct.stdout === "" && /^curl: \(7\) Failed to connect/.test(direct.stderr));
+const throughX = runCurl(["-fsSL", "-x", FIXTURE_PROXY, ICON_URL]);
+expect("proxy-only, run as a program: -x the fixture's proxy is served", throughX.status === 0 && throughX.stdout === "echo getter\n");
+const throughEnv = runCurl(["-fsSL", ICON_URL], FIXTURE_PROXY);
+expect("proxy-only, run as a program: https_proxy the fixture's proxy is served", throughEnv.status === 0 && throughEnv.stdout === "echo getter\n");
+const curlRecords = readJsonLines(path.join(standinHome, "curl.jsonl")).slice(curlBefore);
+expect("each call records the -x it carried and its https_proxy", curlRecords.map((c) => `${c.proxy}|${c.httpsProxy}|${c.served}`).join() === `||false,${FIXTURE_PROXY}||true,|${FIXTURE_PROXY}|true`);
+expect("a refused proxy-only call is no harness problem (the network refused it, not the plan)", readJsonLines(path.join(standinHome, "problems.jsonl")).length === problemsBefore);
+const credentialed = runCurl(["-fsSL", "-x", "http://user:secret@127.0.0.1:9", ICON_URL], "http://user:secret@127.0.0.1:9");
+const credentialRecord = readJsonLines(path.join(standinHome, "curl.jsonl")).at(-1);
+expect("the curl stand-in records a proxy's user name and password as <credentials>, never the words (#381)", credentialed.status === 7 && !JSON.stringify(credentialRecord).includes("secret") && credentialRecord.proxy === "http://<credentials>@127.0.0.1:9" && credentialRecord.argv.includes("http://<credentials>@127.0.0.1:9"));
+expect("curlArgsLogged hides --proxy= too", curlArgsLogged([`--proxy=http://u:p@127.0.0.1:9`, ICON_URL]).join(" ") === `--proxy=http://<credentials>@127.0.0.1:9 ${ICON_URL}`);
+// curlProxied: each of the Update icon's calls, direct or through the fixture's proxy (-x and https_proxy).
+const iconCalls = [{ proxy: "", httpsProxy: "" }, { proxy: FIXTURE_PROXY, httpsProxy: FIXTURE_PROXY }];
+expect("curlProxied: direct then through the proxy passes", curlProxiedProblems(["direct", "proxy"], iconCalls, FIXTURE_PROXY).length === 0);
+expect("curlProxied: one fetch where two were named is red", curlProxiedProblems(["direct", "proxy"], iconCalls.slice(0, 1), FIXTURE_PROXY).length === 1);
+expect("curlProxied: a retry with -x but no https_proxy is red", curlProxiedProblems(["direct", "proxy"], [iconCalls[0], { proxy: FIXTURE_PROXY, httpsProxy: "" }], FIXTURE_PROXY).length === 1);
+expect("curlProxied: a retry through another proxy is red", curlProxiedProblems(["direct", "proxy"], [iconCalls[0], { proxy: "http://127.0.0.1:9", httpsProxy: "http://127.0.0.1:9" }], FIXTURE_PROXY).length === 1);
+expect("curlProxied: none named, nothing checked", curlProxiedProblems(undefined, iconCalls, FIXTURE_PROXY).length === 0);
+expect("an unknown curl mode is refused", /Unknown stand-in curl network/.test(phaseModeProblem({ entry: "update-icon", curlMode: "offline" }) ?? ""));
+expect("curlProxied needs the Update icon", /needs entry update-icon/.test(phaseModeProblem({ entry: "package", curlProxied: ["direct"] }) ?? ""));
+expect("the icon proxy scenarios name known curl networks", Object.values(SCENARIOS).every((sc) => sc.phases.every((p) => phaseModeProblem(p) === null)));
+// The curl stand-in's modeled answers (#315): serve, unreachable, a 200 block page, partial. A modeled answer is recorded with `served`
+// and the mode, never as a problem (which turns a run red); an address nothing routes stays a problem.
+{
+  const address = "https://raw.githubusercontent.com/x/y/main/scripts/install/get-mordecai.sh";
+  const body = `#!/bin/bash\n${"echo a line of the getter that is long enough to cut\n".repeat(20)}`;
+  fs.writeFileSync(served, body);
+  const mode = (name, file) => runStandin("curl", ["-fsSL", address], { dialogs: [], curl: { [address]: { mode: name, file } } });
+  const before = readJsonLines(path.join(standinHome, "problems.jsonl")).length;
+  const asked = () => readJsonLines(path.join(standinHome, "curl.jsonl")).at(-1);
+  const gone = mode("unreachable");
+  expect("an unreachable address prints curl's own line (6, the host) on the error stream, nothing on the output, and exits 6", gone.status === 6 && gone.stdout === "" && gone.stderr === "curl: (6) Could not resolve host: raw.githubusercontent.com\n");
+  expect("it is recorded as asked and not served, with its mode", asked().url === address && asked().served === false && asked().mode === "unreachable");
+  const page = mode("block-page");
+  expect("a block page answers 200: an HTML body that does not start with #!, exit 0", page.status === 0 && /^<html>/.test(page.stdout) && !page.stdout.startsWith("#!"));
+  expect("a block page is recorded as asked, not served", asked().mode === "block-page" && asked().served === false);
+  const half = mode("partial", served);
+  expect("a partial answer is the first 200 bytes of the file, then curl's exit 18 and its line", half.status === 18 && half.stdout === body.slice(0, 200) && half.stdout.startsWith("#!") && /^curl: \(18\) /.test(half.stderr));
+  expect("a partial answer is recorded as asked, not served", asked().mode === "partial" && asked().served === false);
+  const whole = mode("serve", served);
+  expect("serve, named as a mode, answers the whole file and exit 0, and is recorded as served", whole.status === 0 && whole.stdout === body && asked().served === true && asked().mode === "serve");
+  expect("a modeled answer is never a problem", readJsonLines(path.join(standinHome, "problems.jsonl")).length === before);
+  const refused = runStandin("curl", ["-fsSL", "https://example.com/other"], { dialogs: [], curl: { [address]: { mode: "unreachable" } } });
+  expect("an address nothing routes is still a problem and exit 22", refused.status === 22 && readJsonLines(path.join(standinHome, "problems.jsonl")).length === before + 1);
+  const unknown = runStandin("curl", ["-fsSL", address], { dialogs: [], curl: { [address]: { mode: "sideways" } } });
+  expect("a mode the stand-in does not know is a problem, not a quiet success", unknown.status !== 0 && readJsonLines(path.join(standinHome, "problems.jsonl")).length === before + 2);
+  expect("routeCurl names the mode: a file route is serve, an object route its own mode, no route none", routeCurl(["-fsSL", address], { [address]: "f" }).mode === "serve" && routeCurl(["-fsSL", address], { [address]: { mode: "partial", file: "f" } }).mode === "partial" && routeCurl(["-fsSL", address], {}).mode === null);
+}
 const clip = runStandin("pbcopy", [], { dialogs: [], curl: {} }, "https://apps.fake-ms.invalid/play/1");
 expect("pbcopy records what it was given", clip.status === 0 && readJsonLines(path.join(standinHome, "clipboard.jsonl")).at(-1)?.text === "https://apps.fake-ms.invalid/play/1");
 runStandin("open", ["https://example.com"], { dialogs: [], curl: {} });
@@ -423,6 +505,11 @@ const gitEnv = buildEnvironment({
   pathFirst: [],
   base: { PATH: "/usr/bin", GIT_CONFIG_GLOBAL: "/Users/runner/.gitconfig", GIT_ASKPASS: "/x", GCM_CREDENTIAL_STORE: "keychain" },
 });
+// Git's event trace (#382): every Git run records its proxy variables, by fake-git.mjs's list, to the sandbox's trace file.
+expect(`every run's GIT_TRACE2_ENV_VARS is fake-git.mjs's list, with the proxy variables (got: ${env.GIT_TRACE2_ENV_VARS})`, env.GIT_TRACE2_ENV_VARS === GIT_TRACE2_ENV_VARS && /(^|,)HTTPS_PROXY(,|$)/.test(env.GIT_TRACE2_ENV_VARS) && /(^|,)https_proxy(,|$)/.test(env.GIT_TRACE2_ENV_VARS) && /(^|,)NO_PROXY(,|$)/.test(env.GIT_TRACE2_ENV_VARS));
+expect("a sandbox with no event trace file sets no GIT_TRACE2_EVENT", !("GIT_TRACE2_EVENT" in env));
+const trace2Env = buildEnvironment({ sandbox: { home: "/sb/home", tmp: "/sb/tmp", harness: "/sb/harness", gitTrace2: "/sb/harness/git-trace2.jsonl" }, pathFirst: [], base: { PATH: "/usr/bin", GIT_TRACE2_EVENT: "/Users/runner/t.json", GIT_TRACE2_ENV_VARS: "HOME" } });
+expect("GIT_TRACE2_EVENT is the sandbox's event trace file, and the runner's GIT_TRACE2_* stay out", trace2Env.GIT_TRACE2_EVENT === "/sb/harness/git-trace2.jsonl" && trace2Env.GIT_TRACE2_ENV_VARS === GIT_TRACE2_ENV_VARS);
 expect("the trace file and the stand-in host's address are the sandbox's, and the runner's GIT_* and GCM_* settings stay out", gitEnv.GIT_TRACE === "/sb/harness/git-trace.txt" && gitEnv.FAKE_GIT_HOST === "http://127.0.0.1:5" && !("GIT_CONFIG_GLOBAL" in gitEnv) && !("GIT_ASKPASS" in gitEnv) && !("GCM_CREDENTIAL_STORE" in gitEnv));
 
 // ---- Git asked no credential helper but the stand-in ----
@@ -479,6 +566,16 @@ try {
   noRemark = error.message;
 }
 expect("older-update-icon refuses an icon whose second line isn't a remark", /isn't a remark/.test(noRemark));
+// old-module (#383): the app folder's setup Module becomes one that knows retry-env but not curl-stop, the word the Update icon looks
+// for; run anyway, it would answer a proxy and a line.
+const oldApp = fresh("old-module-app");
+fs.mkdirSync(path.join(oldApp, path.dirname(OLD_MODULE_FILE)), { recursive: true });
+fs.writeFileSync(path.join(oldApp, OLD_MODULE_FILE), "export const retryEnv = 1; // retry-env\n");
+prepareBefore("old-module", iconSandbox, oldApp);
+const oldModule = fs.readFileSync(path.join(oldApp, OLD_MODULE_FILE), "utf8");
+expect("old-module leaves a setup Module that knows retry-env but has no \"curl-stop\"", oldModule === OLD_MODULE_TEXT && oldModule.includes("retry-env") && !oldModule.includes("curl-stop"));
+const oldRun = spawnSync(process.execPath, [path.join(oldApp, OLD_MODULE_FILE), "retry-env", "curl", "7", "update-icon"], { encoding: "utf8" });
+expect("old-module's Module, were it asked anyway, answers a proxy and a line the scenario looks for", oldRun.status === 0 && oldRun.stdout === "HTTPS_PROXY=http://127.0.0.1:9\nOLD MODULE ANSWERED\n");
 // desktop-unwritable: the Desktop is read-only, its mode is recorded, and the sandbox's removal gives the write permission back first.
 const deskDir = fresh("desktop-unwritable");
 const deskSandbox = { dir: path.join(deskDir, "sb"), harness: path.join(deskDir, "sb", "harness"), home: path.join(deskDir, "sb", "home") };
@@ -606,6 +703,17 @@ expect("one app deploy, as the phase names, passes", msCallCountProblems({ "^app
 expect("two app deploys (an update that ran twice) are red, naming the count", /asked 2 time\(s\) for \/\^app deploy\$\/, not 1/.test(msCallCountProblems({ "^app deploy$": 1 }, [deploy, play, deploy]).join()));
 expect("no app deploy is red too", msCallCountProblems({ "^app deploy$": 1 }, [play]).length === 1);
 expect("a phase with no msCallCounts is held to none", msCallCountProblems(undefined, [deploy, deploy]).length === 0);
+
+// ---- msCalls: the setup-tool calls a run must have made (#293) ----
+
+const initWithId = { argv: ["app", "init", "--display-name", "Mordecai", "--repo", "native", "--environment-id", "11111111-2222-4333-8444-555555555555"] };
+expect("a call the phase names, made once, passes", msCallProblems(["^app init --display-name Mordecai --repo native --environment-id 11111111-2222-4333-8444-555555555555$"], [initWithId, play]).length === 0);
+expect("a call the phase names that was not made is reported, naming it", /never asked for \/\^app init --display-name Mordecai --repo native --environment-id 99999999\$\//.test(msCallProblems(["^app init --display-name Mordecai --repo native --environment-id 99999999$"], [initWithId, play]).join()));
+expect("an init that carried no ID does not stand for one that did", msCallProblems(["--environment-id"], [{ argv: ["app", "init", "--display-name", "Mordecai", "--repo", "native"] }]).length === 1);
+expect("every pattern the phase names is checked", msCallProblems(["^app deploy$", "^app play"], [deploy]).length === 1);
+expect("a call made twice still passes (msCalls is presence only; msCallCounts counts)", msCallProblems(["^app deploy$"], [deploy, deploy]).length === 0);
+expect("a phase with no msCalls is held to none", msCallProblems(undefined, [deploy]).length === 0);
+expect("msCalls is a phase key", PHASE_KEYS.includes("msCalls"));
 expect(
   "every phase that runs the Update icon to the end is held to one app deploy",
   Object.values(SCENARIOS).every((s) => s.phases.every((p) => p.entry !== "update-icon" || p.expectStop || p.msCallCounts?.["^app deploy$"] === 1)),
@@ -697,7 +805,11 @@ function ciGroupProblems(groups, scenarios, ciText, windowsText) {
       const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const twins = [...windowsText.matchAll(new RegExp(`^${escape(g.windows.helper)} ${escape(g.windows.list)} '([^']+)'`, "gm"))].map((m) => m[1]);
       for (const n of Object.keys(g.scenarios)) if (!g.windows.macOnly.includes(n) && !twins.includes(n)) problems.push(`Mac scenario ${n} has no Windows twin (${g.windows.helper})`);
-      for (const t of twins) if (!(t in g.scenarios)) problems.push(`Windows scenario ${t} (${g.windows.helper}) has no Mac twin in '${g.step}'`);
+      for (const t of twins) if (!(t in g.scenarios) && !(g.windows.windowsOnly ?? []).includes(t)) problems.push(`Windows scenario ${t} (${g.windows.helper}) has no Mac twin in '${g.step}'`);
+      for (const w of g.windows.windowsOnly ?? []) {
+        if (!twins.includes(w)) problems.push(`windows-only name ${w} is no Windows scenario of '${g.step}'`);
+        if (w in g.scenarios) problems.push(`windows-only name ${w} has a Mac scenario in '${g.step}': take it off the list`);
+      }
       if (!twins.length) problems.push(`the scan finds no Windows twin of '${g.step}' (${g.windows.helper})`);
     }
   }
@@ -715,7 +827,48 @@ const [dropped] = Object.keys(firstGroup.scenarios);
 expect("a scenario left off its CI step is reported, naming it", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^\\s*run_one ${dropped} \\d+\\n`, "m"), ""), windowsScenarios).some((p) => p.includes(dropped)));
 expect("a CI step that loops over names instead of run_one lines is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^(\\s*)run_one ${dropped} \\d+$`, "m"), `$1for s in ${dropped}; do node tests/installer/mac-run.mjs --scenario "$s"; done`), windowsScenarios).some((p) => /other than through its one run_one/.test(p)));
 expect("a scenario in no group is reported", ciGroupProblems(CI_GROUPS, { ...SCENARIOS, "left-out": { expect: "green" } }, ciText, windowsScenarios).some((p) => /left-out is in 0 groups/.test(p)));
+expect("a Windows-only twin that has a Mac scenario is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: ["npm-app-control", "npm-network"] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-network has a Mac scenario/.test(p)));
+expect("a Windows twin with no Mac one, and not on the windows-only list, is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: [] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-app-control/.test(p)));
 expect("a Windows twin with no Mac one is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, `${windowsScenarios}\nAdd-UploadScenario $Upload 'upload-new-one' 'x' @()\n`).some((p) => /upload-new-one/.test(p)));
+// Every Windows register, sign-in and connector fault scenario (fault-connector since #359) has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
+// gives the Mac its twin lands. A Windows name is the scenario's key or the name a route helper is given, its route suffix (-ps, -node) dropped.
+const FAULT_WAITING = [];
+function faultTwinProblems(macFaults, windowsText, waiting) {
+  const problems = [];
+  const names = new Set(
+    [...windowsText.matchAll(/^\s*(?:'([^']+)' = @\{|Add-\w+ \$\w+ '([^']+)')/gm)]
+      .map((m) => (m[1] ?? m[2]).replace(/-(?:ps|node)$/, ""))
+      .filter((n) => /^fault-(?:register|signin|connector)/.test(n)),
+  );
+  for (const n of names) if (!(n in macFaults) && !waiting.includes(n)) problems.push(`Windows scenario ${n} has no Mac twin in FAULT_SCENARIOS and is not on the waiting list`);
+  for (const w of waiting) {
+    if (!names.has(w)) problems.push(`waiting-list name ${w} is no Windows fault-register or fault-signin scenario`);
+    if (w in macFaults) problems.push(`waiting-list name ${w} has a Mac twin: take it off the list`);
+  }
+  for (const n of Object.keys(macFaults)) if (!names.has(n)) problems.push(`Mac scenario ${n} has no Windows twin`);
+  if (!names.size) problems.push("the scan finds no Windows fault-register or fault-signin scenario");
+  return problems;
+}
+// childrenEnded (#355): the processes the stand-in recorded for a hung sign-in, read before the harness's clean-up. One still running is red, one gone
+// is not, and a phase whose stand-in recorded nothing is red too (the check needs the login-hang mode).
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-children-ended-"));
+  try {
+    expect("childrenEnded with nothing recorded is red", childrenEndedProblems(dir).length === 1);
+    fs.writeFileSync(path.join(dir, "fake-ms-hang.jsonl"), `${JSON.stringify({ at: "x", pids: [101, 202] })}\n`);
+    expect("childrenEnded with the stand-in's child still running is red", childrenEndedProblems(dir, 0, (pid) => pid === 202).length === 1);
+    expect("childrenEnded with both ended is green", childrenEndedProblems(dir, 0, () => false).length === 0);
+    expect("childrenEnded reads only this phase's lines", childrenEndedProblems(dir, 1, () => true).length === 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+const faultProblems = faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, FAULT_WAITING);
+expect(`every Windows fault-register and fault-signin scenario has a Mac twin in FAULT_SCENARIOS or is on the waiting list${faultProblems.length ? `: ${faultProblems.join("; ")}` : ""}`, faultProblems.length === 0);
+expect("a Windows fault-register scenario with no Mac twin and no waiting-list entry is reported", faultTwinProblems(FAULT_SCENARIOS, `${windowsScenarios}\nAdd-RouteScenario $Register 'fault-register-new-one' 'x' @()\n`, FAULT_WAITING).some((p) => /fault-register-new-one/.test(p)));
+expect("a Windows fault-signin scenario with no Mac twin is reported", faultTwinProblems(FAULT_SCENARIOS, `${windowsScenarios}\n  'fault-signin-new-one' = @{\n`, FAULT_WAITING).some((p) => /fault-signin-new-one/.test(p)));
+expect("a waiting-list name that has a Mac twin is reported", faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, [...FAULT_WAITING, "fault-register"]).some((p) => /fault-register has a Mac twin/.test(p)));
+expect("a waiting-list name that is no Windows scenario is reported", faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, [...FAULT_WAITING, "fault-register-gone"]).some((p) => /fault-register-gone is no Windows/.test(p)));
 // The words come from setup-check.mjs upload-words (uploadWords), which the installer shows in a dialog as paragraphs.
 const uploadDialog = uploadWords("first", "the Terminal window").join("\n\n");
 const macInstaller = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
@@ -1134,12 +1287,126 @@ const msLink = (name, more = {}) => {
 const linkOk = msLink("ms-link");
 expect("the link call prints its share address on standard output and exits 0", linkOk.status === 0 && /https:\/\/\S+\/share\/a\b/.test(linkOk.stdout) && linkOk.stderr === "");
 const linkNone = msLink("ms-link-no-url", { FAKE_MS_FAIL: "link-no-url" });
-expect("link-no-url: the link call exits 0 and prints one line with no web address", linkNone.status === 0 && linkNone.stdout.trim().split("\n").length === 1 && !/https?:\/\//.test(linkNone.stdout) && linkNone.stderr === "");
+expect("link-no-url: the link call exits 0, prints one line with no web address on standard output and one warning line on the error stream", linkNone.status === 0 && linkNone.stdout.trim().split("\n").length === 1 && !/https?:\/\//.test(linkNone.stdout) && linkNone.stderr.trim().split("\n").length === 1 && /no link was returned/.test(linkNone.stderr));
 const linkUrlFail = msLink("ms-link-url-fail", { FAKE_MS_FAIL: "link-url-fail", FORCE_COLOR: "1" });
 expect("link-url-fail: the link call prints its usual share address on standard output and exits 1", linkUrlFail.status === 1 && /https:\/\/\S+\/share\/a\b/.test(linkUrlFail.stdout));
 expect("link-url-fail: one red line on the error stream says it was told to fail", linkUrlFail.stderr.trim().split("\n").length === 1 && /told to fail \(FAKE_MS_FAIL=link-url-fail\)/.test(linkUrlFail.stderr) && linkUrlFail.stderr.includes(`${String.fromCharCode(27)}[31m`));
 const linkFail = msLink("ms-link-fail", { FAKE_MS_FAIL: "link" });
 expect("FAKE_MS_FAIL=link still prints no address and exits 1", linkFail.status === 1 && linkFail.stdout === "" && /told to fail \(FAKE_MS_FAIL=link\)/.test(linkFail.stderr));
+
+// ---- Microsoft builds the uploaded commit (spec #385, ticket #386): the stand-in setup tool's deploy, run in full mode ----
+// cmr-cli 1.1.0 deploys a Git-backed app (repoType native or github) by asking Microsoft to build the pushed commit; it packs no local
+// build. Run here as the harness runs it: a Git copy with a bare origin and no build folder, the snapshot named, CI left out of the
+// environment (the stand-in refuses every call as a service-principal sign-in when CI=true).
+{
+  const releaseLock = fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8");
+  const deployCopy = (name, repoType) => {
+    const dir = fresh(name);
+    const copy = path.join(dir, "copy");
+    const origin = path.join(dir, "origin.git");
+    const state = path.join(dir, "state");
+    fs.mkdirSync(copy, { recursive: true });
+    fs.mkdirSync(state, { recursive: true });
+    // Git with none of the run's GIT_ variables: a gate run from the hook names the real repository in GIT_DIR (#400).
+    const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+    const git = (args, cwd = copy) => execFileSync("git", ["-c", "user.name=Harness", "-c", "user.email=harness@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "pipe", env: gitEnv });
+    git(["init", "-q", "--bare", origin], dir);
+    git(["init", "-q", "-b", "main"]);
+    fs.writeFileSync(path.join(copy, "package-lock.json"), releaseLock);
+    const config = { appDisplayName: "Mordecai", appId: "a", buildEntryPoint: "index.html", buildPath: "dist", connectionReferences: {}, ...(repoType ? { repoType } : {}) };
+    fs.writeFileSync(path.join(copy, "ms.config.json"), `${JSON.stringify(config, null, 2)}\n`);
+    git(["add", "-A"]);
+    git(["commit", "-q", "-m", "Set up Mordecai"]);
+    git(["remote", "add", "origin", origin]);
+    git(["push", "-q", "origin", "main"]);
+    return { dir, copy, state, log: path.join(state, "ms.jsonl"), head: git(["rev-parse", "HEAD"]).toString().trim() };
+  };
+  const msRun = (c, args, more = {}) => {
+    const env = { PATH: process.env.PATH ?? "", FAKE_MS_CONTRACT: path.join(REPO_ROOT, "scripts", "install", "cli", "contract.json"), FAKE_MS_LOG: c.log, FAKE_MS_STATE: c.state, FAKE_MS_SIGNED_IN: "1", ...more };
+    return spawnSync(process.execPath, [MS, ...args], { cwd: c.copy, env, encoding: "utf8" });
+  };
+  const RED_PRINT = `${String.fromCharCode(27)}[31m`;
+  const native = deployCopy("ms-deploy-native", "native");
+  const nativeRun = msRun(native, ["app", "deploy"]);
+  const nativeLog = readJsonLines(native.log).at(-1) ?? {};
+  expect(`a native app deploys with no build folder, as Microsoft builds the pushed commit (exit ${nativeRun.status}: ${nativeRun.stderr.trim()})`, nativeRun.status === 0 && nativeRun.stdout.includes("Build queued; waiting for completion..."));
+  expect("a native deploy still logs whether a build folder was there, and the pushed commit", nativeLog.built === false && nativeLog.pushed === true && nativeLog.head === native.head);
+  const github = deployCopy("ms-deploy-github", "github");
+  expect("a github-backed app deploys with no build folder too", msRun(github, ["app", "deploy"]).status === 0);
+  const noType = deployCopy("ms-deploy-unset", "");
+  const noneDir = fresh("ms-init-none");
+  const noneCopy = { dir: noneDir, copy: path.join(noneDir, "copy"), state: path.join(noneDir, "state"), log: path.join(noneDir, "state", "ms.jsonl") };
+  fs.mkdirSync(noneCopy.copy, { recursive: true });
+  const noneInit = msRun(noneCopy, ["app", "init", "--display-name", "Mordecai", "--repo", "none"], { FAKE_MS_REMOTES: path.join(noneDir, "remotes") });
+  const noneConfig = fs.existsSync(path.join(noneCopy.copy, "ms.config.json")) ? JSON.parse(fs.readFileSync(path.join(noneCopy.copy, "ms.config.json"), "utf8")) : {};
+  expect(`app init records the repo type it was given (repoType ${noneConfig.repoType}, exit ${noneInit.status})`, noneInit.status === 0 && noneConfig.repoType === "none");
+  const noneDeploy = msRun(noneCopy, ["app", "deploy"]);
+  expect("an app registered with repo type none still needs a build folder", noneDeploy.status === 1 && noneDeploy.stderr.includes("Build output 'dist' not found. Run your build first."));
+  expect("an app whose registration names no repo type keeps the refusal too", msRun(noType, ["app", "deploy"]).stderr.includes("Build output 'dist' not found. Run your build first."));
+  const failedBuild = deployCopy("ms-deploy-build", "native");
+  const failedRun = msRun(failedBuild, ["app", "deploy"], { FAKE_MS_FAIL: "deploy-build", FORCE_COLOR: "1" });
+  const failedPrints = failedRun.stderr.trim().split("\n");
+  expect("deploy-build: Microsoft's build output on standard output after the queued line", failedRun.stdout.includes("Build queued; waiting for completion...") && /fake build log/i.test(failedRun.stdout));
+  expect(
+    `deploy-build: exit 1, the Build failed line in red with the commit, then a Session ID line (${JSON.stringify(failedRun.stderr)})`,
+    failedRun.status === 1 &&
+      failedPrints.length === 2 &&
+      failedPrints[0].startsWith(RED_PRINT) &&
+      failedPrints[0].includes(`Build failed: `) &&
+      failedPrints[0].includes(`(fake, FAKE_MS_FAIL=deploy-build). Commit SHA: ${failedBuild.head}.`) &&
+      /Session ID: /.test(failedPrints[1]),
+  );
+
+  // ---- The stand-in npm's lock modes (#386): install-lock and rewrite-lock; plain install and build answer as they always did ----
+  const npmDir = (name) => {
+    const dir = fresh(name);
+    fs.writeFileSync(path.join(dir, "package-lock.json"), releaseLock);
+    fs.writeFileSync(path.join(dir, "package.json"), '{ "name": "x", "dependencies": {} }\n');
+    return dir;
+  };
+  const resolvedIn = (dir) => (fs.readFileSync(path.join(dir, "package-lock.json"), "utf8").match(/"resolved"/g) ?? []).length;
+  const appInstall = ["install", "--no-fund", "--no-audit"];
+  const lockFailed = npmDir("npm-install-lock");
+  const lockFailedAnswer = npmAnswer(appInstall, { cwd: lockFailed, fails: new Set(["install-lock"]) });
+  expect("install-lock: the lock is left with no resolved field", resolvedIn(lockFailed) === 0 && JSON.parse(fs.readFileSync(path.join(lockFailed, "package-lock.json"), "utf8")).lockfileVersion === 3);
+  expect("install-lock: exit 1 with the reset's npm lines", lockFailedAnswer?.exit === 1 && lockFailedAnswer.stderr === npmErrorText(NPM_SAMPLES.ECONNRESET));
+  const lockRewritten = npmDir("npm-rewrite-lock");
+  const rewriteAnswer = npmAnswer(appInstall, { cwd: lockRewritten, fails: new Set(["rewrite-lock"]) });
+  expect("rewrite-lock: the same lock, then exit 0", rewriteAnswer?.exit === 0 && resolvedIn(lockRewritten) === 0 && fs.readFileSync(path.join(lockRewritten, "package-lock.json"), "utf8") === fs.readFileSync(path.join(lockFailed, "package-lock.json"), "utf8"));
+  const plainNpm = npmDir("npm-plain-install");
+  expect(
+    "a plain install answers as it always did and leaves the lock alone",
+    JSON.stringify(npmAnswer(appInstall, { cwd: plainNpm })) === JSON.stringify({ exit: 0, stdout: "added 0 packages (fake npm install)\n", stderr: "", faked: true }) && resolvedIn(plainNpm) === resolvedIn(REPO_ROOT),
+  );
+  expect(
+    "install fails with the reset as it always did, and leaves the lock alone",
+    JSON.stringify(npmAnswer(appInstall, { cwd: plainNpm, fails: new Set(["install"]) })) === JSON.stringify({ exit: 1, stdout: "", stderr: npmErrorText(NPM_SAMPLES.ECONNRESET), faked: true, sample: NPM_SAMPLES.ECONNRESET }) && resolvedIn(plainNpm) === resolvedIn(REPO_ROOT),
+  );
+  expect("a plain build answers as it always did", JSON.stringify(npmAnswer(["run", "build"], { cwd: plainNpm })) === JSON.stringify({ exit: 0, stdout: "vite: built in 0.01s (fake npm run build)\n", stderr: "", faked: true }));
+  expect("build fails as it always did", JSON.stringify(npmAnswer(["run", "build"], { cwd: plainNpm, fails: new Set(["build"]) })) === JSON.stringify({ exit: 1, stdout: "", stderr: "error during build:\n[vite]: Rollup failed to resolve import (fake, FAKE_NPM_FAIL=build)\n", faked: true }));
+  expect("the lock words leave the setup tool's install alone", npmAnswer(["ci", "--prefix", fresh("npm-lock-tool"), "--no-fund"], { cwd: plainNpm, fails: new Set(["install-lock", "rewrite-lock"]) }) === null);
+
+  // ---- The guard by each phase's last app install (#386), and lockKept ----
+  const npmCall = (argv, exit, at) => ({ argv, exit, at: `2026-12-11T10:00:${String(at).padStart(2, "0")}.000Z` });
+  const deployCall = (exit, at) => ({ argv: ["app", "deploy"], exit, at: `2026-12-11T10:00:${String(at).padStart(2, "0")}.000Z` });
+  const tool = npmCall(["ci", "--prefix", "/sb/setup", "--no-fund"], 0, 1);
+  const installOk = npmCall(appInstall, 0, 2);
+  const installFailed = npmCall(appInstall, 1, 2);
+  const build = (at) => npmCall(["run", "build"], 0, at);
+  expect("guard: a good install, then one build, passes", appBuildProblems({ npmCalls: [tool, installOk, build(3)], msCalls: [deployCall(0, 9)], pushes: 1, stopped: false }).length === 0);
+  expect("guard: a good install with no build after it is red", /no npm run build followed|0 npm run build/.test(appBuildProblems({ npmCalls: [tool, installOk], msCalls: [deployCall(0, 9)], pushes: 1, stopped: false }).join()));
+  expect("guard: a good install with two builds after it is red", /2 npm run build/.test(appBuildProblems({ npmCalls: [tool, installOk, build(3), build(4)], msCalls: [], pushes: 0, stopped: false }).join()));
+  expect("guard: the one extra run that passed is the last install", appBuildProblems({ npmCalls: [installFailed, npmCall(appInstall, 0, 3), build(4)], msCalls: [], pushes: 0, stopped: true }).length === 0);
+  expect("guard: a failed install that ended in a stop with no push or deploy passes", appBuildProblems({ npmCalls: [tool, installFailed], msCalls: [], pushes: 0, stopped: true }).length === 0);
+  expect("guard: a failed install that ended in a stop, then a push, is red", /upload/.test(appBuildProblems({ npmCalls: [installFailed], msCalls: [], pushes: 1, stopped: true }).join()));
+  expect("guard: a failed install that ended in a stop, then a deploy, is red", /app deploy/.test(appBuildProblems({ npmCalls: [installFailed], msCalls: [deployCall(1, 5)], pushes: 0, stopped: true }).join()));
+  expect("guard: a phase with no app install has nothing to hold", appBuildProblems({ npmCalls: [tool], msCalls: [], pushes: 0, stopped: true }).length === 0);
+  const deployed = readJsonLines(native.log);
+  expect("lockKept: the uploaded commit's lock is the release's", lockKeptProblems({ appDir: native.copy, msCalls: deployed, release: releaseLock }).length === 0);
+  expect("lockKept: a lock that differs from the release's is red", /package-lock\.json/.test(lockKeptProblems({ appDir: native.copy, msCalls: deployed, release: `${releaseLock} ` }).join()));
+  expect("lockKept: no uploaded commit is red", /no commit/.test(lockKeptProblems({ appDir: native.copy, msCalls: [], release: releaseLock }).join()));
+  expect("lockKept is a phase key the runner knows", PHASE_KEYS.includes("lockKept"));
+}
 
 // ---- A run that waits for ever ends red, naming what it waited on ----
 
@@ -1257,7 +1524,7 @@ expect("the getter file the update icon is served is in the repository", fs.exis
     const top = pin.file.replace(/\.tar\.gz$/, "");
     expect(`${chip}: the archive is in Node.js's layout, a top folder with bin/node and bin/npm, both programs`, entries.map((e) => e.name).sort().join() === `${top}/bin/node,${top}/bin/npm` && entries.every((e) => (e.mode & 0o111) !== 0));
     const node = entries.find((e) => e.name.endsWith("/bin/node")).body.toString("utf8");
-    expect(`${chip}: its node prints the listed version for the version switch, notes its other calls and runs the runner's Node.js`, node.includes(`--version | -v) echo v${pin.version}; exit 0`) && /own-node\.jsonl/.test(node) && /exec '\/n\/bin\/node' "\$@"/.test(node));
+    expect(`${chip}: its node prints the listed version for the version switch, notes its other calls and runs the runner's Node.js`, node.includes(`--version | -v) echo 'v${pin.version}'; exit 0`) && /own-node\.jsonl/.test(node) && /exec '\/n\/bin\/node' "\$@"/.test(node));
     expect(`${chip}: its npm runs the stand-in npm`, entries.find((e) => e.name.endsWith("/bin/npm")).body.toString("utf8").includes(`exec '/sb/harness/bin/npm' "$@"`));
     expect(`${chip}: the list line is in the downloads list's format with the archive's real hash`, good.lines.find((l) => l.chip === chip).hash === sha256(fs.readFileSync(path.join(dl, "good", pin.file))) && /^node \d+\.\d+\.\d+ darwin-(arm64|x64) [0-9a-f]{64} node-v\d+\.\d+\.\d+-darwin-(arm64|x64)\.tar\.gz$/m.test(fs.readFileSync(path.join(dl, "good.txt"), "utf8")));
     for (const variant of DOWNLOAD_VARIANTS.filter((v) => v !== "good")) {
@@ -1272,7 +1539,7 @@ expect("the getter file the update icon is served is in the repository", fs.exis
         "short-hash": () => mine.hash.length === 63 && Boolean(there),
         "bad-archive": () => Boolean(there) && program === null && mine.hash === sha256(there),
         "not-a-program": () => Boolean(program) && (program.mode & 0o111) === 0 && mine.hash === sha256(there),
-        "other-version": () => Boolean(program) && (program.mode & 0o111) !== 0 && !program.body.toString("utf8").includes(`echo v${pin.version};`) && /echo v\d+\.\d+\.\d+;/.test(program.body.toString("utf8")) && mine.hash === sha256(there),
+        "other-version": () => Boolean(program) && (program.mode & 0o111) !== 0 && !program.body.toString("utf8").includes(`echo 'v${pin.version}';`) && /echo 'v\d+\.\d+\.\d+';/.test(program.body.toString("utf8")) && mine.hash === sha256(there),
       }[variant]();
       expect(`${chip}: the ${variant} variant of the Node.js download differs from the good one only in what it names`, ok === true);
     }
@@ -1305,16 +1572,41 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("setupNode listed reports a node that isn't the listed version (the stale one), and passes where it is", process.platform === "win32" || (setupNodeProblems("listed", path.join(stale, ".mordecai-setup"), "24.24.0").length === 1 && setupNodeProblems(undefined, path.join(stale, ".mordecai-setup")).length === 0));
 }
 
-// The no-icon uninstall line: every address in INSTALL.md's Mac line is one the curl stand-in routes or knows.
+// The Mac's documented lines (#315, #316), read from INSTALL.md through the guide's reader: three kinds, each one line, each asking curl for two addresses
+// the stand-in routes (the raw address, then the same file as a release download on github.com); every other address in a line's text is one it knows
+// (Mordecai.zip).
 {
-  const line = macUninstallLine();
-  expect("INSTALL.md has the Mac no-icon uninstall line, one /bin/bash -c line", line !== null && /^\/bin\/bash -c "\$\(curl -fsSL https:\/\/[^)]+uninstall-mac\.sh\)"$/.test(line));
-  expect("every address in INSTALL.md's Mac uninstall line is one the curl stand-in routes or knows", uninstallLineProblems(line).length === 0 && addressesIn(line).join() === UNINSTALL_LINE_ADDRESS);
-  expect("the stand-in's address names the file of the working tree that it serves", UNINSTALL_LINE_ADDRESS.endsWith(`/${UNINSTALL_LINE_FILE}`) && fs.existsSync(path.join(REPO_ROOT, UNINSTALL_LINE_FILE)));
-  expect("a line whose address changed is red, naming it", /fetches https:\/\/example\.com\/x\.sh, which the curl stand-in neither routes nor knows/.test(uninstallLineProblems('/bin/bash -c "$(curl -fsSL https://example.com/x.sh)"').join()));
-  expect("a second address in the line is red too", uninstallLineProblems(`/bin/bash -c "$(curl -fsSL ${UNINSTALL_LINE_ADDRESS} https://example.com/y.sh)"`).length === 1);
-  expect("a guide with no such line, or two, is red", uninstallLineProblems(macUninstallLine("nothing here")).length === 1 && macUninstallLine(`${"  " + line}\n${line}\n`) === null);
-  expect("the uninstall-line entry is one every phase may name, and runs the uninstaller's own dialogs", ENTRIES.includes("uninstall-line"));
+  const guideOf = (...lines) => readGuide(["# Guide", "", "## The quickest way", "", "```bash", ...lines, "```", ""].join("\n"));
+  const install = macGuideLine("install", readGuide());
+  const gestalt = macGuideLine("gestalt", readGuide());
+  const uninstall = macGuideLine("uninstall", readGuide());
+  const shape = (kind, text) => text !== null && /^for u in https:\/\/\S+ https:\/\/\S+; do s="\$\(curl -fsSL "\$u"\)" \|\| s=""; case "\$s" in '#!'\*\) break;; esac; done; case "\$s" in '#!'\*\) (MORDECAI_GESTALT=1 )?\/bin\/bash -c "\$s";; \*\) echo "[^"]*"; \(exit 1\);; esac$/.test(text) && text.includes(kind === "uninstall" ? "uninstall-mac.sh" : "get-mordecai.sh");
+  expect("INSTALL.md has the three Mac lines, each one line, in the documented shape (two addresses tried in order, a download held in a variable, '#!' tested, (exit 1), never exit)", shape("install", install) && shape("gestalt", gestalt) && shape("uninstall", uninstall) && [install, gestalt, uninstall].every((l) => !/(^|[^(])\bexit\b(?! 1\))/.test(l)));
+  expect("the install line is the guide's first Mac line under The quickest way, and carries no Gestalt prefix; the Gestalt line carries it once", !install.includes("MORDECAI_GESTALT") && gestalt.split("MORDECAI_GESTALT=1").length === 2);
+  expect("every address a line asks curl for is one the curl stand-in routes, every other address one it knows", [["install", install], ["gestalt", gestalt], ["uninstall", uninstall]].every(([k, l]) => lineAddressProblems(l, k).length === 0) && addressesIn(uninstall).filter((u) => u === UNINSTALL_LINE_ADDRESS).length === 1);
+  expect("each kind's addresses name the file of the working tree that the stand-in serves (the second is the same file on the installer release), and the line lists them in that order", Object.entries(LINE_ROUTES).every(([k, r]) => r.address.endsWith(`/${r.file}`) && r.second === `https://github.com/parthalon025/mordecai/releases/download/installer/${r.file.split("/").pop()}` && fs.existsSync(path.join(REPO_ROOT, r.file)) && macGuideLine(k, readGuide()).startsWith(`for u in ${r.address} ${r.second}; do `)) && UNINSTALL_LINE_FILE === LINE_ROUTES.uninstall.file);
+  expect("a line whose address changed is red, naming it, in the one-address form and in the two-address form", /fetches https:\/\/example\.com\/x\.sh, which the curl stand-in neither routes nor knows/.test(lineAddressProblems('s="$(curl -fsSL https://example.com/x.sh)" || s=""', "uninstall").join()) && /fetches https:\/\/example\.com\/x\.sh, which the curl stand-in neither routes nor knows/.test(lineAddressProblems(uninstall.replace(/^for u in \S+ /, "for u in https://example.com/x.sh "), "uninstall").join()));
+  expect("the two-address form passes the guard (both addresses are routed), a third address asked is red too, and so is an address in the text that nothing knows", lineAddressProblems(uninstall, "uninstall").length === 0 && lineAddressProblems(uninstall.replace("; do ", " https://example.com/y.sh; do "), "uninstall").length === 1 && lineAddressProblems(`${uninstall} # https://example.com/z`, "uninstall").length === 1 && lineAddressProblems(install, "install").length === 0);
+  expect("today's form of a line (bash -c on the curl text) still names its address, so the harness runs it and shows today's failure instead of failing to start", lineAddressProblems('/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"', "install").length === 0);
+  expect("a guide with no such line is red, and so is one with two of a kind other than install", lineAddressProblems(macGuideLine("uninstall", guideOf("nothing here")), "uninstall").length === 1 && macGuideLine("uninstall", guideOf(uninstall, uninstall)) === null && macGuideLine("gestalt", guideOf(gestalt, gestalt)) === null);
+  expect("the install line is the first Mac line under The quickest way, not an earlier or later one", macGuideLine("install", readGuide(["# G", "", "```", install.replace("get-mordecai", "early"), "```", "", "## The quickest way", "", install, "", "## Later", "", install.replace("get-mordecai", "late")].join("\n"))) === install);
+  expect("the line entry is one every phase may name, with its own keys and shells", ENTRIES.includes("line") && !ENTRIES.includes("uninstall-line") && ["kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder"].every((k) => PHASE_KEYS.includes(k)) && Object.keys(LINE_SHELLS).join() === "bash,zsh" && LINE_SHELLS.bash.join(" ") === "/bin/bash --norc -i -c" && LINE_SHELLS.zsh.join(" ") === "/bin/zsh -f -i -c");
+  expect("a route for a mode is the file alone to serve it, else { mode, file }; an unknown mode is refused", lineRoute("serve", "f") === "f" && lineRoute(undefined, "f") === "f" && lineRoute("partial", "f").mode === "partial" && lineRoute("unreachable", "f").file === "f" && (() => { try { lineRoute("sideways", "f"); return false; } catch { return true; } })());
+  expect("exitStatus: nonzero wants a failing status, zero wants 0, neither accepts a status never recorded", exitStatusProblems("nonzero", 1).length === 0 && exitStatusProblems("nonzero", 0).length === 1 && exitStatusProblems("zero", 0).length === 0 && exitStatusProblems("zero", 2).length === 1 && exitStatusProblems("nonzero", null).length === 1 && exitStatusProblems(undefined, 5).length === 0);
+  const home = fresh("no-app-folder");
+  expect("noAppFolder: a Mordecai folder that exists is red, one that doesn't is green, and a phase that names nothing is not held", noAppFolderProblems(true, path.join(home, "Mordecai")).length === 0 && noAppFolderProblems(true, home).length === 1 && noAppFolderProblems(undefined, home).length === 0);
+  expect("curlAsked: the addresses asked, exactly and in order", curlAskedProblems(["a"], [{ url: "a" }]).length === 0 && curlAskedProblems(["a"], []).length === 1 && curlAskedProblems(["a"], [{ url: "a" }, { url: "b" }]).length === 1 && curlAskedProblems(["a", "b"], [{ url: "b" }, { url: "a" }]).length === 1 && curlAskedProblems(undefined, [{ url: "a" }]).length === 0);
+  expect("job-control noise from an interactive shell is dropped from the transcript, and nothing else is", withoutJobControlNoise("bash: no job control in this shell\nzsh: no job control in this shell\nbash: cannot set terminal process group (123): Inappropriate ioctl for device\nSetup stopped: couldn't download\nbash: line 1: command not found") === "Setup stopped: couldn't download\nbash: line 1: command not found");
+  const lineScenarios = Object.keys(SCENARIOS).filter((n) => n.startsWith("line-"));
+  const lineGroup = CI_GROUPS.find((g) => g.step === "The Mac line scenarios (#315, #316)");
+  expect("the fifteen line scenarios are one CI group, each green with exit code 0, and its phases name only what this runner knows", lineScenarios.join() === Object.keys(LINE_SCENARIOS).join() && lineScenarios.length === 15 && Object.keys(lineGroup?.scenarios ?? {}).join() === lineScenarios.join() && Object.values(lineGroup.scenarios).every((c) => c === 0) && lineScenarios.every((n) => SCENARIOS[n].expect === "green" && SCENARIOS[n].phases.every((p) => ENTRIES.includes(p.entry) && unknownPhaseKeys(p).length === 0 && linePhaseProblem(p) === null && phaseModeProblem(p) === null)));
+  expect("a line phase that must fail names no check and no expectStop, the others name a check", lineScenarios.every((n) => SCENARIOS[n].phases.every((p) => p.entry !== "line" || (p.exitStatus === "nonzero" ? p.check === undefined && p.expectStop === undefined : p.check !== undefined))));
+  expect("a line key on another entry, an unknown shell, kind or mode, and an exitStatus that is neither word are refused by name", /belongs to the line entry/.test(linePhaseProblem({ entry: "package", shell: "zsh" })) && /Unknown shell 'fish'/.test(linePhaseProblem({ entry: "line", shell: "fish" })) && /Unknown line kind 'x'/.test(linePhaseProblem({ entry: "line", kind: "x" })) && /Unknown curl mode 'x'/.test(linePhaseProblem({ entry: "line", curl: "x" })) && /Unknown curl mode 'y'/.test(linePhaseProblem({ entry: "line", curlSecond: "y" })) && /Unknown exitStatus 'x'/.test(linePhaseProblem({ entry: "line", exitStatus: "x" })) && linePhaseProblem({ entry: "line", kind: "gestalt", shell: "zsh", curl: "partial", exitStatus: "zero" }) === null);
+  expect("the install stop of each failure scenario is the line's own words", lineScenarios.filter((n) => !["line-uninstall-blocked", "line-gestalt-works", "line-works-bash", "line-works-zsh", "line-first-address-only"].includes(n) && !n.startsWith("line-second-address")).every((n) => SCENARIOS[n].phases.some((p) => (p.sawInWindow ?? []).some((re) => new RegExp(re).test(echoedStop(install))))));
+  expect("the uninstall stop of line-uninstall-blocked is the uninstall line's own words", SCENARIOS["line-uninstall-blocked"].phases[1].sawInWindow.some((re) => new RegExp(re).test(echoedStop(uninstall))));
+}
+function echoedStop(line) {
+  return /echo "([^"]*)"/.exec(line)?.[1] ?? "";
 }
 
 // The Node.js scenarios: all green since #367, each in the one CI step with exit code 0, the choice guarded.
@@ -1328,10 +1620,10 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("every Node.js scenario phase names only modes, keys and entries this runner knows", names.every((n) => SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
   expect("no Node.js phase names a git mode (the noNode wrapper is the one stand-in git)", names.every((n) => SCENARIOS[n].phases.every((p) => p.git === undefined)));
   expect("a fallback scenario's phases keep the Terminal's words in their saw lists (the announced line, the choice, the download, the ready line)", ["downloads list named by MORDECAI_DOWNLOADS", "Download Node.js for Mordecai only", "Downloading Node.js", "is ready in the setup folder"].every((w) => SCENARIOS["node-fallback"].phases[0].saw.join("\n").replace(/\\s\+/g, " ").replace(/\\(.)/g, "$1").includes(w)));
-  // The new question's rule is first among those about Node.js, as the spec says, and the refused-button list no longer names "Open download page" (the page choice is a list item).
+  // The new question's rule is first among those about Node.js, as the spec says, and the refused-button list keeps "Open download page" (the page choice is a list item answered with OK).
   const question = "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.\n\nMordecai needs Node.js, version 24 or newer.";
   const rule = SETUP_DIALOGS.find((r) => new RegExp(r.match).test(question));
-  expect("the question's rule is before today's rule, with or without the announced line, and answers with the download choice", rule?.choose === "Download Node.js for Mordecai only" && SETUP_DIALOGS.indexOf(rule) < SETUP_DIALOGS.findIndex((r) => r.match === "^Mordecai needs ") && new RegExp(rule.match).test("Mordecai needs Node.js, version 24 or newer.") && !NEVER_CLICK.includes("Open download page"));
+  expect("the question's rule is before today's rule, with or without the announced line, and answers with the download choice", rule?.choose === "Download Node.js for Mordecai only" && SETUP_DIALOGS.indexOf(rule) < SETUP_DIALOGS.findIndex((r) => r.match === "^Mordecai needs ") && new RegExp(rule.match).test("Mordecai needs Node.js, version 24 or newer.") && NEVER_CLICK.includes("Open download page"));
   const list = dialog("choose", question, ["Cancel", "OK"], ["Download Node.js for Mordecai only", "Open the download page"]);
   const good = { leverDir: "/sb/downloads", sandboxDir: "/sb/downloads" };
   expect("the Download choice is answered when MORDECAI_DOWNLOAD_DIR names the sandbox's folder, printed as the real osascript prints it", answerDialog(SETUP_DIALOGS, list, good).problem === null && answerDialog(SETUP_DIALOGS, list, good).stdout === "Download Node.js for Mordecai only\n");
@@ -1370,6 +1662,68 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   }
   expect("an unknown fixture is refused", /Unknown proxySettings 'pac'/.test(proxyPhaseProblem({ proxySettings: "pac" }) ?? ""));
   expect("runProxy without the manual fixture is refused", /needs proxySettings manual/.test(proxyPhaseProblem({ runProxy: "fixture" }) ?? ""));
+  // The upload's proxies (#382): held is port 1 on loopback, own the stand-in Git host's proxy, each in both letter cases and with no
+  // fixture needed; gitProxy held is Git's own http.proxy for this run only; proxyAnswer says how the stand-in host answers a CONNECT.
+  const held = proxyPhase({ dir, phase: { entry: "package", runProxy: "held" }, index: 4, port });
+  expect("runProxy held sets the run's proxy in both letter cases to port 1 on loopback", HELD_PROXY === "http://127.0.0.1:1" && ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => held.extra?.[n] === HELD_PROXY));
+  const standIn = proxyPhase({ dir, phase: { entry: "package", proxySettings: "manual", runProxy: "own" }, index: 5, port });
+  expect("runProxy own sets the run's proxy to the stand-in Git host's, the manual fixture's proxy", standIn.standIn === proxy && ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => standIn.extra?.[n] === proxy));
+  const gitHeld = proxyPhase({ dir, phase: { entry: "package", gitProxy: "held" }, index: 6, port });
+  expect("gitProxy held is Git's own http.proxy for this run, and no proxy variable", gitHeld.extra?.GIT_CONFIG_COUNT === "1" && gitHeld.extra.GIT_CONFIG_KEY_0 === "http.proxy" && gitHeld.extra.GIT_CONFIG_VALUE_0 === HELD_PROXY && !("HTTPS_PROXY" in gitHeld.extra) && envProxyProblems(gitHeld.extra).length === 0);
+  expect("an unknown runProxy is refused", /Unknown runProxy 'corporate'/.test(proxyPhaseProblem({ runProxy: "corporate" }) ?? ""));
+  expect("an unknown gitProxy is refused", /Unknown gitProxy 'fixture'/.test(proxyPhaseProblem({ gitProxy: "fixture" }) ?? ""));
+  expect("an unknown proxyAnswer is refused", /Unknown proxyAnswer 'cert'/.test(proxyPhaseProblem({ proxyAnswer: "cert" }) ?? ""));
+  const hostDir = fs.mkdtempSync(path.join(scratch, "host-"));
+  setFakeGitHostRun({ harness: hostDir }, 2, "init-remote-proxy", "sign-in");
+  expect("the stand-in Git host's run file holds the run, its FAKE_MS_FAIL words and the proxy answer, a line each", fs.readFileSync(path.join(hostDir, "fake-git-host.txt"), "utf8") === "2\ninit-remote-proxy\nsign-in\n");
+  // pushProxied, connects, connectTo: what Git's event trace and the stand-in host's log show, against a phase's keys.
+  const upload = { pushProxied: ["held", "stand-in+loopback"], connects: 1, connectTo: "git.fake-ms.invalid:443" };
+  const connect = (where) => ({ run: 1, method: "CONNECT", path: where, status: 407 });
+  expect("pushes and a CONNECT as the phase names them pass", pushProxyProblems({ pushes: ["held", "stand-in+loopback"], hostCalls: [connect("git.fake-ms.invalid:443")], phase: upload }).length === 0);
+  expect("pushes that went another way are red, naming both", /\[direct\], not \[held, stand-in\+loopback\]/.test(pushProxyProblems({ pushes: ["direct"], hostCalls: [connect("git.fake-ms.invalid:443")], phase: upload }).join()));
+  expect("a second CONNECT is red", /answered 2 CONNECT/.test(pushProxyProblems({ pushes: upload.pushProxied, hostCalls: [connect("git.fake-ms.invalid:443"), connect("git.fake-ms.invalid:443")], phase: upload }).join()));
+  expect("a CONNECT to another host is red, naming it", /asked for github\.com:443/.test(pushProxyProblems({ pushes: upload.pushProxied, hostCalls: [connect("github.com:443")], phase: upload }).join()));
+  expect("connects 0 holds no CONNECT", pushProxyProblems({ pushes: ["direct"], hostCalls: [{ run: 1, method: "GET", path: "/x.git/info/refs" }], phase: { pushProxied: ["direct"], connects: 0 } }).length === 0);
+  // A traced Git run records its proxy variables (#382): three pushes to a folder on this machine, run with the harness's
+  // GIT_TRACE2_EVENT and GIT_TRACE2_ENV_VARS, read back as held, stand-in with loopback left out, and direct. The red fixture: the same
+  // push with HTTPS_PROXY set but no GIT_TRACE2_ENV_VARS reads as direct, so a harness that lost the list fails pushProxied.
+  const gitDir = fs.mkdtempSync(path.join(scratch, "trace2-"));
+  const emptyConfig = path.join(gitDir, "gitconfig");
+  fs.writeFileSync(emptyConfig, "");
+  const quiet = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(GIT_|GCM_)/i.test(k) && !PROXY_ENV_NAMES.includes(k.toUpperCase())));
+  const gitRun = (args, more = {}) => spawnSync("git", args, { env: { ...quiet, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: emptyConfig, GIT_TERMINAL_PROMPT: "0", ...more }, encoding: "utf8" });
+  const bare = path.join(gitDir, "remote.git");
+  const work = path.join(gitDir, "work");
+  gitRun(["init", "-q", "--bare", bare]);
+  gitRun(["init", "-q", work]);
+  gitRun(["-C", work, "-c", "user.name=selftest", "-c", "user.email=selftest@example.invalid", "commit", "-q", "--allow-empty", "-m", "one"]);
+  const sandbox = { gitTrace2: path.join(gitDir, "git-trace2.jsonl") };
+  const push = (branch, more) => gitRun(["-C", work, "push", "-q", bare, `HEAD:refs/heads/${branch}`], { GIT_TRACE2_EVENT: sandbox.gitTrace2, GIT_TRACE2_ENV_VARS, ...more });
+  push("a", { HTTPS_PROXY: HELD_PROXY, https_proxy: HELD_PROXY });
+  push("b", { HTTPS_PROXY: proxy, https_proxy: proxy, NO_PROXY: "localhost,127.0.0.1,::1", no_proxy: "localhost,127.0.0.1,::1" });
+  push("c", {});
+  const routes = pushRoutes(sandbox, proxy);
+  expect(`a traced Git run records its proxy variables: want held, stand-in+loopback, direct; got ${routes.join(", ")}`, routes.join(",") === "held,stand-in+loopback,direct");
+  expect("reading the trace skips the pushes of earlier phases", pushRoutes(sandbox, proxy, 2).join(",") === "direct");
+  const unlisted = { gitTrace2: path.join(gitDir, "git-trace2-unlisted.jsonl") };
+  gitRun(["-C", work, "push", "-q", bare, "HEAD:refs/heads/d"], { GIT_TRACE2_EVENT: unlisted.gitTrace2, HTTPS_PROXY: HELD_PROXY, https_proxy: HELD_PROXY });
+  expect(`a Git run traced without GIT_TRACE2_ENV_VARS records no proxy variable (red fixture): want direct, got ${pushRoutes(unlisted, proxy).join(", ")}`, pushRoutes(unlisted, proxy).join(",") === "direct");
+  expect("no trace file reads as no pushes", pushRoutes({ gitTrace2: path.join(gitDir, "none.jsonl") }, proxy).length === 0);
+  // The trace records the run's own proxy variables (a Git before 2.42 or so as they are; a newer one with the password <REDACTED>, the
+  // user name kept), so a made-up user:secret@ (runProxy credential, #381) is written <credentials> before any check reads the harness's
+  // logs (notLogged). A real push, then a line as an older Git writes it; a command line that carried it keeps it, where notLogged sees it.
+  const withCredentials = { gitTrace2: path.join(gitDir, "git-trace2-credentials.jsonl") };
+  const credentialProxy = "http://user:secret@127.0.0.1:1";
+  gitRun(["-C", work, "push", "-q", bare, "HEAD:refs/heads/e"], { GIT_TRACE2_EVENT: withCredentials.gitTrace2, GIT_TRACE2_ENV_VARS, HTTPS_PROXY: credentialProxy, https_proxy: credentialProxy });
+  fs.appendFileSync(withCredentials.gitTrace2, `${JSON.stringify({ event: "def_param", sid: "older", param: "HTTPS_PROXY", value: credentialProxy })}\n`);
+  hideTraceCredentials(withCredentials.gitTrace2);
+  const hidden = fs.readFileSync(withCredentials.gitTrace2, "utf8");
+  expect("hiding writes the proxy variables' user name and password as <credentials>, and the trace still reads", !/secret|user:/.test(hidden) && /http:\/\/<credentials>@127\.0\.0\.1:1/.test(hidden) && pushRoutes(withCredentials, proxy).join(",") === "other http://<credentials>@127.0.0.1:1");
+  expect("notLogged finds nothing in a trace that was hidden", notLoggedProblems({ harness: gitDir, texts: ["secret"] }).every((p) => !p.includes("git-trace2-credentials")));
+  const onCommandLine = path.join(gitDir, "git-trace2-argv.jsonl");
+  fs.writeFileSync(onCommandLine, `${JSON.stringify({ event: "start", sid: "1", argv: ["git", "-c", `http.proxy=${credentialProxy}`, "push"] })}\n`);
+  hideTraceCredentials(onCommandLine);
+  expect("a credential on Git's command line stays in the trace, where notLogged finds it", /secret/.test(fs.readFileSync(onCommandLine, "utf8")));
   // A fixture or a phase proxy off 127.0.0.1 is refused.
   for (const [what, text] of [
     ["a made-up proxy host", HARNESS_MAC_PROXY_SETTINGS.manual.replaceAll("127.0.0.1", "proxy.fabrikam.example")],
@@ -1404,12 +1758,38 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("npm installs that went another way are red, naming both", /\[direct,direct,proxy\], not \[direct,proxy,proxy\]/.test(npmProxyProblems({ npmCalls: [recovered[0], via(2, ci, ""), recovered[2]], msCalls: [], phase: { npmProxied: phase.npmProxied }, proxy }).join()));
   expect("a call after the retry off the proxy is red, naming it", /ms app deploy/.test(npmProxyProblems({ npmCalls: recovered, msCalls: [msThrough[0], via(5, ["app", "deploy"], "")], phase: { proxyStays: true }, proxy }).join()));
   expect("no call through the proxy at all is red where it must stay", npmProxyProblems({ npmCalls: [recovered[0]], msCalls: [], phase: { proxyStays: true }, proxy }).length === 1);
+  // msSameEnv (#357): the sign-in got the same proxy record and NODE_OPTIONS as registering; a different NO_PROXY, a missing trust option or a
+  // pattern no call matched is red.
+  const trusted = (call, nodeOptions = "--use-system-ca") => ({ ...call, nodeOptions });
+  const sameEnv = { msSameEnv: { "^auth login$": "^app init" } };
+  const init = trusted(via(6, ["app", "init", "--display-name", "Mordecai"], proxy));
+  expect("a sign-in with registering's proxy and trust settings passes msSameEnv", msSameEnvProblems([trusted(via(3, ["auth", "login"], proxy)), init], sameEnv).length === 0);
+  expect("a sign-in whose NO_PROXY differs from registering's is red", msSameEnvProblems([trusted(via(3, ["auth", "login"], proxy, { noProxy: ".local" })), init], sameEnv).length === 1);
+  expect("a sign-in without registering's trust option is red", msSameEnvProblems([trusted(via(3, ["auth", "login"], proxy), ""), init], sameEnv).length === 1);
+  expect("a sign-in off the proxy is red", msSameEnvProblems([trusted(via(3, ["auth", "login"], "")), init], sameEnv).length === 1);
+  expect("msSameEnv with no sign-in logged is red", /no ms call matched \^auth login\$/.test(msSameEnvProblems([init], sameEnv).join()));
   // noCanary: a file named CANARY anywhere in the sandbox is red.
   const sandboxDir = fs.mkdtempSync(path.join(scratch, "canary-"));
   fs.mkdirSync(path.join(sandboxDir, "home", "Documents"), { recursive: true });
   expect("no CANARY file passes", canaryProblems(sandboxDir).length === 0);
   fs.writeFileSync(path.join(sandboxDir, "home", "Documents", "CANARY"), "");
   expect("a CANARY file anywhere in the sandbox is red", canaryProblems(sandboxDir).length === 1);
+  // The setup tool's proxy retry (#381): the run's own proxy whatever the fixture, the same behind a user name, msProxied and notLogged.
+  const own = proxyPhase({ dir, phase: { entry: "package", runProxy: "own" }, index: 4, port });
+  expect("runProxy own sets the run's proxy in both letter cases with the no-proxy fixture, and checks calls against it", !own.problem && ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => own.extra[n] === proxy) && own.proxy === proxy && own.extra.FAKE_NPM_PROXY === "");
+  const credential = proxyPhase({ dir, phase: { entry: "package", runProxy: "credential" }, index: 5, port });
+  expect("runProxy credential puts a made-up user name and password before the run's proxy, which the 127.0.0.1 guard allows", credential.extra.HTTPS_PROXY === `http://user:secret@127.0.0.1:${port}` && envProxyProblems(credential.extra).length === 0);
+  expect("an unknown runProxy is refused", /Unknown runProxy 'pac'/.test(proxyPhaseProblem({ runProxy: "pac" }) ?? ""));
+  const logins = [via(1, ["auth", "login"], ""), via(2, ["auth", "login"], proxy)];
+  expect("a sign-in tried once more through the proxy passes msProxied", npmProxyProblems({ msCalls: logins, phase: { msProxied: { "^auth login$": ["direct", "proxy"] } }, proxy }).length === 0);
+  expect("a second sign-in off the proxy is red, naming the kind", /auth login\$ went \[direct,direct\]/.test(npmProxyProblems({ msCalls: [logins[0], via(2, ["auth", "login"], "")], phase: { msProxied: { "^auth login$": ["direct", "proxy"] } }, proxy }).join()));
+  const logged = fs.mkdtempSync(path.join(scratch, "logged-"));
+  fs.mkdirSync(path.join(logged, "harness"));
+  fs.writeFileSync(path.join(logged, "harness", "fake-ms.jsonl"), `{"proxy":{"https":"${withoutCredentials("http://user:secret@127.0.0.1:1")}"}}\n`);
+  fs.writeFileSync(path.join(logged, "run.log"), "Extra environment: HTTPS_PROXY=http://<credentials>@127.0.0.1:1\n");
+  expect("logs that write the user name and password as <credentials> pass notLogged", notLoggedProblems({ harness: path.join(logged, "harness"), log: path.join(logged, "run.log"), texts: ["secret"] }).length === 0);
+  fs.appendFileSync(path.join(logged, "harness", "fake-ms.jsonl"), '{"proxy":{"https":"http://user:SECRET@127.0.0.1:1"}}\n');
+  expect("a harness log that holds the password, in any letter case, is red, naming the file", /fake-ms\.jsonl holds 'secret'/.test(notLoggedProblems({ harness: path.join(logged, "harness"), texts: ["secret"] }).join()));
   // The proxy scenarios: the unknown-key guard knows their keys, and no phase sets a proxy in env.
   expect("every scenario's phases pass the proxy guard", Object.values(SCENARIOS).every((def) => def.phases.every((p) => proxyPhaseProblem(p) === null)));
 }
@@ -1439,6 +1819,117 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("every Git Credential Manager phase names only modes, keys and entries this runner knows", names.every((n) => GCM_SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
   expect("every scenario of setup's own copy runs on a Mac with no Git Credential Manager", names.filter((n) => /^gcm-(none|declined|fetch-|own-)/.test(n)).every((n) => GCM_SCENARIOS[n].phases.every((p) => p.gcm === "none")));
   expect("every download failure keeps only the mark, or nothing for a pin setup can't use", names.filter((n) => n.startsWith("gcm-fetch-")).every((n) => { const p = GCM_SCENARIOS[n].phases[0]; return p.setupLacks.includes("gcm-unpack") && p.setupLacks.includes("gcm-download.tar.gz") && p.setupLacks.includes("gcm"); }));
+}
+
+// ---- Sharing (spec #295, #301): the setting, the clipboard, the per-phase answers, and the words ----
+
+{
+  const setup = fresh("share-later");
+  const file = path.join(setup, "share-later");
+  expect("no share-later file reads absent, and is red when the scenario says yes", shareLaterProblems(setup, "absent").length === 0 && shareLaterProblems(setup, "yes").join() === "the setup folder's 'share-later' reads absent, not yes");
+  expect("a phase that names no shareLater is not held to the setting", shareLaterProblems(setup, undefined).length === 0);
+  expect("a shareLater that is neither yes nor absent is refused", shareLaterProblems(setup, "maybe").length === 1);
+  for (const text of ["yes\n", "yes\r\n", " YES ", "Yes\nand a second line"]) {
+    fs.writeFileSync(file, text);
+    expect(`share-later written as ${JSON.stringify(text)} reads yes (first line, trimmed, any letter case), and is red when the scenario says absent`, shareLaterProblems(setup, "yes").length === 0 && shareLaterProblems(setup, "absent").length === 1);
+  }
+  for (const text of ["no\n", "\nyes", "yes please", ""]) {
+    fs.writeFileSync(file, text);
+    expect(`share-later written as ${JSON.stringify(text)} is not yes: red when the scenario says yes`, shareLaterProblems(setup, "yes").length === 1 && shareLaterProblems(setup, "absent").length === 1);
+  }
+  fs.rmSync(file, { force: true });
+  const box = { setup, harness: fresh("share-later-harness"), home: fresh("share-later-home") };
+  prepareBefore("share-later", box, fresh("share-later-app"));
+  expect("the share-later set-up step writes yes and a line break, as INSTALL.md's Terminal line does", fs.readFileSync(file, "utf8") === "yes\n" && shareLaterProblems(setup, "yes").length === 0);
+
+  const play = { clipboard: [{ text: "https://apps.fake-ms.invalid/play/a" }] };
+  const share = { clipboard: [{ text: "https://apps.fake-ms.invalid/play/a" }, { text: "https://apps.fake-ms.invalid/share/a" }] };
+  expect("the clipboard check tells the app's own link from a share link", clipboardProblems("/play/", play).length === 0 && clipboardProblems("/share/", share).length === 0 && clipboardProblems("/share/", play).length === 1 && clipboardProblems("/play/", share).length === 1);
+  expect("the clipboard check reads the last text copied, and names an empty clipboard", clipboardProblems("/play/", share).join().includes("/share/a") && /nothing reached the clipboard/.test(clipboardProblems("/play/", { clipboard: [] }).join()) && clipboardProblems(undefined, { clipboard: [] }).length === 0);
+}
+
+{
+  // The share-later scenario's own words and answers, held to what the Module and the installer really say.
+  const phases = SHARE_SCENARIOS["share-later"].phases;
+  const people = "ana@example.com,ben@example.com";
+  const flat = (t) => t.replace(/\s+/g, " ").trim();
+  const closing = (state, emails) => {
+    const w = shareClosing(state, emails, true);
+    return flat(`${w.before}\nhttps://apps.fake-ms.invalid/play/a\n\n${w.after}`);
+  };
+  expect("the first phase's words are the Module's just-me words", phases[0].lastSaw.every((re) => new RegExp(re).test(closing("just-me", ""))));
+  expect("the second phase's words are the Module's update-people words", phases[1].lastSaw.every((re) => new RegExp(re).test(closing("update-people", people))));
+  expect("the third phase's words are the Module's update words", phases[2].lastSaw.every((re) => new RegExp(re).test(closing("update", ""))));
+  expect("no phase's words fit a state that does not say who can open it (the paste sentence belongs to a made link)", phases.every((p) => (p.lastNotSaw ?? []).every((re) => !new RegExp(re).test(closing("just-me", "") + closing("update", "") + closing("update-people", people)))) && new RegExp(phases[0].lastNotSaw[0]).test(closing("link", "")));
+  expect("the four phases are a first install, the icon twice and the uninstall, with the setting written before the second and the fourth", phases.map((p) => p.entry).join() === "get-mordecai,update-icon,update-icon,uninstall" && phases[1].before === "share-later" && phases[3].before === "share-later" && phases[3].check === "uninstalled");
+  expect("the clipboard is the app's own link in every phase, and the setting is gone after each install phase", phases.slice(0, 3).every((p) => p.clipboard === "/play/" && p.shareLater === "absent"));
+
+  // The phase's rules answer the installer's real sharing dialogs (the choose and ask the installer makes), before the global rules, which would say Just me.
+  const rules = [...phases[1].dialogs, ...SETUP_DIALOGS];
+  const question = answerDialog(rules, dialog("choose", "Mordecai is published. Who else should be able to open it?\n\nEach person who opens it gets their own private Mordecai.", ["Cancel", "OK"], ["Just me for now", "Specific people (I'll type their work emails)", "Anyone in my organization who has the link"]));
+  expect("the phase's rule answers the sharing question with Specific people, before the global Just me", question.problem === null && question.stdout === "Specific people (I'll type their work emails)\n");
+  const emails = answerDialog(rules, dialog("ask", "Type their work emails, separated by commas.", ["Cancel", "OK"]));
+  expect("the phase's rule types the two addresses into the box that asks for them", emails.problem === null && emails.stdout === "ana@example.com, ben@example.com\n");
+  expect("a global-only run answers the same question Just me", answerDialog(SETUP_DIALOGS, dialog("choose", "Mordecai is published. Who else should be able to open it?", ["Cancel", "OK"], ["Just me for now", "Specific people (I'll type their work emails)"])).stdout === "Just me for now\n");
+  const reworded = answerDialog(rules, dialog("choose", "Who may open Mordecai?", ["Cancel", "OK"], ["Just me for now"]));
+  expect("a sharing question no rule matches is a problem that holds its words", /^unexpected dialog: Who may open Mordecai\?$/.test(reworded.problem ?? ""));
+
+  // Setup's own files: the installer reads the setting and the uninstaller removes it.
+  const installer = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
+  const uninstaller = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/uninstall-mac.sh"), "utf8");
+  expect("the Mac installer reads share-later and the Mac uninstaller lists it among the setup folder's files", /\$TOOLS\/share-later/.test(installer) && /^SETUP_FILES=\(.*\bshare-later\b/m.test(uninstaller));
+}
+
+// ---- Before registering: the account question (spec #354, ticket #358) ----
+{
+  // The two set-up steps seed what the stand-in setup tool reads, in the real tool's shape: one other account active, or two with none active.
+  const accountStatus = (before) => {
+    const sandbox = { harness: fresh(`accounts-${before}`) };
+    prepareBefore(before, sandbox, sandbox.harness);
+    const env = { PATH: process.env.PATH ?? "", FAKE_MS_CONTRACT: path.join(REPO_ROOT, "scripts", "install", "cli", "contract.json"), FAKE_MS_LOG: path.join(sandbox.harness, "ms.jsonl"), FAKE_MS_STATE: sandbox.harness };
+    const r = spawnSync(process.execPath, [MS, "auth", "status", "--json"], { cwd: sandbox.harness, env, encoding: "utf8" });
+    return { ...accountState(r.stdout), status: r.status };
+  };
+  const other = accountStatus("other-account");
+  expect("other-account seeds a made-up other account, active: the tool reports it by name", BEFORES.includes("other-account") && other.status === 0 && other.state === "named" && other.account === FAKE_MS_OTHER_ACCOUNT && other.account !== "harness@contoso.example");
+  const several = accountStatus("accounts-none-active");
+  expect("accounts-none-active seeds two made-up accounts with none active: the tool reports several", BEFORES.includes("accounts-none-active") && several.status === 0 && several.state === "several" && FAKE_MS_SEVERAL_ACCOUNTS.length === 2);
+  expect("an active account that isn't held is refused", (() => { try { holdFakeMsAccounts({ harness: fresh("accounts-bad") }, ["a@contoso.example"], "b@contoso.example"); return false; } catch { return true; } })());
+
+  // msOrder: the sign-out before the new sign-in, shown red when it comes after, or never.
+  const call = (...argv) => ({ argv });
+  const order = ["^auth logout$", "^auth login$"];
+  expect("msOrder holds when the sign-out comes first", PHASE_KEYS.includes("msOrder") && msOrderProblems(order, [call("auth", "status", "--json"), call("auth", "logout"), call("auth", "login"), call("app", "init")]).length === 0);
+  expect("msOrder names a sign-in that came before the sign-out", /before \/\^auth logout\$\//.test(msOrderProblems(order, [call("auth", "login"), call("auth", "logout")])[0] ?? ""));
+  expect("msOrder names a call never made", /never asked for \/\^auth logout\$\//.test(msOrderProblems(order, [call("auth", "login")])[0] ?? ""));
+  expect("a phase with no msOrder has nothing to hold", msOrderProblems(undefined, []).length === 0);
+
+  // The default rules answer the question in setup-check.mjs's words with its first option, and several accounts with Sign in again; the
+  // twins' own rule picks "Use a different account". The dialog is the paragraphs with a blank line between them.
+  const named = accountWords("named", FAKE_MS_OTHER_ACCOUNT);
+  const unnamed = accountWords("unnamed");
+  const choice = (words) => dialog("choose", words.question.join("\n\n"), ["Cancel", "OK"], words.options);
+  for (const words of [named, unnamed]) {
+    const answered = answerDialog(SETUP_DIALOGS, choice(words));
+    expect(`the default rules answer the question with its first option (${words.options[0]})`, answered.problem === null && !answered.record.symptom && answered.stdout === `${words.options[0]}\n`);
+  }
+  const useOther = answerDialog([...ACCOUNT_SCENARIOS["signin-other-account"].phases[1].dialogs, ...SETUP_DIALOGS], choice(named));
+  expect("the twins' rule chooses Use a different account", useOther.problem === null && useOther.stdout === `${named.options[1]}\n`);
+  const severalAnswer = answerDialog(SETUP_DIALOGS, dialog("dialog", accountWords("several").question.join("\n\n"), ["Cancel", "Sign in again"]));
+  expect("the default rules answer several accounts with Sign in again", severalAnswer.problem === null && severalAnswer.record.click === "Sign in again" && !severalAnswer.record.symptom);
+  expect("the twins' saw words are the Module's", new RegExp(ACCOUNT_QUESTION_NOT_SAW[0]).test(named.question[0]) && new RegExp(ACCOUNT_QUESTION_NOT_SAW[0]).test(unnamed.question[0]) && new RegExp(ACCOUNT_QUESTION_NOT_SAW[1]).test(accountWords("several").question[0]) && new RegExp(ACCOUNT_SCENARIOS["signin-other-account"].phases[0].saw[0]).test(named.question[0]));
+
+  // The installer reads the question's words, options and lines from setup-check.mjs account-words, and the state from the account command's
+  // exit code (3 for several); it holds no copy of the words. Its setup tool calls go through ms_with_retry.
+  const installerText = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
+  expect("the Mac installer asks account-words for the question and the logout-failed line", /account-words "\$ACCOUNT_KIND" "\$HELD_ACCOUNT"/.test(installerText) && /account-words logout-failed/.test(installerText) && /\b3\) ACCOUNT_KIND=several\b/.test(installerText));
+  expect("the Mac installer holds no copy of the question's words", !["Use a different account", "Continue as", "Continue with that account", "More than one account is signed in", "couldn't sign out"].some((w) => installerText.includes(w)));
+  expect("the Mac installer signs out through ms_with_retry, and shows the step line", /ms_with_retry auth logout/.test(installerText) && /step "Signing every account out of Microsoft's setup tool"/.test(installerText) && /confirm "\$QUESTION" "Sign in again" \|\| cancelled/.test(installerText));
+
+  // The twins: the Windows names, and fresh and update never show the question.
+  expect("the account twins are the Windows scenarios' names", Object.keys(ACCOUNT_SCENARIOS).join() === "signin-other-account,signin-accounts-none-active,signin-logout-fails");
+  expect("every account twin phase names only keys, entries and set-up steps this runner knows", Object.values(ACCOUNT_SCENARIOS).every((sc) => sc.phases.every((p) => unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
+  expect("fresh and update hold every phase to never showing the question", ["fresh", "update"].every((n) => SCENARIOS[n].phases.every((p) => ACCOUNT_QUESTION_NOT_SAW.every((w) => (p.notSaw ?? []).includes(w)))));
 }
 
 fs.rmSync(scratch, { recursive: true, force: true });

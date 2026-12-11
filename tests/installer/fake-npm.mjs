@@ -25,7 +25,15 @@
 //                  lines with ConvertFrom-Json, which refuses them.)
 //   FAKE_NPM_FAIL  comma list: install (a dropped connection, ECONNRESET), tool (the same, on the setup tool's install from its lock
 //                  only: npm ci or install with --prefix), build, cert, cert-always, offline, offline-always,
-//                  offline-source, proxy-407
+//                  offline-source, proxy-407; and (#331) install:<sample> (the app's install fails with that npm error, a name in
+//                  npm-samples.mjs: E401, EBUSY, ESBUILD_UNKNOWN ...), tool:<sample> (the setup tool's npm ci --prefix from its lock;
+//                  the by-name install keeps its refusal), each with an optional :once suffix (the first matching call fails, the next
+//                  pass: the marker is a file in FAKE_NPM_STATE, a folder the scenario hands the stand-in). The plain words install,
+//                  tool and build are whole words, never the start of these: the new words are read apart (SAMPLE_MODE).
+//                  The lock words (#386), read apart from those: install-lock (the app's install removes every "resolved" field from the
+//                  app folder's package-lock.json, then fails exactly as install does) and rewrite-lock (the same rewrite, then the
+//                  install succeeds): a lock an earlier run changed, which setup's lock check must refuse.
+//   FAKE_NPM_STATE a folder for :once's markers, one file a mode word
 //   FAKE_NPM_PROXY the settings fixture's proxy (http://127.0.0.1:<port>), for offline
 //   FAKE_NPM_BUILD  shim: the app's install lays a stub vite package and the launcher npm itself writes for it (npm's own cmd-shim
 //                   module, found next to the real npm; nothing is downloaded), and `run build` goes to the real npm, which runs
@@ -50,11 +58,16 @@ const envOf = (env, name) => {
 };
 // Each spelling a Mac keeps apart (a retry there sets both, #379); on Windows each reads the one variable of that name. Kept as two
 // objects with the same keys, never as HTTPS_PROXY beside https_proxy: PowerShell's ConvertFrom-Json refuses keys that differ only in case.
-const exactOf = (env, spell) => ({ https: String(env[spell("HTTPS_PROXY")] ?? ""), http: String(env[spell("HTTP_PROXY")] ?? ""), noProxy: String(env[spell("NO_PROXY")] ?? "") });
-/** The proxy variables of a call, as FAKE_NPM_LOG and FAKE_MS_LOG record them (`exact`: each letter case as it is, in `upper` and `lower`). */
+const exactOf = (env, spell) => ({ https: withoutCredentials(env[spell("HTTPS_PROXY")]), http: withoutCredentials(env[spell("HTTP_PROXY")]), noProxy: String(env[spell("NO_PROXY")] ?? "") });
+/** A proxy address with any user name and password written <credentials> (#381): no harness log ever holds one. */
+export const withoutCredentials = (value) => String(value ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@");
+/**
+ * The proxy variables of a call, as FAKE_NPM_LOG and FAKE_MS_LOG record them (`exact`: each letter case as it is, in `upper` and
+ * `lower`; a user name and password in an address written <credentials>).
+ */
 export const proxyOf = (env) => ({
-  https: envOf(env, "HTTPS_PROXY"),
-  http: envOf(env, "HTTP_PROXY"),
+  https: withoutCredentials(envOf(env, "HTTPS_PROXY")),
+  http: withoutCredentials(envOf(env, "HTTP_PROXY")),
   noProxy: envOf(env, "NO_PROXY"),
   useEnvProxy: envOf(env, "NODE_USE_ENV_PROXY"),
   exact: { upper: exactOf(env, (n) => n), lower: exactOf(env, (n) => n.toLowerCase()) },
@@ -112,6 +125,48 @@ function layStubVite(cwd) {
 }
 
 /**
+ * install-lock and rewrite-lock (#386): every "resolved" field (a part's download address) out of `cwd`'s package-lock.json, written back
+ * the way npm writes a lock (two spaces, a closing new line). null, or what went wrong (no lock to rewrite).
+ */
+function dropResolved(cwd) {
+  const file = path.join(cwd, "package-lock.json");
+  let lock;
+  try {
+    lock = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    return `harness: FAKE_NPM_FAIL's lock words need a package-lock.json to rewrite (${error.message})`;
+  }
+  for (const part of Object.values(lock.packages ?? {})) delete part.resolved;
+  fs.writeFileSync(file, `${JSON.stringify(lock, null, 2)}\n`);
+  return null;
+}
+
+// The words of FAKE_NPM_FAIL that name a sample (#331): install:<sample> or tool:<sample>, then an optional :once.
+const SAMPLE_MODE = /^(install|tool):([A-Za-z0-9_]+)(:once)?$/;
+
+/**
+ * The failure a sample word of `fails` asks of this kind of call ("install": the app's install; "tool": the setup tool's install
+ * from its lock): { sample } to fail with, { problem } for a word the harness can't carry out (an unknown sample, :once with no state
+ * folder), or null for none. A :once word fails the first call it matches and records that in `state`, a folder.
+ */
+function sampleFailure(fails, kind, state) {
+  for (const word of fails) {
+    const m = SAMPLE_MODE.exec(word);
+    if (!m || m[1] !== kind) continue;
+    const sample = NPM_SAMPLES[m[2]];
+    if (!sample) return { problem: `harness: FAKE_NPM_FAIL=${word} names no sample in tests/installer/npm-samples.mjs` };
+    if (!m[3]) return { sample };
+    if (!state) return { problem: `harness: FAKE_NPM_FAIL=${word} needs FAKE_NPM_STATE, a folder for its marker` };
+    const marker = path.join(state, `once-${word.replace(/[^A-Za-z0-9]/g, "-")}`);
+    if (fs.existsSync(marker)) return null;
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(marker, "failed once (tests/installer/fake-npm.mjs)\n");
+    return { sample };
+  }
+  return null;
+}
+
+/**
  * The stand-in npm's answer to one call, made in `cwd`: { exit, stdout, stderr, faked: true, refused? } for a call it fakes or
  * refuses (the app's install or build is done in `cwd`), or null for one the real npm would get. `fails` holds "install",
  * "tool", "build", "cert" and "cert-always" for the calls that fail the way the network or the build does; `trusting`: whether Node.js
@@ -120,7 +175,7 @@ function layStubVite(cwd) {
  * "shim" lays a stub build tool with a real launcher on install and leaves `run build` to the real npm. `proxy` is the call's proxy
  * variables (proxyOf) and `wantProxy` the settings fixture's proxy, for offline, offline-always, offline-source and proxy-407.
  */
-export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false, trusting = false, build = "", proxy = proxyOf({}), wantProxy = "" } = {}) {
+export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false, trusting = false, build = "", proxy = proxyOf({}), wantProxy = "", state = "" } = {}) {
   const positional = argv.filter((a) => !a.startsWith("-"));
   const answer = (exit, { stdout = "", stderr = "", refused, sample } = {}) => ({ exit, stdout, stderr, faked: true, ...(refused ? { refused } : {}), ...(sample ? { sample } : {}) });
   const failWith = (sample) => answer(1, { stderr: npmErrorText(sample), sample });
@@ -144,10 +199,25 @@ export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBu
   // FAKE_NPM_FAIL=tool: the setup tool's install from its lock (npm ci --prefix <setup folder>) meets a dropped connection; the
   // app's own install is untouched.
   if (installs && argv.includes("--prefix") && fails.has("tool")) return failWith(NPM_SAMPLES.ECONNRESET);
+  // FAKE_NPM_FAIL=tool:<sample> (#331): the same call fails with that npm error instead.
+  if (installs && argv.includes("--prefix")) {
+    const failure = sampleFailure(fails, "tool", state);
+    if (failure?.problem) return answer(1, { stderr: `${failure.problem}\n` });
+    if (failure) return failWith(failure.sample);
+  }
 
   const appInstall = !realBuild && ["install", "i", "ci"].includes(positional[0]) && positional.length === 1 && !argv.includes("--prefix");
   if (appInstall) {
+    // install-lock and rewrite-lock (#386): the lock rewritten with every download address removed, then a failure or a success.
+    if (fails.has("install-lock") || fails.has("rewrite-lock")) {
+      const problem = dropResolved(cwd);
+      if (problem) return answer(1, { stderr: `${problem}\n` });
+      if (fails.has("install-lock")) return failWith(NPM_SAMPLES.ECONNRESET);
+    }
     if (fails.has("install")) return failWith(NPM_SAMPLES.ECONNRESET);
+    const failure = sampleFailure(fails, "install", state);
+    if (failure?.problem) return answer(1, { stderr: `${failure.problem}\n` });
+    if (failure) return failWith(failure.sample);
     fs.mkdirSync(path.join(cwd, "node_modules"), { recursive: true });
     fs.writeFileSync(path.join(cwd, "node_modules", ".fake-npm-install"), "Installed by tests/installer/fake-npm.mjs\n");
     if (build === "shim") {
@@ -186,7 +256,7 @@ function main() {
     process.exit(code);
   }
 
-  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild, trusting: trust, build: process.env.FAKE_NPM_BUILD || "", proxy, wantProxy: process.env.FAKE_NPM_PROXY || "" });
+  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild, trusting: trust, build: process.env.FAKE_NPM_BUILD || "", proxy, wantProxy: process.env.FAKE_NPM_PROXY || "", state: process.env.FAKE_NPM_STATE || "" });
   if (answered) {
     writeDebugLog(argv, started, answered.sample ?? null);
     process.stdout.write(answered.stdout);

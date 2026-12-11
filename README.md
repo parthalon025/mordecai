@@ -157,7 +157,7 @@ To put your own copy into your organization's Microsoft 365:
 
 - **Windows:** download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) and double-click it.
 - **Mac:** paste this into Terminal and press Return:
-  `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"`
+  `for u in https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh https://github.com/parthalon025/mordecai/releases/download/installer/get-mordecai.sh; do s="$(curl -fsSL "$u")" || s=""; case "$s" in '#!'*) break;; esac; done; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Setup stopped: couldn't download Mordecai's setup program. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address). Or download Mordecai.zip in your browser from https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong)."; (exit 1);; esac`
 - **Or unzip it:** download [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip), unzip it where you want Mordecai to live, and double-click `Install-Mordecai.cmd` (Windows) or `Install-Mordecai.command` (Mac) in the folder.
 
 The installer asks its questions in pop-up windows. [INSTALL.md](INSTALL.md) has the details, other ways to install, and what your IT admin needs to turn on first.

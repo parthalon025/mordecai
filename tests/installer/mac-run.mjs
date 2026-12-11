@@ -17,16 +17,18 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-  DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
-  gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
-  canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
+  DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, childrenEndedProblems, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
+  gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, msOrderProblems, appBuildProblems, lockKeptProblems, msVerb, newSandbox, pinnedCli,
+  clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
+  canaryProblems, curlProxiedProblems, envProxyProblems, msSameEnvProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
-  UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, macUninstallLine, uninstallLineProblems, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
+  LINE_ROUTES, LINE_SHELLS, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
 } from "./mac-harness.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { XCODE_SELECT_DEFAULT } from "./mac-standin.mjs";
+import { hideTraceCredentials } from "./fake-git.mjs";
+import { readGuide } from "../lint/installer.mjs";
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
 export function verdictLines({ def, verdict, symptom }) {
@@ -42,15 +44,42 @@ export function verdictLines({ def, verdict, symptom }) {
   return { line, expectLine, exit };
 }
 
+/** A line phase that must end with a failing status: it names no check and no expectStop, and is held to the stop it shows. */
+const linePhaseStops = (ph) => ph.entry === "line" && ph.exitStatus === "nonzero";
+
+/** The line entry's own phase keys (kind, shell, curl, curlSecond, curlAsked, exitStatus, noAppFolder) belong to it alone, and name what it knows: the problem, or null. */
+export function linePhaseProblem(ph) {
+  const own = ["kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder"].filter((k) => ph[k] !== undefined);
+  if (ph.entry !== "line") return own.length ? `Phase key '${own[0]}' belongs to the line entry, not '${ph.entry}'.` : null;
+  if (ph.kind !== undefined && !(ph.kind in LINE_ROUTES)) return `Unknown line kind '${ph.kind}' (${Object.keys(LINE_ROUTES).join(", ")}).`;
+  if (ph.shell !== undefined && !(ph.shell in LINE_SHELLS)) return `Unknown shell '${ph.shell}' (${Object.keys(LINE_SHELLS).join(", ")}).`;
+  if (ph.exitStatus !== undefined && !["zero", "nonzero"].includes(ph.exitStatus)) return `Unknown exitStatus '${ph.exitStatus}' (zero, nonzero).`;
+  try {
+    lineRoute(ph.curl, "x");
+    lineRoute(ph.curlSecond, "x");
+  } catch (error) {
+    return error.message;
+  }
+  return null;
+}
+
+/** The status the line's wrapper recorded (an integer), or null when it wrote none. */
+function readLineStatus(file) {
+  const text = file && fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "";
+  return /^\d+$/.test(text) ? Number(text) : null;
+}
+
 /** Runs one scenario. */
 export async function runScenario(name, { keep = false, realBuild = false, say = (line) => console.log(line) } = {}) {
   const def = SCENARIOS[name];
   for (const ph of def.phases) {
     if (!ENTRIES.includes(ph.entry)) throw new Error(`Unknown entry '${ph.entry}' (${ENTRIES.join(", ")}).`);
     // A phase that must stop (expectStop) names no check: it is held to what it showed and called.
-    if (ph.check === undefined ? !ph.expectStop : !CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}), or no check and no expectStop.`);
+    if (ph.check === undefined ? !ph.expectStop && !linePhaseStops(ph) : !CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}), or no check and no expectStop.`);
     if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
     if (ph.gcm !== undefined && !GCM_MODES.includes(ph.gcm)) throw new Error(`Unknown gcm mode '${ph.gcm}' (${GCM_MODES.join(", ")}).`);
+    const lineProblem = linePhaseProblem(ph);
+    if (lineProblem) throw new Error(lineProblem);
     const unknownKeys = unknownPhaseKeys(ph);
     if (unknownKeys.length) throw new Error(`Unknown phase key '${unknownKeys[0]}' (see the header of tests/installer/mac-scenarios.mjs).`);
     const unknownCopy = (ph.noDownloadMark ?? []).find((c) => !DOWNLOAD_MARK_COPIES.includes(c));
@@ -103,6 +132,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       let argv;
       const routes = {};
       let dialogs = SETUP_DIALOGS;
+      let lineStatusFile = null;
       switch (ph.entry) {
         case "get-mordecai":
           // The Terminal line: the getter's text goes to `bash -c`, not as a file.
@@ -132,17 +162,25 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           argv = [file];
           dialogs = UNINSTALL_DIALOGS;
           break;
-        case "uninstall-line": {
-          // INSTALL.md's Mac no-icon line, run as text; the curl stand-in serves the working tree's uninstaller for its one address, and the
-          // app folder is the default. The line's own addresses are held to that one address (the self-test, and here).
-          const line = macUninstallLine();
-          const lineProblems = uninstallLineProblems(line);
+        case "line": {
+          // A documented Mac line of the guide, run as text in an interactive shell (bash or zsh). The curl stand-in answers its two addresses as
+          // the phase says; the addresses the line asks curl for are held to those two (the self-test, and here). The shell runs under a
+          // small wrapper that writes its exit status to a file, so the check never relies on the pseudo-terminal's own exit code.
+          const kind = ph.kind ?? "install";
+          const route = LINE_ROUTES[kind];
+          const line = macGuideLine(kind, readGuide());
+          const lineProblems = lineAddressProblems(line, kind);
           if (lineProblems.length) throw new Error(lineProblems[0]);
           appDir = path.join(sandbox.home, "Mordecai");
           file = null;
-          argv = ["/bin/bash", "-c", line];
-          routes[UNINSTALL_LINE_ADDRESS] = path.join(REPO_ROOT, UNINSTALL_LINE_FILE);
-          dialogs = UNINSTALL_DIALOGS;
+          lineStatusFile = path.join(sandbox.harness, "line-status");
+          fs.rmSync(lineStatusFile, { force: true });
+          argv = ["/bin/sh", "-c", 'f="$1"; shift; "$@"; echo $? > "$f"', "sh", lineStatusFile, ...LINE_SHELLS[ph.shell ?? "bash"], line];
+          // The second address (the release download) answers as `curlSecond` says, else as the first does: a phase that blocks the first
+          // blocks the second too unless it says the second serves (#316).
+          routes[route.address] = lineRoute(ph.curl, path.join(REPO_ROOT, route.file));
+          routes[route.second] = lineRoute(ph.curlSecond ?? ph.curl, path.join(REPO_ROOT, route.file));
+          dialogs = kind === "uninstall" ? UNINSTALL_DIALOGS : SETUP_DIALOGS;
           break;
         }
       }
@@ -152,7 +190,12 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       // The download stand-in: the folder MORDECAI_DOWNLOAD_DIR names and the list MORDECAI_DOWNLOADS names, laid for every phase. The
       // osascript stand-in answers Download only while the installer's MORDECAI_DOWNLOAD_DIR names that folder (downloadDir).
       const downloads = prepareDownloads(sandbox, ph.gcmDownload ?? "good", { node: ph.nodeDownload ?? "good", chip: phaseChip(ph.chip), npm: path.join(bin, "npm") });
-      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT, downloadDir: sandbox.downloads, chip: ph.chip }));
+      // The computer's proxy as every installer of this phase reads it (#377, #379): a settings fixture (proxySettings, none by default)
+      // whose proxy is the stand-in Git host's port, and that proxy for the stand-in npm and curl; runProxy the run's own (mac-harness.mjs proxyPhase).
+      const proxied = proxyPhase({ dir: sandbox.harness, phase: ph, index: i, port: new URL(sandbox.gitHost).port });
+      if (proxied.problem) throw new Error(proxied.problem);
+      // curlMode proxy-only (#383): the curl stand-in lets a call through only with the fixture's proxy (curlProxy).
+      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, curlMode: ph.curlMode ?? "open", curlProxy: proxied.proxy, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT, downloadDir: sandbox.downloads, chip: ph.chip }));
 
       // What the phase must leave as it was, read now.
       const kept = {};
@@ -172,13 +215,12 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         more.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");
         fs.mkdirSync(more.npm_config_logs_dir, { recursive: true });
       }
-      // The computer's proxy as every installer of this phase reads it (#377, #379): a settings fixture (proxySettings, none by default)
-      // whose proxy is the stand-in Git host's port, and that proxy for the stand-in npm; runProxy the run's own (mac-harness.mjs proxyPhase).
-      const proxied = proxyPhase({ dir: sandbox.harness, phase: ph, index: i, port: new URL(sandbox.gitHost).port });
-      if (proxied.problem) throw new Error(proxied.problem);
+      // FAKE_NPM_STATE: a folder of the phase's own (not made until used) for the stand-in npm's :once markers (FAKE_NPM_FAIL=install:EBUSY:once, #333).
+      more.FAKE_NPM_STATE = path.join(sandbox.dir, `npm-state-${i + 1}`);
       Object.assign(more, proxied.extra);
       const extra = phaseExtra({ sandbox, phase: ph, zip, more });
-      setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
+      // proxyAnswer: how the stand-in Git host's inspecting proxy answers each CONNECT of this run (#382).
+      setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "", ph.proxyAnswer ?? "");
       // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
       const gcm = ph.gcm ?? "set-up";
       const env = buildEnvironment({ sandbox, extra, pathFirst: [bin, ...prepareGcm(sandbox, gcm)], toolContract, noNode: ph.noNode === true });
@@ -195,22 +237,35 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       }
       const label = `run ${i + 1} of ${def.phases.length}: ${ph.entry}${gcm === "set-up" ? "" : `, Git Credential Manager ${gcm}`}`;
       say(`\n== ${label}`);
-      log(`\n## ${label}\nFile: ${file}\nApp folder: ${appDir}\nExtra environment: ${Object.keys(extra).sort().map((k) => `${k}=${extra[k]}`).join("; ")}`);
+      log(`\n## ${label}\nFile: ${file}\nApp folder: ${appDir}\nExtra environment: ${Object.keys(extra).sort().map((k) => `${k}=${withoutCredentials(extra[k])}`).join("; ")}`);
       const msBefore = countLines(sandbox.msLog);
       const npmBefore = countLines(sandbox.npmLog);
       const offsets = recordOffsets(sandbox);
       const settingsBefore = globalSettings(sandbox);
+      const pushesBefore = pushRoutes(sandbox, proxied.standIn).length;
 
+      // childrenEnded (#355): what the stand-in recorded before this phase; the check reads before the harness's clean-up.
+      const hangsBefore = countLines(path.join(sandbox.harness, "fake-ms-hang.jsonl"));
       const r = await invokeEntry({
         argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
         idleSeconds: real ? 600 : 120, timeoutSeconds: real ? 2400 : 600, say: (line) => say(`   ${line}`),
+        beforeCleanUp: ph.childrenEnded ? () => childrenEndedProblems(sandbox.harness, hangsBefore) : null,
       });
+      // An interactive shell with no terminal of its own says so; the checks ignore that noise.
+      if (ph.entry === "line") r.transcript = withoutJobControlNoise(r.transcript);
+      const lineExit = ph.entry === "line" ? readLineStatus(lineStatusFile) : null;
       const calls = readJsonLines(sandbox.msLog, msBefore);
       const npmCalls = readJsonLines(sandbox.npmLog, npmBefore);
       const records = readRecords(sandbox, offsets);
+      // Git's event trace holds the run's own proxy variables; a user name and password in them is written <credentials> (#381, #382).
+      hideTraceCredentials(sandbox.gitTrace2);
+      const pushes = pushRoutes(sandbox, proxied.standIn, pushesBefore);
+      // The stand-in host logs the run number as setFakeGitHostRun wrote it, a string: compare as text (a number never matched it).
+      const hostCalls = readJsonLines(sandbox.gitHostLog).filter((c) => String(c.run) === String(i + 1));
       log(`\n### What happened (${r.seconds} s, exit code ${r.exitCode})`);
       r.events.forEach(log);
       log(`\n### Terminal\n${r.transcript}`);
+      if (ph.pushProxied) log(`\n### Git pushes (Git's event trace)\n${pushes.join("\n")}`);
       log("\n### ms calls");
       calls.forEach((c) => log(JSON.stringify(c)));
       log("\n### npm calls");
@@ -233,6 +288,10 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           log(`\n### Stopped as expected (${ph.expectStop})`);
           say(`   stopped as expected: ${ph.expectStop}`);
         }
+      } else if (linePhaseStops(ph)) {
+        // A line that must fail shows its stop in the Terminal (the sawInWindow words) and ends with a failing status; only a real symptom
+        // (a dialog, a request nothing serves, a hang) is red here.
+        if (hasSymptom) symptom = stopSymptom(r, records);
       } else if (hasSymptom || !done) symptom = stopSymptom(r, records);
       // Git's trace, read on every phase, a stopped one too: a credential helper but the stand-in would have signed in for real, so it is
       // the verdict whatever else the run did.
@@ -275,10 +334,15 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // upstream: the remote the copy's branch tracks afterwards.
           ...(ph.upstream && !tracks.branch ? [`the copy is on no branch, so it tracks no remote (not '${ph.upstream}')`] : []),
           ...(ph.upstream && tracks.branch && tracks.remote !== ph.upstream ? [`the copy's branch ${tracks.branch} tracks '${tracks.remote}', not '${ph.upstream}'`] : []),
+          // The line entry's own fields: the status it ended with, and no Mordecai folder where it must make none.
+          ...(ph.entry === "line" ? [...exitStatusProblems(ph.exitStatus, lineExit), ...noAppFolderProblems(ph.noAppFolder, appDir)] : []),
           // Setup never uses an administrator: the sudo stand-in was never called (a dialog that asks for one is refused where it is shown).
           ...sudoProblems(records.sudo),
           ...(ph.noHomePathInNodeStep ? nodeStepHomeProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
           ...setupFolderProblems({ setup: sandbox.setup, has: ph.setupHas, lacks: ph.setupLacks }),
+          // shareLater: the 'share-later' setting after the phase (yes or absent); clipboard: what the last copied text must match.
+          ...shareLaterProblems(sandbox.setup, ph.shareLater),
+          ...clipboardProblems(ph.clipboard, records),
           ...setupNodeProblems(ph.setupNode, sandbox.setup),
           ...setupGcmProblems(ph.setupGcm, sandbox.setup),
           ...ownNodeProblems(ph.ownNode, records.ownNode),
@@ -286,13 +350,31 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
           // msCallCounts: exactly this many calls of each kind (one app deploy: an update that ran twice publishes twice).
           ...msCallCountProblems(ph.msCallCounts, calls),
+          // childrenEnded (#355): no process the stand-in recorded for the sign-in still ran right after the stop.
+          ...(ph.childrenEnded ? r.beforeCleanUp ?? [] : []),
+          // The guard by the phase's last app install (#386): one build after a good one; no upload or publish after a failed one that stopped.
+          ...appBuildProblems({ npmCalls, msCalls: calls, pushes: pushes.length, stopped: hasSymptom || !done }),
+          // lockKept: the uploaded commit carries the release's package-lock.json.
+          ...(ph.lockKept ? lockKeptProblems({ appDir, msCalls: calls, release: fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8") }) : []),
+          // msCalls: each pattern matched at least one call (the call carried the typed environment ID).
+          ...msCallProblems(ph.msCalls, calls),
+          // msOrder: calls this run made in that order (the sign-out before the new sign-in, #358).
+          ...msOrderProblems(ph.msOrder, calls),
           // xcodeInstallCalls: exactly this many `xcode-select --install` requests (the licence stops make none; the working path one).
           ...xcodeInstallCallProblems(ph.xcodeInstallCalls, records.xcodeSelect),
           // npmInstalls, trustStays, nodeOptionsKept, noTrust: the certificate retry, from the stand-in npm's and ms's logs.
           ...trustRetryProblems({ npmCalls, msCalls: calls, phase: ph }),
           // npmProxied, proxyStays: the proxy retry, from the same logs (#379); noCanary: no value setup handed on ran as a command.
           ...npmProxyProblems({ npmCalls, msCalls: calls, phase: ph, proxy: proxied.proxy }),
+          // msSameEnv (#357): the sign-in, through the Module's runner, got the same proxy and trust settings as registering.
+          ...msSameEnvProblems(calls, ph),
+          // pushProxied, connects, connectTo: the upload through a proxy (#382), from Git's event trace and the stand-in host's log.
+          ...pushProxyProblems({ pushes, hostCalls, phase: ph }),
           ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),
+          // curlProxied: each of the Update icon's fetches went direct or through the fixture's proxy (#383).
+          ...curlProxiedProblems(ph.curlProxied, records.curl, proxied.proxy),
+          // notLogged (#381): text no harness log of the run holds (the stand-ins' logs, Git's trace, this run's log so far).
+          ...(ph.notLogged ? notLoggedProblems({ harness: sandbox.harness, log: sandbox.log, texts: ph.notLogged }) : []),
           // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
           ...(ph.globalUnchanged ? globalSettingProblems(settingsBefore, globalSettings(sandbox)) : []),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
@@ -302,7 +384,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...testMsConsole(calls),
         ];
         const gestalt = ph.gestalt ?? "none";
-        if (ph.expectStop) {
+        if (ph.expectStop || linePhaseStops(ph)) {
           /* a phase that stops is held to what it showed and called, not to a finished install */
         } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
@@ -311,10 +393,15 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         // A first install run again after it stopped: registering and connecting were done, so it does neither again.
         else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
-        if (ph.entry === "update-icon" || ph.entry === "uninstall-line") {
+        if (ph.entry === "update-icon") {
           const urls = records.curl.map((c) => c.url);
-          const want = Object.keys(routes);
+          // The icon's one address, once for each fetch curlProxied names (#383: a retry fetches it again), else once.
+          const want = ph.curlProxied ? ph.curlProxied.map(() => Object.keys(routes)[0]) : Object.keys(routes);
           if (urls.length !== want.length || urls.some((u, n) => u !== want[n])) failures.push(`the Update Mordecai icon asked for ${urls.length ? urls.join(", ") : "nothing"}, not just ${want.join(", ")}`);
+        } else if (ph.entry === "line") {
+          // Exempt from "curl was asked for ..., though this entry needs no download": the line is the download. It must have asked for
+          // exactly the addresses curlAsked names (default: its first address alone), in order.
+          failures.push(...curlAskedProblems(ph.curlAsked ?? [LINE_ROUTES[ph.kind ?? "install"].address], records.curl));
         } else if (records.curl.length) failures.push(`curl was asked for ${records.curl.map((c) => c.url).join(", ")}, though this entry needs no download (MORDECAI_ARCHIVE)`);
         for (const [k, was] of Object.entries(kept)) {
           const p = path.join(appDir, k);

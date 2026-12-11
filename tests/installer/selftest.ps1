@@ -734,11 +734,53 @@ $kept = Select-RunVariables $registryLike
 Expect "the run's variables keep the others (got: $($kept.Keys -join ', '))" ($kept.Contains('ComSpec'))
 foreach ($name in $certificateVariables) { Expect "the run's variables drop $name, in any case" (-not $kept.Contains($name)) }
 $envSandbox = [pscustomobject]@{ Home = 'C:\h\home'; Local = 'C:\h\l'; Roaming = 'C:\h\r'; Temp = 'C:\h\t'; Setup = 'C:\h\s'; OneDrive = 'C:\h\o'; Icons = 'C:\h\i'
-  Harness = 'C:\h\x'; MsLog = 'C:\h\m'; NpmLog = 'C:\h\n'; Window = 'C:\h\w'; GitTrace = 'C:\h\g'; GitHost = ''; Dir = 'C:\h' }
+  Harness = 'C:\h\x'; MsLog = 'C:\h\m'; NpmLog = 'C:\h\n'; Window = 'C:\h\w'; GitTrace = 'C:\h\g'; GitTrace2 = 'C:\h\g2'; GitHost = ''; Dir = 'C:\h' }
 $runEnv = New-ChildEnvironment $envSandbox @{} @() 'C:\h\cache'
 foreach ($name in $certificateVariables) { Expect "a run's environment carries no $name (got: $($runEnv[$name]))" (-not $runEnv.ContainsKey($name)) }
 $withOptions = New-ChildEnvironment $envSandbox @{ NODE_OPTIONS = '--max-old-space-size=4096' } @() 'C:\h\cache'
 Expect "a phase's Env still sets NODE_OPTIONS for its run" ($withOptions['NODE_OPTIONS'] -eq '--max-old-space-size=4096')
+# Git's event trace (#382): every run records each Git run's proxy variables, the list fake-git.mjs reads them by.
+Expect "a run's environment sets GIT_TRACE2_EVENT to the sandbox's trace file (got: $($runEnv['GIT_TRACE2_EVENT']))" ($runEnv['GIT_TRACE2_EVENT'] -eq 'C:\h\g2')
+$fakeGitVars = & node --input-type=module -e "import { GIT_TRACE2_ENV_VARS } from '$(([Uri](Join-Path $PSScriptRoot 'fake-git.mjs')).AbsoluteUri)'; console.log(GIT_TRACE2_ENV_VARS)"
+Expect "a run's GIT_TRACE2_ENV_VARS is fake-git.mjs's list (got: $($runEnv['GIT_TRACE2_ENV_VARS']), fake-git.mjs: $fakeGitVars)" ($runEnv['GIT_TRACE2_ENV_VARS'] -ceq $fakeGitVars -and $fakeGitVars -match 'HTTPS_PROXY' -and $fakeGitVars -match 'NO_PROXY')
+# A traced Git run records the proxy variables (#382): three pushes to a folder on this computer, run as the harness runs Git (its
+# GIT_TRACE2_EVENT and GIT_TRACE2_ENV_VARS), read back as the held port, the stand-in with loopback left out, and direct. The red
+# fixture: the same push with HTTPS_PROXY set but no GIT_TRACE2_ENV_VARS reads as direct, so a harness that lost the list fails PushProxied.
+$traceScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-trace2-$PID"
+New-Item -ItemType Directory -Force -Path $traceScratch | Out-Null
+$traceNames = 'GIT_TRACE2_EVENT', 'GIT_TRACE2_ENV_VARS', 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL', 'GIT_TERMINAL_PROMPT'
+$traceSaved = @{}; foreach ($n in $traceNames) { $traceSaved[$n] = [Environment]::GetEnvironmentVariable($n) }
+try {
+  $heldAt = 'http://127.0.0.1:1'; $standInAt = 'http://127.0.0.1:2'
+  $bare = Join-Path $traceScratch 'remote.git'; $work = Join-Path $traceScratch 'work'
+  $emptyConfig = Join-Path $traceScratch 'gitconfig'; [IO.File]::WriteAllText($emptyConfig, '')
+  foreach ($n in $traceNames) { [Environment]::SetEnvironmentVariable($n, $null) }
+  $env:GIT_CONFIG_NOSYSTEM = '1'; $env:GIT_CONFIG_GLOBAL = $emptyConfig; $env:GIT_TERMINAL_PROMPT = '0'
+  & git init -q --bare $bare 2>&1 | Out-Null
+  & git init -q $work 2>&1 | Out-Null
+  & git -C $work -c user.name=selftest -c user.email=selftest@example.invalid commit -q --allow-empty -m one 2>&1 | Out-Null
+  $pushWith = {
+    param([string]$Trace, [hashtable]$Vars, [string]$Branch)
+    foreach ($n in 'GIT_TRACE2_EVENT', 'GIT_TRACE2_ENV_VARS', 'HTTPS_PROXY', 'NO_PROXY') { [Environment]::SetEnvironmentVariable($n, $Vars[$n]) }
+    $env:GIT_TRACE2_EVENT = $Trace
+    & git -C $work push -q $bare "HEAD:refs/heads/$Branch" 2>&1 | Out-Null
+  }
+  $trace = Join-Path $traceScratch 'git-trace2.jsonl'
+  & $pushWith $trace @{ GIT_TRACE2_ENV_VARS = $runEnv['GIT_TRACE2_ENV_VARS']; HTTPS_PROXY = $heldAt } 'a'
+  & $pushWith $trace @{ GIT_TRACE2_ENV_VARS = $runEnv['GIT_TRACE2_ENV_VARS']; HTTPS_PROXY = $standInAt; NO_PROXY = 'localhost,127.0.0.1,::1' } 'b'
+  & $pushWith $trace @{ GIT_TRACE2_ENV_VARS = $runEnv['GIT_TRACE2_ENV_VARS'] } 'c'
+  $routes = @(Get-PushRoutes $trace $heldAt $standInAt)
+  Expect "a traced Git run records its proxy variables: want held, stand-in+loopback, direct; got $($routes -join ', ')" (($routes -join ',') -eq 'held,stand-in+loopback,direct')
+  Expect 'reading the trace skips the pushes of earlier phases' ((@(Get-PushRoutes $trace $heldAt $standInAt -Skip 2) -join ',') -eq 'direct')
+  $unlisted = Join-Path $traceScratch 'git-trace2-unlisted.jsonl'
+  & $pushWith $unlisted @{ HTTPS_PROXY = $heldAt } 'd'
+  $routes = @(Get-PushRoutes $unlisted $heldAt $standInAt)
+  Expect "a Git run traced without GIT_TRACE2_ENV_VARS records no proxy variable (red fixture): want direct, got $($routes -join ', ')" (($routes -join ',') -eq 'direct')
+  Expect 'no trace file reads as no pushes' (@(Get-PushRoutes (Join-Path $traceScratch 'none.jsonl') $heldAt $standInAt).Count -eq 0)
+} finally {
+  foreach ($n in $traceNames) { [Environment]::SetEnvironmentVariable($n, $traceSaved[$n]) }
+  Remove-Item -LiteralPath $traceScratch -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 # Nor do the computer's proxy variables or CURL_HOME, in any case (#343): no curl call of a run goes through a real proxy.
 $proxyVariables = @{ HTTP_PROXY = 'http://proxy.example:8080'; https_proxy = 'http://proxy.example:8080'; All_Proxy = 'socks5://proxy.example'; no_proxy = '*'; CURL_HOME = 'C:\curl'; ComSpec = 'C:\Windows\system32\cmd.exe' }
@@ -768,6 +810,30 @@ $downloadYes = @(@{ Prompt = 'Download it now\? Press Y to download or N to canc
 Expect 'a yes to the download with no folder is allowed under the proxy guard' ($null -eq (Get-UnsafeDownloadAnswer $downloadYes '' 'C:\h\x\downloads' -ProxyGuarded))
 Expect 'a yes to the download with another folder stays refused under the proxy guard' ($null -ne (Get-DownloadRisk 'Y' 'C:\elsewhere' 'C:\h\x\downloads' -ProxyGuarded))
 Expect 'Download in a dialog with no folder is allowed under the proxy guard' ($null -eq (Get-ClickRisk 'Download' '' '' 0 '' -ProxyGuarded))
+# #384: the Node.js download's first try may also go to the closed port the phase holds (FirstTry = held on an installer entry). Its
+# curl reads no curl settings (-q), so the hold is the run's own HTTPS_PROXY. Download with no folder is allowed under the stand-in
+# proxy's guard or the held port's guard (Test-DownloadProxyGuard), and refused under every other phase.
+$heldAt = 'http://127.0.0.1:50125'
+$downloadGuard = @(
+  @{ Name = 'the stand-in proxy'; Env = @{ HTTPS_PROXY = $proxyAt }; Held = ''; Allowed = $true }
+  @{ Name = 'HTTPS_PROXY at the held port'; Env = @{ HTTPS_PROXY = $heldAt }; Held = $heldAt; Allowed = $true }
+  @{ Name = 'HTTPS_PROXY at the held port with a user name (the canary)'; Env = @{ HTTPS_PROXY = 'http://a&echo@127.0.0.1:50125' }; Held = $heldAt; Allowed = $true }
+  @{ Name = 'no proxy at all'; Env = @{}; Held = $heldAt; Allowed = $false }
+  @{ Name = 'no proxy and no held port'; Env = @{}; Held = ''; Allowed = $false }
+  @{ Name = 'HTTPS_PROXY at a port the phase does not hold'; Env = @{ HTTPS_PROXY = $heldAt }; Held = ''; Allowed = $false }
+  @{ Name = 'HTTPS_PROXY at another loopback port'; Env = @{ HTTPS_PROXY = 'http://127.0.0.1:50126' }; Held = $heldAt; Allowed = $false }
+  @{ Name = 'HTTPS_PROXY elsewhere'; Env = @{ HTTPS_PROXY = 'http://proxy.example:8080' }; Held = $heldAt; Allowed = $false }
+  @{ Name = 'the held port with NO_PROXY'; Env = @{ HTTPS_PROXY = $heldAt; NO_PROXY = 'nodejs.org' }; Held = $heldAt; Allowed = $false }
+  @{ Name = 'the held port with ALL_PROXY'; Env = @{ HTTPS_PROXY = $heldAt; ALL_PROXY = 'http://proxy.example:8080' }; Held = $heldAt; Allowed = $false }
+  @{ Name = 'the held port with CURL_HOME'; Env = @{ HTTPS_PROXY = $heldAt; CURL_HOME = 'C:\curl' }; Held = $heldAt; Allowed = $false }
+)
+foreach ($case in $downloadGuard) {
+  $g = Test-DownloadProxyGuard (& $guardEnv $case.Env) $proxyAt $case.Held
+  $click = Get-ClickRisk 'Download' '' '' 0 '' -ProxyGuarded:$g
+  $answer = Get-UnsafeDownloadAnswer $downloadYes '' 'C:\h\x\downloads' -ProxyGuarded:$g
+  $verb = if ($case.Allowed) { 'allowed' } else { 'refused' }
+  Expect "Download with no folder, $($case.Name), is $verb (guard: $g; click: $click; answer: $answer)" ($g -eq $case.Allowed -and (($null -eq $click) -eq $case.Allowed) -and (($null -eq $answer) -eq $case.Allowed))
+}
 
 
 # ---- A network that needs a proxy (#377, #378): the settings fixture, the held port and the reader ----
@@ -858,6 +924,112 @@ if ($readerAt -ge 0 -and $readerEnd -gt $readerAt) {
     }
   } finally { Remove-Item -LiteralPath $readerDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
+# The shared reader both Windows routes call for the Node.js download (scripts/install/proxy-reader.cmd, #384), run the way each route
+# runs it, from its own folder: `call .\proxy-reader.cmd` (the route without PowerShell) sets PROXY_KIND and PROXY_ADDRESS and leaves
+# no other variable; `cmd /d /c ".\proxy-reader.cmd /print"` (the PowerShell route) prints "<kind> <address>". On every Windows sample
+# both answer what the setup Module answers (kind and address), and print nothing else on either stream: no CANARY, no fragment. A
+# difference planted in one sample's text is caught, and only there.
+$sharedReader = Join-Path $repo 'scripts\install\proxy-reader.cmd'
+Expect 'scripts/install/proxy-reader.cmd is there' (Test-Path -LiteralPath $sharedReader)
+if (Test-Path -LiteralPath $sharedReader) {
+  $sharedDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-shared-reader-$PID"
+  New-Item -ItemType Directory -Force -Path $sharedDir | Out-Null
+  try {
+    & node (Join-Path $PSScriptRoot 'proxy-samples.mjs') write $sharedDir | Out-Null
+    Copy-Item -LiteralPath $sharedReader -Destination (Join-Path $sharedDir 'proxy-reader.cmd')
+    $sharedDriver = Join-Path $sharedDir 'route.cmd'
+    [IO.File]::WriteAllText($sharedDriver, "@echo off`r`nsetlocal`r`npushd `"%~dp0`"`r`nset `"MORDECAI_PROXY_SETTINGS=%~1`"`r`nset >`"%~2.before`"`r`ncall .\proxy-reader.cmd`r`nset >`"%~2.after`"`r`necho ANSWER %PROXY_KIND% %PROXY_ADDRESS%`r`npopd`r`nexit /b`r`n", [Text.Encoding]::ASCII)
+    $samples = & node --input-type=module -e "import { WINDOWS_PROXY_SAMPLES } from 'file:///$(($PSScriptRoot -replace '\\', '/'))/proxy-samples.mjs'; console.log(JSON.stringify(Object.entries(WINDOWS_PROXY_SAMPLES).map(([name, s]) => ({ name, kind: s.want.kind, address: s.want.address, injection: !!s.injection }))));" | ConvertFrom-Json
+    Expect "the samples are there for the shared reader (got $(@($samples).Count))" (@($samples).Count -ge 20)
+    Expect "the samples hold the injection set for the shared reader" (@($samples | Where-Object { $_.injection }).Count -ge 5)
+    # Every difference between the shared reader and the Module on the samples in $Dir, one line each; none when they agree.
+    $sharedDifferences = {
+      param($Dir)
+      foreach ($s in $samples) {
+        $file = Join-Path $Dir "$($s.name).txt"
+        $state = Join-Path $Dir $s.name
+        $want = if ($s.kind -eq 'proxy') { "$($s.kind) $($s.address -replace '^http://', '')" } else { "$($s.kind)" }
+        $out = @(& cmd.exe /d /c "`"$sharedDriver`" `"$file`" `"$state`" 2>`"$state.err`"")
+        $err = if (Test-Path -LiteralPath "$state.err") { [IO.File]::ReadAllText("$state.err") } else { '' }
+        $got = ($out -join "`n") -replace '^ANSWER ', ''
+        if ($got.Trim().ToLowerInvariant() -cne $want.ToLowerInvariant()) { "$($s.name): call answers '$got', the Module '$want'" }
+        if ($err -ne '' -or $got -match 'CANARY') { "$($s.name): call printed more (error stream: '$err')" }
+        $before = @(Get-Content -LiteralPath "$state.before" | Where-Object { $_ -notmatch '^(PROXY_KIND|PROXY_ADDRESS)=' })
+        $after = @(Get-Content -LiteralPath "$state.after" | Where-Object { $_ -notmatch '^(PROXY_KIND|PROXY_ADDRESS)=' })
+        if ((Compare-Object $before $after | Measure-Object).Count) { "$($s.name): call left another variable" }
+        $was = $env:MORDECAI_PROXY_SETTINGS
+        $env:MORDECAI_PROXY_SETTINGS = $file
+        Push-Location -LiteralPath $Dir
+        try { $printed = @(& cmd.exe /d /c ".\proxy-reader.cmd /print 2>`"$state.print-err`"") } finally { Pop-Location; $env:MORDECAI_PROXY_SETTINGS = $was }
+        $printErr = if (Test-Path -LiteralPath "$state.print-err") { [IO.File]::ReadAllText("$state.print-err") } else { '' }
+        $line = ($printed -join "`n").Trim()
+        if ($line.ToLowerInvariant() -cne $want.ToLowerInvariant()) { "$($s.name): /print prints '$line', the Module '$want'" }
+        if ($printErr -ne '' -or $printed.Count -ne 1 -or $line -match 'CANARY') { "$($s.name): /print printed more ($($printed.Count) lines; error stream: '$printErr')" }
+      }
+    }
+    $differences = @(& $sharedDifferences $sharedDir)
+    Expect "the shared reader answers every sample as the Module does, by both routes, and prints and leaves nothing else (got: $($differences -join '; '))" ($differences.Count -eq 0)
+    # The planted difference: the first sample with a proxy names another one in its text.
+    $plant = $samples | Where-Object { $_.kind -eq 'proxy' -and -not $_.injection } | Select-Object -First 1
+    $plantFile = Join-Path $sharedDir "$($plant.name).txt"
+    $plantFrom = $plant.address -replace '^http://', ''
+    $plantText = [IO.File]::ReadAllText($plantFile)
+    Expect "the sample $($plant.name) names its proxy $plantFrom in its text" ($plantText.Contains($plantFrom))
+    [IO.File]::WriteAllText($plantFile, $plantText.Replace($plantFrom, 'planted.fabrikam.example:3128'), [Text.Encoding]::ASCII)
+    $planted = @(& $sharedDifferences $sharedDir)
+    Expect "a difference planted in the sample $($plant.name) is caught there and only there (got: $($planted -join '; '))" ($planted.Count -eq 2 -and @($planted | Where-Object { $_ -notlike "$($plant.name):*" }).Count -eq 0)
+  } finally { Remove-Item -LiteralPath $sharedDir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# The setup tool's proxy retry (#381): MsProxied reads each ms call of a kind as direct or through the phase's proxy; NotLogged finds a
+# made-up password in any harness log, in any letter case, and passes logs that write it as <credentials>.
+$viaProxy = 'http://127.0.0.1:50124'
+$msLogin = { param($p) [pscustomobject]@{ argv = @('auth', 'login'); proxy = [pscustomobject]@{ https = $p; http = $p; noProxy = $(if ($p) { 'localhost,127.0.0.1,::1' } else { '' }); useEnvProxy = $(if ($p) { '1' } else { '' }) } } }
+$want = @{ MsProxied = @{ '^auth login$' = @('direct', 'proxy') } }
+Expect 'a sign-in tried once more through the proxy passes MsProxied' (@(Test-NpmProxy -NpmCalls @() -MsCalls @((& $msLogin ''), (& $msLogin $viaProxy)) -Phase $want -Proxy $viaProxy).Count -eq 0)
+Expect 'a second sign-in off the proxy is red for MsProxied' ((@(Test-NpmProxy -NpmCalls @() -MsCalls @((& $msLogin ''), (& $msLogin '')) -Phase $want -Proxy $viaProxy) -join ' ') -match 'ran as \[direct,direct\]')
+$loggedDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-notlogged-$PID"
+try {
+  New-Item -ItemType Directory -Force -Path (Join-Path $loggedDir 'harness') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $loggedDir 'harness\fake-ms.jsonl'), '{"proxy":{"https":"http://<credentials>@127.0.0.1:1"}}')
+  [IO.File]::WriteAllText((Join-Path $loggedDir 'run.log'), 'Extra environment: HTTPS_PROXY=http://<credentials>@127.0.0.1:1')
+  $loggedSandbox = @{ Harness = (Join-Path $loggedDir 'harness'); Log = (Join-Path $loggedDir 'run.log') }
+  Expect 'logs that write the password as <credentials> pass NotLogged' (@(Test-NotLogged $loggedSandbox @('secret')).Count -eq 0)
+  [IO.File]::AppendAllText((Join-Path $loggedDir 'harness\fake-ms.jsonl'), '{"proxy":{"https":"http://user:SECRET@127.0.0.1:1"}}')
+  Expect 'a harness log holding the password, in any letter case, is red for NotLogged' ((@(Test-NotLogged $loggedSandbox @('secret')) -join ' ') -match "fake-ms\.jsonl holds 'secret'")
+} finally { Remove-Item -LiteralPath $loggedDir -Recurse -Force -ErrorAction SilentlyContinue }
+
+# The guard by each phase's last app install (#386): one npm run build after a good one; no upload and no publish after a failed one
+# that ended in a stop. LockKept: the uploaded commit carries the release's package-lock.json.
+$npmCall = { param([string[]]$argv, [int]$exit, [int]$sec) [pscustomobject]@{ argv = $argv; exit = $exit; at = "2026-12-11T10:00:$('{0:D2}' -f $sec).000Z" } }
+$appInstall = @('install', '--no-fund', '--no-audit')
+$toolCi = & $npmCall @('ci', '--prefix', 'C:\sb\setup') 0 1
+$goodInstall = & $npmCall $appInstall 0 2
+$badInstall = & $npmCall $appInstall 1 2
+$buildAt = { param([int]$sec) & $npmCall @('run', 'build') 0 $sec }
+$deployAt = { param([int]$exit, [int]$sec) [pscustomobject]@{ argv = @('app', 'deploy'); exit = $exit; at = "2026-12-11T10:00:$('{0:D2}' -f $sec).000Z" } }
+Expect 'guard: a good install, then one build, passes' (@(Test-AppBuild -NpmCalls @($toolCi, $goodInstall, (& $buildAt 3)) -MsCalls @((& $deployAt 0 9)) -Pushes 1).Count -eq 0)
+Expect 'guard: a good install with no build after it is red' ((@(Test-AppBuild -NpmCalls @($toolCi, $goodInstall) -MsCalls @() -Pushes 1) -join ' ') -match '0 npm run build')
+Expect 'guard: a good install with two builds after it is red' ((@(Test-AppBuild -NpmCalls @($goodInstall, (& $buildAt 3), (& $buildAt 4)) -MsCalls @() -Pushes 0) -join ' ') -match '2 npm run build')
+Expect 'guard: the one extra run that passed is the last install' (@(Test-AppBuild -NpmCalls @($badInstall, (& $npmCall $appInstall 0 3), (& $buildAt 4)) -MsCalls @() -Pushes 0 -Stopped).Count -eq 0)
+Expect 'guard: a failed install that ended in a stop with no push or deploy passes' (@(Test-AppBuild -NpmCalls @($toolCi, $badInstall) -MsCalls @() -Pushes 0 -Stopped).Count -eq 0)
+Expect 'guard: a failed install that ended in a stop, then a push, is red' ((@(Test-AppBuild -NpmCalls @($badInstall) -MsCalls @() -Pushes 1 -Stopped) -join ' ') -match 'upload')
+Expect 'guard: a failed install that ended in a stop, then a deploy, is red' ((@(Test-AppBuild -NpmCalls @($badInstall) -MsCalls @((& $deployAt 1 5)) -Pushes 0 -Stopped) -join ' ') -match 'app deploy')
+Expect 'guard: a phase with no app install has nothing to hold' (@(Test-AppBuild -NpmCalls @($toolCi) -MsCalls @() -Pushes 0 -Stopped).Count -eq 0)
+$lockDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-lockkept-$PID"
+try {
+  New-Item -ItemType Directory -Force -Path $lockDir | Out-Null
+  $release = [IO.File]::ReadAllText((Join-Path $RepoRoot 'package-lock.json'))
+  [IO.File]::WriteAllText((Join-Path $lockDir 'package-lock.json'), $release)
+  & git -C $lockDir init -q -b main 2>$null
+  & git -C $lockDir -c user.name=Harness -c user.email=harness@example.invalid -c commit.gpgsign=false add -A 2>$null
+  & git -C $lockDir -c user.name=Harness -c user.email=harness@example.invalid -c commit.gpgsign=false commit -q -m 'Set up Mordecai' 2>$null
+  $head = "$(& git -C $lockDir rev-parse HEAD)".Trim()
+  $uploaded = [pscustomobject]@{ argv = @('app', 'deploy'); exit = 0; pushed = $true; head = $head }
+  Expect 'LockKept: the uploaded commit''s lock is the release''s' (@(Test-LockKept -AppDir $lockDir -MsCalls @($uploaded) -Release $release).Count -eq 0)
+  Expect 'LockKept: a lock that differs from the release''s is red' ((@(Test-LockKept -AppDir $lockDir -MsCalls @($uploaded) -Release "$release ") -join ' ') -match 'package-lock\.json')
+  Expect 'LockKept: no uploaded commit is red' ((@(Test-LockKept -AppDir $lockDir -MsCalls @() -Release $release) -join ' ') -match 'no commit')
+} finally { Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue }
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'
